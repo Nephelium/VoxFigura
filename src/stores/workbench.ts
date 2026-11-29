@@ -2754,6 +2754,7 @@ function createWorkbenchStore(): WorkbenchStore {
             let prevGainNode: GainNode | null = chain ? chain.prevGainNode : null;
             let lastScheduledNode: AudioBufferSourceNode | null = chain ? chain.lastScheduledNode : null;
             let streamFinished = false;
+            let streamFinalPlayheadSmp: number | undefined;
             const windowOffsetSmp = chain ? chain.windowOffsetSmp : 0;
             let pendingWindowOverlap = chain?.windowOverlapSmp ?? 0;
             const streamOpts = opts.streamPlay;
@@ -2848,6 +2849,7 @@ function createWorkbenchStore(): WorkbenchStore {
                     const phStart = streamOpts.playheadStartSmp;
                     const totalDurSec = (chain ? chain.totalSamples : totalSamples) / sampleRate;
                     if (phStart !== undefined) {
+                      streamFinalPlayheadSmp = phStart + Math.round(totalDurSec * SAMPLE_RATE_HZ);
                       playheadSmp.value = phStart;
                       const advance = () => {
                         if (activeSeq !== playbackSeq || !isPlaying.value) return;
@@ -2890,6 +2892,7 @@ function createWorkbenchStore(): WorkbenchStore {
                     if (doneNow && activeSeq === playbackSeq && lastNodeNow === src) {
                       if (playbackFrame) cancelAnimationFrame(playbackFrame);
                       playbackFrame = 0;
+                      if (streamFinalPlayheadSmp !== undefined) playheadSmp.value = streamFinalPlayheadSmp;
                       isPlaying.value = false;
                       releaseVoiceGainBus(true);
                       streamOpts.onEnded?.();
@@ -2915,6 +2918,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 if (doneNow && activeSeq === playbackSeq && activeStreamNodes.length === 0 && isPlaying.value) {
                   if (playbackFrame) cancelAnimationFrame(playbackFrame);
                   playbackFrame = 0;
+                  if (streamFinalPlayheadSmp !== undefined) playheadSmp.value = streamFinalPlayheadSmp;
                   isPlaying.value = false;
                   releaseVoiceGainBus(true);
                   streamOpts.onEnded?.();
@@ -3190,6 +3194,9 @@ function createWorkbenchStore(): WorkbenchStore {
       if (activeSourceNode === src) {
         if (playbackFrame) cancelAnimationFrame(playbackFrame);
         playbackFrame = 0;
+        if (playheadStart !== undefined) {
+          playheadSmp.value = playheadStart + Math.round(Math.max(0, duration) * SAMPLE_RATE_HZ);
+        }
         activeSourceNode = null;
         isPlaying.value = false;
         releaseVoiceGainBus(true);

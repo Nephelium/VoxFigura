@@ -233,10 +233,10 @@ export function poseOverridesForSet(setId: string) {
   return Object.entries(customIpaPoses.value).filter(([key, entry]) => key === customPoseKey(entry.id, setId)).map(([,entry]) => JSON.parse(JSON.stringify(entry)) as CustomIpaPoseEntry);
 }
 
-export function saveCustomIpaPose(entry: CustomIpaPoseEntry): void {
+export function saveCustomIpaPose(entry: CustomIpaPoseEntry, setId = selectedIpaPoseSetId.value): void {
   customIpaPoses.value = {
     ...customIpaPoses.value,
-    [customPoseKey(entry.id)]: {
+    [customPoseKey(entry.id, setId)]: {
       ...entry,
       params: { ...entry.params },
       extras: entry.extras ? cloneTractExtras(entry.extras) : undefined,
@@ -250,9 +250,9 @@ export function saveCustomIpaPose(entry: CustomIpaPoseEntry): void {
   }
 }
 
-export function deleteCustomIpaPose(id: string): void {
+export function deleteCustomIpaPose(id: string, setId = selectedIpaPoseSetId.value): void {
   const next = { ...customIpaPoses.value };
-  delete next[customPoseKey(id)];
+  delete next[customPoseKey(id, setId)];
   customIpaPoses.value = next;
   try {
     localStorage.setItem(CUSTOM_IPA_STORAGE_KEY, JSON.stringify(next));

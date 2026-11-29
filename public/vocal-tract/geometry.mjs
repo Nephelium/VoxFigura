@@ -74,6 +74,32 @@ function pushPointOutsideDentalArch(p,arch,clearance=.022){
   }
 }
 
+const LIP_PASS_GAP=.28;
+const smoothUnit=t=>{const u=Math.max(0,Math.min(1,t));return u*u*(3-2*u);};
+
+// 2D sagittal tongue vs. lip aperture. Closed or narrow lips still stop the tongue at the seam.
+// With an open aperture the tongue may protrude: only the crossing is kept inside the opening,
+// and points beyond the lips keep their own x/y so the tip is never pinned into a vertical wall.
+export function clipTongueToLipAperture(pts,uH,lH){
+  if(!uH||!lH)return pts;
+  const gap=uH[1]-lH[1],seamX=Math.min(uH[0],lH[0]);
+  if(gap>LIP_PASS_GAP){
+    const lo=lH[1]+.02,hi=uH[1]-.02;
+    return pts.map(([x,y])=>{
+      const w=smoothUnit((x-(seamX-.22))/.22)*(1-smoothUnit((x-seamX)/.9));
+      if(w<=0)return [x,y];
+      const clamped=Math.max(lo,Math.min(hi,y));
+      return [x,y+(clamped-y)*w];
+    });
+  }
+  return pts.map(([x,y])=>{
+    if(x<=seamX-.35)return [x,y];
+    if(gap<=.06)return [Math.min(x,seamX-.12),y];
+    const cx=Math.min(x,seamX-.02);
+    return [cx,cx>seamX-.22?Math.max(lH[1]+.02,Math.min(uH[1]-.02,y)):y];
+  });
+}
+
 // Local display relief at the vermilion/teeth join. Acoustic surfaces are intact.
 // Both scene views and lip handles consume the same adjusted vertices.
 export function displayLips(state,{surface=true,sectionPreview=false}={}){
@@ -145,16 +171,7 @@ export function displayLips(state,{surface=true,sectionPreview=false}={}){
   }
   // Also clip 2D sagittal tongue contours against closed/narrow lip aperture
   const uH=lipHandles.upper_lip,lH=lipHandles.lower_lip;
-  const clip2DTongue=pts=>{
-    if(!uH||!lH)return pts;
-    const gap=uH[1]-lH[1],seamX=Math.min(uH[0],lH[0]);
-    return pts.map(([x,y])=>{
-      if(x<=seamX-.35)return [x,y];
-      if(gap<=.06)return [Math.min(x,seamX-.12),y];
-      const cx=Math.min(x,seamX-.02);
-      return [cx,cx>seamX-.22?Math.max(lH[1]+.02,Math.min(uH[1]-.02,y)):y];
-    });
-  };
+  const clip2DTongue=pts=>clipTongueToLipAperture(pts,uH,lH);
   return {...state,meshes,contours,lipHandles,lipEdges,lipProfiles,lipRims,lipApertureColumn,dentalSolids:solids,tongueOutline:clip2DTongue(tongue.outline),
     tongueSurface:clip2DTongue(tongue.dorsal),tongueFreeContour:clip2DTongue(tongue.contour),tongueBelly:tongue.belly,oralBoundary};
 }

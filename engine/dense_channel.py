@@ -906,6 +906,7 @@ class DenseEngineManager:
                     sess["offset"] = 0
                     sess["pitch_gain"] = target_pg
                     sess["peak_ema"] = 0.0
+                    sess.pop("gain_scale", None)
 
                 n_block = 960
                 parts: List[np.ndarray] = []
@@ -937,7 +938,10 @@ class DenseEngineManager:
                         sess["peak_ema"] = max(blk_peak, sess["peak_ema"] * 0.992) if sess["peak_ema"] > 0 else blk_peak
                         if sess["peak_ema"] > 1e-4:
                             scale = min(2.2, PLAYBACK_TARGET_PEAK / max(0.12, sess["peak_ema"]))
-                            blk = _soft_limit_audio(blk * scale)
+                            prev_scale = float(sess.get("gain_scale", scale))
+                            # Ramp the makeup gain across the block so consecutive pulls never step in level.
+                            blk = _soft_limit_audio(blk * np.linspace(prev_scale, scale, n_block))
+                            sess["gain_scale"] = scale
                     parts.append(blk.astype("<f4"))
                     sess["offset"] += n_block
 

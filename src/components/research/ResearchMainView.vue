@@ -165,6 +165,14 @@ import { planDialect, savedDialects, tokenizeDialect } from '@/data/dialect-user
 import { mandarinDictionaryOptions } from '@/data/pronunciation-dictionaries';
 import { speechLexiconSelection } from './speech-lexicon';
 import { buildQuickIpaClip, buildQuickIpaGroups, canSynthesizeQuickIpa, findQuickIpaTake, quickIpaKey, type QuickIpaCatalog, type QuickIpaGroup } from './quick-ipa';
+import AssignIpaPoseModal from './AssignIpaPoseModal.vue';
+import {
+  buildTractAuditionPayload,
+  createLiveTractPlayer,
+  hasNonDefaultTractExtras,
+  synthesizeTractAuditionAudio,
+  type TractAuditionMode,
+} from './tract-audition';
 import {
   CORPUS_DRAG_MIME,
   QUICK_IPA_ITEMS,
@@ -2638,6 +2646,211 @@ async function auditionQuickIpa(item: QuickIpaItem): Promise<void> {
   }
 }
 
+// ===== Vocal Tract Live Audition (/V/, /Ca/, /aCa/, Sustained) & Assign to IPA Pose Set =====
+const tractAuditionBusyMode = ref<TractAuditionMode | null>(null);
+const tractAuditionVoiced = ref(true);
+const liveTractActive = ref(false);
+const assignPoseModalOpen = ref(false);
+let tractAuditionRequest: AbortController | undefined;
+let tractDecodeCtx: AudioContext | null = null;
+
+function ensureTractDecodeCtx(): AudioContext | null {
+  if (typeof window === 'undefined') return null;
+  if (!tractDecodeCtx) {
+    const Ctx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return null;
+    tractDecodeCtx = new Ctx({ sampleRate: SAMPLE_RATE_HZ });
+  }
+  return tractDecodeCtx;
+}
+
+const currentDisplayedTractParams = computed<Record<TractParamName, number>>(
+  () => activeScrubTractParams.value ?? inspectorParams.value,
+);
+
+const currentDisplayedTractExtras = computed<TractPoseExtras>(() =>
+  activeScrubTractParams.value
+    ? cloneTractExtras(DEFAULT_TRACT_EXTRAS)
+    : cloneTractExtras(pendingExtras.value ?? store.currentTractExtras.value),
+);
+
+const assignPoseInitialSymbol = computed(() =>
+  primarySelectedEntry.value?.seg.ipa ?? displayQuickIpa.value.symbol ?? '',
+);
+
+const assignPoseSourceLabel = computed(() =>
+  activeScrubTractParams.value
+    ? (followingSynthesis.value ? '当前合成轨迹帧' : '当前录音轨迹帧')
+    : (primarySelectedEntry.value ? `当前构型 · [${primarySelectedEntry.value.seg.ipa}]` : '当前实时声道构型'),
+);
+
+watch(
+  () => primarySelectedEntry.value?.seg.ipa,
+  (ipa) => {
+    if (!ipa) return;
+    tractAuditionVoiced.value = phoneTraits(ipa).voiced;
+  },
+  { immediate: true },
+);
+
+const liveTractPlayer = createLiveTractPlayer({
+  getSnapshot: () => ({
+    speaker: speakerModel.value,
+    params19: tractRecordToArray19(currentDisplayedTractParams.value),
+    extras: currentDisplayedTractExtras.value,
+    glottis: store.currentGlottisParams.value,
+    voiced: tractAuditionVoiced.value,
+    audioGain: synthesisGainMode.value,
+  }),
+  onStateChange: (active) => {
+    liveTractActive.value = active;
+  },
+  onError: (msg) => {
+    store.pushToast(msg, 'warning', 3200);
+  },
+});
+
+watch(
+  () => store.isPlaying.value,
+  (playing) => {
+    if (playing && liveTractPlayer.isActive()) {
+      liveTractPlayer.stop();
+    }
+  },
+);
+
+async function toggleLiveTractSound(): Promise<void> {
+  if (liveTractPlayer.isActive()) {
+    liveTractPlayer.stop();
+    return;
+  }
+  tractAuditionRequest?.abort();
+  quickAuditionRequest?.abort();
+  annotationPlaybackIntent++;
+  store.stopPlayback();
+  if (store.engineStatus.value !== 'python-vtl') {
+    await store.probeEngine();
+  }
+  if (store.engineStatus.value !== 'python-vtl') {
+    store.pushToast('本地 VTL 2.4 引擎未连接，无法开启实时持续发声', 'warning', 3200);
+    return;
+  }
+  if (annotationRenderMode.value === 'neural') {
+    store.pushToast(
+      '持续发声已启用 VTL 2.4 实时物理管腔（演示真实构音动作的声学效果建议用 VTL 2.4，存入国际音标表用于后续调音建议用 Tract2Vox-Lite 试听）',
+      'info',
+      4600,
+    );
+  }
+  await liveTractPlayer.start();
+}
+
+async function auditionCurrentTract(mode: TractAuditionMode): Promise<void> {
+  if (tractAuditionBusyMode.value === mode) {
+    tractAuditionRequest?.abort();
+    store.stopPlayback();
+    return;
+  }
+  liveTractPlayer.stop();
+  tractAuditionRequest?.abort();
+  quickAuditionRequest?.abort();
+  const request = new AbortController();
+  tractAuditionRequest = request;
+  tractAuditionBusyMode.value = mode;
+  annotationPlaybackIntent++;
+  store.stopPlayback();
+
+  try {
+    if (store.engineStatus.value !== 'python-vtl') {
+      await store.probeEngine();
+    }
+    if (request.signal.aborted) return;
+    if (store.engineStatus.value !== 'python-vtl') {
+      store.pushToast('本地引擎未连接，请先启动本地 VTL / M27 引擎', 'warning', 3200);
+      return;
+    }
+
+    const synthMode = annotationRenderMode.value;
+    const speaker = speakerModel.value;
+    const targetParams = currentDisplayedTractParams.value;
+    const targetExtras = currentDisplayedTractExtras.value;
+    const extrasTouched = hasNonDefaultTractExtras(targetExtras);
+
+    if (synthMode === 'neural') {
+      store.pushToast(
+        extrasTouched
+          ? '若存入国际音标表用于后续调音建议使用 Tract2Vox-Lite，若演示真实构音动作的声学效果建议选用 VTL 2.4（当前已用选定声纹试听 19 维主构型）'
+          : '若存入国际音标表用于后续调音建议使用 Tract2Vox-Lite，若演示真实构音动作的声学效果建议选用 VTL 2.4',
+        'info',
+        4600,
+      );
+    }
+
+    await preloadPtbIpaPresets(speaker);
+    if (request.signal.aborted) return;
+
+    const carrier = getFullPoseForIpa('a', undefined, speaker);
+    const payload = buildTractAuditionPayload({
+      mode,
+      synthMode,
+      speaker,
+      targetPose19: tractRecordToArray19(targetParams),
+      carrierPose19: carrier.params19,
+      targetExtras,
+      carrierExtras: carrier.extras,
+      glottis: store.currentGlottisParams.value,
+      voiced: tractAuditionVoiced.value,
+      audioGain: synthesisGainMode.value,
+      speakerWavBase64: synthMode === 'neural' ? store.customSpeakerAudioBase64.value : undefined,
+      neuralBaseF0Hz: synthMode === 'neural' ? effectiveSpeakerBaseF0Hz.value : undefined,
+    });
+
+    const ctx = ensureTractDecodeCtx();
+    if (!ctx) {
+      store.pushToast('当前浏览器环境不支持 Web Audio 播放', 'warning');
+      return;
+    }
+
+    const res = await synthesizeTractAuditionAudio(payload, ctx, request.signal);
+    if (request.signal.aborted) return;
+    if (!res.ok) {
+      store.pushToast(res.hint, 'warning', 3400);
+      return;
+    }
+
+    await store.playAudioBuffer(res.buffer, {
+      voiceAutoGain: synthesisGainMode.value === 'peak',
+    });
+  } catch (err) {
+    if (request.signal.aborted) return;
+    if (err instanceof DOMException && err.name === 'AbortError') return;
+    store.pushToast(err instanceof Error ? err.message : '声道构型试听失败', 'warning', 3200);
+  } finally {
+    if (tractAuditionRequest === request) {
+      tractAuditionBusyMode.value = null;
+    }
+  }
+}
+
+function openAssignPoseModal(): void {
+  liveTractPlayer.stop();
+  assignPoseModalOpen.value = true;
+}
+
+function onAssignPoseSaved(info: {
+  setId: string;
+  setName: string;
+  symbol: string;
+  createdNewSet: boolean;
+  switchedSet: boolean;
+}): void {
+  const modeHint = textPoseSource.value === 'model'
+    ? '（文本合成切为「当前 IPA 构型」或「自动切换」时生效）'
+    : '';
+  const prefix = info.createdNewSet ? `已新建方案「${info.setName}」并` : `已写入方案「${info.setName}」的`;
+  store.pushToast(`${prefix} [${info.symbol}] 构型${modeHint}`, 'success', 3800);
+}
+
 // ===== Vocal Tract Direct Drag & On-Demand 19-D Parameter Drawer (Plan A) =====
 const core6Meta = VTL_PARAM_META.filter((m) => m.core6);
 const extra13Meta = VTL_PARAM_META.filter((m) => !m.core6);
@@ -3771,9 +3984,12 @@ async function toggleTransportPlay(): Promise<void> {
     store.stopPlayback();
     return;
   }
+  const nearEndSmp = msToSamples(80);
+  let restartFromStart = false;
   if (annotationPlaybackSource.value === 'synthesis') {
     const clip = activeClip.value;
-    const playFromStart = !clip || store.playheadSmp.value <= clip.start_smp + msToSamples(40) || store.playheadSmp.value >= clip.end_smp - msToSamples(40);
+    const playFromStart = !clip || store.playheadSmp.value <= clip.start_smp + msToSamples(40) || store.playheadSmp.value >= clip.end_smp - nearEndSmp;
+    restartFromStart = playFromStart;
     const rendered = await renderCurrentAnnotation(
       playFromStart && clip ? { playheadStartSmp: clip.start_smp, voiceAutoGain: synthesisGainMode.value === 'peak' } : undefined,
     );
@@ -3786,7 +4002,7 @@ async function toggleTransportPlay(): Promise<void> {
   const start = store.annotationAudioOffsetSmp.value;
   const end = start + Math.round(buffer.duration * SAMPLE_RATE_HZ);
   const current = store.playheadSmp.value;
-  const sample = current >= start && current < end - msToSamples(12) ? current : start;
+  const sample = !restartFromStart && current >= start && current < end - nearEndSmp ? current : start;
   await store.playAudioBuffer(buffer, {
     playheadStartSmp: sample,
     offsetSeconds: (sample - start) / SAMPLE_RATE_HZ,
@@ -3878,6 +4094,11 @@ function onGlobalPopoverDown(e: PointerEvent): void {
 
 function onSynthesisPageKeyDown(e: KeyboardEvent): void {
   if (e.key !== 'Escape') return;
+  if (liveTractPlayer.isActive()) {
+    liveTractPlayer.stop();
+    e.preventDefault();
+    return;
+  }
   if (reconstructConfirmOpen.value) {
     reconstructConfirmOpen.value = false;
     e.preventDefault();
@@ -4584,6 +4805,12 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', onSynthesisPageKeyDown);
   corpusDirectoryTask?.abort();
   quickAuditionRequest?.abort();
+  tractAuditionRequest?.abort();
+  liveTractPlayer.stop();
+  if (tractDecodeCtx) {
+    void tractDecodeCtx.close().catch(() => undefined);
+    tractDecodeCtx = null;
+  }
   vowelRequest?.abort();
   trajectoryPrefetchAbort?.abort();
   vowelDragCleanup?.();
@@ -5099,6 +5326,76 @@ onBeforeUnmount(() => {
                   </button>
                 </div>
               </aside>
+            </div>
+
+            <div class="rm-tract-foot" aria-label="声道构型实时试听与音标赋值">
+              <div class="rm-tract-audition-group">
+                <button
+                  type="button"
+                  class="btn xs mono"
+                  :class="{ active: tractAuditionBusyMode === 'V' }"
+                  :aria-busy="tractAuditionBusyMode === 'V'"
+                  title="按当前声道构型发声 1 秒（存入国际音标表用于后续调音建议用 Tract2Vox-Lite 试听；演示真实构音动作对应的声学效果建议选用 VTL 2.4）"
+                  @click="auditionCurrentTract('V')"
+                >
+                  <IconSvg :name="tractAuditionBusyMode === 'V' ? 'stop' : 'play'" :size="10" />
+                  <span>/V/ 1s</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn xs mono"
+                  :class="{ active: tractAuditionBusyMode === 'Ca' }"
+                  :aria-busy="tractAuditionBusyMode === 'Ca'"
+                  title="试听当前构型作起首目标音的 /Ca/，后接的 [a] 始终保持浊音（存入国际音标表用于后续调音建议用 Tract2Vox-Lite；演示真实构音动作的声学效果建议选用 VTL 2.4）"
+                  @click="auditionCurrentTract('Ca')"
+                >
+                  <IconSvg :name="tractAuditionBusyMode === 'Ca' ? 'stop' : 'play'" :size="10" />
+                  <span>/Ca/</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn xs mono"
+                  :class="{ active: tractAuditionBusyMode === 'aCa' }"
+                  :aria-busy="tractAuditionBusyMode === 'aCa'"
+                  title="试听当前构型嵌入双元音的 /aCa/，前后的 [a] 始终保持浊音（存入国际音标表用于后续调音建议用 Tract2Vox-Lite；演示真实构音动作的声学效果建议选用 VTL 2.4）"
+                  @click="auditionCurrentTract('aCa')"
+                >
+                  <IconSvg :name="tractAuditionBusyMode === 'aCa' ? 'stop' : 'play'" :size="10" />
+                  <span>/aCa/</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: !tractAuditionVoiced }"
+                  :aria-pressed="!tractAuditionVoiced"
+                  :title="tractAuditionVoiced
+                    ? '当前调整的目标音为浊音（点击切为清音；清浊仅作用于当前调整的目标音，/Ca/ 与 /aCa/ 前后的 [a] 始终保持浊音）'
+                    : '当前调整的目标音为清音（点击切为浊音；清浊仅作用于当前调整的目标音，/Ca/ 与 /aCa/ 前后的 [a] 始终保持浊音）'"
+                  @click="tractAuditionVoiced = !tractAuditionVoiced"
+                >
+                  <span>{{ tractAuditionVoiced ? '浊' : '清' }}</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: liveTractActive, primary: liveTractActive }"
+                  :aria-pressed="liveTractActive"
+                  title="开启 VTL 2.4 实时持续发声，拖动声道器官或滑杆时声音同步连续变化（按 Esc 停止）"
+                  @click="toggleLiveTractSound"
+                >
+                  <IconSvg :name="liveTractActive ? 'stop' : 'volume'" :size="11" />
+                  <span>{{ liveTractActive ? '停止发声' : '持续发声' }}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                class="btn xs rm-assign-pose-trigger"
+                title="将当前显示的声道构型写入指定构型方案的某个国际音标"
+                @click="openAssignPoseModal"
+              >
+                <IconSvg name="ipa" :size="11" />
+                <span>赋给音标</span>
+              </button>
             </div>
           </div>
 
@@ -5780,6 +6077,17 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </Teleport>
+
+    <AssignIpaPoseModal
+      :open="assignPoseModalOpen"
+      :params="currentDisplayedTractParams"
+      :extras="currentDisplayedTractExtras"
+      :initial-symbol="assignPoseInitialSymbol"
+      :source-label="assignPoseSourceLabel"
+      :quick-groups="catalogGroups"
+      @close="assignPoseModalOpen = false"
+      @saved="onAssignPoseSaved"
+    />
   </div>
 </template>
 
@@ -5947,6 +6255,30 @@ onBeforeUnmount(() => {
   min-height: 0;
   padding: 0;
   background: var(--panel);
+}
+
+.rm-tract-foot {
+  flex: none;
+  padding: 5px 8px;
+  border-top: var(--border-w, 1px) solid color-mix(in srgb, var(--panel-border) 68%, transparent);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+  background: var(--panel);
+}
+
+.rm-tract-audition-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.rm-assign-pose-trigger {
+  flex: none;
 }
 
 .rm-tract-params-drawer {
