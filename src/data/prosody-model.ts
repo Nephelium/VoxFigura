@@ -170,6 +170,11 @@ export async function predictSpeechProsody(
   pitch: F0PinPoint[];
 }> {
   const safeBaseF0 = typeof baseF0Hz === 'number' && Number.isFinite(baseF0Hz) && baseF0Hz > 0 ? baseF0Hz : undefined;
+  if (__APP_STATIC_WEB__) {
+    const { browserProsody } = await import('./browser-prosody');
+    const prediction = await browserProsody(text, lang, safeBaseF0);
+    return buildSpeechProsodyClipData(prediction, speaker, rateScale, safeBaseF0 ?? 165);
+  }
   const response = await fetch('/api/models/text-prosody', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },

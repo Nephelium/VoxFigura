@@ -258,6 +258,11 @@ export async function synthesizeTractAuditionAudio(
 ): Promise<{ ok: true; buffer: AudioBuffer } | { ok: false; hint: string }> {
   const timeoutSignal = AbortSignal.timeout(30_000);
   const mergedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
+  if (__APP_STATIC_WEB__ && payload.synth_mode === 'neural') {
+    const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
+    const { buffer } = await synthesizeBrowserDense(payload, audioCtx, mergedSignal);
+    return { ok: true, buffer };
+  }
   const res = await defaultVtlTransport.requestSynthesizeRaw(payload, { signal: mergedSignal });
   if (!res.ok) {
     return { ok: false, hint: res.error.hint || '声道构型试听合成失败' };
@@ -395,7 +400,7 @@ export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPl
       const pullStartedAt = performance.now();
       const pullRes = await defaultVtlTransport.requestLivePull(reqBody, {
         signal: ctrl.signal,
-        timeoutMs: 5000,
+        timeoutMs: __APP_STATIC_WEB__ && isFirstPull ? 60_000 : 5000,
       });
       if (!active || currentSession !== sessionId) return;
       const rttSec = (performance.now() - pullStartedAt) / 1000;
@@ -409,6 +414,7 @@ export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPl
         return;
       }
 
+      const prefill = __APP_STATIC_WEB__ && isFirstPull;
       isFirstPull = false;
       const pcm = decodePcmFloat32Le(pullRes.value.pcm_f32_b64);
       if (pcm.length > 0 && active && currentSession === sessionId) {
@@ -420,8 +426,9 @@ export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPl
         const src = ctx.createBufferSource();
         src.buffer = buf;
         const now = ctx.currentTime;
-        const underrun = nextPlayTime < now + 0.004;
-        const startAt = underrun ? now + 0.02 : nextPlayTime;
+        const underrun = !prefill && nextPlayTime < now + 0.004;
+        const startAt = prefill ? Math.max(nextPlayTime, now + LIVE_BASE_LEAD_SEC)
+          : underrun ? now + 0.02 : nextPlayTime;
         if (underrun) {
           // The previous chunk already ran dry: fade this chunk in so the seam is a soft re-entry instead of a click.
           const seam = ctx.createGain();

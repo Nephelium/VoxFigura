@@ -1458,7 +1458,9 @@ class DenseEngineManager:
             eng.configure_perturbation({"jitter": 0.0, "shimmer": shimmer, "flutter": flutter, "seed": seed}, restart=True)
             audio_chunks: List[np.ndarray] = []
             geometry_frames: List[Dict[str, Any]] = []
-            stride = max(1, int(round(step_hz / fps)))
+            display_fps = min(fps, step_hz)
+            next_geometry_frame = 0
+            geometry_index = 0
             glottis_geometry_names = ("x_bottom", "x_top", "chink_area", "lag", "rel_amp", "pulse_shape", "flutter")
             glottis_geometry_indices = [eng.gnames.index(name) for name in glottis_geometry_names]
             idx_xb = eng.gnames.index("x_bottom")
@@ -1541,7 +1543,11 @@ class DenseEngineManager:
                     pcm = eng.block_tube(tube, np.ascontiguousarray(g_vec), step_samples)
                 audio_chunks.append(pcm)
 
-                if include_geometry and (i % stride == 0 or i == n_frames - 1):
+                if include_geometry and i == next_geometry_frame:
+                    geometry_index += 1
+                    target_phase = geometry_index * step_hz
+                    next_geometry_frame = (min(n_frames - 1, int(target_phase / display_fps + 0.5))
+                                           if target_phase < n_frames * display_fps else n_frames)
                     with eng.geometry_lock:
                         contours = eng._current_contours()
                         _, _, nasal_port = eng._current_nasal()
@@ -1585,7 +1591,7 @@ class DenseEngineManager:
                 "wav_base64": base64.b64encode(wav_bytes).decode("ascii"),
                 "geometry_frames": geometry_frames,
                 "source_badge": "物理管段通道 (VTL 2.4)",
-                "interpolation_note": "中间显示帧为可视化插值" if fps > 30 and stride > 1 else "逐帧真实声道几何",
+                "interpolation_note": "中间显示帧为可视化插值" if fps > display_fps else "逐帧真实声道几何",
             }
             if payload.get("return_control_track"):
                 full_res_out["tract_control_50hz"] = resample_tract_frames_to_50hz(tract_arr, step_hz, sample_count)

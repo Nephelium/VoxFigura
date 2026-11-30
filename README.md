@@ -401,7 +401,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM）与后端推
 
 | 部署方案 | 可在线使用的功能 | 受限功能 | 适用定位与说明 |
 | :--- | :--- | :--- | :--- |
-| **GitHub Pages 纯静态部署** | 首页、8 套主题皮肤、国际音标表 Plus（655 项符号与构型）、2D/3D 声道几何实时交互、中英日粤文本转 IPA 与方言词典管理、摄像头 MediaPipe 三维头模追踪、发音卡高清 PNG 导出、编曲数字波导试听、使用说明与技术报告 | 无法运行 VTL 2.4 C++ 声管合成、无法运行 Python 端 8 个 ONNX 模型（反演/对齐/神经声码器/调音台/降噪）、无法调用服务端 FFmpeg 导出 MP4/GIF | 零成本静态展示与教学互动站（已通过 [在线预览](https://nephelium.github.io/VoxFigura/) 自动构建部署） |
+| **GitHub Pages 纯静态部署** | 打开首页后自动下载并准备普通话与英语合成所需的词典、模型及默认音色。进入语音合成，输入文本并编译入轨，点击播放即可按块试听，计算在访客自己的浏览器中完成。 | 首次使用需要联网下载。模型经 SHA-256 校验并缓存在当前浏览器。Pages 首访会在打开编辑器前自动刷新一次，以便使用多线程。MP4/GIF 编码仍使用桌面服务。 | [打开网页版](https://nephelium.github.io/VoxFigura/) |
 | **Hugging Face Spaces (Docker) / Linux 云主机** | 完整前端 + Linux 版 VTL 2.4 物理引擎 + 8 项纯 CPU ONNX 模型推理 + FFmpeg 导出 | 并发受服务器 CPU 核数限制，在线录音需经网络传输 | 适合需要打开网页即可直接出声、反演与合成的在线教学演示环境 |
 | **GitHub Releases Windows 免安装包（主力推荐）** | 100% 全功能：VTL 2.4 + 8 核 Batch-2 ONNX + 离线转写按需下载 + 音视频导出，数据完全留在本地 | 仅支持 Windows x64（Tauri 2 + WebView2） | 最契合实验语音学隐私保护与零环境配置需求 |
 

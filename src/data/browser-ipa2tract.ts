@@ -1,0 +1,116 @@
+import { gunzipSync } from 'fflate';
+import ArticulationWorker from './browser-ipa2tract.worker?worker';
+import { synthesisWorkerCall } from './browser-synthesis-worker';
+import type { SynthesisInfo } from '@/stores/workbench';
+import { browserModelBytes, browserModelCatalog } from './browser-models';
+
+export interface BrowserArticulationSpan {
+  start_frame: number;
+  end_frame: number;
+  ipa: string;
+  phase?: string;
+}
+
+export interface BrowserArticulation {
+  rows: number[][];
+  pressure: number[];
+  articulationSpans: BrowserArticulationSpan[];
+  physicalControls?: Record<string, unknown>;
+  metadata: {
+    articulation_model: string;
+    articulation_frames_50hz: number;
+    missing_recorded_articulation?: string[];
+    recorded_articulation?: SynthesisInfo['recordedArticulation'];
+    protected_ipa_poses?: string[];
+  };
+}
+
+let prepareReady: Promise<void> | undefined;
+const predict = synthesisWorkerCall<
+  { operation: 'poses' | 'trajectory' | 'prepare'; payloadJson: string; includePhysicalControls?: boolean },
+  BrowserArticulation | { poses: number[][] } | { ready: true }
+>(
+  () => new ArticulationWorker(),
+  'IPA2Tract-Lite',
+  () => { prepareReady = undefined; },
+);
+
+export async function predictBrowserArticulation(payload: Record<string, unknown>, signal?: AbortSignal): Promise<BrowserArticulation> {
+  const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload) }, signal);
+  if (!('rows' in result)) throw new Error('IPA2Tract-Lite 未返回协同构音轨。');
+  return result;
+}
+
+export async function predictBrowserPhysicalArticulation(
+  payload: Record<string, unknown>,
+  signal?: AbortSignal,
+): Promise<BrowserArticulation | undefined> {
+  const models = await browserModelCatalog();
+  signal?.throwIfAborted();
+  if (!models['IPA2Tract-Lite'] || !models['Tract2Area-Proxy'] || !models['canonical-ipa-poses-narrow']) return undefined;
+  const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload), includePhysicalControls: true }, signal);
+  if (!('rows' in result) || !result.physicalControls) throw new Error('IPA2Tract-Lite 未返回 VTL 物理控制轨。');
+  return result;
+}
+
+type DefaultPhone = { ipa: string; closure: boolean };
+type DefaultPoseTable = Map<string, [number[], number[]]>;
+let lookupReady: Promise<DefaultPoseTable | undefined> | undefined;
+
+function poseTable(): Promise<DefaultPoseTable | undefined> {
+  lookupReady ??= (async () => {
+    const catalog = await browserModelCatalog();
+    if (!catalog['canonical-ipa-poses-narrow']) throw new Error('IPA2Tract-Lite 默认构型库不可用');
+    if (!catalog['default-ipa-poses']) return undefined;
+    const raw = await browserModelBytes('default-ipa-poses');
+    const poses = JSON.parse(new TextDecoder().decode(gunzipSync(raw))) as Record<string, [number[], number[]]>;
+    return new Map(Object.entries(poses));
+  })().catch((error) => {
+    lookupReady = undefined;
+    throw error;
+  });
+  return lookupReady;
+}
+
+export function prepareBrowserIpaArticulation(): Promise<void> {
+  if (prepareReady) return prepareReady;
+  const pending = (async () => {
+    const catalog = await browserModelCatalog();
+    if (!catalog['IPA2Tract-Lite'] || !catalog['Tract2Area-Proxy'] || !catalog['canonical-ipa-poses-narrow']) return;
+    void poseTable().catch(() => {});
+    await predict({ operation: 'prepare', payloadJson: '{}' });
+  })().catch((error) => {
+    if (prepareReady === pending) prepareReady = undefined;
+    throw error;
+  });
+  prepareReady = pending;
+  return pending;
+}
+
+export async function loadBrowserModelDefaultIpaPoses(
+  phones: DefaultPhone[],
+  signal?: AbortSignal,
+): Promise<number[][]> {
+  if (!Array.isArray(phones) || phones.length < 1 || phones.length > 1024) {
+    throw new Error('默认构型查询需要 1–1024 个音素');
+  }
+  if (phones.some((phone) => !phone || typeof phone.ipa !== 'string'
+    || !phone.ipa.length || [...phone.ipa].length > 64 || typeof phone.closure !== 'boolean')) {
+    throw new Error('默认构型查询需要 IPA 和闭塞状态');
+  }
+
+  signal?.throwIfAborted();
+  const table = await poseTable();
+  signal?.throwIfAborted();
+  const poses = phones.map(phone => table?.get(phone.ipa)?.[Number(phone.closure)].slice());
+  const misses: { index: number; phone: DefaultPhone }[] = [];
+  poses.forEach((pose, index) => { if (!pose) misses.push({ index, phone: phones[index] }); });
+  if (misses.length) {
+    const result = await predict({ operation: 'poses', payloadJson: JSON.stringify({ phones: misses.map(item => item.phone) }) }, signal);
+    if (!('poses' in result) || result.poses.length !== misses.length) {
+      throw new Error('IPA2Tract-Lite 未返回默认构型。');
+    }
+    misses.forEach(({ index }, offset) => { poses[index] = result.poses[offset]; });
+  }
+  return poses as number[][];
+}

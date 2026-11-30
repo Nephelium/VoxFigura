@@ -3,12 +3,16 @@
 | 名称 | 版本 / 来源 | 许可协议 | 用途 | 备注 |
 | --- | --- | --- | --- | --- |
 | VocalTractLab 2.4 (`VocalTractLabApi.dll`, `VocalTractLabAnalysis.dll`, `geometry_p2.dll`, `*.speaker`) | `vocaltractlab.de` / PhoneticToolbox v3 | GPL-3.0-or-later | 声道几何求解、面积函数与 48 kHz 物理声学合成 | 核心物理引擎 |
+| VocalTractLab 2.4 Wasm / PhoneticToolbox m10/r21 | [PhoneticToolbox 网页运行包](https://www.phonetictoolbox.com/app/vocal-wasm/vocal-runtime.zip)，Emscripten 4.0.9 | GPL-3.0-or-later | 浏览器声道几何、声学与 48 kHz 物理合成 | 构建核验运行包摘要，网页同时提供 `vocal-wasm/corresponding-source.zip`，仓库随附[对应源码](packages/model-adapters/src/browser-vtl-assets/corresponding-source.zip)，含 VTL 原始源码、PTB 补丁、构建脚本和许可 |
+| Pyodide、CPython、NumPy、SciPy、OpenBLAS | [Pyodide 0.29.3](https://github.com/pyodide/pyodide/tree/0.29.3)，CPython 3.13.2，NumPy 2.2.5，SciPy 1.14.1，OpenBLAS 0.3.26 | MPL-2.0（Pyodide）、PSF（CPython）、BSD-3-Clause 及各组件附带声明（NumPy / SciPy / OpenBLAS） | 浏览器 Python 和 VTL 计算依赖 | 网页构建按[资源锁](scripts/browser-vtl-runtime.ts)核验官方发布字节，并附 Pyodide、CPython、OpenBLAS 许可，NumPy 和 SciPy 声明保留于原始 wheel 内 |
 | Three.js & OrbitControls (`vendor/three.module.js`, `vendor/OrbitControls.js`) | Three.js (MIT) | MIT | 3D 声道模型渲染与交互相机 | 随 `vocal-tract-view` 独立打包 |
 | MediaPipe Canonical Face Model | [MediaPipe v0.10.14](https://github.com/google-ai-edge/mediapipe/blob/v0.10.14/mediapipe/modules/face_geometry/data/canonical_face_model.obj) | [Apache-2.0](public/mediapipe-0.10.14/LICENSE) | 三维人头的标准脸几何与三角拓扑 | 原始 OBJ 随本地摄像头资源分发 |
 | MediaPipe Tasks Vision / Face Landmarker | [SDK v0.10.14](https://github.com/google-ai-edge/mediapipe/tree/v0.10.14) / [float16/1 模型包](https://storage.googleapis.com/mediapipe-models/face_landmarker/face_landmarker/float16/1/face_landmarker.task) | SDK 为 Apache-2.0；[Face Mesh V2 模型卡](https://storage.googleapis.com/mediapipe-assets/Model%20Card%20MediaPipe%20Face%20Mesh%20V2.pdf)标注 Apache-2.0，完整 task 包许可范围待核实 | 摄像头面部追踪 | 本地模型 SHA-256 为 `64184e229b263107bc2b804c6625db1341ff2bb731874b0bcc2fe6544e0bc9ff` |
 | Vue 3 / Vite / TypeScript / Vitest | npm 开源依赖 | MIT / BSD-2-Clause | 前端运行、构建与测试 | Vue 用于前端运行，其余为开发构建或测试工具（Node 代理使用原生 `--env-file`，原未用依赖 `dotenv` 已移除） |
 | Apache ECharts | [上游工程](https://github.com/apache/echarts) | [Apache-2.0，含第三方声明](https://github.com/apache/echarts/blob/master/LICENSE) | 工作台图表 | 随前端构建使用 |
 | faster-whisper / CTranslate2 | [faster-whisper](https://github.com/SYSTRAN/faster-whisper) / [CTranslate2](https://github.com/OpenNMT/CTranslate2) | MIT；模型及其他依赖分别适用其上游条款 | 仅开发态可选本地 Whisper 转写（不入 Windows 免安装/安装包） | 开发态按需安装，模型来源及固定版本见 `engine/asr_models.py`；Windows 发包严禁装入其权重、下载入口及专用 PyAV 解码依赖 |
+| SwiftF0 | [0.3.0](https://github.com/lars76/swift-f0) | [MIT](public/licenses/swift-f0-mit.txt) | 网页和桌面端方言采录基频提取 | 共用锁定权重 |
+| ONNX Runtime Web | [1.22.0](https://github.com/microsoft/onnxruntime/tree/v1.22.0) | [MIT](public/licenses/onnxruntime-web-mit.txt)、[第三方声明](public/licenses/onnxruntime-web-third-party-notices.txt) | 浏览器端 WASM 推理 | npm 锁定版本 |
 | DPDFNet2 | [上游工程](https://github.com/ceva-ip/DPDFNet) | Apache-2.0 | 可选本地语音降噪 | 通过 PhoneticToolbox 的推理接口和本地模型使用 |
 | KaTeX | 0.19.1，[上游项目](https://github.com/KaTeX/KaTeX) | MIT | 知乎摘录与刘看山对话的公式排版 | 参赛版依赖 |
 | Doulos SIL (`DoulosSIL-Regular.ttf`) | SIL International (`Doulos-OFL.txt`) | SIL OFL 1.1 | IPA 国际音标排版 | 保留 OFL 许可文件 |

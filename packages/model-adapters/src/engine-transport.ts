@@ -7,6 +7,7 @@
  *  3. Offline Prewarmed VTL Assets (`/prewarm/*`) with explicit fallback status
  */
 
+import type { BrowserVtlRequest } from './browser-vtl.worker';
 import {
   PRESSURE_LIMIT_PA,
   VTL_F0_LIMIT_HZ,
@@ -224,6 +225,19 @@ export class VocalEngineTransport {
         compute_device: this.computeDevice,
         offline: this.detectedBackend === 'prewarm-fallback',
         message: this.describeBackend(this.detectedBackend),
+      };
+    }
+
+    if (__APP_STATIC_WEB__) {
+      const result = await this.fetchMetaRaw(this.speaker);
+      this.detectedBackend = result.ok ? 'wasm-worker' : 'prewarm-fallback';
+      return {
+        backend: this.detectedBackend,
+        ready: result.ok,
+        speaker: this.speaker,
+        compute_device: 'wasm-cpu',
+        offline: !result.ok,
+        message: result.ok ? this.describeBackend('wasm-worker') : result.error.hint,
       };
     }
 
@@ -452,6 +466,9 @@ export class VocalEngineTransport {
   }
 
   private async callWasmWorker<T>(method: string, payload: unknown): Promise<Result<T>> {
+    if (__APP_STATIC_WEB__) {
+      return this.requestWasmVtl<T>(method as BrowserVtlRequest['method'], (payload ?? {}) as object);
+    }
     try {
       if (!this.wasmWorker) {
         const res = await this.fetchFn(this.wasmManifestUrl);
@@ -498,10 +515,30 @@ export class VocalEngineTransport {
     }
   }
 
+  private async requestWasmVtl<T>(
+    method: BrowserVtlRequest['method'],
+    body: object,
+    options?: { signal?: AbortSignal; timeoutMs?: number },
+  ): Promise<Result<T>> {
+    if (!__APP_STATIC_WEB__) return fail({ code: 'device_unavailable', field: method, hint: '当前构建使用本机 VTL 引擎' });
+    try {
+      const { requestBrowserVtl } = await import('./browser-vtl-client');
+      const response = await requestBrowserVtl(method, body, buildTransportSignal(options?.signal, options?.timeoutMs ?? 60_000));
+      if (!response.value) return fail({ code: 'device_unavailable', field: method, hint: response.failed ?? '浏览器 VTL 未返回结果' });
+      if (response.value.ok === false) {
+        return fail(normalizeTransportError(response.value.error as Partial<CoreErrorDetail>, method, '浏览器 VTL 请求失败'));
+      }
+      return ok(response.value as T);
+    } catch (error) {
+      return fail({ code: 'device_unavailable', field: method, hint: String(error) });
+    }
+  }
+
   async fetchMetaRaw(
     speaker?: string,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<Record<string, unknown>>> {
+    if (__APP_STATIC_WEB__) return this.requestWasmVtl('meta', { speaker }, options);
     const query = speaker ? `?speaker=${encodeURIComponent(speaker)}` : '';
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/meta${query}`, {
@@ -525,6 +562,7 @@ export class VocalEngineTransport {
     body: Record<string, unknown>,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<Record<string, unknown>>> {
+    if (__APP_STATIC_WEB__) return this.requestWasmVtl('pose', body, options);
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/pose`, {
         method: 'POST',
@@ -552,6 +590,7 @@ export class VocalEngineTransport {
     body: Record<string, unknown>,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<Record<string, unknown>>> {
+    if (__APP_STATIC_WEB__) return this.requestWasmVtl('pose-batch', body, options);
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/pose-batch`, {
         method: 'POST',
@@ -582,6 +621,7 @@ export class VocalEngineTransport {
     body: VtlBatchContoursRequest,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<T>> {
+    if (__APP_STATIC_WEB__) return this.requestWasmVtl<T>('batch-contours', body, options);
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/batch-contours`, {
         method: 'POST',
@@ -609,6 +649,10 @@ export class VocalEngineTransport {
     body: Record<string, unknown>,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<VtlSynthesizeRawResult>> {
+    if (__APP_STATIC_WEB__) {
+      const result = await this.requestWasmVtl<Record<string, unknown>>('synthesize', body, options);
+      return result.ok ? ok({ kind: 'json', data: result.value }) : result;
+    }
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/synthesize`, {
         method: 'POST',
@@ -648,6 +692,7 @@ export class VocalEngineTransport {
     body: Record<string, unknown>,
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<VtlLivePullResponse>> {
+    if (__APP_STATIC_WEB__) return this.requestWasmVtl('live-pull', body, options);
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/live-pull`, {
         method: 'POST',

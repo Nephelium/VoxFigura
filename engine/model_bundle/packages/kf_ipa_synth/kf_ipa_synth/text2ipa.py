@@ -2580,33 +2580,8 @@ def _is_pinyin_token(tok: str) -> bool:
     return init_ipa is not None or bool(fin_ipas)
 
 
-def convert_text_to_timeline(
-    text: str,
-    *,
-    lang: str = "auto",
-    bpm: float = 96.0,
-    base_f0: float = 150.0,
-    tone_sandhi: bool = True,
-    add_edge_silence: bool = True,
-) -> Dict[str, Any]:
-    """Convert Chinese / English / Japanese / inline-IPA text into a synchronized timeline spec.
-
-    Returns JSON-ready dict:
-      - ok: True
-      - text, lang, bpm, base_f0, tone_sandhi
-      - syllables: [{id, text, lang, tone, tone_note, ipa_display, phone_indices, candidates, active_candidate, ...}]
-      - keyframes: [{ipa, duration_ms, f0_hz, phonation, role, syl_id}]
-      - f0_points: [{t, hz}]
-      - warnings: [str]
-    """
-    raw_text = (text or "").strip()
-    if not raw_text:
-        return {"ok": False, "error": "请输入汉字、英语、日语或 [IPA] 音标文本"}
-
-    tempo_scale = max(0.45, min(2.2, 96.0 / max(40.0, min(220.0, float(bpm)))))
-    base_f0 = max(65.0, min(420.0, float(base_f0)))
-    lang_mode = (lang or "auto").strip().lower()
-
+def _timeline_chunks(raw_text: str, lang_mode: str) -> List[Tuple[str, str]]:
+    """Tokenize and assign language runs without consulting the lexicons."""
     # Tokenize into typed chunks (preserving whitespace flag so contiguous Japanese Kanji+Kana stays grouped)
     tokens: List[Tuple[str, str, bool]] = []  # (type, val, preceded_by_space)
     i = 0
@@ -2719,6 +2694,55 @@ def convert_text_to_timeline(
             else:
                 merged.append((tokens[k][0], tokens[k][1]))
                 k += 1
+    return merged
+
+
+def _resolve_latin_pinyin(token: str, lang_mode: str) -> Optional[Dict[str, Any]]:
+    if lang_mode == "zh" or _is_pinyin_token(token):
+        return _pinyin_to_zh_candidate(token)
+    return None
+
+
+def timeline_lexicon_requirements(text: str, lang: str = "auto") -> List[str]:
+    """Report the same dictionary families as convert_text_to_timeline will use."""
+    lang_mode = (lang or "auto").strip().lower()
+    required = set()
+    for kind, token in _timeline_chunks((text or "").strip(), lang_mode):
+        if kind == "cjk":
+            required.add("mandarin")
+        elif kind == "latin" and not _resolve_latin_pinyin(token, lang_mode):
+            required.add("english")
+    return sorted(required)
+
+
+def convert_text_to_timeline(
+    text: str,
+    *,
+    lang: str = "auto",
+    bpm: float = 96.0,
+    base_f0: float = 150.0,
+    tone_sandhi: bool = True,
+    add_edge_silence: bool = True,
+) -> Dict[str, Any]:
+    """Convert Chinese / English / Japanese / inline-IPA text into a synchronized timeline spec.
+
+    Returns JSON-ready dict:
+      - ok: True
+      - text, lang, bpm, base_f0, tone_sandhi
+      - syllables: [{id, text, lang, tone, tone_note, ipa_display, phone_indices, candidates, active_candidate, ...}]
+      - keyframes: [{ipa, duration_ms, f0_hz, phonation, role, syl_id}]
+      - f0_points: [{t, hz}]
+      - warnings: [str]
+    """
+    raw_text = (text or "").strip()
+    if not raw_text:
+        return {"ok": False, "error": "请输入汉字、英语、日语或 [IPA] 音标文本"}
+
+    tempo_scale = max(0.45, min(2.2, 96.0 / max(40.0, min(220.0, float(bpm)))))
+    base_f0 = max(65.0, min(420.0, float(base_f0)))
+    lang_mode = (lang or "auto").strip().lower()
+
+    merged = _timeline_chunks(raw_text, lang_mode)
 
     # Convert merged tokens into syllable / word / accent-phrase items
     items: List[Dict[str, Any]] = []
@@ -2756,24 +2780,21 @@ def convert_text_to_timeline(
         elif ttype == "cjk":
             items.extend(_convert_zh_span(val, tone_sandhi=tone_sandhi))
         elif ttype == "latin":
-            if lang_mode == "zh" or _is_pinyin_token(val):
-                c = _pinyin_to_zh_candidate(val)
-                if c:
-                    items.append(
-                        {
-                            "text": val,
-                            "lang": "zh",
-                            "phones": list(c["phones"]),
-                            "tone": c["tone"],
-                            "base_tone": c["base_tone"],
-                            "tone_note": "",
-                            "ipa_display": c["ipa_display"],
-                            "candidates": [c],
-                            "active_candidate": 0,
-                        }
-                    )
-                else:
-                    items.append(_convert_en_word(val))
+            c = _resolve_latin_pinyin(val, lang_mode)
+            if c:
+                items.append(
+                    {
+                        "text": val,
+                        "lang": "zh",
+                        "phones": list(c["phones"]),
+                        "tone": c["tone"],
+                        "base_tone": c["base_tone"],
+                        "tone_note": "",
+                        "ipa_display": c["ipa_display"],
+                        "candidates": [c],
+                        "active_candidate": 0,
+                    }
+                )
             else:
                 items.append(_convert_en_word(val))
 

@@ -9,15 +9,6 @@ interface LocalWorkspaceFile {
   sizeKb: number;
   file?: File;
 }
-const annotationSource = rememberFiles<{
-  projectId: string;
-  baseline: import('@vocalcut/core').Clip;
-  controls: string;
-  origin?: import('@/data/workspace-transfer').WorkspaceAudio['stageOrigin'];
-  target?: import('@/data/workspace-transfer').WorkspaceAudio['stageAudioTrack'];
-  rows?: number[][];
-  speakerWavBase64?: string;
-} | null>(null);
 const localFiles = rememberFiles<LocalWorkspaceFile[]>([]);
 const loadedAnnotationRecording = rememberFiles<{
   raw: File;
@@ -30,6 +21,7 @@ const loadedAnnotationRecording = rememberFiles<{
 </script>
 
 <script setup lang="ts">
+import { annotationSource, collectEditedReferencePhoneIds, referenceForClip } from './annotation-reference-context';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { publishPanelSnapshot } from '@/data/panel-snapshots';
@@ -71,6 +63,7 @@ import {
   tractArray19ToRecord,
   tractRecordToArray19,
   useWorkbenchStore,
+  type PlayAudioOptions,
   type WorkbenchCommand,
   type SynthesisInfo,
 } from '@/stores/workbench';
@@ -124,7 +117,7 @@ import {
 } from '@/data/prosody-model';
 import { splitTextIntoSentences, type SentenceLanguage } from '@/data/sentence-compiler';
 import { synthesizeClipBySentences } from './sentence-synthesis';
-import { RECORDED_IPA_SET_ID, ipaPoseSetRevision, ipaPoseSets, loadDefaultIpaPoses, loadModelDefaultIpaPoses, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
+import { RECORDED_IPA_SET_ID, ipaPoseSetRevision, ipaPoseSets, loadDefaultIpaPoses, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
 import {
   formatVowelChartLabel,
   isRoundedVowelSymbol,
@@ -1005,6 +998,7 @@ async function compileG2pToTrack(): Promise<void> {
     && clipId === store.activeClipId.value && voiceId === store.activeVoiceId.value
     && poseSource === textPoseSource.value && rate === speechRate.value && speaker === speakerModel.value;
   compilingText.value = true;
+  if (text && poseSource === 'model' && (speaker === 'JD2' || speaker === 'JD2-2D')) prepareModelDefaultIpaSynthesis();
   try {
     if (poseSource !== 'model') await loadDefaultIpaPoses();
     if (!stillCurrent()) return;
@@ -1965,10 +1959,7 @@ async function ingestFiles(
   if (!opts?.fromDropOnCorpus && !allVcproj) return;
   for (const { file } of files) {
     if (!file.name.toLowerCase().endsWith('.vcproj')) continue;
-    const res = store.importProjectJson(await file.text());
-    if (res.ok) {
-      g2pText.value = store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? g2pText.value;
-    }
+    await loadFilesOntoTimeline([file]);
   }
 }
 
@@ -2728,12 +2719,12 @@ async function toggleLiveTractSound(): Promise<void> {
   quickAuditionRequest?.abort();
   annotationPlaybackIntent++;
   store.stopPlayback();
-  if (store.engineStatus.value !== 'python-vtl') {
-    await store.probeEngine();
-  }
-  if (store.engineStatus.value !== 'python-vtl') {
-    store.pushToast('本地 VTL 2.4 引擎未连接，无法开启实时持续发声', 'warning', 3200);
-    return;
+  if (!__APP_STATIC_WEB__ && store.engineStatus.value !== 'python-vtl') {
+    const status = await store.probeEngine();
+    if (status !== 'python-vtl') {
+      store.pushToast('本地 VTL 2.4 引擎未连接，无法开启实时持续发声', 'warning', 3200);
+      return;
+    }
   }
   if (annotationRenderMode.value === 'neural') {
     store.pushToast(
@@ -2761,16 +2752,17 @@ async function auditionCurrentTract(mode: TractAuditionMode): Promise<void> {
   store.stopPlayback();
 
   try {
-    if (store.engineStatus.value !== 'python-vtl') {
+    const synthMode = annotationRenderMode.value;
+    const browserNeural = __APP_STATIC_WEB__ && synthMode === 'neural';
+    if (!browserNeural && store.engineStatus.value !== 'python-vtl' && store.engineStatus.value !== 'wasm-vtl') {
       await store.probeEngine();
     }
     if (request.signal.aborted) return;
-    if (store.engineStatus.value !== 'python-vtl') {
+    if (!browserNeural && store.engineStatus.value !== 'python-vtl' && store.engineStatus.value !== 'wasm-vtl') {
       store.pushToast('本地引擎未连接，请先启动本地 VTL / M27 引擎', 'warning', 3200);
       return;
     }
 
-    const synthMode = annotationRenderMode.value;
     const speaker = speakerModel.value;
     const targetParams = currentDisplayedTractParams.value;
     const targetExtras = currentDisplayedTractExtras.value;
@@ -3163,7 +3155,7 @@ function applyResolvedTrajectoryPose(state: Record<string, unknown>): void {
 
 function triggerTrajectoryPrefetch(startIndex: number): void {
   const frames = displayedTractFrames.value;
-  if (!frames?.length || store.engineStatus.value !== 'python-vtl') return;
+  if (!frames?.length || (store.engineStatus.value !== 'python-vtl' && store.engineStatus.value !== 'wasm-vtl')) return;
   const safeStart = Math.max(0, Math.min(frames.length - 1, startIndex));
   const spk = speakerModel.value;
   const winStart = store.isPlaying.value ? safeStart : Math.max(0, safeStart - 8);
@@ -3216,7 +3208,7 @@ watch(
       trajectoryPrefetchAbort = null;
       trajectoryPrefetchBusy = false;
     }
-    if (frames?.length && eng === 'python-vtl') {
+    if (frames?.length && (eng === 'python-vtl' || eng === 'wasm-vtl')) {
       const idx = activeTrajectoryIndex.value >= 0 ? activeTrajectoryIndex.value : 0;
       triggerTrajectoryPrefetch(idx);
     }
@@ -3228,7 +3220,7 @@ watch(
   [activeTrajectoryIndex, scrubFallbackParams, displayedTractFrames, speakerModel, () => store.engineStatus.value],
   ([idx, fallback, frames, spk, eng]) => {
     if (idx >= 0 && frames?.[idx]) {
-      if (eng !== 'python-vtl') return;
+      if (eng !== 'python-vtl' && eng !== 'wasm-vtl') return;
       const req = buildTrajectoryPoseRequest(frames[idx], spk);
       const cached = getCachedVtlPose(req);
       if (cached) {
@@ -3250,7 +3242,7 @@ watch(
       });
       return;
     }
-    if (fallback && eng === 'python-vtl') {
+    if (fallback && (eng === 'python-vtl' || eng === 'wasm-vtl')) {
       const ex = pendingExtras.value ?? store.currentTractExtras.value;
       const req: PoseRequest = {
         speaker: spk,
@@ -3874,37 +3866,7 @@ watch(annotationRenderKey, key => {
   }
 });
 
-function collectEditedReferencePhoneIds(clip: Clip, baseline?: Clip): string[] {
-  if (!baseline) return [];
-  const baselinePhones = new Map(
-    baseline.syllable_order.flatMap((id) =>
-      (baseline.syllables[id]?.segments ?? []).map((phone) => [phone.id, phone] as const),
-    ),
-  );
-  const edited: string[] = [];
-  for (const sid of clip.syllable_order) {
-    const syl = clip.syllables[sid];
-    if (!syl) continue;
-    const poseOverrideIds = new Set(
-      (syl.overrides?.poses ?? []).map((p) => p.seg_id ?? syl.segments[p.seg_index]?.id).filter(Boolean),
-    );
-    for (const phone of syl.segments) {
-      if (phone.role === 'rest') continue;
-      const orig = baselinePhones.get(phone.id);
-      const isNewOrChanged =
-        !orig ||
-        orig.ipa !== phone.ipa ||
-        orig.voiced !== phone.voiced ||
-        JSON.stringify(orig.params) !== JSON.stringify(phone.params) ||
-        JSON.stringify(orig.stop_timing) !== JSON.stringify(phone.stop_timing) ||
-        poseOverrideIds.has(phone.id);
-      if (isNewOrChanged) edited.push(phone.id);
-    }
-  }
-  return edited;
-}
-
-async function renderCurrentAnnotation(streamPlay?: { playheadStartSmp?: number; gain?: number; voiceAutoGain?: boolean }): Promise<AnnotationRender | null> {
+async function renderCurrentAnnotation(streamPlay?: PlayAudioOptions): Promise<AnnotationRender | null> {
   const clip = activeClip.value, key = annotationRenderKey.value;
   if (!clip || !canSynthesizeAnnotation.value) {
     store.pushToast('请先编译文本或载入带音素的标注。', 'info');
@@ -3918,7 +3880,7 @@ async function renderCurrentAnnotation(streamPlay?: { playheadStartSmp?: number;
   pendingAnnotationKey.value = key;
   const job = (async () => {
     const source = returnSource.value;
-    const editedPhoneIds = collectEditedReferencePhoneIds(clip, source?.baseline);
+
     const effectiveSpkWav = store.customSpeakerAudioBase64.value ?? source?.speakerWavBase64 ?? undefined;
     const buffer = await synthesizeClipBySentences(
       store,
@@ -3939,15 +3901,7 @@ async function renderCurrentAnnotation(streamPlay?: { playheadStartSmp?: number;
               }
             }
           : undefined,
-        referenceTrack: source
-          ? {
-              frames: store.annotationTractFrames.value,
-              m27RowsPa: source.rows,
-              editedPhoneIds,
-              sourceClip: source.baseline,
-              durationSmp: source.baseline.end_smp - source.baseline.start_smp,
-            }
-          : undefined,
+        referenceTrack: referenceForClip(store.project.value, clip, store.annotationTractFrames.value),
       },
       () => annotationRenderKey.value === key,
     );
@@ -3991,7 +3945,11 @@ async function toggleTransportPlay(): Promise<void> {
     const playFromStart = !clip || store.playheadSmp.value <= clip.start_smp + msToSamples(40) || store.playheadSmp.value >= clip.end_smp - nearEndSmp;
     restartFromStart = playFromStart;
     const rendered = await renderCurrentAnnotation(
-      playFromStart && clip ? { playheadStartSmp: clip.start_smp, voiceAutoGain: synthesisGainMode.value === 'peak' } : undefined,
+      playFromStart && clip ? {
+        playheadStartSmp: clip.start_smp,
+        voiceAutoGain: synthesisGainMode.value === 'peak',
+        shouldStreamPlay: () => intent === annotationPlaybackIntent,
+      } : undefined,
     );
     if (!rendered || intent !== annotationPlaybackIntent || rendered.key !== annotationRenderKey.value) return;
     applyAnnotationRender(rendered);
@@ -4151,7 +4109,7 @@ async function playTimelineSelection(range: { startSmp?: number; endSmp?: number
   }
 
   const source = returnSource.value;
-  const editedPhoneIds = collectEditedReferencePhoneIds(clip, source?.baseline);
+
   const effectiveSpkWav = store.customSpeakerAudioBase64.value ?? source?.speakerWavBase64 ?? undefined;
   const buf = await synthesizeClipBySentences(
     store,
@@ -4170,15 +4128,7 @@ async function playTimelineSelection(range: { startSmp?: number; endSmp?: number
         voiceAutoGain: synthesisGainMode.value === 'peak',
         shouldStreamPlay: () => intent === annotationPlaybackIntent,
       },
-      referenceTrack: source
-        ? {
-            frames: store.annotationTractFrames.value,
-            m27RowsPa: source.rows,
-            editedPhoneIds,
-            sourceClip: source.baseline,
-            durationSmp: source.baseline.end_smp - source.baseline.start_smp,
-          }
-        : undefined,
+      referenceTrack: referenceForClip(store.project.value, clip, store.annotationTractFrames.value),
     },
     () => intent === annotationPlaybackIntent && activeClip.value?.id === clip.id,
   );

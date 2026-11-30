@@ -7,8 +7,12 @@
   "scripts": {
     "dev": "vite",
     "dev:hackathon": "vite --mode hackathon",
-    "build": "vite build && node scripts/check-edition.mjs public",
-    "build:hackathon": "vite build --mode hackathon && node scripts/check-edition.mjs hackathon",
+    "build:web:local": "node scripts/build-edition.mjs web-local",
+    "dev:web:local": "vite --mode web-local",
+    "dev:web": "vite --mode web",
+    "build:engine": "node scripts/build-edition.mjs public",
+    "build": "node scripts/build-edition.mjs web",
+    "build:hackathon": "node scripts/build-edition.mjs hackathon",
     "preview:hackathon": "vite preview --mode hackathon",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
@@ -24,6 +28,7 @@
     "fflate": "0.8.2",
     "katex": "0.19.1",
     "midi-file": "1.2.4",
+    "onnxruntime-web": "1.22.0",
     "three": "^0.172.0",
     "vue": "^3.5.13"
   },

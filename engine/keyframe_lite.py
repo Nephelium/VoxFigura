@@ -199,13 +199,8 @@ def default_poses(payload: Dict[str, Any]) -> Dict[str, Any]:
            for phone in phones):
         raise ValueError("默认构型查询需要 IPA 和闭塞状态")
     bank = default_pose_bank()
-    from kf_ipa_synth.baseline import kf26_and_f0_to_m27
-    from kf_ipa_synth.m27_contract import denormalize_m27, m27_to_tract19
-
     with _BANK_LOCK:
-        targets = np.stack([bank.raw_lookup_kf26(phone["ipa"], phone["closure"]) for phone in phones])
-    m27 = denormalize_m27(kf26_and_f0_to_m27(targets, np.zeros(len(targets), dtype=np.float32)))
-    return {"ok": True, "poses": m27_to_tract19(m27).tolist()}
+        return {"ok": True, "poses": bank.lookup_tract19(phones)}
 
 
 def predict(payload: Dict[str, Any]) -> Dict[str, Any]:

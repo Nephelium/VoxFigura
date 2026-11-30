@@ -45,6 +45,9 @@ import NavArtwork from '@/components/common/NavArtwork.vue';
 import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import PortableCachePanel from '@/components/settings/PortableCachePanel.vue';
+import { defineAsyncComponent } from 'vue';
+const staticWeb = __APP_STATIC_WEB__;
+const BrowserModelsPanel = staticWeb ? defineAsyncComponent(() => import('@/components/research/BrowserModelsPanel.vue')) : undefined;
 const isPortableRuntime = typeof __APP_PORTABLE__ !== 'undefined' && Boolean(__APP_PORTABLE__);
 import { computed, onMounted, ref, watch } from 'vue';
 import { BACKDROP_BLUR_MAX_PX, BACKDROP_VEIL_MAX_PCT, backdropSurfaceStyle, getSkin, isPhotoBackdrop, listBackdrops, listSkins, palettes, type BackdropId } from '@/styles/skin-registry';
@@ -146,6 +149,7 @@ const MERGED_ALIGNER_TOOLTIP =
   'Vox2Align-Lite v2 已合并至 Vox2Tract-Lite（Vox2TractAlign v4 联合模型），普通话与英语的声道反演和强制对齐已由单模型直接完成，默认无需装载。\n如需针对其他语言或方言文本进行对齐，可自行训练兼容 ONNX 对齐模型并点击「换模」挂载，启用后将自动接管对齐。';
 
 async function checkLocalModels(): Promise<void> {
+  if (staticWeb) return;
   checkingModels.value = true;
   modelMessage.value = '正在核验本地 ONNX 引擎与模型状态…';
   try {
@@ -1682,7 +1686,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div class="setting-row">
                 <div>
                   <div class="setting-k">推理计算设备</div>
-                  <div class="setting-desc">全链路已锁定纯 ONNX Runtime 本地 CPU 自适应多线程推理（长音频自动分段缓存与流式先播）</div>
+                  <div class="setting-desc">{{ staticWeb ? '模型在浏览器 Worker 中运行，音频在本机处理。' : '全链路已锁定纯 ONNX Runtime 本地 CPU 自适应多线程推理（长音频自动分段缓存与流式先播）' }}</div>
                 </div>
                 <span
                   class="tree-tag mono"
@@ -1690,7 +1694,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   title="后端接口保持完整兼容，前端推理设备当前固定为本地 CPU"
                 >
                   {{
-                    localModelsSummary.online && localModelsSummary.adaptiveThreadsHeavy
+                    staticWeb ? '浏览器 CPU · WASM' : localModelsSummary.online && localModelsSummary.adaptiveThreadsHeavy
                       ? `本地 CPU · ${localModelsSummary.adaptiveThreadsHeavy} 线程${localModelsSummary.parallelChunkWorkers && localModelsSummary.parallelChunkWorkers > 1 ? ` / ${localModelsSummary.parallelChunkWorkers} 路并行` : ''}（已锁定）`
                       : '本地 CPU · 自适应多线程（已锁定）'
                   }}
@@ -1722,7 +1726,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         </div>
 
         <!-- Core 8 Local ONNX Models + 1 Optional Dialect Aligner Slot (3x3 Grid) -->
-        <div class="panel">
+        <BrowserModelsPanel v-if="BrowserModelsPanel" />
+        <div v-else class="panel">
           <div class="p-head model-matrix-head">
             <span>本地轻量化模型矩阵（{{ LOCAL_MODEL_TOTALS.count }} 项核心 + 1 项可选方言对齐）</span>
             <div class="model-matrix-toolbar">

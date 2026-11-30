@@ -32,11 +32,17 @@ let loading: Promise<void> | undefined;
 
 export function loadDefaultIpaPoses(): Promise<void> {
   loading ??= (async () => {
-    const response = await fetch('/api/models/ipa-references/poses', { signal: AbortSignal.timeout(10000) });
-    if (!response.ok) throw new Error('录音反演构型库不可用');
-    const data = await response.json() as { poses: { symbol: string; params: number[] }[] };
+    let entries: { symbol: string; params: number[] }[];
+    if (__APP_STATIC_WEB__) {
+      const { browserModelBytes } = await import('./browser-models');
+      entries = JSON.parse(new TextDecoder().decode(await browserModelBytes('ipa-recorded-poses')));
+    } else {
+      const response = await fetch('/api/models/ipa-references/poses', { signal: AbortSignal.timeout(10000) });
+      if (!response.ok) throw new Error('录音反演构型库不可用');
+      entries = (await response.json()).poses;
+    }
     const poses: Record<string, number[]> = {};
-    for (const entry of data.poses) {
+    for (const entry of entries) {
       const key = ipaPoseKey(entry.symbol);
       if (key && poses[key] === undefined && validPose(entry.params)) poses[key] = entry.params;
     }
@@ -213,7 +219,17 @@ for (const set of ipaPoseSets.value) {
 }
 if (typeof window !== 'undefined') void loadDefaultIpaPoses();
 
+export function prepareModelDefaultIpaSynthesis(): void {
+  if (__APP_STATIC_WEB__) {
+    void import('./browser-ipa2tract').then(({ prepareBrowserIpaArticulation }) => prepareBrowserIpaArticulation()).catch(() => {});
+  }
+}
+
 export async function loadModelDefaultIpaPoses(phones: { ipa: string; closure: boolean }[]): Promise<number[][]> {
+  if (__APP_STATIC_WEB__) {
+    const { loadBrowserModelDefaultIpaPoses } = await import('./browser-ipa2tract');
+    return loadBrowserModelDefaultIpaPoses(phones, AbortSignal.timeout(60_000));
+  }
   const response = await fetch('/api/models/ipa-default-poses', {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ phones }),
     signal: AbortSignal.timeout(8000),

@@ -1,0 +1,4 @@
+*.onnx binary
+*.vfpack binary
+*.f32 binary
+canonical-ipa-poses-narrow.json -text whitespace=cr-at-eol

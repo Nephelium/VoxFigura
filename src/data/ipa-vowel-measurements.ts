@@ -107,13 +107,20 @@ export function loadVowelMeasurements(mode: VowelReferenceMode, speaker: string)
   const prior = database.get(key);
   if (prior) return prior;
   const result = (async () => {
-    const query = new URLSearchParams({ source: mode });
-    if (mode === 'transfer') query.set('speaker', speaker);
-    const response = await fetch('/api/models/ipa-references/vowel-formants?' + query, {
-      signal: AbortSignal.timeout(mode === 'transfer' ? 120000 : 8000),
-    });
-    if (!response.ok) throw new Error(mode === 'transfer' ? '本机 VTL 元音参考不可用' : '本机实录元音测量不可用');
-    const content = await response.json() as Partial<VowelMeasurements>;
+    let content: Partial<VowelMeasurements>;
+    if (__APP_STATIC_WEB__) {
+      const { browserModelBytes } = await import('./browser-models');
+      const id = mode === 'recorded' ? 'formants-recorded' : 'formants-transfer-' + speaker;
+      content = JSON.parse(new TextDecoder().decode(await browserModelBytes(id)));
+    } else {
+      const query = new URLSearchParams({ source: mode });
+      if (mode === 'transfer') query.set('speaker', speaker);
+      const response = await fetch('/api/models/ipa-references/vowel-formants?' + query, {
+        signal: AbortSignal.timeout(mode === 'transfer' ? 120000 : 8000),
+      });
+      if (!response.ok) throw new Error(mode === 'transfer' ? '本机 VTL 元音参考不可用' : '本机实录元音测量不可用');
+      content = await response.json() as Partial<VowelMeasurements>;
+    }
     if (!Array.isArray(content.records)
       || (mode === 'transfer' && (content.speaker !== speaker || content.section_count !== 65 || content.method !== 'vtl-hf-textgrid-core-v1'))) {
       throw new Error('元音参考数据与当前解剖模型不匹配');

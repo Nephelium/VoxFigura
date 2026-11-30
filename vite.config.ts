@@ -1,6 +1,8 @@
 import { readFileSync, readdirSync, createReadStream } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
+import { browserModelPack } from './scripts/browser-model-pack';
+import { browserVtlRuntime } from './scripts/browser-vtl-runtime';
 import vue from '@vitejs/plugin-vue';
 
 const localPath = (relativePath: string) => fileURLToPath(new URL(relativePath, import.meta.url));
@@ -49,8 +51,13 @@ function rewriteHtmlBase(base: string): Plugin {
   };
 }
 
-export default defineConfig(({ mode }) => {
+export default defineConfig(({ mode, isPreview }) => {
   const base = resolveBaseUrl();
+  const staticWeb = mode === 'web' || mode === 'web-local';
+  const webHeaders = staticWeb ? {
+    'Cross-Origin-Opener-Policy': 'same-origin',
+    'Cross-Origin-Embedder-Policy': 'credentialless',
+  } : undefined;
   const contest = mode === 'hackathon';
   const edition = contest
     ? { name: 'hackathon', entry: './src/editions/hackathon/index.ts', devPort: 5174, previewPort: 4174, proxyPort: 3002 }
@@ -61,11 +68,12 @@ export default defineConfig(({ mode }) => {
     envDir: false,
     define: {
       __APP_VERSION__: JSON.stringify(pkgVersion),
+      __APP_STATIC_WEB__: JSON.stringify(staticWeb),
       __APP_EDITION__: JSON.stringify(edition.name),
       __APP_PORTABLE__: JSON.stringify(process.env.VOCALCUT_PORTABLE === '1'),
     },
     cacheDir: contest ? 'node_modules/.vite-contest' : `node_modules/.vite-${edition.name}`,
-    plugins: [vue(), rewriteHtmlBase(base), ...(contest ? [contestAssets()] : [])],
+    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets()] : [])],
     resolve: {
       alias: {
         '@': localPath('./src'),
@@ -75,13 +83,14 @@ export default defineConfig(({ mode }) => {
         '@vocalcut/model-adapters': localPath('./packages/model-adapters/src/index.ts'),
       },
     },
-    build: { outDir: `dist-${edition.name}`, emptyOutDir: true },
-    preview: { host: '127.0.0.1', port: edition.previewPort },
+    build: { outDir: mode === 'web-local' ? '.cache/web-local' : mode === 'public' ? 'dist-public-engine' : `dist-${edition.name}`, emptyOutDir: true },
+    preview: { host: '127.0.0.1', port: edition.previewPort, headers: webHeaders },
     server: {
       host: '127.0.0.1',
       port: edition.devPort,
+      headers: webHeaders,
       fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.zhihu-author-defaults.local.json', ...restrictedEditionPaths] },
-      proxy: { '/api': { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true } },
+      proxy: staticWeb ? undefined : { '/api': { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true } },
     },
   };
 });

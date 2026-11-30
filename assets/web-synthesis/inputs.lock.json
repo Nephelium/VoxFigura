@@ -1,0 +1,52 @@
+{
+  "IPA2Tract-Lite": {
+    "extension": "onnx",
+    "bytes": 8576050,
+    "sha256": "5e535d89e2bca2a3c25375807bfaab4dafa10bdccc800681048da41ad892f4bb"
+  },
+  "Text2Prosody-Lite": {
+    "extension": "onnx",
+    "bytes": 4069977,
+    "sha256": "12b8244a0991f04c562d717f852619f66dbcb4a6a3fb120ac0f74e9aaebfdeb1"
+  },
+  "Tract2Area-Proxy": {
+    "extension": "onnx",
+    "bytes": 921876,
+    "sha256": "9ba2eef32b4d12c539142ae19e9e512bb4cf572eef82e621125b8f0dd4805f3c"
+  },
+  "Tract2Vox-Lite": {
+    "extension": "onnx",
+    "bytes": 28900494,
+    "sha256": "3c9a34c3a3da6be87472096e554552f1bf542a0e253762276a4d666f73c7cfdf"
+  },
+  "canonical-ipa-poses-narrow": {
+    "extension": "json",
+    "bytes": 204703,
+    "sha256": "eca3be86e9c16d4cda552f7755b5231472c901eaddc0d05828317565022151fb"
+  },
+  "default-ipa-poses": {
+    "extension": "vfpack",
+    "bytes": 52436,
+    "sha256": "775504342d6b631689059fcd4f5e0cad5ebc4842be199247e855ba08fb4a94f4"
+  },
+  "phonetic-lexicon-mandarin": {
+    "extension": "vfpack",
+    "bytes": 2570376,
+    "sha256": "1178eef53b05c0abcf874ca5762547535e9bb35267c51f5a97cffaf0735686f3"
+  },
+  "phonetic-lexicon-english": {
+    "extension": "vfpack",
+    "bytes": 1524042,
+    "sha256": "33ca426e0d7d4ae99b51fca6586ec600078daf0a179ae65d3ba20bc915c0c9fd"
+  },
+  "tract2vox-noise": {
+    "extension": "f32",
+    "bytes": 803520,
+    "sha256": "4c19a0d1d7fb513f2ef84f6bee72112420d13d75c991c29145f32777100c5bac"
+  },
+  "synthesis-preview-embedding": {
+    "extension": "f32",
+    "bytes": 2048,
+    "sha256": "b38a5b5bce8891ef88cae0f0fff0f69fc495289a82f4fd2f29ae19f36f566779"
+  }
+}

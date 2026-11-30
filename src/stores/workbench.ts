@@ -1,3 +1,4 @@
+import { renderSpeakerF0 } from '@/components/research/annotation-reference-context';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { resolveVtlPose, vtlPoseKey, type PoseRequest, type TongueRootGesture } from '@/data/vtl-pose-client';
 import { stageLayer } from '@/components/studio/nle-timeline';
@@ -7,7 +8,7 @@ import {
   type AnnotationIpaPoseSource,
 } from '@/components/research/annotation-audio';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
-import { applyPeakAudioGain, defaultVoiceRenderMode, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
+import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
 import { effectiveSpeakerBaseF0Hz, speakerReferenceAudio, speakerReferenceName } from '@/data/synthesis-speaker';
 import { createVoicePlaybackBus, measureVoicePlaybackGain, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { syncLocalModelsSilently } from '@/data/local-models';
@@ -205,8 +206,17 @@ export interface StreamPlaybackChain {
   streamStartTime: number;
   started: boolean;
   prevGainNode: GainNode | null;
-  lastScheduledNode: AudioBufferSourceNode | null;
+  scheduledEndTime: number;
+  scheduledThroughSmp: number;
+  scheduledChunks: { when: number; startSmp: number; endSmp: number }[];
   finished: boolean;
+}
+
+export function createStreamPlaybackChain(totalSamples: number, finalWindow = false): StreamPlaybackChain {
+  return {
+    totalSamples, finalWindow, windowOffsetSmp: 0, activeSeq: 0, streamStartTime: 0,
+    started: false, prevGainNode: null, scheduledEndTime: 0, scheduledThroughSmp: 0, scheduledChunks: [], finished: false,
+  };
 }
 
 export interface SynthesizeRangeOptions {
@@ -233,7 +243,7 @@ export interface SynthesizeRangeOptions {
   referenceTrack?: AnnotationControlReference;
   ipaPoseSource?: AnnotationIpaPoseSource;
   speakerWavBase64?: string | null;
-  /** When set on long (>4 s) neural or physical synthesis, streams first chunk into Web Audio immediately while remaining chunks finish in parallel. */
+  /** Start Web Audio as chunks arrive for supported long or chained synthesis. */
   streamPlay?: PlayAudioOptions;
   /** Optional callback notified as soon as streaming synthesis metadata delivers the 50 Hz tract trajectory. */
   onStreamTractFrames?: (frames: AnnotationTractFrame[]) => void;
@@ -785,13 +795,14 @@ export interface WorkbenchStore {
     opts?: {
       mode?: VoiceRenderMode;
       audioGain?: SynthesisGainMode;
-      streamPlayed?: boolean;
+      streamChain?: StreamPlaybackChain;
       applyPeakGain?: boolean;
     },
   ) => void;
   wasStreamPlayed: (buffer: AudioBuffer) => boolean;
   consumeStreamPlayed: (buffer: AudioBuffer) => boolean;
-  markStreamPlayed: (buffer: AudioBuffer) => void;
+  markStreamPlayed: (buffer: AudioBuffer, chain?: StreamPlaybackChain) => void;
+  stopStreamPlayback: (chain: StreamPlaybackChain) => void;
   playAudioBuffer: (buf?: AudioBuffer | null, opts?: PlayAudioOptions) => Promise<void>;
   stopPlayback: () => void;
 
@@ -837,9 +848,6 @@ function createWorkbenchStore(): WorkbenchStore {
 
   // Workspaces & overlays
   const activeWorkspace = ref<WorkspaceId>(initialWorkspace);
-  watch([activeWorkspace, () => project.value.voices[activeVoiceId.value]?.speaker], () => {
-    defaultVoiceRenderMode.value = 'neural';
-  }, { immediate: true });
   const researchTab = ref<ResearchTabId>('main');
   const studioTab = ref<StudioTabId>('stage');
   const activeOverlay = ref<OverlayViewId>('none');
@@ -2514,14 +2522,16 @@ function createWorkbenchStore(): WorkbenchStore {
     if (activeProbePromise) return activeProbePromise;
     engineStatus.value = 'checking';
     activeProbePromise = (async () => {
-      const metaRes = await defaultVtlTransport.fetchMetaRaw(undefined, { timeoutMs: 4000 });
+      const speaker = project.value.voices[activeVoiceId.value]?.speaker ?? 'JD2';
+      const metaRes = await defaultVtlTransport.fetchMetaRaw(speaker, { timeoutMs: __APP_STATIC_WEB__ ? 60_000 : 4000 });
       if (metaRes.ok) {
         const meta = metaRes.value;
         engineMeta.value = (meta.metadata as Record<string, unknown>) ?? meta;
-        engineStatus.value = 'python-vtl';
-        void syncLocalModelsSilently();
+        const status = __APP_STATIC_WEB__ ? 'wasm-vtl' : 'python-vtl';
+        engineStatus.value = status;
+        if (!__APP_STATIC_WEB__) void syncLocalModelsSilently();
         await requestVtlPose(currentTractParams.value);
-        return 'python-vtl';
+        return status;
       }
       engineStatus.value = 'prewarm-fallback';
       return 'prewarm-fallback';
@@ -2552,10 +2562,20 @@ function createWorkbenchStore(): WorkbenchStore {
         const json = await resolveVtlPose(job.input);
         if (json) {
           state = (json.state as Record<string,unknown>) ?? json;
-          if (mayPublishPose(job.input.speaker) && state !== currentTractState.value) {
-            if (json.metadata && typeof json.metadata==='object') engineMeta.value=json.metadata as Record<string,unknown>;
-            currentTractState.value=state;
-            currentMetrics.value=metricsFromVtlSnapshot(state===json?state:{...json,...state},computeAnalyticalMetrics(job.params));
+          const speaker = job.input.speaker;
+          if (mayPublishPose(speaker) && state !== currentTractState.value) {
+            let metadata = json.metadata && typeof json.metadata === 'object'
+              ? json.metadata as Record<string, unknown>
+              : engineMeta.value;
+            if (metadata?.speaker !== speaker) {
+              const response = await defaultVtlTransport.fetchMetaRaw(speaker);
+              if (response.ok) metadata = (response.value.metadata as Record<string, unknown>) ?? response.value;
+            }
+            if (metadata?.speaker === speaker && mayPublishPose(speaker)) {
+              engineMeta.value = metadata;
+              currentTractState.value = state;
+              currentMetrics.value = metricsFromVtlSnapshot(state === json ? state : { ...json, ...state }, computeAnalyticalMetrics(job.params));
+            }
           }
         }
         job.settle(state);
@@ -2604,6 +2624,121 @@ function createWorkbenchStore(): WorkbenchStore {
     return resolved;
   };
 
+  const createStreamPlayback = (
+    ctx: AudioContext,
+    playback: PlayAudioOptions,
+    state: StreamPlaybackChain,
+    isCurrent: () => boolean,
+  ) => {
+    const requestedSeq = playbackSeq;
+    const windowOffsetSmp = state.windowOffsetSmp;
+    let windowOverlapSmp = state.windowOverlapSmp ?? 0;
+    const baseGain = playback.gain ?? 1;
+    const playheadStart = playback.playheadStartSmp;
+    const isActive = () => state.started && state.activeSeq === playbackSeq;
+
+    function endIfDrained() {
+      if (!state.finished || !isActive() || activeStreamNodes.length || !isPlaying.value) return;
+      if (playbackFrame) cancelAnimationFrame(playbackFrame);
+      playbackFrame = 0;
+      if (playheadStart !== undefined) playheadSmp.value = playheadStart + state.totalSamples;
+      isPlaying.value = false;
+      releaseVoiceGainBus(true);
+      playback.onEnded?.();
+    }
+
+    function append(samples: Float32Array<ArrayBuffer>, sampleRate: number, startSample: number, overlapLeftSamples: number) {
+      const chunkStartSmp = windowOffsetSmp + startSample;
+      if (!samples.length || !isCurrent() || playback.shouldStreamPlay?.() === false
+        || (state.activeSeq || requestedSeq) !== playbackSeq || ctx.state !== 'running') return;
+      if (chunkStartSmp > state.scheduledThroughSmp) return;
+      if (!state.started) {
+        stopPlayback();
+        state.activeSeq = ++playbackSeq;
+        state.started = true;
+        state.streamStartTime = ctx.currentTime + 0.025;
+        isPlaying.value = true;
+        if (playheadStart !== undefined) {
+          playheadSmp.value = playheadStart;
+          let chunkIndex = 0;
+          const advance = () => {
+            if (!isActive() || !isPlaying.value) return;
+            const now = ctx.currentTime;
+            while ((state.scheduledChunks[chunkIndex + 1]?.when ?? Infinity) <= now) chunkIndex++;
+            const chunk = state.scheduledChunks[chunkIndex];
+            if (chunk) {
+              const elapsed = Math.round(Math.max(0, now - chunk.when) * SAMPLE_RATE_HZ);
+              const cursor = Math.min(state.totalSamples, chunk.endSmp, chunk.startSmp + elapsed);
+              playheadSmp.value = Math.max(playheadSmp.value, playheadStart + cursor);
+            }
+            playbackFrame = requestAnimationFrame(advance);
+          };
+          playbackFrame = requestAnimationFrame(advance);
+        }
+      }
+
+      const requestedOverlap = state.prevGainNode ? Math.min(samples.length, overlapLeftSamples || windowOverlapSmp) : 0;
+      windowOverlapSmp = 0;
+      const intended = state.streamStartTime + windowOffsetSmp / SAMPLE_RATE_HZ + startSample / sampleRate;
+      const when = Math.max(ctx.currentTime + 0.005, intended, state.scheduledEndTime - requestedOverlap / sampleRate);
+      const overlapSamples = Math.max(0, Math.min(requestedOverlap, Math.round((state.scheduledEndTime - when) * sampleRate)));
+      const trimStart = requestedOverlap - overlapSamples;
+      const playable = samples.subarray(trimStart);
+      if (!playable.length) return;
+
+      const chunkBuffer = ctx.createBuffer(1, playable.length, sampleRate);
+      chunkBuffer.copyToChannel(playable, 0);
+      const source = ctx.createBufferSource();
+      source.buffer = chunkBuffer;
+      const gainNode = ctx.createGain();
+      source.connect(gainNode);
+      if (playback.voiceAutoGain) {
+        const bus = activeVoiceGainBus ??= { ...createVoicePlaybackBus(ctx), measured: false };
+        if (!bus.measured) {
+          const gain = measureVoicePlaybackGain([playable], sampleRate);
+          if (gain !== undefined) {
+            bus.input.gain.value = gain;
+            bus.measured = true;
+          }
+        }
+        gainNode.connect(bus.input);
+      } else gainNode.connect(ctx.destination);
+
+      if (overlapSamples > 0 && state.prevGainNode) {
+        const overlap = overlapSamples / sampleRate;
+        state.prevGainNode.gain.setValueAtTime(baseGain, when);
+        state.prevGainNode.gain.linearRampToValueAtTime(0, when + overlap);
+        gainNode.gain.setValueAtTime(0, when);
+        gainNode.gain.linearRampToValueAtTime(baseGain, when + overlap);
+      } else {
+        gainNode.gain.setValueAtTime(baseGain, when);
+      }
+      state.prevGainNode = gainNode;
+      state.scheduledEndTime = when + chunkBuffer.duration;
+      state.scheduledThroughSmp = Math.max(state.scheduledThroughSmp, chunkStartSmp + samples.length);
+      state.scheduledChunks.push({ when, startSmp: chunkStartSmp + trimStart, endSmp: chunkStartSmp + samples.length });
+      activeStreamNodes.push(source);
+      source.onended = () => {
+        source.disconnect();
+        gainNode.disconnect();
+        activeStreamNodes = activeStreamNodes.filter(node => node !== source);
+        endIfDrained();
+      };
+      source.start(when);
+    }
+
+    return {
+      state,
+      append,
+      isActive,
+      completedPlayback: () => isActive() && state.scheduledThroughSmp >= state.totalSamples,
+      finish() {
+        if (state.finalWindow) state.finished = true;
+        endIfDrained();
+      },
+    };
+  };
+
   const synthesizeRange = async (opts: SynthesizeRangeOptions = {}): Promise<AudioBuffer | null> => {
     if (opts.signal?.aborted) return null;
     const isMainTrack = opts.cacheWaveform !== false;
@@ -2614,6 +2749,7 @@ function createWorkbenchStore(): WorkbenchStore {
     if (!ctx) return null;
     const synthController = new AbortController();
     const abortSynthesis = () => synthController.abort();
+    let streamPlayback: ReturnType<typeof createStreamPlayback> | undefined;
     opts.signal?.addEventListener('abort', abortSynthesis, { once: true });
     let timedOut = false;
     const timeoutId = window.setTimeout(() => {
@@ -2639,9 +2775,10 @@ function createWorkbenchStore(): WorkbenchStore {
     const tractExtras = opts.tractExtras ?? currentTractExtras.value;
 
     try {
-      if (engineStatus.value === 'prewarm-fallback' || engineStatus.value === 'checking') await probeEngine();
+      const browserNeural = __APP_STATIC_WEB__ && mode === 'neural';
+      if (!browserNeural && (engineStatus.value === 'prewarm-fallback' || engineStatus.value === 'checking')) await probeEngine();
       // Render through the selected local adapter.
-      if (engineStatus.value === 'python-vtl') {
+      if (browserNeural || engineStatus.value === 'python-vtl' || (mode === 'physical' && engineStatus.value === 'wasm-vtl')) {
         const activeVoice = project.value.voices[activeVoiceId.value];
         const durationSec = (opts.durationMs ?? 620) / 1000;
         const stepHz = 50; // 48000 % 50 === 0 exact; matches 50 Hz frame rate
@@ -2698,7 +2835,7 @@ function createWorkbenchStore(): WorkbenchStore {
             releaseTract: neutralFallbackTract,
             lipWidth: DEFAULT_TRACT_EXTRAS.lip_width,
             larynxHeight: DEFAULT_TRACT_EXTRAS.larynx_height,
-          }, opts.referenceTrack, opts.ipaPoseSource, mode === 'neural' ? effectiveSpeakerBaseF0Hz.value : undefined);
+          }, opts.referenceTrack, opts.ipaPoseSource, renderSpeakerF0(mode));
           if (!plan.ok) {
             pushToast(plan.error.hint, 'warning');
             return null;
@@ -2712,36 +2849,82 @@ function createWorkbenchStore(): WorkbenchStore {
           body.speaker_wav_base64 = spkWav;
         }
 
-        // Streaming first-chunk playback for long (>4 s) neural or physical VTL synthesis
-        const chain = opts.streamChain;
-        const wantStream = Boolean(
-          opts.streamPlay
-          && (mode === 'neural' || mode === 'physical')
-          && typeof body.sample_count === 'number'
-          && (body.sample_count > 4 * SAMPLE_RATE_HZ || Boolean(chain)),
-        );
-        if (wantStream && opts.streamPlay) {
+        const isCurrent = () => generation === audioGeneration && !synthController.signal.aborted
+          && (opts.mode !== undefined || mode === voiceRenderMode.value)
+          && (opts.audioGain !== undefined || audioGain === synthesisGainMode.value);
+        const sampleCount = body.sample_count;
+        if (opts.streamPlay && (browserNeural || !__APP_STATIC_WEB__)
+          && typeof sampleCount === 'number' && (sampleCount > 4 * SAMPLE_RATE_HZ || opts.streamChain)) {
+          streamPlayback = createStreamPlayback(
+            ctx, opts.streamPlay, opts.streamChain ?? createStreamPlaybackChain(sampleCount, true), isCurrent,
+          );
+          if (ctx.state === 'suspended') {
+            try { await ctx.resume(); } catch { /* allow the complete audio buffer to be rendered */ }
+          }
+        }
+        const playback = streamPlayback;
+
+        if (__APP_STATIC_WEB__ && mode === 'neural') {
+          const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
+          const rendered = await synthesizeBrowserDense(
+            { ...body, audio_gain: audioGain }, ctx, synthController.signal,
+            playback ? ({ samples, startSample, overlapLeftSamples }) =>
+              playback.append(samples, SAMPLE_RATE_HZ, startSample, overlapLeftSamples) : undefined,
+            playback && opts.onStreamTractFrames && typeof sampleCount === 'number' ? rows => {
+              if (isCurrent()) {
+                const frames = synthesisTractFrames(undefined, rows, sampleCount);
+                if (frames?.length) opts.onStreamTractFrames?.(frames);
+              }
+            } : undefined,
+          );
+          if (!isCurrent()) {
+            if (playback?.isActive()) stopPlayback();
+            return null;
+          }
+          const { buffer, rows } = rendered;
+          const missing = rendered.articulation?.missing_recorded_articulation;
+          if (missing?.length) {
+            pushToast(missing.map(ipa => '[' + ipa + ']').join('、') + ' 暂无适用的动态参考，已按标注合成', 'warning', 4500);
+          }
+          generatedVoiceModes.set(buffer, mode);
+          generatedGainModes.set(buffer, audioGain);
+          renderedSynthesisInfo.set(buffer, {
+            mode,
+            sourceBadge: rendered.customSpeaker ? 'Tract2Vox-Lite · 浏览器自定义音色' : 'Tract2Vox-Lite · 浏览器',
+            device: 'cpu',
+            modelMs: rendered.modelMs,
+            m27RowsPa: rows,
+            articulationModel: rendered.articulation?.articulation_model,
+            articulationFrames50Hz: rendered.articulation?.articulation_frames_50hz,
+            protectedIpaPoses: rendered.articulation?.protected_ipa_poses,
+            recordedArticulation: rendered.articulation?.recorded_articulation,
+            ignoredGeometryFields: rendered.ignoredGeometryFields,
+            chunkStats: rendered.chunkStats,
+            ...(opts.annotation ? { articulationSource: body.articulation_source === 'reference' ? 'reference' : 'annotation' } as const : {}),
+            ...(typeof body.sample_count === 'number'
+              ? { tractFrames: synthesisTractFrames(undefined, rows, body.sample_count) }
+              : {}),
+          });
+          playback?.finish();
+          if (playback?.completedPlayback()) streamPlayedBuffers.add(buffer);
+          if (opts.cacheWaveform !== false) {
+            lastAudioBuffer.value = buffer;
+            if (opts.annotation) {
+              annotationAudioOffsetSmp.value = startSmp;
+              annotationAudioBuffer.value = buffer;
+            }
+          }
+          return buffer;
+        }
+
+        if (playback) {
           const streamResp = await defaultVtlTransport.requestSynthesizeStream(
             { ...body, audio_gain: audioGain },
             { signal: synthController.signal },
           );
-          if (generation !== audioGeneration || synthController.signal.aborted) return null;
+          if (!isCurrent()) return null;
           const streamCt = (streamResp.headers.get('content-type') ?? '').toLowerCase();
           if (streamResp.ok && streamCt.includes('application/x-ndjson') && streamResp.body) {
-            let activeSeq: number;
-            if (chain && chain.activeSeq !== 0) {
-              activeSeq = chain.activeSeq;
-            } else if (opts.streamPlay.shouldStreamPlay?.() === false) {
-              activeSeq = -1;
-              if (chain) chain.activeSeq = activeSeq;
-            } else {
-              stopPlayback();
-              activeSeq = ++playbackSeq;
-              if (chain) chain.activeSeq = activeSeq;
-            }
-            if (ctx.state === 'suspended') {
-              try { await ctx.resume(); } catch { /* continue decoding */ }
-            }
             const reader = streamResp.body.getReader();
             const decoder = new TextDecoder();
             let lineBuf = '';
@@ -2749,24 +2932,20 @@ function createWorkbenchStore(): WorkbenchStore {
             let sampleRate: number = SAMPLE_RATE_HZ;
             let fullPcm: Float32Array<ArrayBuffer> | null = null;
             let details: SynthesisInfo = { mode, sourceBadge: voiceRenderLabels[mode], device: 'cpu' };
-            let streamStartTime = chain ? chain.streamStartTime : 0;
-            let startedAudio = chain ? chain.started : false;
-            let prevGainNode: GainNode | null = chain ? chain.prevGainNode : null;
-            let lastScheduledNode: AudioBufferSourceNode | null = chain ? chain.lastScheduledNode : null;
-            let streamFinished = false;
-            let streamFinalPlayheadSmp: number | undefined;
-            const windowOffsetSmp = chain ? chain.windowOffsetSmp : 0;
-            let pendingWindowOverlap = chain?.windowOverlapSmp ?? 0;
-            const streamOpts = opts.streamPlay;
-            const baseGain = streamOpts.gain ?? 1;
+            let writtenSamples = 0;
+            let receivedDone = false;
 
             const processEvent = (evt: Record<string, unknown>): void => {
-              if (generation !== audioGeneration || synthController.signal.aborted) return;
+              if (!isCurrent()) return;
               const etype = evt.type;
               if (etype === 'meta') {
                 totalSamples = typeof evt.total_samples === 'number' ? evt.total_samples : totalSamples;
                 sampleRate = typeof evt.sample_rate_hz === 'number' ? evt.sample_rate_hz : SAMPLE_RATE_HZ;
-                fullPcm = new Float32Array(Math.max(1, totalSamples));
+                if (fullPcm || !Number.isSafeInteger(totalSamples) || totalSamples < 1 || sampleRate !== SAMPLE_RATE_HZ) {
+                  throw new Error('本地合成流返回了无效的采样信息。');
+                }
+                fullPcm = new Float32Array(totalSamples);
+                if (!opts.streamChain) playback.state.totalSamples = totalSamples;
                 const m27Rows = Array.isArray(evt.m27_control_50hz_pa) ? (evt.m27_control_50hz_pa as number[][]) : undefined;
                 const tractRows = Array.isArray(evt.tract_control_50hz) ? (evt.tract_control_50hz as number[][]) : undefined;
                 const resolvedMode: VoiceRenderMode = evt.synth_mode === 'physical' ? 'physical' : mode;
@@ -2795,10 +2974,11 @@ function createWorkbenchStore(): WorkbenchStore {
                 return;
               }
               if (etype === 'chunk' && typeof evt.pcm_i16_b64 === 'string') {
-                if (!fullPcm) fullPcm = new Float32Array(Math.max(1, totalSamples));
+                if (!fullPcm || receivedDone) throw new Error('本地合成流音频块顺序错误。');
                 const bin = atob(evt.pcm_i16_b64);
                 const rawBytes = new Uint8Array(bin.length);
                 for (let i = 0; i < bin.length; i++) rawBytes[i] = bin.charCodeAt(i);
+                if (rawBytes.byteLength % 2 !== 0) throw new Error('本地合成流返回了无效的 PCM 音频块。');
                 const i16 = new Int16Array(rawBytes.buffer);
                 const floats = new Float32Array(i16.length);
                 for (let i = 0; i < i16.length; i++) floats[i] = i16[i] / 32768;
@@ -2806,107 +2986,26 @@ function createWorkbenchStore(): WorkbenchStore {
                 const startSmpChunk = typeof evt.start_sample === 'number' ? evt.start_sample : 0;
                 const overlapL = typeof evt.overlap_left_samples === 'number' ? evt.overlap_left_samples : 0;
 
-                // Assemble into full buffer with cosine crossfade across overlap zone
-                const copyLen = Math.min(floats.length, Math.max(0, fullPcm.length - startSmpChunk));
-                if (overlapL > 0 && overlapL <= copyLen) {
-                  for (let k = 0; k < overlapL; k++) {
-                    const w = 0.5 * (1 - Math.cos((Math.PI * (k + 0.5)) / overlapL));
-                    fullPcm[startSmpChunk + k] = fullPcm[startSmpChunk + k] * (1 - w) + floats[k] * w;
-                  }
-                  fullPcm.set(floats.subarray(overlapL, copyLen), startSmpChunk + overlapL);
-                } else if (copyLen > 0) {
-                  fullPcm.set(floats.subarray(0, copyLen), startSmpChunk);
+                const endSample = startSmpChunk + floats.length;
+                if (!Number.isSafeInteger(startSmpChunk) || startSmpChunk < 0
+                  || startSmpChunk !== writtenSamples - overlapL || endSample <= writtenSamples
+                  || endSample > fullPcm.length || !Number.isSafeInteger(overlapL)
+                  || overlapL < 0 || overlapL > floats.length
+                  || (evt.sample_count !== undefined && evt.sample_count !== floats.length)) {
+                  throw new Error('本地合成流返回了不连续的音频块。');
                 }
 
-                // Schedule sample-accurate gapless Web Audio playback immediately if not stopped
-                if (activeSeq === playbackSeq && streamOpts.shouldStreamPlay?.() !== false && floats.length > 0) {
-                  const chunkBuf = ctx.createBuffer(1, floats.length, sampleRate);
-                  chunkBuf.copyToChannel(floats, 0);
-                  const src = ctx.createBufferSource();
-                  src.buffer = chunkBuf;
-                  const gNode = ctx.createGain();
-                  src.connect(gNode);
-                  if (streamOpts.voiceAutoGain) {
-                    const bus = activeVoiceGainBus ??= { ...createVoicePlaybackBus(ctx), measured: false };
-                    if (!bus.measured) {
-                      const gain = measureVoicePlaybackGain([floats], sampleRate);
-                      if (gain !== undefined) {
-                        bus.input.gain.value = gain;
-                        bus.measured = true;
-                      }
-                    }
-                    gNode.connect(bus.input);
-                  } else gNode.connect(ctx.destination);
-
-                  if (!startedAudio) {
-                    startedAudio = true;
-                    streamStartTime = ctx.currentTime + 0.025;
-                    if (chain) {
-                      chain.started = true;
-                      chain.streamStartTime = streamStartTime;
-                    }
-                    isPlaying.value = true;
-                    const phStart = streamOpts.playheadStartSmp;
-                    const totalDurSec = (chain ? chain.totalSamples : totalSamples) / sampleRate;
-                    if (phStart !== undefined) {
-                      streamFinalPlayheadSmp = phStart + Math.round(totalDurSec * SAMPLE_RATE_HZ);
-                      playheadSmp.value = phStart;
-                      const advance = () => {
-                        if (activeSeq !== playbackSeq || !isPlaying.value) return;
-                        const elapsed = Math.max(0, ctx.currentTime - streamStartTime);
-                        playheadSmp.value = phStart + Math.round(Math.min(totalDurSec, elapsed) * SAMPLE_RATE_HZ);
-                        if (elapsed < totalDurSec) {
-                          playbackFrame = requestAnimationFrame(advance);
-                        }
-                      };
-                      playbackFrame = requestAnimationFrame(advance);
-                    }
-                  }
-
-                  const effectiveOverlap = overlapL > 0 ? overlapL : pendingWindowOverlap;
-                  pendingWindowOverlap = 0;
-                  const idealWhen = streamStartTime + (windowOffsetSmp + startSmpChunk) / sampleRate;
-                  const when = Math.max(ctx.currentTime + 0.005, idealWhen);
-                  if (effectiveOverlap > 0 && prevGainNode) {
-                    const ovSec = effectiveOverlap / sampleRate;
-                    prevGainNode.gain.setValueAtTime(baseGain, when);
-                    prevGainNode.gain.linearRampToValueAtTime(0, when + ovSec);
-                    gNode.gain.setValueAtTime(0, when);
-                    gNode.gain.linearRampToValueAtTime(baseGain, when + ovSec);
-                  } else {
-                    gNode.gain.setValueAtTime(baseGain, when);
-                  }
-                  prevGainNode = gNode;
-                  lastScheduledNode = src;
-                  if (chain) {
-                    chain.prevGainNode = gNode;
-                    chain.lastScheduledNode = src;
-                  }
-                  activeStreamNodes.push(src);
-                  src.onended = () => {
-                    src.disconnect();
-                    gNode.disconnect();
-                    activeStreamNodes = activeStreamNodes.filter((n) => n !== src);
-                    const doneNow = chain ? chain.finished : streamFinished;
-                    const lastNodeNow = chain ? chain.lastScheduledNode : lastScheduledNode;
-                    if (doneNow && activeSeq === playbackSeq && lastNodeNow === src) {
-                      if (playbackFrame) cancelAnimationFrame(playbackFrame);
-                      playbackFrame = 0;
-                      if (streamFinalPlayheadSmp !== undefined) playheadSmp.value = streamFinalPlayheadSmp;
-                      isPlaying.value = false;
-                      releaseVoiceGainBus(true);
-                      streamOpts.onEnded?.();
-                    }
-                  };
-                  src.start(when);
+                for (let k = 0; k < overlapL; k++) {
+                  const weight = 0.5 * (1 - Math.cos((Math.PI * (k + 0.5)) / overlapL));
+                  fullPcm[startSmpChunk + k] = fullPcm[startSmpChunk + k] * (1 - weight) + floats[k] * weight;
                 }
+                fullPcm.set(floats.subarray(overlapL), startSmpChunk + overlapL);
+                writtenSamples = endSample;
+                playback.append(floats, sampleRate, startSmpChunk, overlapL);
                 return;
               }
-              if (etype === 'done') {
-                if (!chain || chain.finalWindow) {
-                  streamFinished = true;
-                  if (chain) chain.finished = true;
-                }
+              if (etype === 'done' && !receivedDone && fullPcm && writtenSamples === fullPcm.length) {
+                receivedDone = true;
                 details.modelMs = typeof evt.model_ms === 'number' ? evt.model_ms : details.modelMs;
                 details.chunkStats = {
                   total_chunks: typeof evt.total_chunks === 'number' ? evt.total_chunks : 1,
@@ -2914,48 +3013,35 @@ function createWorkbenchStore(): WorkbenchStore {
                   parallel_workers: typeof evt.parallel_workers === 'number' ? evt.parallel_workers : 1,
                   wall_ms: details.modelMs,
                 };
-                const doneNow = chain ? chain.finished : streamFinished;
-                if (doneNow && activeSeq === playbackSeq && activeStreamNodes.length === 0 && isPlaying.value) {
-                  if (playbackFrame) cancelAnimationFrame(playbackFrame);
-                  playbackFrame = 0;
-                  if (streamFinalPlayheadSmp !== undefined) playheadSmp.value = streamFinalPlayheadSmp;
-                  isPlaying.value = false;
-                  releaseVoiceGainBus(true);
-                  streamOpts.onEnded?.();
-                }
+                return;
               }
+              throw new Error('本地合成流返回了未知或未完成的音频事件。');
             };
 
-            while (true) {
-              const { value, done } = await reader.read();
-              if (done) break;
-              lineBuf += decoder.decode(value, { stream: true });
-              let nl = lineBuf.indexOf('\n');
-              while (nl >= 0) {
-                const rawLine = lineBuf.slice(0, nl).trim();
-                lineBuf = lineBuf.slice(nl + 1);
-                if (rawLine) {
-                  try {
-                    processEvent(JSON.parse(rawLine) as Record<string, unknown>);
-                  } catch {
-                    // Ignore malformed partial line
-                  }
+            try {
+              while (isCurrent()) {
+                const { value, done } = await reader.read();
+                if (done) break;
+                lineBuf += decoder.decode(value, { stream: true });
+                let nl = lineBuf.indexOf('\n');
+                while (nl >= 0) {
+                  const line = lineBuf.slice(0, nl).trim();
+                  lineBuf = lineBuf.slice(nl + 1);
+                  if (line) processEvent(JSON.parse(line) as Record<string, unknown>);
+                  nl = lineBuf.indexOf('\n');
                 }
-                nl = lineBuf.indexOf('\n');
               }
-            }
-            const tailLine = (lineBuf + decoder.decode()).trim();
-            if (tailLine) {
-              try {
-                processEvent(JSON.parse(tailLine) as Record<string, unknown>);
-              } catch {
-                // Ignore trailing fragment
+              if (!isCurrent()) {
+                if (playback.isActive()) stopPlayback();
+                return null;
               }
+              const tailLine = (lineBuf + decoder.decode()).trim();
+              if (tailLine) processEvent(JSON.parse(tailLine) as Record<string, unknown>);
+              if (!receivedDone) throw new Error('本地合成流提前结束，音频不完整。');
+            } finally {
+              void reader.cancel().catch(() => {});
             }
-            if (!chain || chain.finalWindow) {
-              streamFinished = true;
-              if (chain) chain.finished = true;
-            }
+            playback.finish();
             const finalPcm = fullPcm as Float32Array<ArrayBuffer> | null;
             if (finalPcm && generation === audioGeneration) {
               const assembled = ctx.createBuffer(1, finalPcm.length, sampleRate);
@@ -2964,7 +3050,7 @@ function createWorkbenchStore(): WorkbenchStore {
               generatedVoiceModes.set(assembled, mode);
               generatedGainModes.set(assembled, audioGain);
               renderedSynthesisInfo.set(assembled, details);
-              if (startedAudio && activeSeq === playbackSeq) streamPlayedBuffers.add(assembled);
+              if (playback.completedPlayback()) streamPlayedBuffers.add(assembled);
               if (opts.cacheWaveform !== false) {
                 lastAudioBuffer.value = assembled;
                 if (opts.annotation) {
@@ -2976,13 +3062,22 @@ function createWorkbenchStore(): WorkbenchStore {
             }
             return null;
           }
-          if (!streamResp.ok && streamResp.status !== 404) {
+          if (streamResp.ok) throw new Error('本地合成流返回了无效的响应格式。');
+          if (!streamResp.ok && (streamResp.status !== 404 || playback.isActive())) {
+            if (playback.isActive()) stopPlayback();
             const result = await streamResp.json().catch(() => null) as { hint?: string; error?: { hint?: string } } | null;
             pushToast(result?.error?.hint ?? result?.hint ?? (voiceRenderLabels[mode] + '未返回可播放的音频'), 'warning');
             return null;
           }
         }
 
+        const browserArticulation = __APP_STATIC_WEB__ && mode === 'physical' &&
+          body.predict_articulation === true && Array.isArray(body.articulation_spans) && body.articulation_spans.length
+          ? await (await import('@/data/browser-ipa2tract')).predictBrowserPhysicalArticulation(body, synthController.signal)
+          : undefined;
+        if (browserArticulation?.physicalControls) {
+          body = { ...body, ...browserArticulation.physicalControls, predict_articulation: false };
+        }
         const synthRes = await defaultVtlTransport.requestSynthesizeRaw(
           { ...body, audio_gain: audioGain },
           { signal: synthController.signal },
@@ -2994,7 +3089,11 @@ function createWorkbenchStore(): WorkbenchStore {
           if (synthRes.value.kind === 'audio') {
             arrayBuf = synthRes.value.buffer;
           } else {
-            const json = synthRes.value.data as { wav_base64?: string; state?: Record<string, unknown>;
+            const json = {
+              ...synthRes.value.data,
+              ...browserArticulation?.metadata,
+              ...(browserArticulation && body.return_control_track ? { m27_control_50hz_pa: browserArticulation.rows } : {}),
+            } as { wav_base64?: string; state?: Record<string, unknown>;
               synth_mode?: VoiceRenderMode; source_badge?: string; device_effective?: string; voice_profile?: string; model_ms?: number;
               articulation_model?: string; articulation_frames_50hz?: number; ignored_geometry_fields?: string[];
               recorded_articulation?: RecordedArticulationSpan[]; missing_recorded_articulation?: string[];
@@ -3076,16 +3175,21 @@ function createWorkbenchStore(): WorkbenchStore {
       }
 
       if (generation !== audioGeneration || (synthController.signal.aborted && !timedOut)) return null;
-      pushToast(voiceRenderLabels[mode]+'未连接到本地引擎（8765）。引擎启动后再次点击试听即可重连。', 'warning');
+      pushToast(__APP_STATIC_WEB__
+        ? voiceRenderLabels[mode] + '的浏览器运行时尚未就绪，请检查资源下载后再次试听。'
+        : voiceRenderLabels[mode]+'未连接到本地引擎（8765）。引擎启动后再次点击试听即可重连。', 'warning');
       return null;
     } catch (err) {
+      if (streamPlayback?.isActive()) stopPlayback();
       if (generation !== audioGeneration) return null;
       if (timedOut) {
         pushToast(voiceRenderLabels[mode] + '合成请求超时（>90 秒），请缩减选区或切换设备后重试。', 'warning');
         return null;
       }
       if (synthController.signal.aborted || (err instanceof DOMException && err.name === 'AbortError')) return null;
-      pushToast('无法读取'+voiceRenderLabels[mode]+'结果，请检查本地引擎连接。', 'warning');
+      pushToast(__APP_STATIC_WEB__
+        ? (err instanceof Error ? err.message : '浏览器合成失败，请检查模型下载后重试。')
+        : '无法读取'+voiceRenderLabels[mode]+'结果，请检查本地引擎连接。', 'warning');
       return null;
     } finally {
       window.clearTimeout(timeoutId);
@@ -3123,6 +3227,12 @@ function createWorkbenchStore(): WorkbenchStore {
       }
     }
     isPlaying.value = false;
+  };
+
+  const markStreamPlayed = (buffer: AudioBuffer, chain?: StreamPlaybackChain): void => {
+    if (!chain || (chain.started && chain.activeSeq === playbackSeq && chain.scheduledThroughSmp >= chain.totalSamples)) {
+      streamPlayedBuffers.add(buffer);
+    }
   };
 
   const clearAnnotationAudio = (): void => {
@@ -3482,7 +3592,7 @@ function createWorkbenchStore(): WorkbenchStore {
       if (regOpts?.mode) generatedVoiceModes.set(buffer, regOpts.mode);
       if (regOpts?.audioGain) generatedGainModes.set(buffer, regOpts.audioGain);
       renderedSynthesisInfo.set(buffer, info);
-      if (regOpts?.streamPlayed) streamPlayedBuffers.add(buffer);
+      if (regOpts?.streamChain) markStreamPlayed(buffer, regOpts.streamChain);
     },
     wasStreamPlayed: buffer => streamPlayedBuffers.has(buffer),
     consumeStreamPlayed: buffer => {
@@ -3490,7 +3600,8 @@ function createWorkbenchStore(): WorkbenchStore {
       streamPlayedBuffers.delete(buffer);
       return true;
     },
-    markStreamPlayed: buffer => { streamPlayedBuffers.add(buffer); },
+    markStreamPlayed,
+    stopStreamPlayback: chain => { if (chain.started && chain.activeSeq === playbackSeq) stopPlayback(); },
     playAudioBuffer,
     stopPlayback,
     setWorkspace,

@@ -3,6 +3,7 @@ import { defineConfig } from 'vitest/config';
 
 export default defineConfig({
   envDir: false,
+  define: { __APP_STATIC_WEB__: false },
   resolve: {
     alias: {
       '@vocalcut/edition': fileURLToPath(new URL('./src/editions/public.ts', import.meta.url)),

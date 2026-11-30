@@ -93,7 +93,7 @@ export function evaluateControlPitch(
     for (let i = 0; i < baseline.value.f0_hz.length; i++) {
       const hz = baseline.value.f0_hz[i];
       if (hz > 0) {
-        const shifted = Math.max(55, Math.min(580, hz * registerRatio));
+        const shifted = hz * registerRatio;
         baseline.value.f0_hz[i] = shifted;
         baseline.value.f0_st[i] = hzToSt(shifted, referenceHz);
       }

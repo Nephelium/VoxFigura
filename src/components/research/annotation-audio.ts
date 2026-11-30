@@ -360,6 +360,13 @@ function cosineCoarticulatedStaticPose(
   return [...center];
 }
 
+export function referenceRegisterRatio(referenceHz: number, speakerBaseF0Hz?: number, reference?: AnnotationControlReference): number {
+  const useReference = Boolean(reference?.frames?.length || reference?.m27RowsPa?.length);
+  return !useReference && typeof speakerBaseF0Hz === 'number' && Number.isFinite(speakerBaseF0Hz) && speakerBaseF0Hz > 0 && referenceHz > 0
+      ? speakerBaseF0Hz / referenceHz
+      : 1;
+}
+
 export function buildAnnotationSynthesis(
   project: VcProject,
   clip: Clip,
@@ -378,10 +385,7 @@ export function buildAnnotationSynthesis(
   const phones = syllables.flatMap((syllable) => syllable.segments);
   const referenceHz = voice?.f0_ref_hz ?? fallback.f0Hz;
   const useReference = Boolean(reference?.frames?.length || reference?.m27RowsPa?.length);
-  const speechRegisterRatio =
-    !useReference && typeof speakerBaseF0Hz === 'number' && Number.isFinite(speakerBaseF0Hz) && speakerBaseF0Hz > 0 && referenceHz > 0
-      ? speakerBaseF0Hz / referenceHz
-      : 1;
+  const speechRegisterRatio = referenceRegisterRatio(referenceHz, speakerBaseF0Hz, reference);
   const pitch = evaluateControlPitch(project, syllables, clip.end_smp, referenceHz, true, false, anchors, {
     speechRegisterRatio,
   });

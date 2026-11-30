@@ -1,0 +1,450 @@
+"""Shared Vox2TractAlign/Vox2Align guided-text decoding for NumPy runtimes."""
+from __future__ import annotations
+
+import re
+import unicodedata
+from typing import Any, Dict, List, Optional, Sequence, Tuple
+
+import numpy as np
+
+from prosody_timeline import _sigmoid
+
+
+V2_BLANK_ID = 0
+V2_SIL_ID = 1
+ALANG_SIL = 0
+ALANG_ZH = 1
+ALANG_EN = 2
+ATONE_EN_1 = 7
+
+ALIGN_VOCAB_V2: Tuple[str, ...] = (
+    "<blank>", "sil",
+    "p", "pʰ", "b", "t", "tʰ", "d", "k", "kʰ", "ɡ",
+    "f", "v", "θ", "ð", "s", "z", "ʂ", "ɻ", "ʃ", "ʒ", "ɕ", "x", "h",
+    "ts", "tsʰ", "tʂ", "tʂʰ", "tʃ", "dʒ", "tɕ", "tɕʰ",
+    "m", "n", "ŋ", "l", "ɹ", "j", "w", "ɥ",
+    "a", "ɑ", "æ", "ʌ", "ɛ", "ɤ", "ə", "ɚ", "ɝ",
+    "i", "ɪ", "o", "ɔ", "u", "ʊ", "y", "ɹ̩", "ɻ̍", "ʋ̩",
+    "aɪ", "aʊ", "ɑʊ", "eɪ", "oʊ", "ɔɪ",
+)
+ALIGN_V2_IPA_TO_ID: Dict[str, int] = {sym: idx for idx, sym in enumerate(ALIGN_VOCAB_V2)}
+ALIGN_V2_VOWEL_SET = frozenset({
+    "a", "ɑ", "æ", "ʌ", "ɛ", "ɤ", "ə", "ɚ", "ɝ",
+    "i", "ɪ", "o", "ɔ", "u", "ʊ", "y", "ɹ̩", "ɻ̍", "ʋ̩",
+    "aɪ", "aʊ", "ɑʊ", "eɪ", "oʊ", "ɔɪ",
+})
+_EN_NORM_V2 = {
+    "g": "ɡ", "r": "ɹ", "ɜ": "ɝ", "ɚ": "ɝ", "ɨ": "ɪ", "ʉ": "u", "ɦ": "h",
+    "ɾ": "t", "ʔ": "t", "ɾ̃": "n", "ə̥": "ə", "e": "eɪ", "o": "oʊ", "ɒ": "ɔ", "a": "ɑ",
+    "l̩": "l", "m̩": "m", "n̩": "n", "ŋ̩": "ŋ",
+}
+_TONE_STR_TO_NUM = {"55": 1, "35": 2, "214": 3, "21": 3, "51": 4, "0": 5, "1": 1, "2": 2, "3": 3, "4": 4, "5": 5}
+_EN_ONSETS = frozenset(
+    "bl bɹ bj dɹ dw fl fɹ fj ɡl ɡɹ ɡj kl kɹ kw kj mj nj pl pɹ pj sk sl sm sn sp st sw tɹ tw tj θɹ ʃɹ skl skɹ skw spl spɹ stɹ".split()
+)
+
+def _log_softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    arr = np.asarray(x, dtype=np.float64)
+    m = np.max(arr, axis=axis, keepdims=True)
+    shifted = arr - m
+    lse = np.log(np.sum(np.exp(shifted), axis=axis, keepdims=True))
+    return (shifted - lse).astype(np.float32)
+
+
+def _softmax(x: np.ndarray, axis: int = -1) -> np.ndarray:
+    arr = np.asarray(x, dtype=np.float64)
+    m = np.max(arr, axis=axis, keepdims=True)
+    ex = np.exp(arr - m)
+    return (ex / np.sum(ex, axis=axis, keepdims=True)).astype(np.float32)
+
+
+def _normalize_en_ipa_v2(ipa: str) -> str:
+    s = (ipa or "").strip().replace("͡", "").replace("͜", "").replace("ʰ", "").replace("ː", "")
+    if not s or s in ("sil", "sp", "pau", "h#", "epi", "<AP>", "<SP>", "AP", "SP"):
+        return "sil"
+    s = _EN_NORM_V2.get(s, s)
+    if s in ALIGN_V2_IPA_TO_ID:
+        return s
+    s2 = _EN_NORM_V2.get(s.replace("̩", ""), s.replace("̩", ""))
+    return s2 if s2 in ALIGN_V2_IPA_TO_ID else "sil"
+
+
+def _export_praat_textgrid(
+    total_sec: float,
+    syllables: Sequence[Dict[str, Any]],
+    phones: Sequence[Dict[str, Any]],
+    *,
+    speech_spans: Optional[Sequence[Tuple[float, float, str]]] = None,
+    english_word_spans: Optional[Sequence[Tuple[float, float, str]]] = None,
+) -> str:
+    xmax = max(0.02, float(total_sec))
+
+    def _fill_tier(items: Sequence[Tuple[float, float, str]]) -> List[Tuple[float, float, str]]:
+        ivs: List[Tuple[float, float, str]] = []
+        cur = 0.0
+        for s, e, txt in items:
+            s_c = max(cur, min(xmax, float(s)))
+            e_c = max(s_c, min(xmax, float(e)))
+            if s_c > cur + 1e-4:
+                ivs.append((cur, s_c, ""))
+            if e_c > s_c + 1e-4:
+                ivs.append((s_c, e_c, str(txt)))
+                cur = e_c
+        if cur < xmax - 1e-4:
+            ivs.append((cur, xmax, ""))
+        return ivs or [(0.0, xmax, "")]
+
+    tiers: List[Tuple[str, List[Tuple[float, float, str]]]] = [
+        ("syllables", _fill_tier([(x["start_s"], x["end_s"], x.get("label", "")) for x in syllables if not x.get("is_sil")])),
+        ("phones", _fill_tier([(x["start_s"], x["end_s"], "" if x.get("is_sil") else x.get("ipa", "")) for x in phones])),
+    ]
+    if speech_spans is not None:
+        tiers.append(("speech_mask", _fill_tier(speech_spans)))
+    if english_word_spans:
+        tiers.append(("english_words", _fill_tier(english_word_spans)))
+
+    lines = [
+        'File type = "ooTextFile"', 'Object class = "TextGrid"', "",
+        "xmin = 0", f"xmax = {xmax:.6f}", "tiers? <exists>", f"size = {len(tiers)}", "item []:",
+    ]
+    for ti, (tname, ivs) in enumerate(tiers, start=1):
+        lines.extend([
+            f"    item [{ti}]:", '        class = "IntervalTier"', f'        name = "{tname}"',
+            "        xmin = 0", f"        xmax = {xmax:.6f}", f"        intervals: size = {len(ivs)}",
+        ])
+        for ii, (s, e, txt) in enumerate(ivs, start=1):
+            esc = txt.replace('"', '""')
+            lines.extend([
+                f"        intervals [{ii}]:", f"            xmin = {s:.6f}",
+                f"            xmax = {e:.6f}", f'            text = "{esc}"',
+            ])
+    return "\n".join(lines) + "\n"
+
+
+def _viterbi_guided_align_v2(
+    frame_log_probs: np.ndarray,
+    ctc_log_probs: np.ndarray,
+    phone_bnd_probs: np.ndarray,
+    speech_probs: np.ndarray,
+    target_phone_ids: Sequence[int],
+    *,
+    optional_sil_after: Optional[Sequence[bool]] = None,
+    hop_sec: float = 0.02,
+) -> Tuple[List[Tuple[float, float, int, float]], float]:
+    t_len, _ = frame_log_probs.shape
+    n_ph = len(target_phone_ids)
+    if n_ph == 0 or t_len == 0:
+        return [], -99.0
+
+    em = 0.72 * frame_log_probs.astype(np.float64) + 0.28 * ctc_log_probs.astype(np.float64)
+    sp = np.clip(speech_probs.astype(np.float64), 1e-4, 1.0 - 1e-4)
+    em[:, V2_SIL_ID] += 1.05 * np.log(1.0 - sp)
+    em[:, 2:] += 0.65 * np.log(sp)[:, None]
+
+    b_log = np.log(np.clip(phone_bnd_probs.astype(np.float64), 1e-4, 1.0))
+    nb_log = np.log(np.clip(1.0 - phone_bnd_probs.astype(np.float64), 1e-4, 1.0))
+
+    states_pid: List[int] = [V2_SIL_ID]
+    states_phone_idx: List[int] = [-1]
+    for idx, pid in enumerate(target_phone_ids):
+        states_pid.append(int(pid))
+        states_phone_idx.append(idx)
+        allow_sil = (idx == n_ph - 1) or (
+            optional_sil_after is not None and idx < len(optional_sil_after) and optional_sil_after[idx]
+        )
+        if allow_sil:
+            states_pid.append(V2_SIL_ID)
+            states_phone_idx.append(-1)
+
+    s_len = len(states_pid)
+    st_pid = np.asarray(states_pid, dtype=np.int32)
+    is_sil_state = np.asarray([p_idx < 0 for p_idx in states_phone_idx], dtype=bool)
+    can_skip = np.zeros(s_len, dtype=bool)
+    for s in range(2, s_len):
+        if is_sil_state[s - 1] and not is_sil_state[s]:
+            can_skip[s] = True
+    sil_pen = np.zeros(s_len, dtype=np.float64)
+    for s in range(1, s_len - 1):
+        if is_sil_state[s]:
+            sil_pen[s] = -0.10
+
+    neg_inf = -1e18
+    dp = np.full((t_len, s_len), neg_inf, dtype=np.float64)
+    bp = np.zeros((t_len, s_len), dtype=np.int32)
+    dp[0, 0] = em[0, V2_SIL_ID]
+    if s_len > 1:
+        dp[0, 1] = em[0, st_pid[1]]
+
+    s_idx = np.arange(s_len, dtype=np.int32)
+    w_bnd = 0.30
+    for t in range(1, t_len):
+        prev = dp[t - 1]
+        stay = prev + w_bnd * nb_log[t]
+        step1 = np.full(s_len, neg_inf, dtype=np.float64)
+        step1[1:] = prev[:-1] + w_bnd * b_log[t]
+        step2 = np.full(s_len, neg_inf, dtype=np.float64)
+        if s_len > 2:
+            step2[2:] = np.where(can_skip[2:], prev[:-2] + w_bnd * b_log[t], neg_inf)
+
+        best = stay.copy()
+        choice = s_idx.copy()
+        m1 = step1 > best
+        best = np.where(m1, step1, best)
+        choice = np.where(m1, s_idx - 1, choice)
+        m2 = step2 > best
+        best = np.where(m2, step2, best)
+        choice = np.where(m2, s_idx - 2, choice)
+        dp[t] = best + em[t, st_pid] + sil_pen
+        bp[t] = choice
+
+    end_cands = [s_len - 1]
+    if s_len >= 2 and is_sil_state[s_len - 1]:
+        end_cands.append(s_len - 2)
+    cur = max(end_cands, key=lambda c: dp[t_len - 1, c])
+    total_score = float(dp[t_len - 1, cur])
+
+    path = np.zeros(t_len, dtype=np.int32)
+    path[t_len - 1] = cur
+    for t in range(t_len - 1, 0, -1):
+        cur = int(bp[t, cur])
+        path[t - 1] = cur
+
+    spans_by_idx: Dict[int, List[int]] = {}
+    for t in range(t_len):
+        p_idx = states_phone_idx[int(path[t])]
+        if p_idx >= 0:
+            spans_by_idx.setdefault(p_idx, []).append(t)
+
+    out_spans: List[Tuple[float, float, int, float]] = []
+    last_end = 0.0
+    for idx, pid in enumerate(target_phone_ids):
+        frames = spans_by_idx.get(idx)
+        if frames:
+            t0, t1 = frames[0], frames[-1] + 1
+            sc = float(np.mean(em[frames, int(pid)]))
+            s_sec, e_sec = t0 * hop_sec, t1 * hop_sec
+            last_end = e_sec
+            out_spans.append((s_sec, e_sec, int(pid), sc))
+        else:
+            s_sec = last_end
+            e_sec = min(t_len * hop_sec, last_end + hop_sec)
+            last_end = e_sec
+            out_spans.append((s_sec, e_sec, int(pid), -5.0))
+    return out_spans, total_score / float(max(1, t_len))
+
+
+def _validate_guided_text(text: str) -> Optional[Dict[str, str]]:
+    if not text:
+        return {"code": "text_required", "hint": "请提供与录音一致的普通话或英语原文"}
+    if len(text) > 4000:
+        return {"code": "text_too_long", "hint": "单次对齐最多输入 4000 个字符，请分段处理"}
+    spoken = re.sub(r"(?<=[A-Za-z])[1-5](?!\w)", "", text)
+    if any(ch.isdecimal() for ch in spoken):
+        return {"code": "unsupported_text", "hint": "请把数字按录音中的实际读法写成汉字或英语单词"}
+    if not re.search(r"[A-Za-z\u4e00-\u9fff]", spoken) or any(
+        not (ch.isspace() or unicodedata.category(ch).startswith("P") or re.fullmatch(r"[A-Za-z\u4e00-\u9fff]", ch))
+        for ch in spoken
+    ):
+        return {"code": "unsupported_text", "hint": "此模型支持普通话与英语原文，请检查输入文字"}
+    return None
+
+
+def _split_aligned_english_word(phones: List[Dict[str, Any]]) -> List[List[Dict[str, Any]]]:
+    nuclei = [i for i, phone in enumerate(phones) if phone["is_vowel"]]
+    starts = [0]
+    for previous, current in zip(nuclei, nuclei[1:]):
+        onset = current
+        if current > previous + 1 and phones[current - 1]["ipa"] != "ŋ":
+            onset -= 1
+            while onset > previous + 1 and "".join(p["ipa"] for p in phones[onset - 1 : current]) in _EN_ONSETS:
+                onset -= 1
+        starts.append(onset)
+    return [phones[start:end] for start, end in zip(starts, starts[1:] + [len(phones)])]
+
+
+def _text_to_v2_target_hierarchy(text: str, lang: str = "auto") -> Tuple[List[Dict[str, Any]], List[int], List[bool]]:
+    from kf_ipa_synth.text2ipa import convert_text_to_timeline
+    from tt3.mandarin_unt_ipa import add_pinyin_tone_mark, normalize_mandarin_pinyin, pinyin_to_unt_phones
+
+    tl = convert_text_to_timeline(text, lang=lang, base_f0=165.0, tone_sandhi=True)
+    kfs = tl.get("keyframes", [])
+    syl_by_id = {str(s["id"]): s for s in tl.get("syllables", [])}
+
+    syl_groups: List[Dict[str, Any]] = []
+    cur_sid: Optional[str] = None
+    cur_ipas: List[str] = []
+    cur_meta: Dict[str, Any] = {}
+
+    def _flush() -> None:
+        if not cur_ipas and not cur_meta:
+            return
+        s_lang = str(cur_meta.get("lang", lang)).lower()
+        lg = "zh" if s_lang.startswith("zh") else ("en" if s_lang.startswith("en") else "auto")
+        txt_lbl = str(cur_meta.get("text", "")).strip()
+        py_raw = str(cur_meta.get("pinyin", "")).strip()
+        if not py_raw and lg == "zh":
+            cands = cur_meta.get("candidates") or []
+            ac = int(cur_meta.get("active_candidate", 0) or 0)
+            if cands and 0 <= ac < len(cands):
+                lbl_c = str(cands[ac].get("label", "")).strip()
+                if lbl_c:
+                    py_raw = lbl_c.split()[0]
+        t_str = str(cur_meta.get("tone", ""))
+        norm_ipas: List[str] = []
+        pids: List[int] = []
+        py_display = ""
+        if lg == "zh" and py_raw:
+            base_py, parsed_t = normalize_mandarin_pinyin(py_raw)
+            t_num = _TONE_STR_TO_NUM.get(t_str, parsed_t)
+            unt_phs = pinyin_to_unt_phones(base_py, tone=t_num, char=txt_lbl[:1])
+            py_display = add_pinyin_tone_mark(base_py, t_num)
+            for p in unt_phs:
+                pid = ALIGN_V2_IPA_TO_ID.get(p, V2_SIL_ID)
+                if pid > V2_SIL_ID:
+                    pids.append(pid)
+                    norm_ipas.append(p)
+        else:
+            for p in cur_ipas:
+                np_ipa = _normalize_en_ipa_v2(p)
+                pid = ALIGN_V2_IPA_TO_ID.get(np_ipa, V2_SIL_ID)
+                if pid > V2_SIL_ID:
+                    pids.append(pid)
+                    norm_ipas.append(np_ipa)
+        if pids:
+            syl_groups.append({
+                "text": txt_lbl or "".join(norm_ipas),
+                "pinyin": py_display, "lang": lg, "tone": t_str, "pids": pids, "ipas": norm_ipas,
+            })
+
+    for kf in kfs:
+        ipa = str(kf.get("ipa", ""))
+        role = str(kf.get("role", "normal"))
+        if ipa in ("sil", "") or role in ("silence", "closure"):
+            continue
+        sid = str(kf.get("syl_id", ""))
+        if sid != cur_sid:
+            _flush()
+            cur_sid = sid
+            cur_ipas = []
+            cur_meta = syl_by_id.get(sid, {})
+        cur_ipas.append(ipa)
+    _flush()
+
+    flat_pids: List[int] = []
+    opt_sil_after: List[bool] = []
+    for sg in syl_groups:
+        for idx_p, pid in enumerate(sg["pids"]):
+            flat_pids.append(pid)
+            opt_sil_after.append(idx_p == len(sg["pids"]) - 1)
+    return syl_groups, flat_pids, opt_sil_after
+
+
+def decode_guided_alignment(
+    w: np.ndarray,
+    text_clean: str,
+    lang: str,
+    frame_lp: np.ndarray,
+    ctc_lp: np.ndarray,
+    bnd_p: np.ndarray,
+    sp_p: np.ndarray,
+    *,
+    strict: bool,
+) -> Tuple[str, Optional[Dict[str, str]], List[Dict[str, Any]], List[Dict[str, Any]], List[Tuple[float, float, str]], float]:
+    """Decode joint or separate alignment output with the same text and timing contract."""
+    n_f = len(sp_p)
+    mode = 'guided'
+    alignment_error = _validate_guided_text(text_clean)
+    align_score = 0.0
+    phones: List[Dict[str, Any]] = []
+    syllables: List[Dict[str, Any]] = []
+    english_word_spans: List[Tuple[float, float, str]] = []
+    if mode == "guided" and not alignment_error:
+        syl_groups, flat_pids, opt_sil = _text_to_v2_target_hierarchy(text_clean, lang=lang)
+        if strict:
+            han = re.findall(r"[\u4e00-\u9fff]", text_clean)
+            aligned_han = re.findall(r"[\u4e00-\u9fff]", "".join(g["text"] for g in syl_groups))
+            if not flat_pids or han != aligned_han or any(
+                g["lang"] not in ("zh", "en") or (lang != "auto" and g["lang"] != lang) for g in syl_groups
+            ):
+                alignment_error = {"code": "unsupported_text", "hint": "原文无法转换为所选语言可用的普通话或英语音素"}
+            elif len(flat_pids) > n_f:
+                alignment_error = {"code": "text_too_long", "hint": "原文的音素数超过录音可用帧数，请核对原文或分段对齐"}
+            elif float(np.max(np.abs(w))) < 1e-5 or np.count_nonzero(sp_p >= 0.42) < 2:
+                alignment_error = {"code": "no_speech", "hint": "模型未检测到可对齐的语音，请检查录音和所选范围"}
+        elif not flat_pids:
+            mode = "blind"
+
+    if mode == "guided" and not alignment_error:
+        spans, align_score = _viterbi_guided_align_v2(frame_lp, ctc_lp, bnd_p[:, 0], sp_p, flat_pids, optional_sil_after=opt_sil)
+        if strict and (
+            not np.isfinite(align_score) or align_score < -1e12 or len(spans) != len(flat_pids)
+            or any(end <= start for start, end, _, _ in spans)
+        ):
+            alignment_error = {"code": "alignment_failed", "hint": "模型无法为原文匹配完整的音素边界，请核对原文与录音"}
+    if alignment_error:
+        mode = "none"
+
+    if mode == "guided":
+        cur_idx = 0
+        for sg in syl_groups:
+            sub_phones: List[Dict[str, Any]] = []
+            for pid, ipa_s in zip(sg["pids"], sg["ipas"]):
+                s_s, e_s, _, sc = spans[cur_idx]
+                cur_idx += 1
+                ph_obj = {
+                    "ipa": ipa_s, "pid": pid,
+                    "start_s": round(s_s, 4), "end_s": round(e_s, 4),
+                    "dur_ms": round((e_s - s_s) * 1000.0, 1),
+                    "conf": round(float(np.exp(np.clip(sc, -8.0, 0.0))), 3),
+                    "is_sil": False, "is_vowel": ipa_s in ALIGN_V2_VOWEL_SET,
+                    "lang": sg["lang"],
+                }
+                sub_phones.append(ph_obj)
+                phones.append(ph_obj)
+            lbl = sg["text"]
+            if sg["pinyin"] and sg["lang"] == "zh":
+                lbl = f"{sg['text']} ({sg['pinyin']})" if sg["text"] != sg["pinyin"] else sg["pinyin"]
+            if sg["lang"] == "en":
+                english_word_spans.append((sub_phones[0]["start_s"], sub_phones[-1]["end_s"], lbl))
+                groups = _split_aligned_english_word(sub_phones)
+            else:
+                groups = [sub_phones]
+            for group in groups:
+                start, end = group[0]["start_s"], group[-1]["end_s"]
+                label = lbl if len(groups) == 1 else "/" + "".join(p["ipa"] for p in group) + "/"
+                syllables.append({
+                    "label": label, "sub_label": sg["pinyin"] or sg["tone"], "lang": sg["lang"],
+                    "start_s": start, "end_s": end, "dur_ms": round((end - start) * 1000.0, 1),
+                    "phones": group, "is_sil": False,
+                    **({"word": lbl} if sg["lang"] == "en" else {}),
+                })
+    return mode, alignment_error, phones, syllables, english_word_spans, align_score
+
+
+def decode_browser_joint(wave, text, lang, frame_logits, ctc_logits, boundary_logits, speech_logits):
+    """Decode actual joint ONNX output and export the desktop guided response shape."""
+    speech = _sigmoid(speech_logits.reshape(-1))
+    mode, error, phones, syllables, words, score = decode_guided_alignment(
+        wave,
+        unicodedata.normalize('NFKC', text or '').replace('’', "'").strip(),
+        lang,
+        _log_softmax(frame_logits),
+        _log_softmax(ctc_logits),
+        _sigmoid(boundary_logits),
+        speech,
+        strict=True,
+    )
+    if error:
+        return {'alignmentError': error}
+    if mode != 'guided':
+        return {'alignmentError': {'code': 'alignment_failed', 'hint': '模型未返回引导对齐结果'}}
+    changes = np.flatnonzero(np.diff(speech >= 0.42)) + 1
+    edges = [0, *changes.tolist(), len(speech)]
+    speech_spans = [(a * 0.02, b * 0.02, 'speech' if speech[a] >= 0.42 else 'sil')
+                    for a, b in zip(edges, edges[1:])]
+    return {'alignment': {
+        'mode': 'guided', 'model': 'Vox2Tract-Lite', 'model_version': 'joint-v4', 'model_step': 10000,
+        'phones': phones, 'syllables': syllables, 'align_score': round(score, 3),
+        'textgrid': _export_praat_textgrid(len(speech) * 0.02, syllables, phones, speech_spans=speech_spans,
+                                          english_word_spans=words),
+    }}

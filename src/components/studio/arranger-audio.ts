@@ -1,5 +1,5 @@
 import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
-import type { StreamPlaybackChain, SynthesizeRangeOptions, WorkbenchStore } from '@/stores/workbench';
+import { createStreamPlaybackChain, type SynthesizeRangeOptions, type WorkbenchStore } from '@/stores/workbench';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import type { ArrangerTimeRange } from './arranger-edit';
 import type { Instrument, InstrumentCue } from './instrument-voices';
@@ -167,23 +167,15 @@ export async function synthesizeArrangement(
   const rows: number[][] = [];
   let combined: AudioBuffer | undefined;
   let previousEndSmp = fromSmp;
-  const streamChain: StreamPlaybackChain | undefined = options.streamPlay
-    ? {
-        totalSamples: duration,
-        windowOffsetSmp: 0,
-        windowOverlapSmp: 0,
-        finalWindow: false,
-        activeSeq: 0,
-        streamStartTime: 0,
-        started: false,
-        prevGainNode: null,
-        lastScheduledNode: null,
-        finished: false,
-      }
+  const streamChain = options.streamPlay
+    ? createStreamPlaybackChain(duration)
     : undefined;
   for (let wi = 0; wi < windows.length; wi++) {
     const window = windows[wi];
-    if (!isCurrent()) return;
+    if (!isCurrent()) {
+      if (streamChain?.started) store.stopStreamPlayback(streamChain);
+      return;
+    }
     if (streamChain) {
       streamChain.windowOffsetSmp = window.startSmp - fromSmp;
       streamChain.windowOverlapSmp = wi > 0 ? Math.max(0, previousEndSmp - window.startSmp) : 0;
@@ -196,7 +188,10 @@ export async function synthesizeArrangement(
       streamPlay: streamChain ? options.streamPlay : undefined,
       streamChain,
     });
-    if (!audio || !isCurrent()) return;
+    if (!audio || !isCurrent()) {
+      if (streamChain?.started) store.stopStreamPlayback(streamChain);
+      return;
+    }
     if (audio.sampleRate !== SAMPLE_RATE_HZ || audio.length !== window.endSmp - window.startSmp) {
       throw new Error('分段人声采样长度与工程时间轴不一致');
     }
@@ -228,7 +223,7 @@ export async function synthesizeArrangement(
     });
   }
   if (!combined) return;
-  if (streamChain?.started) store.markStreamPlayed(combined);
+  if (streamChain) store.markStreamPlayed(combined, streamChain);
   return {
     audio: combined,
     frames: frames.length ? frames : undefined,

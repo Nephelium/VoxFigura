@@ -24,6 +24,7 @@ from .m27_contract import (
     M27_MIN,
     M27_NAMES,
     denormalize_m27,
+    m27_to_tract19,
     normalize_m27,
 )
 from .phonetics import (
@@ -160,6 +161,12 @@ class PoseBank:
                 merged = np.where((w1 + w2) > 1e-3, (w1 * k1 + w2 * k2) / denom, 0.5 * (k1 + k2))
                 return np.clip(merged, -1.0, 1.0).astype(np.float32)
         return DEFAULT_KF26_NEUTRAL_NORM.copy()
+
+    def lookup_tract19(self, phones: list[dict]) -> list[list[float]]:
+        """Convert validated queries through the exact normalized KF26 path."""
+        targets = np.stack([self.raw_lookup_kf26(phone["ipa"], phone["closure"]) for phone in phones])
+        m27 = denormalize_m27(kf26_and_f0_to_m27(targets, np.zeros(len(targets), dtype=np.float32)))
+        return m27_to_tract19(m27).tolist()
 
     def build_segment_event(self, kf: KeyframeSpec, start_sec: float, idx: int) -> Tuple[SegmentEvent, Dict[str, Any]]:
         val_d = validate_ipa_diacritics(kf.ipa)

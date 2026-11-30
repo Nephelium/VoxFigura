@@ -5,11 +5,11 @@ import {
   voiceRenderLabels,
   voiceRenderMode,
 } from '@/data/voice-renderer';
-import type {
-  StreamPlaybackChain,
-  SynthesisInfo,
-  SynthesizeRangeOptions,
-  WorkbenchStore,
+import {
+  createStreamPlaybackChain,
+  type SynthesisInfo,
+  type SynthesizeRangeOptions,
+  type WorkbenchStore,
 } from '@/stores/workbench';
 import type { AnnotationTractFrame } from './annotation-edit';
 
@@ -46,19 +46,8 @@ export async function synthesizeClipBySentences(
   const effectiveMode = options.mode ?? voiceRenderMode.value;
   const effectiveGain = options.audioGain ?? synthesisGainMode.value;
 
-  const streamChain: StreamPlaybackChain | undefined = options.streamPlay
-    ? {
-        totalSamples: totalDurationSmp,
-        windowOffsetSmp: 0,
-        windowOverlapSmp: 0,
-        finalWindow: false,
-        activeSeq: 0,
-        streamStartTime: 0,
-        started: false,
-        prevGainNode: null,
-        lastScheduledNode: null,
-        finished: false,
-      }
+  const streamChain = options.streamPlay
+    ? createStreamPlaybackChain(totalDurationSmp)
     : undefined;
 
   let combined: AudioBuffer | null = null;
@@ -78,9 +67,7 @@ export async function synthesizeClipBySentences(
   const finalizeAbortedStream = (): void => {
     if (!streamChain) return;
     streamChain.finished = true;
-    if (streamChain.started) {
-      store.stopPlayback();
-    }
+    if (streamChain.started) store.stopStreamPlayback(streamChain);
   };
 
   for (let wi = 0; wi < windows.length; wi++) {
@@ -235,7 +222,7 @@ export async function synthesizeClipBySentences(
   store.registerCombinedAudio(combined, mergedInfo, {
     mode: effectiveMode,
     audioGain: effectiveGain,
-    streamPlayed: Boolean(streamChain?.started),
+    streamChain,
     applyPeakGain: effectiveGain === 'peak',
   });
 

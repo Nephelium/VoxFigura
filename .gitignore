@@ -30,6 +30,8 @@ launcher-config.json
 
 # 本地推理权重、原生二进制与大型归档（严禁入库）
 *.onnx
+# MIT SwiftF0 model shared by the engine and static browser build.
+!/engine/model_bundle/ptb/resources/neural/swift-f0-0.3.0.onnx
 *.onnx_data
 *.pt
 *.pth
@@ -52,6 +54,7 @@ launcher-config.json
 node_modules/
 dist/
 dist-public/
+dist-public-engine/
 dist-hackathon/
 dist-friends/
 build/

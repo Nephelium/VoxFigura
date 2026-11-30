@@ -45,6 +45,7 @@ const ModuleGuideModal = defineAsyncComponent(() => import('@/components/guide/M
 const store = useWorkbenchStore();
 const onboarding = useOnboardingStore();
 const imageColors = ref<ArtworkImageColors>();
+const staticWebNoticeOpen = ref(false);
 let autoTourTimer: number | undefined;
 let autoUpdateTimer: number | undefined;
 let periodicUpdateTimer: number | undefined;
@@ -270,7 +271,7 @@ onMounted(() => {
   });
   window.addEventListener('keydown', onGlobalKeyDown);
   const engineReady = store.probeEngine().catch(() => {});
-  bootReadyTasks.value = Promise.all([imagesReady, speakerReady, engineReady]);
+  bootReadyTasks.value = Promise.all(__APP_STATIC_WEB__ ? [imagesReady, speakerReady] : [imagesReady, speakerReady, engineReady]);
   window.addEventListener('resize', updateDesktop);
 });
 
@@ -296,7 +297,7 @@ onBeforeUnmount(() => {
 watch(
   startupBootCompleted,
   (booted) => {
-    if (!booted || startupUpdateChecked) return;
+    if (!booted || __APP_STATIC_WEB__ || startupUpdateChecked) return;
     startupUpdateChecked = true;
     autoUpdateTimer = window.setTimeout(() => {
       void checkForAppUpdate({ silent: true });
@@ -322,10 +323,11 @@ watch(
     () => store.styleLabOpen.value,
     () => cardStudioOpen.value,
     () => cardDemoNoticeOpen.value,
+    staticWebNoticeOpen,
   ],
   ([booted]) => {
     window.clearTimeout(autoTourTimer);
-    if (!booted) return;
+    if (!booted || staticWebNoticeOpen.value) return;
     const pageId = onboarding.resolvePageIdFromWorkbench(store);
     if (!pageId) {
       if (onboarding.isActive.value) {
@@ -483,7 +485,7 @@ watch(
     <ModuleGuideModal />
     <SpotlightTourOverlay />
     <UpdateModal />
-    <WebOfflineNoticeModal />
+    <WebOfflineNoticeModal @visibility="staticWebNoticeOpen = $event" />
     <component :is="EditionCardModal" v-if="EditionCardModal" />
     <ToastHost />
     <TooltipHost />

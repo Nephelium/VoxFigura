@@ -61,7 +61,7 @@ Vox2Align-Lite v2 使用井井提供的正式 FP16 导出（20,000 步，8,805,0
 
 导入录音的离线转写使用 [faster-whisper 1.2.1](https://pypi.org/project/faster-whisper/1.2.1/)、[CTranslate2 4.6.0](https://pypi.org/project/ctranslate2/4.6.0/) 和 [PyAV 15.1.0](https://pypi.org/project/av/15.1.0/)。可选权重沿用 faster-whisper 项目登记的多语言转换版本，包括 [Whisper tiny](https://huggingface.co/Systran/faster-whisper-tiny/tree/d90ca5fe260221311c53c58e660288d3deb8d356)、[Whisper large-v3-turbo](https://huggingface.co/mobiuslabsgmbh/faster-whisper-large-v3-turbo/tree/0a363e9161cbc7ed1431c9597a8ceaf0c4f78fcf) 和 [Whisper large-v3](https://huggingface.co/Systran/faster-whisper-large-v3/tree/edaa852ec7e145841d8ffdb056a99866b5f0a478)，兼容已有的 [Whisper base 缓存](https://huggingface.co/Systran/faster-whisper-base/tree/ebe41f70d5b6dfa9166e2c581c45c9c0cfc57b66)。安装脚本固定模型版本并核对 SHA-256，运行库及模型文件存于项目缓存。转写以本地 CPU INT8 运行，结果供 Vox2Align-Lite v2 作引导文本。
 
-个人音色使用原项目的 Vox2Spk-Lite 编码器，从井井提供的《14.音系归纳（已剪辑）》取 14 段各 7 秒的自然讲解。按段提取、归一化并求质心，保存在引擎的 `speakers/jingjing-lecture.spk.json`。片段时间见同目录 `jingjing-lecture.sources.json`。此前 42 条常态 IPA 录音生成的声纹另存为 `jingjing.spk.json`。个人参考音和声纹均留在本地。普通神经合成使用讲解声纹，指定参考录音或原音重建时使用相应参考声纹。
+个人音色使用原项目的 Vox2Spk-Lite 编码器，从井井提供的《14.音系归纳（已剪辑）》取 14 段各 7 秒的自然讲解。按段提取、归一化并求质心，保存在引擎的 `speakers/jingjing-lecture.spk.json`。片段时间见同目录 `jingjing-lecture.sources.json`。此前 42 条常态 IPA 录音生成的声纹另存为 `jingjing.spk.json`。井井已授权 GitHub Pages 分发默认讲课音色合成所需的 512 维声纹向量。此次授权仅涵盖该向量，原始讲课录音、切片、来源记录和其他个人声纹留在本地。普通神经合成使用讲解声纹，指定参考录音或原音重建时使用相应参考声纹。
 
 按授权随本地研究工作台提供本人录音的 266 份正式 TextGrid。来源为桌面「国际音标」主表与增补。项目资源中的边界取最近原始 WAV 采样；C148 已在原始 WAV 和正式 TextGrid 中移去开头 146632 个采样。
 
