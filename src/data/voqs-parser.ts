@@ -58,6 +58,17 @@ export interface VoqsParseResult {
   hasBraces: boolean;
 }
 
+/** Carry sentence context across changes of voice quality when reviewing written words. */
+export function voqsReadingChunks(parsed: VoqsParseResult) {
+  let offset = 0;
+  return parsed.chunks.map(chunk => {
+    offset += chunk.text.length;
+    const rest = parsed.plainText.slice(offset);
+    const continuesSentence = !/^[\t\p{Zs}'’"”」』》)）]*(?:$|[.!?。！？…‖\r\n])/u.test(rest);
+    return { ...chunk, continuesSentence };
+  });
+}
+
 const DEGREE_BLEND: Record<VoqsDegree, number> = {
   1: 0.35,
   2: 0.70,

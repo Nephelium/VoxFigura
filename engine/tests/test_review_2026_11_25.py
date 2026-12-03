@@ -23,6 +23,19 @@ class Review20261125Tests(unittest.TestCase):
     def setUpClass(cls) -> None:
         cls.mgr = DenseEngineManager()
 
+    def test_geometry_fps_uses_real_control_frame_times(self):
+        pose = [0.55, -4.75, -0.1, -4.5, -0.40, 0.62, 0.5, 0., 0.55, -1.2, 3.65, -0.8, 2.15, 0.45, -0.75, -1.85, 0.12, 0.08, 0.05]
+        for fps in (25, 30, 60):
+            with self.subTest(fps=fps):
+                res = self.mgr.synthesize_dense(dict(speaker="JD2", step_hz=50, fps=fps, f0_hz=[150.] * 50,
+                    pressure_pa=[650.] * 50, tract_frames=[pose] * 50, include_geometry=True))
+                self.assertTrue(res.get("ok"), res.get("error"))
+                times = [frame["t_s"] for frame in res["geometry_frames"]]
+                self.assertEqual(len(times), min(fps, 50))
+                self.assertEqual(times, sorted(set(times)))
+                for i, t in enumerate(times):
+                    self.assertLessEqual(abs(t - i / min(fps, 50)), 0.010001)
+
     def test_s2_control_track_50hz_exact_length_and_omitted_step_hz(self) -> None:
         pose_a = [0.55, -4.75, -0.1, -4.5, -0.40, 0.62, 0.5, 0.0, 0.55, -1.2, 3.65, -0.8, 2.15, 0.45, -0.75, -1.85, 0.12, 0.08, 0.05]
         pose_b = [0.55, -4.75, -0.1, -4.5, +0.40, 0.62, 0.5, 0.0, 0.55, -1.2, 3.65, -0.8, 2.15, 0.45, -0.75, -1.85, 0.12, 0.08, 0.05]

@@ -2,9 +2,10 @@
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSProperties } from 'vue';
 import { formatSubtitleRows, stringifyTextGrid, exportPitchTier, exportTextGrid, SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
-import { evaluateControlPitch } from '@/components/research/control-pitch';
+import { referenceForClip, renderSpeakerF0 } from '@/components/research/annotation-reference-context';
 import { m27Session } from '@/components/research/m27-session';
 import {
+  annotationExportPlan,
   buildAnnotationTimeSeriesCsv,
   buildM27ReconstructionTimeSeriesCsv,
   type TimeSeriesSamplingMode,
@@ -166,6 +167,18 @@ onBeforeUnmount(() => {
   cancelHelpDismissal();
 });
 
+function annotationOptions(clip: import('@vocalcut/core').Clip) {
+  const current = project.value;
+  const extras = store.currentTractExtras.value;
+  return {
+    project: current, clip, useProjectControls: !arrangement.value && clip.id === store.activeClipId.value,
+    speakerBaseF0Hz: renderSpeakerF0(),
+    reference: arrangement.value ? undefined : referenceForClip(current, clip, store.annotationTractFrames.value),
+    fallbackTract19: tractRecordToArray19(store.currentTractParams.value),
+    fallbackLipWidth: extras.lip_width, fallbackLarynxHeight: extras.larynx_height,
+  };
+}
+
 function buildTimeSeriesContent(mode: TimeSeriesSamplingMode): string | null {
   const current = project.value;
   const activeVoice = current.voices[store.activeVoiceId.value];
@@ -195,15 +208,7 @@ function buildTimeSeriesContent(mode: TimeSeriesSamplingMode): string | null {
     store.pushToast('当前没有可导出的乐句或声道重建轨迹', 'warning');
     return null;
   }
-  const extras = store.currentTractExtras.value;
-  const res = buildAnnotationTimeSeriesCsv({
-    project: current,
-    clip,
-    mode,
-    fallbackTract19: tractRecordToArray19(store.currentTractParams.value),
-    fallbackLipWidth: extras.lip_width,
-    fallbackLarynxHeight: extras.larynx_height,
-  });
+  const res = buildAnnotationTimeSeriesCsv({ ...annotationOptions(clip), mode });
   if (!res.ok) {
     store.pushToast(res.hint, 'warning');
     return null;
@@ -260,12 +265,9 @@ function save({ kind, suffix }: ExportOptionEntry): void {
       if (!clip) return store.pushToast('当前没有可导出的乐句', 'warning');
       const syllables = clip.syllable_order.map(id => clip.syllables[id]).filter(Boolean);
       if (!syllables.length) return store.pushToast('当前乐句没有音节', 'warning');
-      const voice = current.voices[clip.voice_id ?? store.activeVoiceId.value];
-      const f0 = evaluateControlPitch(current, syllables, clip.end_smp, voice?.f0_ref_hz ?? 220);
-      if (!f0.ok) return store.pushToast(f0.error.hint, 'warning');
-      const { f0_hz, times_smp } = f0.value;
-      // Praat PitchTier defines a closed domain [xmin, xmax], so include any point at `clip.end_smp`.
-      const points = times_smp.flatMap((t, i) => t >= clip.start_smp && t <= clip.end_smp ? [{ time_s: t / SAMPLE_RATE_HZ, f0_hz: f0_hz[i] }] : []);
+      const plan = annotationExportPlan(annotationOptions(clip));
+      if (!plan.ok) return store.pushToast(plan.error.hint, 'warning');
+      const points = plan.value.f0_hz.flatMap((hz, i) => hz > 0 ? [{ time_s: clip.start_smp / SAMPLE_RATE_HZ + i / plan.value.step_hz, f0_hz: hz }] : []);
       content = exportPitchTier(points, clip.start_smp / SAMPLE_RATE_HZ, clip.end_smp / SAMPLE_RATE_HZ);
     } else {
       if (arrangement.value) {

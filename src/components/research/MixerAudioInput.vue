@@ -296,9 +296,13 @@ async function toggleRecording() {
     mic.ondataavailable = (event) => {
       if (event.data.size) chunks.push(event.data);
     };
-    mic.onstop = () => {
+    mic.onstop = async () => {
       releaseMic(mic);
-      if (!disposed) void load(async () => ({ blob: new Blob(chunks, { type: mic.mimeType }), name: '麦克风录音.wav' }));
+      if (disposed) return;
+      const ok = await load(async () => ({ blob: new Blob(chunks, { type: mic.mimeType }), name: '麦克风录音.wav' }));
+      if (ok && !disposed && props.showPrepButton) {
+        emit('open-prep');
+      }
     };
     mic.onerror = () => {
       mic.onstop = null;
@@ -314,7 +318,9 @@ async function toggleRecording() {
     elapsedTimer = window.setInterval(() => {
       recordElapsedSec.value = (Date.now() - startedAt) / 1000;
     }, 200);
-    status.value = '录音中（最长 15 秒），再次点击结束并反演。';
+    status.value = props.showPrepButton
+      ? '录音中（最长 15 秒），再次点击结束并打开裁剪与标注。'
+      : '录音中（最长 15 秒），再次点击结束并反演。';
     recordTimer = window.setTimeout(() => {
       if (mic.state === 'recording') mic.stop();
     }, 14800);

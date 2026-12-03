@@ -76,8 +76,8 @@ export interface M27AlignedSyllable {
 export interface M27Alignment {
   textgrid: string;
   mode: 'guided';
-  model: 'Vox2Align-Lite v2';
-  model_version: 'v2';
+  model: 'Vox2Align-Lite v2' | 'Vox2Tract-Lite';
+  model_version: 'v2' | 'joint-v3' | 'joint-v4';
   model_step?: number | null;
   phones: M27AlignedPhone[];
   syllables: M27AlignedSyllable[];
@@ -267,11 +267,11 @@ export class M27Adapter {
       const data = (await res.json()) as M27AlignResponse | { ok: false; error?: Partial<CoreErrorDetail> };
       if (!res.ok || !data.ok) {
         const error = !data.ok ? data.error : undefined;
-        return fail(normalizeAdapterError(error, 'm27.align', `Vox2Align-Lite v2 对齐失败: HTTP ${res.status}`));
+        return fail(normalizeAdapterError(error, 'm27.align', `原文对齐失败: HTTP ${res.status}`));
       }
       return ok(data);
     } catch (error) {
-      return fail({ code: 'not_found', field: 'm27.align', hint: `无法连接本地 Vox2Align-Lite v2: ${String(error)}` });
+      return fail({ code: 'not_found', field: 'm27.align', hint: `无法连接本地原文对齐服务: ${String(error)}` });
     }
   }
 

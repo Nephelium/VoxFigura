@@ -1426,7 +1426,7 @@ watch(activeSpeaker, (spk) => {
 });
 
 watch(store.engineStatus, (status) => {
-  if (status === 'python-vtl' && contoursSource.value === 'fallback' && endpointsReady.value) {
+  if ((status === 'python-vtl' || status === 'wasm-vtl') && contoursSource.value === 'fallback' && endpointsReady.value) {
     scheduleBatchContoursFetch();
   }
 });

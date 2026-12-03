@@ -8,7 +8,7 @@
  */
 
 import { computed, ref, shallowRef } from 'vue';
-import type { MappingStandard, ReadingRow } from '@vocalcut/g2p';
+import { mappingStandards, type MappingStandard, type ReadingRow } from '@vocalcut/g2p';
 import { normalizeJapaneseWord } from '@vocalcut/g2p';
 import type { TractPoseExtras } from './ptb-ipa-presets';
 
@@ -154,7 +154,7 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
         ? defaults.zhStandard
         : (parsed.zhStandard ?? defaults.zhStandard);
     return {
-      zhStandard: migratedZh,
+      zhStandard: mappingStandards.includes(migratedZh) ? migratedZh : defaults.zhStandard,
       zhUsePersonal: parsed.zhUsePersonal ?? true,
       enMode: parsed.enMode === 'cmudict-only' ? 'cmudict-only' : 'cmudict-personal',
       jaMode: parsed.jaMode === 'standard-only' ? 'standard-only' : 'standard-personal',

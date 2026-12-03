@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { triggerDownload } from '@/components/modals/download';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { SAMPLE_RATE_HZ, stringifyTextGrid, type TextGridDocument, type TextGridInterval } from '@vocalcut/core';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -469,14 +470,8 @@ function cancelCellEdit() {
 
 function downloadGrid() {
   if (!sourceGrid.value) return;
-  const url = URL.createObjectURL(
-    new Blob([stringifyTextGrid(sourceGrid.value)], { type: 'text/plain;charset=utf-8' }),
-  );
-  const file = document.createElement('a');
-  file.href = url;
-  file.download = (props.name.replace(/\.[^./]+$/, '') || 'alignment') + '.TextGrid';
-  file.click();
-  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  const filename = (props.name.replace(/\.[^./]+$/, '') || 'alignment') + '.TextGrid';
+  triggerDownload(new Blob([stringifyTextGrid(sourceGrid.value)], { type: 'text/plain;charset=utf-8' }), filename);
 }
 
 function inView(xmin: number, xmax: number) {

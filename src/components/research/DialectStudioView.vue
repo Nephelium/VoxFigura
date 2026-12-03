@@ -65,6 +65,8 @@ let loadingPack = false;
 // Single-word recording / denoising / F0 extraction
 const isRecording = ref(false);
 const requestingMic = ref(false);
+const staticWeb = __APP_STATIC_WEB__;
+const analyzingRecording = ref(false);
 const recDenoise = ref(false);
 const speakerPitchMinHz = ref<number | ''>('');
 const speakerPitchMaxHz = ref<number | ''>('');
@@ -565,7 +567,19 @@ onBeforeUnmount(() => {
   requestingMic.value = false;
   stopActiveRecorder();
 });
-async function analyzeRecording(blob:Blob,name:string) {
+async function analyzeRecording(blob: Blob, name: string) {
+  if (analyzingRecording.value) return;
+  analyzingRecording.value = true;
+  try {
+    await analyzeRecordingTake(blob, name);
+  } catch (error) {
+    if (mounted) store.pushToast(`无法读取录音 · ${String(error)}`, 'warning');
+  } finally {
+    analyzingRecording.value = false;
+  }
+}
+
+async function analyzeRecordingTake(blob: Blob, name: string) {
  const pack = dialectKey.value;
  const tone = activeTone.value;
  const text = recordText.value.trim() || name;
@@ -1221,12 +1235,14 @@ watchEffect(() => {
       <div class="param-sec">
         <div class="param-sec-title">
           <span>字词采录 · SwiftF0</span>
+          <small v-if="staticWeb">首次提取会下载模型，录音在本机处理</small>
         </div>
         <input v-model="recordText" class="inp" placeholder="录音字词，可输入单字、双字或短语" />
         <div class="dia-rec-acts">
           <button
             type="button"
             class="btn xs"
+            :disabled="analyzingRecording"
             :class="{ danger: isRecording || requestingMic }"
             @click="toggleSingleWordRecord"
           >
@@ -1271,8 +1287,8 @@ watchEffect(() => {
         <div v-if="speakerPitchRangeHint" class="dia-f0-note muted">{{ speakerPitchRangeHint }}</div>
         <div class="dia-rec-acts">
           <label class="btn xs">
-            载入本地音频
-            <input hidden type="file" accept="audio/*" @change="e => { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f) analyzeRecording(f, f.name); i.value = ''; }" />
+            {{ analyzingRecording ? '正在提取基频…' : '载入本地音频' }}
+            <input hidden type="file" :disabled="analyzingRecording || isRecording || requestingMic" accept="audio/*" @change="e => { const i = e.target as HTMLInputElement; const f = i.files?.[0]; if (f) analyzeRecording(f, f.name); i.value = ''; }" />
           </label>
           <button
             type="button"

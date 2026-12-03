@@ -39,7 +39,7 @@ const CAPABILITY_CLUSTERS = [
     modules: [
       { name: '发声调音台', desc: '基于 20–1200 Hz 宽域声门—声道—声纹解耦表征，支持单人时变发声类型曲线调制与双人多器官属性迁移。' },
       { name: '声道连续统', desc: '支持单轴/双轴（默认 20 格）阻音保护生理连续统矩阵制作，并内置 550–800 Hz 持续元音高音移调试听。' },
-      { name: '发音字典管理', desc: '维护高于内置词典优先级的个人词条、10 套汉语注音标准、手绘五度方言调型及三类非递归连读变调规则。' },
+      { name: '发音字典管理', desc: '维护高于内置词典优先级的个人词条、4 套汉语注音标准、手绘五度方言调型及三类非递归连读变调规则。' },
     ],
   },
   {
@@ -64,7 +64,7 @@ const ARCHITECTURE_PACKAGES = [
     pkg: 'packages/g2p-ts/',
     role: '多语文本转 IPA 与简谱解析包',
     detail:
-      '封装 10 套汉语注音标准（含 UntPhesoca 宽/严式）、CMUdict 英语词典、日语假名/汉字/罗马字、开源粤语词典（Rime Cantonese + Unihan）、西班牙语正字法音系规则与通用键盘简谱解析，完全脱离前端框架耦合。',
+      '封装 4 套汉语注音标准（含 UntPhesoca 宽/严式）、CMUdict 英语词典、日语假名/汉字/罗马字、开源粤语词典（Rime Cantonese + Unihan）、西班牙语正字法音系规则与通用键盘简谱解析，完全脱离前端框架耦合。',
   },
   {
     pkg: 'packages/vocal-tract-view/',

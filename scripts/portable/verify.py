@@ -23,7 +23,7 @@ import wave
 from zipfile import ZipFile
 
 from build import (
-    ALLOWED_SERVER_FILES,
+    server_files,
     FORBIDDEN_CONTEST_SERVER_FILES,
     LOCAL_PATH_LEAK_RE,
     OFFICIAL_ONNX_SLOTS,
@@ -34,7 +34,7 @@ from build import (
 )
 
 
-PORTS = {"public": 26751, "friends": 26752}
+PORTS = {"public": 26751, "friends": 26752, "hackathon": 26753}
 HTTP = build_opener(ProxyHandler({}))
 _MPEG1_L3_BITRATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, -1)
 _MPEG1_SAMPLE_RATES = (44100, 48000, 32000, -1)
@@ -212,7 +212,7 @@ def verify_files(stage: Path, repo_root: Path | None = REPO_ROOT) -> dict:
         require(not PRIVATE_PATH.search(name) or name == "runtime/python/python311._pth",
                 f"Forbidden runtime file: {name}")
         require(Path(name).name != "direct_url.json", f"Leaked direct_url.json metadata: {name}")
-        require(name not in FORBIDDEN_CONTEST_SERVER_FILES, f"Contest server module leaked into portable bundle: {name}")
+        require(manifest["edition"] == "hackathon" or name not in FORBIDDEN_CONTEST_SERVER_FILES, f"Contest server module leaked into portable bundle: {name}")
         require(path.suffix.lower() != ".wav" or not name.startswith(("public/", "engine/reference_library/")),
                 f"Unexpected uncompressed example WAV: {name}")
         size = path.stat().st_size
@@ -227,12 +227,18 @@ def verify_files(stage: Path, repo_root: Path | None = REPO_ROOT) -> dict:
             meta_text = path.read_text(encoding="utf-8", errors="ignore")
             require(not LOCAL_PATH_LEAK_RE.search(meta_text), f"Local absolute path leaked in {name}")
 
-    # P-01 positive allowlist assertions for 8 Batch-2 ONNX slots and D-07 server isolation.
+    # P-01 positive allowlist assertions for 9 M33 core ONNX slots and D-07 server isolation.
     require(found_onnx == OFFICIAL_ONNX_SLOTS,
-            f"Bundle ONNX files must match the exact 8 Batch-2 slots: got {sorted(found_onnx)}")
-    require((stage / "engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json").is_file(),
-            "Missing paired canonical_ipa_poses_narrow.json for 121-ch IPA2Tract-Lite v4")
-    require(found_server == ALLOWED_SERVER_FILES,
+            f"Bundle ONNX files must match the exact 9 M33 core slots: got {sorted(found_onnx)}")
+    for asset_rel in (
+        "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
+        "engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json",
+        "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json",
+        "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json",
+        "engine/m33_voqs_presets.json",
+    ):
+        require((stage / asset_rel).is_file(), f"Missing paired M33 model asset: {asset_rel}")
+    require(found_server == server_files(manifest["edition"]),
             f"Bundle server files must match allowlist: got {sorted(found_server)}")
 
     # P-03 verify size_breakdown matches actual unpacked cache bytes.
@@ -291,7 +297,7 @@ def check_exports(address: str, ffmpeg: Path, audio: bytes) -> None:
         get_http(address, f"/api/studio/movie/{job['id']}", method="DELETE")
 
 
-def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]], full_library: bool) -> dict:
+def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]], full_library: bool, edition: str) -> dict:
     def call(path, data=None):
         return json.loads(get_http(address, path, data))
 
@@ -308,24 +314,27 @@ def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]
         hdr = parse_mp3_frame_header(mp3)
         require(url.endswith(".mp3") and hdr["bitrate_kbps"] == 192,
                 f"Example is missing a 192 kbps MP3 stream: {url}")
-    get_http(address, "/api/explore/repo-search", status=404)
-    get_http(address, "/api/zhihu/search", status=404)
+    for route in ("/api/explore/repo-search", "/api/zhihu/search"):
+        status = 400 if edition == "hackathon" else 404
+        body = get_http(address, route, status=status)
+        if edition == "hackathon":
+            require(json.loads(body)["code"] == "INVALID_QUERY", f"Missing contest handler: {route}")
     get_http(address, "/api/health", status=403, headers={"Origin": "https://example.org"})
     get_http(address, "/bundle-manifest.json", status=404)
 
     models = call("/api/models/local")
     providers = set(models["runtime_providers"])
-    require(models["available_count"] == 8 and "CPUExecutionProvider" in providers and
+    require(models["available_count"] == 9 and "CPUExecutionProvider" in providers and
             providers <= {"CPUExecutionProvider", "AzureExecutionProvider"} and not models["cuda_available"],
             f"Unexpected model count/providers: {models['available_count']} {models['runtime_providers']}")
     aligner_slot = next((m for m in models["models"] if m["name"] == "Vox2Align-Lite v2"), None)
-    require(aligner_slot is not None and not aligner_slot["available"] and not aligner_slot["loaded"],
-            f"Optional Vox2Align-Lite v2 should be absent and disabled by default: {aligner_slot}")
+    require(aligner_slot is not None and aligner_slot["available"] and aligner_slot["loaded"],
+            f"Bundled Vox2Align-M33 slot should be available and enabled by default: {aligner_slot}")
     loaded = call("/api/models/local/load", {"all": True, "device": "cpu"})
     active = call("/api/models/local")
-    require(loaded["ok"] and active["in_memory_count"] == 8 and
+    require(loaded["ok"] and active["in_memory_count"] == 9 and
             all(slot["provider"] == "CPUExecutionProvider" for slot in active["models"] if slot["loaded"]),
-            "Loading all eight core models on CPU failed")
+            "Loading all nine M33 core models on CPU failed")
     metadata = call("/api/vtl/meta?speaker=JD2")
     params = [item["neutral"] for item in metadata["parameters"]]
     require(len(params) == 19 and call("/api/vtl/meta?speaker=W02")["parameters"], "VTL speakers unavailable")
@@ -334,7 +343,8 @@ def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]
     require(live["ok"] and len(base64.b64decode(live["pcm_f32_b64"])) == 2880 * 4, "VTL synthesis failed")
     prosody = call("/api/models/text-prosody", {"text": "你好 world", "lang": "auto", "base_f0": 150})
     require(prosody["ok"] and prosody["keyframes"], "Text2Prosody-Lite failed")
-    require(call("/api/models/voice-morph").get("ok"), "Voice mixer did not initialize")
+    vm_meta = call("/api/models/voice-morph")
+    require(vm_meta.get("ok") and vm_meta.get("engine_mode") == "m33", f"Voice mixer M33 did not initialize: {vm_meta}")
 
     library = call("/api/models/ipa-references/index")["records"]
     require(len(library) >= 250 and any(item["has_textgrid"] for item in library), "IPA/TextGrid library incomplete")
@@ -402,7 +412,7 @@ def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]
                     all(row["source_audio_encoding"] == "MP3" and archive.read(row["file"]).startswith(b"RIFF")
                         for row in demos), "Full library export omitted MP3-backed trill supplements")
     return {"models": len(models["models"]), "ipa_entries": len(library), "manual_text_alignment": sorted(speech),
-            "local_asr_routes": "unavailable", "deepseek_config_validation": "passed",
+            "local_asr_state": asr_state["state"], "deepseek_config_validation": "passed",
             "full_library_export": full_library,
             "exports": ["wav", "flac", "mp3", "m4a", "card gif", "card mp4", "studio mp4", "glottis mp4"]}
 
@@ -448,7 +458,7 @@ def run(stage: Path, speech: dict[str, tuple[Path, str]], exe: Path | None, loca
                 except (URLError, TimeoutError):
                     sleep(0.25)
             get_http(health["engine_url"], "/health", status=403)
-            result = check_features(address, stage, speech, full_library)
+            result = check_features(address, stage, speech, full_library, manifest["edition"])
         except Exception:
             print("".join(list(log_lines))[-10000:])
             raise

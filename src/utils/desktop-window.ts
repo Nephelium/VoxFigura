@@ -144,7 +144,7 @@ export async function openExternalUrl(url: string): Promise<boolean> {
       await invoke('open_external_url', { url: trimmed });
       return true;
     } catch {
-      // Fall through to window.open if running against an older desktop shell
+      return false;
     }
   }
   if (typeof window !== 'undefined' && typeof window.open === 'function') {

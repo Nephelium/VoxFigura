@@ -1,15 +1,14 @@
 <script setup lang="ts">
-import { computed, shallowRef, watch } from 'vue';
-import { VOQS_GLOTTIS8_META, VOQS_PRESET_CURVES } from '@/data/voqs-preset-curves';
-import { loadVoqsTrack, type VoqsReferenceTrack } from '@/data/voqs-reference-track';
+import { computed } from 'vue';
+import { VOQS_M33_SOURCE14_META, VOQS_PRESET_CURVES } from '@/data/voqs-preset-curves';
 import {
-  VOQS_BUILTIN_PRESET_DEFAULTS,
-  formatGlottis9Specs,
   formatSemitoneShift,
   getDisabledMixerPresetNotice,
   parsePresetTitle,
+  resolvePresetSource14Pa,
   type MixerPreset,
 } from './voice-mixer';
+import { formatM33Value, M33_SOURCE14_SPECS } from './voice-mixer-m33';
 
 export interface HoverAnchorRect {
   top: number;
@@ -21,11 +20,9 @@ export interface HoverAnchorRect {
 const props = defineProps<{
   preset: MixerPreset | null;
   anchorRect: HoverAnchorRect | null;
+  overrideSource14?: readonly number[] | null;
+  isModified?: boolean;
 }>();
-
-const liveCache = new Map<string, VoqsReferenceTrack>();
-const liveFailed = new Set<string>();
-const liveTrack = shallowRef<VoqsReferenceTrack | null>(null);
 
 const disabledNotice = computed(() => getDisabledMixerPresetNotice(props.preset));
 const snapshot = computed(() =>
@@ -36,40 +33,32 @@ const recordingRef = computed(() => {
   return { recordingId: snapshot.value.recordingId, recordingTitle: snapshot.value.recordingTitle };
 });
 
-watch(
-  () => recordingRef.value?.recordingId,
-  (recId, _, onCleanup) => {
-    liveTrack.value = null;
-    if (!recId || disabledNotice.value) return;
-    const cached = liveCache.get(recId);
-    if (cached) {
-      liveTrack.value = cached;
-      return;
-    }
-    if (liveFailed.has(recId)) return;
-    const ctrl = new AbortController();
-    onCleanup(() => ctrl.abort());
-    void loadVoqsTrack(recId, AbortSignal.any([ctrl.signal, AbortSignal.timeout(4000)]))
-      .then((res) => {
-        liveCache.set(recId, res);
-        if (!ctrl.signal.aborted && recordingRef.value?.recordingId === recId) liveTrack.value = res;
-      })
-      .catch(() => {
-        liveFailed.add(recId);
-      });
-  },
-  { immediate: true },
-);
-
 const title = computed(() => parsePresetTitle(props.preset?.label ?? ''));
-const specs = computed(() => formatGlottis9Specs(props.preset?.source9_phys_pa));
+const activeSource14 = computed<number[] | undefined>(() => {
+  if (props.overrideSource14 && props.overrideSource14.length === 14) {
+    return [...props.overrideSource14];
+  }
+  return resolvePresetSource14Pa(props.preset);
+});
+
+const modalBaseline14 = computed<number[]>(() => {
+  const modalSnap = VOQS_PRESET_CURVES.modal?.source14;
+  if (modalSnap && modalSnap.length === 14) {
+    return modalSnap.map((col, idx) => {
+      const valid = col.filter((v): v is number => v !== null && Number.isFinite(v));
+      if (!valid.length) return M33_SOURCE14_SPECS[idx].neutral;
+      return valid[Math.floor(valid.length / 2)];
+    });
+  }
+  return M33_SOURCE14_SPECS.map((s) => s.neutral);
+});
 
 const popoverStyle = computed(() => {
   const rect = props.anchorRect;
   if (!rect || typeof window === 'undefined') return {};
   const isDisabled = Boolean(disabledNotice.value);
-  const cardW = isDisabled ? 344 : 408;
-  const estH = isDisabled ? 168 : 392;
+  const cardW = isDisabled ? 344 : 496;
+  const estH = isDisabled ? 168 : 446;
   const gap = 10;
   let left = rect.right + gap;
   if (left + cardW > window.innerWidth - 12) {
@@ -92,10 +81,9 @@ interface MiniCurve {
   targetY: number | null;
 }
 
-function fmtNum(v: number, key: string): string {
-  if (key === 'XB' || key === 'XT' || key === 'CA') return v.toFixed(3);
-  if (key === 'FL' || key === 'SHIM') return v.toFixed(0);
-  return v.toFixed(2);
+function fmtShort(v: number, idx: number): string {
+  const spec = M33_SOURCE14_SPECS[idx];
+  return spec ? formatM33Value(v, spec) : v.toFixed(2);
 }
 
 function buildSynthesizedMorphSeries(baseVal: number, targetVal: number, count = 48): number[] {
@@ -115,50 +103,22 @@ function buildSynthesizedMorphSeries(baseVal: number, targetVal: number, count =
   return pts;
 }
 
-const isRealVoqsCurve = computed(() => {
-  const live = liveTrack.value;
-  return Boolean(snapshot.value || (live && live.rows.length >= 10));
-});
+const isRealVoqsCurve = computed(() => Boolean(snapshot.value?.source14?.length === 14));
 
-const glottisCurves = computed<MiniCurve[]>(() => {
+const source14Curves = computed<MiniCurve[]>(() => {
   const snap = snapshot.value;
-  const live = liveTrack.value;
-  const source9 = props.preset?.source9_phys_pa;
-  const hasReal = Boolean(snap || (live && live.rows.length >= 10));
-  if (!hasReal && (!source9 || source9.length < 9)) return [];
+  const src14 = activeSource14.value;
+  const hasReal = Boolean(snap?.source14?.length === 14);
+  if (!hasReal && (!src14 || src14.length !== 14)) return [];
 
-  const modal = VOQS_BUILTIN_PRESET_DEFAULTS.modal.source9_phys_pa;
+  const modal = modalBaseline14.value;
+  const seriesList: Array<Array<number | null>> = hasReal
+    ? snap!.source14
+    : VOQS_M33_SOURCE14_META.map((_, idx) => buildSynthesizedMorphSeries(modal[idx], src14![idx]));
 
-  // Prefer live 50 Hz track when engine is up to date; fall back instantaneously to pre-extracted VoQS snapshot;
-  // for presets without a standalone VoQS recording (e.g. voiceless / custom), render a unified 0->100% morph curve.
-  let seriesList: Array<Array<number | null>>;
-  if (live && live.rows.length >= 10) {
-    const activeIdx: number[] = [];
-    for (let i = 0; i < live.rows.length; i++) {
-      const pr = live.rows[i][1];
-      if (pr !== null && Number.isFinite(pr) && pr >= 50) activeIdx.push(i);
-    }
-    const start = activeIdx.length >= 10 ? activeIdx[0] : 0;
-    const end = activeIdx.length >= 10 ? activeIdx[activeIdx.length - 1] + 1 : live.rows.length;
-    const slice = live.rows.slice(start, end);
-    const step = Math.max(1, Math.floor(slice.length / 64));
-    seriesList = VOQS_GLOTTIS8_META.map((_, idx) => {
-      const col = idx + 2;
-      const pts: Array<number | null> = [];
-      for (let i = 0; i < slice.length; i += step) pts.push(slice[i][col] ?? null);
-      return pts;
-    });
-  } else if (snap) {
-    seriesList = snap.glottis8;
-  } else {
-    seriesList = VOQS_GLOTTIS8_META.map((_, idx) =>
-      buildSynthesizedMorphSeries(modal[idx + 1], source9![idx + 1]),
-    );
-  }
-
-  return VOQS_GLOTTIS8_META.map((meta, idx) => {
+  return VOQS_M33_SOURCE14_META.map((meta, idx) => {
     const pts = seriesList[idx] ?? [];
-    const targetVal = source9 && source9.length >= 9 ? source9[idx + 1] : null;
+    const targetVal = src14 && src14.length === 14 ? src14[idx] : null;
     const valid = pts.filter((v): v is number => v !== null && Number.isFinite(v));
     if (targetVal !== null && Number.isFinite(targetVal)) valid.push(targetVal);
     if (!hasReal) {
@@ -167,8 +127,8 @@ const glottisCurves = computed<MiniCurve[]>(() => {
     const min = valid.length ? Math.min(...valid) : meta.min;
     const max = valid.length ? Math.max(...valid) : meta.max;
     const span = Math.max(1e-6, max - min);
-    const padMin = min - span * 0.08;
-    const padSpan = Math.max(1e-6, (max + span * 0.08) - padMin);
+    const padMin = min - span * 0.1;
+    const padSpan = Math.max(1e-6, max + span * 0.1 - padMin);
 
     let penUp = true;
     const dParts: string[] = [];
@@ -180,27 +140,31 @@ const glottisCurves = computed<MiniCurve[]>(() => {
         continue;
       }
       const x = (i / denom) * 100;
-      const y = 26 - ((v - padMin) / padSpan) * 22;
+      const y = 24 - ((v - padMin) / padSpan) * 20;
       dParts.push(`${penUp ? 'M' : 'L'}${x.toFixed(1)} ${y.toFixed(1)}`);
       penUp = false;
     }
 
-    const rawMin = pts.reduce<number | null>((acc, v) => (v !== null && Number.isFinite(v) ? (acc === null ? v : Math.min(acc, v)) : acc), null);
-    const rawMax = pts.reduce<number | null>((acc, v) => (v !== null && Number.isFinite(v) ? (acc === null ? v : Math.max(acc, v)) : acc), null);
+    const rawMin = pts.reduce<number | null>(
+      (acc, v) => (v !== null && Number.isFinite(v) ? (acc === null ? v : Math.min(acc, v)) : acc),
+      null,
+    );
+    const rawMax = pts.reduce<number | null>(
+      (acc, v) => (v !== null && Number.isFinite(v) ? (acc === null ? v : Math.max(acc, v)) : acc),
+      null,
+    );
     const targetY =
-      targetVal !== null && Number.isFinite(targetVal)
-        ? 26 - ((targetVal - padMin) / padSpan) * 22
-        : null;
+      targetVal !== null && Number.isFinite(targetVal) ? 24 - ((targetVal - padMin) / padSpan) * 20 : null;
 
     return {
       key: meta.key,
       name: meta.name,
       unit: meta.unit,
-      targetText: targetVal !== null ? `${fmtNum(targetVal, meta.key)}${meta.unit ? ` ${meta.unit}` : ''}` : '—',
+      targetText: targetVal !== null ? `${fmtShort(targetVal, idx)}${meta.unit ? ` ${meta.unit}` : ''}` : '—',
       rangeText: !hasReal
-        ? `基准 ${fmtNum(modal[idx + 1], meta.key)}`
+        ? `常态 ${fmtShort(modal[idx], idx)}`
         : rawMin !== null && rawMax !== null
-          ? `${fmtNum(rawMin, meta.key)}–${fmtNum(rawMax, meta.key)}${meta.unit ? ` ${meta.unit}` : ''}`
+          ? `${fmtShort(rawMin, idx)}–${fmtShort(rawMax, idx)}`
           : '',
       path: dParts.join(' '),
       targetY,
@@ -222,26 +186,28 @@ const glottisCurves = computed<MiniCurve[]>(() => {
         <div class="mx-hc-title">
           <strong>{{ title.zh }}</strong>
           <span v-if="title.en" class="muted">{{ title.en }}</span>
+          <span v-if="isModified" class="mx-hc-pill modified">已微调</span>
         </div>
         <div class="mx-hc-tags">
           <span v-if="disabledNotice" class="mx-hc-pill disabled-badge">
             测试版 · {{ disabledNotice.badge }}
           </span>
           <template v-else>
-            <span class="mx-hc-pill mono" :class="{ 'auto-f0': preset.default_f0_coupling }">
+            <span v-if="!preset.builtin" class="mx-hc-pill">自定义预设</span>
+            <span
+              v-if="preset.f0_target_hz || Math.abs(preset.f0_shift_semitones) > 1e-4 || preset.default_f0_coupling"
+              class="mx-hc-pill mono"
+              :class="{ 'auto-f0': preset.default_f0_coupling }"
+            >
               {{
-                !preset.builtin
-                  ? '自定义'
-                  : preset.f0_target_hz
-                    ? `${preset.default_f0_coupling ? '自动' : '目标'}约 ${preset.f0_target_hz} Hz`
-                    : preset.default_f0_coupling
-                      ? `${formatSemitoneShift(preset.f0_shift_semitones)} ${preset.f0_shift_semitones < 0 ? '自动降调' : '自动升调'}`
-                      : formatSemitoneShift(preset.f0_shift_semitones)
+                preset.f0_target_hz
+                  ? `${preset.default_f0_coupling ? '自动' : '目标'}约 ${preset.f0_target_hz} Hz`
+                  : preset.default_f0_coupling
+                    ? `${formatSemitoneShift(preset.f0_shift_semitones)} 自动`
+                    : formatSemitoneShift(preset.f0_shift_semitones)
               }}
             </span>
-            <span v-if="preset.larynx_hy_delta_cm" class="mx-hc-pill mono">
-              HY {{ preset.larynx_hy_delta_cm > 0 ? '+' : '' }}{{ preset.larynx_hy_delta_cm.toFixed(2) }} cm
-            </span>
+            <span v-if="preset.is_voiceless_target" class="mx-hc-pill">含清音段</span>
             <span v-if="preset.supports_diplophonia" class="mx-hc-pill mono">
               双声源 · f₂/f₁ {{ (preset.default_diplophonia_ratio ?? 0.73).toFixed(2) }}×
             </span>
@@ -259,37 +225,30 @@ const glottisCurves = computed<MiniCurve[]>(() => {
       <template v-else>
         <p class="mx-hc-desc">{{ preset.desc }}</p>
 
-        <div v-if="specs.length" class="mx-hc-specs">
-          <div v-for="spec in specs" :key="spec.key" class="mx-hc-spec-cell">
-            <span class="mx-hc-k">{{ spec.key }} <em>{{ spec.label }}</em></span>
-            <strong class="mono">{{ spec.value }}<small v-if="spec.unit"> {{ spec.unit }}</small></strong>
-          </div>
-        </div>
-
-        <div v-if="glottisCurves.length" class="mx-hc-curves-wrap">
+        <div v-if="source14Curves.length" class="mx-hc-curves-wrap">
           <div class="mx-hc-sec-head">
             <span>
               {{
                 isRealVoqsCurve
-                  ? `VoQS 实录 8 维声门曲线（${recordingRef?.recordingTitle}）`
-                  : '8 维声门目标调制曲线（常态浊声 → 目标值）'
+                  ? `M33 实录 14 维发声参数曲线（${recordingRef?.recordingTitle}）`
+                  : 'M33 14 维目标发声参数预览（常态 → 目标值）'
               }}
             </span>
-            <span class="muted mono">{{ isRealVoqsCurve ? '阴影=稳定参考段 · 虚线=目标值' : '阴影=100%目标段 · 虚线=目标值' }}</span>
+            <span class="muted mono">{{ isRealVoqsCurve ? '阴影=稳态段 · 虚线=目标值' : '虚线=当前目标值' }}</span>
           </div>
           <div class="mx-hc-curve-grid">
-            <div v-for="(curve, idx) in glottisCurves" :key="curve.key" class="mx-hc-curve-item">
+            <div v-for="(curve, idx) in source14Curves" :key="curve.key" class="mx-hc-curve-item">
               <div class="mx-hc-curve-top">
-                <strong>{{ curve.key }}</strong>
+                <strong :title="`${curve.name} (${curve.key})`">{{ curve.name }}</strong>
                 <span class="mono">{{ curve.targetText }}</span>
               </div>
-              <svg viewBox="0 0 100 28" preserveAspectRatio="none" aria-hidden="true">
-                <rect class="hc-steady" x="25" y="1" width="50" height="26" />
+              <svg viewBox="0 0 100 26" preserveAspectRatio="none" aria-hidden="true">
+                <rect class="hc-steady" x="30" y="1" width="40" height="24" />
                 <line v-if="curve.targetY !== null" class="hc-target" x1="0" :y1="curve.targetY" x2="100" :y2="curve.targetY" />
                 <path class="hc-line" :class="{ alt: idx % 2 === 1 }" :d="curve.path" />
               </svg>
               <div class="mx-hc-curve-bot">
-                <span>{{ curve.name }}</span>
+                <span class="mono">{{ curve.key }}</span>
                 <span class="mono">{{ curve.rangeText }}</span>
               </div>
             </div>
@@ -304,7 +263,7 @@ const glottisCurves = computed<MiniCurve[]>(() => {
 .mx-hover-card {
   position: fixed;
   z-index: var(--z-popover);
-  width: 408px;
+  width: 496px;
   max-width: calc(100vw - 24px);
   padding: 9px 10px;
   display: flex;
@@ -319,7 +278,7 @@ const glottisCurves = computed<MiniCurve[]>(() => {
 
 .mx-hover-card.is-disabled {
   width: 344px;
-  border-color: color-mix(in srgb, var(--warning, var(--panel-border)) 48%, var(--panel-border));
+  border-color: color-mix(in srgb, var(--warning) 48%, var(--panel-border));
 }
 
 .mx-hc-head {
@@ -337,25 +296,31 @@ const glottisCurves = computed<MiniCurve[]>(() => {
 }
 
 .mx-hc-title strong {
-  font-size: 0.94rem;
+  font-size: 0.92rem;
   color: var(--text);
+  white-space: nowrap;
 }
 
 .mx-hc-title span {
-  font-size: 0.78rem;
+  font-size: 0.76rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .mx-hc-tags {
   display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   flex: none;
+  flex-wrap: wrap;
+  justify-content: flex-end;
 }
 
 .mx-hc-pill {
   padding: 1px 6px;
-  border-radius: 4px;
-  font-size: 0.73rem;
+  border-radius: var(--r-pill);
+  font-size: 0.71rem;
   font-weight: 600;
   background: color-mix(in srgb, var(--accent) 15%, transparent);
   color: var(--accent);
@@ -366,17 +331,22 @@ const glottisCurves = computed<MiniCurve[]>(() => {
   color: var(--success);
 }
 
+.mx-hc-pill.modified {
+  background: color-mix(in srgb, var(--warning) 20%, transparent);
+  color: var(--warning);
+}
+
 .mx-hc-ref {
   padding: 1px 5px;
-  border-radius: 4px;
-  font-size: 0.71rem;
+  border-radius: var(--r-pill);
+  font-size: 0.69rem;
   background: color-mix(in srgb, var(--teal) 14%, transparent);
   color: var(--teal);
 }
 
 .mx-hc-pill.disabled-badge {
-  background: color-mix(in srgb, var(--warning, var(--muted)) 16%, transparent);
-  color: var(--warning, var(--muted));
+  background: color-mix(in srgb, var(--warning) 16%, transparent);
+  color: var(--warning);
 }
 
 .mx-hc-disabled-box {
@@ -384,8 +354,8 @@ const glottisCurves = computed<MiniCurve[]>(() => {
   flex-direction: column;
   gap: 5px;
   padding: 8px 9px;
-  border-radius: var(--r-ctrl, 8px);
-  border: 1px dashed color-mix(in srgb, var(--warning, var(--panel-border)) 42%, var(--panel-border));
+  border-radius: var(--r-ctrl);
+  border: 1px dashed color-mix(in srgb, var(--warning) 42%, var(--panel-border));
   background: color-mix(in srgb, var(--app) 56%, var(--panel));
 }
 
@@ -413,53 +383,8 @@ const glottisCurves = computed<MiniCurve[]>(() => {
 
 .mx-hc-desc {
   margin: 0;
-  font-size: 0.78rem;
-  line-height: 1.38;
-  color: var(--muted);
-}
-
-.mx-hc-specs {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
-}
-
-.mx-hc-spec-cell {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 4px;
-  padding: 3px 6px;
-  border-radius: 5px;
-  background: color-mix(in srgb, var(--app) 58%, transparent);
-  border: 1px solid color-mix(in srgb, var(--panel-border) 68%, transparent);
-  min-width: 0;
-}
-
-.mx-hc-k {
-  font-size: 0.7rem;
-  font-weight: 700;
-  color: var(--muted);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.mx-hc-k em {
-  font-style: normal;
-  font-weight: 500;
-  margin-left: 2px;
-}
-
-.mx-hc-spec-cell strong {
   font-size: 0.76rem;
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.mx-hc-spec-cell small {
-  font-size: 0.66rem;
-  font-weight: 400;
+  line-height: 1.38;
   color: var(--muted);
 }
 
@@ -476,13 +401,13 @@ const glottisCurves = computed<MiniCurve[]>(() => {
   align-items: center;
   justify-content: space-between;
   gap: 6px;
-  font-size: 0.74rem;
+  font-size: 0.73rem;
   font-weight: 600;
   color: var(--text);
 }
 
 .mx-hc-sec-head .muted {
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   font-weight: 400;
 }
 
@@ -497,9 +422,9 @@ const glottisCurves = computed<MiniCurve[]>(() => {
   flex-direction: column;
   gap: 2px;
   padding: 4px 5px;
-  border-radius: 5px;
+  border-radius: var(--r-ctrl);
   background: color-mix(in srgb, var(--sidebar) 46%, var(--panel));
-  border: 1px solid color-mix(in srgb, var(--chart-outline, var(--panel-border)) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
   min-width: 0;
 }
 
@@ -509,21 +434,24 @@ const glottisCurves = computed<MiniCurve[]>(() => {
   align-items: center;
   justify-content: space-between;
   gap: 3px;
-  font-size: 0.68rem;
+  font-size: 0.67rem;
   white-space: nowrap;
 }
 
 .mx-hc-curve-top strong {
   color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .mx-hc-curve-top span {
   color: var(--accent);
   font-weight: 600;
+  flex: none;
 }
 
 .mx-hc-curve-bot {
-  font-size: 0.63rem;
+  font-size: 0.62rem;
   color: var(--muted);
 }
 
@@ -535,7 +463,7 @@ const glottisCurves = computed<MiniCurve[]>(() => {
 .mx-hc-curve-item svg {
   display: block;
   width: 100%;
-  height: 28px;
+  height: 24px;
 }
 
 .hc-steady {
@@ -558,6 +486,6 @@ const glottisCurves = computed<MiniCurve[]>(() => {
 }
 
 .hc-line.alt {
-  stroke: var(--teal, var(--accent));
+  stroke: var(--teal);
 }
 </style>

@@ -7,12 +7,6 @@ import {transcribeTone} from './tones.ts';
 export const mappingStandards=[
   'Standard Chinese (Beijing)',
   'Standard Chinese (Beijing)严',
-  '胡裕树《现代汉语》',
-  '黄伯荣、廖序东《现代汉语》',
-  '钱乃荣《现代汉语》',
-  '吴宗济',
-  '赵元任《汉语口语语法》',
-  '《汉语方音字汇》',
   'UntPhesoca宽',
   'UntPhesoca严',
 ] as const;
@@ -42,8 +36,8 @@ export interface MandarinIpaDraft {
 }
 
 const data=rawData as RawData;
-if(data.schema_version!=='m13-ipa-data/1'||data.row_count!==data.rows.length||data.columns.length!==13)throw displayError(displayMessage('modules.mandarin-ipa.text.eef49d1a8309'));
-const standardColumn=new Map<MappingStandard,number>(mappingStandards.map((name,index)=>[name,index]));
+if(data.schema_version!=='m13-ipa-data/1'||data.row_count!==data.rows.length||data.columns.length!==3+mappingStandards.length||mappingStandards.some(name=>!data.columns.includes(name)))throw displayError(displayMessage('modules.mandarin-ipa.text.eef49d1a8309'));
+const standardColumn=new Map<MappingStandard,number>(mappingStandards.map(name=>[name,data.columns.indexOf(name)-3]));
 const index=new Map<string,IpaEntry[]>();
 for(const row of data.rows){
   const char=String(row[0]??''),entry:IpaEntry={tone:Number(row[1]),pinyin:String(row[2]??''),values:row.slice(3).map(value=>value==null?null:String(value))};

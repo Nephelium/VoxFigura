@@ -970,7 +970,7 @@ async function ensureRealModuleAssets(speaker: string): Promise<{
         ipaB: session.exploreCompareIpaB.value || 'u',
         f0Hz: wb.currentGlottisParams.value.f0_hz,
         themeSig,
-        engineOnline: wb.engineStatus.value === 'python-vtl',
+        engineOnline: wb.engineStatus.value === 'python-vtl' || wb.engineStatus.value === 'wasm-vtl',
       });
       if (!unmounted && panelSnapshots.continuum.value === contSnap) {
         cachedContinuumAsset.value = continuumAsset;
@@ -1198,7 +1198,7 @@ function fetchPoseCached(
   params: Record<TractParamName, number>,
   extras: TractPoseExtras,
 ): Promise<Record<string, unknown> | null> {
-  if (unmounted || wb.engineStatus.value !== 'python-vtl') return Promise.resolve(null);
+  if (unmounted || (wb.engineStatus.value !== 'python-vtl' && wb.engineStatus.value !== 'wasm-vtl')) return Promise.resolve(null);
   const input = { speaker, section_count: 65, params: tractRecordToArray19(params), ...extras };
   const key = vtlPoseKey(input);
   const hit = poseCache.get(key);
@@ -1270,7 +1270,7 @@ async function renderCardFrameToCanvas(
   let stateB: Record<string, unknown> | null = compare ? session.exploreCompareStateB.value : null;
 
   const needLiveFetch =
-    wb.engineStatus.value === 'python-vtl'
+    (wb.engineStatus.value === 'python-vtl' || wb.engineStatus.value === 'wasm-vtl')
     && (hasCrossLipModule.value || isFinalExport || animated || !stateA || (compare && !stateB) || resolvedPlaybackId.value !== 'explore');
   if (needLiveFetch) {
     const [fetchedA, fetchedB] = await Promise.all([
@@ -2087,6 +2087,7 @@ onMounted(() => {
 // Sync initial context & repaint triggers when opened or modified
 watch(isOpen, (open) => {
   if (open) {
+    if (session.cardStudioContextSource.value === 'explore' && session.exploreSourceAudio.value) playbackSource.value = 'explore';
     const suppressNotice = session.consumeSuppressDemoNotice();
     session.cardDemoNoticeOpen.value = !suppressNotice && isDemoPreviewOnly.value;
     previewBusy.value = true;

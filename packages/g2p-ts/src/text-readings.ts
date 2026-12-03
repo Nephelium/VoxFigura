@@ -1,6 +1,7 @@
 import {convertText,variantsFor,type MappingStandard} from './state.ts';
 import {
   tokens,
+  englishAbbreviationEnd,
   mixedSpeechTokens,
   isKanaRun,
   startsIpa,
@@ -46,6 +47,8 @@ export interface ReadingRow {
 
 export interface ReviewTextOptions {
   splitEnglishSyllables?: boolean;
+  /** A caller processing part of an utterance can suppress the implicit end at EOF. */
+  continuesSentence?: boolean;
   /** Singing mode disables Japanese Tokyo high-vowel devoicing. */
   singing?: boolean;
   /** Track language 1 for disambiguating Hanzi & Latin words. */
@@ -82,6 +85,20 @@ const onsets=new Set(
 
 const ASPIRATED_STOPS = new Set(['p', 't', 'k']);
 const SONORANT_ONSET_C2 = new Set(['l', 'ɹ̠ʷ', 'w', 'j']);
+
+function englishWordEndsSentence(words: readonly string[], index: number, continues: boolean): boolean {
+  let next = index + 1;
+  while (next < words.length && /^['’"”」』》)）]+$/u.test(words[next])) next++;
+  const mark = words[next];
+  if (mark === undefined) return !continues;
+  if (mark === '.' && englishAbbreviationEnd.test(words[index])
+      && (/^[\p{L}\p{N}]/u.test(words[next + 1] ?? '') || (next + 1 === words.length && continues))) return false;
+  return pauseMark.test(mark) && /[.!?。！？…‖\r\n]/u.test(mark);
+}
+
+// VoxFigura's text-reading convention for a released English utterance ending.
+// CH already carries ʰ in the CMU mapping. Match whole affricates before simple stops.
+const aspirateEnglishEnding = (ipa: string) => ipa.replace(/(?:t͡ʃ|[ptk])$/u, '$&ʰ');
 
 /**
  * Convert ARPAbet pronunciation string into an array of per-syllable IPA strings
@@ -410,7 +427,11 @@ export function reviewText(
     const clean=[...new Set(choices.filter(v=>v&&v!=='?'))];
     rows.push({word,choices:clean,ipa:clean[0]??'',pause:0,language,...extra});
   }
-  function pushEnglishVariants(word: string, sylVariants: string[][]) {
+  function pushEnglishVariants(word: string, sylVariants: string[][], sentenceFinal: boolean, sourceWord = word) {
+    if (sentenceFinal) {
+      sylVariants = sylVariants.map(syls => syls.map((ipa, i) =>
+        i === syls.length - 1 ? aspirateEnglishEnding(ipa) : ipa));
+    }
     if (splitEn && sylVariants.length > 0 && sylVariants[0].length > 1) {
       const primary = sylVariants[0];
       const labels = splitEnglishWordDisplay(word, primary.length);
@@ -419,7 +440,7 @@ export function reviewText(
           .filter((v) => v.length === primary.length)
           .map((v) => v[sIdx]);
         row(labels[sIdx] ?? word, perSylChoices.length ? perSylChoices : [sylIpa], 'en', {
-          sourceWord: word,
+          sourceWord,
           syllableIndex: sIdx,
           syllableCount: primary.length,
         });
@@ -427,7 +448,7 @@ export function reviewText(
       return;
     }
     const joinedChoices = sylVariants.map((s) => s.join(''));
-    row(word, joinedChoices, 'en', { sourceWord: word, syllableIndex: 0, syllableCount: 1 });
+    row(word, joinedChoices, 'en', { sourceWord, syllableIndex: 0, syllableCount: 1 });
   }
   function lastBarePhone(): string | undefined {
     const prev = rows.at(-1);
@@ -513,17 +534,14 @@ export function reviewText(
     }
     // Plain ASCII numbers 0-9 are read aloud as digits (never treated as tone numbers)
     if(/^\d+$/u.test(word)){
-      for(const d of word){
+      for(const [digitIndex, d] of Array.from(word).entries()){
         const idx = Number(d);
         if(hasLatinContext && english.size > 0){
           const enWord = EN_DIGITS[idx] ?? d;
           const variants = lookupEnglishSyllablesWithFallback(enWord, english);
-          if(variants.length > 0 && splitEn){
-            const primary = variants[0];
-            const labels = splitEnglishWordDisplay(d, primary.length);
-            primary.forEach((sylIpa, sIdx) => {
-              row(labels[sIdx] ?? d, [sylIpa], 'en', { sourceWord: word, syllableIndex: sIdx, syllableCount: primary.length });
-            });
+          if(variants.length > 0){
+            const final = digitIndex === word.length - 1 && englishWordEndsSentence(words, i, !!options?.continuesSentence);
+            pushEnglishVariants(d, variants, final, word);
             continue;
           }
         }
@@ -625,7 +643,7 @@ export function reviewText(
           } else if (lang === 'en') {
             const directEn = lookupEnglishDirectOrInflected(normalized, english);
             if (directEn.length > 0) {
-              pushEnglishVariants(word, directEn);
+              pushEnglishVariants(word, directEn, englishWordEndsSentence(words, i, !!options?.continuesSentence));
               handled = true;
               break;
             }
@@ -637,7 +655,7 @@ export function reviewText(
         // Japanese dictionary as valid romaji, decode as Japanese romaji; otherwise fall back to English LTS.
         const directEn = lookupEnglishDirectOrInflected(normalized, english);
         if (directEn.length > 0) {
-          pushEnglishVariants(word, directEn);
+          pushEnglishVariants(word, directEn, englishWordEndsSentence(words, i, !!options?.continuesSentence));
           continue;
         }
         const hira = romajiToHiragana(word);
@@ -650,7 +668,7 @@ export function reviewText(
         }
       }
       const sylVariants = lookupEnglishSyllablesWithFallback(normalized, english);
-      pushEnglishVariants(word, sylVariants);
+      pushEnglishVariants(word, sylVariants, englishWordEndsSentence(words, i, !!options?.continuesSentence));
       continue;
     }
     row(word, [], undefined);

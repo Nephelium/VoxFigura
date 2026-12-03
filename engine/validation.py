@@ -70,6 +70,23 @@ GLOTTIS8_MIN = np.array([-0.05, -0.05, -0.25, 0.0, -1.0, -1.0, 0.0, 0.0], dtype=
 GLOTTIS8_MAX = np.array([0.30, 0.30, 0.25, 3.1415, 1.0, 1.0, 100.0, 100.0], dtype=np.float64)
 GLOTTIS8_UNITS: Tuple[str, ...] = ("cm", "cm", "cm2", "rad", "ratio", "ratio", "%", "%")
 
+# Canonical M33 14-dim phonation control layout (13 G2019 source dims in Pa + independent larynx height LH):
+# [PR(Pa), XB(cm), XT(cm), CA(cm2), LAG(rad), RA, FL(%), DP, SKEW, REG, ASP_G, ASP_TILT, SHIM(%), LH(cm)]
+M33_SOURCE14_NAMES: Tuple[str, ...] = (
+    "PR", "XB", "XT", "CA", "LAG", "RA", "FL", "DP", "SKEW", "REG", "ASP_G", "ASP_TILT", "SHIM", "LH",
+)
+M33_SOURCE14_MIN = np.array(
+    [0.0, -0.05, -0.05, -0.25, 0.0, -1.0, 0.0, 0.0, -0.5, 0.0, 0.0, -1.0, 0.0, -1.0],
+    dtype=np.float64,
+)
+M33_SOURCE14_MAX = np.array(
+    [1600.0, 0.30, 0.30, 0.25, 3.1415, 1.0, 100.0, 1.0, 0.5, 1.0, 1.0, 1.0, 100.0, 1.0],
+    dtype=np.float64,
+)
+M33_SOURCE14_UNITS: Tuple[str, ...] = (
+    "Pa", "cm", "cm", "cm2", "rad", "ratio", "%", "ratio", "ratio", "ratio", "ratio", "ratio", "%", "cm",
+)
+
 
 def _safe_value_repr(value: Any) -> str:
     """Format an invalid/non-finite/overflowing numeric value safely for error responses."""
@@ -509,6 +526,40 @@ def validate_pose_target_or_delta(
         return None, err
     assert m_tgt is not None and t_tgt is not None and m_dlt is not None and t_dlt is not None
     return {"m27_target": m_tgt, "t19_target": t_tgt, "m27_delta": m_dlt, "t19_delta": t_dlt}, None
+
+
+def validate_m33_source14_pa(
+    raw: Any,
+    *,
+    field: str = "source14_phys_pa",
+    tol: float = CONTROL_TOL,
+) -> Tuple[Optional[np.ndarray], Optional[Dict[str, Any]]]:
+    """Validate a 14-dim M33 phonation vector [PR(Pa), XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM, LH]."""
+    if isinstance(raw, dict):
+        ordered = []
+        for name in M33_SOURCE14_NAMES:
+            if name not in raw:
+                return None, validation_error(f"{field}.{name}", f"缺少发声控制参数 {name}")
+            ordered.append(raw[name])
+        seq = ordered
+    elif isinstance(raw, (list, tuple, np.ndarray)):
+        seq = list(raw)
+    else:
+        return None, validation_error(field, f"{field} 须为 14 维数值数组或参数字典")
+    if len(seq) != len(M33_SOURCE14_NAMES):
+        return None, validation_error(field, f"{field} 长度须为 14（当前 {len(seq)}）")
+    out = np.empty(len(M33_SOURCE14_NAMES), dtype=np.float64)
+    for i, (name, unit) in enumerate(zip(M33_SOURCE14_NAMES, M33_SOURCE14_UNITS)):
+        val = seq[i]
+        lo = float(M33_SOURCE14_MIN[i])
+        hi = float(M33_SOURCE14_MAX[i])
+        if not is_finite_number(val):
+            return None, out_of_range_error(f"{field}[{name}]", _safe_value_repr(val), lo, hi, unit)
+        num = float(val)
+        if num < lo - tol or num > hi + tol:
+            return None, out_of_range_error(f"{field}[{name}]", num, lo, hi, unit)
+        out[i] = float(np.clip(num, lo, hi))
+    return out, None
 
 
 def decode_base64_payload(encoded: str, field: str = "wav_base64", *, max_bytes: int = 64 * 1024 * 1024) -> bytes:

@@ -1,4 +1,4 @@
-import type { Clip, Syllable } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, type Clip, type Syllable } from '@vocalcut/core';
 import type { ReadingRow } from '@vocalcut/g2p';
 import { parseIpaSuprasegmentals } from '@/data/ipa-segments';
 import { detectWordLanguage, formatUserLexiconIpa, userLexiconReadingTarget } from '@/data/user-lexicon';
@@ -39,4 +39,26 @@ export function speechLexiconSelection(clip: Clip, syllable: Syllable, readings:
     ...target, ipaPhones, segments, stress, toneLevels,
     ipa: formatUserLexiconIpa(ipaPhones, target.language, toneLevels, stress),
   };
+}
+
+export function trackIpaNotation(clip?: Clip): string {
+  if (!clip) return '';
+  const body: string[] = [];
+  let previousEnd: number | undefined;
+  for (const id of clip.syllable_order) {
+    const syl = clip.syllables[id];
+    if (!syl) continue;
+    const phones = syl.segments.filter(seg => seg.role !== 'rest' && seg.ipa !== 'sil');
+    if (!phones.length) continue;
+    const start = phones[0].start_smp;
+    if (previousEnd !== undefined && start > previousEnd) {
+      body.push((start - previousEnd) / SAMPLE_RATE_HZ >= 0.3 ? '‖' : '|');
+    }
+    const segments = phones.map(seg => seg.ipa.replace(/['’]/g, 'ˈ'));
+    const marked = phones.find(seg => seg.stress)?.stress;
+    const stress = marked === 1 || marked === 2 ? marked : undefined;
+    body.push(formatUserLexiconIpa(segments, 'ipa', syl.tone_levels, stress));
+    previousEnd = phones[phones.length - 1].end_smp;
+  }
+  return body.length ? '[' + body.join(' ') + ']' : '';
 }

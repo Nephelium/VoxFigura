@@ -17,6 +17,7 @@ import {
 import {
   buildPhonationAnchorsFromVoqsSyllables,
   parseVoqsScopedText,
+  voqsReadingChunks,
 } from '../src/data/voqs-parser';
 import {
   SYNTHESIS_VOQS_GROUPS,
@@ -38,6 +39,14 @@ import { evaluateControlPitch } from '../src/components/research/control-pitch';
 import { speechLexiconSelection } from '../src/components/research/speech-lexicon';
 
 describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabification', () => {
+  it('carries English coda context across VoQS scopes and punctuation-only chunks', () => {
+    const cmu = parseCmu('STOP  S T AA1 P\nBACK  B AE1 K');
+    const read = (text: string) => voqsReadingChunks(parseVoqsScopedText(text)).flatMap(chunk =>
+      reviewText(chunk.text, 'Standard Chinese (Beijing)', cmu, new Map(), undefined, chunk).map(row => row.ipa));
+    expect(read('stop {F "back" F} stop.')).toEqual(['ˈstɑp', 'ˈbæk', 'ˈstɑpʰ']);
+    expect(read('{F "back" F}. stop')).toEqual(['ˈbækʰ', 'ˈstɑpʰ']);
+    expect(read('{F "back" F}, stop')).toEqual(['ˈbæk', 'ˈstɑpʰ']);
+  });
   it('T-43 & T-44: splits bracketed and bare IPA by spaces/punctuation and separates plain ASCII digits', () => {
     const bracketed =
       '[jɜu¹¹ jɜt⁴⁵ ŋɜt³¹, päk⁴⁵ fɘŋ²³ hɘŋ²² ŋit¹¹ hɑu¹¹ ŋɑu²³ kɜn⁴⁵ pin¹¹ kɔ²³ ʔə²³ pun⁴⁵ si³¹ tsui²³ tɑi³¹.]';

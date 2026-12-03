@@ -1,4 +1,4 @@
-import { looksLikeBareIpaToken } from '@vocalcut/g2p';
+import { englishAbbreviationEnd, looksLikeBareIpaToken } from '@vocalcut/g2p';
 import { msToSamples, type Clip } from '@vocalcut/core';
 
 export type SentenceLanguage = 'zh' | 'en' | 'ja' | 'zh_en' | 'rule';
@@ -17,8 +17,6 @@ export interface SentenceSynthesisWindow {
 const FRAME_50HZ_SMP = 960; // 20 ms @ 48 kHz
 const SENTENCE_END_PUNCT_RE = /^[。！？!?.…]+$/u;
 const SENTENCE_TRAIL_CLOSERS = new Set(Array.from('”’"\'」』》）)]'));
-const ABBREV_PREFIX_RE =
-  /(?:^|[\s(（"“'‘])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|fig|no|vol|eq|inc|ltd|co)$/iu;
 const INITIALISM_PREFIX_RE = /(?:^|[\s(（"“'‘])(?:[A-Za-z]\.){1,}[A-Za-z]$/u;
 const SINGLE_CAP_INITIAL_RE = /(?:^|[\s(（"“'‘])[A-Z]$/u;
 const EXPLICIT_IPA_MARK_RE = /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖‿ꜛꜜ]/u;
@@ -49,7 +47,7 @@ function shouldSplitAsciiDot(text: string, dotIndex: number, fragmentSoFar: stri
   if (!afterSpace) return true;
 
   // Common title / academic abbreviations: `Mr. Smith`, `Dr. Lee`, `Fig. 2`
-  if (ABBREV_PREFIX_RE.test(fragmentSoFar) && /[\p{L}\p{N}]/u.test(afterSpace)) {
+  if (englishAbbreviationEnd.test(fragmentSoFar) && /[\p{L}\p{N}]/u.test(afterSpace)) {
     return false;
   }
 

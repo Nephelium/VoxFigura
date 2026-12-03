@@ -1,117 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import { readFileSync } from 'node:fs';
-import { importPtbVocalJson } from '@vocalcut/core';
+import { importPtbVocalJson, parseVcProject, parseTextGrid, stringifyTextGrid } from '@vocalcut/core';
 import { createInitialProject } from '../src/stores/workbench';
 
-type JsonSchema = {
-  $defs?: Record<string, JsonSchema>;
-  $ref?: string;
-  type?: string | string[];
-  const?: unknown;
-  enum?: unknown[];
-  minimum?: number;
-  maximum?: number;
-  minLength?: number;
-  minItems?: number;
-  maxItems?: number;
-  items?: JsonSchema;
-  required?: string[];
-  properties?: Record<string, JsonSchema>;
-  additionalProperties?: boolean | JsonSchema;
-};
-
-function resolveRef(root: JsonSchema, node: JsonSchema): JsonSchema {
-  if (!node.$ref) return node;
-  const prefix = '#/$defs/';
-  if (!node.$ref.startsWith(prefix)) throw new Error(`Unsupported $ref: ${node.$ref}`);
-  const def = root.$defs?.[node.$ref.slice(prefix.length)];
-  if (!def) throw new Error(`Missing $ref target: ${node.$ref}`);
-  return def;
-}
-
-function validateAgainstSchema(root: JsonSchema, rawSchema: JsonSchema, value: unknown, path = '$'): string[] {
-  const schema = resolveRef(root, rawSchema);
-  const errors: string[] = [];
-
-  if (schema.const !== undefined && value !== schema.const) {
-    errors.push(`${path}: expected const ${JSON.stringify(schema.const)}, got ${JSON.stringify(value)}`);
-    return errors;
-  }
-
-  if (schema.enum && !schema.enum.some((item) => item === value)) {
-    errors.push(`${path}: value ${JSON.stringify(value)} not in enum ${JSON.stringify(schema.enum)}`);
-    return errors;
-  }
-
-  if (schema.type !== undefined) {
-    const allowed = Array.isArray(schema.type) ? schema.type : [schema.type];
-    const actual = value === null
-      ? 'null'
-      : Array.isArray(value)
-        ? 'array'
-        : typeof value === 'number'
-          ? (Number.isInteger(value) ? 'integer' : 'number')
-          : typeof value;
-    const matches = allowed.includes(actual) || (actual === 'integer' && allowed.includes('number'));
-    if (!matches) {
-      errors.push(`${path}: expected type ${allowed.join('|')}, got ${actual}`);
-      return errors;
-    }
-  }
-
-  if (typeof value === 'string' && schema.minLength !== undefined && value.length < schema.minLength) {
-    errors.push(`${path}: string length ${value.length} < minLength ${schema.minLength}`);
-  }
-
-  if (typeof value === 'number') {
-    if (!Number.isFinite(value)) {
-      errors.push(`${path}: non-finite number`);
-    } else {
-      if (schema.minimum !== undefined && value < schema.minimum) {
-        errors.push(`${path}: ${value} < minimum ${schema.minimum}`);
-      }
-      if (schema.maximum !== undefined && value > schema.maximum) {
-        errors.push(`${path}: ${value} > maximum ${schema.maximum}`);
-      }
-    }
-  }
-
-  if (Array.isArray(value)) {
-    if (schema.minItems !== undefined && value.length < schema.minItems) {
-      errors.push(`${path}: length ${value.length} < minItems ${schema.minItems}`);
-    }
-    if (schema.maxItems !== undefined && value.length > schema.maxItems) {
-      errors.push(`${path}: length ${value.length} > maxItems ${schema.maxItems}`);
-    }
-    if (schema.items) {
-      value.forEach((item, idx) => {
-        errors.push(...validateAgainstSchema(root, schema.items!, item, `${path}[${idx}]`));
-      });
-    }
-  }
-
-  if (value !== null && typeof value === 'object' && !Array.isArray(value)) {
-    const obj = value as Record<string, unknown>;
-    for (const reqKey of schema.required ?? []) {
-      if (!(reqKey in obj) || obj[reqKey] === undefined) {
-        errors.push(`${path}: missing required key "${reqKey}"`);
-      }
-    }
-    for (const [key, val] of Object.entries(obj)) {
-      if (val === undefined) continue;
-      const propSchema = schema.properties?.[key];
-      if (propSchema) {
-        errors.push(...validateAgainstSchema(root, propSchema, val, `${path}.${key}`));
-      } else if (schema.additionalProperties === false) {
-        errors.push(`${path}: unexpected additional property "${key}"`);
-      } else if (schema.additionalProperties && typeof schema.additionalProperties === 'object') {
-        errors.push(...validateAgainstSchema(root, schema.additionalProperties, val, `${path}.${key}`));
-      }
-    }
-  }
-
-  return errors;
-}
+import { validateAgainstSchema, type JsonSchema } from '../packages/core-ts/src/project-validation';
 
 describe('schema/project.schema.json contract synchronization', () => {
   const schema = JSON.parse(readFileSync('schema/project.schema.json', 'utf8')) as JsonSchema;
@@ -148,6 +40,26 @@ describe('schema/project.schema.json contract synchronization', () => {
 
     const errors = validateAgainstSchema(schema, schema, project);
     expect(errors).toEqual([]);
+  });
+
+  it('rejects future versions and dangling clip order before replacing the active project', () => {
+    const project = createInitialProject();
+    expect(parseVcProject(JSON.stringify(project)).ok).toBe(true);
+    for (const fields of [{ schema_version: 2 }, { clip_order: null }, { clip_order: ['missing'] }]) {
+      expect(parseVcProject(JSON.stringify({ ...project, ...fields })).ok).toBe(false);
+    }
+  });
+
+  it('round-trips multiline Praat labels and reads equals signs inside short-format strings', () => {
+    const label = '标注 = "a"\n  b  ';
+    const grid = { xmin: 0, xmax: 1, tiers: [
+      { kind: 'IntervalTier' as const, name: 'phones', xmin: 0, xmax: 1, intervals: [{ xmin: 0, xmax: 1, text: label }] },
+    ] };
+    const short = ['File type = "ooTextFile short"', '"TextGrid"', '0', '1', '<exists>', '1',
+      '"IntervalTier"', '"phones"', '0', '1', '1', '0', '1', '"' + label.replaceAll('"', '""') + '"'].join('\n');
+    for (const text of [stringifyTextGrid(grid), short]) {
+      expect(parseTextGrid(text)).toEqual({ ok: true, value: grid });
+    }
   });
 
   it('rejects out-of-range fields, legacy sample_rate key, extra keys, and sub-floor stops', () => {

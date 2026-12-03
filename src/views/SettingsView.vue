@@ -133,7 +133,7 @@ function selectTab(id: SettingViewTabId): void {
   resetContentScroll();
 }
 
-const modelMessage = ref(`默认启用 ${LOCAL_MODEL_TOTALS.count} 项核心 ONNX 模型（含 1 项可选方言对齐）`);
+const modelMessage = ref(`默认启用 ${LOCAL_MODEL_TOTALS.count} 项 M33 核心 ONNX 模型（全量开箱即用）`);
 const checkingModels = ref(false);
 const busyModelName = ref<string | null>(null);
 const batchModelBusy = ref(false);
@@ -1943,7 +1943,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <IconSvg name="cpu" :size="15" />
                 <strong>本地 ONNX 模型包汇总（默认启用 {{ activeCountedCards.length }} 个模型）</strong>
-                <span class="muted">全链路纯 ONNX Runtime 离线推理 · 零 PyTorch 运行时依赖 · 独立对齐槽位已并入 Vox2Tract-Lite，悬停其卡片可查看方言扩展说明</span>
+                <span class="muted">VoxFigura 1.0.0 · M33 全套 9 项纯 ONNX Runtime 离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行时依赖</span>
               </div>
               <span class="mono model-total-Readout">
                 {{ displayTotalParamsText }} 参数 · {{ displayTotalSizeText }}

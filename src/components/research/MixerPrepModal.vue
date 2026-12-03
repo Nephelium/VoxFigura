@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
 import { parseTextGrid, stringifyTextGrid, type TextGridDocument } from '@vocalcut/core';
-import { M27Adapter } from '@vocalcut/model-adapters';
+import { alignRecording } from './recording-alignment';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { isDeepSeekApiBase } from '@/data/deepseek';
@@ -12,7 +12,7 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import ReconstructionTranscriptionActions from './ReconstructionTranscriptionActions.vue';
 import { useLocalAsrSetup } from './reconstruction-asr-setup';
 import { requestTranscription } from './reconstruction-transcription';
-import { blobToBase64, downloadTextFile } from './research-utils';
+import { downloadTextFile } from './research-utils';
 import { cleanTextGridWordLabels } from './m27-session';
 import { MixerSpectrogramCache } from './mixer-spectrogram';
 import {
@@ -83,7 +83,6 @@ const emit = defineEmits<{
 }>();
 
 const store = useWorkbenchStore();
-const adapter = new M27Adapter();
 const specCache = new MixerSpectrogramCache();
 
 const activeSlot = ref<PrepSlotId>('a');
@@ -855,14 +854,14 @@ async function undoAudioEdit() {
   }
 }
 
-// --- ASR & Vox2Align-Lite v2 Alignment ---
+// --- ASR & guided alignment ---
 function parseGuidedAlignment(textgrid: string): TextGridDocument {
   const parsed = parseTextGrid(textgrid);
   if (
     !parsed.ok ||
     !parsed.value.tiers.some((tier) => tier.kind === 'IntervalTier' && tier.intervals.some((iv) => iv.text.trim()))
   ) {
-    throw new Error('Vox2Align-Lite v2 未返回有效标注区间');
+    throw new Error('模型未返回有效标注区间');
   }
   return cleanTextGridWordLabels(parsed.value);
 }
@@ -915,18 +914,15 @@ async function alignSingleSlot(slotId: PrepSlotId, textOverride?: string) {
   const slot = drafts.value[slotId];
   const text = (textOverride ?? slot.transcript).trim();
   if (!slot.file || !text) throw new Error('请先输入参考文本或点击自动识别');
-  const wav = await blobToBase64(slot.file);
   const computeDevice = props.device === 'cuda' ? 'cuda' : 'wasm-cpu';
-  const res = await adapter.align({
-    wav_base64: wav,
+  const alignment = await alignRecording(slot.file, {
     filename: slot.name || `${slotId}.wav`,
     text,
     lang: lang.value,
     alignment_mode: 'guided',
     compute_device: computeDevice,
   });
-  if (!res.ok) throw new Error(res.error.hint);
-  slot.grid = parseGuidedAlignment(res.value.alignment.textgrid);
+  slot.grid = parseGuidedAlignment(alignment.textgrid);
   slot.transcript = text;
 }
 
@@ -934,7 +930,7 @@ async function runAlignCurrent() {
   if (busy.value || !currentDraft.value.file || !currentDraft.value.transcript.trim()) return;
   aligning.value = true;
   statusFailed.value = false;
-  statusText.value = '正在使用 Vox2Align-Lite v2 生成音节与音素边界…';
+  statusText.value = '正在按原文生成音节与音素边界…';
   try {
     await alignSingleSlot(activeSlot.value);
     activeTierIndex.value = 0;
@@ -1435,7 +1431,7 @@ onBeforeUnmount(() => {
             <!-- 3. Automatic Speech Recognition & Forced Alignment Panel -->
             <div class="mx-prep-align-card">
               <div class="mx-prep-align-head">
-                <strong>自动识别文本与按原文对齐（Vox2Align-Lite v2）</strong>
+                <strong>自动识别文本与按原文对齐</strong>
                 <div class="mx-prep-asr-tools">
                   <ReconstructionTranscriptionActions
                     :cloud="!!deepSeekAsrKey"
@@ -1490,7 +1486,7 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn sm primary"
                   :disabled="busy || !drafts.a.file || !drafts.b.file || !(currentDraft.transcript.trim() || drafts.a.transcript.trim() || drafts.b.transcript.trim())"
-                  title="用同一句原文对说话人 A 与说话人 B 同步执行 Vox2Align-Lite v2 对齐"
+                  title="用同一句原文对齐说话人 A 与说话人 B"
                   @click="runAlignBothDual"
                 >
                   {{ aligning ? '同步对齐中…' : '一键同步对齐 A & B' }}

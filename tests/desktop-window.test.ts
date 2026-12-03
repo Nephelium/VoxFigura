@@ -114,4 +114,13 @@ describe('desktop-window bridge', () => {
     await expect(openExternalUrl('https://github.com/Nephelium/VoxFigura')).resolves.toBe(true);
     expect(open).toHaveBeenCalledWith('https://github.com/Nephelium/VoxFigura', '_blank', 'noopener,noreferrer');
   });
+
+  it('reports a desktop command failure without trying a WebView popup', async () => {
+    const invoke = vi.fn().mockRejectedValue(new Error('Command denied'));
+    const open = vi.fn();
+    stubWindow({ __TAURI_INTERNALS__: { invoke }, open });
+
+    await expect(openExternalUrl('https://github.com/Nephelium/VoxFigura')).resolves.toBe(false);
+    expect(open).not.toHaveBeenCalled();
+  });
 });

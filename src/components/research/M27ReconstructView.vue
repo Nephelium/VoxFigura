@@ -199,6 +199,7 @@ const auditioningWindow = ref(false);
 const cutting = ref(false);
 
 // Realtime live vocal-tract reconstruction & neural voice synthesis state
+const staticWebRealtime = __APP_STATIC_WEB__;
 const liveActive = ref(false);
 const liveStarting = ref(false);
 const liveTractGeometry = ref(true);
@@ -206,7 +207,7 @@ const liveHead3D = ref(false);
 const liveCameraEnabled = ref(true);
 const liveCameraId = ref('');
 const liveUseTimbreModel = ref(true);
-const liveSynthAudio = ref(true);
+const liveSynthAudio = ref(!__APP_STATIC_WEB__);
 const liveDelayStorageKey = 'vocalcut.reconstruction.liveDelayTargetMs';
 function readLiveDelayTarget(): RealtimeDelayTargetMs {
   try {
@@ -291,12 +292,13 @@ let liveTraceHistory: number[][] = []; // rolling last 250 frames (5s @ 50Hz) of
 let liveSpeakerPrepToken = 0;
 
 const liveTimbreStatusText = computed(() => {
+  if (!liveSynthAudio.value) return '';
   if (!liveUseTimbreModel.value) return '默认讲解声纹（未加载音色模型）';
   if (livePreparingSpeaker.value) return '正在提取参考声纹…';
   const st = liveMetrics.value.timbreStatus;
   if (st === 'reference-cached') return `目标参考声纹 · ${speakerLabel.value}`;
   if (st === 'live-input-locked') return '已锁定输入说话人声纹';
-  if (st === 'lecture-default' || st === 'builtin-default') return '默认讲解声纹';
+  if (st === 'lecture-default' || st === 'builtin-default') return __APP_STATIC_WEB__ ? '网页示范声纹' : '默认讲解声纹';
   if (st === 'warming-input') return '正在采集输入声纹…';
   return speakerFile.value ? `目标参考声纹 · ${speakerLabel.value}` : '待采集声纹';
 });
@@ -435,7 +437,7 @@ let unmounted = false;
 const lectureVoice = 'jingjing-lecture';
 const inputVoice = 'input';
 const uploadedVoice = '__uploaded__';
-const lectureLabel = '井井讲解音色';
+const lectureLabel = __APP_STATIC_WEB__ ? '网页示范音色' : '井井讲解音色';
 
 const alignLangOptions = [
   { value: 'auto', label: '自动识别语种' },
@@ -799,6 +801,7 @@ let pendingSourceNormalization: Promise<void> | null = null;
 let recorder: MediaRecorder | null = null;
 let speechRec: { stop: () => void } | null = null;
 let transcriptionRequest: AbortController | null = null;
+let browserAnalysisRequest: AbortController | null = null;
 let frameLoop = 0;
 let observer: ResizeObserver | null = null;
 
@@ -847,6 +850,7 @@ function stopPlayback() {
 }
 
 function clearOutputsLocal() {
+  browserAnalysisRequest?.abort();
   requestGeneration++;
   working.value = false;
   workingAction.value = null;
@@ -1019,9 +1023,8 @@ function onFileChange(e: Event, speaker = false) {
   else chooseFile(file);
 }
 
-function safeEndSmp(grid?: TextGridDocument | null): number {
-  const maxSec = Math.max(duration.value, grid?.xmax ?? 0, 0.02);
-  return Math.max(1, Math.ceil(maxSec * SAMPLE_RATE_HZ));
+function audioEndSmp(): number {
+  return Math.round((decodedDur.value || duration.value) * SAMPLE_RATE_HZ);
 }
 
 async function attachTextGrid(event: Event) {
@@ -1034,7 +1037,7 @@ async function attachTextGrid(event: Event) {
     const rawGrid = await readTextGridFile(file);
     if (token !== sourceGeneration || cutting.value) return;
     const grid = cleanTextGridWordLabels(rawGrid);
-    clipFromTextGrid(grid, safeEndSmp(grid), store.activeClipId.value, store.activeVoiceId.value);
+    clipFromTextGrid(grid, audioEndSmp(), store.activeClipId.value, store.activeVoiceId.value);
     sourceTextGrid.value = grid;
     sourceTextGridName.value = file.name;
     status.value = 'TextGrid 已关联，可随重建结果发送';
@@ -1048,7 +1051,7 @@ function saveEditedAlignment(rawGrid: TextGridDocument) {
   if (cutting.value) return;
   try {
     const grid = cleanTextGridWordLabels(rawGrid);
-    clipFromTextGrid(grid, safeEndSmp(grid), store.activeClipId.value, store.activeVoiceId.value);
+    clipFromTextGrid(grid, audioEndSmp(), store.activeClipId.value, store.activeVoiceId.value);
     sourceTextGrid.value = grid;
     if (!sourceTextGridName.value.startsWith('已校正 · ')) {
       sourceTextGridName.value =
@@ -1593,7 +1596,7 @@ function confirmRecordPrep(result: AudioRecordPrepResult) {
   if (result.grid) {
     sourceTextGrid.value = result.grid;
     sourceTextGridName.value = '模型对齐 · 录音编辑';
-    alignmentMessage.value = '已应用录音编辑弹窗中的 Vox2Align-Lite v2 音素边界对齐';
+    alignmentMessage.value = '已应用录音编辑弹窗中的音素对齐边界';
   } else if (result.text) {
     alignmentMessage.value = '已填入参考文本，点击「按原文对齐」或「开始声道重建」生效';
   }
@@ -1632,7 +1635,8 @@ function acceptAlignmentGrid(
   }
   const cleaned = cleanTextGridWordLabels(parsed.value);
   sourceTextGrid.value = cleaned;
-  sourceTextGridName.value = '模型对齐 · ' + (alignment.model ?? 'Vox2Align-Lite v2');
+  const modelLabel = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model ?? '模型';
+  sourceTextGridName.value = '模型对齐 · ' + modelLabel;
 
   // If text was left blank, backfill recognized syllables/words if available (T-52)
   if (!alignmentText.value.trim() && Array.isArray(alignment.syllables) && alignment.syllables.length) {
@@ -1647,8 +1651,8 @@ function acceptAlignmentGrid(
   }
   alignmentMessage.value =
     alignment.mode === 'guided'
-      ? '已按参考文本生成 Vox2Align-Lite v2 对齐边界'
-      : '已生成 Vox2Align-Lite v2 声学音素边界';
+      ? `已按参考文本生成 ${modelLabel}对齐边界`
+      : `已生成 ${modelLabel}声学音素边界`;
 }
 
 function invalidateModelGrid() {
@@ -1733,6 +1737,24 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
   }
 }
 
+async function runBrowserRecordingAnalysis(
+  file: Blob,
+  guide?: { text: string; lang: 'auto' | 'zh' | 'en' },
+) {
+  if (!__APP_STATIC_WEB__) throw new Error('浏览器推理仅在纯网页版启用');
+  browserAnalysisRequest?.abort();
+  const request = new AbortController();
+  browserAnalysisRequest = request;
+  const signal = AbortSignal.any([request.signal, AbortSignal.timeout(180_000)]);
+  try {
+    const { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } = await import('@/data/browser-audio-analysis');
+    const samples = await decodeBrowserAnalysisAudio(file);
+    return await analyzeBrowserTract50Hz(samples, true, signal, guide);
+  } finally {
+    if (browserAnalysisRequest === request) browserAnalysisRequest = null;
+  }
+}
+
 async function alignTranscript() {
   await waitForSourceNormalization();
   const file = sourceFile.value;
@@ -1741,8 +1763,16 @@ async function alignTranscript() {
   const generation = ++alignmentRun;
   const lang = alignmentLang.value;
   aligning.value = true;
-  alignmentMessage.value = '正在使用 Vox2Align-Lite v2 按原文对齐…';
+  alignmentMessage.value = __APP_STATIC_WEB__ ? '正在使用 Vox2Tract-Lite 联合模型对齐…' : '正在按原文对齐…';
   try {
+    if (__APP_STATIC_WEB__) {
+      const analysis = await runBrowserRecordingAnalysis(file, { text, lang });
+      if (generation !== alignmentRun || sourceFile.value !== file || unmounted) return;
+      if (!analysis.alignment) throw new Error(analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间');
+      acceptAlignmentGrid(analysis.alignment, true);
+      rememberSource();
+      return;
+    }
     const wav = await blobToBase64(file);
     if (generation !== alignmentRun) return;
     const result = await adapter.align({
@@ -1799,6 +1829,28 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
   status.value = action === 'reconstruct' ? '正在执行 Vox2Tract-Lite 声道重建…' : '正在重合成音频…';
 
   try {
+    if (__APP_STATIC_WEB__ && action === 'reconstruct') {
+      const file = sourceFile.value;
+      const analysis = await runBrowserRecordingAnalysis(file, guide ? { text, lang: alignmentLang.value } : undefined);
+      if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+      rows.value = Array.from({ length: analysis.frames }, (_, index) =>
+        [...analysis.values.subarray(index * 27, (index + 1) * 27)]);
+      anim.value = null;
+      currentDevice.value = 'cpu';
+      if (guide && guideRun === alignmentRun && !fixedTextGrid.value) {
+        if (analysis.alignment) {
+          try { acceptAlignmentGrid(analysis.alignment); }
+          catch (error) { alignmentMessage.value = safeReason(error); }
+        } else {
+          alignmentMessage.value = analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间';
+        }
+      }
+      playheadSec.value = 0;
+      if (audio.value) audio.value.currentTime = 0;
+      status.value = '声道重建完成 · 50 Hz 轨迹';
+      rememberSource(true);
+      return;
+    }
     const [speaker, source] = await Promise.all([
       renderMode !== 'neural'
         ? undefined
@@ -2387,7 +2439,7 @@ async function startRealtimeMode() {
       {
         onStep: (data: RealtimeStepPayload, metrics: RealtimeMetrics) => {
           liveMetrics.value = metrics;
-          if (!metrics.engineSupportsPhonation && (livePhonationPresetId.value !== 'none' || (showLiveSpeakerPitchMatch.value && liveSpeakerPitchMatch.value))) {
+          if (!__APP_STATIC_WEB__ && !metrics.engineSupportsPhonation && (livePhonationPresetId.value !== 'none' || (showLiveSpeakerPitchMatch.value && liveSpeakerPitchMatch.value))) {
             liveStaleEngineWarning.value = true;
           } else if (metrics.engineSupportsPhonation) {
             liveStaleEngineWarning.value = false;
@@ -3021,7 +3073,7 @@ async function sendAudio(target: AudioDestination) {
     const cleanedGrid = sourceTextGrid.value ? cleanTextGridWordLabels(sourceTextGrid.value) : null;
     const clip = clipFromTextGrid(
       cleanedGrid,
-      safeEndSmp(cleanedGrid),
+      audioEndSmp(),
       store.activeClipId.value,
       store.activeVoiceId.value,
       source?.phones,
@@ -3337,6 +3389,7 @@ watch(liveMonitorPlotWrap, (el, prev) => {
 
 onBeforeUnmount(() => {
   unmounted = true;
+  browserAnalysisRequest?.abort();
   statusProbeAbort?.abort();
   statusProbeAbort = null;
   sourceGeneration++;
@@ -3536,7 +3589,7 @@ onBeforeUnmount(() => {
                 alignmentMessage ||
                 (fixedTextGrid
                   ? '已采用当前 TextGrid 边界；如需重排，可点击「重新对齐」。'
-                  : '提供准确原文可提升 Vox2Align-Lite v2 边界精度；留空亦可直接重建。')
+                  : '提供准确原文可生成音素对齐边界；留空可直接重建。')
               }}
             </small>
           </div>
@@ -3672,7 +3725,7 @@ onBeforeUnmount(() => {
               <input v-model="liveHead3D" type="checkbox" :disabled="liveStarting" />
               <span>实时三维人头重建（摄像头）</span>
             </label>
-            <label class="live-rt-check" title="开启后通过 Vox2Spk-Lite 一次性提取上方所选目标音色；关闭则直用默认讲解声纹">
+            <label class="live-rt-check" title="开启后通过 Vox2Spk-Lite 提取目标音色；关闭后使用默认声纹">
               <input v-model="liveUseTimbreModel" type="checkbox" :disabled="liveStarting" />
               <span>加载音色模型</span>
             </label>
@@ -3724,7 +3777,7 @@ onBeforeUnmount(() => {
                 </span>
               </label>
             </div>
-            <div class="live-rt-field">
+            <div v-if="!staticWebRealtime" class="live-rt-field">
               <div class="live-rt-field-head">
                 <span>发声类型</span>
                 <small class="muted">{{ activeLivePhonationPreset ? '复用发声调音台' : '保持原声' }}</small>
@@ -3740,7 +3793,8 @@ onBeforeUnmount(() => {
                 @update:model-value="selectLivePhonationPreset"
               />
             </div>
-            <template v-if="activeLivePhonationPreset">
+            <small v-else class="live-rt-desc muted">网页实时合成保持原声发声类型。</small>
+            <template v-if="!staticWebRealtime && activeLivePhonationPreset">
               <small class="live-rt-desc muted">{{ activeLivePhonationPreset.desc }}</small>
               <CompactSlider
                 v-model="livePhonationStrengthPct"
@@ -3786,7 +3840,7 @@ onBeforeUnmount(() => {
                 @update:model-value="(v) => (liveDelayTargetMs = Number(v) as RealtimeDelayTargetMs)"
               />
             </label>
-            <small id="m27-live-delay-tip" class="live-rt-tip muted">默认 0.7 秒。合成效果不理想时，可试试 1.0 秒。</small>
+            <small id="m27-live-delay-tip" class="live-rt-tip muted">默认目标 0.7 秒。实际延迟以运行中的「监听延迟」为准。</small>
           </div>
           <button
             type="button"
@@ -3796,7 +3850,9 @@ onBeforeUnmount(() => {
             @click="toggleRealtimeMode"
           >
             <IconSvg :name="liveActive ? 'stop' : 'mic'" :size="13" />
-            <span>{{ liveStarting ? '正在准备实时重建…' : liveActive ? '停止实时合成' : '开始实时合成' }}</span>
+            <span>{{ liveStarting ? '正在准备实时重建…' : liveActive
+              ? (liveSynthAudio ? '停止实时合成' : '停止实时重建')
+              : (liveSynthAudio ? '开始实时合成' : '开始实时重建') }}</span>
           </button>
           <div v-if="liveActive" class="live-rt-telemetry mono">
             <div class="live-meter-track" aria-hidden="true">
@@ -3807,7 +3863,7 @@ onBeforeUnmount(() => {
               {{ liveMetrics.voiced ? `F0 ${liveMetrics.f0Hz.toFixed(0)} Hz` : '静音/清音' }} ·
               PR {{ liveMetrics.prPa.toFixed(0) }} Pa
             </span>
-            <span class="muted">{{ liveTimbreStatusText }}</span>
+            <span v-if="liveTimbreStatusText" class="muted">{{ liveTimbreStatusText }}</span>
             <span v-if="showLiveSpeakerPitchMatch && liveSpeakerPitchMatch && Math.abs(liveMetrics.speakerF0Ratio - 1) > 0.02" class="muted">
               音色基频 ×{{ liveMetrics.speakerF0Ratio.toFixed(2) }}<template v-if="liveMetrics.speakerTargetF0Hz">（参考 {{ Math.round(liveMetrics.speakerTargetF0Hz) }} Hz）</template>
             </span>
@@ -3825,7 +3881,8 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <small v-else class="live-rt-tip muted">
-            纯 ONNX 本地滑窗推理；开启实时音频建议佩戴耳机防回声。默认停止后不留存录音，需要载入语谱图时请勾选「保留实时录音」。
+            <template v-if="staticWebRealtime">网页默认实时显示轨迹和声道轮廓。启用合成监听后，实际延迟、重缓冲和跳过输入取决于设备负载。</template>
+            <template v-else>纯 ONNX 本地滑窗推理；开启实时音频建议佩戴耳机防回声。默认停止后不留存录音，需要载入语谱图时请勾选「保留实时录音」。</template>
           </small>
           <small v-if="liveError" class="live-rt-err" role="alert">{{ liveError }}</small>
         </section>
@@ -4103,11 +4160,11 @@ onBeforeUnmount(() => {
         <div v-else-if="liveActive" class="live-monitor-stage">
           <div class="live-monitor-bar">
             <div class="live-monitor-chips mono">
-              <span class="live-dot-badge">实时监听中</span>
+              <span class="live-dot-badge">{{ liveSynthAudio ? '实时监听中' : '实时重建中' }}</span>
               <span>{{ liveMetrics.voiced ? `F0 ${liveMetrics.f0Hz.toFixed(1)} Hz` : '清音 / 静音' }}</span>
               <span>PR {{ liveMetrics.prPa.toFixed(0) }} Pa</span>
               <span>计算 {{ liveMetrics.computeMs.toFixed(1) }} ms / 往返 {{ liveMetrics.roundTripMs }} ms</span>
-              <span>{{ liveTimbreStatusText }}</span>
+              <span v-if="liveTimbreStatusText">{{ liveTimbreStatusText }}</span>
             </div>
             <div class="live-monitor-flags">
               <span class="tree-tag" :class="{ active: liveTractGeometry }">声道构型 {{ liveTractGeometry ? '开' : '关' }}</span>
@@ -4151,7 +4208,7 @@ onBeforeUnmount(() => {
             <h4>等待载入语音信号</h4>
             <p>
               导入音频、使用麦克风录音，或直接开启左栏「实时声道重建与合成」边说边看右侧声道与声门动态；也可运行
-              <code>Vox2Tract-Lite</code> 与 <code>Vox2Align-Lite v2</code> 做精细离线对齐。
+              <code>Vox2Tract-Lite</code> 做离线反演和原文对齐。
             </p>
             <ReconstructionMicControl
               :acquiring="acquiringMic"
@@ -4172,7 +4229,7 @@ onBeforeUnmount(() => {
                 @click="toggleRealtimeMode"
               >
                 <IconSvg name="waveform" :size="12" />
-                <span>开始实时合成</span>
+                <span>{{ liveSynthAudio ? '开始实时合成' : '开始实时重建' }}</span>
               </button>
               <button
                 type="button"
@@ -4416,7 +4473,7 @@ onBeforeUnmount(() => {
               <span class="tree-tag">沿用输入音色</span>
             </div>
             <p class="muted">
-              输入录音中的实际文本可显著提升 <code>Vox2Align-Lite v2</code> 音素边界对齐精度；您也可以点击「自动识别文本」，或直接留空开始重建。
+              输入录音中的实际文本可生成对应的音素边界。也可点击「自动识别文本」，或留空开始重建。
             </p>
             <div class="align-label-row">
               <span>对齐参考文本（可选）</span>
@@ -4555,7 +4612,7 @@ onBeforeUnmount(() => {
         :hint="
           recordPrepDraft?.target === 'speaker'
             ? '可先去首尾静音、框选干净语音段并降噪，再作为神经重合成的目标参考音色。'
-            : '录完可在此框选裁剪、一键去首尾静音、降噪，并填写录音原文调用 Vox2Align-Lite v2 自动对齐音素。'
+            : '录完可在此框选裁剪、一键去首尾静音、降噪，并填写录音原文自动对齐音素。'
         "
         :initial-file="recordPrepDraft?.file ?? null"
         :initial-original-file="recordPrepDraft?.originalFile ?? null"

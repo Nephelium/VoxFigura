@@ -124,10 +124,10 @@ export function canSynthesizeQuickIpa(symbol: string): boolean {
   return !/[ɓɗᶑʄɠʛʘǀǃǁǂ]/u.test(symbol);
 }
 
-export function buildQuickIpaClip(item: QuickIpaItem, speaker: string, voiceId: string): Clip {
+export function buildQuickIpaClip(item: QuickIpaItem, speaker: string, voiceId: string, durationScale = 1): Clip {
   const isVowel = item.category === 'vowel';
   const ipa = isVowel ? [item.symbol] : ['a', item.symbol, 'a'];
-  const endSmp = msToSamples(isVowel ? 480 : 660);
+  const endSmp = msToSamples((isVowel ? 480 : 660) * durationScale);
   const id = 'quick-ipa';
   const segments = buildSegmentsForSyllable(id, ipa, 0, endSmp, speaker);
   const targetIndex = isVowel ? 0 : 1;

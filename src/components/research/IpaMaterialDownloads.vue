@@ -37,12 +37,7 @@ async function downloadCurrent() {
   try {
     const response = await fetch(ipaReferenceUrl(entry.id, movie ? 'bundle-video' : 'bundle', synthesisGainMode.value));
     if (!response.ok) throw new Error((await response.json().catch(() => null))?.hint || '当前录音打包失败');
-    const url = URL.createObjectURL(await response.blob());
-    const link = document.createElement('a');
-    link.href = url;
-    link.download = entry.id + '-IPA.zip';
-    link.click();
-    setTimeout(() => URL.revokeObjectURL(url), 30000);
+    triggerDownload(await response.blob(), entry.id + '-IPA.zip');
     if (entry.id === props.current?.id) currentMessage.value = '已开始下载当前录音';
   } catch (error) {
     if (entry.id === props.current?.id) currentMessage.value = error instanceof Error ? error.message : '下载未完成';

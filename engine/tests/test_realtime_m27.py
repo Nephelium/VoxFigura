@@ -8,6 +8,7 @@ import base64
 import io
 import sys
 import unittest
+from unittest.mock import patch
 from pathlib import Path
 
 import numpy as np
@@ -17,7 +18,7 @@ ENGINE_DIR = Path(__file__).resolve().parents[1]
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
-from realtime_m27 import HOP_16K, RealtimeM27Service  # noqa: E402
+from realtime_m27 import HOP_16K, RealtimeM27Service, _estimate_speaker_median_f0_hz  # noqa: E402
 
 
 def _make_speech_like_pcm16_b64(seconds: float = 0.8, f0: float = 165.0, amp: float = 0.25) -> str:
@@ -63,6 +64,13 @@ def _make_ref_wav_b64(seconds: float = 1.0) -> str:
 class TestRealtimeM27Service(unittest.TestCase):
     def setUp(self) -> None:
         self.svc = RealtimeM27Service()
+
+    def test_speaker_pitch_returns_measured_median(self):
+        wav = np.full(HOP_16K * 12, 0.1, dtype=np.float32)
+        for hz in (60., 165., 550.):
+            with self.subTest(hz=hz), patch("realtime_m27.extract_swift_f0_50hz",
+                                            return_value=(np.full(12, hz), np.ones(12, dtype=bool))):
+                self.assertEqual(_estimate_speaker_median_f0_hz(wav), hz)
 
     def test_01_silence_fast_path_skips_heavy_models(self) -> None:
         silent_b64 = _make_speech_like_pcm16_b64(seconds=0.7, amp=0.0005)

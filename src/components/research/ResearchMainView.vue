@@ -86,6 +86,7 @@ import SpeakerReferenceSelect from '@/components/common/SpeakerReferenceSelect.v
 import { DEFAULT_SPEAKER_REFERENCE_NAME, effectiveSpeakerBaseF0Hz, speakerReferenceId } from '@/data/synthesis-speaker';
 import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from './annotation-audio';
+import { positionDictionaryPopover } from './dictionary-popover';
 import { needsKanaReading, resolveKanaPhones } from './japanese-annotation';
 import ResearchTimeline from './ResearchTimeline.vue';
 import {
@@ -127,6 +128,7 @@ import {
   type VowelReferenceMode,
 } from '@/data/ipa-vowel-measurements';
 import { buildSyllableQtaTargets, combineIpaDiacritic, nasalPoseIpa, parseIpaSuprasegmentals, phoneTraits, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
+import { formatUserLexiconIpa } from '@/data/user-lexicon';
 import { copyTextToClipboard } from '@/components/common/clipboard';
 import { unmarkedIpaPitchMode } from './control-pitch';
 import {
@@ -138,7 +140,7 @@ import {
   speechStopTiming,
   type SpeechRate,
 } from '@/data/speech-timing';
-import { buildPhonationAnchorsFromVoqsSyllables, parseVoqsScopedText, type ActiveVoqsState } from '@/data/voqs-parser';
+import { buildPhonationAnchorsFromVoqsSyllables, parseVoqsScopedText, voqsReadingChunks, type ActiveVoqsState } from '@/data/voqs-parser';
 import {
   activeUserEntryCount,
   activeUserLexiconBook,
@@ -156,7 +158,7 @@ import {
 import { fetchIpaReferences, ipaReferenceUrl } from '@/data/ipa-reference-library';
 import { planDialect, savedDialects, tokenizeDialect } from '@/data/dialect-user-library';
 import { mandarinDictionaryOptions } from '@/data/pronunciation-dictionaries';
-import { speechLexiconSelection } from './speech-lexicon';
+import { speechLexiconSelection, trackIpaNotation } from './speech-lexicon';
 import { buildQuickIpaClip, buildQuickIpaGroups, canSynthesizeQuickIpa, findQuickIpaTake, quickIpaKey, type QuickIpaCatalog, type QuickIpaGroup } from './quick-ipa';
 import AssignIpaPoseModal from './AssignIpaPoseModal.vue';
 import {
@@ -494,7 +496,67 @@ onBeforeUnmount(() => upperPairObserver?.disconnect());
 
 // Selected Syllable & Phoneme(s)
 const activeClip = computed(() => store.project.value.clips[store.activeClipId.value]);
-const speechRate = ref<SpeechRate>('medium');
+const projectInput = ref<HTMLInputElement | null>(null);
+const trackTranscription = computed(() => trackIpaNotation(activeClip.value));
+
+const copyingDraft = ref(false);
+const hasDraft = computed(() => !!g2pText.value.trim() && g2pText.value.trim() !== activeClip.value?.source?.lyrics?.trim());
+
+async function copyDraftNotation() {
+  if (copyingDraft.value) return;
+  copyingDraft.value = true;
+  const text = g2pText.value.trim();
+  const standard = g2pStandard.value;
+  try {
+    let groups: string[];
+    const dictionary = selectedDictionary.value;
+    if (dictionary) {
+      groups = planDialect(dictionary, dialectTokens.value, dialectChoices.value).map(row => {
+        const personal = lookupUserLexiconEntry(row.word, 'zh', { standard: dictionary.id });
+        return formatUserLexiconIpa(personal?.ipaPhones ?? [row.ipa], 'ipa', personal?.toneLevels ?? row.levels);
+      });
+    } else {
+      const parsed = parseVoqsScopedText(text);
+      const zh = dictionaryPrefs.value.zhStandard;
+      const personal = buildPersonalG2pMap(zh);
+      const cmu = cmuLexicon.value.size ? cmuLexicon.value : await loadCmu();
+      const kana = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(parsed.plainText) ? await japaneseReadingsFor(parsed.plainText) : undefined;
+      groups = [];
+      for (const chunk of voqsReadingChunks(parsed)) {
+        const isJapanese = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(chunk.text) && /\p{Script=Han}/u.test(chunk.text);
+        const kanji = isJapanese ? await japaneseKanjiReadingsFor(chunk.text) : undefined;
+        const rows = reviewText(chunk.text, zh, cmu, personal, kana, {
+          continuesSentence: chunk.continuesSentence, primaryLang: kanji?.size ? 'ja' : undefined, jaKanji: kanji,
+        });
+        for (const row of rows.filter(item => item.word.trim())) {
+          const entry = lookupUserLexiconReading(row, zh);
+          const ipa = entry?.ipaJoined || row.ipa;
+          if (!ipa || ipa.includes('?')) throw new Error('缺少「' + row.word + '」的读音，可用 [IPA] 指定');
+          groups.push(ipa);
+          if (row.pause >= 180) groups.push(row.pause >= 350 ? '‖' : '|');
+        }
+      }
+    }
+    if (text !== g2pText.value.trim() || standard !== g2pStandard.value) return;
+    if (!groups.length) throw new Error('输入中没有可转写的音素');
+    const copied = await copyTextToClipboard('[' + groups.join(' ').replace(/['’]/g, 'ˈ') + ']');
+    store.pushToast(copied ? '已复制输入文本的音标' : '复制失败，请重试', copied ? 'success' : 'warning');
+  } catch (error) {
+    store.pushToast(error instanceof Error ? error.message : '无法转写输入文本', 'warning');
+  } finally {
+    copyingDraft.value = false;
+  }
+}
+
+async function copyTrackTranscription() {
+  const copied = await copyTextToClipboard(trackTranscription.value);
+  store.pushToast(copied ? '已复制轨道音标' : '复制失败，可在音标栏中手动复制', copied ? 'success' : 'warning');
+}
+
+function saveSynthesisProject() {
+  downloadTextFile(store.project.value.name + '.vcproj', store.exportProjectJson());
+}
+const speechRate = ref<SpeechRate>(activeClip.value?.source?.speech_rate ?? 'medium');
 let suppressSpeechRateWatch = false;
 const speechRateOptions = [
   { value: 'slow', label: '语速 · 慢速' },
@@ -528,7 +590,7 @@ watch(speechRate, (next, prev) => {
       type: 'clip.edit',
       label: `调整${speechRateLabelMap[next]}`,
       payload: {
-        clip: rescaled.clip,
+        clip: { ...rescaled.clip, source: { ...rescaled.clip.source, speech_rate: next } },
         retimed: rescaled.retimed,
       },
     },
@@ -1200,6 +1262,7 @@ async function compileG2pToTrack(): Promise<void> {
       active_variant: 'synth',
       source: {
         lyrics: text,
+        speech_rate: rate,
         score: existing?.source?.lyrics === text ? existing.source.score : undefined,
         lang: clipLang,
         transcription: standard,
@@ -1412,7 +1475,7 @@ async function compileDialectToTrack(stillCurrent: () => boolean) {
     const voice = store.activeVoiceId.value;
     const clip: Clip = {
       id: store.activeClipId.value, kind: 'phrase', voice_id: voice, start_smp: 0, end_smp: 0,
-      variants: ['synth'], active_variant: 'synth', source: { lyrics: g2pText.value, transcription: dictionary.id, lang: 'mixed' },
+      variants: ['synth'], active_variant: 'synth', source: { lyrics: g2pText.value, speech_rate: speechRate.value, transcription: dictionary.id, lang: 'mixed' },
       syllable_order: [], syllables: {},
     };
     const commands: WorkbenchCommand[] = [{ type: 'clip.edit', payload: { clip, resetAnnotation: true } }];
@@ -1519,7 +1582,7 @@ async function compileRuleSentence(
 ): Promise<CompiledSentenceData | null> {
   const voqsParsed = parseVoqsScopedText(sentenceText);
   const scopedRows: Array<{ row: ReadingRow; voqsState: ActiveVoqsState | null }> = [];
-  for (const chunk of voqsParsed.chunks) {
+  for (const chunk of voqsReadingChunks(voqsParsed)) {
     if (!chunk.text.trim()) {
       continue;
     }
@@ -1534,7 +1597,7 @@ async function compileRuleSentence(
       cmuLexicon.value,
       opts.personalMap,
       opts.activeKana,
-      chunkJaKanji?.size ? { primaryLang: 'ja', jaKanji: chunkJaKanji } : undefined,
+      { continuesSentence: chunk.continuesSentence, primaryLang: chunkJaKanji?.size ? 'ja' : undefined, jaKanji: chunkJaKanji },
     );
     const valid = chunkRows.filter((r) => r.word.trim().length > 0);
     if (valid.length === 0) {
@@ -2115,21 +2178,20 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
   if (projectCandidate) {
     const checked = await isVcProjectFile(projectCandidate);
     if (loadSeq !== timelineLoadSeq) return;
-    if (checked.isProject && checked.text) {
-      store.stopPlayback();
+    if (checked.isProject && checked.text !== undefined) {
+      const res = store.importProjectJson(checked.text);
+      if (!res.ok) return;
       annotationPlaybackIntent++;
       loadedAnnotationRecording.value = null;
       annotationSource.value = null;
-      store.editedAnnotationAudio.value = null;
-      store.annotationTractFrames.value = [];
       followImportedTract.value = false;
       playheadScrubActive.value = false;
       annotationPlaybackSource.value = 'synthesis';
-      const res = store.importProjectJson(checked.text);
-      if (res.ok) {
-        g2pText.value = store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? g2pText.value;
-        corpusDrawerOpen.value = false;
-      }
+      g2pText.value = store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? '';
+      suppressSpeechRateWatch = true;
+      speechRate.value = activeClip.value?.source?.speech_rate ?? 'medium';
+      void nextTick(() => { suppressSpeechRateWatch = false; });
+      corpusDrawerOpen.value = false;
       return;
     }
   }
@@ -3044,8 +3106,8 @@ const speechLexiconReadings = computed(() => {
   try {
     const parsed = parseVoqsScopedText(lyrics);
     const personal = buildPersonalG2pMap(standard);
-    return parsed.chunks.flatMap(chunk => reviewText(chunk.text, standard as MappingStandard, cmuLexicon.value,
-      personal, kanaText === parsed.plainText ? kanaWords : undefined));
+    return voqsReadingChunks(parsed).flatMap(chunk => reviewText(chunk.text, standard as MappingStandard, cmuLexicon.value,
+      personal, kanaText === parsed.plainText ? kanaWords : undefined, { continuesSentence: chunk.continuesSentence }));
   } catch {
     return [];
   }
@@ -3978,7 +4040,25 @@ const sendMenuStyle = ref<Record<string, string>>({});
 const dictMenuOpen = ref(false);
 const dictMenuBtnRef = ref<HTMLButtonElement | null>(null);
 const dictMenuFloatingRef = ref<HTMLDivElement | null>(null);
-const dictMenuStyle = ref<Record<string, string>>({});
+const dictMenuStyle = ref<ReturnType<typeof positionDictionaryPopover>>({});
+
+watchEffect((onCleanup) => {
+  const button = dictMenuBtnRef.value;
+  const panel = dictMenuFloatingRef.value;
+  const scale = store.pageScale.value;
+  if (!button || !panel) return;
+
+  const position = () => {
+    dictMenuStyle.value = positionDictionaryPopover(button, panel, scale);
+  };
+  position();
+  window.addEventListener('resize', position);
+  window.addEventListener('scroll', position, true);
+  onCleanup(() => {
+    window.removeEventListener('resize', position);
+    window.removeEventListener('scroll', position, true);
+  });
+}, { flush: 'post' });
 
 function toggleSendAudioMenu(): void {
   if (sendMenuOpen.value) {
@@ -4012,26 +4092,6 @@ function toggleDictMenu(): void {
     return;
   }
   sendMenuOpen.value = false;
-  const btn = dictMenuBtnRef.value;
-  if (btn) {
-    const rect = btn.getBoundingClientRect();
-    const scale = Math.max(0.5, getCurrentPageScale());
-    const vw = window.innerWidth / scale;
-    const vh = window.innerHeight / scale;
-    const menuW = 360;
-    const left = Math.max(8, Math.min(vw - menuW - 8, rect.left / scale));
-    const estH = 540;
-    let top = rect.bottom / scale + 6;
-    if (top + estH > vh) {
-      top = Math.max(8, rect.top / scale - Math.min(estH, vh - 24) - 6);
-    }
-    dictMenuStyle.value = {
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      width: `${menuW}px`,
-      maxHeight: `${Math.max(220, Math.round(vh - 16))}px`,
-    };
-  }
   dictMenuOpen.value = true;
 }
 
@@ -5705,6 +5765,19 @@ onBeforeUnmount(() => {
           </button>
         </div>
 
+        <div class="rm-track-transcription">
+          <label for="rm-track-ipa">轨道音标</label>
+          <input id="rm-track-ipa" class="inp ipa notranslate" translate="no" readonly :value="trackTranscription"
+            placeholder="编译入轨后显示，随音素编辑同步" />
+          <span v-if="activeClip && trackTranscription" class="mono">{{ ((activeClip.end_smp - activeClip.start_smp) / SAMPLE_RATE_HZ).toFixed(2) }} s</span>
+          <button v-if="hasDraft" type="button" class="btn xs" :disabled="copyingDraft" @click="copyDraftNotation">{{ copyingDraft ? '转写中…' : '复制输入音标' }}</button>
+          <button type="button" class="btn xs" :disabled="!trackTranscription" @click="copyTrackTranscription">复制轨道 [IPA]</button>
+          <button type="button" class="btn xs" title="保存构型、节奏和音段时长，下次可继续编辑" @click="saveSynthesisProject">保存工程</button>
+          <button type="button" class="btn xs" title="载入已保存的 .vcproj 工程" @click="projectInput?.click()">打开工程</button>
+          <input ref="projectInput" type="file" accept=".vcproj,.json" class="hidden"
+            @change="(e) => { const el = e.target as HTMLInputElement; if (el.files?.length) void loadFilesOntoTimeline(Array.from(el.files)); el.value = ''; }" />
+        </div>
+
         <div v-if="selectedDictionary && dialectTokens.some(token => token.readings.length !== 1)" class="rm-dialect-review">
           <template v-for="token in dialectTokens" :key="token.key">
             <label v-if="token.readings.length > 1" class="rm-dialect-token">
@@ -6365,6 +6438,14 @@ onBeforeUnmount(() => {
 .rm-dialect-sel {
   min-width: 84px;
 }
+
+.rm-track-transcription {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.rm-track-transcription .inp { flex: 1 1 180px; min-width: 0; }
 
 .rm-g2p-input-wrap {
   flex: 1 1 220px;
@@ -7148,6 +7229,7 @@ onBeforeUnmount(() => {
   position: fixed;
   z-index: var(--z-popover);
   zoom: var(--page-scale);
+  width: min(360px, calc(100vw / var(--page-scale) - 16px));
   overflow-y: auto;
   padding: 11px 12px;
   display: flex;

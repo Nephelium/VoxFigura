@@ -1,0 +1,52 @@
+:root[data-style="neumorphism"], [data-preview="neumorphism"] {
+  --surface-glyphs: url('../assets/surface-art/neumorphism.webp');
+  --surface-study: url('../assets/surface-art/neumorphism-study.webp');
+}
+
+:root[data-style="clay"], [data-preview="clay"] {
+  --surface-glyphs: url('../assets/surface-art/clay.webp');
+  --surface-study: url('../assets/surface-art/clay-study.webp');
+}
+
+:root[data-style="glass"], [data-preview="glass"] {
+  --surface-glyphs: url('../assets/surface-art/glass.webp');
+  --surface-study: url('../assets/surface-art/glass-study.webp');
+}
+
+:root,
+:root[data-style="minimal"], [data-preview="minimal"] {
+  --surface-glyphs: url('../assets/surface-art/minimal.webp');
+  --surface-study: url('../assets/surface-art/minimal-study.webp');
+}
+
+:root[data-style="material"], [data-preview="material"] {
+  --surface-glyphs: url('../assets/surface-art/material.webp');
+  --surface-study: url('../assets/surface-art/material-study.webp');
+}
+
+:root[data-style="swiss"], [data-preview="swiss"] {
+  --surface-glyphs: url('../assets/surface-art/swiss.webp');
+  --surface-study: url('../assets/surface-art/swiss-study.webp');
+}
+
+:root[data-style="bauhaus"], [data-preview="bauhaus"] {
+  --surface-glyphs: url('../assets/surface-art/bauhaus.webp');
+  --surface-study: url('../assets/surface-art/bauhaus-study.webp');
+}
+
+:root[data-style="brutal"], [data-preview="brutal"] {
+  --surface-glyphs: url('../assets/surface-art/brutal.webp');
+  --surface-study: url('../assets/surface-art/brutal-study.webp');
+}
+
+/* Keep the study off plots and input surfaces. Each panel title carries only
+   a narrow material signature; background transparency still belongs to the user. */
+:root[data-style="neumorphism"] { --head-finish: linear-gradient(180deg, var(--neu-hi), transparent 12%, transparent 88%, var(--neu-lo)); }
+:root[data-style="clay"] { --head-finish: radial-gradient(ellipse at 8% 0%, color-mix(in srgb, var(--accent) 17%, transparent), transparent 63%); }
+:root[data-style="glass"] { --head-finish: linear-gradient(116deg, transparent 12%, color-mix(in srgb, var(--bg-c2) 13%, transparent) 35%, transparent 48%, color-mix(in srgb, var(--accent) 10%, transparent) 80%, transparent); }
+:root[data-style="minimal"] { --head-finish: linear-gradient(90deg, var(--accent) 2px, transparent 2px); }
+:root[data-style="material"] { --head-finish: linear-gradient(90deg, color-mix(in srgb, var(--accent) 13%, transparent), color-mix(in srgb, var(--accent) 4%, transparent)); }
+:root[data-style="swiss"] { --head-finish: linear-gradient(0deg, var(--accent) 1px, transparent 1px); }
+:root[data-style="bauhaus"] { --head-finish: radial-gradient(circle at 0 0, color-mix(in srgb, var(--accent) 27%, transparent) 8px, transparent 8.5px); }
+:root[data-style="brutal"] { --head-finish: linear-gradient(90deg, var(--toolbar-art-outline, var(--text)) 3px, transparent 3px); }
+html:root[data-style] .panel > .p-head { background-image: var(--head-finish, none); }

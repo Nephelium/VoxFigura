@@ -428,6 +428,7 @@
         "score_notation": { "$ref": "#/$defs/ScoreNotationId" },
         "reading_standard": { "type": "string" },
         "lang": { "type": "string", "enum": ["cmn", "en", "ja", "ipa", "mixed"] },
+        "speech_rate": { "enum": ["slow", "medium", "fast"] },
         "transcription": { "type": "string" }
       }
     },

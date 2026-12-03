@@ -58,7 +58,7 @@ async function serveStatic(req, res, url) {
 
 async function main() {
   const manifest = JSON.parse(await readFile(join(root, 'bundle-manifest.json'), 'utf8'));
-  const port = { public: 26751, friends: 26752 }[manifest.edition];
+  const port = { public: 26751, friends: 26752, hackathon: 26753 }[manifest.edition];
   if (!port) throw new Error('Unknown portable edition');
   const origin = 'http://' + host + ':' + port;
   const engineToken = randomBytes(32).toString('hex');
@@ -131,9 +131,11 @@ async function main() {
       VOCALCUT_CPU_ONLY: '1',
     });
     const { createProxyServer } = await import('./proxy.mjs');
-    const { handleCardRequest } = await import('./card-encoding.mjs');
+    const handleRequest = manifest.edition === 'hackathon'
+      ? (await import('./contest-routes.mjs')).handleContestRequest
+      : (await import('./card-encoding.mjs')).handleCardRequest;
     if (stopping) return;
-    proxy = createProxyServer(handleCardRequest, { expectedOrigin: origin, serveStatic });
+    proxy = createProxyServer(handleRequest, { expectedOrigin: origin, serveStatic });
     await new Promise((resolveListen, reject) => {
       proxy.once('error', reject);
       proxy.listen(port, host, resolveListen);

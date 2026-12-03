@@ -41,7 +41,7 @@ async function paintThumb(): Promise<void> {
     const [refA, refB] = !session.exploreUsesSourcePose.value
       ? await Promise.all([
           rasterReference(pair.a, 0, false),
-          compare ? rasterReference(pair.b, 0, false) : Promise.resolve(null),
+          compare && !session.exploreContrastAudio.value ? rasterReference(pair.b, 0, false) : Promise.resolve(null),
         ])
       : [null, null];
     if (disposed) return;
@@ -128,6 +128,10 @@ async function paintThumb(): Promise<void> {
 
 watch(
   [
+    session.exploreSourceAudio,
+    session.exploreContrastAudio,
+    session.exploreUsesSourcePose,
+    session.cardStudioOpen,
     () => session.exploreMode.value,
     () => session.exploreActiveCaseId.value,
     () => session.exploreWordLabel.value,
@@ -162,6 +166,7 @@ onBeforeUnmount(() => {
     <div class="entry-thumb-wrap">
       <canvas ref="thumbCanvas" aria-hidden="true" />
     </div>
+    <small v-if="!session.exploreUsesSourcePose.value && !session.exploreContrastAudio.value" class="muted">当前为示例预览，试听文中发音可查看对应的发音卡。</small>
     <div class="entry-cta-row">
       <span class="entry-cta-main">
         <IconSvg name="grid" :size="13" />

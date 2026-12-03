@@ -1,4 +1,5 @@
 import { renderSpeakerF0 } from '@/components/research/annotation-reference-context';
+import { validateProject } from '../../packages/core-ts/src/project-validation';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { resolveVtlPose, vtlPoseKey, type PoseRequest, type TongueRootGesture } from '@/data/vtl-pose-client';
 import { stageLayer } from '@/components/studio/nle-timeline';
@@ -1844,20 +1845,13 @@ function createWorkbenchStore(): WorkbenchStore {
       }
 
       case 'project.replace': {
-        const incoming = p.project as VcProject | undefined;
-        if (!incoming || incoming.schema !== 'vocalcut/project' || typeof incoming.clips !== 'object' ||
-            typeof incoming.layers !== 'object' || typeof incoming.settings !== 'object') {
-          return {
-            ok: false,
-            error: { code: 'validation_error', hint: '无效的 .vcproj 文件格式（缺少 vocalcut/project schema 或核心工程字段）' },
-          };
-        }
+        const checked = validateProject(p.project);
+        if (!checked.ok) return checked;
+        const incoming = checked.value;
         const prevName = targetProject.name;
         const cloned = JSON.parse(JSON.stringify(incoming)) as VcProject;
-        for (const key of ['arrangements', 'f0_pins', 'vibrato', 'perturbation'] as const) {
-          if (!(key in cloned) || cloned[key] === undefined) {
-            delete targetProject[key];
-          }
+        for (const key of Object.keys(targetProject) as Array<keyof VcProject>) {
+          if (!Object.hasOwn(cloned, key)) Reflect.deleteProperty(targetProject, key);
         }
         Object.assign(targetProject, cloned);
         changes.push({ field: '工程载入', before: prevName, after: incoming.name });
@@ -3372,12 +3366,12 @@ function createWorkbenchStore(): WorkbenchStore {
         payload: { project: parsed },
       });
       if (res.ok) {
-        stopPlayback();
+        clearAnnotationAudio();
         playheadSmp.value = 0;
         selectedSyllableId.value = '';
         selectedPhonemeIds.value = [];
-        activeClipId.value = project.value.clip_order[0] ?? activeClipId.value;
-        activeVoiceId.value = project.value.voice_order[0] ?? activeVoiceId.value;
+        activeClipId.value = project.value.clip_order[0] ?? '';
+        activeVoiceId.value = project.value.voice_order[0] ?? '';
         if (typeof window !== 'undefined') window.dispatchEvent(new Event('vocalcut:project-imported'));
         pushToast(`已导入工程：${project.value.name}`, 'success');
       }

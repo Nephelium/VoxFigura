@@ -1,5 +1,9 @@
 import { parseTextGrid, type TextGridDocument, type TextGridInterval } from '@vocalcut/core';
 import type { CurveAlignInterval, MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
+import {
+  legacySource9PaToSource14Pa,
+  type M33Source14Spec,
+} from './voice-mixer-m33';
 
 export interface PresetSourceParams {
   pr_pa: number;
@@ -59,7 +63,13 @@ export interface MixerPreset {
   default_diplophonia_ratio?: number | null;
   experimental?: boolean;
   builtin: boolean;
-  /** 9-dim source vector with PR strictly in Pa (0..1600 Pa): [pr_pa, xb_cm, xt_cm, ca_cm2, lag_rad, ra, ps, fl_pct, shim_pct] */
+  source_origin?: string | null;
+  recording_id?: string | null;
+  extraction_model?: string | null;
+  /** Canonical M33 14-dim source vector with PR strictly in Pa: [PR, XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM, LH] */
+  source14_phys_pa?: number[];
+  source14_params?: Record<string, number>;
+  /** Legacy 9-dim source vector with PR strictly in Pa (0..1600 Pa): [pr_pa, xb_cm, xt_cm, ca_cm2, lag_rad, ra, ps, fl_pct, shim_pct] */
   source9_phys_pa?: number[];
   source_params?: PresetSourceParams;
 }
@@ -274,17 +284,33 @@ export function resolvePresetSource9Pa(preset: Pick<MixerPreset, 'source9_phys_p
   return undefined;
 }
 
+export function resolvePresetSource14Pa(
+  preset: Pick<MixerPreset, 'source14_phys_pa' | 'source9_phys_pa' | 'source_params'> | null | undefined,
+): number[] | undefined {
+  if (!preset) return undefined;
+  if (preset.source14_phys_pa?.length === 14) return [...preset.source14_phys_pa];
+  const src9 = resolvePresetSource9Pa(preset);
+  if (src9) return legacySource9PaToSource14Pa(src9);
+  return undefined;
+}
+
 export function normalizeMixerPreset(preset: MixerPreset): MixerPreset {
   const fb = preset.builtin ? VOQS_BUILTIN_PRESET_DEFAULTS[preset.id] : undefined;
-  const resolved = resolvePresetSource9Pa(preset);
+  const resolved9 = resolvePresetSource9Pa(preset);
+  const resolved14 = preset.source14_phys_pa?.length === 14 ? preset.source14_phys_pa : undefined;
   if (!fb) {
-    return resolved ? { ...preset, source9_phys_pa: resolved } : preset;
+    return {
+      ...preset,
+      ...(resolved9 ? { source9_phys_pa: resolved9 } : {}),
+      ...(resolved14 ? { source14_phys_pa: resolved14 } : {}),
+    };
   }
   return {
     ...preset,
-    label: fb.label,
-    desc: fb.desc,
-    source9_phys_pa: resolved ?? fb.source9_phys_pa,
+    label: preset.label?.trim() || fb.label,
+    desc: preset.desc?.trim() || fb.desc,
+    ...(resolved14 ? { source14_phys_pa: resolved14 } : {}),
+    source9_phys_pa: resolved9 ?? fb.source9_phys_pa,
     f0_shift_semitones:
       preset.id === 'falsetto' && [5, 6].includes(preset.f0_shift_semitones)
         ? fb.f0_shift_semitones
@@ -334,7 +360,10 @@ export type MixerSynth = 'neural' | 'physical';
 export type MixerDevice = 'cpu' | 'cuda';
 
 export interface MixerMeta {
-  model_source: 'project_bundle';
+  model_source: 'project_bundle' | 'm33_bundle';
+  engine_mode?: 'm33' | 'm27';
+  source_dim?: number;
+  source_specs?: M33Source14Spec[];
   cuda_available: boolean;
   presets: MixerPreset[];
   groups: MixerGroup[];
@@ -343,6 +372,7 @@ export interface MixerMeta {
 
 export interface MixerAnalysis {
   clip_id: string;
+  engine_mode?: 'm33' | 'm27';
   dur_sec: number;
   n_frames: number;
   invert_ms?: number;
@@ -352,6 +382,7 @@ export interface MixerAnalysis {
   speech_gate: number[];
   f0_hz?: number[];
   pr_norm?: number[];
+  steady_source14_pa?: number[];
 }
 
 export interface MixerAudio {

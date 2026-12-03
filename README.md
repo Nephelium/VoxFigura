@@ -388,12 +388,37 @@ npm run dev
 npm run typecheck
 npm test
 
-# 构建公开版静态产物（输出至 dist-public/ 并自动运行版本隔离检查）
+# 本地体验纯浏览器推理，无须启动 Node 代理或 Python 引擎
+npm run dev:web
+
+# 构建 GitHub Pages 使用的静态网页版（输出至 dist-public/，含版本隔离检查）
 npm run build
+
+# 如需用静态前端连接自托管引擎，使用 npm run build:engine（输出至 dist-public-engine/）
 
 # Python 引擎单元测试
 python -B -m unittest discover -s engine/tests
 ```
+
+### 在本机体验完整模型网页版
+
+已有工程模型注册表、冻结权重、参考库和桌面引擎 Python 环境时，可执行以下 PowerShell 命令。两条 Python 命令只用于准备构建输入，访客打开成品时电脑上无须安装 Python。语音转写使用已下载到本机缓存的 SenseVoice-Small，可选入包。
+
+```powershell
+python -B -X utf8 scripts/prepare-browser-measurements.py
+python -B -X utf8 scripts/prepare-browser-ipa-reference.py
+$env:VITE_BASE_URL='/VoxFigura/'
+npm run build:web:local
+npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
+```
+
+访问 `http://127.0.0.1:4327/VoxFigura/`。Vite 在静态网页开发和预览时设置跨源隔离响应头，浏览器合成按桌面 CPU 的线程分配运行。在报告 24 个逻辑处理器的电脑上，韵律与面积代理各用 4 线程，协同构音与单会话声码器各用 8 线程；长句并行声码器最多使用两个 4 线程会话。自托管时请为网页和 Worker 响应配置 `Cross-Origin-Opener-Policy: same-origin` 和 `Cross-Origin-Embedder-Policy: credentialless`。在 GitHub Pages 等无法设置这些响应头的静态主机上，首次打开时同源 Service Worker 会在进入编辑器之前重新加载一次页面，以启用多线程。不支持隔离时使用单线程。首页出现后，后台准备本站提供的文本韵律、协同构音和神经声码器。页面使用固定短输入预热，无须麦克风权限，用户工程和播放状态保持独立。其他功能在使用时下载所需模型，可在设置中查看缓存状态。生成目录 `.cache/web-local/` 包含当前研究配置的个人声纹和参考数据，仅供本机使用。公开静态版使用单独的资源清单。
+
+### 网页版的本地录音分析
+
+在首页打开 **发音字典管理**，选择方言字典，进入 **采录 → 载入本地音频**。SwiftF0 与 WASM 运行时在首次分析时按需加载，录音在浏览器内处理。支持 20 毫秒至 120 秒的录音。桌面端复用同一个采录界面，通过本地引擎使用已挂载的模型。
+
+网页、桌面共用功能的维护与跨端验收方式见[双端同步规划](docs/browser-desktop-parity.md)。
 
 ### 方式三：在线部署方案对比
 

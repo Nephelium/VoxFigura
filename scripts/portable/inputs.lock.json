@@ -83,28 +83,32 @@
   },
   "onnx_models": {
     "engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx": {
-      "bytes": 19028182,
-      "sha256": "503899fe94eaf6c1e4e47e41bd7600d34958cf39ac91f56d2a3dfc54be771011"
+      "bytes": 24298258,
+      "sha256": "10fa8911f6ec6800cf6aba3d16475d18d60043ac0ecf1bd38650ef1295174480"
+    },
+    "engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx": {
+      "bytes": 38827374,
+      "sha256": "f44f02dbc27e2d18124ef85c227f88c280eeea60673d55731c907ae5ae50aa2b"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/ipa2tract_lite.onnx": {
-      "bytes": 8576050,
-      "sha256": "5e535d89e2bca2a3c25375807bfaab4dafa10bdccc800681048da41ad892f4bb"
+      "bytes": 22388400,
+      "sha256": "98f2cbfde1626d9be2b0aa2dbeed3e001e6f7a07a581d80f4d211c98f80fd7d7"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/tract2area_proxy.onnx": {
-      "bytes": 921876,
-      "sha256": "9ba2eef32b4d12c539142ae19e9e512bb4cf572eef82e621125b8f0dd4805f3c"
+      "bytes": 3055171,
+      "sha256": "436f37835cff3fe89dcf3d34aa4996b009190eb5d4bdb423599250133c9b2073"
     },
     "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_lite.onnx": {
-      "bytes": 7581505,
-      "sha256": "0ba8bf003bc951b29d86aa1d8d3ab160879be6fc15fde72a5b5e6e3020cb92d1"
+      "bytes": 44890201,
+      "sha256": "2ad0ef483be920205d641ca796fa17d73fe4bb015a8b8cf9c72b52183564aa22"
     },
     "engine/model_bundle/models/Vox2Spk-Lite/vox2spk_lite.onnx": {
-      "bytes": 9244011,
-      "sha256": "3519d292a9b9a5bd32bf096d17785a9c3df6ab7a23f1489cf9f415f86607800c"
+      "bytes": 9215812,
+      "sha256": "7aa28c62287103813dff5245610e6fdf2138b1340552669bdbbf59386f5f88af"
     },
     "engine/model_bundle/models/Text2Prosody-Lite/text2prosody_lite.onnx": {
-      "bytes": 4069977,
-      "sha256": "12b8244a0991f04c562d717f852619f66dbcb4a6a3fb120ac0f74e9aaebfdeb1"
+      "bytes": 12906548,
+      "sha256": "5fcc7a23342343d83152f47ceb28feeb44c861c8d78bffe671d5472de735ffca"
     },
     "engine/model_bundle/ptb/resources/neural/dpdfnet2_48khz_hr.onnx": {
       "bytes": 10493337,
@@ -116,9 +120,21 @@
     }
   },
   "model_assets": {
+    "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": {
+      "bytes": 97467,
+      "sha256": "48ab91b056eaf0488dea004242d32c04ea16941d7f18198c13484e5cee8cabd7"
+    },
     "engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json": {
       "bytes": 204703,
       "sha256": "eca3be86e9c16d4cda552f7755b5231472c901eaddc0d05828317565022151fb"
+    },
+    "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json": {
+      "bytes": 1995,
+      "sha256": "8b82f33b9dcf23110ad237a576c27ceca0a130b5abde08f37b759d8316974b77"
+    },
+    "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json": {
+      "bytes": 76965,
+      "sha256": "7d02d22c77a48aa72bd647d9b678b14c89fb4ca208f6b18304183c71bae8687d"
     }
   },
   "vendor_packages": [

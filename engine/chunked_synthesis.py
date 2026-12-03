@@ -22,8 +22,10 @@ import onnx_frontends as ofr
 
 CONTROL_HZ_50 = 50
 SAMPLE_RATE_16K = 16000
+SAMPLE_RATE_24K = 24000
 SAMPLE_RATE_48K = 48000
 HOP_16K = 320  # 20 ms @ 16 kHz
+HOP_24K = 480  # 20 ms @ 24 kHz
 HOP_48K = 960  # 20 ms @ 48 kHz
 
 DEFAULT_MAX_CHUNK_FRAMES = 500      # 10.0 s soft limit @ 50 Hz
@@ -37,6 +39,8 @@ IPA_BLEND_FRAMES = 3                # 60 ms cosine blend on non-silence IPA cuts
 VOCODER_CTX_FRAMES = 10             # 0.20 s left/right context for Tract2Vox-Lite
 VOCODER_XFADE_SAMPLES_16K = 320     # 20 ms @ 16 kHz crossfade on non-silence cuts
 VOCODER_ALIGN_MAX_LAG_16K = 64      # +/- 4 ms pitch-period cross-correlation search
+VOCODER_XFADE_SAMPLES_24K = 480     # 20 ms @ 24 kHz crossfade on non-silence cuts
+VOCODER_ALIGN_MAX_LAG_24K = 96      # +/- 4 ms pitch-period cross-correlation search
 STREAM_OVERLAP_SAMPLES_48K = 480    # 10 ms @ 48 kHz overlap for non-silence stream cuts
 
 SILENCE_PR_DPA_THRESHOLD = 15.0     # <= 1.5 Pa considered silence valley
@@ -388,6 +392,43 @@ def predict_ipa2tract_chunked(
 
     bsz, n_frames, _ = c.shape
     sess, _ = LOCAL_MODEL_MANAGER.require_session("IPA2Tract-Lite", device="cpu")
+    from m33_onnx_runtime import is_ipa2tract_m33_session
+
+    if is_ipa2tract_m33_session(sess):
+        c121 = _adapt_ipa_cond_dim(c, 121)
+        x_base_33 = np.zeros((bsz, n_frames, 33), dtype=np.float32)
+        pin_33 = np.zeros((bsz, n_frames, 33), dtype=np.float32)
+        x_base_33[:, :, :17] = b[:, :, :17]
+        x_base_33[:, :, 20] = b[:, :, 17]
+        x_base_33[:, :, 21:26] = b[:, :, 18:23]
+        x_base_33[:, :, 26] = b[:, :, 24]
+        x_base_33[:, :, 32] = b[:, :, 25]
+        # Map 32D phon features (c121[:,:,89:121]), pos4, and F0/voiced into cond_104
+        pf32 = c121[:, :, 89:121]
+        pos4 = np.zeros((bsz, n_frames, 4), dtype=np.float32)
+        pos4[:, :, :2] = c121[:, :, 86:88]
+        f0v = np.zeros((bsz, n_frames, 2), dtype=np.float32)
+        f0v[:, :, 0] = c121[:, :, 85]
+        f0v[:, :, 1] = ((b[:, :, 17] > -0.95) & (b[:, :, 22] > 0.1)).astype(np.float32)
+        cond_104 = np.concatenate([pf32, pos4, f0v, x_base_33, pin_33], axis=-1).astype(np.float32)
+        out_33 = predict_ipa2tract_m33_chunked(
+            cond_104,
+            x_base_33,
+            pin_33,
+            articulation_spans=articulation_spans,
+            step_hz=step_hz,
+            max_frames=max_frames,
+        )
+        out_26 = np.zeros((bsz, n_frames, 26), dtype=np.float32)
+        out_26[:, :, :17] = out_33[:, :, :17]
+        out_26[:, :, 17] = out_33[:, :, 20]
+        out_26[:, :, 18:23] = out_33[:, :, 21:26]
+        out_26[:, :, 23] = b[:, :, 23]
+        out_26[:, :, 24] = out_33[:, :, 26]
+        out_26[:, :, 25] = out_33[:, :, 32]
+        out_blend = b + float(alpha) * (out_26 - b)
+        return out_blend[0] if squeeze else out_blend
+
     cond_shape = sess.get_inputs()[0].shape
     if len(cond_shape) >= 3 and isinstance(cond_shape[2], int) and cond_shape[2] in (111, 121):
         c = _adapt_ipa_cond_dim(c, int(cond_shape[2]))
@@ -463,8 +504,108 @@ def predict_ipa2tract_chunked(
     return out_full[0] if squeeze else out_full
 
 
+def _hash_ipa_m33_chunk(
+    model_ver: str,
+    pad_l: int,
+    pad_r: int,
+    cond_slice: np.ndarray,
+    base_slice: np.ndarray,
+    pin_slice: np.ndarray,
+) -> str:
+    h = hashlib.blake2b(digest_size=16)
+    h.update(model_ver.encode("utf-8"))
+    h.update(f"|m33|l={pad_l}|r={pad_r}|".encode("ascii"))
+    h.update(np.ascontiguousarray(cond_slice, dtype=np.float32).tobytes())
+    h.update(np.ascontiguousarray(base_slice, dtype=np.float32).tobytes())
+    h.update(np.ascontiguousarray(pin_slice, dtype=np.float32).tobytes())
+    return h.hexdigest()
+
+
+def predict_ipa2tract_m33_chunked(
+    cond_104: np.ndarray,
+    x_base_33: np.ndarray,
+    pin_mask_33: np.ndarray,
+    *,
+    articulation_spans: Optional[Sequence[Dict[str, Any]]] = None,
+    step_hz: int = 200,
+    max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
+) -> np.ndarray:
+    """Run `IPA2Tract-M33` with <=10s chunking, 0.5s overlap context, and per-chunk hash cache."""
+    from m33_onnx_runtime import run_ipa2tract_m33_session
+
+    c = np.asarray(cond_104, dtype=np.float32)
+    b = np.asarray(x_base_33, dtype=np.float32)
+    p = np.asarray(pin_mask_33, dtype=np.float32)
+    squeeze = c.ndim == 2
+    if squeeze:
+        c, b, p = c[None, :, :], b[None, :, :], p[None, :, :]
+    bsz, n_frames, _ = c.shape
+    sess, _ = LOCAL_MODEL_MANAGER.require_session("IPA2Tract-Lite", device="cpu")
+    model_ver = LOCAL_MODEL_MANAGER.model_version_key("IPA2Tract-Lite")
+
+    if bsz > 1 or n_frames <= DEFAULT_MIN_CHUNK_FRAMES:
+        key = _hash_ipa_m33_chunk(model_ver, 0, 0, c, b, p)
+        cached = _IPA_CACHE.get(key)
+        if cached is not None and cached.shape == (bsz, n_frames, 33):
+            return cached[0].copy() if squeeze else cached.copy()
+        out = run_ipa2tract_m33_session(sess, c, b, p)
+        _IPA_CACHE.put(key, out)
+        return out[0] if squeeze else out
+
+    proxy_m27 = np.zeros((n_frames, 27), dtype=np.float32)
+    proxy_m27[:, :17] = b[0, :, :17]
+    proxy_m27[:, 18] = np.clip((b[0, :, 20] + 1.0) * 8000.0, 0.0, 16000.0)
+    chunks = plan_control_chunks(
+        proxy_m27,
+        articulation_spans=articulation_spans,
+        step_hz=step_hz,
+        max_frames=max_frames,
+        split_on_pauses=True,
+    )
+    if len(chunks) == 1:
+        key = _hash_ipa_m33_chunk(model_ver, 0, 0, c, b, p)
+        cached = _IPA_CACHE.get(key)
+        if cached is not None and cached.shape == (1, n_frames, 33):
+            return cached[0].copy() if squeeze else cached.copy()
+        out = run_ipa2tract_m33_session(sess, c, b, p)
+        _IPA_CACHE.put(key, out)
+        return out[0] if squeeze else out
+
+    out_full = np.empty((1, n_frames, 33), dtype=np.float32)
+    chunk_outputs: List[Tuple[ChunkSpec, np.ndarray, int, int]] = []
+    for ch in chunks:
+        pad_l = min(IPA_OVERLAP_FRAMES, ch.start_frame)
+        pad_r = min(IPA_OVERLAP_FRAMES, n_frames - ch.end_frame)
+        sl_a = ch.start_frame - pad_l
+        sl_b = ch.end_frame + pad_r
+        c_sl = np.ascontiguousarray(c[:, sl_a:sl_b, :], dtype=np.float32)
+        b_sl = np.ascontiguousarray(b[:, sl_a:sl_b, :], dtype=np.float32)
+        p_sl = np.ascontiguousarray(p[:, sl_a:sl_b, :], dtype=np.float32)
+        key = _hash_ipa_m33_chunk(model_ver, pad_l, pad_r, c_sl, b_sl, p_sl)
+        pred = _IPA_CACHE.get(key)
+        if pred is None or pred.shape != (1, sl_b - sl_a, 33):
+            pred = run_ipa2tract_m33_session(sess, c_sl, b_sl, p_sl)
+            _IPA_CACHE.put(key, pred)
+        chunk_outputs.append((ch, pred, pad_l, pad_r))
+
+    for idx, (ch, pred, pad_l, _) in enumerate(chunk_outputs):
+        core = pred[:, pad_l : pad_l + ch.num_frames, :]
+        out_full[:, ch.start_frame : ch.end_frame, :] = core
+        if idx > 0 and not ch.left_is_silence:
+            prev_ch, prev_pred, prev_pad_l, prev_pad_r = chunk_outputs[idx - 1]
+            blend_n = min(IPA_BLEND_FRAMES, prev_pad_r, pad_l, ch.num_frames, prev_ch.num_frames)
+            if blend_n > 0:
+                u = (np.arange(blend_n, dtype=np.float32) + 0.5) / float(blend_n)
+                w = (0.5 * (1.0 - np.cos(np.pi * u)))[None, :, None]
+                prev_tail = prev_pred[:, prev_pad_l + prev_ch.num_frames : prev_pad_l + prev_ch.num_frames + blend_n, :]
+                curr_head = core[:, :blend_n, :]
+                out_full[:, ch.start_frame : ch.start_frame + blend_n, :] = (1.0 - w) * prev_tail + w * curr_head
+
+    return out_full[0] if squeeze else out_full
+
+
 # ---------------------------------------------------------------------------
-# Chunked + Cached + Parallel + Phase-Aligned Tract2Vox-Lite
+# Chunked + Cached + Parallel + Phase-Aligned Tract2Vox-Lite (M33-24k & Legacy 16k)
 # ---------------------------------------------------------------------------
 
 def _normalize_spk_seq(spk_emb_or_seq: np.ndarray, bsz: int, n_frames: int) -> np.ndarray:
@@ -490,14 +631,20 @@ def _hash_vocoder_chunk(
     seed: int,
     ctx_l: int,
     ctx_r: int,
-    m27_slice: np.ndarray,
+    m_slice: np.ndarray,
     spk_slice: np.ndarray,
+    f0_slice: Optional[np.ndarray] = None,
+    voiced_slice: Optional[np.ndarray] = None,
 ) -> str:
     h = hashlib.blake2b(digest_size=16)
     h.update(model_ver.encode("utf-8"))
     h.update(f"|s={seed}|l={ctx_l}|r={ctx_r}|".encode("ascii"))
-    h.update(np.ascontiguousarray(m27_slice, dtype=np.float32).tobytes())
+    h.update(np.ascontiguousarray(m_slice, dtype=np.float32).tobytes())
     h.update(np.ascontiguousarray(spk_slice, dtype=np.float32).tobytes())
+    if f0_slice is not None:
+        h.update(np.ascontiguousarray(f0_slice, dtype=np.float32).tobytes())
+    if voiced_slice is not None:
+        h.update(np.ascontiguousarray(voiced_slice, dtype=np.float32).tobytes())
     return h.hexdigest()
 
 
@@ -544,45 +691,43 @@ def _best_phase_lag(ref_tail: np.ndarray, cand_buf: np.ndarray, center_offset: i
     return best_lag
 
 
-def stitch_vocoder_chunks_16k(
+def _stitch_vocoder_chunks(
     chunk_results: Sequence[Tuple[ChunkSpec, np.ndarray, int, int]],
     total_frames: int,
+    *,
+    hop_samples: int = HOP_16K,
+    xfade_samples: int = VOCODER_XFADE_SAMPLES_16K,
+    max_lag_samples: int = VOCODER_ALIGN_MAX_LAG_16K,
 ) -> np.ndarray:
-    """Seamlessly stitch synthesized 16 kHz chunks into an exact `(total_frames * 320,)` float32 waveform."""
-    total_samples = total_frames * HOP_16K
+    """Seamlessly stitch synthesized chunks into an exact `(total_frames * hop_samples,)` float32 waveform."""
+    total_samples = total_frames * hop_samples
     out = np.zeros(total_samples, dtype=np.float32)
+    guard_n = max(32, hop_samples // 10)
 
     for idx, (ch, wav_full, ctx_l, ctx_r) in enumerate(chunk_results):
-        s0 = ctx_l * HOP_16K
-        n_core = ch.num_frames * HOP_16K
-        dst_a = ch.start_frame * HOP_16K
-        dst_b = ch.end_frame * HOP_16K
+        s0 = ctx_l * hop_samples
+        n_core = ch.num_frames * hop_samples
+        dst_a = ch.start_frame * hop_samples
+        dst_b = ch.end_frame * hop_samples
 
         if idx == 0 or ch.left_is_silence:
             core = wav_full[s0 : s0 + n_core]
             out[dst_a:dst_b] = core
-            # On silence cut, apply ultra-short 32-sample (2 ms) anti-click guard at seam if non-zero
-            if idx > 0 and n_core >= 32 and dst_a >= 32:
+            if idx > 0 and n_core >= guard_n and dst_a >= guard_n:
                 prev_end = float(out[dst_a - 1])
                 curr_start = float(out[dst_a])
                 if abs(prev_end - curr_start) > 0.02:
-                    taper = np.linspace(0.0, 1.0, 32, dtype=np.float32)
-                    out[dst_a - 32 : dst_a] *= 1.0 - taper
-                    out[dst_a : dst_a + 32] *= taper
+                    taper = np.linspace(0.0, 1.0, guard_n, dtype=np.float32)
+                    out[dst_a - guard_n : dst_a] *= 1.0 - taper
+                    out[dst_a : dst_a + guard_n] *= taper
             continue
 
-        # Non-silence seam: overlap-add with pitch-period phase alignment over VOCODER_XFADE_SAMPLES_16K
         prev_ch, prev_wav, prev_ctx_l, prev_ctx_r = chunk_results[idx - 1]
-        prev_end_in_full = (prev_ctx_l + prev_ch.num_frames) * HOP_16K
-        ov = min(
-            VOCODER_XFADE_SAMPLES_16K,
-            prev_ctx_r * HOP_16K,
-            s0,
-            n_core,
-        )
+        prev_end_in_full = (prev_ctx_l + prev_ch.num_frames) * hop_samples
+        ov = min(xfade_samples, prev_ctx_r * hop_samples, s0, n_core)
         if ov >= 64:
             ref_tail = prev_wav[prev_end_in_full : prev_end_in_full + ov]
-            max_lag = min(VOCODER_ALIGN_MAX_LAG_16K, s0, max(0, len(wav_full) - (s0 + n_core)))
+            max_lag = min(max_lag_samples, s0, max(0, len(wav_full) - (s0 + n_core)))
             lag = _best_phase_lag(ref_tail, wav_full, s0, max_lag) if max_lag >= 4 else 0
             shifted_s0 = max(0, min(len(wav_full) - n_core, s0 + lag))
             core = wav_full[shifted_s0 : shifted_s0 + n_core]
@@ -596,11 +741,64 @@ def stitch_vocoder_chunks_16k(
     return out
 
 
+def stitch_vocoder_chunks_16k(
+    chunk_results: Sequence[Tuple[ChunkSpec, np.ndarray, int, int]],
+    total_frames: int,
+) -> np.ndarray:
+    return _stitch_vocoder_chunks(
+        chunk_results,
+        total_frames,
+        hop_samples=HOP_16K,
+        xfade_samples=VOCODER_XFADE_SAMPLES_16K,
+        max_lag_samples=VOCODER_ALIGN_MAX_LAG_16K,
+    )
+
+
+def _prepare_m33_vocoder_inputs(
+    m27: np.ndarray,
+    m27_phys_dpa: Optional[np.ndarray],
+    m33_norm_full: Optional[np.ndarray],
+    f0_hz_full: Optional[np.ndarray],
+    voiced_full: Optional[np.ndarray],
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Resolve `(m33_norm[T,33], f0_hz[T], voiced[T])` from native M33 or lifted M27."""
+    from m33_onnx_runtime import m27_dpa_to_m33_phys, normalize_m33
+
+    n_frames = int(m27.shape[1])
+    if m33_norm_full is not None and f0_hz_full is not None:
+        m33_n = np.asarray(m33_norm_full, dtype=np.float32)
+        if m33_n.ndim == 3:
+            m33_n = m33_n[0]
+        f0 = np.asarray(f0_hz_full, dtype=np.float32).reshape(-1)[:n_frames]
+        if voiced_full is not None:
+            v = np.asarray(voiced_full, dtype=np.float32).reshape(-1)[:n_frames]
+        else:
+            pr01 = (m33_n[:n_frames, 20] + 1.0) * 0.5
+            ra01 = (m33_n[:n_frames, 25] + 1.0) * 0.5
+            v = ((pr01 > 0.02) & (ra01 > 0.56)).astype(np.float32)
+        return np.ascontiguousarray(m33_n[:n_frames], dtype=np.float32), np.ascontiguousarray(f0, dtype=np.float32), np.ascontiguousarray(v, dtype=np.float32)
+
+    # Always recover authoritative 27D physical values from `m27` (normalized controls)
+    # so incremental edits to `m27_norm` are faithfully reflected in both audio and cache keys.
+    from onnx_inference import ensure_pure_numpy_imports
+
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.m27_contract import denormalize_m27
+
+    phys_dpa = denormalize_m27(np.asarray(m27[0, :n_frames], dtype=np.float32))
+    m33_phys, f0_hz, voiced = m27_dpa_to_m33_phys(phys_dpa)
+    return normalize_m33(m33_phys), f0_hz, voiced
+
+
 def synthesize_tract2vox_chunked(
     m27_norm: np.ndarray,
     spk_emb_or_seq: np.ndarray,
     *,
     m27_phys_dpa: Optional[np.ndarray] = None,
+    m33_norm_full: Optional[np.ndarray] = None,
+    f0_hz_full: Optional[np.ndarray] = None,
+    voiced_full: Optional[np.ndarray] = None,
+    return_native_sr: bool = False,
     articulation_spans: Optional[Sequence[Dict[str, Any]]] = None,
     step_hz: int = 200,
     device: str = "cpu",
@@ -608,7 +806,14 @@ def synthesize_tract2vox_chunked(
     max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
     allow_parallel: bool = True,
 ) -> Tuple[np.ndarray, str, Dict[str, Any]]:
-    """Synthesize 16 kHz waveform with <=10s smart chunking, per-chunk hash cache, and multi-core parallelism."""
+    """Synthesize audio (24 kHz for M33 or 16 kHz for legacy M27) with <=10s smart chunking, caching & parallelism."""
+    from m33_onnx_runtime import (
+        find_vocoder_nsf_sidecar,
+        get_nsf_params,
+        is_tract2vox_m33_session,
+        synthesize_tract2vox_m33_24k_session,
+    )
+
     t0 = time.perf_counter()
     m27 = np.asarray(m27_norm, dtype=np.float32)
     if m27.ndim == 2:
@@ -617,7 +822,6 @@ def synthesize_tract2vox_chunked(
     spk_seq = _normalize_spk_seq(spk_emb_or_seq, bsz, n_frames)
 
     if m27_phys_dpa is None:
-        # Derive physical PR (dPa) proxy from normalized col 18 in [-1, 1] -> [0, 16000]
         phys = np.zeros((n_frames, 27), dtype=np.float32)
         phys[:, :17] = m27[0, :, :17]
         phys[:, 18] = np.clip((m27[0, :, 18] + 1.0) * 8000.0, 0.0, 16000.0)
@@ -633,11 +837,24 @@ def synthesize_tract2vox_chunked(
     )
 
     model_ver = LOCAL_MODEL_MANAGER.model_version_key("Tract2Vox-Lite")
-    # Ensure slot is enabled (raises ModelUnloadedError immediately even if cache would hit!)
     primary_sess, actual_dev = LOCAL_MODEL_MANAGER.require_session("Tract2Vox-Lite", device=device)
+    use_m33 = is_tract2vox_m33_session(primary_sess)
+    nsf_params: Optional[Dict[str, Any]] = None
+    m33_n_all: Optional[np.ndarray] = None
+    f0_all: Optional[np.ndarray] = None
+    v_all: Optional[np.ndarray] = None
+    hop_samples = HOP_24K if use_m33 else HOP_16K
+    native_sr = SAMPLE_RATE_24K if use_m33 else SAMPLE_RATE_16K
+
+    if use_m33:
+        nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
+        if nsf_path is None:
+            raise FileNotFoundError("Tract2Vox-M33-24k 缺少配套的 tract2vox_m33_24k_nsf_params.json 配置文件")
+        nsf_params = get_nsf_params(nsf_path)
+        m33_n_all, f0_all, v_all = _prepare_m33_vocoder_inputs(m27, m27_phys_dpa, m33_norm_full, f0_hz_full, voiced_full)
 
     results: List[Optional[Tuple[ChunkSpec, np.ndarray, int, int]]] = [None] * len(chunks)
-    misses: List[Tuple[int, ChunkSpec, int, int, np.ndarray, np.ndarray, str]] = []
+    misses: List[Tuple[int, ChunkSpec, int, int, int, int, str]] = []
     cache_hits = 0
 
     for idx, ch in enumerate(chunks):
@@ -645,16 +862,29 @@ def synthesize_tract2vox_chunked(
         ctx_r = min(VOCODER_CTX_FRAMES, n_frames - ch.end_frame)
         sl_a = ch.start_frame - ctx_l
         sl_b = ch.end_frame + ctx_r
-        m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)
         s_sl = np.ascontiguousarray(spk_seq[:, sl_a:sl_b, :], dtype=np.float32)
-        key = _hash_vocoder_chunk(model_ver, seed, ctx_l, ctx_r, m_sl, s_sl)
+        if use_m33:
+            assert m33_n_all is not None and f0_all is not None and v_all is not None
+            key = _hash_vocoder_chunk(model_ver, seed, ctx_l, ctx_r, m33_n_all[sl_a:sl_b], s_sl, f0_all[sl_a:sl_b], v_all[sl_a:sl_b])
+        else:
+            key = _hash_vocoder_chunk(model_ver, seed, ctx_l, ctx_r, m27[:, sl_a:sl_b, :], s_sl)
         cached = _VOCODER_CACHE.get(key)
-        expected_len = (sl_b - sl_a) * HOP_16K
+        expected_len = (sl_b - sl_a) * hop_samples
         if cached is not None and len(cached) == expected_len:
             results[idx] = (ch, cached, ctx_l, ctx_r)
             cache_hits += 1
         else:
-            misses.append((idx, ch, ctx_l, ctx_r, m_sl, s_sl, key))
+            misses.append((idx, ch, ctx_l, ctx_r, sl_a, sl_b, key))
+
+    def _exec_slice(sess_obj: Any, sl_a: int, sl_b: int) -> np.ndarray:
+        s_sl = np.ascontiguousarray(spk_seq[:, sl_a:sl_b, :], dtype=np.float32)
+        if use_m33:
+            assert nsf_params is not None and m33_n_all is not None and f0_all is not None and v_all is not None
+            return synthesize_tract2vox_m33_24k_session(
+                sess_obj, nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl, seed=seed
+            )
+        m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)
+        return _run_vocoder_slice(sess_obj, m_sl, s_sl, seed=seed)
 
     workers_used = 1
     if len(misses) >= 2 and allow_parallel and PARALLEL_CHUNK_WORKERS >= 2 and actual_dev == "cpu":
@@ -664,11 +894,11 @@ def synthesize_tract2vox_chunked(
         workers_used = len(worker_sessions)
         sess_locks = [threading.Lock() for _ in worker_sessions]
 
-        def _worker_task(item_idx_in_misses: int, item: Tuple[int, ChunkSpec, int, int, np.ndarray, np.ndarray, str]) -> Tuple[int, ChunkSpec, np.ndarray, int, int]:
-            idx, ch, ctx_l, ctx_r, m_sl, s_sl, key = item
+        def _worker_task(item_idx_in_misses: int, item: Tuple[int, ChunkSpec, int, int, int, int, str]) -> Tuple[int, ChunkSpec, np.ndarray, int, int]:
+            idx, ch, ctx_l, ctx_r, sl_a, sl_b, key = item
             slot_i = item_idx_in_misses % len(worker_sessions)
             with sess_locks[slot_i]:
-                wav = _run_vocoder_slice(worker_sessions[slot_i], m_sl, s_sl, seed=seed)
+                wav = _exec_slice(worker_sessions[slot_i], sl_a, sl_b)
             _VOCODER_CACHE.put(key, wav)
             return idx, ch, wav, ctx_l, ctx_r
 
@@ -678,19 +908,37 @@ def synthesize_tract2vox_chunked(
                 idx, ch, wav, ctx_l, ctx_r = fut.result()
                 results[idx] = (ch, wav, ctx_l, ctx_r)
     else:
-        for idx, ch, ctx_l, ctx_r, m_sl, s_sl, key in misses:
-            wav = _run_vocoder_slice(primary_sess, m_sl, s_sl, seed=seed)
+        for idx, ch, ctx_l, ctx_r, sl_a, sl_b, key in misses:
+            wav = _exec_slice(primary_sess, sl_a, sl_b)
             _VOCODER_CACHE.put(key, wav)
             results[idx] = (ch, wav, ctx_l, ctx_r)
 
     final_results = [r for r in results if r is not None]
-    stitched = stitch_vocoder_chunks_16k(final_results, n_frames)
+    stitched = _stitch_vocoder_chunks(
+        final_results,
+        n_frames,
+        hop_samples=hop_samples,
+        xfade_samples=VOCODER_XFADE_SAMPLES_24K if use_m33 else VOCODER_XFADE_SAMPLES_16K,
+        max_lag_samples=VOCODER_ALIGN_MAX_LAG_24K if use_m33 else VOCODER_ALIGN_MAX_LAG_16K,
+    )
+    out_sr = native_sr
+    if use_m33 and not return_native_sr:
+        stitched = resample_poly(stitched.astype(np.float64), 2, 3).astype(np.float32)
+        expected_16k = n_frames * HOP_16K
+        if len(stitched) > expected_16k:
+            stitched = stitched[:expected_16k]
+        elif len(stitched) < expected_16k:
+            stitched = np.pad(stitched, (0, expected_16k - len(stitched)))
+        out_sr = SAMPLE_RATE_16K
+
     stats = {
         "total_chunks": len(chunks),
         "cache_hits": cache_hits,
         "parallel_workers": workers_used,
         "wall_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "cut_reasons": [ch.cut_reason for ch in chunks],
+        "sample_rate_hz": out_sr,
+        "vocoder_arch": "m33_24k" if use_m33 else "m27_16k",
     }
     return stitched, actual_dev, stats
 
@@ -700,6 +948,9 @@ def iter_tract2vox_chunks_48k_stream(
     spk_emb_or_seq: np.ndarray,
     *,
     m27_phys_dpa: np.ndarray,
+    m33_norm_full: Optional[np.ndarray] = None,
+    f0_hz_full: Optional[np.ndarray] = None,
+    voiced_full: Optional[np.ndarray] = None,
     lead_frames: int,
     tail_frames: int,
     sample_count_48k: int,
@@ -710,17 +961,18 @@ def iter_tract2vox_chunks_48k_stream(
     first_chunk_max_frames: int = DEFAULT_FIRST_STREAM_FRAMES,
     max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
 ) -> Iterator[Dict[str, Any]]:
-    """Stream 48 kHz chunks in playback order: chunk 0 runs immediately while remaining chunks run in parallel.
+    """Stream 48 kHz chunks in playback order (2x from native 24 kHz for M33 or 3x from 16 kHz for legacy M27)."""
+    from m33_onnx_runtime import (
+        find_vocoder_nsf_sidecar,
+        get_nsf_params,
+        is_tract2vox_m33_session,
+        synthesize_tract2vox_m33_24k_session,
+    )
 
-    Each yielded chunk has exact 48 kHz samples aligned to the global timeline (`[start_sample, start_sample + sample_count)`),
-    with context-padded polyphase upsampling (`resample_poly(3, 1)`) so there are zero resampling edge clicks.
-    Non-silence boundaries carry a 10 ms (`480`-sample) overlap head so the Web Audio scheduler crossfades seamlessly.
-    """
     m27 = np.asarray(m27_norm, dtype=np.float32)
     if m27.ndim == 2:
         m27 = m27[None, :, :]
     n_total_frames = int(m27.shape[1])
-    n_core_frames = n_total_frames - lead_frames - tail_frames
     spk_seq = _normalize_spk_seq(spk_emb_or_seq, 1, n_total_frames)
 
     core_phys = np.asarray(m27_phys_dpa, dtype=np.float32)
@@ -735,6 +987,26 @@ def iter_tract2vox_chunks_48k_stream(
 
     model_ver = LOCAL_MODEL_MANAGER.model_version_key("Tract2Vox-Lite")
     primary_sess, actual_dev = LOCAL_MODEL_MANAGER.require_session("Tract2Vox-Lite", device=device)
+    use_m33 = is_tract2vox_m33_session(primary_sess)
+    nsf_params: Optional[Dict[str, Any]] = None
+    m33_n_all: Optional[np.ndarray] = None
+    f0_all: Optional[np.ndarray] = None
+    v_all: Optional[np.ndarray] = None
+    hop_samples = HOP_24K if use_m33 else HOP_16K
+    upsample_factor = 2 if use_m33 else 3
+
+    if use_m33:
+        nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
+        if nsf_path is None:
+            raise FileNotFoundError("Tract2Vox-M33-24k 缺少配套的 tract2vox_m33_24k_nsf_params.json 配置文件")
+        nsf_params = get_nsf_params(nsf_path)
+        full_phys_dpa = None
+        if m33_norm_full is None:
+            lead = np.repeat(core_phys[:1], lead_frames, axis=0)
+            tail = np.repeat(core_phys[-1:], tail_frames, axis=0)
+            lead[:, 18] = tail[:, 18] = 0.0
+            full_phys_dpa = np.concatenate((lead, core_phys, tail), axis=0)
+        m33_n_all, f0_all, v_all = _prepare_m33_vocoder_inputs(m27, full_phys_dpa, m33_norm_full, f0_hz_full, voiced_full)
 
     use_parallel = len(chunks) >= 2 and PARALLEL_CHUNK_WORKERS >= 2 and actual_dev == "cpu"
     worker_sessions = (
@@ -752,18 +1024,28 @@ def iter_tract2vox_chunks_48k_stream(
         ctx_r = min(VOCODER_CTX_FRAMES, n_total_frames - abs_b)
         sl_a = abs_a - ctx_l
         sl_b = abs_b + ctx_r
-        m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)
         s_sl = np.ascontiguousarray(spk_seq[:, sl_a:sl_b, :], dtype=np.float32)
-        key = _hash_vocoder_chunk(model_ver, seed, ctx_l, ctx_r, m_sl, s_sl)
+        if use_m33:
+            assert m33_n_all is not None and f0_all is not None and v_all is not None
+            key = _hash_vocoder_chunk(model_ver, seed, ctx_l, ctx_r, m33_n_all[sl_a:sl_b], s_sl, f0_all[sl_a:sl_b], v_all[sl_a:sl_b])
+        else:
+            key = _hash_vocoder_chunk(model_ver, seed, ctx_l, ctx_r, m27[:, sl_a:sl_b, :], s_sl)
         cached = _VOCODER_CACHE.get(key)
-        expected_len = (sl_b - sl_a) * HOP_16K
+        expected_len = (sl_b - sl_a) * hop_samples
         if cached is not None and len(cached) == expected_len:
             return cached, ctx_l, True, round((time.perf_counter() - t_ch) * 1000.0, 1)
         slot_i = worker_idx % len(worker_sessions)
         with sess_locks[slot_i]:
-            wav16 = _run_vocoder_slice(worker_sessions[slot_i], m_sl, s_sl, seed=seed)
-        _VOCODER_CACHE.put(key, wav16)
-        return wav16, ctx_l, False, round((time.perf_counter() - t_ch) * 1000.0, 1)
+            if use_m33:
+                assert nsf_params is not None and m33_n_all is not None and f0_all is not None and v_all is not None
+                wav_nat = synthesize_tract2vox_m33_24k_session(
+                    worker_sessions[slot_i], nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl, seed=seed
+                )
+            else:
+                m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)
+                wav_nat = _run_vocoder_slice(worker_sessions[slot_i], m_sl, s_sl, seed=seed)
+        _VOCODER_CACHE.put(key, wav_nat)
+        return wav_nat, ctx_l, False, round((time.perf_counter() - t_ch) * 1000.0, 1)
 
     yield {
         "type": "plan",
@@ -773,7 +1055,6 @@ def iter_tract2vox_chunks_48k_stream(
         "cut_reasons": [ch.cut_reason for ch in chunks],
     }
 
-    # Kick off chunks 1..K-1 on background pool while running chunk 0 immediately for lowest TTFA
     pool = ThreadPoolExecutor(max_workers=len(worker_sessions)) if len(chunks) > 1 else None
     bg_futures: Dict[int, Any] = {}
     try:
@@ -783,12 +1064,11 @@ def iter_tract2vox_chunks_48k_stream(
 
         for i, ch in enumerate(chunks):
             if i == 0:
-                wav16, ctx_l, hit, ms = _compute_one(ch, 0)
+                wav_nat, ctx_l, hit, ms = _compute_one(ch, 0)
             else:
-                wav16, ctx_l, hit, ms = bg_futures[i].result()
+                wav_nat, ctx_l, hit, ms = bg_futures[i].result()
 
-            # Upsample WITH full context so polyphase filter has zero boundary transient
-            wav48_full = resample_poly(wav16.astype(np.float64), 3, 1).astype(np.float32)
+            wav48_full = resample_poly(wav_nat.astype(np.float64), upsample_factor, 1).astype(np.float32)
             base_s0 = ctx_l * HOP_48K
             start_smp = ch.start_frame * HOP_48K
             end_smp = min(sample_count_48k, ch.end_frame * HOP_48K)
@@ -804,7 +1084,6 @@ def iter_tract2vox_chunks_48k_stream(
                 wav48_full[base_s0 - overlap_l : base_s0 + core_len],
                 dtype=np.float32,
             )
-            # Apply gentle 2 ms fade-in at utterance start / fade-out at utterance end
             if i == 0 and len(seg) >= 96:
                 ramp = np.linspace(0.0, 1.0, 96, dtype=np.float32)
                 seg[:96] *= ramp

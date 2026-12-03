@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { publicAssetUrl } from '@/utils/asset-url';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import ModelConnection from '@/components/ai/ModelConnection.vue';
 import { renderMarkdown } from '@/components/ai/markdown-render';
@@ -20,6 +21,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
+  openConnection: [];
   quickAction: [action: 'demo' | 'compare' | 'auditionAb' | 'reset'];
 }>();
 
@@ -34,8 +36,18 @@ const configured = computed(
 );
 
 const configOpen = ref(false);
-const askInput = ref('');
-const messages = ref<KanshanUiMessage[]>([]);
+type Channel = 'kanshan' | 'zhida';
+const channel = ref<Channel>('kanshan');
+const isZhida = computed(() => channel.value === 'zhida');
+const channelName = computed(() => isZhida.value ? '知乎直答' : '刘看山');
+const hasSecret = computed(() => Boolean(session.accessSecret.value.trim()));
+const drafts = ref<Record<Channel, string>>({ kanshan: '', zhida: '' });
+const histories = ref<Record<Channel, KanshanUiMessage[]>>({ kanshan: [], zhida: [] });
+const messages = computed(() => histories.value[channel.value]);
+const askInput = computed({
+  get: () => drafts.value[channel.value],
+  set: (value: string) => { drafts.value[channel.value] = value; },
+});
 const chatBusy = ref(false);
 const chatStage = ref('');
 const feedRef = ref<HTMLDivElement | null>(null);
@@ -95,14 +107,51 @@ function stopChat(): void {
 
 function clearConversation(): void {
   abortChat();
-  messages.value = [];
+  histories.value[channel.value] = [];
+}
+
+function switchChannel(next: Channel): void {
+  if (channel.value === next) return;
+  if (chatBusy.value) stopChat();
+  configOpen.value = false;
+  channel.value = next;
+  void scrollFeedToBottom();
+}
+
+function openModelConfig(): void {
+  switchChannel('kanshan');
+  configOpen.value = true;
+}
+
+async function askZhida(history: KanshanUiMessage[], question: string, signal: AbortSignal) {
+  const turns = [];
+  for (let i = 1; i < history.length; i++) {
+    const previous = history[i - 1];
+    const answer = history[i];
+    if (previous.role === 'user' && answer.role === 'assistant' && !answer.error) {
+      turns.push({ role: 'user', content: previous.text }, { role: 'assistant', content: answer.text });
+    }
+  }
+  const response = await fetch(publicAssetUrl('/api/zhihu/zhida'), {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...session.getZhihuHeaders() },
+    body: JSON.stringify({ messages: [...turns, { role: 'user', content: question }] }),
+    signal: AbortSignal.any([signal, AbortSignal.timeout(95000)]),
+  });
+  const data = await response.json();
+  if (!response.ok || typeof data.reply !== 'string') throw new Error(data.hint || '知乎直答未返回回答。');
+  return { reply: data.reply as string, sources: undefined, continuation: undefined };
 }
 
 async function sendQuestion(overrideText?: string): Promise<void> {
   const q = (overrideText ?? askInput.value).trim();
   if (!q || chatBusy.value) return;
 
-  if (!configured.value) {
+  if (isZhida.value && !hasSecret.value) {
+    emit('openConnection');
+    return;
+  }
+  if (!isZhida.value && !configured.value) {
     configOpen.value = true;
     if (!overrideText) askInput.value = q;
     wb.pushToast('请先在此配置模型 API Key，即可直接与刘看山对话', 'info', 2600);
@@ -120,12 +169,14 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   const ctrl = new AbortController();
   activeAbort = ctrl;
   chatBusy.value = true;
-  chatStage.value = '刘看山正在思考…';
+  chatStage.value = channelName.value + '正在回答…';
   session.exploreKanshanMood.value = 'computer';
   void scrollFeedToBottom();
 
   try {
-    const { reply, sources, continuation } = await runKanshanChatTurn({
+    const { reply, sources, continuation } = isZhida.value
+      ? await askZhida(priorHistory, q, ctrl.signal)
+      : await runKanshanChatTurn({
       history: priorHistory,
       userText: q,
       apiKey: wb.aiToolsApiKey.value.trim(),
@@ -134,7 +185,7 @@ async function sendQuestion(overrideText?: string): Promise<void> {
       getSnapshot: props.getExploreSnapshot,
       getZhihuHeaders: () => session.getZhihuHeaders(),
       onStatus: (stage) => {
-        chatStage.value = stage;
+        if (!ctrl.signal.aborted) chatStage.value = stage;
       },
       signal: ctrl.signal,
     });
@@ -149,7 +200,7 @@ async function sendQuestion(overrideText?: string): Promise<void> {
     session.exploreKanshanMood.value = 'greet';
   } catch (err) {
     if (ctrl.signal.aborted) return;
-    const errMsg = err instanceof Error ? err.message : '与刘看山对话未完成，请检查模型配置或网络。';
+    const errMsg = err instanceof Error ? err.message : channelName.value + '请求失败，请检查连接。';
     messages.value.push({
       id: `e_${msgSeq++}`,
       role: 'assistant',
@@ -185,15 +236,21 @@ onBeforeUnmount(() => {
   activeAbort?.abort();
 });
 
-defineExpose({
-  sendQuestion,
+watch(session.accessSecret, () => {
+  if (isZhida.value && chatBusy.value) abortChat();
+  histories.value.zhida = [];
 });
+
+defineExpose({ openModelConfig });
 </script>
 
 <template>
   <section class="kanshan-dock">
     <div class="kanshan-chat-bar">
-      <strong class="chat-bar-label">与刘看山对话</strong>
+      <div class="seg control-seg sm" role="group" aria-label="对话助手">
+        <button type="button" :class="{ active: !isZhida }" :aria-pressed="!isZhida" @click="switchChannel('kanshan')">刘看山</button>
+        <button type="button" :class="{ active: isZhida }" :aria-pressed="isZhida" @click="switchChannel('zhida')">知乎直答</button>
+      </div>
       <div class="chat-bar-right">
         <button
           v-if="messages.length > 0"
@@ -204,7 +261,11 @@ defineExpose({
         >
           清空对话
         </button>
+        <button v-if="isZhida" type="button" class="btn sm" @click="emit('openConnection')">
+          {{ hasSecret ? '已配个人凭据' : '连接配置' }}
+        </button>
         <button
+          v-else
           type="button"
           class="btn sm"
           :class="{ active: configOpen }"
@@ -222,7 +283,7 @@ defineExpose({
 
     <!-- Scrollable Inline Conversation Feed -->
     <div ref="feedRef" class="kanshan-chat-feed selectable">
-      <div class="kanshan-hero-bar">
+      <div v-if="!isZhida" class="kanshan-hero-bar">
         <div class="kanshan-stage">
           <div class="kanshan-halo" aria-hidden="true" />
           <button
@@ -271,9 +332,9 @@ defineExpose({
         <template v-if="messages.length === 0">
         <div class="kanshan-empty-guide">
           <p class="muted">
-            可以问当前发音，也可以查询知乎讨论和项目资料。
+            {{ isZhida ? (hasSecret ? '使用个人知乎直答额度提问。' : '在连接配置中填写个人 Access Secret 后即可提问。') : '可以问当前发音，也可以查询知乎讨论和项目资料。' }}
           </p>
-          <div class="starter-list">
+          <div v-if="!isZhida" class="starter-list">
             <button
               v-for="sp in starterPrompts"
               :key="sp"
@@ -295,7 +356,7 @@ defineExpose({
           :class="[msg.role === 'user' ? 'is-user' : 'is-kanshan', { 'is-error': msg.error }]"
         >
           <div v-if="msg.role === 'assistant'" class="msg-author-row">
-            <span class="msg-author-badge">刘看山</span>
+            <span class="msg-author-badge">{{ channelName }}</span>
             <span
               v-for="src in msg.sources ?? []"
               :key="src"
@@ -324,11 +385,11 @@ defineExpose({
     <div class="kanshan-composer">
       <textarea
         v-model="askInput"
-        aria-label="向刘看山提问"
+        :aria-label="'向' + channelName + '提问'"
         rows="2"
         class="inp kanshan-textarea"
         :placeholder="
-          configured
+          isZhida ? '向知乎直答提问…' : configured
             ? '向刘看山提问（回车发送，Shift+回车换行；可查知乎与本地知识库）…'
             : '先点击上方「配置 API」，即可在此与刘看山直接对话…'
         "
@@ -530,17 +591,9 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 6px;
   flex: none;
-}
-
-.chat-bar-label {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.85rem;
-  font-weight: 600;
-  color: var(--text);
 }
 
 .chat-bar-right {

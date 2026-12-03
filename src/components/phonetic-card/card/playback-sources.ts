@@ -239,7 +239,7 @@ function lerpExtras(a: TractPoseExtras, b: TractPoseExtras, alpha: number): Trac
 
 export function hasAnyRealExperimentData(store: WorkbenchStore, contextSource?: string): boolean {
   if (contextSource === 'explore' && store.activeWorkspace.value === 'explore') {
-    return true;
+    return Boolean(session.exploreSourceAudio.value);
   }
   const syn = panelSnapshots.synthesis.value;
   const activeClip = syn?.clip ?? store.project.value.clips[store.activeClipId.value] ?? null;
@@ -309,9 +309,7 @@ export function listAvailablePlaybackSources(store: WorkbenchStore): CardPlaybac
   const exploreUseCaseMedia = !session.exploreUsesSourcePose.value;
   const exploreNatDur = exploreUseCaseMedia
     ? exploreCaseNaturalDurationSec(session.exploreActiveCaseId.value, isCompare)
-    : isCompare
-      ? 2.4
-      : 2.0;
+    : (session.exploreSourceAudio.value?.duration ?? 2) + (isCompare ? session.exploreContrastAudio.value?.duration ?? 0 : 0);
 
   return [
     {
@@ -742,6 +740,18 @@ export function evaluateDynamicCardState(opts: {
     }
   }
 
+  if (source === 'explore' && session.exploreUsesSourcePose.value) {
+    const a = session.exploreSourceAudio.value;
+    const b = session.exploreMode.value === 'compare' ? session.exploreContrastAudio.value : null;
+    const playingB = a && b && absTime_s >= a.duration;
+    const current = playingB ? b : a;
+    const frames = current && store.synthesisInfo(current)?.tractFrames;
+    if (frames?.length && current) {
+      const frame = trackFrameAt(frames, (absTime_s - (playingB ? a!.duration : 0)) / current.duration);
+      if (frame && playingB) paramsB = tractArray19ToRecord(frame.params);
+      else if (frame) paramsA = tractArray19ToRecord(frame.params);
+    }
+  }
   return {
     resolvedSource: source,
     time_s: absTime_s,
@@ -1053,7 +1063,22 @@ export async function resolvePlaybackAudioBuffer(opts: {
   } else {
     const isCompare = session.exploreMode.value === 'compare';
     // First prefer the genuine Explore page audio (e.g., real 算/swan stereo recordings, modal/breathy takes, or case prewarm WAV)
-    if (!session.exploreUsesSourcePose.value) {
+    const selected = session.exploreSourceAudio.value;
+    if (selected && session.exploreUsesSourcePose.value) {
+      const other = isCompare ? session.exploreContrastAudio.value : null;
+      if (!other) fullBuffer = selected;
+      else {
+        const rate = selected.sampleRate;
+        const mix = new OfflineAudioContext(1, Math.ceil((selected.duration + other.duration) * rate), rate);
+        for (const [buffer, start] of [[selected, 0], [other, selected.duration]] as const) {
+          const node = mix.createBufferSource();
+          node.buffer = buffer;
+          node.connect(mix.destination);
+          node.start(start);
+        }
+        fullBuffer = await mix.startRendering();
+      }
+    } else if (!session.exploreUsesSourcePose.value) {
       const caseAudio = await resolveExploreCaseAudioBuffer(
         session.exploreActiveCaseId.value,
         isCompare,

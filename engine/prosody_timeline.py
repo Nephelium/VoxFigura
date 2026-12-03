@@ -14,8 +14,9 @@ def _sigmoid(x: np.ndarray) -> np.ndarray:
     return (1.0 / (1.0 + np.exp(-x64))).astype(np.float32)
 
 
-_VOWEL_CHARS = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯ")
-_LANG_ZH, _LANG_EN, _LANG_IPA = 1, 2, 3
+_VOWEL_CHARS = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
+_LANG_ZH, _LANG_EN, _LANG_IPA, _LANG_JA, _LANG_KO, _LANG_AR, _LANG_FA = 1, 2, 3, 4, 5, 6, 7
+_LANG_STR_MAP = {"zh": _LANG_ZH, "en": _LANG_EN, "ipa": _LANG_IPA, "ja": _LANG_JA, "ko": _LANG_KO, "ar": _LANG_AR, "fa": _LANG_FA}
 _TONE_NONE, _TONE_ZH_1, _TONE_ZH_2, _TONE_ZH_3, _TONE_ZH_4, _TONE_ZH_5 = 0, 1, 2, 3, 4, 5
 _STRESS_EN_1, _STRESS_EN_2, _STRESS_EN_0 = 7, 8, 9
 _PUNCT_NONE, _PUNCT_COMMA, _PUNCT_PERIOD, _PUNCT_QUESTION, _PUNCT_EXCLAIM = 0, 1, 2, 3, 4
@@ -104,7 +105,7 @@ def prosody_inference_steps(
         sid_str = str(kf.get("syl_id", ""))
         syl_idx, s_obj = syl_by_id.get(sid_str, (0, {}))
         s_lang = str(s_obj.get("lang", lang)).lower()
-        lid = _LANG_ZH if s_lang.startswith("zh") else (_LANG_EN if s_lang.startswith("en") else _LANG_IPA)
+        lid = next((v for k, v in _LANG_STR_MAP.items() if s_lang.startswith(k)), _LANG_IPA)
         if role == "closure" and (i + 1) < len(kfs_rule):
             nxt = kfs_rule[i + 1]
             if str(nxt.get("role", "")) in ("release", "aspiration") and str(nxt.get("syl_id", "")) == sid_str:

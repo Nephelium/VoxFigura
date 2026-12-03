@@ -2,6 +2,8 @@ import {tr} from './shims.ts';
 
 export const pauseMark=/^[,，、：:;；.·!?。！？…|‖\r\n]+$/u;
 export const longPause=/[.·!?。！？…‖\n]/u;
+/** Period following a common English abbreviation with more speech ahead. */
+export const englishAbbreviationEnd = /(?:^|[\s(（"“'‘])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|fig|no|vol|eq|inc|ltd|co|dept|capt|sgt|lt|pt|ft|qt|oct|sept)$/iu;
 export const IPA_SPACE_PAUSE_MS = 175;
 export const IPA_LONG_PAUSE_MS = 350;
 /** Internal token emitted inside `[...]` only when `preserveSpacePause` is explicitly enabled. */

@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { triggerUrlDownload } from '@/components/modals/download';
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import * as echarts from 'echarts/core';
 import {
@@ -167,10 +168,7 @@ function exportPng(): void {
     pixelRatio: 2,
     backgroundColor: tokens.panel,
   });
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = `${props.title.replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.png`;
-  a.click();
+  triggerUrlDownload(url, `${props.title.replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.png`);
 }
 
 const stageStyle = computed(() => ({

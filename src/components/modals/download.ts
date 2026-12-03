@@ -1,12 +1,35 @@
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 
+const recentDownloads = new Set<string>();
+
+export function requestDownload(key: string, label: string): boolean {
+  if (recentDownloads.has(key)) return false;
+  recentDownloads.add(key);
+  window.setTimeout(() => recentDownloads.delete(key), 2200);
+  window.dispatchEvent(new CustomEvent('vocalcut:download-requested', { detail: label }));
+  return true;
+}
+
+export function handleDownloadLink(event: MouseEvent): void {
+  const link = event.target instanceof Element && event.target.closest<HTMLAnchorElement>('a[download]');
+  if (link && !event.defaultPrevented && !requestDownload(link.href, link.download || '文件')) event.preventDefault();
+}
+
+export function triggerUrlDownload(url: string, filename: string): void {
+  if (!requestDownload(filename, filename)) return;
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  link.click();
+}
+
 export function triggerDownload(blob: Blob, filename: string): void {
   const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = filename;
-  a.click();
-  window.setTimeout(() => URL.revokeObjectURL(url), 1000);
+  try {
+    triggerUrlDownload(url, filename);
+  } finally {
+    window.setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
 }
 
 export function encodeWavFromAudioBuffer(buf: AudioBuffer): Blob {

@@ -1,6 +1,6 @@
 # VoxFigura Windows 打包规范
 
-适用于开源版（已合并原群友版特性）的 Windows x64 CPU 免安装包。以后增加安装器时沿用此规范中的运行文件、版本隔离、依赖锁定和验收门槛。
+适用于开源版与知乎参赛版的 Windows x64 CPU 免安装包。以后增加安装器时沿用此规范中的运行文件、版本隔离、依赖锁定和验收门槛。
 
 ## 1. 确认可交付范围
 
@@ -8,6 +8,7 @@
 | --- | --- |
 | 目标平台 | Windows x64，普通用户，可写的解压目录和系统自带 Microsoft Edge WebView2 运行时。最低支持版本及普通 CPU 性能以干净机实测记录为准。 |
 | 开源版 | 构建模式 `public`（合并原群友版），端口 26751。标准工作台与保留作者署名的发音卡工坊。 |
+| 知乎参赛版 | 构建模式 `hackathon`，端口 26753。包含探索页、知乎接口及参赛素材。 |
 | 本地默认 | VTL 物理声道、八个 Batch-2 核心 ONNX 模型（含 `canonical_ipa_poses_narrow.json`）、正式 IPA/VoQS 参考库含 TextGrid、词表、工作台工程、联合反演引导对齐、发音卡和常用音视频导出。 |
 | 转写 | 支持手动填写原文、配置 DeepSeek API 在线转写，或在界面按需一键下载本地 `SenseVoice-Small`（int8 ONNX，复用包内 `onnxruntime`，按地区自动选国内镜像/ModelScope 或 Hugging Face）。Windows 发包不内置任何转写权重，也不装入 CTranslate2、faster-whisper 或 PyAV。 |
 | 联网能力 | 在线 AI/BYOK 需要网络、有效服务配置及用户自备凭据。外置 ONNX 继续走输入输出契约校验。 |
@@ -28,7 +29,7 @@
 | 媒体导出 | 单个锁定 FFmpeg CLI，剪辑导出固定 CPU `libx264`，保留 AAC、FLAC、MP3、WAV、PNG/JPEG 读取、GIF 调色板等实际编码链。 |
 | 许可及清单 | 项目许可、第三方披露、依赖许可证、上游版本与 SHA-256、逐文件清单；`bundle-manifest.json` 同步记录 `build_toolchain`（`rustc_version`、`cargo_lock_sha256`、`shell_exe_sha256`、`archive_tool_sha256`）与 `size_breakdown`（按 `web` / `native_inference` / `models` / `reference_library` / `media_encoding` / `runtime` / `application` 汇总 `total_unpacked_bytes`），并输出配套 `size-report.json`。 |
 
-禁止装入 `.env*`、凭据、`node_modules`、旧 `dist-*`、开发与研究缓存、测试夹具、调试符号、整套训练 SDK、`.pt/.pth/.ckpt/.safetensors/.bin/.onnx_data` 权重、被新训练版本替代的旧版权重与独立 `Vox2Align-Lite v2`、八个入包槽位之外的 `.onnx`、`torch/`、`c10.dll`、`torch_cpu.dll`、CUDA/cuDNN、`nvidia/`、`triton`、`DirectML.dll`、`onnxruntime-gpu`、知乎作者私参、`direct_url.json` 和其他版本专属内容（含 `contest-routes.mjs`、`repo-knowledge.mjs`、`zhihu-cli.mjs`、`zhihu-author-defaults.mjs`）。禁止随包内置本地转写权重及专用运行库，包括 Whisper（`whisper/`）、CTranslate2、faster-whisper 及转写用 PyAV，亦禁止装入 `pyopenjtalk` 运行时及百兆级 MeCab 二进制词典（日语声调仅通过前端精简静态分片 `ja-accent-v1` 离线提供）。本地转写通过纯 Python 代码复用包内 `onnxruntime`，由用户在界面按需下载 `SenseVoice-Small`（int8 ONNX）至用户持久缓存目录（`VOCALCUT_ASR_CACHE_DIR`）。
+禁止装入 `.env*`、凭据、`node_modules`、旧 `dist-*`、开发与研究缓存、测试夹具、调试符号、整套训练 SDK、`.pt/.pth/.ckpt/.safetensors/.bin/.onnx_data` 权重、被新训练版本替代的旧版权重与独立 `Vox2Align-Lite v2`、八个入包槽位之外的 `.onnx`、`torch/`、`c10.dll`、`torch_cpu.dll`、CUDA/cuDNN、`nvidia/`、`triton`、`DirectML.dll`、`onnxruntime-gpu`、知乎作者私参、`direct_url.json`。开源版还须排除参赛版专属内容（含 `contest-routes.mjs`、`repo-knowledge.mjs`、`zhihu-cli.mjs`、`zhihu-author-defaults.mjs`）。禁止随包内置本地转写权重及专用运行库，包括 Whisper（`whisper/`）、CTranslate2、faster-whisper 及转写用 PyAV，亦禁止装入 `pyopenjtalk` 运行时及百兆级 MeCab 二进制词典（日语声调仅通过前端精简静态分片 `ja-accent-v1` 离线提供）。本地转写通过纯 Python 代码复用包内 `onnxruntime`，由用户在界面按需下载 `SenseVoice-Small`（int8 ONNX）至用户持久缓存目录（`VOCALCUT_ASR_CACHE_DIR`）。
 
 每次纳入、升级或裁切大文件，要记录功能、提供者、版本、哈希、许可证、压缩体积差以及对应运行实测。不能通过部件外移、关闭功能或让用户自行装依赖来达到主包的体积目标。仓库源 WAV 用于保留原始采样值。包内试听和资料导出兼容 WAV 接口，导出清单会注明录音取自 MP3。涉及模型精度、音频参数或资产授权变化时，先取得相应的产品和授权决定。
 
@@ -47,6 +48,7 @@ npm test
 & 'F:/TensorTract3_Train/.venv/Scripts/python.exe' -B -m unittest discover -s engine/tests
 npm run portable:public -- --stage-only
 npm run portable:public
+npm run portable:hackathon
 ```
 
 - 包装脚本只读取锁定输入，下载及核验缓存位于 `build/portable-inputs/`。`--offline` 要求缓存已完整。`--stage-only` 仅组装目录（并产出 `size-report.json`）。`build_tauri_shell` 使用 `cargo build --release --locked`，仅在图标/启动页缺失或哈希不同时临时同步并在 `try/finally` 中安全还原，避免污染工作区。原历史 ASR 编译脚本（`build_asr_cpu.py`）与构建输入（`asr_build_wheels`）及旧启动器（`Launcher.cs`）已清理移除。
@@ -63,7 +65,7 @@ py -3.11 -B -X utf8 scripts/portable/verify.py "<成品 EXE 或仅组装的目�
 
 | 阶段 | 必验内容与通过条件 |
 | --- | --- |
-| 单文件 EXE | 指定版本、x64、CPU、哈希命中。逐文件清单、8 个 Batch-2 核心 ONNX 槽位（含 `canonical_ipa_poses_narrow.json`）与 `server/` 5 个允许文件精确匹配；`check-edition.mjs` 通过知乎凭据字符串扫描与开源版导入白名单断言；无 `contest-routes.mjs`/`repo-knowledge.mjs`/`zhihu-cli.mjs`/`zhihu-author-defaults.mjs`、无 `direct_url.json` 与本机路径泄露；输出 `cache_unpacked_bytes`、`size_breakdown` 与 `mp3_verification`。 |
+| 单文件 EXE | 指定版本、x64、CPU、哈希命中。逐文件清单、8 个 Batch-2 核心 ONNX 槽位（含 `canonical_ipa_poses_narrow.json`）与 `server/` 对应版本的允许文件精确匹配；`check-edition.mjs` 通过知乎凭据字符串扫描与开源版导入白名单断言；开源版无 `contest-routes.mjs`/`repo-knowledge.mjs`/`zhihu-cli.mjs`/`zhihu-author-defaults.mjs`、无 `direct_url.json` 与本机路径泄露；输出 `cache_unpacked_bytes`、`size_breakdown` 与 `mp3_verification`。 |
 | 启停 | 双击 EXE 校验内嵌 `7zr.exe` 哈希并自动准备运行文件，不弹黑色终端窗口，直接在独立桌面窗口打开所属端口，任务栏图标默认蓝色并在加载工作台后随配色/自定义图标实时同步。在独立桌面窗口内实测顶栏最小化/最大化/关闭按钮（`.win-ctrl`）及各弹出菜单、下拉面板、悬浮提示位置，确认不会因额外窗控按钮导致提示或菜单向右偏移与遮挡。再次启动核验关键 DLL/模型长度后复用运行目录。从不同当前目录启动。单实例互斥量与端口冲突时清楚报错且早期错误不丢失。关闭桌面窗口后代理与自有 Python 引擎自动退出。 |
 | 本地推理 | 8 个核心 ONNX 槽位有文件，真实 CPU 装载并过推理回归。测试 VTL、声道重建与内置联合对齐（普通话和英语）、可选独立 `Vox2Align-Lite v2` 未装入、合成、韵律（含 `[IPA]` `LANG_IPA=3`）、说话人、连续统、降噪、F0 和模型挂载/卸载。 |
 | 素材 | 三维视图、模型和字体加载。逐条核对录音编码清单与全量内置 `.mp3` 帧头（192 kbps、采样率、声道）及源 WAV 时长。检查 MP3 来源的 IPA、VoQS 实录，颤音样例、TextGrid、轨迹、参考音及包含声带视频的导出。另验全库归档的流式下载。 |

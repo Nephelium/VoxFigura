@@ -562,6 +562,10 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     const falsettoIdx = female.value.times_smp.findIndex((t) => t >= msToSamples(600));
     expect(female.value.f0_hz[modalIdx]).toBeCloseTo(264, 0);
     expect(male.value.f0_hz[modalIdx]).toBeCloseTo(115, 0);
+    for (const target of [20, 45, 800, 1200]) {
+      const pitch = evaluateControlPitch(project, [syl], totalSmp, 165, true, false, [], { speechRegisterRatio: target / 165 });
+      expect(pitch.ok && pitch.value.f0_hz[modalIdx]).toBeCloseTo(target, 2);
+    }
     // VoQS falsetto lifts cleanly above both shifted modal registers
     expect(female.value.f0_hz[falsettoIdx]).toBeGreaterThan(female.value.f0_hz[modalIdx] + 60);
     expect(male.value.f0_hz[falsettoIdx]).toBeGreaterThan(male.value.f0_hz[modalIdx] + 60);

@@ -110,7 +110,7 @@ function isJsonWriteRoute(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   if (pathname.startsWith('/api/portable/cache/')) return true;
   if (pathname === '/api/ai/chat') return true;
-  if (pathname === '/api/zhihu/random') return true;
+  if (pathname === '/api/zhihu/random' || pathname === '/api/zhihu/zhida') return true;
   if (/^\/api\/(vtl|m27|models)\//.test(pathname)) {
     return !BINARY_ENGINE_ROUTES.has(pathname);
   }

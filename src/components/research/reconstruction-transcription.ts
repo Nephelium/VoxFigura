@@ -20,6 +20,10 @@ export async function requestTranscription(
   }
   if (!localWhisperEnabled) throw new Error('本地语音转文字未启用，请配置在线 API 或直接填写参考文本');
 
+  if (__APP_STATIC_WEB__) {
+    const { browserTranscribe } = await import('@/data/browser-asr');
+    return browserTranscribe(file, lang, cancel);
+  }
   const audio = await blobToBase64(file);
   cancel.throwIfAborted();
   const res = await defaultM27Adapter.transcribe(

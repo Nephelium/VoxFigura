@@ -107,9 +107,16 @@ const checkedTimeLabel = computed(() => {
   });
 });
 
-function openDownload(): void {
-  if (!downloadHref.value) return;
-  void openExternalUrl(downloadHref.value);
+const openingDownload = ref(false);
+async function openDownload(): Promise<void> {
+  if (!downloadHref.value || openingDownload.value) return;
+  openingDownload.value = true;
+  try {
+    const opened = await openExternalUrl(downloadHref.value);
+    store.pushToast(opened ? '已打开下载链接，请查看浏览器下载列表' : '无法打开下载链接，可复制链接到浏览器', opened ? 'info' : 'warning');
+  } finally {
+    window.setTimeout(() => { openingDownload.value = false; }, 2500);
+  }
 }
 
 function onNotesClick(event: MouseEvent): void {
@@ -309,10 +316,11 @@ async function copyDownloadUrl(): Promise<void> {
                 v-if="hasUpdate && downloadHref"
                 type="button"
                 class="btn sm primary"
+                :disabled="openingDownload"
                 @click="openDownload"
               >
                 <IconSvg name="external-link" :size="12" />
-                <span>前往下载更新</span>
+                <span>{{ openingDownload ? '正在打开下载链接…' : '前往下载更新' }}</span>
               </button>
               <button
                 v-else

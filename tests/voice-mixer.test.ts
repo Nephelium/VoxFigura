@@ -106,7 +106,7 @@ describe('调音台界面纯函数工具', () => {
     expect(DIPLOPHONIA_MODE_OPTIONS.map((m) => m.id)).toEqual(['parallel', 'ventricular', 'vertical']);
   });
 
-  it('为 14 项内置 VoQS 预设全部提供实录 8 维曲线并启用嘎裂/假声自动 F0 联动', () => {
+  it('为 14 项内置 VoQS 预设全部提供实录 M33 14 维曲线并启用嘎裂/假声自动 F0 联动', () => {
     const voqsIds = [
       'modal', 'breathy', 'pressed', 'creaky', 'falsetto', 'whispery', 'whisper',
       'creak', 'whispery_creaky', 'whispery_falsetto', 'creaky_falsetto',
@@ -115,8 +115,8 @@ describe('调音台界面纯函数工具', () => {
     for (const id of voqsIds) {
       const snap = VOQS_PRESET_CURVES[id];
       expect(snap, `缺少 ${id} 曲线快照`).toBeDefined();
-      expect(snap.glottis8).toHaveLength(8);
-      for (const dim of snap.glottis8) {
+      expect(snap.source14).toHaveLength(14);
+      for (const dim of snap.source14) {
         expect(dim.length).toBeGreaterThanOrEqual(48);
       }
     }

@@ -53,12 +53,13 @@ function rewriteHtmlBase(base: string): Plugin {
 
 export default defineConfig(({ mode, isPreview }) => {
   const base = resolveBaseUrl();
-  const staticWeb = mode === 'web' || mode === 'web-local';
+  const contestWeb = mode === 'hackathon-web';
+  const staticWeb = mode === 'web' || mode === 'web-local' || contestWeb;
   const webHeaders = staticWeb ? {
     'Cross-Origin-Opener-Policy': 'same-origin',
     'Cross-Origin-Embedder-Policy': 'credentialless',
   } : undefined;
-  const contest = mode === 'hackathon';
+  const contest = mode === 'hackathon' || contestWeb;
   const edition = contest
     ? { name: 'hackathon', entry: './src/editions/hackathon/index.ts', devPort: 5174, previewPort: 4174, proxyPort: 3002 }
     : { name: 'public', entry: './src/editions/public.ts', devPort: 5173, previewPort: 4173, proxyPort: 3001 };
@@ -83,7 +84,7 @@ export default defineConfig(({ mode, isPreview }) => {
         '@vocalcut/model-adapters': localPath('./packages/model-adapters/src/index.ts'),
       },
     },
-    build: { outDir: mode === 'web-local' ? '.cache/web-local' : mode === 'public' ? 'dist-public-engine' : `dist-${edition.name}`, emptyOutDir: true },
+    build: { outDir: contestWeb ? 'dist-hackathon-web' : mode === 'web-local' ? '.cache/web-local' : mode === 'public' ? 'dist-public-engine' : `dist-${edition.name}`, emptyOutDir: true },
     preview: { host: '127.0.0.1', port: edition.previewPort, headers: webHeaders },
     server: {
       host: '127.0.0.1',

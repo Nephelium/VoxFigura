@@ -75,6 +75,7 @@ class ModelSlotSpec:
     filename_patterns: Tuple[str, ...]
     optional_fallback_hint: str = ""
     contract_summary: str = ""
+    alt_inputs: Tuple[Tuple[TensorSpec, ...], ...] = ()
     alt_outputs: Tuple[Tuple[TensorSpec, ...], ...] = ()
 
 
@@ -83,22 +84,32 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         name="Vox2Tract-Lite",
         slug="vox2tract_lite",
         rel_path="models/Vox2Tract-Lite/vox2tract_lite.onnx",
-        fallback_params=7642458,
-        role="16 kHz 语音反演为 50 Hz 27 维声道与声门动态轨迹",
+        fallback_params=11850000,
+        role="16 kHz 语音反演为 50 Hz 33 维 M33 声道与声门动态轨迹及 65 管截面积",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
-            TensorSpec("mel_feats", 3, "tensor(float)", ((2, 163),)),
-            TensorSpec("vq_cues", 3, "tensor(float)", ((2, 3),)),
-            TensorSpec("f0_norm", 2, "tensor(float)"),
+            TensorSpec("acoustic_165", 3, "tensor(float)", ((2, 165),)),
+            TensorSpec("pitch_4", 3, "tensor(float)", ((2, 4),)),
         ),
         outputs=(
-            TensorSpec("tract17", 3, "tensor(float)", ((2, 17),)),
-            TensorSpec("pr1", 3, "tensor(float)", ((2, 1),)),
-            TensorSpec("glot8", 3, "tensor(float)", ((2, 8),)),
-            TensorSpec("h_backbone", 3, "tensor(float)", ((2, 192),)),
+            TensorSpec("m33_norm", 3, "tensor(float)", ((2, 33),)),
+            TensorSpec("areas65_log1p", 3, "tensor(float)", ((2, 65),)),
+        ),
+        alt_inputs=(
+            (
+                TensorSpec("mel_feats", 3, "tensor(float)", ((2, 163),)),
+                TensorSpec("vq_cues", 3, "tensor(float)", ((2, 3),)),
+                TensorSpec("f0_norm", 2, "tensor(float)"),
+            ),
         ),
         alt_outputs=(
+            (
+                TensorSpec("tract17", 3, "tensor(float)", ((2, 17),)),
+                TensorSpec("pr1", 3, "tensor(float)", ((2, 1),)),
+                TensorSpec("glot8", 3, "tensor(float)", ((2, 8),)),
+                TensorSpec("h_backbone", 3, "tensor(float)", ((2, 192),)),
+            ),
             (
                 TensorSpec("tract17", 3, "tensor(float)", ((2, 17),)),
                 TensorSpec("pr1", 3, "tensor(float)", ((2, 1),)),
@@ -114,79 +125,134 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
             ),
         ),
         filename_patterns=("vox2tract", "inverter", "m27_invert"),
-        contract_summary="(B,T,163)+(B,T,3)+(B,T) -> tract17, pr1, glot8, h192 (+ 可选 7 路联合对齐头)",
+        contract_summary="M33: (B,T,165)+(B,T,4) -> m33_norm(33), areas65_log1p(65)（兼容旧版 M27）",
     ),
     ModelSlotSpec(
         name="Vox2Align-Lite v2",
         slug="vox2align_lite_v2",
         rel_path="models/Vox2Align-Lite/vox2align_lite_v2.onnx",
-        fallback_params=4328527,
-        role="按参考文本或识别结果精准定位音节与音素边界",
+        fallback_params=19300000,
+        role="多语种与歌唱 182 词表严式 IPA 音素边界对齐、盲测标音与静音门控",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
-            TensorSpec("mel_feats", 3, "tensor(float)", ((2, 163),)),
-            TensorSpec("h_backbone", 3, "tensor(float)", ((2, 192),)),
-            TensorSpec("m27_norm", 3, "tensor(float)", ((2, 27),)),
+            TensorSpec("acoustic_165", 3, "tensor(float)", ((2, 165),)),
+            TensorSpec("pitch_4", 3, "tensor(float)", ((2, 4),)),
+            TensorSpec("lang_id", 1, "tensor(int64)"),
         ),
         outputs=(
-            TensorSpec("zh_syl_ctc_logits", 3, "tensor(float)", ((2, 415),)),
-            TensorSpec("phone_frame_logits", 3, "tensor(float)", ((2, 65),)),
-            TensorSpec("phone_ctc_logits", 3, "tensor(float)", ((2, 65),)),
-            TensorSpec("boundary_logits", 3, "tensor(float)", ((2, 2),)),
-            TensorSpec("speech_mask_logit", 2, "tensor(float)"),
-            TensorSpec("tone_logits", 3, "tensor(float)", ((2, 8),)),
-            TensorSpec("lang_logits", 3, "tensor(float)", ((2, 3),)),
+            TensorSpec("phone_frame_logits", 3, "tensor(float)", ((2, 182),)),
+            TensorSpec("phone_ctc_logits", 3, "tensor(float)", ((2, 182),)),
+            TensorSpec("feat32_logits", 3, "tensor(float)", ((2, 32),)),
+            TensorSpec("bnd_logits", 3, "tensor(float)", ((2, 2),)),
+            TensorSpec("speech_logit", 2, "tensor(float)"),
+            TensorSpec("lang_logits", 3, "tensor(float)", ((2, 10),)),
         ),
-        filename_patterns=("vox2align", "align_v2", "aligner"),
-        contract_summary="(B,T,163)+(B,T,192)+(B,T,27) -> 7 alignment heads",
+        alt_inputs=(
+            (
+                TensorSpec("mel_feats", 3, "tensor(float)", ((2, 163),)),
+                TensorSpec("h_backbone", 3, "tensor(float)", ((2, 192),)),
+                TensorSpec("m27_norm", 3, "tensor(float)", ((2, 27),)),
+            ),
+        ),
+        alt_outputs=(
+            (
+                TensorSpec("zh_syl_ctc_logits", 3, "tensor(float)", ((2, 415),)),
+                TensorSpec("phone_frame_logits", 3, "tensor(float)", ((2, 65),)),
+                TensorSpec("phone_ctc_logits", 3, "tensor(float)", ((2, 65),)),
+                TensorSpec("boundary_logits", 3, "tensor(float)", ((2, 2),)),
+                TensorSpec("speech_mask_logit", 2, "tensor(float)"),
+                TensorSpec("tone_logits", 3, "tensor(float)", ((2, 8),)),
+                TensorSpec("lang_logits", 3, "tensor(float)", ((2, 3),)),
+            ),
+        ),
+        filename_patterns=("vox2align", "align_v2", "align_m33", "aligner"),
+        contract_summary="M33: (B,T,165)+(B,T,4)+lang_id -> 182 严式 IPA 对齐头（兼容旧版 v2）",
     ),
     ModelSlotSpec(
         name="IPA2Tract-Lite",
         slug="ipa2tract_lite",
         rel_path="models/IPA2Tract-Lite/ipa2tract_lite.onnx",
-        fallback_params=4228826,
-        role="音标关键帧之间的连续协同发音构音轨迹规划",
+        fallback_params=11110000,
+        role="严式 IPA 关键帧与 12 类颤音的 33 维连续协同发音构音轨迹规划",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
-            TensorSpec("cond", 3, "tensor(float)", ((2, (111, 121)),)),
-            TensorSpec("x_base", 3, "tensor(float)", ((2, 26),)),
-            TensorSpec("alpha", 1, "tensor(float)"),
+            TensorSpec("cond_104", 3, "tensor(float)", ((2, 104),)),
+            TensorSpec("x_base_33", 3, "tensor(float)", ((2, 33),)),
+            TensorSpec("pin_mask_33", 3, "tensor(float)", ((2, 33),)),
         ),
         outputs=(
-            TensorSpec("x_hat", 3, "tensor(float)", ((2, 26),)),
+            TensorSpec("m33_norm", 3, "tensor(float)", ((2, 33),)),
+        ),
+        alt_inputs=(
+            (
+                TensorSpec("cond", 3, "tensor(float)", ((2, (111, 121)),)),
+                TensorSpec("x_base", 3, "tensor(float)", ((2, 26),)),
+                TensorSpec("alpha", 1, "tensor(float)"),
+            ),
+        ),
+        alt_outputs=(
+            (
+                TensorSpec("x_hat", 3, "tensor(float)", ((2, 26),)),
+            ),
         ),
         filename_patterns=("ipa2tract", "kf2tract", "keyframe_tract"),
         optional_fallback_hint="卸载后协同构音将退回基础 qTA / 手工轨迹",
-        contract_summary="(B,T,111/121)+(B,T,26)+(1,) -> (B,T,26)",
+        contract_summary="M33: (B,T,104)+(B,T,33)+(B,T,33) -> (B,T,33)（兼容旧版 111/121ch）",
     ),
     ModelSlotSpec(
         name="Tract2Vox-Lite",
         slug="tract2vox_lite",
         rel_path="models/Tract2Vox-Lite/tract2vox_lite.onnx",
-        fallback_params=3719666,
-        role="27 维声道轨迹与 512 维声纹联合驱动的高保真神经声码器",
+        fallback_params=22370000,
+        role="33 维声道声门轨迹与 512 维声纹联合驱动的 24 kHz 宽带神经声码器",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
-            TensorSpec("m27_norm", 3, "tensor(float)", ((2, 27),)),
-            TensorSpec("spk_seq", 3, "tensor(float)", ((2, 512),)),
-            TensorSpec("env_rand", 3, "tensor(float)", ((1, 2),)),
-            TensorSpec("n_wb", 3, "tensor(float)", ((1, 1),)),
+            TensorSpec("m33_norm", 3, "tensor(float)", ((2, 33),)),
+            TensorSpec("f0_hz", 2, "tensor(float)"),
+            TensorSpec("voiced", 2, "tensor(float)"),
+            TensorSpec("spk_emb", 2, "tensor(float)", ((1, 512),)),
+            TensorSpec("exc_log_mag", 3, "tensor(float)", ((1, 513),)),
         ),
         outputs=(
-            TensorSpec("wav_16k", 2, "tensor(float)"),
+            TensorSpec("log_mag", 3, "tensor(float)", ((1, 513),)),
+            TensorSpec("delta_cos", 3, "tensor(float)"),
+            TensorSpec("delta_sin", 3, "tensor(float)"),
+            TensorSpec("free_cos", 3, "tensor(float)"),
+            TensorSpec("free_sin", 3, "tensor(float)"),
+        ),
+        alt_inputs=(
+            (
+                TensorSpec("m27_norm", 3, "tensor(float)", ((2, 27),)),
+                TensorSpec("spk_seq", 3, "tensor(float)", ((2, 512),)),
+                TensorSpec("env_rand", 3, "tensor(float)", ((1, 2),)),
+                TensorSpec("n_wb", 3, "tensor(float)", ((1, 1),)),
+            ),
+        ),
+        alt_outputs=(
+            (
+                TensorSpec("log_mag", 3, "tensor(float)", ((1, 513),)),
+                TensorSpec("delta_cos", 3, "tensor(float)"),
+                TensorSpec("delta_sin", 3, "tensor(float)"),
+                TensorSpec("free_cos", 3, "tensor(float)"),
+                TensorSpec("free_sin", 3, "tensor(float)"),
+                TensorSpec("noise_log_mag", 3, "tensor(float)", ((1, 513),)),
+            ),
+            (
+                TensorSpec("wav_16k", 2, "tensor(float)"),
+            ),
         ),
         filename_patterns=("tract2vox", "vocoder", "hifigan"),
-        contract_summary="(B,T,27)+(B,T,512)+noise -> wav_16k (B,320*T)",
+        contract_summary="M33-24k: (B,T,33)+F0+spk(512)+exc(513,2T+1) -> 24 kHz Vocos 复频谱（支持 V3 双流噪声头，兼容 V2 与旧版 16k）",
     ),
     ModelSlotSpec(
         name="Vox2Spk-Lite",
         slug="vox2spk_lite",
         rel_path="models/Vox2Spk-Lite/vox2spk_lite.onnx",
-        fallback_params=2901440,
-        role="从参考录音提取跨语种解耦的 512 维说话人声纹表征",
+        fallback_params=4600000,
+        role="跨发声态解耦的 512 维说话人声纹表征（Vox2Spk-v3）",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
@@ -221,8 +287,8 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         name="Text2Prosody-Lite",
         slug="text2prosody_lite",
         rel_path="models/Text2Prosody-Lite/text2prosody_lite.onnx",
-        fallback_params=1980455,
-        role="普通话与英语文本的音素时长及自然基频轮廓预测",
+        fallback_params=6370000,
+        role="多语种与严式 IPA 文本音素时长、基频轮廓与停顿预测（中/英/日/韩/阿/波斯/IPA）",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_LIGHT,
         inputs=(
@@ -248,19 +314,30 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         name="Tract2Area-Proxy",
         slug="tract2area_proxy",
         rel_path="models/IPA2Tract-Lite/tract2area_proxy.onnx",
-        fallback_params=228486,
-        role="关键帧规划阶段的可微 6 维声道关键区面积代理（全口腔、双唇、舌冠、舌背、咽腔最小截面积与腭咽口面积）",
+        fallback_params=1512632,
+        role="百万级构型 20 维声道→6 维收窄区最小截面积与 50 管截面积物理代理（R²=0.998）",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_LIGHT,
         inputs=(
-            TensorSpec("tract17_norm", 3, "tensor(float)", ((2, 17),)),
+            TensorSpec("tract20_norm", 3, "tensor(float)", ((2, 20),)),
         ),
         outputs=(
             TensorSpec("area_cm2", 3, "tensor(float)", ((2, 6),)),
+            TensorSpec("areas50_cm2", 3, "tensor(float)", ((2, 50),)),
+        ),
+        alt_inputs=(
+            (
+                TensorSpec("tract17_norm", 3, "tensor(float)", ((2, 17),)),
+            ),
+        ),
+        alt_outputs=(
+            (
+                TensorSpec("area_cm2", 3, "tensor(float)", ((2, 6),)),
+            ),
         ),
         filename_patterns=("tract2area", "tube_proxy", "area_proxy"),
         optional_fallback_hint="卸载后跳过局部收窄面积代理检查",
-        contract_summary="(B,T,17) -> (B,T,6) cm²",
+        contract_summary="M33: (B,T,20) -> (B,T,6) + (B,T,50) cm²（兼容旧版 17 维）",
     ),
     ModelSlotSpec(
         name="SwiftF0",
@@ -430,7 +507,13 @@ def _check_tensor_list(
 
 
 def validate_onnx_session_contract(session: ort.InferenceSession, slot: ModelSlotSpec) -> None:
-    err = _check_tensor_list(session.get_inputs(), slot.inputs, "输入", slot.name)
+    actual_inputs = session.get_inputs()
+    err = _check_tensor_list(actual_inputs, slot.inputs, "输入", slot.name)
+    if err and slot.alt_inputs:
+        for alt_in in slot.alt_inputs:
+            if _check_tensor_list(actual_inputs, alt_in, "输入", slot.name) is None:
+                err = None
+                break
     if err:
         raise ModelContractError(err)
     actual_outputs = session.get_outputs()

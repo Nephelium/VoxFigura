@@ -74,11 +74,11 @@ describe('app update check flow', () => {
           schema: 'voxfigura/update-manifest',
           channels: {
             public: {
-              version: '0.3.0',
-              released_at: '2026-12-01',
-              title: 'VoxFigura 0.3.0',
+              version: '1.1.0',
+              released_at: '2026-12-10',
+              title: 'VoxFigura 1.1.0',
               notes: ['新增功能测试'],
-              download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-0.3.0.zip',
+              download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-1.1.0.zip',
             },
           },
         },
@@ -89,12 +89,12 @@ describe('app update check flow', () => {
     const found = await checkForAppUpdate({ silent: true });
     expect(found).toBe(true);
     expect(hasUpdate.value).toBe(true);
-    expect(latestRelease.value?.version).toBe('0.3.0');
+    expect(latestRelease.value?.version).toBe('1.1.0');
     expect(updateModalOpen.value).toBe(true);
     expect(updateError.value).toBe('');
 
     dismissCurrentUpdate();
-    expect(dismissedVersion.value).toBe('0.3.0');
+    expect(dismissedVersion.value).toBe('1.1.0');
     expect(updateModalOpen.value).toBe(false);
 
     // Silent check should not re-open dismissed version
@@ -115,7 +115,7 @@ describe('app update check flow', () => {
             schema: 'voxfigura/update-manifest',
             channels: {
               public: {
-                version: '0.2.0',
+                version: '1.0.0',
               },
             },
           },
@@ -143,19 +143,19 @@ describe('app update check flow', () => {
         return {
           ok: true,
           json: async () => ({
-            tag_name: 'v0.3.2',
-            name: 'VoxFigura v0.3.2',
-            published_at: '2026-12-02T10:00:00Z',
+            tag_name: 'v1.1.2',
+            name: 'VoxFigura v1.1.2',
+            published_at: '2026-12-12T10:00:00Z',
             body: '- 修复更新分流',
-            html_url: 'https://github.com/Nephelium/VoxFigura/releases/tag/v0.3.2',
+            html_url: 'https://github.com/Nephelium/VoxFigura/releases/tag/v1.1.2',
             assets: [
               {
-                name: 'VoxFigura-0.3.2-public-win-x64.exe',
-                browser_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.2/VoxFigura-0.3.2-public-win-x64.exe',
+                name: 'VoxFigura-1.1.2-public-win-x64.exe',
+                browser_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.2/VoxFigura-1.1.2-public-win-x64.exe',
               },
               {
-                name: 'VoxFigura-0.3.2-friends-win-x64.exe',
-                browser_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.2/VoxFigura-0.3.2-friends-win-x64.exe',
+                name: 'VoxFigura-1.1.2-friends-win-x64.exe',
+                browser_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.2/VoxFigura-1.1.2-friends-win-x64.exe',
               },
             ],
           }),
@@ -168,9 +168,9 @@ describe('app update check flow', () => {
     const found = await checkForAppUpdate({ silent: false });
     expect(found).toBe(true);
     expect(resolvedUpdateSource.value).toBe('github');
-    expect(latestRelease.value?.version).toBe('0.3.2');
+    expect(latestRelease.value?.version).toBe('1.1.2');
     expect(resolveChannelDownloadHref(latestRelease.value, 'github', 'github')).toBe(
-      'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.2/VoxFigura-0.3.2-public-win-x64.exe',
+      'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.2/VoxFigura-1.1.2-public-win-x64.exe',
     );
   });
 
@@ -188,9 +188,9 @@ describe('app update check flow', () => {
             schema: 'voxfigura/update-manifest',
             channels: {
               public: {
-                version: '0.3.5',
-                download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.5/VoxFigura.exe',
-                github_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.5/VoxFigura.exe',
+                version: '1.1.5',
+                download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.5/VoxFigura.exe',
+                github_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.5/VoxFigura.exe',
               },
             },
           },
@@ -205,20 +205,20 @@ describe('app update check flow', () => {
     expect(
       resolveChannelDownloadHref(
         {
-          version: '0.3.5',
+          version: '1.1.5',
           download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura.exe',
-          github_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.5/VoxFigura.exe',
+          github_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.5/VoxFigura.exe',
         },
         'github',
         'server',
       ),
-    ).toBe('https://github.com/Nephelium/VoxFigura/releases/download/v0.3.5/VoxFigura.exe');
+    ).toBe('https://github.com/Nephelium/VoxFigura/releases/download/v1.1.5/VoxFigura.exe');
     expect(
       resolveChannelDownloadHref(
         {
-          version: '0.3.5',
+          version: '1.1.5',
           download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura.exe',
-          github_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.5/VoxFigura.exe',
+          github_download_url: 'https://github.com/Nephelium/VoxFigura/releases/download/v1.1.5/VoxFigura.exe',
         },
         'server',
         'server',
@@ -238,7 +238,7 @@ describe('app update check flow', () => {
           json: async () => ({
             schema: 'voxfigura/update-manifest',
             channels: {
-              public: { version: '0.2.0' },
+              public: { version: '1.0.0' },
             },
           }),
         } as unknown as Response;
@@ -247,10 +247,10 @@ describe('app update check flow', () => {
         return {
           ok: true,
           json: async () => ({
-            tag_name: 'v0.4.0',
-            name: 'VoxFigura v0.4.0',
+            tag_name: 'v1.2.0',
+            name: 'VoxFigura v1.2.0',
             body: '## 新特性\n- 支持自动分流\n\n![预览图](https://github.com/Nephelium/VoxFigura/raw/main/preview.png)',
-            html_url: 'https://github.com/Nephelium/VoxFigura/releases/tag/v0.4.0',
+            html_url: 'https://github.com/Nephelium/VoxFigura/releases/tag/v1.2.0',
           }),
         } as unknown as Response;
       }
@@ -261,7 +261,7 @@ describe('app update check flow', () => {
     const found = await checkForAppUpdate({ silent: true });
     expect(found).toBe(true);
     expect(resolvedUpdateSource.value).toBe('github');
-    expect(latestRelease.value?.version).toBe('0.4.0');
+    expect(latestRelease.value?.version).toBe('1.2.0');
     expect(latestRelease.value?.notes_markdown).toContain('## 新特性');
     expect(updateModalOpen.value).toBe(true);
   });

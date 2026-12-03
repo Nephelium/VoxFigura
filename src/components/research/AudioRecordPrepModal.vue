@@ -6,7 +6,7 @@ import {
   type ComputeDevice,
   type TextGridDocument,
 } from '@vocalcut/core';
-import { M27Adapter } from '@vocalcut/model-adapters';
+import { alignRecording } from './recording-alignment';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { denoiseFile } from '@/data/denoise';
@@ -23,7 +23,7 @@ import {
   sliceAudioBlobKeepRange,
 } from './mixer-prep-utils';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { blobToBase64, encodeMonoWavBase64 } from './research-utils';
+import { encodeMonoWavBase64 } from './research-utils';
 import { cleanTextGridWordLabels } from './m27-session';
 import { MixerSpectrogramCache } from './mixer-spectrogram';
 import {
@@ -95,7 +95,6 @@ const emit = defineEmits<{
 }>();
 
 const store = useWorkbenchStore();
-const adapter = new M27Adapter();
 const specCache = new MixerSpectrogramCache();
 const langOptions = [
   { value: 'auto', label: '自动识别' },
@@ -748,11 +747,9 @@ async function runAutoAlign(): Promise<void> {
   alignAbort?.abort();
   alignAbort = new AbortController();
   busyAction.value = 'align';
-  setStatus('正在使用 Vox2Align-Lite v2 按原文自动对齐音素边界…');
+  setStatus('正在按原文对齐音素边界…');
   try {
-    const wav = await blobToBase64(file);
-    const res = await adapter.align({
-      wav_base64: wav,
+    const alignment = await alignRecording(file, {
       filename: file.name,
       text,
       lang: alignLang.value,
@@ -760,12 +757,13 @@ async function runAutoAlign(): Promise<void> {
       compute_device: props.device,
       signal: alignAbort.signal,
     });
-    if (!res.ok) throw new Error(res.error.hint);
-    const parsed = parseTextGrid(res.value.alignment.textgrid);
+    alignAbort.signal.throwIfAborted();
+    const parsed = parseTextGrid(alignment.textgrid);
     if (!parsed.ok) throw new Error('未能解析对齐返回的 TextGrid。');
     currentGrid.value = cleanTextGridWordLabels(parsed.value);
     const phones = phoneIntervals.value.filter((iv) => iv.text && !/^(sil|sp|spn|<sil>)$/i.test(iv.text));
-    setStatus(`音素对齐完成，共识别 ${phones.length} 个音素区间。`);
+    const source = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model;
+    setStatus(`已用 ${source} 对齐 ${phones.length} 个音素区间。`);
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
     setStatus(err instanceof Error ? err.message : String(err), 'warn');

@@ -50,8 +50,17 @@ extern "system" {
 fn open_external_url(url: String) -> Result<(), String> {
     let trimmed = url.trim();
     let parsed = tauri::Url::parse(trimmed).map_err(|e| format!("无效链接: {e}"))?;
-    if parsed.scheme() != "https" && parsed.scheme() != "http" {
-        return Err("仅允许打开 http/https 外部链接".to_string());
+    // Match the trusted update and repository destinations defined in app-update.ts.
+    if parsed.scheme() != "https"
+        || !matches!(
+            parsed.host_str(),
+            Some("github.com" | "phonetictoolbox.com" | "www.phonetictoolbox.com" | "gitee.com")
+        )
+        || !parsed.username().is_empty()
+        || parsed.password().is_some()
+        || parsed.port().is_some()
+    {
+        return Err("仅允许打开项目已知站点的 HTTPS 链接".to_string());
     }
     let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
     let target: Vec<u16> = OsStr::new(parsed.as_str()).encode_wide().chain(Some(0)).collect();
@@ -246,6 +255,8 @@ fn is_critical_bundle_file(rel: &str) -> bool {
         || lower.ends_with(".dll")
         || lower.ends_with(".pyd")
         || lower.ends_with(".exe")
+        || lower == "public/index.html"
+        || (lower.starts_with("public/assets/") && (lower.ends_with(".js") || lower.ends_with(".css")))
         || lower.starts_with("server/")
     {
         return true;
@@ -275,6 +286,7 @@ fn is_ready(app: &Path, manifest_hash: &str) -> bool {
     };
 
     for required in [
+        "public/index.html",
         "runtime/node/node.exe",
         "runtime/python/python.exe",
         "runtime/media/ffmpeg.exe",
@@ -1097,4 +1109,35 @@ fn main() {
             }
         }
     });
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    #[test]
+    fn missing_frontend_files_invalidate_a_ready_cache() {
+        let dir = std::env::temp_dir().join(format!("voxfigura-ready-test-{}-{}", std::process::id(),
+            std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos()));
+        let files = ["public/index.html", "public/assets/start.js", "public/assets/style.css",
+            "runtime/node/node.exe", "runtime/python/python.exe", "runtime/media/ffmpeg.exe",
+            "server/portable.mjs", "server/proxy.mjs", "engine/server.py"];
+        let mut entries = serde_json::Map::new();
+        for name in files {
+            let file = dir.join(name);
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"test").unwrap();
+            entries.insert(name.to_owned(), serde_json::json!({ "bytes": 4 }));
+        }
+        let manifest = dir.join("bundle-manifest.json");
+        fs::write(&manifest, serde_json::to_vec(&serde_json::json!({ "files": entries })).unwrap()).unwrap();
+        let hash = sha256_file(&manifest).unwrap();
+        for name in &files[..3] {
+            assert!(is_ready(&dir, &hash));
+            fs::remove_file(dir.join(name)).unwrap();
+            assert!(!is_ready(&dir, &hash));
+            fs::write(dir.join(name), b"test").unwrap();
+        }
+        fs::remove_dir_all(dir).unwrap();
+    }
 }

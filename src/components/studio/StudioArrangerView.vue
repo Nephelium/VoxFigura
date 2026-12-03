@@ -163,7 +163,7 @@ import {
   userLexiconBooks,
 } from '@/data/user-lexicon';
 import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
-import { ipaPoseSetRevision, loadModelDefaultIpaPoses } from '@/data/ipa-pose-sets';
+import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis } from '@/data/ipa-pose-sets';
 import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
@@ -3914,6 +3914,10 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
   const sourceKind: VocalSourceKind = part.reconstructedRef && part.useReconstructedPose !== false ? 'audio-reconstruct' : 'ipa-synth';
   const isCurrent = () => alive && !controller.signal.aborted && projectId === store.project.value.id
     && clipKey === currentDraftKey.value && parts.value.includes(part) && renderSignature(part) === signature;
+  if (sourceKind === 'ipa-synth' && textPoseSource.value === 'model') {
+    const speaker = store.project.value.voices[voiceId]?.speaker ?? 'JD2';
+    if (speaker === 'JD2' || speaker === 'JD2-2D') prepareModelDefaultIpaSynthesis();
+  }
   const task = Promise.resolve().then(async (): Promise<RenderedVoice | undefined> => {
     const result = compileVoicePart(`arranged-${crypto.randomUUID()}`, voiceId, part, timeline);
     if (!result.clip) throw new Error(result.issue);

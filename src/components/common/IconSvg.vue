@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed } from 'vue';
-import type { ToolbarArtwork } from './toolbar-artwork';
+import { artworkCell, controlArtwork } from './toolbar-artwork';
 
 const props = withDefaults(
   defineProps<{
     name: string;
     size?: number;
     strokeWidth?: number;
-    artwork?: ToolbarArtwork;
+    artKey?: string;
   }>(),
   {
     size: 15,
@@ -15,15 +15,24 @@ const props = withDefaults(
   },
 );
 
+const paintedCell = computed(() => artworkCell(props.artKey ?? controlArtwork[props.name]));
 const pxSize = computed(() => `${props.size}px`);
 </script>
 
 <template>
+  <span
+    v-if="paintedCell"
+    class="vc-icon painted-glyph"
+    :data-art-key="artKey ?? controlArtwork[name]"
+    :style="{ ...paintedCell, width: artKey ? '100%' : pxSize, height: artKey ? '100%' : pxSize }"
+    aria-hidden="true"
+  />
   <svg
+    v-else
     class="vc-icon"
-    :width="artwork ? '100%' : pxSize"
-    :height="artwork ? '100%' : pxSize"
-    :style="artwork ? undefined : { width: pxSize, height: pxSize, minWidth: pxSize, minHeight: pxSize, flexShrink: 0 }"
+    :width="pxSize"
+    :height="pxSize"
+    :style="{ width: pxSize, height: pxSize, minWidth: pxSize, minHeight: pxSize, flexShrink: 0 }"
     viewBox="0 0 24 24"
     fill="none"
     stroke="currentColor"
@@ -32,24 +41,7 @@ const pxSize = computed(() => `${props.size}px`);
     stroke-linejoin="round"
     aria-hidden="true"
   >
-    <g
-      v-if="artwork"
-      :stroke-linecap="artwork.linecap"
-      :stroke-linejoin="artwork.linejoin"
-      stroke-miterlimit="2"
-    >
-      <path
-        v-if="artwork.wash"
-        :d="artwork.wash"
-        :transform="artwork.offset ? `translate(${artwork.offset} ${artwork.offset})` : undefined"
-        :style="{ '--toolbar-art-wash-strength': `${artwork.washStrength}%` }"
-        class="toolbar-art-wash"
-        stroke="none"
-      />
-      <path :d="artwork.outline" class="toolbar-art-outline" :stroke-width="artwork.outlineWidth" />
-      <path :d="artwork.detail" class="toolbar-art-detail" :stroke-width="artwork.detailWidth" />
-    </g>
-    <template v-else-if="name === 'waveform'">
+    <template v-if="name === 'waveform'">
       <path d="M2 12h3l2-6 4 12 3-9 2 3h6" />
     </template>
     <template v-else-if="name === 'fullscreen' || name === 'maximize'">
@@ -350,17 +342,29 @@ const pxSize = computed(() => `${props.size}px`);
   vertical-align: middle;
 }
 
-.toolbar-art-wash {
-  fill: color-mix(
-    in srgb,
-    var(--toolbar-art-detail, var(--accent)) var(--toolbar-art-wash-strength),
-    var(--toolbar-art-wash, var(--selected))
-  );
+.painted-glyph {
+  position: relative;
 }
-.toolbar-art-outline {
-  stroke: var(--toolbar-art-outline, var(--text));
+.painted-glyph::before,
+.painted-glyph::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  background: var(--glyph-tone, currentColor);
+  mask-image: var(--surface-glyphs);
+  mask-repeat: no-repeat;
+  mask-size: 700% 1400%;
+  mask-position: var(--glyph-x) var(--glyph-tone-y);
 }
-.toolbar-art-detail {
-  stroke: var(--toolbar-art-detail, var(--accent));
+.painted-glyph::after {
+  background: var(--glyph-ink, currentColor);
+  mask-position: var(--glyph-x) var(--glyph-ink-y);
+}
+@media (forced-colors: active) {
+  .painted-glyph::before,
+  .painted-glyph::after {
+    forced-color-adjust: none;
+    background: currentColor;
+  }
 }
 </style>

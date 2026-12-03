@@ -1,3 +1,4 @@
+import { validateProject } from './project-validation';
 /**
  * Praat TextGrid (IntervalTier & PointTier), PitchTier, IntensityTier,
  * Subtitles (.srt / .ass / .lrc), .vcproj Serializer, and .ptb-vocal.json Read-Only Importer.
@@ -56,7 +57,23 @@ function quotePraat(text: string): string {
  * IntervalTier & TextTier point tiers).
  */
 export function parseTextGrid(content: string): Result<TextGridDocument> {
-  const lines = content.replace(/\r\n?/g, '\n').split('\n').map((l) => l.trim()).filter((l) => l.length > 0);
+  // Praat doubles embedded quotes and allows line breaks inside a quoted label.
+  const lines: string[] = [];
+  const normalized = content.replace(/\r\n?/g, '\n');
+  let quoted = false;
+  let start = 0;
+  for (let pos = 0; pos <= normalized.length; pos++) {
+    const char = normalized[pos];
+    if (char === '"') {
+      if (quoted && normalized[pos + 1] === '"') pos++;
+      else quoted = !quoted;
+    } else if (!quoted && (char === '\n' || pos === normalized.length)) {
+      const token = normalized.slice(start, pos).trim();
+      if (token) lines.push(token);
+      start = pos + 1;
+    }
+  }
+  if (quoted) return fail({ code: 'validation_error', field: 'textgrid', hint: 'TextGrid 标签缺少结束引号' });
   if (lines.length < 6 || !lines[0].includes('ooTextFile')) {
     return fail({ code: 'validation_error', field: 'textgrid', hint: '不是有效的 Praat ooTextFile TextGrid' });
   }
@@ -67,7 +84,7 @@ export function parseTextGrid(content: string): Result<TextGridDocument> {
   };
   const strAfterEq = (line: string): string => {
     const idx = line.indexOf('=');
-    return unquotePraat(idx >= 0 ? line.slice(idx + 1) : line);
+    return unquotePraat(!line.startsWith('"') && idx >= 0 ? line.slice(idx + 1) : line);
   };
 
   let i = 0;
@@ -564,19 +581,7 @@ export function serializeVcProject(project: VcProject, pretty: boolean = true): 
 
 export function parseVcProject(jsonText: string): Result<VcProject> {
   try {
-    const parsed = JSON.parse(jsonText) as Partial<VcProject>;
-    if (parsed.schema !== 'vocalcut/project' || parsed.schema_version !== 1) {
-      return fail({
-        code: 'validation_error',
-        field: 'schema',
-        value: parsed.schema,
-        hint: '无效的 .vcproj 工程文件（期望 schema="vocalcut/project", schema_version=1）',
-      });
-    }
-    if (typeof parsed.revision !== 'number' || !parsed.clips || !parsed.clip_order) {
-      return fail({ code: 'validation_error', field: 'project', hint: '工程缺少 revision 或 clips 结构' });
-    }
-    return ok(parsed as VcProject);
+    return validateProject(JSON.parse(jsonText));
   } catch (err) {
     return fail({
       code: 'validation_error',

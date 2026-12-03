@@ -187,7 +187,7 @@ def _alignment_result(analysis: Dict[str, Any]) -> Dict[str, Any]:
     return {
         "alignment": {
             **{key: analysis[key] for key in ("textgrid", "phones", "syllables", "mode", "align_score")},
-            "model": VOX2ALIGN_LABEL,
+            "model": "Vox2Tract-Lite" if meta["version"].startswith("joint-") else VOX2ALIGN_LABEL,
             "model_version": meta["version"],
             "model_step": meta.get("step"),
         }
@@ -296,6 +296,10 @@ class M27Bridge:
             spk_emb: np.ndarray,
             *,
             m27_phys_dpa: Optional[np.ndarray] = None,
+            m33_norm_full: Optional[np.ndarray] = None,
+            f0_hz_full: Optional[np.ndarray] = None,
+            voiced_full: Optional[np.ndarray] = None,
+            return_native_sr: bool = True,
             articulation_spans: Optional[List[Dict[str, Any]]] = None,
             step_hz: int = 200,
         ) -> Tuple[np.ndarray, Dict[str, Any]]:
@@ -305,6 +309,10 @@ class M27Bridge:
                 np.asarray(m27_norm_batch, dtype=np.float32),
                 np.asarray(spk_emb, dtype=np.float32),
                 m27_phys_dpa=m27_phys_dpa,
+                m33_norm_full=m33_norm_full,
+                f0_hz_full=f0_hz_full,
+                voiced_full=voiced_full,
+                return_native_sr=return_native_sr,
                 articulation_spans=articulation_spans,
                 step_hz=step_hz,
                 device=actual,
@@ -496,11 +504,16 @@ class M27Bridge:
         device: str,
         *,
         audio_gain: str | None = None,
+        m33_phys_50hz: Optional[np.ndarray] = None,
+        m33_f0_hz: Optional[np.ndarray] = None,
+        m33_voiced: Optional[np.ndarray] = None,
     ) -> Tuple[bytes, str]:
         self.ensure_tt3_imports()
         from kf_ipa_synth.m27_contract import normalize_m27
+        from m33_onnx_runtime import normalize_m33
 
         m27_norm = normalize_m27(m27_50hz_dpa.astype(np.float32))
+        m33_norm_full = normalize_m33(m33_phys_50hz) if m33_phys_50hz is not None else None
         with self._vocoder_lock:
             s5, actual = self._load_tract2vox(device)
             if speaker_wav_16k is None:
@@ -511,10 +524,26 @@ class M27Bridge:
                 clip = np.ascontiguousarray(speaker_wav_16k[start : start + length], dtype=np.float32)
                 emb, _ = extract_speaker_embedding(clip, device=actual)
                 e_spk = emb[None, :]
-            wav_16k = np.asarray(s5["gen"](m27_norm[None, :, :], e_spk)).reshape(-1).astype(np.float64)
-        expected = len(m27_50hz_dpa) * WAVLM_HOP_SAMPLES
-        audio = finish_synthesis(wav_16k, m27_50hz_dpa[:, 18] / 10.0, WAVLM_HOP_SAMPLES, expected, SAMPLE_RATE_16K)
-        return pcm_float_to_wav_bytes(apply_synthesis_gain(audio, audio_gain), SAMPLE_RATE_16K), actual
+            chunk_gen = s5.get("chunk_gen")
+            if callable(chunk_gen):
+                wav_nat, st = chunk_gen(
+                    m27_norm[None, :, :],
+                    e_spk,
+                    m27_phys_dpa=m27_50hz_dpa.astype(np.float32),
+                    m33_norm_full=m33_norm_full,
+                    f0_hz_full=m33_f0_hz,
+                    voiced_full=m33_voiced,
+                    return_native_sr=True,
+                )
+                wav_f64 = np.asarray(wav_nat, dtype=np.float64).reshape(-1)
+                out_sr = int(st.get("sample_rate_hz", SAMPLE_RATE_16K))
+            else:
+                wav_f64 = np.asarray(s5["gen"](m27_norm[None, :, :], e_spk)).reshape(-1).astype(np.float64)
+                out_sr = SAMPLE_RATE_16K
+        hop = out_sr // CONTROL_HZ_50
+        expected = len(m27_50hz_dpa) * hop
+        audio = finish_synthesis(wav_f64, m27_50hz_dpa[:, 18] / 10.0, hop, expected, out_sr)
+        return pcm_float_to_wav_bytes(apply_synthesis_gain(audio, audio_gain), out_sr), actual
 
     def synthesize_dense_neural(self, payload: Dict[str, Any], predicted_rows: Optional[np.ndarray] = None) -> Dict[str, Any]:
         """Decode the shared VTL control timeline with the local Tract2Vox-Lite ONNX neural vocoder."""
@@ -671,6 +700,24 @@ class M27Bridge:
         lead[:, 18] = tail[:, 18] = 0.0
         controls = np.concatenate((lead, rows_50, tail)).astype(np.float32)
 
+        m33_norm_full: Optional[np.ndarray] = None
+        f0_hz_full: Optional[np.ndarray] = None
+        voiced_full: Optional[np.ndarray] = None
+        raw_m33_phys = payload.get("_m33_50hz_phys")
+        if raw_m33_phys is not None and len(raw_m33_phys) == len(rows_50):
+            from m33_onnx_runtime import normalize_m33
+
+            m33_core = np.asarray(raw_m33_phys, dtype=np.float32)
+            m33_lead = np.repeat(m33_core[:1], 4, axis=0)
+            m33_tail = np.repeat(m33_core[-1:], 4, axis=0)
+            m33_lead[:, 20] = m33_tail[:, 20] = 0.0
+            m33_lead[:, 30] = m33_tail[:, 30] = 0.0
+            m33_norm_full = normalize_m33(np.concatenate((m33_lead, m33_core, m33_tail), axis=0))
+            f0_core = np.asarray(payload.get("_m33_50hz_f0", rows_50[:, 17]), dtype=np.float32).reshape(-1)
+            f0_hz_full = np.concatenate((np.repeat(f0_core[:1], 4), f0_core, np.repeat(f0_core[-1:], 4))).astype(np.float32)
+            v_core = np.asarray(payload.get("_m33_50hz_voiced", (rows_50[:, 18] > 50.0) & (rows_50[:, 23] > 0.12)), dtype=np.float32).reshape(-1)
+            voiced_full = np.concatenate((np.zeros(4, dtype=np.float32), v_core, np.zeros(4, dtype=np.float32))).astype(np.float32)
+
         self.ensure_tt3_imports()
         from kf_ipa_synth.m27_contract import normalize_m27
         from scipy.signal import resample_poly
@@ -704,6 +751,10 @@ class M27Bridge:
                         inputs,
                         e_spk,
                         m27_phys_dpa=controls,
+                        m33_norm_full=m33_norm_full,
+                        f0_hz_full=f0_hz_full,
+                        voiced_full=voiced_full,
+                        return_native_sr=True,
                         articulation_spans=shifted_spans,
                         step_hz=step_hz,
                     )
@@ -713,7 +764,9 @@ class M27Bridge:
             return {"ok": False, "error": exc.detail}
         except ModelUnloadedError as exc:
             return {"ok": False, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}}
-        audio = resample_poly(generated, 3, 1)
+        gen_sr = int((chunk_stats or {}).get("sample_rate_hz", SAMPLE_RATE_16K))
+        up_ratio = 2 if gen_sr == 24000 else 3
+        audio = resample_poly(generated, up_ratio, 1)
         cropped = audio[len(lead) * SAMPLES_PER_FRAME_48K:]
         audio = finish_synthesis(cropped, pressure, step_samples, sample_count)
         wav = pcm_float_to_wav_bytes(apply_synthesis_gain(audio, payload.get("audio_gain")), SAMPLE_RATE_48K)
@@ -882,10 +935,31 @@ class M27Bridge:
 
         inputs = normalize_m27(controls)[None, :, :]
         art_spans = payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None
+        stream_m33_norm: Optional[np.ndarray] = None
+        stream_f0_hz: Optional[np.ndarray] = None
+        stream_voiced: Optional[np.ndarray] = None
+        raw_m33_phys = payload.get("_m33_50hz_phys")
+        if raw_m33_phys is not None and len(raw_m33_phys) == len(rows_50):
+            from m33_onnx_runtime import normalize_m33
+
+            m33_core = np.asarray(raw_m33_phys, dtype=np.float32)
+            m33_lead = np.repeat(m33_core[:1], lead_n, axis=0)
+            m33_tail = np.repeat(m33_core[-1:], tail_n, axis=0)
+            m33_lead[:, 20] = m33_tail[:, 20] = 0.0
+            m33_lead[:, 30] = m33_tail[:, 30] = 0.0
+            stream_m33_norm = normalize_m33(np.concatenate((m33_lead, m33_core, m33_tail), axis=0))
+            f0_core = np.asarray(payload.get("_m33_50hz_f0", rows_50[:, 17]), dtype=np.float32).reshape(-1)
+            stream_f0_hz = np.concatenate((np.repeat(f0_core[:1], lead_n), f0_core, np.repeat(f0_core[-1:], tail_n))).astype(np.float32)
+            v_core = np.asarray(payload.get("_m33_50hz_voiced", (rows_50[:, 18] > 50.0) & (rows_50[:, 23] > 0.12)), dtype=np.float32).reshape(-1)
+            stream_voiced = np.concatenate((np.zeros(lead_n, dtype=np.float32), v_core, np.zeros(tail_n, dtype=np.float32))).astype(np.float32)
+
         stream_iter = iter_tract2vox_chunks_48k_stream(
             inputs,
             e_spk,
             m27_phys_dpa=rows_50,
+            m33_norm_full=stream_m33_norm,
+            f0_hz_full=stream_f0_hz,
+            voiced_full=stream_voiced,
             lead_frames=lead_n,
             tail_frames=tail_n,
             sample_count_48k=sample_count,
@@ -998,17 +1072,27 @@ class M27Bridge:
             with self._vocoder_lock:
                 models, actual = self._load_tract2vox(target_dev)
                 normalized = normalize_m27(controls)[None, :, :]
-                generated = np.asarray(models["gen"](normalized, self._preview_timbre(models))).reshape(-1).astype(np.float64)
+                chunk_gen = models.get("chunk_gen")
+                if callable(chunk_gen):
+                    gen_wav, gen_st = chunk_gen(
+                        normalized, self._preview_timbre(models), m27_phys_dpa=controls, return_native_sr=True,
+                    )
+                    generated = np.asarray(gen_wav, dtype=np.float64).reshape(-1)
+                    out_sr = int(gen_st.get("sample_rate_hz", SAMPLE_RATE_16K))
+                else:
+                    generated = np.asarray(models["gen"](normalized, self._preview_timbre(models))).reshape(-1).astype(np.float64)
+                    out_sr = SAMPLE_RATE_16K
         except ModelUnloadedError as exc:
             return {"ok": False, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}}
+        hop = out_sr // CONTROL_HZ_50
         audio = finish_synthesis(
             generated,
             np.full(count, float(arr[0, 18]), dtype=np.float64),
-            WAVLM_HOP_SAMPLES,
-            count * WAVLM_HOP_SAMPLES,
-            SAMPLE_RATE_16K,
+            hop,
+            count * hop,
+            out_sr,
         )
-        pcm = pcm_float_to_wav_bytes(apply_synthesis_gain(audio, payload.get("audio_gain")), SAMPLE_RATE_16K)
+        pcm = pcm_float_to_wav_bytes(apply_synthesis_gain(audio, payload.get("audio_gain")), out_sr)
         return {
             "ok": True,
             "wav_base64": base64.b64encode(pcm).decode("ascii"),
@@ -1140,7 +1224,15 @@ class M27Bridge:
         if synth_mode in ("neural", "both", "auto") or spk_b64:
             eff_spk = None if voice_profile else (spk_wav_16k if spk_wav_16k is not None else wav_16k)
             try:
-                neural_wav, neural_dev = self._synthesize_neural(m27_dpa, eff_spk, str(req_dev), audio_gain=audio_gain)
+                neural_wav, neural_dev = self._synthesize_neural(
+                    m27_dpa,
+                    eff_spk,
+                    str(req_dev),
+                    audio_gain=audio_gain,
+                    m33_phys_50hz=analysis.get("m33_phys"),
+                    m33_f0_hz=analysis.get("m33_f0_hz"),
+                    m33_voiced=analysis.get("m33_voiced"),
+                )
                 neural_b64 = base64.b64encode(neural_wav).decode("ascii")
             except ModelUnloadedError as exc:
                 return {"ok": False, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}}

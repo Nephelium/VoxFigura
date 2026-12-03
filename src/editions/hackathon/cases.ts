@@ -1,3 +1,4 @@
+import { publicAssetUrl } from '@/utils/asset-url';
 import type { TractPoseExtras } from '@/data/ptb-ipa-presets';
 
 import type { ArticulatoryPose as ExplorePose } from '@/data/ptb-ipa-presets';
@@ -446,33 +447,33 @@ export const RANDOM_ZHIHU_KEYWORDS: string[] = [
 
 export const KANSHAN_ASSETS = {
   "idle": {
-    "url": "/assets/kanshan/idle.gif",
+    "url": publicAssetUrl('/assets/kanshan/idle.gif'),
     "tag": "在线伴读"
   },
   "greet": {
-    "url": "/assets/kanshan/greet.gif",
+    "url": publicAssetUrl('/assets/kanshan/greet.gif'),
     "tag": "热情挥手"
   },
   "computer": {
-    "url": "/assets/kanshan/computer.gif",
+    "url": publicAssetUrl('/assets/kanshan/computer.gif'),
     "tag": "查阅知乎"
   },
   "sway": {
-    "url": "/assets/kanshan/sway.gif",
+    "url": publicAssetUrl('/assets/kanshan/sway.gif'),
     "tag": "随韵发音"
   },
   "dribble": {
-    "url": "/assets/kanshan/dribble.gif",
+    "url": publicAssetUrl('/assets/kanshan/dribble.gif'),
     "tag": "示范节奏"
   },
   "sleepy": {
-    "url": "/assets/kanshan/sleepy.gif",
+    "url": publicAssetUrl('/assets/kanshan/sleepy.gif'),
     "tag": "待机休息"
   },
   "sheets": [
-    "/assets/kanshan/sheet-1.jpg",
-    "/assets/kanshan/sheet-2.jpg",
-    "/assets/kanshan/sheet-3.jpg"
+    publicAssetUrl('/assets/kanshan/sheet-1.jpg'),
+    publicAssetUrl('/assets/kanshan/sheet-2.jpg'),
+    publicAssetUrl('/assets/kanshan/sheet-3.jpg')
   ]
 } as const;
 

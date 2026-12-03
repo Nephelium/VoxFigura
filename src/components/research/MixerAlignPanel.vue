@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { parseTextGrid, type TextGridDocument } from '@vocalcut/core';
-import { M27Adapter } from '@vocalcut/model-adapters';
+import { alignRecording } from './recording-alignment';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { isDeepSeekApiBase } from '@/data/deepseek';
@@ -9,7 +9,6 @@ import { useWorkbenchStore } from '@/stores/workbench';
 import ReconstructionTranscriptionActions from './ReconstructionTranscriptionActions.vue';
 import { useLocalAsrSetup } from './reconstruction-asr-setup';
 import { requestTranscription } from './reconstruction-transcription';
-import { blobToBase64 } from './research-utils';
 import { cleanTextGridWordLabels } from './m27-session';
 import type { MixerAudio, MixerDevice } from './voice-mixer';
 
@@ -38,7 +37,6 @@ const emit = defineEmits<{
 }>();
 
 const store = useWorkbenchStore();
-const adapter = new M27Adapter();
 const lang = ref<'auto' | 'zh' | 'en'>('auto');
 const transcribing = ref(false);
 const aligning = ref(false);
@@ -100,7 +98,7 @@ function parseGuidedAlignment(textgrid: string): TextGridDocument {
         tier.intervals.some((interval) => interval.text.trim()),
     )
   ) {
-    throw new Error('Vox2Align-Lite v2 未返回有效音素区间');
+    throw new Error('模型未返回有效音素区间');
   }
   return cleanTextGridWordLabels(parsed.value);
 }
@@ -148,11 +146,8 @@ async function runAlign() {
 
   try {
     if (props.mode === 'preset') {
-      statusMessage.value = '正在使用 Vox2Align-Lite v2 按原文对齐…';
-      const wav = await blobToBase64(props.primaryAudio.file);
-      if (gen !== alignGen) return;
-      const res = await adapter.align({
-        wav_base64: wav,
+      statusMessage.value = '正在按原文对齐…';
+      const alignment = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
         lang: lang.value,
@@ -160,38 +155,31 @@ async function runAlign() {
         compute_device: computeDevice,
       });
       if (gen !== alignGen) return;
-      if (!res.ok) throw new Error(res.error.hint);
-      const grid = parseGuidedAlignment(res.value.alignment.textgrid);
+      const grid = parseGuidedAlignment(alignment.textgrid);
       emit('aligned-single', grid);
-      statusMessage.value = '已完成 Vox2Align-Lite v2 原文对齐，音素边界已同步到曲线画布';
+      statusMessage.value = `已使用 ${alignment.model} 按原文对齐，音素边界已同步到曲线画布`;
     } else {
       const fileB = props.secondaryAudio?.file;
       if (!fileB || !props.secondaryAudio) return;
-      statusMessage.value = '正在使用 Vox2Align-Lite v2 对齐说话人 A 与 B…';
-      const [wavA, wavB] = await Promise.all([blobToBase64(props.primaryAudio.file), blobToBase64(fileB)]);
-      if (gen !== alignGen) return;
-      const resA = await adapter.align({
-        wav_base64: wavA,
+      statusMessage.value = '正在按原文对齐说话人 A 与 B…';
+      const alignmentA = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
         lang: lang.value,
         alignment_mode: 'guided',
         compute_device: computeDevice,
-      });
+      }).catch((error: Error) => { throw new Error(`说话人 A 对齐失败：${error.message}`); });
       if (gen !== alignGen) return;
-      if (!resA.ok) throw new Error(`说话人 A 对齐失败：${resA.error.hint}`);
-      const resB = await adapter.align({
-        wav_base64: wavB,
+      const alignmentB = await alignRecording(fileB, {
         filename: props.secondaryAudio.name,
         text,
         lang: lang.value,
         alignment_mode: 'guided',
         compute_device: computeDevice,
-      });
+      }).catch((error: Error) => { throw new Error(`说话人 B 对齐失败：${error.message}`); });
       if (gen !== alignGen) return;
-      if (!resB.ok) throw new Error(`说话人 B 对齐失败：${resB.error.hint}`);
-      const gridA = parseGuidedAlignment(resA.value.alignment.textgrid);
-      const gridB = parseGuidedAlignment(resB.value.alignment.textgrid);
+      const gridA = parseGuidedAlignment(alignmentA.textgrid);
+      const gridB = parseGuidedAlignment(alignmentB.textgrid);
       emit('aligned-dual', { a: gridA, b: gridB });
       statusMessage.value = '已完成 A / B 双轨原文对齐，可直接按精确音素边界混合';
     }
@@ -277,7 +265,7 @@ onBeforeUnmount(() => {
       {{ statusMessage || localAsrMessage }}
     </p>
     <p v-else class="mx-align-note">
-      可手写文本、点击「本地自动转文字」（SenseVoice-Small）或配置 DeepSeek API 转写，再用 <code>Vox2Align-Lite v2</code> 按原文对齐。
+      可手写文本、点击「本地自动转文字」（SenseVoice-Small）或配置 DeepSeek API 转写，再按原文生成音素边界。
     </p>
   </div>
 </template>

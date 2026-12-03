@@ -8,7 +8,7 @@ import { listIpaPersonalRecordings } from '@/data/ipa-personal-recordings';
 import { RECORDED_IPA_SET_ID, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
 import { synthesisGainMode } from '@/data/voice-renderer';
 
-export function buildSourcePronunciation(ipa: string, speaker: string, voiceId: string, f0Hz: number): Clip {
+export function buildSourcePronunciation(ipa: string, speaker: string, voiceId: string, f0Hz: number, durationScale = 1): Clip {
   const chunks = ipa.split(/[.\s]+|(?<!^)(?=[ˈˌ])/u)
     .map(text => ({ text, phones: splitIpaToPhonemes(text) }))
     .filter(chunk => chunk.phones.length);
@@ -18,7 +18,7 @@ export function buildSourcePronunciation(ipa: string, speaker: string, voiceId: 
     const id = `source_${index + 1}`;
     const prosody = parseIpaSuprasegmentals(chunk.text, { allowAsciiDigits: true });
     const speechPhoneMs = speechPhoneDurations(chunk.phones, chunks[index - 1]?.phones.at(-1), chunks[index + 1]?.phones[0]);
-    const end = start + msToSamples(estimateSyllableNaturalDurationMs(chunk.phones, prosody.durationScale, 1, speechPhoneMs));
+    const end = start + msToSamples(estimateSyllableNaturalDurationMs(chunk.phones, prosody.durationScale, durationScale, speechPhoneMs));
     const segments = buildSegmentsForSyllable(id, chunk.phones, start, end, speaker, selectedIpaPoseSetId.value, { speechPhoneMs });
     const finalStop = segments.at(-1)?.stop_timing;
     if (prosody.checked && finalStop) {

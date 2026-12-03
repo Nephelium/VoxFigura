@@ -168,6 +168,7 @@ const embedReady = ref(false);
 const embedFailed = ref(false);
 const localState = shallowRef<Record<string, unknown> | null>(null);
 let embedHandle: EmbedMountHandle | null = null;
+let embedSpeaker: unknown;
 let isMounting = false;
 let disposed = false;
 let suppressPoseWatch = false;
@@ -324,6 +325,11 @@ async function tryMountRealEmbed(): Promise<void> {
   const st = effectiveState.value;
   if (props.referenceOnly || props.pauseUpdates || !host || !meta || !st || isMounting) return;
 
+  if (embedHandle && embedSpeaker !== meta.speaker) {
+    embedHandle.destroy();
+    embedHandle = null;
+    embedReady.value = false;
+  }
   if (embedHandle) {
     try {
       embedHandle.update(st);
@@ -448,11 +454,12 @@ async function tryMountRealEmbed(): Promise<void> {
         emit('selectOrgan', organ);
       },
     });
-    if (disposed) {
+    if (disposed || effectiveMetadata.value?.speaker !== meta.speaker) {
       mounted?.destroy();
       return;
     }
     embedHandle = mounted;
+    embedSpeaker = meta.speaker;
     if (props.sectionIndex != null) embedHandle.setSection(props.sectionIndex);
     embedHandle.setPosePreview?.(Boolean(props.posePreview));
     embedHandle.setPlaying?.(Boolean(props.playing));
@@ -471,6 +478,7 @@ async function tryMountRealEmbed(): Promise<void> {
     embedReady.value = false;
   } finally {
     isMounting = false;
+    if (!disposed && effectiveMetadata.value?.speaker !== meta.speaker) void tryMountRealEmbed();
   }
 }
 
@@ -563,7 +571,8 @@ watch(() => props.metadata, metadata => {
 
 watch(
   [effectiveMetadata, effectiveState, () => props.pauseUpdates],
-  () => {
+  ([metadata], [previous]) => {
+    if (metadata?.speaker !== previous?.speaker) embedFailed.value = false;
     if (effectiveMetadata.value && effectiveState.value && !embedFailed.value) {
       void tryMountRealEmbed();
     }
@@ -602,7 +611,7 @@ watch(
 watch(
   () => [mergedParams.value, effectiveExtras.value, store.engineStatus.value, props.pauseUpdates, Boolean(props.state)] as const,
   ([next, nextEx, , , hasExternalState]) => {
-    if (props.referenceOnly || props.pauseUpdates || suppressPoseWatch || hasExternalState || store.engineStatus.value !== 'python-vtl') return;
+    if (props.referenceOnly || props.pauseUpdates || suppressPoseWatch || hasExternalState || (store.engineStatus.value !== 'python-vtl' && store.engineStatus.value !== 'wasm-vtl')) return;
     const vec = tractRecordToArray19(next);
     const sig = buildPoseSig(vec, nextEx);
     if (sig === lastPushedParamSig) return;

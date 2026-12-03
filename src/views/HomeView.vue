@@ -13,7 +13,6 @@ import { recentToolIds, type RecentToolId } from '@/data/recent-tools';
 import { selectWorkbenchNav, WORKBENCH_NAV_ITEMS } from '@/data/workbench-nav';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { mix } from '@/styles/themes';
 
 interface HomeToolEntry {
   id: RecentToolId;
@@ -30,21 +29,6 @@ interface HomeToolGroup {
 
 const store = useWorkbenchStore();
 const navMap = new Map(WORKBENCH_NAV_ITEMS.map((item) => [item.id, item]));
-
-// Map sprite luminance to the current palette while keeping the original alpha and shading.
-const homeArtworkRamp = computed(() => {
-  const palette = store.activePalette.value;
-  const accent = palette['--accent'];
-  const dark = store.resolvedColorMode.value === 'dark';
-  const colors = [
-    mix(accent, palette['--text'], dark ? 0.60 : 0.72),
-    accent,
-    mix(accent, palette['--panel'], dark ? 0.66 : 0.69),
-  ];
-  return [1, 3, 5].map((offset) => colors
-    .map((color) => (Number.parseInt(color.slice(offset, offset + 2), 16) / 255).toFixed(4))
-    .join(' '));
-});
 
 const TOOL_GROUPS: readonly HomeToolGroup[] = [
   {
@@ -162,18 +146,6 @@ const engineBadge = computed(() => {
 
 <template>
   <main class="home-view" aria-labelledby="home-title">
-    <svg class="home-artwork-filter" width="0" height="0" aria-hidden="true" focusable="false">
-      <defs>
-        <filter id="voxfigura-home-artwork-theme" color-interpolation-filters="sRGB">
-          <feColorMatrix type="saturate" values="0" />
-          <feComponentTransfer>
-            <feFuncR type="table" :tableValues="homeArtworkRamp[0]" />
-            <feFuncG type="table" :tableValues="homeArtworkRamp[1]" />
-            <feFuncB type="table" :tableValues="homeArtworkRamp[2]" />
-          </feComponentTransfer>
-        </filter>
-      </defs>
-    </svg>
     <div class="home-stage">
       <!-- Hero Welcome Header -->
       <header class="home-hero">
@@ -188,6 +160,7 @@ const engineBadge = computed(() => {
           </div>
         </div>
 
+        <span class="hero-sound-study" aria-hidden="true" />
         <div class="hero-actions">
           <button
             type="button"
@@ -420,14 +393,15 @@ const engineBadge = computed(() => {
   animation: vcViewFadeIn 220ms var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-.home-artwork-filter {
-  position: absolute;
+.hero-sound-study {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: 340px;
+  height: clamp(62px, 7vh, 108px);
+  background: linear-gradient(115deg, var(--toolbar-art-outline, var(--text)), var(--toolbar-art-detail, var(--accent)) 55%, var(--bg-c2, var(--accent)));
+  mask: var(--surface-study) center / contain no-repeat;
+  pointer-events: none;
 }
-
-.home-view :deep(.nav-art) {
-  filter: url("#voxfigura-home-artwork-theme");
-}
-
 .home-stage {
   width: 100%;
   max-width: min(1520px, 100%);

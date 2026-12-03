@@ -70,7 +70,7 @@ def _estimate_speaker_median_f0_hz(wav_16k: np.ndarray) -> Optional[float]:
     med_f0 = float(np.median(f0_hz[use_mask]))
     if not np.isfinite(med_f0) or med_f0 <= 0.0:
         return None
-    return round(float(np.clip(med_f0, 75.0, 420.0)), 1)
+    return round(float(med_f0), 1)
 
 
 class _RealtimeSessionState:
@@ -752,19 +752,45 @@ class RealtimeM27Service:
                     ctx_r = min(VOCODER_MAX_RIGHT_CONTEXT_FRAMES, n_frames - emit_b)
                     sl_a = emit_a - ctx_l
                     sl_b = emit_b + ctx_r
-                    m27_voc_norm = normalize_m27(m27_dpa_full[sl_a:sl_b])[None, :, :]
                     n_voc = sl_b - sl_a
-                    spk_seq = np.repeat(spk_vec[None, None, :], n_voc, axis=1).astype(np.float32)
-                    env_rand, n_wb = ofr.make_vocoder_noise(n_voc, batch_size=1, seed=20261122)
-                    wav_voc = voc_sess.run(
-                        ["wav_16k"],
-                        {
-                            "m27_norm": np.ascontiguousarray(m27_voc_norm, dtype=np.float32),
-                            "spk_seq": np.ascontiguousarray(spk_seq, dtype=np.float32),
-                            "env_rand": env_rand,
-                            "n_wb": n_wb,
-                        },
-                    )[0][0]
+                    from m33_onnx_runtime import (
+                        find_vocoder_nsf_sidecar,
+                        get_nsf_params,
+                        is_tract2vox_m33_session,
+                        m27_dpa_to_m33_phys,
+                        normalize_m33,
+                        synthesize_tract2vox_m33_24k_session,
+                    )
+
+                    if is_tract2vox_m33_session(voc_sess):
+                        from scipy.signal import resample_poly
+
+                        nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
+                        if nsf_path is None:
+                            raise FileNotFoundError("Tract2Vox-M33-24k 缺少 tract2vox_m33_24k_nsf_params.json")
+                        m33_sl_phys, f0_sl, v_sl = m27_dpa_to_m33_phys(m27_dpa_full[sl_a:sl_b])
+                        wav_24k = synthesize_tract2vox_m33_24k_session(
+                            voc_sess, get_nsf_params(nsf_path), normalize_m33(m33_sl_phys), f0_sl, v_sl, spk_vec, seed=20261122
+                        )
+                        wav_voc = resample_poly(wav_24k.astype(np.float64), 2, 3).astype(np.float32)
+                        expected_16 = n_voc * HOP_16K
+                        if len(wav_voc) > expected_16:
+                            wav_voc = wav_voc[:expected_16]
+                        elif len(wav_voc) < expected_16:
+                            wav_voc = np.pad(wav_voc, (0, expected_16 - len(wav_voc)))
+                    else:
+                        m27_voc_norm = normalize_m27(m27_dpa_full[sl_a:sl_b])[None, :, :]
+                        spk_seq = np.repeat(spk_vec[None, None, :], n_voc, axis=1).astype(np.float32)
+                        env_rand, n_wb = ofr.make_vocoder_noise(n_voc, batch_size=1, seed=20261122)
+                        wav_voc = voc_sess.run(
+                            ["wav_16k"],
+                            {
+                                "m27_norm": np.ascontiguousarray(m27_voc_norm, dtype=np.float32),
+                                "spk_seq": np.ascontiguousarray(spk_seq, dtype=np.float32),
+                                "env_rand": env_rand,
+                                "n_wb": n_wb,
+                            },
+                        )[0][0]
                     base_s0 = ctx_l * HOP_16K
                     overlap_l = min(LIVE_AUDIO_OVERLAP_16K, base_s0)
                     seg_a = base_s0 - overlap_l

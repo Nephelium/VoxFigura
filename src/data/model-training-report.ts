@@ -23,55 +23,63 @@ export interface LocalModelSpec {
 }
 
 /**
- * Default 8-model local pure-ONNX runtime matrix.
- * `Vox2Tract-Lite` now mounts the unified `Vox2TractAlign v4` (vocal tract + 7-head alignment),
- * so standalone `Vox2Align-Lite v2` is hidden & unloaded by default (kept in OPTIONAL_LOCAL_MODEL_SPECS
- * for users who train custom aligners for other languages or dialects).
+ * Default 9-model local pure-ONNX runtime matrix (VoxFigura 1.0.0 · M33 Suite).
  */
 export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
   {
     name: 'Vox2Tract-Lite',
-    paramsM: 9.40,
-    sizeMb: 18.15,
+    paramsM: 12.04,
+    sizeMb: 23.17,
     precision: 'ONNX',
-    role: '16 kHz 语音单次前向联合反演 50 Hz 27 维声道声门轨迹与中英双语音素对齐/静音门控',
-    pipelineStage: '联合反演与对齐',
+    role: '16 kHz 语音反演为 50 Hz 33 维 M33 声道与声门动态轨迹及 65 管截面积（含独立舌根与喉高）',
+    pipelineStage: '33D 声道反演',
     cpuLatencyMs: 24.3,
-    trainSteps: '飞轮精调 10,000 步 / best @8k（56.4 min）',
-    bestMetric: 'T17 PCC 0.9108 · 中/英 ≤20ms 93.0% / 94.9% · Mask F1 0.989',
+    trainSteps: 'M33 Student XL 104,000 步蒸馏（零 WavLM）',
+    bestMetric: 'dev MAE 0.0924 · R²(33) 0.7299 · EMA JA PCC 0.5012',
+  },
+  {
+    name: 'Vox2Align-Lite v2',
+    paramsM: 19.26,
+    sizeMb: 37.03,
+    precision: 'ONNX',
+    role: '182 词表严式 IPA 多语种与歌唱音素边界对齐、无文本盲测标音与静音门控',
+    pipelineStage: '182 严式 IPA 对齐',
+    cpuLatencyMs: 33.2,
+    trainSteps: 'M33 Conformer 24,000 步（162.59 h 多语严式语料）',
+    bestMetric: '引导/盲测 81.03% / 80.85% · TIMIT MAE 8.87 ms（中位数 0.0 ms）',
   },
   {
     name: 'Tract2Vox-Lite',
-    paramsM: 14.39,
-    sizeMb: 27.56,
+    paramsM: 22.37,
+    sizeMb: 42.81,
     precision: 'ONNX',
-    role: '27 维声道声门轨迹与 512 维声纹联合驱动的高保真神经声码器（默认 Large v2.1，可选 3.73M Lite v3）',
-    pipelineStage: '神经声码器',
-    cpuLatencyMs: 238.4,
-    trainSteps: 'Large v2.1 13k+4k 飞轮精调（43.8 min）',
-    bestMetric: 'L24 0.8926 · L6 0.7910 · S1 闭环 L24 0.8737（Lite v3 50 句 ASR 7.18%）',
+    role: '33 维声道声门轨迹与 512 维声纹联合驱动的 24 kHz 宽带 Conformer-Glottis-Vocos 神经声码器',
+    pipelineStage: '24 kHz 神经声码器',
+    cpuLatencyMs: 23.0,
+    trainSteps: 'M33-24k V2-Clean（全频 24 kHz + 稀有发声态 7.92 h 精调）',
+    bestMetric: 'val Mel24 0.4866 · 212 IPA HF 8.47 dB · Spk Cos 0.9379 · F0 0.58 Hz',
   },
   {
     name: 'Vox2Spk-Lite',
-    paramsM: 4.60,
-    sizeMb: 8.82,
+    paramsM: 4.59,
+    sizeMb: 8.79,
     precision: 'ONNX',
-    role: '跨音域高区分度 512 维说话人声纹编码器（覆盖常规人声与女高音/戏剧独唱）',
+    role: '跨发声态解耦的 512 维说话人声纹编码器（Vox2Spk-v3，保持模态/假声/耳语/嘎裂说话人不变性）',
     pipelineStage: '音色声纹编码',
-    cpuLatencyMs: 4.3,
-    trainSteps: 'v2 18k + v2.1 区分度精调 7k / best @4.2k（13.5 min）',
-    bestMetric: '常规 Teacher Cos 0.9422 · 女声 Gap 0.3531 · 165 Hz 换声 Cos 0.8013',
+    cpuLatencyMs: 3.6,
+    trainSteps: 'Vox2Spk-v3 跨发声态与 DPDF 鲁棒精调',
+    bestMetric: 'EER 3.03% · 跨发声态边界 JVS_m +0.5468 · DPDF EER 0.00%',
   },
   {
     name: 'IPA2Tract-Lite',
-    paramsM: 4.23,
-    sizeMb: 8.18,
+    paramsM: 11.11,
+    sizeMb: 21.35,
     precision: 'ONNX',
-    role: '基于 32 维窄标 IPA 特征与 293 键构型库的连续协同发音动态声道残差规划',
-    pipelineStage: '协同构音规划',
-    cpuLatencyMs: 10.1,
-    trainSteps: 'Stage-2 v4 32D 联合精调 8,000 步（35.4 min）',
-    bestMetric: '较基线降误差 43.4%（宽域 50.7%）· EMA LD 0.7013 · 零泄漏 0.0',
+    role: '基于 32 维窄标 IPA、182 构型库与 12 类颤音锚点的 33 维连续协同发音动态声道规划',
+    pipelineStage: '33D 协同构音规划',
+    cpuLatencyMs: 22.5,
+    trainSteps: 'M33 6L Conformer+BiGRU 28,000 步（42k 多语 + 12-Trill + 截面积约束）',
+    bestMetric: '33 维轨迹 MAE 0.0699 · 协同发音增益 +28.1% · 6 区截面积 0.329 cm²',
   },
   {
     name: 'DPDFNet',
@@ -86,32 +94,32 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
   },
   {
     name: 'Text2Prosody-Lite',
-    paramsM: 1.98,
-    sizeMb: 3.88,
+    paramsM: 6.37,
+    sizeMb: 12.31,
     precision: 'ONNX',
-    role: '普通话、英语、中英混排与任意手写 [IPA] 的音素时长、相对半音 F0 轮廓及停顿预测',
+    role: '多语种与严式 [IPA] 音素时长、相对半音 F0 轮廓及停顿预测（中/英/日/韩/阿/波斯/IPA）',
     pipelineStage: '多语与 IPA 韵律',
-    cpuLatencyMs: 1.5,
-    trainSteps: 'Stage-2 v4 32D 联合精调 8,000 步 / best @2.4k',
-    bestMetric: '中/英/IPA 时长 MAE 22.6 / 17.3 / 21.4 ms · F0 PCC 0.779',
+    cpuLatencyMs: 4.4,
+    trainSteps: 'M33 6L Conformer 30,000 步（122.7k 多语 + 东京原生重音 100% 命中）',
+    bestMetric: '日语 17.9 ms (r=0.885) · 中文 22.7 ms (r=0.763) · 英语 23.2 ms',
   },
   {
     name: 'Tract2Area-Proxy',
-    paramsM: 0.23,
-    sizeMb: 0.88,
+    paramsM: 1.51,
+    sizeMb: 2.91,
     precision: 'ONNX',
-    role: '关键帧规划阶段的可微 6 维声道关键区面积代理（全口腔、双唇、舌冠、舌背、咽腔最小截面积与腭咽口面积）',
+    role: '百万级构型 20 维声道→6 维收窄区最小截面积与 50 管截面积物理代理',
     pipelineStage: '可微物理守卫',
-    cpuLatencyMs: 0.4,
-    trainSteps: '25 epochs / 300k 帧',
-    bestMetric: '6 维关键区面积 MAE 0.0478 cm²',
+    cpuLatencyMs: 1.3,
+    trainSteps: '80 epochs / 100 万 R21 构型 + 12-Trill 包',
+    bestMetric: '6 区 R² 0.99805 · 紧缩区 MAE 0.00975 cm²（亚平方毫米精度）',
   },
   {
     name: 'SwiftF0',
     paramsM: 0.03,
     sizeMb: 0.13,
     precision: 'ONNX',
-    role: '超轻量低延迟实测基频轨迹提取（46.875–2093.75 Hz）与清浊音判别',
+    role: '超轻量低延迟实测基频轨迹提取（配合 WideF0 LP 残差外延至 20–1200 Hz）',
     pipelineStage: '基频提取前端',
     cpuLatencyMs: 4.2,
     trainSteps: '预训练开源 ONNX 0.3.0',
@@ -119,26 +127,13 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
   },
 ] as const;
 
-/** Optional standalone aligner kept hidden & unloaded by default when unified Vox2TractAlign v4 is active. */
-export const OPTIONAL_LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
-  {
-    name: 'Vox2Align-Lite v2',
-    paramsM: 4.33,
-    sizeMb: 8.37,
-    precision: 'ONNX',
-    role: '可选独立对齐槽位：常规中英已并入 Vox2Tract-Lite 联合模型，本槽位默认隐藏且不装载，保留供用户针对其他语种或方言自行训练并挂载独立对齐模型',
-    pipelineStage: '方言/多语可选对齐',
-    cpuLatencyMs: 13.5,
-    trainSteps: '独立对齐兼容槽位（可自训微调）',
-    bestMetric: '支持 65 类音素 + 415 音节 CTC，外置挂载后自动接管对齐',
-    optionalSlot: true,
-  },
-] as const;
+/** Optional standalone slots (all 9 M33 core models are bundled & active in v1.0.0). */
+export const OPTIONAL_LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [] as const;
 
 export const LOCAL_MODEL_TOTALS = {
   count: LOCAL_MODEL_SPECS.length,
-  totalParamsText: '37.44 M',
-  totalSizeText: '77.61 MiB',
+  totalParamsText: '79.86 M',
+  totalSizeText: '158.51 MiB',
 } as const;
 
 export const MODEL_TRAINING_REPORT_META = {

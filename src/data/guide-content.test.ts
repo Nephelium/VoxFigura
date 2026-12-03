@@ -228,10 +228,10 @@ describe('Modular Guide & Technical Report Integrity', () => {
 
   it('matches local model totals, corpus categories, and ONNX slot contracts', () => {
     expect(LOCAL_MODEL_SPECS).toHaveLength(LOCAL_MODEL_TOTALS.count);
-    expect(LOCAL_MODEL_TOTALS.count).toBe(8);
+    expect(LOCAL_MODEL_TOTALS.count).toBe(9);
     const paramSum = LOCAL_MODEL_SPECS.reduce((acc, m) => acc + m.paramsM, 0);
-    expect(paramSum.toFixed(2)).toBe('37.44');
-    expect(LOCAL_MODEL_TOTALS.totalParamsText).toBe('37.44 M');
+    expect(paramSum.toFixed(2)).toBe('79.86');
+    expect(LOCAL_MODEL_TOTALS.totalParamsText).toBe('79.86 M');
 
     const validCategories = new Set([
       '本地物理合成',

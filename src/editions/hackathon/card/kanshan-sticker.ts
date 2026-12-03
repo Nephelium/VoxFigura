@@ -1,3 +1,4 @@
+import { publicAssetUrl } from '@/utils/asset-url';
 import type { RasterCardImage } from '@/components/phonetic-card/card/blocks/acoustic-blocks';
 
 export type KanshanStickerId =
@@ -20,15 +21,15 @@ export interface KanshanStickerMeta {
 }
 
 export const KANSHAN_STICKER_CATALOG: ReadonlyArray<KanshanStickerMeta> = [
-  { id: 'idle', label: '待机伴读', url: '/assets/kanshan/idle.gif', isGif: true, duration_s: 5 },
-  { id: 'greet', label: '热情挥手', url: '/assets/kanshan/greet.gif', isGif: true, duration_s: 4 },
-  { id: 'sway', label: '随韵晃悠', url: '/assets/kanshan/sway.gif', isGif: true, duration_s: 3 },
-  { id: 'computer', label: '电脑查阅', url: '/assets/kanshan/computer.gif', isGif: true, duration_s: 6 },
-  { id: 'dribble', label: '运球庆祝', url: '/assets/kanshan/dribble.gif', isGif: true, duration_s: 4 },
-  { id: 'sleepy', label: '待机瞌睡', url: '/assets/kanshan/sleepy.gif', isGif: true, duration_s: 5 },
-  { id: 'sheet-1', label: '立绘三视图 1', url: '/assets/kanshan/sheet-1.jpg', isGif: false },
-  { id: 'sheet-2', label: '立绘三视图 2', url: '/assets/kanshan/sheet-2.jpg', isGif: false },
-  { id: 'sheet-3', label: '立绘三视图 3', url: '/assets/kanshan/sheet-3.jpg', isGif: false },
+  { id: 'idle', label: '待机伴读', url: publicAssetUrl('/assets/kanshan/idle.gif'), isGif: true, duration_s: 5 },
+  { id: 'greet', label: '热情挥手', url: publicAssetUrl('/assets/kanshan/greet.gif'), isGif: true, duration_s: 4 },
+  { id: 'sway', label: '随韵晃悠', url: publicAssetUrl('/assets/kanshan/sway.gif'), isGif: true, duration_s: 3 },
+  { id: 'computer', label: '电脑查阅', url: publicAssetUrl('/assets/kanshan/computer.gif'), isGif: true, duration_s: 6 },
+  { id: 'dribble', label: '运球庆祝', url: publicAssetUrl('/assets/kanshan/dribble.gif'), isGif: true, duration_s: 4 },
+  { id: 'sleepy', label: '待机瞌睡', url: publicAssetUrl('/assets/kanshan/sleepy.gif'), isGif: true, duration_s: 5 },
+  { id: 'sheet-1', label: '立绘三视图 1', url: publicAssetUrl('/assets/kanshan/sheet-1.jpg'), isGif: false },
+  { id: 'sheet-2', label: '立绘三视图 2', url: publicAssetUrl('/assets/kanshan/sheet-2.jpg'), isGif: false },
+  { id: 'sheet-3', label: '立绘三视图 3', url: publicAssetUrl('/assets/kanshan/sheet-3.jpg'), isGif: false },
 ];
 
 const KANSHAN_STICKER_MAP: ReadonlyMap<string, KanshanStickerMeta> = new Map(

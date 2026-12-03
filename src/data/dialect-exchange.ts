@@ -120,12 +120,18 @@ export async function swiftPitchRecording(blob:Blob){
   const src=offline.createBufferSource();src.buffer=decoded;src.connect(offline.destination);src.start();
   const pcm=(await offline.startRendering()).getChannelData(0);
   const ints=Int16Array.from(pcm,v=>Math.round(Math.max(-1,Math.min(1,v))*(v<0?32768:32767)));
+  const data = __APP_STATIC_WEB__
+    ? await (await import('./browser-swift-pitch')).browserSwiftPitch(ints)
+    : await engineSwiftPitch(ints);
+  const points=data.hz.flatMap((hz,i)=>hz===null?[]:[{u:(i+.5)*.02/data.duration,hz}]);
+  if(!points.length)throw new Error('SwiftF0 未检出有声帧');
+  return points;
+}
+
+async function engineSwiftPitch(ints: Int16Array) {
   const bytes=new Uint8Array(ints.buffer);
   let binary='';for(let i=0;i<bytes.length;i+=8192)binary+=String.fromCharCode(...bytes.subarray(i,i+8192));
   const response=await fetch('/api/models/swift-f0',{method:'POST',headers:{'Content-Type':'application/json'},signal:AbortSignal.timeout(30_000),body:JSON.stringify({pcm16le:btoa(binary)})});
   if(!response.ok)throw new Error('本地 SwiftF0 提取失败 · HTTP '+response.status);
-  const data=await response.json() as {hz:(number|null)[];duration:number};
-  const points=data.hz.flatMap((hz,i)=>hz===null?[]:[{u:(i+.5)*.02/data.duration,hz}]);
-  if(!points.length)throw new Error('SwiftF0 未检出有声帧');
-  return points;
+  return await response.json() as {hz:(number|null)[];duration:number};
 }

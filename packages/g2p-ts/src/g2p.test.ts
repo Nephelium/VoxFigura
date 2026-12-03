@@ -20,8 +20,8 @@ import {
 } from './index.ts';
 
 describe('@vocalcut/g2p pure runtime', () => {
-  it('supports all 10 Mandarin transcription standards', () => {
-    expect(mappingStandards).toHaveLength(10);
+  it('supports the four supported Mandarin transcription standards', () => {
+    expect(mappingStandards).toHaveLength(4);
     for (const std of mappingStandards) {
       const tokens = convertText('算', std);
       expect(tokens[0]?.kind).toBe('mapped');
@@ -147,22 +147,22 @@ describe('@vocalcut/g2p pure runtime', () => {
 
     // Stressed / word-initial onset stops + stop-sonorant clusters aspirate
     expect(reviewEn('paper')).toEqual(['ˈpʰeɪ', 'pɚ']);
-    expect(reviewEn('apart')).toEqual(['ə', 'ˈpʰɑɹ̠ʷt']);
+    expect(reviewEn('apart')).toEqual(['ə', 'ˈpʰɑɹ̠ʷtʰ']);
     expect(reviewEn('potato')).toEqual(['pʰə', 'ˈtʰeɪ', 'ˌtʰoʊ']);
     expect(reviewEn('campus')).toEqual(['ˈkʰæm', 'pəs']);
     expect(reviewEn('please')).toEqual(['ˈpʰliz']);
     expect(reviewEn('tree')).toEqual(['ˈtʰɹ̠ʷi']);
     expect(reviewEn('clean')).toEqual(['ˈkʰlin']);
     expect(reviewEn('queen')).toEqual(['ˈkʰwin']);
-    expect(reviewEn('participate')).toEqual(['pʰɑɹ̠ʷ', 'ˈtʰɪ', 'sə', 'ˌpʰeɪt']);
-    expect(reviewEn('cat')).toEqual(['ˈkʰæt']);
+    expect(reviewEn('participate')).toEqual(['pʰɑɹ̠ʷ', 'ˈtʰɪ', 'sə', 'ˌpʰeɪtʰ']);
+    expect(reviewEn('cat')).toEqual(['ˈkʰætʰ']);
 
-    // /s/-cluster, unstressed medial, coda, and non-sonorant loanword clusters stay unaspirated
-    expect(reviewEn('stop')).toEqual(['ˈstɑp']);
+    // The /s/-cluster remains unaspirated even when the final coda is aspirated.
+    expect(reviewEn('stop')).toEqual(['ˈstɑpʰ']);
     expect(reviewEn('spring')).toEqual(['ˈspɹ̠ʷɪŋ']);
     expect(reviewEn('sky')).toEqual(['ˈskaɪ']);
     expect(reviewEn('extra')).toEqual(['ˈɛk', 'stɹ̠ʷə']);
-    expect(reviewEn('dispute')).toEqual(['dɪ', 'ˈspjut']);
+    expect(reviewEn('dispute')).toEqual(['dɪ', 'ˈspjutʰ']);
     expect(reviewEn('happy')).toEqual(['ˈhæ', 'pi']);
     expect(arpaToIpaSyllables('T S UW0 N AA1 M IY0')).toEqual(['tsu', 'ˈnɑ', 'mi']);
 
@@ -171,7 +171,21 @@ describe('@vocalcut/g2p pure runtime', () => {
     const miniCmu = parseCmu('SWITCH  S W IH1 CH\nPITCH  P IH1 CH\n');
     expect(
       reviewText('switches pitched', 'Standard Chinese (Beijing)', miniCmu, new Map()).map((r) => r.ipa),
-    ).toEqual(['ˈswɪt͡ʃʰ', 'ɪz', 'ˈpʰɪt͡ʃʰt']);
+    ).toEqual(['ˈswɪt͡ʃʰ', 'ɪz', 'ˈpʰɪt͡ʃʰtʰ']);
+  });
+
+  it('marks only generated English sentence endings, across pauses and reading variants', () => {
+    const cmu = parseCmu('STOP  S T AA1 P\nBACK  B AE1 K\nBACK(2)  B EH1 K\nEIGHT  EY1 T\nST  S T');
+    const read = (text: string, splitEnglishSyllables = true) =>
+      reviewText(text, 'Standard Chinese (Beijing)', cmu, new Map(), undefined, { splitEnglishSyllables });
+    expect(read('Stop, stop; stop back! “Stop”\nback').map(r => r.ipa))
+      .toEqual(['ˈstɑp', 'ˈstɑp', 'ˈstɑp', 'ˈbækʰ', 'ˈstɑpʰ', 'ˈbækʰ']);
+    expect(read('back?')[0].choices).toEqual(['ˈbækʰ', 'ˈbɛkʰ']);
+    expect(read('stop 88', false).map(r => r.ipa)).toEqual(['ˈstɑp', 'ˈeɪt', 'ˈeɪtʰ']);
+    expect(read('back中文')[0].ipa).toBe('ˈbæk');
+    expect(read('St. back')[0].ipa).toBe('st');
+    expect(read('[bæk̚]。')[0].ipa).toBe('bæk̚');
+    expect(reviewText('back!', 'Standard Chinese (Beijing)', cmu, new Map([['back', ['bæk̚']]]))[0].ipa).toBe('bæk̚');
   });
 
   it('splits tone-marked IPA syllables automatically, keeps [...] whitespace at 0 ms, and maps , / | to 180 ms and . / · / ‖ to 350 ms', () => {

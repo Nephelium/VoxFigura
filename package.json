@@ -1,6 +1,6 @@
 {
   "name": "vocalcut-studio",
-  "version": "0.2.4",
+  "version": "1.0.0",
   "private": true,
   "type": "module",
   "license": "GPL-3.0-or-later",
@@ -21,7 +21,8 @@
     "server:hackathon": "node server/hackathon.mjs",
     "engine": "node scripts/start-engine.mjs",
     "setup:asr": "node scripts/start-engine.mjs --setup-asr",
-    "portable:public": "py -3.11 -B -X utf8 scripts/portable/build.py --edition public"
+    "portable:public": "py -3.11 -B -X utf8 scripts/portable/build.py --edition public",
+    "portable:hackathon": "py -3.11 -B -X utf8 scripts/portable/build.py --edition hackathon"
   },
   "dependencies": {
     "echarts": "^6.1.0",

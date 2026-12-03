@@ -53,6 +53,19 @@ describe('Explore annotations', () => {
     expect(second.end_smp).toBe(clip.end_smp);
   });
 
+  it('scales each phone in ŋ̊ars, including the trill, with reader speed', () => {
+    const widths = [0.75, 1, 1.6].map(scale => {
+      const clip = buildSourcePronunciation('ŋ̊ars', 'JD2', 'voice', 165, scale);
+      const syllable = clip.syllables[clip.syllable_order[0]];
+      expect(syllable.ipa).toContain('r');
+      return syllable.segments.map(segment => segment.end_smp - segment.start_smp);
+    });
+    widths[1].forEach((normal, i) => {
+      expect(widths[0][i]).toBeLessThan(normal);
+      expect(widths[2][i]).toBeGreaterThan(normal);
+    });
+  });
+
   it('recognizes native LaTeX delimiters and Zhihu excerpts with their delimiters removed', () => {
     const tex = String.raw`R_{\text{glot}} \gg R_{\text{supra}}`;
     const spans = findMathSpans(String.raw`关键事实：${tex}。 \(x^2\) 成本 $20。 $$\frac{1}{2}$$`);

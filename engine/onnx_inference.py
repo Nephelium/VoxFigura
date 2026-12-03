@@ -181,7 +181,9 @@ def apply_unreleased_zero_pressure_200hz(
 # ---------------------------------------------------------------------------
 
 def predict_tract_area_cm2(tract17_norm: np.ndarray) -> np.ndarray:
-    """Predict 6-zone vocal tract cross-sectional areas (cm²) from normalized tract17."""
+    """Predict 6-zone vocal tract cross-sectional areas (cm²) from normalized tract17 or tract20."""
+    from m33_onnx_runtime import M33_NEUTRAL, is_tract2area_m33_session, normalize_m33
+
     arr = np.asarray(tract17_norm, dtype=np.float32)
     orig_ndim = arr.ndim
     if orig_ndim == 1:
@@ -191,7 +193,15 @@ def predict_tract_area_cm2(tract17_norm: np.ndarray) -> np.ndarray:
     else:
         inp = arr
     sess, _ = LOCAL_MODEL_MANAGER.require_session("Tract2Area-Proxy", device="cpu")
-    out = sess.run(["area_cm2"], {"tract17_norm": np.ascontiguousarray(inp, dtype=np.float32)})[0]
+    if is_tract2area_m33_session(sess):
+        if inp.shape[-1] == 17:
+            pad3 = np.broadcast_to(normalize_m33(M33_NEUTRAL)[17:20][None, None, :], inp.shape[:-1] + (3,)).astype(np.float32)
+            inp20 = np.ascontiguousarray(np.concatenate([inp, pad3], axis=-1), dtype=np.float32)
+        else:
+            inp20 = np.ascontiguousarray(inp[..., :20], dtype=np.float32)
+        out = sess.run(["area_cm2"], {"tract20_norm": inp20})[0]
+    else:
+        out = sess.run(["area_cm2"], {"tract17_norm": np.ascontiguousarray(inp[..., :17], dtype=np.float32)})[0]
     if orig_ndim == 1:
         return out[0, 0]
     if orig_ndim == 2:
@@ -204,10 +214,10 @@ def predict_tract_area_cm2(tract17_norm: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 def active_ipa2tract_cond_dim() -> int:
-    """Return the active `IPA2Tract-Lite` ONNX `cond` channel width (111 for legacy 22d, 121 for v4 32d)."""
+    """Return the active `IPA2Tract-Lite` ONNX `cond` channel width (104 for M33, 121 for v4 32d, 111 for legacy)."""
     sess, _ = LOCAL_MODEL_MANAGER.require_session("IPA2Tract-Lite", device="cpu")
     shape = sess.get_inputs()[0].shape
-    if len(shape) >= 3 and isinstance(shape[2], int) and shape[2] in (111, 121):
+    if len(shape) >= 3 and isinstance(shape[2], int) and shape[2] in (104, 111, 121):
         return int(shape[2])
     return 111
 
@@ -590,14 +600,27 @@ def run_vox2tract_chunk(
     *,
     device: str = "cpu",
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, str]:
-    """Run `Vox2Tract-Lite` ONNX on a single chunk, returning `(tr17, pr1, gl8, h_bb, mel_feats, dev)`."""
+    """Run `Vox2Tract-Lite` ONNX (M33 or legacy M27) on a single chunk, returning `(tr17, pr1, gl8, h_bb, ac, dev)`."""
+    from m33_onnx_runtime import is_vox2tract_m33_session, m33_phys_to_m27_dpa, run_vox2tract_m33_session
+
+    sess, actual = LOCAL_MODEL_MANAGER.require_session("Vox2Tract-Lite", device=device)
+    if is_vox2tract_m33_session(sess):
+        ensure_pure_numpy_imports()
+        from kf_ipa_synth.m27_contract import normalize_m27
+
+        _, m33_phys, f0_hz, _, ac_full, _ = run_vox2tract_m33_session(sess, wav_chunk_16k)
+        m27_dpa = m33_phys_to_m27_dpa(m33_phys, f0_hz)
+        m27_n = normalize_m27(m27_dpa)[None, :, :]
+        n_f = m27_n.shape[1]
+        h_zero = np.zeros((1, n_f, 192), dtype=np.float32)
+        return m27_n[:, :, :17], m27_n[:, :, 18:19], m27_n[:, :, 19:27], h_zero, ac_full, actual
+
     power = ofr.compute_stft_power_50hz(wav_chunk_16k)
     mel_feats = ofr.extract_pure_logmel_50hz(wav_chunk_16k, power=power)
     vq_cues = ofr.extract_vq_cues_50hz(wav_chunk_16k, power=power)
     f0_in = np.asarray(f0_norm_chunk, dtype=np.float32)
     if f0_in.ndim == 1:
         f0_in = f0_in[None, :]
-    sess, actual = LOCAL_MODEL_MANAGER.require_session("Vox2Tract-Lite", device=device)
     tr17, pr1, gl8, h_bb = sess.run(
         ["tract17", "pr1", "glot8", "h_backbone"],
         {"mel_feats": mel_feats, "vq_cues": vq_cues, "f0_norm": np.ascontiguousarray(f0_in)},
@@ -747,6 +770,96 @@ def _decode_mandarin_blind_island(
     return syllables_out, phones_out, float(sc_loc)
 
 
+def _blind_decode_m33_narrow_island(
+    frame_lp: np.ndarray,
+    bnd_p: np.ndarray,
+    sp_p: np.ndarray,
+    lang_p: np.ndarray,
+    vocab: Sequence[str],
+    lang_names: Sequence[str],
+    t_offset: int,
+    hop_sec: float = 0.02,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Decode any language/singing speech island into strict narrow IPA using 182-vocab Vox2Align-M33."""
+    t_len, v_len = frame_lp.shape
+    em = frame_lp.astype(np.float64).copy()
+    em[:, V2_BLANK_ID] = -1e9
+    sp = np.clip(sp_p.astype(np.float64), 1e-4, 1.0 - 1e-4)
+    em[:, V2_SIL_ID] += 0.65 * np.log(1.0 - sp)
+    em[:, 2:] += 0.35 * np.log(sp)[:, None]
+    bnd = np.clip(bnd_p[:, 0].astype(np.float64), 0.01, 0.99)
+    dyn_pen = 1.05 * (1.0 - 0.80 * bnd)
+    dp = np.full((t_len, v_len), -1e18, dtype=np.float64)
+    bp = np.zeros((t_len, v_len), dtype=np.int32)
+    dp[0] = em[0]
+    for t in range(1, t_len):
+        prev = dp[t - 1]
+        best_i = int(np.argmax(prev))
+        sw = prev[best_i] - dyn_pen[t]
+        use_sw = sw > prev
+        dp[t] = np.where(use_sw, sw, prev) + em[t]
+        bp[t] = np.where(use_sw, best_i, np.arange(v_len, dtype=np.int32))
+    path = np.zeros(t_len, dtype=np.int32)
+    path[t_len - 1] = int(np.argmax(dp[t_len - 1]))
+    for t in range(t_len - 1, 0, -1):
+        path[t - 1] = int(bp[t, path[t]])
+
+    segs: List[Tuple[int, int, int]] = []
+    cur_p, cur_s = int(path[0]), 0
+    for t in range(1, t_len):
+        if int(path[t]) != cur_p:
+            segs.append((cur_s, t, cur_p))
+            cur_s, cur_p = t, int(path[t])
+    segs.append((cur_s, t_len, cur_p))
+
+    lang_mean = lang_p.mean(axis=0)
+    dom_lang_idx = int(np.argmax(lang_mean[1:])) + 1 if len(lang_mean) > 1 else 0
+    dom_lang = str(lang_names[dom_lang_idx]) if dom_lang_idx < len(lang_names) else "ipa"
+    vowels_ch = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
+
+    phones: List[Dict[str, Any]] = []
+    for s, e, pid in segs:
+        if pid <= V2_SIL_ID or pid >= len(vocab):
+            continue
+        sym = str(vocab[pid])
+        conf = float(np.exp(np.clip(np.mean(frame_lp[s:e, pid]), -10.0, 0.0)))
+        w0, w1 = max(0, s - 1), min(t_len, s + 2)
+        syl_p = float(np.max(bnd_p[w0:w1, 1])) if s > 0 else 1.0
+        phones.append({
+            "ipa": sym, "pid": pid,
+            "start_s": round((t_offset + s) * hop_sec, 4),
+            "end_s": round((t_offset + e) * hop_sec, 4),
+            "dur_ms": round((e - s) * hop_sec * 1000.0, 1),
+            "conf": round(conf, 3), "is_sil": False,
+            "is_vowel": (sym in ALIGN_V2_VOWEL_SET) or any(ch in vowels_ch for ch in sym),
+            "lang": dom_lang, "syl_onset_prob": syl_p,
+        })
+    if not phones:
+        return [], []
+    groups: List[List[Dict[str, Any]]] = [[phones[0]]]
+    for ph in phones[1:]:
+        if any(x["is_vowel"] for x in groups[-1]) and ph["syl_onset_prob"] >= 0.45:
+            groups.append([ph])
+        else:
+            groups[-1].append(ph)
+    merged: List[List[Dict[str, Any]]] = []
+    for g in groups:
+        if not any(x["is_vowel"] for x in g) and merged:
+            merged[-1].extend(g)
+        else:
+            merged.append(g)
+    syllables: List[Dict[str, Any]] = []
+    for grp in merged:
+        ipa_str = "[" + "".join(x["ipa"] for x in grp) + "]"
+        syllables.append({
+            "label": ipa_str, "sub_label": dom_lang, "lang": dom_lang,
+            "start_s": grp[0]["start_s"], "end_s": grp[-1]["end_s"],
+            "dur_ms": round((grp[-1]["end_s"] - grp[0]["start_s"]) * 1000.0, 1),
+            "phones": grp, "is_sil": False,
+        })
+    return syllables, phones
+
+
 def analyze_waveform_onnx(
     wav_16k: np.ndarray,
     *,
@@ -756,10 +869,21 @@ def analyze_waveform_onnx(
     alignment_mode: Optional[str] = None,
     device: str = "cpu",
 ) -> Tuple[Dict[str, Any], str]:
-    """Pure-ONNX end-to-end `SwiftF0` + `Vox2Tract-Lite` + `Vox2Align-Lite v2` analysis."""
+    """Pure-ONNX end-to-end `SwiftF0/WideF0` + `Vox2Tract-Lite` (M33 or M27) + `Vox2Align` (M33 or v2) analysis."""
     ensure_pure_numpy_imports()
     from kf_ipa_synth.m27_contract import denormalize_m27, normalize_f0_m27
-    from tt3.mandarin_unt_ipa import ZH_ID_TO_SYL, ZH_SYL_BLANK_ID, add_pinyin_tone_mark, pinyin_to_unt_phones
+    from m33_onnx_runtime import (
+        REST_M33_PHYS,
+        compute_m33_pitch_cues_np,
+        extract_m33_acoustic_165_np,
+        extract_m33_wide_f0_np,
+        is_vox2align_m33_session,
+        is_vox2tract_m33_session,
+        load_vox2align_m33_vocab,
+        m33_phys_to_m27_dpa,
+        run_vox2align_m33_session,
+        run_vox2tract_m33_session,
+    )
 
     t0 = time.perf_counter()
     w = np.asarray(wav_16k, dtype=np.float32).reshape(-1)
@@ -771,8 +895,8 @@ def analyze_waveform_onnx(
 
     # Ensure required models are enabled up-front before running work
     vt_sess, actual_dev = LOCAL_MODEL_MANAGER.require_session("Vox2Tract-Lite", device=device)
-    joint_align = _vox2tract_has_joint_align(vt_sess)
-    del vt_sess
+    vt_is_m33 = is_vox2tract_m33_session(vt_sess)
+    joint_align = (not vt_is_m33) and _vox2tract_has_joint_align(vt_sess)
     need_align = alignment_mode != "none" or apply_silence_mask
     has_custom_aligner = (
         LOCAL_MODEL_MANAGER.is_enabled("Vox2Align-Lite v2")
@@ -787,66 +911,84 @@ def analyze_waveform_onnx(
         )
     )
     v2_sess = None
+    v2_is_m33 = False
     if need_align and not use_joint_align:
         if (alignment_mode == "guided" and not joint_align) or LOCAL_MODEL_MANAGER.is_enabled("Vox2Align-Lite v2"):
             v2_sess, _ = LOCAL_MODEL_MANAGER.require_session("Vox2Align-Lite v2", device=device)
-
-    f0_hz, vm_f0 = extract_swift_f0_50hz(w, fmin=46.875, fmax=2093.75, num_frames=n_f)
-    f0_norm = normalize_f0_m27(f0_hz)
-    f0_align_norm = normalize_f0_m27(np.clip(f0_hz, 55.0, 550.0))
+            v2_is_m33 = is_vox2align_m33_session(v2_sess)
 
     t_net = time.perf_counter()
+    ac165_full: Optional[np.ndarray] = None
+    pc4_full: Optional[np.ndarray] = None
+    m33_phys_raw: Optional[np.ndarray] = None
     cached_full_mel: Optional[np.ndarray] = None
     joint_align_outputs: Optional[Tuple[np.ndarray, ...]] = None
-    if n_f <= 240:
-        if use_joint_align:
-            tr17, pr1, gl8, h_bb, joint_align_outputs, cached_full_mel, actual_dev = _run_vox2tract_joint_chunk(
-                w, f0_norm, device=device
-            )
-        else:
-            tr17, pr1, gl8, h_bb, cached_full_mel, actual_dev = run_vox2tract_chunk(w, f0_norm, device=device)
-        m27_norm = _pack_m27_norm(tr17, f0_norm[None, :], pr1, gl8)
-        m27_norm_for_v2 = _pack_m27_norm(tr17, f0_align_norm[None, :], pr1, gl8)
+    h_bb: Optional[np.ndarray] = None
+    m27_norm_for_v2: Optional[np.ndarray] = None
+
+    if vt_is_m33:
+        f0_hz, vm_f0 = extract_m33_wide_f0_np(w)
+        ac165_full = extract_m33_acoustic_165_np(w)
+        pc4_full = compute_m33_pitch_cues_np(w, f0_hz, vm_f0)
+        _, m33_phys_raw, f0_hz, vm_f0, ac165_full, pc4_full = run_vox2tract_m33_session(
+            vt_sess, w, f0_hz=f0_hz, voiced=vm_f0, ac_full=ac165_full, pc_full=pc4_full,
+        )
+        m27_raw = m33_phys_to_m27_dpa(m33_phys_raw, f0_hz)
     else:
-        chunks = ofr.plan_silence_chunks(w, sr=ofr.SAMPLE_RATE_16K, max_chunk_sec=4.8, min_chunk_sec=1.6, target_chunk_sec=3.8)
-        ctx_f = 20
-        h_parts, m_parts, mv2_parts = [], [], []
-        j_parts: List[List[np.ndarray]] = [[] for _ in range(len(_JOINT_ALIGN_OUT_NAMES))]
-        for ch in chunks:
-            f0_i = int(ch["start_16k"]) // ofr.HOP_SAMPLES_16K
-            f1_i = int(ch["end_16k"]) // ofr.HOP_SAMPLES_16K
-            if f1_i <= f0_i:
-                continue
-            cf0 = max(0, f0_i - ctx_f)
-            cf1 = min(n_f, f1_i + ctx_f)
+        f0_hz, vm_f0 = extract_swift_f0_50hz(w, fmin=46.875, fmax=2093.75, num_frames=n_f)
+        f0_norm = normalize_f0_m27(f0_hz)
+        f0_align_norm = normalize_f0_m27(np.clip(f0_hz, 55.0, 550.0))
+        if n_f <= 240:
             if use_joint_align:
-                tr_c, pr_c, gl_c, h_c, j_c, _, actual_dev = _run_vox2tract_joint_chunk(
-                    w[cf0 * ofr.HOP_SAMPLES_16K : cf1 * ofr.HOP_SAMPLES_16K],
-                    f0_norm[cf0:cf1],
-                    device=device,
+                tr17, pr1, gl8, h_bb, joint_align_outputs, cached_full_mel, actual_dev = _run_vox2tract_joint_chunk(
+                    w, f0_norm, device=device
                 )
             else:
-                tr_c, pr_c, gl_c, h_c, _, actual_dev = run_vox2tract_chunk(
-                    w[cf0 * ofr.HOP_SAMPLES_16K : cf1 * ofr.HOP_SAMPLES_16K],
-                    f0_norm[cf0:cf1],
-                    device=device,
-                )
-                j_c = None
-            s_off = f0_i - cf0
-            s_end = s_off + (f1_i - f0_i)
-            h_parts.append(h_c[:, s_off:s_end])
-            m_parts.append(_pack_m27_norm(tr_c[:, s_off:s_end], f0_norm[None, f0_i:f1_i], pr_c[:, s_off:s_end], gl_c[:, s_off:s_end]))
-            mv2_parts.append(_pack_m27_norm(tr_c[:, s_off:s_end], f0_align_norm[None, f0_i:f1_i], pr_c[:, s_off:s_end], gl_c[:, s_off:s_end]))
-            if j_c is not None:
-                for ji, arr_j in enumerate(j_c):
-                    j_parts[ji].append(arr_j[:, s_off:s_end])
-        h_bb = np.concatenate(h_parts, axis=1)
-        m27_norm = np.concatenate(m_parts, axis=1)
-        m27_norm_for_v2 = np.concatenate(mv2_parts, axis=1)
-        if use_joint_align and j_parts[0]:
-            joint_align_outputs = tuple(np.concatenate(parts, axis=1) for parts in j_parts)
+                tr17, pr1, gl8, h_bb, cached_full_mel, actual_dev = run_vox2tract_chunk(w, f0_norm, device=device)
+            m27_norm = _pack_m27_norm(tr17, f0_norm[None, :], pr1, gl8)
+            m27_norm_for_v2 = _pack_m27_norm(tr17, f0_align_norm[None, :], pr1, gl8)
+        else:
+            chunks = ofr.plan_silence_chunks(w, sr=ofr.SAMPLE_RATE_16K, max_chunk_sec=4.8, min_chunk_sec=1.6, target_chunk_sec=3.8)
+            ctx_f = 20
+            h_parts, m_parts, mv2_parts = [], [], []
+            j_parts: List[List[np.ndarray]] = [[] for _ in range(len(_JOINT_ALIGN_OUT_NAMES))]
+            for ch in chunks:
+                f0_i = int(ch["start_16k"]) // ofr.HOP_SAMPLES_16K
+                f1_i = int(ch["end_16k"]) // ofr.HOP_SAMPLES_16K
+                if f1_i <= f0_i:
+                    continue
+                cf0 = max(0, f0_i - ctx_f)
+                cf1 = min(n_f, f1_i + ctx_f)
+                if use_joint_align:
+                    tr_c, pr_c, gl_c, h_c, j_c, _, actual_dev = _run_vox2tract_joint_chunk(
+                        w[cf0 * ofr.HOP_SAMPLES_16K : cf1 * ofr.HOP_SAMPLES_16K],
+                        f0_norm[cf0:cf1],
+                        device=device,
+                    )
+                else:
+                    tr_c, pr_c, gl_c, h_c, _, actual_dev = run_vox2tract_chunk(
+                        w[cf0 * ofr.HOP_SAMPLES_16K : cf1 * ofr.HOP_SAMPLES_16K],
+                        f0_norm[cf0:cf1],
+                        device=device,
+                    )
+                    j_c = None
+                s_off = f0_i - cf0
+                s_end = s_off + (f1_i - f0_i)
+                h_parts.append(h_c[:, s_off:s_end])
+                m_parts.append(_pack_m27_norm(tr_c[:, s_off:s_end], f0_norm[None, f0_i:f1_i], pr_c[:, s_off:s_end], gl_c[:, s_off:s_end]))
+                mv2_parts.append(_pack_m27_norm(tr_c[:, s_off:s_end], f0_align_norm[None, f0_i:f1_i], pr_c[:, s_off:s_end], gl_c[:, s_off:s_end]))
+                if j_c is not None:
+                    for ji, arr_j in enumerate(j_c):
+                        j_parts[ji].append(arr_j[:, s_off:s_end])
+            h_bb = np.concatenate(h_parts, axis=1)
+            m27_norm = np.concatenate(m_parts, axis=1)
+            m27_norm_for_v2 = np.concatenate(mv2_parts, axis=1)
+            if use_joint_align and j_parts[0]:
+                joint_align_outputs = tuple(np.concatenate(parts, axis=1) for parts in j_parts)
+        m27_raw = denormalize_m27(m27_norm[0])
     t_vt = time.perf_counter()
 
+    m33_align_vocab: Optional[Dict[str, Any]] = None
     if joint_align_outputs is not None:
         syl_lp = _log_softmax(joint_align_outputs[0][0], axis=-1)
         frame_lp = _log_softmax(joint_align_outputs[1][0], axis=-1)
@@ -855,7 +997,22 @@ def analyze_waveform_onnx(
         sp_p = _sigmoid(joint_align_outputs[4][0])
         tone_p = _softmax(joint_align_outputs[5][0], axis=-1)
         lang_p = _softmax(joint_align_outputs[6][0], axis=-1)
+    elif v2_sess is not None and v2_is_m33:
+        if ac165_full is None:
+            ac165_full = extract_m33_acoustic_165_np(w)
+        if pc4_full is None:
+            pc4_full = compute_m33_pitch_cues_np(w, f0_hz, vm_f0)
+        m33_out = run_vox2align_m33_session(v2_sess, ac165_full, pc4_full, lang=lang)
+        m33_align_vocab = load_vox2align_m33_vocab(LOCAL_MODEL_MANAGER.active_path("Vox2Align-Lite v2"))
+        syl_lp = np.zeros((n_f, 415), dtype=np.float32)
+        frame_lp = _log_softmax(m33_out["phone_frame_logits"], axis=-1)
+        ctc_lp = _log_softmax(m33_out["phone_ctc_logits"], axis=-1)
+        bnd_p = _sigmoid(m33_out["bnd_logits"])
+        sp_p = _sigmoid(m33_out["speech_logit"])
+        tone_p = np.zeros((n_f, 8), dtype=np.float32)
+        lang_p = _softmax(m33_out["lang_logits"], axis=-1)
     elif v2_sess is not None:
+        assert h_bb is not None and m27_norm_for_v2 is not None
         v2_out_names = [
             "zh_syl_ctc_logits", "phone_frame_logits", "phone_ctc_logits",
             "boundary_logits", "speech_mask_logit", "tone_logits", "lang_logits",
@@ -923,8 +1080,11 @@ def analyze_waveform_onnx(
         lang_p = np.zeros((n_f, 3), dtype=np.float32)
     t_al = time.perf_counter()
 
-    m27_raw = denormalize_m27(m27_norm[0])
     m27_masked, smooth_gate = apply_speech_mask_to_m27(m27_raw, sp_p)
+    m33_phys_masked: Optional[np.ndarray] = None
+    if m33_phys_raw is not None:
+        g_col = smooth_gate[: len(m33_phys_raw), None]
+        m33_phys_masked = (g_col * m33_phys_raw + (1.0 - g_col) * REST_M33_PHYS[None, :]).astype(np.float32)
 
     sil_idx = sp_p < 0.35
     if int(np.sum(sil_idx)) >= 3:
@@ -968,7 +1128,14 @@ def analyze_waveform_onnx(
         for ia, ib in islands:
             if ib - ia < 3:
                 continue
-            if float(lang_p[ia:ib, ALANG_ZH].sum()) >= float(lang_p[ia:ib, ALANG_EN].sum()):
+            if v2_is_m33 and m33_align_vocab is not None:
+                isl_syls, isl_phs = _blind_decode_m33_narrow_island(
+                    frame_lp[ia:ib], bnd_p[ia:ib], sp_p[ia:ib], lang_p[ia:ib],
+                    m33_align_vocab["vocab"], m33_align_vocab["lang_names"], t_offset=ia,
+                )
+                syllables.extend(isl_syls)
+                phones.extend(isl_phs)
+            elif float(lang_p[ia:ib, ALANG_ZH].sum()) >= float(lang_p[ia:ib, ALANG_EN].sum()):
                 zh_syls, zh_phs, sc_loc = _decode_mandarin_blind_island(
                     syl_lp[ia:ib],
                     frame_lp[ia:ib],
@@ -1007,11 +1174,15 @@ def analyze_waveform_onnx(
         v2_file = LOCAL_MODEL_MANAGER.active_path("Vox2Tract-Lite").name
         align_ver = "joint-v4" if "v4" in v2_file.lower() else "joint-v3"
         align_step = 10000 if align_ver == "joint-v4" else 35000
+    elif v2_is_m33:
+        v2_file = LOCAL_MODEL_MANAGER.active_path("Vox2Align-Lite v2").name
+        align_ver = "m33-182"
+        align_step = 24000
     else:
         v2_file = LOCAL_MODEL_MANAGER.active_path("Vox2Align-Lite v2").name
         align_ver = "v2"
         align_step = 20000
-    return {
+    out_dict: Dict[str, Any] = {
         "ok": True,
         "mode": mode,
         "alignment_error": alignment_error,
@@ -1043,7 +1214,12 @@ def analyze_waveform_onnx(
         },
         "m27_phys": m27_masked if apply_silence_mask else m27_raw,
         "textgrid": tg_str,
-    }, actual_dev
+    }
+    if m33_phys_raw is not None:
+        out_dict["m33_phys"] = m33_phys_masked if (apply_silence_mask and m33_phys_masked is not None) else m33_phys_raw
+        out_dict["m33_f0_hz"] = f0_hz.astype(np.float32)
+        out_dict["m33_voiced"] = vm_f0.astype(np.float32)
+    return out_dict, actual_dev
 
 
 # ---------------------------------------------------------------------------

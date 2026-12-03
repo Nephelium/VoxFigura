@@ -1,0 +1,667 @@
+{
+  "schema": "voxfigura_m33_voqs_presets_v1",
+  "extracted_at": "2026-12-02T17:55:08.801504+00:00",
+  "model_source": "vox2tract_m33_stage4_r2_trill (vox2tract_m33_stage4_r2_trill)",
+  "columns": [
+    "PR",
+    "XB",
+    "XT",
+    "CA",
+    "LAG",
+    "RA",
+    "FL",
+    "DP",
+    "SKEW",
+    "REG",
+    "ASP_G",
+    "ASP_TILT",
+    "SHIM",
+    "LH"
+  ],
+  "presets": {
+    "modal": {
+      "recording_id": "main-T249",
+      "recording_title": "V · 常态浊声",
+      "duration_sec": 2.18,
+      "active_frames": [
+        24,
+        88
+      ],
+      "steady_frames": [
+        43,
+        69
+      ],
+      "median_f0_hz": 124.7,
+      "source14_phys_pa": [
+        1072.4,
+        0.042,
+        0.042,
+        0.016,
+        1.33,
+        0.93,
+        6.5,
+        0.0,
+        0.22,
+        0.01,
+        0.01,
+        0.08,
+        0.5,
+        0.08
+      ],
+      "source14_params": {
+        "PR": 1072.4,
+        "XB": 0.042,
+        "XT": 0.042,
+        "CA": 0.016,
+        "LAG": 1.33,
+        "RA": 0.93,
+        "FL": 6.5,
+        "DP": 0.0,
+        "SKEW": 0.22,
+        "REG": 0.01,
+        "ASP_G": 0.01,
+        "ASP_TILT": 0.08,
+        "SHIM": 0.5,
+        "LH": 0.08
+      }
+    },
+    "breathy": {
+      "recording_id": "main-T250",
+      "recording_title": "V̤ · 气声",
+      "duration_sec": 2.32,
+      "active_frames": [
+        42,
+        88
+      ],
+      "steady_frames": [
+        56,
+        74
+      ],
+      "median_f0_hz": 126.0,
+      "source14_phys_pa": [
+        1361.3,
+        0.074,
+        0.035,
+        0.068,
+        1.59,
+        0.21,
+        8.6,
+        0.0,
+        -0.02,
+        0.02,
+        0.47,
+        0.24,
+        1.6,
+        0.01
+      ],
+      "source14_params": {
+        "PR": 1361.3,
+        "XB": 0.074,
+        "XT": 0.035,
+        "CA": 0.068,
+        "LAG": 1.59,
+        "RA": 0.21,
+        "FL": 8.6,
+        "DP": 0.0,
+        "SKEW": -0.02,
+        "REG": 0.02,
+        "ASP_G": 0.47,
+        "ASP_TILT": 0.24,
+        "SHIM": 1.6,
+        "LH": 0.01
+      }
+    },
+    "pressed": {
+      "recording_id": "main-T256",
+      "recording_title": "V͈ · 挤喉发声/紧声",
+      "duration_sec": 1.82,
+      "active_frames": [
+        19,
+        67
+      ],
+      "steady_frames": [
+        33,
+        52
+      ],
+      "median_f0_hz": 105.2,
+      "source14_phys_pa": [
+        1076.1,
+        0.039,
+        0.039,
+        0.014,
+        1.37,
+        0.91,
+        6.7,
+        0.0,
+        0.23,
+        0.02,
+        0.01,
+        0.04,
+        0.7,
+        0.05
+      ],
+      "source14_params": {
+        "PR": 1076.1,
+        "XB": 0.039,
+        "XT": 0.039,
+        "CA": 0.014,
+        "LAG": 1.37,
+        "RA": 0.91,
+        "FL": 6.7,
+        "DP": 0.0,
+        "SKEW": 0.23,
+        "REG": 0.02,
+        "ASP_G": 0.01,
+        "ASP_TILT": 0.04,
+        "SHIM": 0.7,
+        "LH": 0.05
+      }
+    },
+    "creaky": {
+      "recording_id": "main-T257",
+      "recording_title": "V̰ · 嘎裂声",
+      "duration_sec": 2.92,
+      "active_frames": [
+        8,
+        131
+      ],
+      "steady_frames": [
+        45,
+        94
+      ],
+      "median_f0_hz": 62.8,
+      "source14_phys_pa": [
+        547.6,
+        0.031,
+        0.028,
+        0.004,
+        1.62,
+        0.76,
+        13.8,
+        0.61,
+        0.3,
+        0.01,
+        0.01,
+        -0.2,
+        1.2,
+        -0.01
+      ],
+      "source14_params": {
+        "PR": 547.6,
+        "XB": 0.031,
+        "XT": 0.028,
+        "CA": 0.004,
+        "LAG": 1.62,
+        "RA": 0.76,
+        "FL": 13.8,
+        "DP": 0.61,
+        "SKEW": 0.3,
+        "REG": 0.01,
+        "ASP_G": 0.01,
+        "ASP_TILT": -0.2,
+        "SHIM": 1.2,
+        "LH": -0.01
+      }
+    },
+    "falsetto": {
+      "recording_id": "main-T253",
+      "recording_title": "F · 假声",
+      "duration_sec": 2.88,
+      "active_frames": [
+        14,
+        122
+      ],
+      "steady_frames": [
+        46,
+        89
+      ],
+      "median_f0_hz": 487.4,
+      "source14_phys_pa": [
+        935.9,
+        0.045,
+        0.046,
+        0.02,
+        0.79,
+        0.67,
+        8.1,
+        0.0,
+        0.18,
+        0.59,
+        0.02,
+        0.02,
+        0.3,
+        0.03
+      ],
+      "source14_params": {
+        "PR": 935.9,
+        "XB": 0.045,
+        "XT": 0.046,
+        "CA": 0.02,
+        "LAG": 0.79,
+        "RA": 0.67,
+        "FL": 8.1,
+        "DP": 0.0,
+        "SKEW": 0.18,
+        "REG": 0.59,
+        "ASP_G": 0.02,
+        "ASP_TILT": 0.02,
+        "SHIM": 0.3,
+        "LH": 0.03
+      }
+    },
+    "whispery": {
+      "recording_id": "main-T251",
+      "recording_title": "Ṿ · 耳语声",
+      "duration_sec": 2.1,
+      "active_frames": [
+        6,
+        86
+      ],
+      "steady_frames": [
+        30,
+        62
+      ],
+      "median_f0_hz": 124.3,
+      "source14_phys_pa": [
+        1267.7,
+        0.074,
+        0.034,
+        0.07,
+        1.63,
+        0.19,
+        7.9,
+        0.01,
+        -0.03,
+        0.01,
+        0.41,
+        0.15,
+        0.9,
+        -0.03
+      ],
+      "source14_params": {
+        "PR": 1267.7,
+        "XB": 0.074,
+        "XT": 0.034,
+        "CA": 0.07,
+        "LAG": 1.63,
+        "RA": 0.19,
+        "FL": 7.9,
+        "DP": 0.01,
+        "SKEW": -0.03,
+        "REG": 0.01,
+        "ASP_G": 0.41,
+        "ASP_TILT": 0.15,
+        "SHIM": 0.9,
+        "LH": -0.03
+      }
+    },
+    "whisper": {
+      "recording_id": "main-T252",
+      "recording_title": "W · 耳语",
+      "duration_sec": 1.84,
+      "active_frames": [
+        8,
+        86
+      ],
+      "steady_frames": [
+        31,
+        62
+      ],
+      "median_f0_hz": null,
+      "source14_phys_pa": [
+        1099.7,
+        0.086,
+        0.052,
+        0.069,
+        1.83,
+        -0.07,
+        0.0,
+        0.0,
+        0.01,
+        0.0,
+        0.08,
+        -0.11,
+        0.0,
+        0.0
+      ],
+      "source14_params": {
+        "PR": 1099.7,
+        "XB": 0.086,
+        "XT": 0.052,
+        "CA": 0.069,
+        "LAG": 1.83,
+        "RA": -0.07,
+        "FL": 0.0,
+        "DP": 0.0,
+        "SKEW": 0.01,
+        "REG": 0.0,
+        "ASP_G": 0.08,
+        "ASP_TILT": -0.11,
+        "SHIM": 0.0,
+        "LH": 0.0
+      }
+    },
+    "creak": {
+      "recording_id": "supplement-S020",
+      "recording_title": "C · 嘎裂",
+      "duration_sec": 6.06,
+      "active_frames": [
+        9,
+        282
+      ],
+      "steady_frames": [
+        91,
+        200
+      ],
+      "median_f0_hz": 105.1,
+      "source14_phys_pa": [
+        590.1,
+        0.046,
+        0.047,
+        0.016,
+        1.77,
+        0.61,
+        15.5,
+        0.29,
+        0.3,
+        0.07,
+        0.03,
+        -0.26,
+        3.9,
+        -0.15
+      ],
+      "source14_params": {
+        "PR": 590.1,
+        "XB": 0.046,
+        "XT": 0.047,
+        "CA": 0.016,
+        "LAG": 1.77,
+        "RA": 0.61,
+        "FL": 15.5,
+        "DP": 0.29,
+        "SKEW": 0.3,
+        "REG": 0.07,
+        "ASP_G": 0.03,
+        "ASP_TILT": -0.26,
+        "SHIM": 3.9,
+        "LH": -0.15
+      }
+    },
+    "whispery_creaky": {
+      "recording_id": "supplement-S031",
+      "recording_title": "V̰̣ · 耳语嘎裂声",
+      "duration_sec": 2.66,
+      "active_frames": [
+        17,
+        127
+      ],
+      "steady_frames": [
+        50,
+        94
+      ],
+      "median_f0_hz": 62.1,
+      "source14_phys_pa": [
+        620.8,
+        0.064,
+        0.047,
+        0.045,
+        1.77,
+        0.15,
+        6.8,
+        0.48,
+        0.12,
+        0.04,
+        0.05,
+        -0.37,
+        0.4,
+        -0.09
+      ],
+      "source14_params": {
+        "PR": 620.8,
+        "XB": 0.064,
+        "XT": 0.047,
+        "CA": 0.045,
+        "LAG": 1.77,
+        "RA": 0.15,
+        "FL": 6.8,
+        "DP": 0.48,
+        "SKEW": 0.12,
+        "REG": 0.04,
+        "ASP_G": 0.05,
+        "ASP_TILT": -0.37,
+        "SHIM": 0.4,
+        "LH": -0.09
+      }
+    },
+    "whispery_falsetto": {
+      "recording_id": "supplement-S025",
+      "recording_title": "F̣ · 耳语假声",
+      "duration_sec": 2.34,
+      "active_frames": [
+        20,
+        97
+      ],
+      "steady_frames": [
+        43,
+        74
+      ],
+      "median_f0_hz": 326.1,
+      "source14_phys_pa": [
+        865.8,
+        0.052,
+        0.052,
+        0.031,
+        0.71,
+        0.67,
+        8.6,
+        0.01,
+        0.05,
+        0.56,
+        0.08,
+        0.06,
+        1.3,
+        -0.0
+      ],
+      "source14_params": {
+        "PR": 865.8,
+        "XB": 0.052,
+        "XT": 0.052,
+        "CA": 0.031,
+        "LAG": 0.71,
+        "RA": 0.67,
+        "FL": 8.6,
+        "DP": 0.01,
+        "SKEW": 0.05,
+        "REG": 0.56,
+        "ASP_G": 0.08,
+        "ASP_TILT": 0.06,
+        "SHIM": 1.3,
+        "LH": -0.0
+      }
+    },
+    "creaky_falsetto": {
+      "recording_id": "supplement-S026",
+      "recording_title": "F̰ · 嘎裂假声",
+      "duration_sec": 1.34,
+      "active_frames": [
+        0,
+        54
+      ],
+      "steady_frames": [
+        16,
+        38
+      ],
+      "median_f0_hz": 106.6,
+      "source14_phys_pa": [
+        982.3,
+        0.015,
+        0.015,
+        -0.005,
+        1.79,
+        0.79,
+        16.5,
+        0.44,
+        0.28,
+        0.06,
+        0.04,
+        -0.15,
+        44.2,
+        0.05
+      ],
+      "source14_params": {
+        "PR": 982.3,
+        "XB": 0.015,
+        "XT": 0.015,
+        "CA": -0.005,
+        "LAG": 1.79,
+        "RA": 0.79,
+        "FL": 16.5,
+        "DP": 0.44,
+        "SKEW": 0.28,
+        "REG": 0.06,
+        "ASP_G": 0.04,
+        "ASP_TILT": -0.15,
+        "SHIM": 44.2,
+        "LH": 0.05
+      }
+    },
+    "whispery_creaky_falsetto": {
+      "recording_id": "supplement-S033",
+      "recording_title": "F̰̣ · 耳语嘎裂假声",
+      "duration_sec": 2.4,
+      "active_frames": [
+        16,
+        104
+      ],
+      "steady_frames": [
+        42,
+        77
+      ],
+      "median_f0_hz": 276.6,
+      "source14_phys_pa": [
+        1062.4,
+        0.056,
+        0.039,
+        0.049,
+        1.5,
+        0.46,
+        9.5,
+        0.41,
+        0.1,
+        0.05,
+        0.17,
+        -0.24,
+        14.1,
+        -0.02
+      ],
+      "source14_params": {
+        "PR": 1062.4,
+        "XB": 0.056,
+        "XT": 0.039,
+        "CA": 0.049,
+        "LAG": 1.5,
+        "RA": 0.46,
+        "FL": 9.5,
+        "DP": 0.41,
+        "SKEW": 0.1,
+        "REG": 0.05,
+        "ASP_G": 0.17,
+        "ASP_TILT": -0.24,
+        "SHIM": 14.1,
+        "LH": -0.02
+      }
+    },
+    "raised_larynx": {
+      "recording_id": "main-T259",
+      "recording_title": "L̝ · 喉位偏高声",
+      "duration_sec": 2.18,
+      "active_frames": [
+        23,
+        85
+      ],
+      "steady_frames": [
+        41,
+        66
+      ],
+      "median_f0_hz": 122.9,
+      "source14_phys_pa": [
+        1023.9,
+        0.042,
+        0.042,
+        0.017,
+        1.34,
+        0.93,
+        7.0,
+        0.01,
+        0.22,
+        0.02,
+        0.01,
+        0.04,
+        1.1,
+        0.03
+      ],
+      "source14_params": {
+        "PR": 1023.9,
+        "XB": 0.042,
+        "XT": 0.042,
+        "CA": 0.017,
+        "LAG": 1.34,
+        "RA": 0.93,
+        "FL": 7.0,
+        "DP": 0.01,
+        "SKEW": 0.22,
+        "REG": 0.02,
+        "ASP_G": 0.01,
+        "ASP_TILT": 0.04,
+        "SHIM": 1.1,
+        "LH": 0.03
+      }
+    },
+    "lowered_larynx": {
+      "recording_id": "main-T260",
+      "recording_title": "L̞ · 喉位偏低声",
+      "duration_sec": 2.14,
+      "active_frames": [
+        19,
+        76
+      ],
+      "steady_frames": [
+        36,
+        59
+      ],
+      "median_f0_hz": 123.5,
+      "source14_phys_pa": [
+        980.0,
+        0.049,
+        0.048,
+        0.017,
+        1.26,
+        0.88,
+        8.8,
+        0.01,
+        0.19,
+        0.04,
+        0.01,
+        -0.11,
+        3.3,
+        -0.07
+      ],
+      "source14_params": {
+        "PR": 980.0,
+        "XB": 0.049,
+        "XT": 0.048,
+        "CA": 0.017,
+        "LAG": 1.26,
+        "RA": 0.88,
+        "FL": 8.8,
+        "DP": 0.01,
+        "SKEW": 0.19,
+        "REG": 0.04,
+        "ASP_G": 0.01,
+        "ASP_TILT": -0.11,
+        "SHIM": 3.3,
+        "LH": -0.07
+      }
+    }
+  }
+}

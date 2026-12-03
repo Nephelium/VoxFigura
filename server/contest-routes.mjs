@@ -314,6 +314,58 @@ async function handleZhihuContentDetail(req, res, urlObj) {
   return sendJson(res, 200, result);
 }
 
+async function handleZhidaChat(req, res) {
+  const secret = req.headers['x-zhihu-byok-secret']?.trim();
+  if (!secret) return sendJson(res, 401, { hint: '请在连接配置中填写个人 Access Secret。' });
+
+  let messages;
+  try {
+    messages = JSON.parse((await readBody(req, 256 * 1024)).toString('utf8'))?.messages;
+  } catch (err) {
+    return err instanceof SyntaxError
+      ? sendJson(res, 400, { hint: '直答请求须为 JSON。' })
+      : sendJson(res, 413, { hint: '直答请求过大或读取中断。' });
+  }
+  if (!Array.isArray(messages) || !messages.length || messages.at(-1)?.role !== 'user' ||
+      messages.some(m => !['user', 'assistant'].includes(m?.role) || typeof m.content !== 'string' || !m.content.trim())) {
+    return sendJson(res, 400, { hint: '请提供有效的对话和问题。' });
+  }
+
+  const cancel = new AbortController();
+  res.once('close', () => cancel.abort());
+  try {
+    const upstream = await fetch(ZHIHU_API_ROOT + '/v1/chat/completions', {
+      method: 'POST',
+      redirect: 'error',
+      signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(90000)]),
+      headers: {
+        Authorization: 'Bearer ' + secret,
+        'X-Request-Timestamp': String(Math.floor(Date.now() / 1000)),
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        model: 'zhida-fast-1p5', stream: false,
+        messages: messages.map(({ role, content }) => ({ role, content })),
+      }),
+    });
+    const data = await upstream.json().catch(() => null);
+    const code = data?.error?.code ?? data?.Code;
+    if (upstream.status === 429 || String(code) === '30001') {
+      return sendJson(res, 429, { hint: '知乎直答已达到频率或额度上限，请查看个人中心的用量统计。' });
+    }
+    if ([401, 403].includes(upstream.status) || code === 'model_not_found') {
+      return sendJson(res, 403, { hint: '请检查个人 Access Secret 以及该账号的直答模型权限。' });
+    }
+    const reply = data?.choices?.[0]?.message?.content;
+    if (!upstream.ok || data?.error || typeof reply !== 'string' || !reply.trim()) {
+      return sendJson(res, 502, { hint: '知乎直答未返回有效回答，请稍后重试。' });
+    }
+    return sendJson(res, 200, { reply });
+  } catch {
+    if (!res.destroyed) return sendJson(res, 502, { hint: '知乎直答连接失败或超时，请稍后重试。' });
+  }
+}
+
 async function handleZhihuQuota(req, res) {
   const { secret } = resolveZhihuSecret(req);
   const result = await fetchZhihuJson('/api/v1/quota', secret);
@@ -347,6 +399,7 @@ export function handleContestRequest(req, res, urlObj) {
   if (req.method === 'GET' && path === '/api/zhihu/recommendations') return handleZhihuRecommendations(req, res, urlObj);
   if (req.method === 'GET' && path === '/api/zhihu/answers') return handleZhihuAnswers(req, res, urlObj);
   if (req.method === 'GET' && path === '/api/zhihu/content-detail') return handleZhihuContentDetail(req, res, urlObj);
+  if (req.method === 'POST' && path === '/api/zhihu/zhida') return handleZhidaChat(req, res);
   if (req.method === 'GET' && path === '/api/zhihu/quota') return handleZhihuQuota(req, res);
 
   return false;

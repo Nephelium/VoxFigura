@@ -1,4 +1,6 @@
 <script setup lang="ts">
+import { referenceRegisterRatio } from './annotation-audio';
+import { referenceForClip, renderSpeakerF0 } from './annotation-reference-context';
 import { phoneTraits, stripDottedCirclePlaceholders } from "@/data/ipa-segments";
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import {
@@ -2356,9 +2358,14 @@ const effectiveSyllablesForF0 = computed(() => {
 // The displayed curve always uses the same pins as synthesis (annotation-audio.ts),
 // so what is drawn is what is heard. With the “钉住” capsule off, the unpinned
 // qTA rule curve is added as a faint comparison line (f0RulePath).
+const registerOptions = computed(() => {
+  const clip = activeClip.value;
+  const reference = clip && referenceForClip(store.project.value, clip, store.annotationTractFrames.value);
+  return { speechRegisterRatio: referenceRegisterRatio(fRefHz.value, renderSpeakerF0(), reference) };
+});
 const f0RuleEval = computed(() => {
   if (showF0Pins.value || !(store.project.value.f0_pins?.length)) return null;
-  const result = evaluateControlPitch(store.project.value, effectiveSyllablesForF0.value, totalDurationSmp.value, fRefHz.value, false);
+  const result = evaluateControlPitch(store.project.value, effectiveSyllablesForF0.value, totalDurationSmp.value, fRefHz.value, false, true, undefined, registerOptions.value);
   return result.ok ? result.value : null;
 });
 
@@ -2369,7 +2376,7 @@ const f0Eval = computed(() => {
     : boundaryPreview.value
       ? { ...store.project.value, f0_pins: boundaryPreview.value.f0_pins }
       : store.project.value;
-  const result = evaluateControlPitch(project, effectiveSyllablesForF0.value, totalDurationSmp.value, fRefHz.value, true);
+  const result = evaluateControlPitch(project, effectiveSyllablesForF0.value, totalDurationSmp.value, fRefHz.value, true, true, undefined, registerOptions.value);
   return result.ok ? result.value : null;
 });
 

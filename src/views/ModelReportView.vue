@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { triggerDownload } from '@/components/modals/download';
 import { computed, onBeforeUnmount, ref } from 'vue';
 import type { EChartsCoreOption } from 'echarts/core';
 import { APP_BRAND_NAME } from '@/data/app-branding';
@@ -117,13 +118,7 @@ onBeforeUnmount(() => {
 
 function downloadReportMd(): void {
   const blob = new Blob([buildTrainingReportMarkdown()], { type: 'text/markdown;charset=utf-8' });
-  const url = URL.createObjectURL(blob);
-  const a = document.createElement('a');
-  a.href = url;
-  a.download = 'VoxFigura_Batch2_Technical_Report.md';
-  a.click();
-  URL.revokeObjectURL(url);
-  store.pushToast('已导出最新模型训练与技术报告 Markdown', 'success');
+  triggerDownload(blob, 'VoxFigura_Batch2_Technical_Report.md');
 }
 
 async function copyCode(id: string, text: string): Promise<void> {

@@ -827,15 +827,12 @@ onBeforeUnmount(() => {
   font-size: 0.916667rem;
   white-space: nowrap;
   flex: none;
-  opacity: 0.84;
   transition:
     color var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-    background-color var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-    opacity var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
+    background-color var(--dur-fast) var(--ease-out-expo);
 }
 
 .workspace-tabs .nav-github-link:hover {
-  opacity: 1;
   color: var(--accent);
   background: var(--header-selected-bg);
 }
@@ -846,8 +843,8 @@ onBeforeUnmount(() => {
 }
 
 .workspace-tabs .nav-github-link > .nav-art {
-  width: 18px;
-  height: 18px;
+  width: 24px;
+  height: 24px;
 }
 
 @container desktop (max-width: 1620px) {

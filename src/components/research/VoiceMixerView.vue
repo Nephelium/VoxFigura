@@ -80,6 +80,13 @@ const persistedLocalBaselineCache = new Map<string, Blob>();
 const persistedCompareExpanded = persistedRef(false);
 const persistedAbActiveSlot = persistedRef<'orig' | 'recon' | 'out'>('out');
 const persistedDualActiveSlot = persistedRef<'a' | 'b' | 'out'>('out');
+const persistedLiveSource14 = persistedRef<number[]>([]);
+const persistedAdvF0Enabled = persistedRef(false);
+const persistedAdvF0Mode = persistedRef<'semitones' | 'target_hz'>('semitones');
+const persistedAdvF0Shift = persistedRef('');
+const persistedAdvF0TargetHz = persistedRef('');
+const persistedAdvVoicelessEnabled = persistedRef(false);
+const persistedAdvIsVoiceless = persistedRef(false);
 let persistedF0SyncedOnce = false;
 </script>
 
@@ -102,6 +109,7 @@ import MixerAlignPanel from './MixerAlignPanel.vue';
 import MixerAudioInput from './MixerAudioInput.vue';
 import MixerAudioPlayer from './MixerAudioPlayer.vue';
 import MixerIntervalCompare from './MixerIntervalCompare.vue';
+import MixerGlottisAdvancedPanel from './MixerGlottisAdvancedPanel.vue';
 import MixerPrepModal, { type PrepSaveSlotResult, type PrepSlotId } from './MixerPrepModal.vue';
 import MixerPresetHoverCard, { type HoverAnchorRect } from './MixerPresetHoverCard.vue';
 import { buildSegmentPlateauKnots, countAnnotatedSegments, extractIntervalTiers } from './mixer-prep-utils';
@@ -123,9 +131,16 @@ import {
   normalizeMixerPreset,
   parsePresetTitle,
   parseTextGridContent,
+  resolvePresetSource14Pa,
   type MixerGroup,
   type MixerPreset,
 } from './voice-mixer';
+import {
+  M33_NEUTRAL_SOURCE14_PA,
+  areSource14Equal,
+  cloneSource14,
+  validateSource14Pa,
+} from './voice-mixer-m33';
 
 const store = useWorkbenchStore();
 const controller = new AbortController();
@@ -179,15 +194,26 @@ const spectrogramBusy = ref(false);
 const currentSpectrogram = shallowRef<HTMLCanvasElement | null>(null);
 let specSeq = 0;
 
-// Default to Neural (Tract2Vox-Lite) on local ONNX CPU.
+// Default to Neural (Tract2Vox-M33 24kHz / Tract2Vox-Lite) on local ONNX CPU.
 const synth = persistedSynth;
 const device = persistedDevice;
+const isM33Mode = computed(() => meta.value?.engine_mode === 'm33' || meta.value?.source_dim === 14);
 const synthOptions = computed(() =>
   (meta.value?.synthesizers ?? []).map((item) => ({
     value: item.id,
-    label: voiceRenderLabels[item.id as VoiceRenderMode] ?? item.label,
+    label: isM33Mode.value ? item.label : (voiceRenderLabels[item.id as VoiceRenderMode] ?? item.label),
   })),
 );
+
+const advancedOpen = ref(false);
+const liveSource14 = persistedLiveSource14;
+const advF0Enabled = persistedAdvF0Enabled;
+const advF0Mode = persistedAdvF0Mode;
+const advF0Shift = persistedAdvF0Shift;
+const advF0TargetHz = persistedAdvF0TargetHz;
+const advVoicelessEnabled = persistedAdvVoicelessEnabled;
+const advIsVoiceless = persistedAdvIsVoiceless;
+const advancedSaveError = ref('');
 
 const working = ref<'render' | 'preset' | null>(null);
 const error = ref('');
@@ -260,12 +286,39 @@ const allPresets = computed(() => (meta.value?.presets ?? []).map(normalizeMixer
 const availablePresets = computed(() =>
   allPresets.value.filter((item) => !isMixerPresetDisabled(item) && !isMixerPresetExperimental(item)),
 );
+const builtinAvailablePresets = computed(() => availablePresets.value.filter((item) => item.builtin));
+const customPresets = computed(() => allPresets.value.filter((item) => !item.builtin));
 const experimentalPresets = computed(() =>
-  allPresets.value.filter((item) => !isMixerPresetDisabled(item) && isMixerPresetExperimental(item)),
+  allPresets.value.filter((item) => item.builtin && !isMixerPresetDisabled(item) && isMixerPresetExperimental(item)),
 );
 const disabledPresets = computed(() => allPresets.value.filter((item) => isMixerPresetDisabled(item)));
 const preset = computed(() => allPresets.value.find((item) => item.id === presetId.value));
 const isExperimentalSelected = computed(() => isMixerPresetExperimental(preset.value));
+const baseSource14 = computed<number[]>(() =>
+  cloneSource14(resolvePresetSource14Pa(preset.value) ?? M33_NEUTRAL_SOURCE14_PA),
+);
+const isAdvancedDirty = computed(() => {
+  if (liveSource14.value.length !== 14) return false;
+  if (!areSource14Equal(liveSource14.value, baseSource14.value)) return true;
+  const p = preset.value;
+  if (!p) return false;
+  if (advF0Enabled.value !== Boolean(p.default_f0_coupling)) return true;
+  if (advF0Enabled.value) {
+    if (advF0Mode.value === 'target_hz') {
+      const curHz = Number(advF0TargetHz.value);
+      if (Number.isFinite(curHz) && p.f0_target_hz != null && Math.abs(curHz - p.f0_target_hz) > 0.5) return true;
+      if (p.f0_target_hz == null && advF0TargetHz.value.trim() !== '') return true;
+    } else {
+      const curSt = Number(advF0Shift.value);
+      if (Number.isFinite(curSt) && Math.abs(curSt - (p.f0_shift_semitones ?? 0)) > 0.05) return true;
+    }
+  }
+  if (advVoicelessEnabled.value && advIsVoiceless.value !== Boolean(p.is_voiceless_target)) return true;
+  return false;
+});
+const canLoadClipSteady = computed(() =>
+  Boolean(audio.value.preset?.analysis?.steady_source14_pa?.length === 14),
+);
 const f0Recommendation = computed(() => preset.value?.f0_target_hz
   ? `目标约 ${preset.value.f0_target_hz} Hz`
   : formatSemitoneShift(preset.value?.f0_shift_semitones ?? 0),
@@ -287,11 +340,11 @@ const f0ControlHint = computed(() => {
 });
 const hoveredPreset = shallowRef<MixerPreset | null>(null);
 const hoverAnchorRect = shallowRef<HoverAnchorRect | null>(null);
-const customPresetCount = computed(() => allPresets.value.filter((item) => !item.builtin).length);
+const customPresetCount = computed(() => customPresets.value.length);
 const dualGroups = computed<MixerGroup[]>(() => {
   const raw = meta.value?.groups ?? [];
   const normalized = raw.map((g) => {
-    if (g.id === 'glottis') return { ...g, label: '声门发声类型 (8维)' };
+    if (g.id === 'glottis' && !isM33Mode.value) return { ...g, label: '声门发声类型 (8维)' };
     if (g.id === 'timing') return { ...TIMING_PROSODY_GROUP, ...g, is_timing: true, requires_alignment: true };
     return g;
   });
@@ -459,7 +512,9 @@ async function loadMetadata() {
   metaError.value = '';
   try {
     const next = await mixerRequest<MixerMeta>(undefined, controller.signal);
-    if (next.model_source !== 'project_bundle') throw new Error('请重启工作台引擎以加载项目内的模型包。');
+    if (next.model_source !== 'project_bundle' && next.model_source !== 'm33_bundle') {
+      throw new Error('请重启工作台引擎以加载项目内的模型包。');
+    }
     meta.value = next;
     device.value = 'cpu';
     if (!next.synthesizers.some((item) => item.id === synth.value)) {
@@ -473,6 +528,8 @@ async function loadMetadata() {
     if (!persistedF0SyncedOnce || presetReset) {
       syncPresetF0Coupling(presetId.value);
       persistedF0SyncedOnce = true;
+    } else if (liveSource14.value.length !== 14) {
+      syncAdvancedFromPreset(presetId.value);
     }
   } catch (cause) {
     if (!controller.signal.aborted) metaError.value = cause instanceof Error ? cause.message : '本地引擎未连接';
@@ -492,6 +549,25 @@ function selectDiplophoniaMode(nextMode: DiplophoniaMode) {
   const opt = DIPLOPHONIA_MODE_OPTIONS.find((item) => item.id === nextMode);
   if (opt) settings.value.preset.diplophoniaRatio = opt.defaultRatio;
   clearOutput('preset');
+}
+
+function syncAdvancedFromPreset(nextId: string) {
+  const item = allPresets.value.find((p) => p.id === nextId);
+  if (!item) return;
+  liveSource14.value = cloneSource14(resolvePresetSource14Pa(item) ?? M33_NEUTRAL_SOURCE14_PA);
+  advF0Enabled.value = Boolean(item.default_f0_coupling);
+  if (typeof item.f0_target_hz === 'number' && Number.isFinite(item.f0_target_hz)) {
+    advF0Mode.value = 'target_hz';
+    advF0TargetHz.value = String(item.f0_target_hz);
+    advF0Shift.value = item.f0_shift_semitones ? String(item.f0_shift_semitones) : '';
+  } else {
+    advF0Mode.value = 'semitones';
+    advF0Shift.value = item.f0_shift_semitones ? String(item.f0_shift_semitones) : '';
+    advF0TargetHz.value = '';
+  }
+  advVoicelessEnabled.value = Boolean(item.is_voiceless_target);
+  advIsVoiceless.value = Boolean(item.is_voiceless_target);
+  advancedSaveError.value = '';
 }
 
 function syncPresetF0Coupling(nextId: string) {
@@ -516,6 +592,133 @@ function syncPresetF0Coupling(nextId: string) {
   }
   shift.value = '';
   shiftError.value = '';
+  syncAdvancedFromPreset(nextId);
+}
+
+function resetAdvancedToBase() {
+  syncAdvancedFromPreset(presetId.value);
+  clearOutput('preset');
+}
+
+function loadClipSteadyIntoAdvanced() {
+  const steady = audio.value.preset?.analysis?.steady_source14_pa;
+  if (!steady || steady.length !== 14) return;
+  liveSource14.value = cloneSource14(steady);
+  advancedSaveError.value = '';
+  clearOutput('preset');
+  statusNote.value = '已将当前录音中间 40% 稳态 14 维声门参数载入高级声门参数弹窗，可微调单个参数做对比实验';
+}
+
+function editCustomPreset(item: MixerPreset) {
+  if (working.value || item.builtin || !isM33Mode.value) return;
+  if (presetId.value !== item.id) {
+    presetId.value = item.id;
+  } else {
+    syncAdvancedFromPreset(item.id);
+  }
+  advancedOpen.value = true;
+}
+
+function buildAdvancedOptionalFields(): { ok: true; fields: Record<string, unknown> } | { ok: false; message: string } {
+  const srcErr = validateSource14Pa(liveSource14.value);
+  if (srcErr) return { ok: false, message: srcErr };
+  const fields: Record<string, unknown> = {
+    source14_phys_pa: liveSource14.value.map((v) => Number(v.toFixed(4))),
+    default_f0_coupling: advF0Enabled.value,
+    is_voiceless_target: advVoicelessEnabled.value ? advIsVoiceless.value : false,
+  };
+  if (advF0Enabled.value) {
+    if (advF0Mode.value === 'target_hz') {
+      const hz = Number(advF0TargetHz.value);
+      if (!advF0TargetHz.value.trim() || !Number.isFinite(hz) || hz < 20 || hz > 1200) {
+        return { ok: false, message: '目标基频须在 20 至 1200 Hz 之间' };
+      }
+      fields.f0_target_hz = Number(hz.toFixed(1));
+      fields.f0_shift_semitones = 0;
+    } else {
+      const st = advF0Shift.value.trim() === '' ? 0 : Number(advF0Shift.value);
+      if (!Number.isFinite(st) || st < -24 || st > 24) {
+        return { ok: false, message: '基频半音偏移须在 -24 至 +24 st 之间' };
+      }
+      fields.f0_shift_semitones = Number(st.toFixed(2));
+      fields.f0_target_hz = null;
+    }
+  } else {
+    fields.f0_shift_semitones = 0;
+    fields.f0_target_hz = null;
+  }
+  return { ok: true, fields };
+}
+
+async function saveNewCustomPreset(payload: { label: string }) {
+  if (!meta.value || working.value) return;
+  const parsed = buildAdvancedOptionalFields();
+  if (!parsed.ok) {
+    advancedSaveError.value = parsed.message;
+    return;
+  }
+  advancedSaveError.value = '';
+  working.value = 'preset';
+  error.value = '';
+  try {
+    const result = await mixerRequest<{ preset: MixerPreset }>(
+      {
+        action: 'save_preset',
+        label: payload.label.trim(),
+        ...parsed.fields,
+      },
+      controller.signal,
+    );
+    meta.value = { ...meta.value, presets: [...meta.value.presets, result.preset] };
+    presetId.value = result.preset.id;
+    syncAdvancedFromPreset(result.preset.id);
+    statusNote.value = `已保存自定义预设：${result.preset.label}`;
+  } catch (cause) {
+    if (!controller.signal.aborted) {
+      const msg = cause instanceof Error ? cause.message : '保存自定义预设失败';
+      advancedSaveError.value = msg;
+      error.value = msg;
+    }
+  } finally {
+    working.value = null;
+  }
+}
+
+async function updateExistingCustomPreset(payload: { presetId: string; label: string }) {
+  if (!meta.value || working.value) return;
+  const parsed = buildAdvancedOptionalFields();
+  if (!parsed.ok) {
+    advancedSaveError.value = parsed.message;
+    return;
+  }
+  advancedSaveError.value = '';
+  working.value = 'preset';
+  error.value = '';
+  try {
+    const result = await mixerRequest<{ preset: MixerPreset }>(
+      {
+        action: 'update_preset',
+        preset_id: payload.presetId,
+        label: payload.label.trim(),
+        ...parsed.fields,
+      },
+      controller.signal,
+    );
+    meta.value = {
+      ...meta.value,
+      presets: meta.value.presets.map((item) => (item.id === result.preset.id ? result.preset : item)),
+    };
+    syncAdvancedFromPreset(result.preset.id);
+    statusNote.value = `已更新自定义预设：${result.preset.label}`;
+  } catch (cause) {
+    if (!controller.signal.aborted) {
+      const msg = cause instanceof Error ? cause.message : '更新自定义预设失败';
+      advancedSaveError.value = msg;
+      error.value = msg;
+    }
+  } finally {
+    working.value = null;
+  }
 }
 
 watch(presetId, (nextId) => {
@@ -696,15 +899,32 @@ function validateShiftInput() {
     return;
   }
   const n = Number(raw);
-  if (!Number.isFinite(n) || n < -12 || n > 12) {
-    shiftError.value = '半音偏移须在 -12 至 +12 st 之间';
+  const limit = isM33Mode.value ? 24 : 12;
+  if (!Number.isFinite(n) || n < -limit || n > limit) {
+    shiftError.value = `半音偏移须在 -${limit} 至 +${limit} st 之间`;
   } else {
     shiftError.value = '';
   }
 }
 
 watch(shift, validateShiftInput);
-watch([() => audio.value.preset, presetId, shift, () => settings.value.preset], () => clearOutput('preset'), { deep: true });
+watch(
+  [
+    () => audio.value.preset,
+    presetId,
+    shift,
+    () => settings.value.preset,
+    liveSource14,
+    advF0Enabled,
+    advF0Mode,
+    advF0Shift,
+    advF0TargetHz,
+    advVoicelessEnabled,
+    advIsVoiceless,
+  ],
+  () => clearOutput('preset'),
+  { deep: true },
+);
 watch([() => audio.value.a, () => audio.value.b, enabled, align, grids, deltaGroups, () => settings.value.dual], () => clearOutput('dual'), { deep: true });
 watch([synth, synthesisGainMode], () => {
   clearOutput('preset');
@@ -1002,12 +1222,40 @@ async function render() {
       audio_gain: synthesisGainMode.value,
       include_baseline: true,
     };
+    const advUseCustomF0 = mode.value === 'preset' && isM33Mode.value && advF0Enabled.value && shift.value.trim() === '';
+    let advTargetHz: number | null = null;
+    let advShiftVal: number | null = null;
+    if (advUseCustomF0) {
+      if (advF0Mode.value === 'target_hz' && advF0TargetHz.value.trim() !== '') {
+        const hz = Number(advF0TargetHz.value);
+        if (!Number.isFinite(hz) || hz < 20 || hz > 1200) {
+          error.value = '高级面板目标基频须在 20 至 1200 Hz 之间';
+          working.value = null;
+          return;
+        }
+        advTargetHz = Number(hz.toFixed(1));
+      } else if (advF0Mode.value === 'semitones' && advF0Shift.value.trim() !== '') {
+        const st = Number(advF0Shift.value);
+        if (!Number.isFinite(st) || st < -24 || st > 24) {
+          error.value = '高级面板半音偏移须在 -24 至 +24 st 之间';
+          working.value = null;
+          return;
+        }
+        advShiftVal = Number(st.toFixed(2));
+      }
+    }
+    const effectiveF0Coupling =
+      mode.value === 'preset' && isM33Mode.value
+        ? Boolean(setup.value.f0 || advF0Enabled.value)
+        : setup.value.f0;
     const effectiveShift =
       shift.value.trim() !== ''
         ? Number(shift.value)
-        : setup.value.f0 && preset.value?.default_f0_coupling && !preset.value.f0_target_hz
-          ? preset.value.f0_shift_semitones
-          : null;
+        : advShiftVal !== null
+          ? advShiftVal
+          : effectiveF0Coupling && preset.value?.default_f0_coupling && !preset.value.f0_target_hz && advTargetHz === null
+            ? preset.value.f0_shift_semitones
+            : null;
     const useDualAnchors = Boolean(
       (needsAlignedGrids.value || timingEnabled.value) && grids.value.a && grids.value.b && matchedAnchorCount.value > 0,
     );
@@ -1017,7 +1265,13 @@ async function render() {
             action: 'render_preset',
             preset_id: presetId.value,
             knots: nodes.value,
+            f0_coupling: effectiveF0Coupling,
             f0_shift_semitones: effectiveShift,
+            ...(advTargetHz !== null ? { f0_target_hz: advTargetHz } : {}),
+            ...(isM33Mode.value && liveSource14.value.length === 14 && !areSource14Equal(liveSource14.value, baseSource14.value)
+              ? { custom_source14_pa: liveSource14.value.map((v) => Number(v.toFixed(4))) }
+              : {}),
+            ...(isM33Mode.value && advVoicelessEnabled.value ? { is_voiceless_target: advIsVoiceless.value } : {}),
             creak_irregularity: Number((settings.value.preset.creakIrregularity / 100).toFixed(2)),
             ...(isDiplophoniaMixerPreset(preset.value)
               ? {
@@ -1196,7 +1450,7 @@ function isEditableElement(target: EventTarget | null): boolean {
 }
 
 function handleWindowKeydown(ev: KeyboardEvent) {
-  if (store.researchTab.value !== 'mixer' || prepOpen.value || isEditableElement(ev.target)) return;
+  if (store.researchTab.value !== 'mixer' || prepOpen.value || advancedOpen.value || isEditableElement(ev.target)) return;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.code === 'Space' && !(ev.target instanceof HTMLButtonElement)) {
     const candidates =
@@ -1513,16 +1767,22 @@ onBeforeUnmount(() => {
 
           <section class="panel mx-card mx-grow" data-tour="mixer-presets">
             <header class="p-head">
-              <span>2 · 选择目标发声类型预设</span>
+              <span>2 · 目标发声态与声门调节</span>
               <span class="muted mono mx-head-meta">
-                {{ customPresetCount ? `含 ${customPresetCount} 自定义 · 悬停看曲线` : '悬停查看 VoQS 曲线' }}
+                {{ isM33Mode ? 'M33 · 14 维 · 悬停看曲线' : '悬停查看 VoQS 曲线' }}
               </span>
             </header>
             <div class="p-body mx-preset-body">
               <template v-if="meta">
-                <div class="mx-preset-grid" role="radiogroup" aria-label="目标发声类型预设">
+                <!-- Section A: Built-in VoQS Reference Phonations -->
+                <div class="mx-sec-bar">
+                  <span class="mx-sec-title">标准 VoQS 发声态</span>
+                  <span class="muted mono mx-sec-count">{{ builtinAvailablePresets.length + experimentalPresets.length }} 项</span>
+                </div>
+
+                <div class="mx-preset-grid" role="radiogroup" aria-label="标准 VoQS 发声态">
                   <div
-                    v-for="item in availablePresets"
+                    v-for="item in builtinAvailablePresets"
                     :key="item.id"
                     class="mx-preset-card"
                     :class="{
@@ -1552,7 +1812,6 @@ onBeforeUnmount(() => {
                         <span
                           class="mx-f0-tag mono"
                           :class="{
-                            custom: !item.builtin,
                             'auto-f0': item.default_f0_coupling,
                             exp: Boolean(item.larynx_hy_delta_cm || isDiplophoniaMixerPreset(item)),
                           }"
@@ -1567,30 +1826,17 @@ onBeforeUnmount(() => {
                           "
                         >
                           {{
-                            !item.builtin
-                              ? '自定义'
-                              : isDiplophoniaMixerPreset(item)
-                                ? `双频 ${(item.id === presetId ? settings.preset.diplophoniaRatio : (item.default_diplophonia_ratio ?? 0.73)).toFixed(2)}×`
-                                : item.larynx_hy_delta_cm
-                                  ? `HY ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${item.larynx_hy_delta_cm.toFixed(1)}`
-                                  : item.f0_target_hz
-                                    ? `约 ${item.f0_target_hz} Hz`
-                                    : item.default_f0_coupling
-                                      ? `${formatSemitoneShift(item.f0_shift_semitones)} ${item.f0_shift_semitones < 0 ? '降调' : '升调'}`
-                                      : formatSemitoneShift(item.f0_shift_semitones)
+                            isDiplophoniaMixerPreset(item)
+                              ? `双频 ${(item.id === presetId ? settings.preset.diplophoniaRatio : (item.default_diplophonia_ratio ?? 0.73)).toFixed(2)}×`
+                              : item.larynx_hy_delta_cm
+                                ? `LH ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${(item.source14_phys_pa?.[13] ?? item.larynx_hy_delta_cm).toFixed(2)}`
+                                : item.f0_target_hz
+                                  ? `约 ${item.f0_target_hz} Hz`
+                                  : item.default_f0_coupling
+                                    ? `${formatSemitoneShift(item.f0_shift_semitones)} ${item.f0_shift_semitones < 0 ? '降调' : '升调'}`
+                                    : formatSemitoneShift(item.f0_shift_semitones)
                           }}
                         </span>
-                        <button
-                          v-if="!item.builtin"
-                          type="button"
-                          class="mx-preset-del"
-                          title="删除自定义发声类型预设"
-                          aria-label="删除自定义预设"
-                          :disabled="!!working || deletingPresetId === item.id"
-                          @click.stop="removeCustomPreset(item.id)"
-                        >
-                          <IconSvg name="close" :size="10" />
-                        </button>
                       </div>
                     </div>
                   </div>
@@ -1651,7 +1897,7 @@ onBeforeUnmount(() => {
                         >
                           {{
                             item.larynx_hy_delta_cm
-                              ? `HY ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${item.larynx_hy_delta_cm.toFixed(1)}`
+                              ? `LH ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${(item.source14_phys_pa?.[13] ?? item.larynx_hy_delta_cm).toFixed(2)}`
                               : item.f0_target_hz
                                 ? `约 ${item.f0_target_hz} Hz`
                                 : formatSemitoneShift(item.f0_shift_semitones)
@@ -1677,6 +1923,114 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                 </details>
+
+                <!-- Section B: Separated User Custom Presets -->
+                <div class="mx-custom-section">
+                  <div class="mx-sec-bar">
+                    <span class="mx-sec-title">我的自定义预设</span>
+                    <span class="muted mono mx-sec-count">
+                      {{ customPresetCount ? `${customPresetCount} 项 · 可改名/改参数` : '暂无' }}
+                    </span>
+                  </div>
+
+                  <div
+                    v-if="customPresets.length"
+                    class="mx-preset-grid"
+                    role="radiogroup"
+                    aria-label="我的自定义发声预设"
+                  >
+                    <div
+                      v-for="item in customPresets"
+                      :key="item.id"
+                      class="mx-preset-card mx-custom-card"
+                      :class="{
+                        active: item.id === presetId,
+                        disabled: !!working,
+                      }"
+                      role="radio"
+                      tabindex="0"
+                      :aria-checked="item.id === presetId"
+                      :aria-disabled="!!working"
+                      @click="selectPreset(item)"
+                      @mouseenter="showPresetHover(item, $event)"
+                      @mouseleave="clearPresetHover"
+                      @focus="showPresetHover(item, $event)"
+                      @blur="clearPresetHover"
+                      @keydown.enter.prevent="selectPreset(item)"
+                      @keydown.space.prevent="selectPreset(item)"
+                    >
+                      <div class="mx-preset-top">
+                        <div class="mx-preset-names">
+                          <strong>{{ item.label }}</strong>
+                          <span class="mx-preset-en">
+                            {{
+                              item.default_f0_coupling
+                                ? item.f0_target_hz
+                                  ? `预设 · 约 ${item.f0_target_hz} Hz`
+                                  : `预设 · ${formatSemitoneShift(item.f0_shift_semitones)}`
+                                : item.is_voiceless_target
+                                  ? '预设 · 含清音段'
+                                  : isM33Mode
+                                    ? '自定义 14 维'
+                                    : '自定义 9 维'
+                            }}
+                          </span>
+                        </div>
+                        <div class="mx-preset-badges">
+                          <button
+                            v-if="isM33Mode"
+                            type="button"
+                            class="mx-preset-act"
+                            title="打开高级声门参数弹窗，修改该预设名称与声门参数"
+                            aria-label="编辑自定义预设"
+                            :disabled="!!working"
+                            @click.stop="editCustomPreset(item)"
+                          >
+                            <IconSvg name="sliders" :size="11" />
+                          </button>
+                          <button
+                            type="button"
+                            class="mx-preset-del"
+                            title="删除自定义发声类型预设"
+                            aria-label="删除自定义预设"
+                            :disabled="!!working || deletingPresetId === item.id"
+                            @click.stop="removeCustomPreset(item.id)"
+                          >
+                            <IconSvg name="close" :size="10" />
+                          </button>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                  <p v-else class="mx-custom-empty">
+                    可在下方「高级声门参数调节」弹窗中自定义组合并命名保存，或直接复刻当前录音。
+                  </p>
+                </div>
+
+                <!-- Section C: Modal 14-dim Advanced Glottis Parameter Studio (M33 only) -->
+                <div v-if="isM33Mode">
+                  <MixerGlottisAdvancedPanel
+                    v-model:open="advancedOpen"
+                    v-model="liveSource14"
+                    :base-source14="baseSource14"
+                    :selected-preset="preset ?? null"
+                    :is-dirty="isAdvancedDirty"
+                    :can-load-clip-steady="canLoadClipSteady"
+                    v-model:f0-option-enabled="advF0Enabled"
+                    v-model:f0-option-mode="advF0Mode"
+                    v-model:f0-shift-semitones="advF0Shift"
+                    v-model:f0-target-hz="advF0TargetHz"
+                    v-model:voiceless-option-enabled="advVoicelessEnabled"
+                    v-model:is-voiceless-target="advIsVoiceless"
+                    :disabled="!!working || !meta"
+                    :saving="working === 'preset'"
+                    :save-error="advancedSaveError"
+                    @reset-to-base="resetAdvancedToBase"
+                    @load-clip-steady="loadClipSteadyIntoAdvanced"
+                    @save-new-preset="saveNewCustomPreset"
+                    @update-existing-preset="updateExistingCustomPreset"
+                  />
+                </div>
               </template>
               <div v-else class="mx-stack">
                 <p class="muted">连接本地引擎后即可载入内置及自定义发声类型预设。</p>
@@ -1691,7 +2045,11 @@ onBeforeUnmount(() => {
                   <label
                     class="mx-extract-label"
                     for="mx-custom-preset"
-                    title="录一段自己的特殊发声（如气声、紧声或方言嗓音），提取其中间 40% 稳态帧的声门特征存成预设；之后换其他录音时点击该预设即可把这段嗓音套用过去"
+                    :title="
+                      isM33Mode
+                        ? '录一段自己的特殊发声（如气声、紧声或方言嗓音），提取其中间 40% 稳态帧的 M33 14 维声门参数存成预设；之后换其他录音时点击该预设即可套用'
+                        : '录一段自己的特殊发声（如气声、紧声或方言嗓音），提取其中间 40% 稳态帧的声门参数存成预设；之后换其他录音时点击该预设即可套用'
+                    "
                   >
                     <span>复刻当前录音为新预设</span>
                     <IconSvg name="info" :size="12" />
@@ -1705,7 +2063,11 @@ onBeforeUnmount(() => {
                     class="inp"
                     maxlength="40"
                     placeholder="起个名称，如「我的气声」套用到别的录音"
-                    title="提取当前录音有效语音段中间 40% 稳态帧的 9 维声门参数中位数，保存为可复用的个人发声预设"
+                    :title="
+                      isM33Mode
+                        ? '提取当前录音有效语音段中间 40% 稳态帧的 M33 14 维声门参数中位数，保存为可复用的个人发声预设'
+                        : '提取当前录音有效语音段中间 40% 稳态帧的声门参数中位数，保存为可复用的个人发声预设'
+                    "
                     :disabled="!!working"
                   />
                   <button
@@ -1999,7 +2361,7 @@ onBeforeUnmount(() => {
                 @mouseleave="clearPresetHover"
               >
                 <IconSvg name="info" :size="11" />
-                <span>当前：{{ parsePresetTitle(preset.label).zh }}</span>
+                <span>当前：{{ parsePresetTitle(preset.label).zh }}{{ isAdvancedDirty ? '（已微调）' : '' }}</span>
               </span>
               <span v-else-if="mode === 'dual'" class="tree-tag">
                 已启用 {{ activeEnabled.length }} 条曲线
@@ -2641,7 +3003,12 @@ onBeforeUnmount(() => {
       </main>
     </div>
 
-    <MixerPresetHoverCard :preset="hoveredPreset" :anchor-rect="hoverAnchorRect" />
+    <MixerPresetHoverCard
+      :preset="hoveredPreset"
+      :anchor-rect="hoverAnchorRect"
+      :override-source14="hoveredPreset && preset && hoveredPreset.id === preset.id && isAdvancedDirty ? liveSource14 : null"
+      :is-modified="Boolean(hoveredPreset && preset && hoveredPreset.id === preset.id && isAdvancedDirty)"
+    />
 
     <MixerPrepModal
       :open="prepOpen"
@@ -3030,12 +3397,13 @@ onBeforeUnmount(() => {
   color: var(--muted);
 }
 
+.mx-preset-act,
 .mx-preset-del {
-  width: 17px;
-  height: 17px;
+  width: 19px;
+  height: 19px;
   padding: 0;
   border: 0;
-  border-radius: 4px;
+  border-radius: var(--r-ctrl);
   background: transparent;
   color: var(--muted);
   display: grid;
@@ -3043,9 +3411,55 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 
+.mx-preset-act:hover {
+  background: color-mix(in srgb, var(--accent) 18%, transparent);
+  color: var(--accent);
+}
+
 .mx-preset-del:hover {
   background: color-mix(in srgb, var(--danger) 18%, transparent);
   color: var(--danger);
+}
+
+.mx-sec-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.mx-sec-title {
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+.mx-sec-count {
+  font-size: 0.71rem;
+}
+
+.mx-custom-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 8px;
+  margin-top: 2px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 88%, transparent);
+}
+
+.mx-custom-card {
+  border-color: color-mix(in srgb, var(--teal) 36%, var(--panel-border));
+}
+
+.mx-custom-empty {
+  margin: 0;
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px dashed color-mix(in srgb, var(--panel-border) 84%, transparent);
+  background: color-mix(in srgb, var(--app) 42%, transparent);
+  font-size: 0.74rem;
+  line-height: 1.42;
+  color: var(--muted);
 }
 
 .mx-extract-box {
@@ -3289,9 +3703,9 @@ onBeforeUnmount(() => {
   color: var(--danger);
 }
 
-/* Right Main Stage: Curve Panel */
+/* Right Main Stage: Curve Panel (fixed plot height, never stretches with left rail) */
 .mx-curve-panel {
-  flex: 1 0 auto;
+  flex: none;
   min-height: 0;
 }
 
@@ -3390,7 +3804,7 @@ onBeforeUnmount(() => {
 
 /* Curve Plot Frame */
 .mx-plot-frame {
-  flex: 1 0 auto;
+  flex: none;
   min-height: 0;
   height: auto;
   display: flex;
@@ -3402,9 +3816,10 @@ onBeforeUnmount(() => {
 
 .mx-canvas-host {
   position: relative;
-  flex: 1 0 auto;
-  height: clamp(190px, 24vh, 275px);
-  min-height: 180px;
+  flex: none;
+  height: clamp(220px, 28vh, 330px);
+  min-height: 200px;
+  max-height: 360px;
   width: 100%;
   overflow: hidden;
   border-radius: calc(var(--r-ctrl) - 1px) calc(var(--r-ctrl) - 1px) 0 0;

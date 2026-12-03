@@ -146,6 +146,17 @@ describe('动态时间序列长表 CSV 导出 (50 Hz 逐帧与音段 10 等分�
       ],
     };
 
+    const exportRows = (grid?: typeof textGrid) => buildM27ReconstructionTimeSeriesCsv({ rows50HzPa, mode: '50hz', textGrid: grid });
+    const unknown = exportRows();
+    if (!unknown.ok) throw new Error(unknown.hint);
+    const fields = unknown.csv.split('\n')[1].split(',');
+    expect(fields.slice(9, 12)).toEqual(['', '', '1']);
+    expect(exportRows({ ...textGrid, xmax: 2 }).ok).toBe(false);
+    expect(exportRows({ ...textGrid, tiers: [...textGrid.tiers].reverse() })).toEqual(exportRows(textGrid));
+    const wordsOnly = exportRows({ ...textGrid, tiers: textGrid.tiers.slice(0, 1) });
+    expect(wordsOnly.ok && wordsOnly.csv.split('\n')[1].split(',')[9]).toBe('');
+    const norm = buildM27ReconstructionTimeSeriesCsv({ rows50HzPa, mode: 'norm10', textGrid });
+    expect(norm.ok && norm.csv.split('\n')[10].split(',')[13]).toBe(String(Math.round(0.12 * 48000) - 1));
     const res50 = buildM27ReconstructionTimeSeriesCsv({
       rows50HzPa,
       mode: '50hz',

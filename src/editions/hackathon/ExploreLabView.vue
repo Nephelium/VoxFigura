@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { publicAssetUrl } from '@/utils/asset-url';
 import {
   VtlLiveStreamPlayer,
   renderHeldVoice,
@@ -10,7 +11,7 @@ import type { KanshanExploreSnapshot } from './kanshan-ai';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { EXPLORE_SPLITTERS } from '@/data/splitter-layout';
-import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { defaultVtlTransport } from '@vocalcut/model-adapters';
 import {
@@ -40,7 +41,7 @@ import VocalTractViewport from '@/components/common/VocalTractViewport.vue';
 import KanshanCompanion from './KanshanCompanion.vue';
 import TransferFunctionChart from '@/components/explore/TransferFunctionChart.vue';
 
-import { readModelSounds, readZhihuHits, sanitizeZhihuHtml, asPlainText, zhihuContentIdentity, zhihuContentUrl,
+import { renderReaderMarks, type ReaderMark, readModelSounds, readZhihuHits, sanitizeZhihuHtml, asPlainText, zhihuContentIdentity, zhihuContentUrl,
   type ModelSound, type ZhihuContentType, type ZhihuHit, type ZhihuResult } from './zhihu-content';
 import { preloadPtbIpaPresets, resolvePtbIpaPose } from '@/data/ptb-ipa-presets';
 import { loadDefaultIpaPoses } from '@/data/ipa-pose-sets';
@@ -56,6 +57,9 @@ import { readAuthorEntry, zhihuProfileUrl, type ZhihuAuthorIdentity } from './zh
 import { hasBlockedKeyword, readZhihuKeywords, splitZhihuEntries } from './zhihu-keyword-preferences.mjs';
 import { applyPeakAudioGain, measureAudioBufferPeak, MIN_NORMALIZE_PEAK, PEAK_AUDIO_TARGET, synthesisGainMode, voiceRenderLabels, voiceRenderMode } from '@/data/voice-renderer';
 import { samplePair } from '@/components/phonetic-card/samples';
+import { predictSpeechProsody } from '@/data/prosody-model';
+import { trackFrameAt } from '@/components/research/annotation-edit';
+import { tractArray19ToRecord } from '@/stores/workbench';
 import * as session from './session';
 import { accessSecret } from './session';
 import ExploreExport from './ExploreExport.vue';
@@ -122,6 +126,13 @@ const voiceSourceOptions: SelectOption[] = [
   { value: 'physical', label: voiceRenderLabels.physical },
 ];
 const credOpen = ref(false);
+const secretInput = ref<HTMLInputElement | null>(null);
+async function openZhihuConnection(): Promise<void> {
+  closePreferences();
+  credOpen.value = true;
+  await nextTick();
+  secretInput.value?.focus();
+}
 const showSearchList = ref(false);
 const activeLiveHit = ref<ZhihuHit | null>(null);
 const rawLiveAnswers = ref<ZhihuHit[]>([]);
@@ -138,6 +149,135 @@ const sourceLink = ref('');
 const nextAnswerOffset = ref<number | null>(null);
 const selectedSourceIpa = ref('');
 const modelSounds = ref<ModelSound[]>([]);
+const annotationsBySource = ref<Record<string, ReaderMark[]>>({});
+const readerKey = computed(() => JSON.stringify([selectedSource.value?.id, fullSource.value ? 'body' : 'excerpt']));
+const undoMarks = new Map<string, ReaderMark[][]>();
+const activeMark = ref<ReaderMark | null>(null);
+function changeMarks(marks: ReaderMark[]) {
+  const key = readerKey.value;
+  const history = undoMarks.get(key) ?? [];
+  history.push(manualSounds.value);
+  undoMarks.set(key, history);
+  annotationsBySource.value[key] = marks;
+}
+const manualSounds = computed(() => annotationsBySource.value[readerKey.value] ?? []);
+const manualQuote = ref('');
+const manualIpa = ref('');
+const manualInput = ref<HTMLInputElement | null>(null);
+const articleBody = ref<HTMLElement | null>(null);
+const animatedSide = ref<'A' | 'B'>('A');
+const animatedPose = shallowRef<ReturnType<typeof tractArray19ToRecord> | null>(null);
+const displayPoseA = computed(() => (animatedSide.value === 'A' && animatedPose.value) || poseA.value);
+const displayPoseB = computed(() => (animatedSide.value === 'B' && animatedPose.value) || poseB.value);
+const contrastIpa = ref('');
+const syllableSpeeds = [
+  { label: '慢速', duration: 1.6 },
+  { label: '常速', duration: 1 },
+  { label: '快速', duration: 0.75 },
+] as const;
+const sourceDurationScale = ref(1);
+let sourceAudioScale = 1;
+let contrastAudioScale = 1;
+const contrastLabel = computed(() => contrastIpa.value ? '[' + contrastIpa.value + ']' : activeCase.value.labelB);
+function readerOffset(range: Range) {
+  const prefix = range.cloneRange();
+  prefix.selectNodeContents(articleBody.value!);
+  prefix.setEnd(range.startContainer, range.startOffset);
+  return prefix.toString().length;
+}
+async function beginManual(event: MouseEvent) {
+  if (event.button !== 0) return;
+  const sel = window.getSelection();
+  const body = articleBody.value;
+  if (!sel?.rangeCount || sel.isCollapsed || !body?.contains(sel.anchorNode) || !body.contains(sel.focusNode)) return;
+  const range = sel.getRangeAt(0);
+  const text = range.toString();
+  const quote = text.trim();
+  if (!quote || quote.length > 124) return;
+  if ([...body.querySelectorAll('a,button,.katex,video')].some(el => range.intersectsNode(el))) return;
+  const start = readerOffset(range) + text.length - text.trimStart().length;
+  activeMark.value = { start, quote, ipa: '' };
+  manualQuote.value = quote;
+  manualIpa.value = quote.replace(/^\[|\]$/g, '');
+  sel.removeAllRanges();
+  body.focus({ preventScroll: true });
+  if (readModelSounds(JSON.stringify([{quote, ipa: manualIpa.value}]), quote).length) {
+    saveManual();
+  } else {
+    manualIpa.value = '';
+    await nextTick();
+    manualInput.value?.focus();
+  }
+}
+function saveManual(listen = false) {
+  const target = activeMark.value;
+  if (!target) return;
+  const match = readModelSounds(JSON.stringify([{quote: target.quote, ipa: manualIpa.value}]), target.quote)[0];
+  if (!match) { sourceMessage.value = '请输入可识别的国际音标。'; return; }
+  const mark = { ...match, start: target.start };
+  changeMarks([...manualSounds.value.filter(s => s.start !== mark.start), mark]);
+  activeMark.value = mark;
+  manualQuote.value = '';
+  sourceMessage.value = '已标注 ' + mark.quote;
+  articleBody.value?.focus({preventScroll: true});
+  if (listen) void selectSourceSound(mark.ipa, mark.quote);
+}
+function onReaderKey(event: KeyboardEvent) {
+  if (event.isComposing || event.altKey || event.shiftKey) return;
+  const undo = (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'z';
+  const mark = activeMark.value;
+  if (!undo && (event.ctrlKey || event.metaKey || !mark?.ipa || !['1','2','Backspace'].includes(event.key))) return;
+  event.preventDefault();
+  event.stopPropagation();
+  if (event.repeat) return;
+  if (undo) {
+    const previous = undoMarks.get(readerKey.value)?.pop();
+    if (previous) {
+      annotationsBySource.value[readerKey.value] = previous;
+      activeMark.value = null;
+      manualQuote.value = '';
+      sourceMessage.value = '已撤销上一次标注修改。';
+    }
+  } else if (mark) {
+    if (event.key === 'Backspace') {
+      changeMarks([...manualSounds.value.filter(s => s.start !== mark.start), { ...mark, ipa: '' }]);
+      activeMark.value = null;
+      sourceMessage.value = '已删除此处标注。';
+    } else if (event.key === '1') {
+      void selectSourceSound(mark.ipa, mark.quote);
+    } else {
+      void auditionSource({ipa: mark.ipa, phones: splitIpaToPhonemes(mark.ipa)}, true, 'B');
+    }
+  }
+  articleBody.value?.focus({preventScroll: true});
+}
+function clearContrast() {
+  stopPhonation();
+  contrastIpa.value = '';
+  session.exploreContrastAudio.value = null;
+  store.exploreMode.value = 'single';
+  overlayListenSide.value = 'A';
+  const c = activeCase.value;
+  poseB.value = extractTractFromExplorePose(c.poseB);
+  extrasB.value = cloneTractExtras(c.extrasB);
+  store.exploreCompareIpaB.value = c.ipaB ?? c.ipa;
+  store.exploreCompareLabelB.value = c.labelB;
+  applyMorph(0);
+  void syncCompareStatesToStore();
+}
+function pinContrast() {
+  if (!sourceSound.value || !session.exploreSourceAudio.value) return;
+  contrastIpa.value = sourceSound.value.ipa;
+  session.exploreContrastAudio.value = session.exploreSourceAudio.value;
+  contrastAudioScale = sourceAudioScale;
+  poseB.value = { ...poseA.value };
+  extrasB.value = cloneTractExtras(extrasA.value);
+  store.exploreCompareLabelB.value = '原文音 B';
+  store.exploreCompareIpaB.value = '[' + contrastIpa.value + ']';
+  store.exploreMode.value = 'compare';
+  overlayListenSide.value = 'A';
+  void syncCompareStatesToStore();
+}
 const annotationModel = ref('');
 const sourceLabel = computed(() => {
   if (fullSource.value) return '本人授权正文';
@@ -147,12 +287,13 @@ const sourceLabel = computed(() => {
   if (selected.origin === 'hot') return '知乎热榜摘要';
   return '知乎搜索摘录';
 });
+const selectedExcerpt = computed(() => selectedSource.value?.fullSummary ?? selectedSource.value?.summary ?? '');
 const sourceText = computed(() => fullSource.value
-  ? asPlainText(sanitizeZhihuHtml(fullSource.value.body, false)) : selectedSource.value?.summary ?? '');
-const sourceHtml = computed(() => sanitizeZhihuHtml(
-  fullSource.value?.body ?? selectedSource.value?.summary ?? '',
+  ? asPlainText(sanitizeZhihuHtml(fullSource.value.body, false)) : selectedExcerpt.value);
+const sourceHtml = computed(() => renderReaderMarks(sanitizeZhihuHtml(
+  fullSource.value?.body ?? selectedExcerpt.value,
   true, modelSounds.value, !fullSource.value,
-));
+), manualSounds.value));
 const modelConfigured = computed(() => !!(store.aiToolsApiKey.value.trim() && store.aiToolsBaseUrl.value.trim() && store.aiToolsModel.value.trim()));
 const confirmModelAnalysis = ref(false);
 const modelBusy = ref(false);
@@ -451,7 +592,7 @@ function resolveAuthorProfile(url: string, signal: AbortSignal): Promise<ZhihuAu
   const pending = profileRequests.get(url);
   if (pending) return pending;
   profileStatus.value.set(url, 'loading');
-  const request = fetch(`/api/zhihu/profile?url=${encodeURIComponent(url)}`, { signal })
+  const request = fetch(publicAssetUrl(`/api/zhihu/profile?url=${encodeURIComponent(url)}`), { signal })
     .then(async response => {
       if (!response.ok) return undefined;
       const json = await response.json() as { ok?: boolean; author?: unknown };
@@ -587,6 +728,9 @@ function selectExploreCase(idx: number): void {
     demoRafId = null;
   }
   selectedSourceIpa.value = '';
+  session.exploreSourceAudio.value = null;
+  session.exploreContrastAudio.value = null;
+  contrastIpa.value = '';
   sourceSound.value = null;
   store.exploreUsesSourcePose.value = false;
   activeCaseIndex.value = idx;
@@ -629,6 +773,8 @@ function clearDetail(): void {
   modelRequest = null;
   modelBusy.value = false;
   confirmModelAnalysis.value = false;
+  manualQuote.value = '';
+  activeMark.value = null;
   modelSounds.value = [];
   annotationModel.value = '';
   fullSource.value = null;
@@ -638,6 +784,7 @@ function clearDetail(): void {
 }
 
 function clearSourceSelection(): void {
+  if (sourceSound.value) selectExploreCase(activeCaseIndex.value);
   sourceSequence++;
   if (sourceSound.value) stopPhonation();
   activeLiveHit.value = null;
@@ -662,7 +809,7 @@ function zhihuError(code: ZhihuResult['code']): string {
 
 async function requestZhihu(path: string, body?: object): Promise<ZhihuResult> {
   const headers = store.getZhihuHeaders();
-  const resp = await fetch(path, body === undefined ? { headers } : {
+  const resp = await fetch(publicAssetUrl(path), body === undefined ? { headers } : {
     method: 'POST', headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body),
   });
   if (!resp.headers.get('content-type')?.includes('application/json')) {
@@ -762,9 +909,6 @@ async function readOwnedLink(input = sourceLink.value): Promise<void> {
   dailySearch.value = false;
   rawSearchHits.value = [];
   await pickSearchHit({ id: key, title: '', type, origin: 'link', author: '', voteupCount: null, url: url.href, summary: '' });
-  if (type !== 'question' && accessSecret.value.trim() && selectedSource.value?.id === key) {
-    await fetchOwnedDetail(selectedSource.value);
-  }
 }
 
 async function loadQuestionAnswers(offset = 0): Promise<void> {
@@ -811,11 +955,12 @@ async function pickSearchHit(hit: ZhihuHit): Promise<void> {
   activeLiveHit.value = hit;
   showSearchList.value = false;
   if (hit.type === 'question') await loadQuestionAnswers();
+  else if (accessSecret.value.trim()) await fetchOwnedDetail(hit);
 }
 
 async function analyzeSourceSounds(): Promise<void> {
   if (!modelConfigured.value || !confirmModelAnalysis.value || !sourceText.value || modelBusy.value) return;
-  const text = sourceText.value.slice(0, 24000);
+  const text = fullSource.value ? sourceText.value.slice(0, 24000) : sourceText.value;
   const model = store.aiToolsModel.value;
   const controller = new AbortController();
   modelRequest = controller;
@@ -823,7 +968,7 @@ async function analyzeSourceSounds(): Promise<void> {
   modelBusy.value = true;
   sourceMessage.value = 'AI 正在定位文中提到的发音。';
   try {
-    const response = await fetch('/api/ai/chat', {
+    const response = await fetch(publicAssetUrl('/api/ai/chat'), {
       method: 'POST', signal: controller.signal,
       headers: { 'Content-Type': 'application/json', 'X-LLM-BYOK-Key': store.aiToolsApiKey.value,
         'X-LLM-BYOK-Base-Url': store.aiToolsBaseUrl.value },
@@ -852,18 +997,32 @@ async function analyzeSourceSounds(): Promise<void> {
   }
 }
 
-async function applySourceSound(event: MouseEvent): Promise<void> {
-  const ipa = event.target instanceof Element
-    ? event.target.closest<HTMLButtonElement>('button[data-ipa]')?.dataset.ipa : undefined;
-  if (!ipa || !selectedSource.value) return;
+function applySourceSound(event: MouseEvent): void {
+  const button = event.target instanceof Element ? event.target.closest<HTMLButtonElement>('button[data-ipa]') : null;
+  if (!button?.dataset.ipa) return;
+  const range = document.createRange();
+  range.selectNodeContents(button);
+  const ipa = button.dataset.ipa;
+  const quote = button.textContent || ipa;
+  activeMark.value = { start: readerOffset(range), quote, ipa };
+  manualQuote.value = '';
+  button.focus({preventScroll: true});
+  if (sourceSound.value) void auditionSource({ipa, phones: splitIpaToPhonemes(ipa)}, false, 'preview');
+  else void selectSourceSound(ipa, quote);
+}
+
+async function selectSourceSound(ipa: string, label: string): Promise<void> {
+  if (!selectedSource.value) return;
   const phones = splitIpaToPhonemes(ipa);
   if (!phones.length) return;
   const sound = { ipa, phones };
+  session.exploreSourceAudio.value = null;
+  overlayListenSide.value = 'A';
   sourceSound.value = sound;
   store.exploreUsesSourcePose.value = true;
   selectedSourceIpa.value = ipa;
-  store.exploreMode.value = 'single';
-  store.exploreWordLabel.value = selectedSource.value.title || '原文发音';
+  store.exploreMode.value = contrastIpa.value ? 'compare' : 'single';
+  store.exploreWordLabel.value = label;
   store.exploreIpaLabel.value = `[${ipa}]`;
   morphPct.value = 0;
   store.exploreMorphPct.value = 0;
@@ -872,8 +1031,28 @@ async function applySourceSound(event: MouseEvent): Promise<void> {
   await auditionSource(sound, true);
 }
 
-async function auditionSource(sound: NonNullable<typeof sourceSound.value>, updatePose = false): Promise<void> {
+function animateSourceAudio(buffer: AudioBuffer, audio: AudioContext, node: AudioBufferSourceNode, side: 'A' | 'B') {
+  animatedSide.value = side;
+  const frames = store.synthesisInfo(buffer)?.tractFrames;
+  if (frames?.length) {
+    const start = audio.currentTime;
+    let previous = -1;
+    const animate = () => {
+      if (liveVoice?.source !== node) return;
+      const frame = trackFrameAt(frames, Math.min(1, (audio.currentTime - start) / node.buffer!.duration));
+      if (frame && previous !== frame.u) {
+        previous = frame.u;
+        animatedPose.value = tractArray19ToRecord(frame.params);
+      }
+      requestAnimationFrame(animate);
+    };
+    requestAnimationFrame(animate);
+  }
+}
+
+async function auditionSource(sound: NonNullable<typeof sourceSound.value>, updatePose = false, side: 'A' | 'B' | 'preview' = 'A'): Promise<void> {
   stopPhonation();
+  const durationScale = sourceDurationScale.value;
   const controller = new AbortController();
   sourceAudioRequest = controller;
   const { signal } = controller;
@@ -888,17 +1067,19 @@ async function auditionSource(sound: NonNullable<typeof sourceSound.value>, upda
     await audio.resume();
     signal.throwIfAborted();
     const posesReady = Promise.all([preloadPtbIpaPresets(speaker), loadDefaultIpaPoses()]);
+    let previewPose: ReturnType<typeof resolvePtbIpaPose> | undefined;
     if (updatePose) {
       await posesReady;
       signal.throwIfAborted();
       const ordered = [...sound.phones.filter(p => phoneTraits(p).vowel || phoneTraits(p).syllabic), ...sound.phones];
       const preview = ordered.find(p => !resolvePtbIpaPose(p, speaker).isFallback);
-      if (preview) {
+      if (preview) previewPose = resolvePtbIpaPose(preview, speaker);
+      if (previewPose && side === 'A') {
         sourceSound.value = { ...sound, preview };
-        const pose = resolvePtbIpaPose(preview, speaker);
+        const pose = previewPose;
         poseA.value = { ...pose.params };
         extrasA.value = cloneTractExtras(pose.extras);
-        void store.applyIpaPose(preview, speaker);
+        applyMorph(0);
         void syncCompareStatesToStore();
       }
     }
@@ -911,10 +1092,28 @@ async function auditionSource(sound: NonNullable<typeof sourceSound.value>, upda
       await posesReady;
       signal.throwIfAborted();
       const phrase = phone && !phoneTraits(phone).vowel
-        ? buildQuickIpaClip({ symbol: phone, category: 'consonant', nameZh: phone }, speaker, voiceId)
-        : buildSourcePronunciation(sound.ipa, speaker, voiceId, f0Hz);
+        ? buildQuickIpaClip({ symbol: phone, category: 'consonant', nameZh: phone }, speaker, voiceId, durationScale)
+        : buildSourcePronunciation(sound.ipa, speaker, voiceId, f0Hz, durationScale);
+      if (!phone && !Object.values(phrase.syllables).some(s => s.tone_levels)) {
+        const predicted = await predictSpeechProsody('[' + sound.phones.join(' ') + ']', speaker, 1, 'auto', f0Hz);
+        signal.throwIfAborted();
+        // Fit the predicted melody to the source articulation, excluding model boundary silence.
+        const first = predicted.syllables[predicted.syllableOrder[0]].start_smp;
+        const last = predicted.syllables[predicted.syllableOrder.at(-1)!].end_smp;
+        const points = predicted.pitch.filter(p => p.t_smp >= first && p.t_smp <= last)
+          .map(p => ({ ...p, t_smp: Math.round((p.t_smp - first) * phrase.end_smp / (last - first)) }));
+        if (points.length) {
+          if (points[0].t_smp > 0) points.unshift({ ...points[0], t_smp: 0 });
+          if (points.at(-1)!.t_smp < phrase.end_smp) points.push({ ...points.at(-1)!, t_smp: phrase.end_smp });
+          phrase.annotation_controls = {
+            phonation_anchor_order: [], phonation_anchors: {},
+            f0_pins: [{ id: 'prosody-explore', start_smp: 0, end_smp: phrase.end_smp,
+              transition_ms: 0, exit_fit_ms: 0, points }],
+          };
+        }
+      }
       buffer = await store.synthesizeRange({
-        annotation: true, phrase, speaker, f0Hz,
+        annotation: true, phrase, speaker, f0Hz, returnControlTrack: true,
         mode: voicePreference.value, cacheWaveform: false, signal,
       }) ?? undefined;
     }
@@ -923,10 +1122,38 @@ async function auditionSource(sound: NonNullable<typeof sourceSound.value>, upda
     const node = audio.createBufferSource();
     const gain = audio.createGain();
     node.buffer = buffer;
+    let clip = buffer;
+    if (take) {
+      const first = Math.round(take.start * buffer.sampleRate);
+      const length = Math.min(buffer.length - first, Math.round((take.end - take.start) * buffer.sampleRate));
+      const cut = audio.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
+      for (let c = 0; c < buffer.numberOfChannels; c++) cut.copyToChannel(buffer.getChannelData(c).subarray(first, first + length), c);
+      clip = cut;
+    }
+    if (side === 'B') {
+      contrastIpa.value = sound.ipa;
+      session.exploreContrastAudio.value = clip;
+      contrastAudioScale = durationScale;
+      store.exploreCompareIpaB.value = '[' + sound.ipa + ']';
+      store.exploreCompareLabelB.value = '原文音 B';
+      if (previewPose) {
+        poseB.value = { ...previewPose.params };
+        extrasB.value = cloneTractExtras(previewPose.extras);
+      }
+      store.exploreMode.value = 'compare';
+      overlayListenSide.value = 'B';
+      applyMorph(100);
+      void syncCompareStatesToStore();
+    } else if (side === 'A') {
+      session.exploreSourceAudio.value = clip;
+      sourceAudioScale = durationScale;
+    }
+    animateSourceAudio(buffer, audio, node, side === 'B' ? 'B' : 'A');
     node.connect(gain).connect(audio.destination);
     liveVoice = { source: node, gain };
     voiceReadout.value = take ? '国际音标表 Plus 实录' : voiceRenderLabels[voicePreference.value];
     node.onended = () => {
+      if (liveVoice?.source === node) animatedPose.value = null;
       node.disconnect();
       gain.disconnect();
       if (liveVoice?.source !== node) return;
@@ -980,9 +1207,11 @@ async function runRandomQuestion(): Promise<void> {
 function stepAnswer(delta: number): void {
   if (liveAnswers.value.length < 2 || readingSource.value) return;
   const total = liveAnswers.value.length;
+  if (sourceSound.value) selectExploreCase(activeCaseIndex.value);
   liveAnswerIndex.value = (liveAnswerIndex.value + delta + total) % total;
   sourceSequence++;
   clearDetail();
+  if (accessSecret.value.trim() && selectedSource.value) void fetchOwnedDetail(selectedSource.value);
 }
 
 function onViewportDrag(delta: TractDelta): void {
@@ -1052,6 +1281,7 @@ function onCompareExtrasUpdate(side: 'A' | 'B', nextEx: TractPoseExtras): void {
 const referenceSamples = computed(() => samplePair(activeCase.value.id));
 
 function stopPhonation(): void {
+  animatedPose.value = null;
   soundSequence++;
   sourceAudioRequest?.abort();
   sourceAudioRequest = null;
@@ -1413,6 +1643,7 @@ async function renderCurrentVoice(mode: 'once' | 'loop'): Promise<void> {
 }
 
 async function auditionCurrent(mode: 'once' | 'loop' = 'once'): Promise<void> {
+  if (sourceSound.value && store.exploreMode.value === 'compare' && mode === 'once') { await auditionSide(overlayListenSide.value); return; }
   if (sourceSound.value && store.exploreMode.value === 'single') {
     if (phonation.value) stopPhonation();
     else await auditionSource(sourceSound.value);
@@ -1447,6 +1678,37 @@ watch([() => store.engineStatus.value, () => fixedControls.value.compatible, voi
 });
 
 async function auditionSide(side: 'A' | 'B'): Promise<void> {
+  if (side === 'A' && sourceSound.value) { await auditionSource(sourceSound.value); return; }
+  if (side === 'B' && contrastIpa.value && session.exploreContrastAudio.value) {
+    if (contrastAudioScale !== sourceDurationScale.value) {
+      const ipa = contrastIpa.value;
+      await auditionSource({ ipa, phones: splitIpaToPhonemes(ipa) }, true, 'B');
+      return;
+    }
+    stopPhonation();
+    const buffer = session.exploreContrastAudio.value;
+    const audio = loopAudio ??= new AudioContext();
+    const seq = soundSequence;
+    await audio.resume();
+    if (seq !== soundSequence) return;
+    const node = audio.createBufferSource();
+    const gain = audio.createGain();
+    node.buffer = buffer;
+    node.connect(gain).connect(audio.destination);
+    liveVoice = { source: node, gain };
+    phonation.value = 'once';
+    animateSourceAudio(buffer, audio, node, 'B');
+    node.onended = () => {
+      gain.disconnect();
+      node.disconnect();
+      if (liveVoice?.source !== node) return;
+      liveVoice = null;
+      animatedPose.value = null;
+      phonation.value = null;
+    };
+    node.start();
+    return;
+  }
   if (showRecordings.value) {
     await auditionRecordings([side]);
     return;
@@ -1506,7 +1768,7 @@ function selectOverlayListenSide(side: 'A' | 'B', playOnce = true): void {
   overlayListenSide.value = side;
   if (showRecordings.value) return;
   const rawCasePose = side === 'A' ? activeCase.value.poseA : activeCase.value.poseB;
-  if (!(side === 'A' && sourceSound.value)) {
+  if (!(side === 'A' ? sourceSound.value : contrastIpa.value)) {
     store.currentGlottisParams.value = extractGlottisFromExplorePose(rawCasePose);
   }
   applyMorph(side === 'A' ? 0 : 100);
@@ -1625,6 +1887,7 @@ onMounted(() => {
 });
 
 watch(accessSecret, () => {
+  annotationsBySource.value = {};
   sourceSequence++;
   clearDetail();
 });
@@ -1736,6 +1999,7 @@ onBeforeUnmount(() => {
           <label class="cred-field">
             <span>Access Secret</span>
             <input
+              ref="secretInput"
               v-model="accessSecret"
               type="password"
               class="inp"
@@ -1745,9 +2009,9 @@ onBeforeUnmount(() => {
             />
           </label>
           <div class="cred-help-row">
-            <span class="muted">公开检索支持本机知乎 CLI；授权正文需填写个人 Secret。</span>
+            <span class="muted">登录知乎开放平台，在个人中心创建 Access Secret，粘贴后可用本人正文和知乎直答。</span>
             <a class="ed-ext-link" href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">
-              <span>获取凭据</span>
+              <span>前往知乎个人中心</span>
               <IconSvg name="external-link" :size="10" />
             </a>
           </div>
@@ -1821,6 +2085,9 @@ onBeforeUnmount(() => {
                   <strong v-else>{{ selectedSource.author }}</strong>
                   <span v-if="selectedSource.voteupCount" class="muted"> · {{ selectedSource.voteupCount }} 赞同</span>
                 </span>
+                <div v-if="!liveAnswers.length && searchHits.length > 1" class="ed-pager">
+                  <button v-for="delta in [-1, 1]" :key="delta" class="btn sm" @click="pickSearchHit(searchHits[(searchHits.findIndex(h => h.id === activeLiveHit?.id) + delta + searchHits.length) % searchHits.length])">{{ delta < 0 ? '上一篇' : '下一篇' }}</button>
+                </div>
                 <div v-if="liveAnswers.length > 1" class="ed-pager">
                   <button type="button" class="btn sm icon-only" aria-label="上一条回答" :disabled="readingSource" @click="stepAnswer(-1)">
                     <IconSvg name="chevron-left" :size="11" />
@@ -1838,12 +2105,38 @@ onBeforeUnmount(() => {
                 class="btn sm read-owned-button" :disabled="readingSource" @click="fetchOwnedDetail(selectedSource)">读取本人授权正文</button>
               <template v-if="sourceText || fullSource">
                 <div class="source-controls">
+                  <span>合成语速</span>
+                  <div class="seg" role="group" aria-label="合成语速">
+                    <button v-for="speed in syllableSpeeds" :key="speed.label" type="button"
+                      :class="{ active: sourceDurationScale === speed.duration }" :aria-pressed="sourceDurationScale === speed.duration"
+                      @click="sourceDurationScale = speed.duration">{{ speed.label }}</button>
+                  </div>
+                </div>
+                <div class="source-controls">
+                  <small class="muted">划选文字以标音，点击标注可试听。1 设为 A，2 设为 B，退格删除标注，Ctrl+Z 撤销标注修改。</small>
                   <button v-if="sourceText && modelConfigured" type="button" class="btn sm" :disabled="modelBusy" @click="confirmModelAnalysis = true">AI 提取文中发音</button>
-                  <button v-else-if="sourceText" type="button" class="btn sm" @click="kanshanRef?.sendQuestion('请帮我定位当前知乎文中提到的发音和对应国际音标')">在右侧配置 API 以提取发音</button>
-                  <span v-if="selectedSourceIpa" class="mono">当前 [{{ selectedSourceIpa }}]</span>
+                  <button v-else-if="sourceText" type="button" class="btn sm" @click="kanshanRef?.openModelConfig()">配置 AI 标注</button>
+
                   <span v-if="annotationModel" class="tree-tag ai-source-badge" :title="annotationModel">AI 发音标注 · {{ annotationModel }}</span>
                 </div>
-                <div :class="fullSource ? 'ans-body-rich' : 'ans-quote'" class="selectable source-body" v-html="sourceHtml" @click="applySourceSound" />
+                <form v-if="manualQuote" class="manual-editor" @submit.prevent="saveManual(true)" @keydown.esc.prevent="manualQuote = ''">
+                  <label>「{{ manualQuote }}」的国际音标<input ref="manualInput" v-model="manualIpa" class="inp" aria-label="标注国际音标" /></label>
+                  <div class="source-controls">
+                    <button class="btn sm primary" type="submit">保存并试听</button>
+                    <button class="btn sm" type="button" @click="saveManual()">仅保存</button>
+                    <button class="btn sm" type="button" @click="manualQuote = ''">取消</button>
+                  </div>
+                </form>
+                <div v-if="selectedSourceIpa || contrastIpa" class="source-comparison">
+                  <div class="source-controls">
+                    <button v-if="selectedSourceIpa" type="button" class="btn sm" @click="selectOverlayListenSide('A')">试听 A [{{ selectedSourceIpa }}]</button>
+                    <button v-if="contrastIpa" type="button" class="btn sm" @click="selectOverlayListenSide('B')">试听 B [{{ contrastIpa }}]</button>
+                    <button type="button" class="btn sm" :disabled="!session.exploreSourceAudio.value || session.exploreSourceAudio.value === session.exploreContrastAudio.value" @click="pinContrast">{{ contrastIpa ? '用 A 替换 B' : '固定为音 B' }}</button>
+                    <button v-if="contrastIpa" type="button" class="btn sm" @click="clearContrast">取消对比</button>
+                  </div>
+                  <small v-if="contrastIpa === selectedSourceIpa" class="muted">B 已固定，点正文中的另一个读音即可对比。</small>
+                </div>
+                <div ref="articleBody" :class="fullSource ? 'ans-body-rich' : 'ans-quote'" class="selectable source-body" tabindex="0" aria-label="正文标注" v-html="sourceHtml" @mouseup="beginManual" @keydown="onReaderKey" @click="applySourceSound" />
               </template>
               <p v-if="readingSource" class="muted ed-footnote" role="status">正在读取知乎开放平台…</p>
               <p v-else-if="!fullSource && !sourceMessage" class="muted ed-footnote">
@@ -1922,7 +2215,7 @@ onBeforeUnmount(() => {
           <VocalTractViewport
             :key="showRecordings ? 'recording-single' : 'pose-single'"
             :reference-sample="sourceReference"
-            :params="store.currentTractParams.value"
+            :params="animatedPose ?? store.currentTractParams.value"
             :extras="store.currentTractExtras.value"
             :interactive="true"
             :show-grid="true"
@@ -1951,7 +2244,7 @@ onBeforeUnmount(() => {
                   :class="{ active: overlayListenSide === 'B' }"
                   @click="selectOverlayListenSide('B')"
                 >
-                  <span>{{ showRecordings ? '实线 B · swan' : `听音 B（彩色实线）· ${activeCase.labelB}` }}</span>
+                  <span>{{ showRecordings ? '实线 B · swan' : `听音 B（彩色实线）· ${contrastLabel}` }}</span>
                 </button>
               </div>
 
@@ -1971,7 +2264,7 @@ onBeforeUnmount(() => {
               <div class="overlay-layer is-ghost">
                 <VocalTractViewport
                   :key="showRecordings ? 'recording-ghost' : 'pose-ghost'"
-                  :reference-sample="overlayListenSide === 'A' ? referenceSamples.b : sourceReference"
+                  :reference-sample="overlayListenSide === 'A' ? (contrastIpa ? '' : referenceSamples.b) : sourceReference"
                   :params="overlayListenSide === 'A' ? poseB : poseA"
                   :extras="overlayListenSide === 'A' ? extrasB : extrasA"
                   :state="overlayListenSide === 'A' ? store.exploreCompareStateB.value : store.exploreCompareStateA.value"
@@ -1994,10 +2287,10 @@ onBeforeUnmount(() => {
               <div class="overlay-layer is-primary">
                 <VocalTractViewport
                   :key="showRecordings ? 'recording-primary' : 'pose-primary'"
-                  :reference-sample="overlayListenSide === 'A' ? sourceReference : referenceSamples.b"
-                  :params="overlayListenSide === 'A' ? poseA : poseB"
+                  :reference-sample="overlayListenSide === 'A' ? sourceReference : (contrastIpa ? '' : referenceSamples.b)"
+                  :params="overlayListenSide === 'A' ? displayPoseA : displayPoseB"
                   :extras="overlayListenSide === 'A' ? extrasA : extrasB"
-                  :state="overlayListenSide === 'A' ? store.exploreCompareStateA.value : store.exploreCompareStateB.value"
+                  :state="animatedPose ? undefined : overlayListenSide === 'A' ? store.exploreCompareStateA.value : store.exploreCompareStateB.value"
                   v-model:camera="overlayCamera"
                   :show-head="overlayShowHead"
                   :show-labels="true"
@@ -2018,11 +2311,11 @@ onBeforeUnmount(() => {
               <div v-if="!showRecordings" class="overlay-legend">
                 <span class="leg-item is-solid">
                   <i class="leg-line solid" />
-                  <span>当前发声：{{ overlayListenSide === 'A' ? (sourceSound ? `[${sourceSound.ipa}]` : activeCase.labelA) : activeCase.labelB }}（彩色实线 · 可拖拽）</span>
+                  <span>当前发声：{{ overlayListenSide === 'A' ? (sourceSound ? `[${sourceSound.ipa}]` : activeCase.labelA) : contrastLabel }}（彩色实线 · 可拖拽）</span>
                 </span>
                 <span class="leg-item is-dashed">
                   <i class="leg-line dashed" />
-                  <span>对照参考：{{ overlayListenSide === 'A' ? activeCase.labelB : (sourceSound ? `[${sourceSound.ipa}]` : activeCase.labelA) }}（虚线半透明）</span>
+                  <span>对照参考：{{ overlayListenSide === 'A' ? contrastLabel : (sourceSound ? `[${sourceSound.ipa}]` : activeCase.labelA) }}（虚线半透明）</span>
                 </span>
               </div>
             </div>
@@ -2048,9 +2341,9 @@ onBeforeUnmount(() => {
               <VocalTractViewport
                 :key="showRecordings ? 'recording-a' : 'pose-a'"
                 :reference-sample="sourceReference"
-                :params="poseA"
+                :params="displayPoseA"
                 :extras="extrasA"
-                :state="store.exploreCompareStateA.value"
+                :state="animatedPose ? undefined : store.exploreCompareStateA.value"
                 :show-head="compareLayout !== 'stack'"
                 :camera="compareLayout === 'stack' ? stackCamera : sideCamera"
                 :allow-view-toggle="false"
@@ -2067,7 +2360,7 @@ onBeforeUnmount(() => {
 
           <div class="dual-card">
             <div class="dual-card-head">
-              <strong>{{ activeCase.labelB }}</strong>
+              <strong>{{ contrastLabel }}</strong>
               <span v-if="showRecordings" class="muted">英语原音</span>
               <span v-else-if="showPhonationDemo" class="mono muted">CA {{ activeCase.poseB.CA.toFixed(2) }} cm²</span>
               <span v-else class="mono" style="color: var(--accent); font-size: 0.833333rem">
@@ -2077,10 +2370,10 @@ onBeforeUnmount(() => {
             <div class="sci-plane" style="flex: 1">
               <VocalTractViewport
                 :key="showRecordings ? 'recording-b' : 'pose-b'"
-                :reference-sample="referenceSamples.b"
-                :params="poseB"
+                :reference-sample="(contrastIpa ? '' : referenceSamples.b)"
+                :params="displayPoseB"
                 :extras="extrasB"
-                :state="store.exploreCompareStateB.value"
+                :state="animatedPose ? undefined : store.exploreCompareStateB.value"
                 :show-head="compareLayout !== 'stack'"
                 :camera="compareLayout === 'stack' ? stackCamera : sideCamera"
                 :allow-view-toggle="false"
@@ -2188,6 +2481,7 @@ onBeforeUnmount(() => {
             :recordings="showRecordings"
             :phonation-demo="showPhonationDemo"
             @quick-action="onKanshanAction"
+            @open-connection="openZhihuConnection"
           />
         </div>
       </section>
@@ -2197,7 +2491,7 @@ onBeforeUnmount(() => {
         <div class="export-modal-card sound-confirmation">
           <div class="p-head">AI 提取文中发音</div>
           <div class="p-body">
-            <p>将当前知乎{{ fullSource ? '全文' : '摘要' }}{{ sourceText.length > 24000 ? '的前 24,000 字' : '' }}交给已配置的模型 {{ store.aiToolsModel.value }}，用来定位文中讨论的音和对应音标。</p>
+            <p>将当前知乎{{ fullSource ? '全文' : '摘要' }}{{ fullSource && sourceText.length > 24000 ? '的前 24,000 字' : '' }}交给已配置的模型 {{ store.aiToolsModel.value }}，用来定位文中讨论的音和对应音标。</p>
             <div class="source-controls">
               <button type="button" class="btn sm" @click="confirmModelAnalysis = false">取消</button>
               <button type="button" class="btn sm primary" @click="analyzeSourceSounds">确认分析</button>
@@ -2210,6 +2504,7 @@ onBeforeUnmount(() => {
 </template>
 
 <style scoped>
+.source-body :deep(video), .source-body :deep(img) { max-width: 100%; height: auto; }
 .ans-body-rich :deep(img) { max-width: 100%; height: auto; border-radius: var(--r-ctrl); }
 .exp-left-panel { position: relative; }
 .contest-credential-pop {
@@ -2251,6 +2546,15 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 .owned-link, .source-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.manual-editor, .source-comparison {
+  display: grid;
+  gap: 4px;
+  margin-block: 6px;
+  padding: 8px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-ctrl);
+}
+.manual-editor label { display: grid; gap: 4px; overflow-wrap: anywhere; }
 .source-controls { margin: 4px 0; }
 .source-body :deep(.source-sound) {
   display: inline-flex;

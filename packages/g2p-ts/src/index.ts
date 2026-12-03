@@ -80,6 +80,7 @@ export {
 
 export {
   tokens,
+  englishAbbreviationEnd,
   pauseMark,
   longPause,
   IPA_SPACE_PAUSE_MS,

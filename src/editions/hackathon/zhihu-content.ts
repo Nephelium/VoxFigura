@@ -143,16 +143,20 @@ export function sanitizeZhihuHtml(raw: string, annotate: boolean, modelSounds: M
   const template = document.createElement('template');
   if (plain) template.content.append(raw);
   else template.innerHTML = raw;
-  template.content.querySelectorAll('script,style,iframe,video,audio,object,embed,form,svg,template').forEach(node => node.remove());
+  for (const video of template.content.querySelectorAll('video')) {
+    const src = video.getAttribute('src') || video.querySelector('source')?.getAttribute('src');
+    if (src) video.setAttribute('src', src);
+  }
+  template.content.querySelectorAll('script,style,iframe,audio,object,embed,form,svg,template').forEach(node => node.remove());
   preserveZhihuEquations(template.content);
   template.content.querySelectorAll('math').forEach(node => node.remove());
-  const tags = new Set(['P', 'BR', 'STRONG', 'B', 'I', 'EM', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'FIGURE', 'FIGCAPTION', 'A', 'IMG', 'H2', 'H3', 'SUB', 'SUP', 'CODE']);
+  const tags = new Set(['P', 'BR', 'STRONG', 'B', 'I', 'EM', 'UL', 'OL', 'LI', 'BLOCKQUOTE', 'FIGURE', 'FIGCAPTION', 'A', 'IMG', 'VIDEO', 'H2', 'H3', 'SUB', 'SUP', 'CODE']);
   for (const el of template.content.querySelectorAll('*')) {
     if (!tags.has(el.tagName)) {
       el.replaceWith(...el.childNodes);
       continue;
     }
-    const path = el.getAttribute(el.tagName === 'IMG' ? 'src' : 'href');
+    const path = el.getAttribute(['IMG', 'VIDEO'].includes(el.tagName) ? 'src' : 'href');
     const alt = el.getAttribute('alt') || '';
     for (const attr of [...el.attributes]) el.removeAttribute(attr.name);
     let url: URL | null = null;
@@ -160,7 +164,13 @@ export function sanitizeZhihuHtml(raw: string, annotate: boolean, modelSounds: M
       const parsed = path ? new URL(path, 'https://www.zhihu.com/') : null;
       if (parsed?.protocol === 'https:' && !parsed.username && !parsed.password) url = parsed;
     } catch { /* invalid source URL */ }
-    if (el.tagName === 'IMG') {
+    if (el.tagName === 'VIDEO') {
+      if (!url || !/(^|\.)(zhihu\.com|zhimg\.com)$/i.test(url.hostname)) { el.remove(); continue; }
+      el.replaceChildren();
+      el.setAttribute('src', url.href);
+      el.setAttribute('controls', '');
+      el.setAttribute('preload', 'none');
+    } else if (el.tagName === 'IMG') {
       if (!url || !/(^|\.)zhimg\.com$/.test(url.hostname)) { el.replaceWith(alt); continue; }
       el.setAttribute('src', url.href);
       el.setAttribute('alt', alt);
@@ -232,7 +242,7 @@ export function sanitizeZhihuHtml(raw: string, annotate: boolean, modelSounds: M
         button.type = 'button';
         button.className = 'source-sound';
         button.dataset.ipa = sound.ipa;
-        button.title = `${sound.inferred ? 'AI 分析 · ' : ''}试听 [${sound.ipa}]`;
+        button.title = `${sound.inferred ? '读音标注 · ' : ''}试听 [${sound.ipa}]`;
         if (sound.inferred) button.dataset.inferred = 'true';
         button.textContent = sound.text;
         replacement = button;
@@ -252,4 +262,46 @@ export function sanitizeZhihuHtml(raw: string, annotate: boolean, modelSounds: M
     }
   }
   return template.innerHTML;
+}
+/** Offsets count UTF-16 code units in the rendered reader, as DOM Range does. */
+export type ReaderMark = ModelSound & { start: number };
+
+export function renderReaderMarks(html: string, edits: ReaderMark[]): string {
+  if (!edits.length) return html;
+  const root = document.createElement('div');
+  root.innerHTML = html; // Already sanitized by sanitizeZhihuHtml.
+  for (const edit of edits) {
+    const end = edit.start + edit.quote.length;
+    if (root.textContent.slice(edit.start, end) !== edit.quote) continue;
+    const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    const range = document.createRange();
+    let pos = 0;
+    let started = false;
+    for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+      const next = pos + (node as Text).length;
+      if (!started && edit.start < next) {
+        range.setStart(node, edit.start - pos);
+        started = true;
+      }
+      if (started && end <= next) {
+        range.setEnd(node, end - pos);
+        const existing = range.startContainer.parentElement?.closest('button[data-ipa]');
+        if (existing && existing.textContent === edit.quote && existing.contains(range.endContainer)) {
+          if (edit.ipa) (existing as HTMLElement).dataset.ipa = edit.ipa;
+          else existing.replaceWith(edit.quote);
+        } else if (edit.ipa) {
+          const button = document.createElement('button');
+          button.className = 'source-sound';
+          button.type = 'button';
+          button.dataset.ipa = edit.ipa;
+          button.textContent = edit.quote;
+          range.deleteContents();
+          range.insertNode(button);
+        }
+        break;
+      }
+      pos = next;
+    }
+  }
+  return root.innerHTML;
 }

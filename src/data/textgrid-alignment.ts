@@ -13,14 +13,33 @@ export async function readTextGridFile(file: File): Promise<TextGridDocument> {
   return parsed.value;
 }
 
+export function alignmentTiers(grid?: TextGridDocument | null) {
+  const tiers = (grid?.tiers ?? []).filter(tier => tier.kind === 'IntervalTier');
+  const phoneTier = tiers.find(tier => /phone|phoneme|segment|\bseg\b|ipa|音素|音标/i.test(tier.name));
+  const sylTier = tiers.find(tier => /syl|word|音节|词/i.test(tier.name));
+  return { tiers, phoneTier, sylTier };
+}
+
+export function textGridRangeError(grid: TextGridDocument, endSmp: number): string | undefined {
+  const valid = (t: number) => Number.isFinite(t) && Math.round(t * SAMPLE_RATE_HZ) >= 0 && Math.round(t * SAMPLE_RATE_HZ) <= endSmp;
+  if (!valid(grid.xmin) || !valid(grid.xmax) || grid.tiers.some(tier =>
+    !valid(tier.xmin) || !valid(tier.xmax) || (tier.kind === 'IntervalTier'
+      ? tier.intervals.some(iv => !valid(iv.xmin) || !valid(iv.xmax))
+      : tier.points.some(point => !valid(point.number))))) {
+    return 'TextGrid 时间超出录音或重建轨迹范围，请核对配对的文件与标注边界';
+  }
+}
+
 // Carry declared labels and boundaries forward; only a phones tier is materialized into phones.
 export function clipFromTextGrid(
   grid: TextGridDocument | null, endSmp: number, clipId: string, voiceId?: string,
   recorded: readonly { start_s: number; end_s: number; label: string }[] = [],
 ): Clip | undefined {
-  const tiers = (grid?.tiers ?? []).filter(tier => tier.kind === 'IntervalTier');
-  const phoneTier = tiers.find(tier => /phone|phoneme|segment|\bseg\b|ipa|音素|音标/i.test(tier.name));
-  const sylTier = tiers.find(tier => /syl|word|音节|词/i.test(tier.name));
+  if (grid) {
+    const error = textGridRangeError(grid, endSmp);
+    if (error) throw new Error(error);
+  }
+  const { tiers, phoneTier, sylTier } = alignmentTiers(grid);
   const recordedIntervals = recorded.map(phone => ({ xmin: phone.start_s, xmax: phone.end_s, text: phone.label }));
   const phoneIntervals = (grid ? phoneTier?.intervals ?? [] : recordedIntervals).filter(item => item.text.trim());
   const primary = (grid ? sylTier?.intervals ?? phoneTier?.intervals ?? tiers[0]?.intervals ?? [] : recordedIntervals).filter(item => item.text.trim());

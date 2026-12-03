@@ -13,6 +13,11 @@ async function fetchInstallStatus(
   cancel: AbortSignal,
   action?: 'install' | 'remove',
 ): Promise<WhisperInstallStatus> {
+  if (__APP_STATIC_WEB__) {
+    cancel.throwIfAborted();
+    const { browserAsrStatus } = await import('@/data/browser-asr');
+    return browserAsrStatus(action);
+  }
   const res = await defaultM27Adapter.asrInstall<WhisperInstallStatus & Record<string, unknown>>(
     method,
     model ?? DEFAULT_LOCAL_ASR_MODEL,

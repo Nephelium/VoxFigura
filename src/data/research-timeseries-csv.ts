@@ -1,3 +1,4 @@
+import { alignmentTiers, textGridRangeError } from './textgrid-alignment';
 import {
   SAMPLE_RATE_HZ,
   hzToSt,
@@ -8,7 +9,7 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import type { M27TrajectoryAnim } from '@vocalcut/model-adapters';
-import { buildAnnotationSynthesis } from '@/components/research/annotation-audio';
+import { buildAnnotationSynthesis, type AnnotationControlReference } from '@/components/research/annotation-audio';
 import { currentAnnotationControls } from '@/components/research/annotation-return';
 import { phoneTraits } from '@/data/ipa-segments';
 
@@ -104,10 +105,41 @@ export interface AnnotationTimeSeriesOptions {
   project: VcProject;
   clip: Clip;
   mode: TimeSeriesSamplingMode;
+  speakerBaseF0Hz?: number;
+  reference?: AnnotationControlReference;
+  useProjectControls?: boolean;
   fallbackTract19?: readonly number[];
   fallbackLipWidth?: number;
   fallbackLarynxHeight?: number;
   pointsPerSegment?: number;
+}
+
+export function annotationExportPlan(opts: Omit<AnnotationTimeSeriesOptions, 'mode'>) {
+  const { project, clip } = opts;
+  const f0RefHz = project.voices[clip.voice_id ?? project.voice_order[0]]?.f0_ref_hz ?? 165;
+  const controls = opts.useProjectControls ? currentAnnotationControls(project) : clip.annotation_controls ?? currentAnnotationControls(project);
+  const anchors = controls.phonation_anchor_order
+    .map((id) => controls.phonation_anchors[id])
+    .filter(Boolean);
+
+  const defaultTract19 = opts.fallbackTract19?.length === 19
+    ? [...opts.fallbackTract19]
+    : [1.0, -4.75, 0.0, -2.0, -0.07, 0.95, 0.0, -0.1, -0.4, -1.46, 3.5, -1.0, 2.0, 0.5, -2.24, -2.95, 0.0, 0.0, 0.0];
+
+  return buildAnnotationSynthesis(
+    { ...project, ...controls },
+    clip,
+    anchors,
+    clip.start_smp,
+    clip.end_smp,
+    {
+      f0Hz: f0RefHz,
+      tract: defaultTract19,
+      releaseTract: defaultTract19,
+      lipWidth: opts.fallbackLipWidth ?? 1.0,
+      larynxHeight: opts.fallbackLarynxHeight ?? 0.0,
+    }, opts.reference, undefined, opts.speakerBaseF0Hz,
+  );
 }
 
 /**
@@ -131,29 +163,7 @@ export function buildAnnotationTimeSeriesCsv(opts: AnnotationTimeSeriesOptions):
   const voice = project.voices[clip.voice_id ?? project.voice_order[0]];
   const speaker = voice?.speaker ?? 'JD2';
   const f0RefHz = voice?.f0_ref_hz ?? 165;
-  const controls = clip.annotation_controls ?? currentAnnotationControls(project);
-  const anchors = controls.phonation_anchor_order
-    .map((id) => controls.phonation_anchors[id])
-    .filter(Boolean);
-
-  const defaultTract19 = opts.fallbackTract19?.length === 19
-    ? [...opts.fallbackTract19]
-    : [1.0, -4.75, 0.0, -2.0, -0.07, 0.95, 0.0, -0.1, -0.4, -1.46, 3.5, -1.0, 2.0, 0.5, -2.24, -2.95, 0.0, 0.0, 0.0];
-
-  const synthRes = buildAnnotationSynthesis(
-    project,
-    clip,
-    anchors,
-    clip.start_smp,
-    clip.end_smp,
-    {
-      f0Hz: f0RefHz,
-      tract: defaultTract19,
-      releaseTract: defaultTract19,
-      lipWidth: opts.fallbackLipWidth ?? 1.0,
-      larynxHeight: opts.fallbackLarynxHeight ?? 0.0,
-    },
-  );
+  const synthRes = annotationExportPlan(opts);
   if (!synthRes.ok) {
     return { ok: false, hint: synthRes.error.hint };
   }
@@ -280,10 +290,10 @@ export function buildAnnotationTimeSeriesCsv(opts: AnnotationTimeSeriesOptions):
       return { ok: false, hint: '当前乐句没有非静音音素区间，无法按音段等分导出' };
     }
     for (const ph of activePhones) {
-      const span = Math.max(1, ph.endSmp - ph.startSmp - 1);
+      const span = Math.max(0, ph.endSmp - ph.startSmp - 1);
       for (let k = 0; k < nPts; k++) {
         const u = k / (nPts - 1);
-        const smp = ph.startSmp + u * span;
+        const smp = ph.startSmp + Math.round(u * span);
         appendSampleRow(smp, ph, u);
       }
     }
@@ -331,11 +341,10 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
   const speaker = opts.speaker || 'JD2';
   const clipId = opts.clipId || 'm27-reconstruction';
   const f0RefHz = opts.f0RefHz && opts.f0RefHz > 0 ? opts.f0RefHz : 165;
-  const intervalTiers = (opts.textGrid?.tiers ?? []).filter(
-    (t): t is Extract<TextGridDocument['tiers'][number], { kind: 'IntervalTier' }> => t.kind === 'IntervalTier',
-  );
-  const wordTier = intervalTiers.length > 1 ? intervalTiers[0] : undefined;
-  const phoneTier = intervalTiers.length > 1 ? intervalTiers[intervalTiers.length - 1] : intervalTiers[0];
+  const endSmp = rows50HzPa.length * (SAMPLE_RATE_HZ / 50);
+  const rangeError = opts.textGrid && textGridRangeError(opts.textGrid, endSmp);
+  if (rangeError) return { ok: false, hint: rangeError };
+  const { sylTier: wordTier, phoneTier } = alignmentTiers(opts.textGrid);
   const animFrames = (opts.anim as unknown as { frames?: Array<Record<string, unknown>> } | null)?.frames ?? [];
 
   const findInterval = (intervals: readonly TextGridInterval[] | undefined, tSec: number) => {
@@ -365,7 +374,7 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
     const pHit = explicitPhone ?? findInterval(phoneTier?.intervals, tSec);
     const phoneText = pHit ? pHit.iv.text.trim() : '';
     const wordText = wHit ? wHit.iv.text.trim() : '';
-    const silent = isSilentLabel(phoneText || wordText);
+    const silent = pHit ? isSilentLabel(phoneText) : Boolean(wHit && isSilentLabel(wordText));
     const traits = !silent && phoneText ? phoneTraits(phoneText) : null;
     const voiced = !silent && prPa > 15 && glot8[4] > 0.05 && f0Hz > 0;
 
@@ -395,7 +404,7 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
       '',
       pHit && !silent ? pHit.idx : '',
       silent ? 'sil' : phoneText,
-      silent ? 'rest' : traits?.vowel ? 'nucleus' : 'consonant',
+      silent ? 'rest' : !traits ? '' : traits.vowel ? 'nucleus' : 'consonant',
       voiced ? 1 : 0,
       rowIndex++,
       sampleSmp,
@@ -437,14 +446,16 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
 
     if (activePhoneIntervals.length > 0) {
       for (const item of activePhoneIntervals) {
-        const span = item.iv.xmax - item.iv.xmin;
+        const start = Math.ceil(item.iv.xmin * SAMPLE_RATE_HZ - 1e-8);
+        const last = Math.ceil(item.iv.xmax * SAMPLE_RATE_HZ - 1e-8) - 1;
+        if (last < start) continue;
         for (let k = 0; k < nPts; k++) {
           const u = k / (nPts - 1);
-          appendAtTimeSec(item.iv.xmin + u * span, item, u);
+          appendAtTimeSec((start + Math.round(u * (last - start))) / SAMPLE_RATE_HZ, item, u);
         }
       }
     } else {
-      const totalDurSec = Math.max(0.02, (rows50HzPa.length - 1) / 50);
+      const totalDurSec = (rows50HzPa.length - 1) / 50;
       for (let k = 0; k < nPts; k++) {
         const u = k / (nPts - 1);
         appendAtTimeSec(u * totalDurSec, undefined, u);

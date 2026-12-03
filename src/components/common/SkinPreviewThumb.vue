@@ -39,12 +39,7 @@ const originalVars = computed<Record<string, string> | undefined>(() => {
     <span class="thumb-toolbar"><i /><i /><i /><b /></span>
     <span class="thumb-sidebar"><i /><i /><i /></span>
     <span class="thumb-workspace">
-      <span class="thumb-chart">
-        <svg viewBox="0 0 52 22" preserveAspectRatio="none" fill="none">
-          <path class="thumb-chart-grid" d="M0 7h52M0 15h52M13 0v22M26 0v22M39 0v22" />
-          <path class="thumb-chart-trace" d="M0 13 5 13 9 16 14 5 19 18 24 3 29 14 33 11 38 15 44 7 48 11 52 11" />
-        </svg>
-      </span>
+      <span class="thumb-chart" />
       <span class="thumb-controls"><i /><i /><b /></span>
     </span>
   </span>
@@ -193,23 +188,12 @@ const originalVars = computed<Record<string, string> | undefined>(() => {
   padding: 1.5px 2.5px;
 }
 
-.thumb-chart svg {
+.thumb-chart::after {
+  content: '';
   display: block;
-  width: 100%;
   height: 100%;
-}
-
-.thumb-chart-grid {
-  stroke: var(--preview-ink);
-  stroke-width: 0.6;
-  opacity: 0.28;
-}
-
-.thumb-chart-trace {
-  stroke: var(--preview-accent);
-  stroke-width: 1.65;
-  stroke-linecap: round;
-  stroke-linejoin: round;
+  background: linear-gradient(110deg, var(--preview-ink), var(--preview-accent));
+  mask: var(--surface-study) center / contain no-repeat;
 }
 
 .thumb-controls {

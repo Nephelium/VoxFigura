@@ -11,6 +11,14 @@ export function denoiseFile(original: Blob, filename = 'audio.wav'): Promise<Fil
  const name = original instanceof File ? original.name : filename;
  const task = (async () => {
    const buffer = await studioAudioContext().decodeAudioData(await original.arrayBuffer());
+   if (__APP_STATIC_WEB__) {
+     const { denoiseBrowserChannels48k } = await import('./browser-audio-analysis');
+     const channels = Array.from({ length: buffer.numberOfChannels }, (_, index) => buffer.getChannelData(index).slice());
+     const samples = await denoiseBrowserChannels48k(channels, gainMode !== 'original');
+     const clean = new AudioBuffer({ length: buffer.length, numberOfChannels: buffer.numberOfChannels, sampleRate: buffer.sampleRate });
+     samples.forEach((channel, index) => clean.getChannelData(index).set(channel));
+     return audioBufferFile(clean, name.replace(/\.[^.]+$/, '') + '-DPDFNet.wav');
+   }
    const wav = audioBufferFile(buffer, name);
    const res = await fetch(`/api/models/dpdfnet?audio_gain=${encodeURIComponent(gainMode)}`, {
      method: 'POST', headers: { 'Content-Type': 'audio/wav' }, body: wav, signal: AbortSignal.timeout(90_000),

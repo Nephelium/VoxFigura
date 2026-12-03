@@ -44,6 +44,8 @@
 4. **工作台外观**。八种表面风格、日夜背景与配色共用一组变量。切换风格时可以延续当前设置，或应用按原有风格示意卡取色的配色与材质初值。头部解剖外观独立配置。七组日夜工作台壁纸由 Codex 内置 ImageGen 生成，运行资源位于 `public/workspace-art/`，生成提示词见 [工作台壁纸生成记录](./docs/WORKSPACE_WALLPAPERS.md)。
 
 ### 本地录音处理和声道交互
+- 浏览器的声道几何和物理合成复用 PhoneticToolbox 已通过运行验收的 VTL 2.4 C++ 动态模块与 m10/r21 几何桥，在 Pyodide 0.29.3 Worker 内运行 VoxFigura 共用的 `dense_channel.py` 和输入校验。浏览器负责实际运算，网页无需本机 Python 或 Node 代理。工作台持续发声在独立 Worker 中保留 VTL 声管与声源状态，和实时几何求解分开。启用并配置 IPA2Tract-Lite 时，物理合成使用同一协同管线产生的 200 Hz 控制轨。
+- 上游运行包 SHA-256 为 `e81c6156a36c5b3d1c7442909c7735e1fc8e1148b8cf7bff24e09cd092dee254`，对应源码包为 `536aec9abad66c1bc1b2d6c3d147fcff6669caae4832db982050e724950d5dd4`。固定产物与许可证随网页静态构建提供，下载资产改用 `.vfpack` 地址后字节保持一致，Windows 包继续使用锁定原生库。 [上游运行包](https://www.phonetictoolbox.com/app/vocal-wasm/vocal-runtime.zip) · [对应源码](packages/model-adapters/src/browser-vtl-assets/corresponding-source.zip) · [构建资源锁](scripts/browser-vtl-runtime.ts)
 - DPDFNet 使用 PhoneticToolbox 的 `packages/phonetic_core/src/phonetic_core/acoustic/neural.py` 和其清单指定的 DPDFNet2 48 kHz HR ONNX。运行时只读本地已安装权重，CPU 分声道推理。模型授权参考 PhoneticToolbox 的 DPDFNet Apache-2.0 文件。
 - 方言录音使用 TensorTract3 的 `src/tt3/pitch.py` 及 PhoneticToolbox 的 SwiftF0 0.3.0 ONNX，保留有声掩码。截面交互参考 PhoneticToolbox 的 `frontend/public/vocal-tract/app.js` 区域侧缘控制与剖面采样。
 
@@ -55,7 +57,7 @@ JD2 的单项几何差量由本仓库的 `scripts/build-ipa-modifiers.py` 从只
 
 本地引擎从 `engine/model_bundle` 加载 TensorTract3 的 Vox2Tract-Lite、Vox2Align-Lite、Vox2Spk-Lite、IPA2Tract-Lite、Tract2Vox-Lite、Text2Prosody-Lite 及六区面积代理。来源为井井提供的 TensorTract3 发布目录。原权重摘要与变体见 `engine/model_bundle/models/manifest.json`。本地复制了相关 tt3、M27 Voice Morph、M27 Tract Studio 和关键帧合成包源代码，调整模型、词典及原生库查找路径。反演和对齐共用主干；动画使用原包调用的 JD2 几何提取函数。模型产生的器官轨迹属于声学反演估计。
 
-DPDFNet 和 SwiftF0 使用 PhoneticToolbox v3 的 ONNX 和推理函数。普通话映射词表取自 PTB 与 MFA 普通话词典（CC BY 4.0），英语辅助词典使用开源 CMUdict（BSD-2-Clause）；仓库与发行包不分发 TIMIT 语料及词典文件。个人录音和反演构型位于项目本地参考库 `engine/reference_library`，浏览器通过模型接口读取。前端公开构建不复制模型、研究试听工程和个人录音。引擎支持项目虚拟环境和 `VOCALCUT_PYTHON`；在本工作站可复用训练环境已安装的 Python/CUDA 依赖。
+DPDFNet 和 SwiftF0 使用 PhoneticToolbox v3 的 ONNX 和推理函数。普通话映射词表取自 PTB 与 MFA 普通话词典（CC BY 4.0），英语辅助词典使用开源 CMUdict（BSD-2-Clause）；仓库与发行包不分发 TIMIT 语料及词典文件。个人录音和反演构型位于项目本地参考库 `engine/reference_library`，浏览器通过模型接口读取。网页端新增按需加载的 SwiftF0 0.3.0 与 ONNX Runtime Web 1.22.0，使用和桌面相同的 SwiftF0 ONNX 权重；研究试听工程和个人录音不随此模型打包。引擎支持项目虚拟环境和 `VOCALCUT_PYTHON`；在本工作站可复用训练环境已安装的 Python/CUDA 依赖。
 
 Vox2Align-Lite v2 使用井井提供的正式 FP16 导出（20,000 步，8,805,004 字节），权重 SHA-256 与上游正式清单一致。SDK 复用 TensorTract3 的 v2 推理、模型定义及 UntPhesoca 宽式普通话映射。本地适配使用已有的 PTB 北京普通话表、MFA 词典及 CMUdict 等词表。模型与词表哈希登记于引擎清单。对齐通过本地原文引导生成普通话或英语音节、音素及语音活动层，边界是模型估计。缺少原文时，引擎仍可重建声道并计算静音门控。上游模型目录未附单独的公开分发许可证，此次授权范围为项目本地集成。
 

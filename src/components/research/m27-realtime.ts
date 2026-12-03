@@ -5,6 +5,7 @@
 import { defaultM27Adapter, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { VTL_PARAM_META, VTL_PARAM_ORDER } from '@/stores/workbench';
 import { M27RealtimeGain } from './m27-realtime-gain';
+import type { BrowserM27Realtime } from './browser-m27-realtime';
 
 export const REALTIME_DELAY_TARGETS_MS = [700, 800, 900, 1000] as const;
 export type RealtimeDelayTargetMs = typeof REALTIME_DELAY_TARGETS_MS[number];
@@ -91,6 +92,7 @@ export interface RealtimeStepPayload {
   audio_sr?: number;
   overlap_left_samples?: number;
   pcm16le_base64?: string;
+  audioFloat32?: Float32Array<ArrayBuffer>;
   compute_ms?: number;
   error?: { code?: string; model?: string; hint?: string };
 }
@@ -422,6 +424,21 @@ export async function prepareRealtimeSpeakerReference(
   wavBase64: string,
   signal?: AbortSignal,
 ): Promise<{ speakerKey: string; extractMs: number; medianF0Hz: number | null }> {
+  if (__APP_STATIC_WEB__) {
+    signal?.throwIfAborted();
+    const started = performance.now();
+    const { decodeBrowserAnalysisAudio, prepareBrowserSpeakerReference } = await import('@/data/browser-audio-analysis');
+    const bytes = Uint8Array.from(atob(wavBase64), (ch) => ch.charCodeAt(0));
+    const pcm = await decodeBrowserAnalysisAudio(new Blob([bytes], { type: 'audio/wav' }));
+    const reference = await prepareBrowserSpeakerReference(pcm, signal);
+    const { medianF0Hz } = reference;
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const speakerKey = `web-${Array.from(new Uint8Array(digest), (n) => n.toString(16).padStart(2, '0')).join('')}`;
+    const { cacheBrowserLiveReference } = await import('./browser-m27-realtime');
+    signal?.throwIfAborted();
+    cacheBrowserLiveReference(speakerKey, reference);
+    return { speakerKey, medianF0Hz, extractMs: performance.now() - started };
+  }
   const res = await defaultM27Adapter.prepareRealtimeSpeaker(wavBase64, { signal });
   if (!res.ok) {
     throw new Error(res.error.hint || '参考音色提取失败');
@@ -435,6 +452,11 @@ export async function prepareRealtimeSpeakerReference(
 
 export async function warmUpRealtimeModels(options: RealtimeOptions, signal: AbortSignal): Promise<void> {
   const window = options.synthesizeAudio ? AUDIO_WINDOWS[options.delayTargetMs] : GEOMETRY_WINDOW;
+  if (__APP_STATIC_WEB__) {
+    const { warmUpBrowserRealtime } = await import('./browser-m27-realtime');
+    await warmUpBrowserRealtime(options, window.frames, window.emit, window.lookahead, signal);
+    return;
+  }
   const res = await defaultM27Adapter.realtimeStep<RealtimeStepPayload>(
     {
       warmup: true,
@@ -483,6 +505,7 @@ export class M27RealtimeController {
   private backoffUntilMs = 0;
   private abortController: AbortController | null = null;
   private sessionId = '';
+  private browserRealtime?: BrowserM27Realtime;
   private startedAtMs = 0;
 
   // Resampler & ring buffer at 16 kHz
@@ -587,6 +610,7 @@ export class M27RealtimeController {
     this.active = false;
     this.abortController?.abort();
     this.abortController = null;
+    this.browserRealtime = undefined;
     this.stopScheduledAudio();
 
     try { this.workletNode?.disconnect(); } catch { /* noop */ }
@@ -770,7 +794,16 @@ export class M27RealtimeController {
 
     try {
       const need3D = Boolean(opts.includeTract3D);
-      const stepRes = await defaultM27Adapter.realtimeStep<RealtimeStepPayload>(
+      let browserStep: RealtimeStepPayload | undefined;
+      if (__APP_STATIC_WEB__) {
+        // The ring buffer keeps advancing while the browser workers load.
+        const samples = window.slice();
+        const { BrowserM27Realtime } = await import('./browser-m27-realtime');
+        signal?.throwIfAborted();
+        const session = this.browserRealtime ??= new BrowserM27Realtime();
+        browserStep = await session.step(samples, emitFrames, lookahead, opts, signal);
+      }
+      const stepRes = browserStep ? { ok: true as const, value: browserStep } : await defaultM27Adapter.realtimeStep<RealtimeStepPayload>(
         {
           session_id: this.sessionId,
           pcm16le_base64: int16ToBase64(window),
@@ -826,8 +859,9 @@ export class M27RealtimeController {
 
       // Schedule synthesized audio with overlap crossfade if enabled
       let playbackDelayMs: number | null = null;
-      if (this.options.synthesizeAudio && data.pcm16le_base64 && this.ctx) {
-        const floats = base64ToFloat32Int16(data.pcm16le_base64);
+      const localAudio = data.audioFloat32 ?? (data.pcm16le_base64 ? base64ToFloat32Int16(data.pcm16le_base64) : undefined);
+      if (this.options.synthesizeAudio && localAudio && this.ctx) {
+        const floats = localAudio;
         const sr = data.audio_sr ?? TARGET_SR;
         const ovSamples = Math.max(0, Math.min(data.overlap_left_samples ?? 0, Math.floor(floats.length / 2)));
         if (this.options.autoGain) {

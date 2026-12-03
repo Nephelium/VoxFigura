@@ -1,12 +1,13 @@
 <script setup lang="ts">
+import { handleDownloadLink } from '@/components/modals/download';
 import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { backdropArtworkUrl, computeDesktopViewportSize, getSkin, listBackdrops } from '@/styles/skin-registry';
 import { paletteShortName } from '@/styles/themes';
-import { artworkHueShift, colorHue, sampleArtworkImage, toolbarArtworkTokens, type ArtworkImageColors } from '@/styles/artwork-hue';
+import { sampleArtworkImage, toolbarArtworkTokens, type ArtworkImageColors } from '@/styles/artwork-hue';
 import { APP_REPO_SLUG, APP_REPO_URL, APP_WINDOW_TITLE } from '@/data/app-branding';
 import { describeEngineStatus } from '@/data/engine-status';
 import { activeWorkspaceBackground, activeWorkspaceIcon, loadWorkspaceImages, workspaceIconUrl } from '@/data/workspace-images';
-import { setDesktopWindowIcon } from '@/utils/desktop-window';
+import { isDesktopWindow, openExternalUrl, setDesktopWindowIcon } from '@/utils/desktop-window';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { initializeSpeakerReferences } from '@/data/synthesis-speaker';
 import TechBackdrop from '@/components/common/TechBackdrop.vue';
@@ -62,18 +63,6 @@ watch(backdropColorSource, async (url, _, onCleanup) => {
   if (active) imageColors.value = colors;
 }, { immediate: true });
 
-const artworkHue = computed(() => {
-  const accent = store.paletteId.value === 'custom'
-    ? store.customAccentHex.value
-    : store.activePalette.value['--accent'];
-  const materialHue = store.backdropColorScheme.value === 'theme'
-    ? undefined
-    : store.backdropActiveColors.value.map(colorHue).find((hue) => hue !== undefined);
-  const backgroundHue = activeWorkspaceBackground.value ? imageColors.value?.hue : materialHue;
-  return artworkHueShift(
-    store.surfaceStyle.value, colorHue(accent), backgroundHue, store.backdropTreatment.value.saturationPct / 100,
-  );
-});
 const toolbarArt = computed(() => {
   const overrides = store.styleOverrides.value;
   return toolbarArtworkTokens(store.activePalette.value, {
@@ -104,11 +93,18 @@ const desktop = computed(() =>
 const shellSize = computed(() => ({
   width: `${desktop.value.width / store.pageScale.value}px`,
   height: `${desktop.value.height / store.pageScale.value}px`,
-  '--nav-art-hue': artworkHue.value ? `hue-rotate(${artworkHue.value}deg)` : undefined,
   ...toolbarArt.value,
 }));
 const isCompactRailGithub = computed(() => (desktop.value.height / store.pageScale.value) < 840);
 const isCompactStatusGithub = computed(() => viewport.value.width < 1180 || (desktop.value.width / store.pageScale.value) < 1280);
+
+async function openGitHubRepository(event: MouseEvent): Promise<void> {
+  if (event.defaultPrevented || !isDesktopWindow()) return;
+  event.preventDefault();
+  if (!(await openExternalUrl(APP_REPO_URL))) {
+    store.pushToast('无法打开 GitHub，可右键复制仓库链接。', 'warning');
+  }
+}
 
 const skinLabel = computed(() => getSkin(store.surfaceStyle.value)?.shortName ?? store.surfaceStyle.value);
 const paletteLabel = computed(() => paletteShortName(store.paletteId.value));
@@ -263,7 +259,13 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
 
 const bootReadyTasks = ref<Promise<unknown>>();
 
+function onDownloadRequested(event: Event) {
+  store.pushToast('已请求下载 · ' + (event as CustomEvent<string>).detail, 'info', 2500);
+}
+
 onMounted(() => {
+  document.addEventListener('click', handleDownloadLink, true);
+  window.addEventListener('vocalcut:download-requested', onDownloadRequested);
   document.title = APP_WINDOW_TITLE;
   const imagesReady = loadWorkspaceImages().catch(() => {});
   const speakerReady = initializeSpeakerReferences().catch(() => {
@@ -286,6 +288,8 @@ watch(workspaceIconUrl, (icon) => {
 }, { immediate: true });
 
 onBeforeUnmount(() => {
+  document.removeEventListener('click', handleDownloadLink, true);
+  window.removeEventListener('vocalcut:download-requested', onDownloadRequested);
   window.clearTimeout(autoTourTimer);
   window.clearTimeout(autoUpdateTimer);
   window.clearInterval(periodicUpdateTimer);
@@ -403,6 +407,7 @@ watch(
               rel="noopener noreferrer"
               :title="`GitHub 仓库 · ${APP_REPO_URL}`"
               :aria-label="`GitHub 开源仓库 ${APP_REPO_SLUG}`"
+              @click="openGitHubRepository"
             >
               <NavArtwork item="github" toolbar theme-tint />
               <span v-if="!isCompactRailGithub" class="act-label">GitHub</span>
@@ -470,6 +475,7 @@ watch(
           rel="noopener noreferrer"
           :title="`GitHub 开源仓库 · ${APP_REPO_URL}`"
           :aria-label="`GitHub 开源仓库 ${APP_REPO_SLUG}`"
+          @click="openGitHubRepository"
         >
           <NavArtwork item="github" toolbar theme-tint class="status-github-art" />
           <span v-if="!isCompactStatusGithub">GitHub</span>
@@ -676,8 +682,8 @@ watch(
 }
 
 .status-github-art {
-  width: 14px;
-  height: 14px;
+  width: 18px;
+  height: 18px;
 }
 
 .act-github-link:focus-visible,

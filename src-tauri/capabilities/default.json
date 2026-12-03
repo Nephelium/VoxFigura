@@ -7,7 +7,8 @@
   "remote": {
     "urls": [
       "http://127.0.0.1:26751",
-      "http://127.0.0.1:26752"
+      "http://127.0.0.1:26752",
+      "http://127.0.0.1:26753"
     ]
   },
   "permissions": [
@@ -19,6 +20,7 @@
     "core:window:allow-close",
     "core:window:allow-start-dragging",
     "core:window:allow-set-fullscreen",
-    "core:window:allow-set-icon"
+    "core:window:allow-set-icon",
+    "allow-open-external-url"
   ]
 }

@@ -5,10 +5,11 @@ import '@/styles/skins.css';
 import '@/styles/backdrops.css';
 import '@/styles/base.css';
 import '@/styles/workstation.css';
+import '@/styles/surface-art.css';
 import App from './App.vue';
 
 async function startWorkbench() {
-  if (import.meta.env.MODE === 'web') {
+  if (import.meta.env.MODE === 'web' || import.meta.env.MODE === 'hackathon-web') {
     const { reloadForBrowserSynthesis } = await import('./data/browser-page-isolation');
     if (await reloadForBrowserSynthesis()) return;
   }

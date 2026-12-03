@@ -3465,9 +3465,6 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
 }
 
-.matrix-sym-btn.custom {
-  box-shadow: inset 0 -2px 0 var(--success);
-}
 
 /* ===== 16-Point Vowel Quadrilateral + Acoustic Vowel Chart (T-20 Unified Card Visuals) ===== */
 .ipa-vowel-extras-row {
@@ -3601,9 +3598,6 @@ onBeforeUnmount(() => {
   color: var(--on-accent);
 }
 
-.vq-sym-btn.custom {
-  box-shadow: inset 0 -2px 0 var(--success);
-}
 
 /* ===== PTB Explained Groups (IPA Marks / Extras / extIPA Lists) ===== */
 .chart-sec-card {
@@ -3784,9 +3778,6 @@ onBeforeUnmount(() => {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 
-.ipa-named-row.custom {
-  box-shadow: inset 0 -2px 0 var(--success);
-}
 
 .named-glyph {
   min-width: 36px;
@@ -3865,9 +3856,6 @@ onBeforeUnmount(() => {
   border-color: var(--accent);
 }
 
-.voqs-scope-chip.custom {
-  box-shadow: inset 0 -2px 0 var(--success);
-}
 
 .scope-glyph {
   font-size: max(13px, calc(var(--ipa-fs, 16px) - 2px));

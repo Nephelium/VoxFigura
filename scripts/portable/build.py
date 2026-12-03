@@ -23,34 +23,45 @@ SCRIPTS = Path(__file__).resolve().parent
 OUTPUT = ROOT / "build" / "portable"
 DOWNLOADS = ROOT / "build" / "portable-inputs"
 ENGINE_FILES = """
-asr_install asr_models audio_transitions chunked_synthesis dense_channel dpdf_audio
+asr_features asr_install asr_models audio_transitions chunked_synthesis dense_channel dpdf_audio
 high_pitch_preview ipa_articulation ipa_glottis_movie ipa_library_bundle ipa_materials
 ipa_recording_edits ipa_reference_library ipa_reference_trajectory keyframe_lite m27_bridge
-model_registry_runtime onnx_frontends onnx_inference prosody_bridge realtime_m27 server
+m33_onnx_runtime m33_voice_morph
+model_registry_runtime onnx_frontends onnx_guided_alignment onnx_inference prosody_bridge prosody_timeline realtime_m27 server
 speech_to_text swift_pitch trills validation voice_morph_bridge voqs_creak voqs_reference vowel_response
 """.split()
 MODEL_FILES = """
 models/manifest.json
 models/Vox2Tract-Lite/vox2tract_lite.onnx
+models/Vox2Align-Lite/vox2align_lite_v2.onnx
+models/Vox2Align-Lite/vox2align_m33_vocab.json
 models/IPA2Tract-Lite/ipa2tract_lite.onnx
+models/IPA2Tract-Lite/canonical_m33_poses_narrow.json
 models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json
 models/IPA2Tract-Lite/tract2area_proxy.onnx
 models/Tract2Vox-Lite/tract2vox_lite.onnx
+models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json
 models/Vox2Spk-Lite/vox2spk_lite.onnx
 models/Text2Prosody-Lite/text2prosody_lite.onnx
 speakers/jingjing-lecture.spk.json
 speakers/jingjing.spk.json
 """.split()
 MODEL_FILE_OVERRIDES = {
-    "models/Vox2Tract-Lite/vox2tract_lite.onnx": ".cache/custom-models/batch2_v4/vox2tract_align_v4_flywheel_fp16s.onnx",
-    "models/IPA2Tract-Lite/ipa2tract_lite.onnx": ".cache/custom-models/batch2_v4/ipa2tract_lite_v4_32d_fp16s.onnx",
+    "models/Vox2Tract-Lite/vox2tract_lite.onnx": ".cache/custom-models/m33_v1/vox2tract_m33_lite_fp16s.onnx",
+    "models/Vox2Align-Lite/vox2align_lite_v2.onnx": ".cache/custom-models/m33_v1/vox2align_m33_fp16s.onnx",
+    "models/Vox2Align-Lite/vox2align_m33_vocab.json": ".cache/custom-models/m33_v1/vox2align_m33_vocab.json",
+    "models/IPA2Tract-Lite/ipa2tract_lite.onnx": ".cache/custom-models/m33_v1/ipa2tract_m33_fp16s.onnx",
+    "models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": ".cache/custom-models/m33_v1/canonical_m33_poses_narrow.json",
     "models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json": ".cache/custom-models/batch2_v4/canonical_ipa_poses_narrow.json",
-    "models/Tract2Vox-Lite/tract2vox_lite.onnx": ".cache/custom-models/batch2_v4/tract2vox_lite_v3_web_fp16s.onnx",
-    "models/Vox2Spk-Lite/vox2spk_lite.onnx": ".cache/custom-models/batch2_v4/vox2spk_v2_1_web_fp16s.onnx",
-    "models/Text2Prosody-Lite/text2prosody_lite.onnx": ".cache/custom-models/batch2_v4/text2prosody_lite_v4_32d_fp16s.onnx",
+    "models/IPA2Tract-Lite/tract2area_proxy.onnx": ".cache/custom-models/m33_v1/tract2area_m33_fp16s.onnx",
+    "models/Tract2Vox-Lite/tract2vox_lite.onnx": ".cache/custom-models/m33_v1/tract2vox_m33_24k_fp16s.onnx",
+    "models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json": ".cache/custom-models/m33_v1/tract2vox_m33_24k_nsf_params.json",
+    "models/Vox2Spk-Lite/vox2spk_lite.onnx": ".cache/custom-models/m33_v1/vox2spk_v3_web_fp16s.onnx",
+    "models/Text2Prosody-Lite/text2prosody_lite.onnx": ".cache/custom-models/m33_v1/text2prosody_m33_fp16s.onnx",
 }
 OFFICIAL_ONNX_SLOTS = frozenset({
     "engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx",
+    "engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx",
     "engine/model_bundle/models/IPA2Tract-Lite/ipa2tract_lite.onnx",
     "engine/model_bundle/models/IPA2Tract-Lite/tract2area_proxy.onnx",
     "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_lite.onnx",
@@ -72,6 +83,12 @@ FORBIDDEN_CONTEST_SERVER_FILES = frozenset({
     "server/zhihu-cli.mjs",
     "server/zhihu-author-defaults.mjs",
 })
+def server_files(edition: str) -> frozenset[str]:
+    if edition == "hackathon":
+        return ALLOWED_SERVER_FILES | FORBIDDEN_CONTEST_SERVER_FILES
+    return ALLOWED_SERVER_FILES
+
+
 SDK_MODULES = {
     "src/tt3": "__init__ constants glottis27_generator mandarin_unt_ipa model_registry tract_anim",
     "packages/kf_ipa_synth/kf_ipa_synth":
@@ -305,7 +322,7 @@ def stage_runtime(stage: Path, lock: dict, offline: bool) -> dict:
     }
 
 
-def stage_application(stage: Path, web: Path, lock: dict) -> None:
+def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public") -> None:
     stage_tree(stage, "public", web, lambda path, name: path.suffix != ".map")
     ja_accent_dir = stage / "public" / "vocal-tract" / "assets" / "ja-accent-v1"
     ja_accent_manifest = ja_accent_dir / "manifest.json"
@@ -328,10 +345,15 @@ def stage_application(stage: Path, web: Path, lock: dict) -> None:
             raise RuntimeError(f"Missing or corrupted Cantonese Jyutping shard: {shard_path}")
     stage_file(stage, "licenses/RIME-CANTONESE-CC-BY-4.0.txt", ROOT / "public/licenses/rime-cantonese-cc-by-4.0.txt")
     stage_file(stage, "licenses/UNICODE-LICENSE-V3.txt", ROOT / "public/licenses/unicode-license-v3.txt")
-    for name in ("card-encoding", "portable", "portable-cache", "proxy", "studio-encoding"):
-        stage_file(stage, f"server/{name}.mjs")
+    for name in server_files(edition):
+        stage_file(stage, name)
+    if edition == "hackathon":
+        for name in ("zhihu-author-identity", "zhihu-keyword-preferences"):
+            stage_file(stage, f"src/editions/hackathon/{name}.mjs")
+        stage_file(stage, "README.md")
     for name in ENGINE_FILES:
         stage_file(stage, f"engine/{name}.py")
+    stage_file(stage, "engine/m33_voqs_presets.json")
     stage_tree(stage, "engine/vtl_native", ROOT / "engine/vtl_native",
                lambda path, name: path.suffix in {".py", ".json", ".dll", ".speaker"})
     for name in MODEL_FILES:
@@ -347,10 +369,10 @@ def stage_application(stage: Path, web: Path, lock: dict) -> None:
     for name in ("dpdfnet2_48khz_hr.onnx", "swift-f0-0.3.0.onnx", "manifest.json", "SwiftF0-MIT.txt"):
         stage_file(stage, f"engine/model_bundle/ptb/resources/neural/{name}")
 
-    # Verify all 8 pinned Batch-2 ONNX slots and paired model assets against inputs.lock.json.
+    # Verify all 9 pinned M33 core ONNX slots and paired model assets against inputs.lock.json.
     pinned_onnx = lock.get("onnx_models") or {}
     if set(pinned_onnx.keys()) != OFFICIAL_ONNX_SLOTS:
-        raise RuntimeError("inputs.lock.json onnx_models must pin the exact 8 Batch-2 ONNX slots")
+        raise RuntimeError("inputs.lock.json onnx_models must pin the exact 9 M33 core ONNX slots")
     for rel, spec in {**pinned_onnx, **(lock.get("model_assets") or {})}.items():
         staged = stage / rel
         if not staged.is_file() or staged.stat().st_size != int(spec["bytes"]) or sha256(staged) != spec["sha256"]:
@@ -506,7 +528,7 @@ def build(edition: str, offline: bool, stage_only: bool) -> None:
     subprocess.run([node, str(ROOT / "node_modules/vite/bin/vite.js"), "build", "--mode", edition,
                     "--outDir", str(web)], cwd=ROOT, env={**os.environ, "VOCALCUT_PORTABLE": "1"}, check=True)
     subprocess.run([node, "scripts/check-edition.mjs", edition, str(web)], cwd=ROOT, check=True)
-    stage_application(stage, web, lock)
+    stage_application(stage, web, lock, edition)
     runtimes = stage_runtime(stage, lock, offline)
     subprocess.run([str(stage / "runtime/python/python.exe"), "-B", "-X", "utf8",
                     str(SCRIPTS / "encode_references.py"), str(ROOT / "engine/reference_library"), str(stage)],
@@ -562,7 +584,7 @@ def build(edition: str, offline: bool, stage_only: bool) -> None:
         extra = sorted(found_onnx - OFFICIAL_ONNX_SLOTS)
         missing = sorted(OFFICIAL_ONNX_SLOTS - found_onnx)
         raise RuntimeError(f"Packaged ONNX slots mismatch: extra={extra}, missing={missing}")
-    if found_server != ALLOWED_SERVER_FILES:
+    if found_server != server_files(edition):
         raise RuntimeError(f"Packaged server files mismatch: {sorted(found_server)}")
 
     size_breakdown = compute_size_breakdown(manifest["files"])
@@ -603,7 +625,7 @@ def build(edition: str, offline: bool, stage_only: bool) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--edition", choices=("public",), default="public")
+    parser.add_argument("--edition", choices=("public", "hackathon"), default="public")
     parser.add_argument("--offline", action="store_true", help="require all pinned downloads in the local build cache")
     parser.add_argument("--stage-only", action="store_true", help="assemble a directory without creating an EXE")
     args = parser.parse_args()

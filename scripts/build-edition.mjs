@@ -5,9 +5,9 @@ import { existsSync, readdirSync } from 'node:fs';
 import { build } from 'vite';
 
 const [mode, ...args] = process.argv.slice(2);
-if (!['web', 'web-local', 'public', 'hackathon'].includes(mode) ||
+if (!['web', 'web-local', 'public', 'hackathon', 'hackathon-web'].includes(mode) ||
     (args.length && (args.length !== 2 || args[0] !== '--outDir' || !args[1]))) {
-  throw new Error('用法：build-edition.mjs <web|web-local|public|hackathon> [--outDir 目录]');
+  throw new Error('用法：build-edition.mjs <web|web-local|public|hackathon|hackathon-web> [--outDir 目录]');
 }
 const root = fileURLToPath(new URL('../', import.meta.url));
 const customOutput = args[1] && resolve(args[1]);
@@ -28,5 +28,5 @@ function check(script, args) {
   if (run.error) throw run.error;
   if (run.status !== 0) process.exit(run.status ?? 1);
 }
-check('check-edition.mjs', [mode === 'hackathon' ? mode : 'public', output]);
-if (mode === 'web' || mode === 'web-local') check('check-web-model.mjs', [output, mode]);
+check('check-edition.mjs', [mode.startsWith('hackathon') ? 'hackathon' : 'public', output]);
+if (mode === 'web' || mode === 'web-local' || mode === 'hackathon-web') check('check-web-model.mjs', [output, mode]);

@@ -1,4 +1,4 @@
-import { ref, watch } from 'vue';
+import { ref, shallowRef, watch } from 'vue';
 import { recordRecentTool } from '@/data/recent-tools';
 import {
   defaultTractParams,
@@ -28,6 +28,8 @@ export const exploreCardWidth = ref<number>(1080);
 export const exploreCardHeight = ref<number>(1080);
 export type ExploreCardFormat = 'PNG' | 'MP4' | 'GIF';
 export const exploreCardFormat = ref<ExploreCardFormat>('PNG');
+export const exploreSourceAudio = shallowRef<AudioBuffer | null>(null);
+export const exploreContrastAudio = shallowRef<AudioBuffer | null>(null);
 export const exploreUsesSourcePose = ref(false);
 
 // Independent modal open flag so Card Studio can be opened from ANY workspace tab
