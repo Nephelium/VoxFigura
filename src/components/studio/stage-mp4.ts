@@ -5,10 +5,34 @@ import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { measureAudioBufferPeak } from '@/data/voice-renderer';
 
-export async function mixTimeline(sound: readonly StageAudioPart[], length: number): Promise<Blob | undefined> {
-  if (!sound.length) return;
+export interface StageExportRange {
+  startSmp: number;
+  endSmp: number;
+}
+
+export async function mixTimeline(sound: readonly StageAudioPart[], length: number, fromSmp = 0): Promise<Blob | undefined> {
+  if (!sound.length || length <= 0) return;
+  const toSmp = fromSmp + length;
+  const scoped: StageAudioPart[] = [];
+  for (const part of sound) {
+    const partEnd = part.startSmp + part.lengthSmp;
+    if (partEnd <= fromSmp || part.startSmp >= toSmp) continue;
+    const clippedStart = Math.max(fromSmp, part.startSmp);
+    const clippedEnd = Math.min(toSmp, partEnd);
+    const trimHead = clippedStart - part.startSmp;
+    const clippedLen = clippedEnd - clippedStart;
+    if (clippedLen <= 0) continue;
+    scoped.push({
+      ...part,
+      startSmp: clippedStart,
+      offsetSmp: part.offsetSmp + trimHead,
+      lengthSmp: clippedLen,
+      sourceStartSmp: (part.sourceStartSmp ?? 0) + trimHead,
+    });
+  }
+  if (!scoped.length) return;
   const mix = new OfflineAudioContext(2, length, SAMPLE_RATE_HZ);
-  scheduleStageAudio(mix, mix.destination, sound, 0);
+  scheduleStageAudio(mix, mix.destination, scoped, 0, fromSmp);
   const rendered = await mix.startRendering();
   const peak = measureAudioBufferPeak(rendered);
   if (peak > 0.98) {
@@ -64,38 +88,59 @@ function jpeg(canvas:HTMLCanvasElement):Promise<Blob> {
   return new Promise((resolve,reject)=>canvas.toBlob(b=>b ? resolve(b) : reject(new Error('画面无法编码')),'image/jpeg',.93));
 }
 export async function renderStageMp4(project:VcProject, clipId:string, clips:NleClip[], sound:StageAudioPart[],
-  fps:30|60, signal:AbortSignal, progress:(n:number)=>void, onEncoder:(label:string)=>void) {
+  fps:30|60, signal:AbortSignal, progress:(n:number)=>void, onEncoder:(label:string)=>void, range?: StageExportRange) {
   const issue = visualLimit(project,clips);
   if (issue) throw new Error(issue);
-  const end=Math.max(0,...clips.map(c=>c.endSmp));
-  if (!end) throw new Error('时间线没有片段');
+  const fullEnd = Math.max(0,...clips.map(c=>c.endSmp));
+  if (!fullEnd) throw new Error('时间线没有片段');
+  const rangeStart = Math.max(0, Math.min(fullEnd, Math.round(range?.startSmp ?? 0)));
+  const rangeEnd = Math.max(rangeStart, Math.min(fullEnd, Math.round(range?.endSmp ?? fullEnd)));
+  const spanSmp = rangeEnd - rangeStart;
+  if (spanSmp <= 0) throw new Error('所选导出区间时长无效');
   await prepareScene(project,clips);
-  const mix = await mixTimeline(sound,end);
+  const mix = await mixTimeline(sound, spanSmp, rangeStart);
   signal.throwIfAborted();
   const canvas=document.createElement('canvas');
   canvas.width=MOVIE_WIDTH; canvas.height=MOVIE_HEIGHT;
-  const frames=Math.ceil(end*fps/SAMPLE_RATE_HZ);
+  const frames=Math.max(1, Math.ceil(spanSmp*fps/SAMPLE_RATE_HZ));
   const { id, encoderLabel } = await (await checked('/api/studio/movie?fps=' + fps, signal)).json();
   if (typeof encoderLabel === 'string') onEncoder(encoderLabel);
   const base='/api/studio/movie/'+encodeURIComponent(id);
+  const BATCH_SIZE = 12;
+  let pendingUpload: Promise<number> | null = null;
   try {
-    for(let first=0;first<frames;) {
-      const batch:Blob[]=[];
-      for(let i=first;i<Math.min(frames,first+12);i++) {
+    // Double-buffered pipeline: overlap rendering batch N+1 while batch N uploads & encodes in FFmpeg.
+    for (let first = 0; first < frames; first += BATCH_SIZE) {
+      const batch: Blob[] = [];
+      const count = Math.min(BATCH_SIZE, frames - first);
+      for (let offset = 0; offset < count; offset++) {
         signal.throwIfAborted();
-        await drawScene(canvas,project,clipId,clips,Math.round(i*SAMPLE_RATE_HZ/fps));
+        const frameIdx = first + offset;
+        await drawScene(canvas, project, clipId, clips, rangeStart + Math.round(frameIdx * SAMPLE_RATE_HZ / fps));
         batch.push(await jpeg(canvas));
       }
       const payload = new Blob(batch);
       const digest = await sha256(payload);
-      const expected = first + batch.length;
-      const next = await retryUpload(base+'/frames?first='+first+'&count='+batch.length+'&sha256='+digest,
-        signal,payload,30000,async response => {
+      if (pendingUpload) {
+        const acked = await pendingUpload;
+        progress(.96 * acked / frames);
+      }
+      const expected = first + count;
+      pendingUpload = retryUpload(
+        base + '/frames?first=' + first + '&count=' + count + '&sha256=' + digest,
+        signal,
+        payload,
+        30000,
+        async response => {
           const ack = await response.json();
           if (ack.next !== expected) throw new ExportResponseError('视频编码器返回了错误的帧位置', false);
           return ack.next as number;
-        });
-      first = next; progress(.97*first/frames);
+        },
+      );
+    }
+    if (pendingUpload) {
+      const acked = await pendingUpload;
+      progress(.97 * acked / frames);
     }
     const digest = mix ? '&sha256=' + await sha256(mix) : '';
     const result=await retryUpload(base+'/finish?frames='+frames+'&sound='+(mix?'1':'0')+digest,signal,mix,180000,async response => {
@@ -105,5 +150,8 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
     });
     progress(1);
     return result;
-  } finally { void fetch(base,{method:'DELETE'}).catch(()=>{}); }
+  } finally {
+    if (pendingUpload) pendingUpload.catch(() => {});
+    void fetch(base,{method:'DELETE'}).catch(()=>{});
+  }
 }

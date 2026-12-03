@@ -161,3 +161,44 @@
 - **`IPA2Tract-Lite` 121ch / 32d 与窄标构型库联动**：挂载 121 通道外置权重时，`engine/keyframe_lite.py` 自动加载同目录 `canonical_ipa_poses_narrow.json`（293 键）并启用 32 维特征，严禁与旧 78 键构型或 22 维特征混用。
 - **`Text2Prosody-Lite` 32d 与无标调 `[IPA]` 韵律直通**：支持 `LANG_IPA=3`（32 维特征输入）及可选 `base_f0` 参数；前端将无显式声调记号的 `[IPA]` 片段按 VoQS 作用域切分送入自然韵律预测。
 - **参考音色自动匹配基频与 VoQS 假声叠加顺序**：前端按 `speechRegisterRatio = effectiveSpeakerBaseF0Hz / referenceHz` 在 `evaluateControlPitch` 的 `applyVoqsRegister` 之前执行一次性平移，仅作用于神经语音合成（不对歌唱轨、实录反演参考轨与 VTL 物理合成生效）；`isAutomaticProsodyPin` 同时兼容单句与多句前缀 `s<n>_prosody`。
+
+---
+
+## 7. M33 模型训练与推理强制防回归清单（历次线上事故沉淀，改代码前必查）
+
+> 2026-12-04 经实证排查锁定。今后凡涉及声学/构音/声码器/对齐/韵律任意模型的**训练脚本、数据预处理、构型库导出、ONNX 封装、推理桥接或预设调参**，开工前与交付前必须逐条核对本清单，严禁重犯以下错误：
+
+### 7.1 `IPA2Tract-Lite` 与协同构音（训练端 + 推理端）
+1. **禁止用简易平滑滤波替代许毅 3 阶临界阻尼 qTA 基线**：
+   - 训练端（`train_ipa2tract_m33.py`）与推理端（`engine/m33_onnx_runtime.py`、`engine/keyframe_lite.py`）必须共用同一套按器官时间常数与前瞻偏移定义的 **3 阶临界阻尼 qTA（`compute_m33_qta_baseline_50hz`）** 作为 `x_base_33`，严禁使用 3 帧盒式滤波 `[0.25, 0.50, 0.25]` 等粗糙平均。
+   - 50 Hz 升频至 200 Hz 供声道动画渲染时，必须经过 3 阶临界阻尼 qTA 平滑（或等价生理带宽滤波），禁止在神经模式下直接线性插值跳变导致声道视觉抽搐。
+2. **塞音/塞擦音必须显式建模子相位，禁止全段均值混洗与 `pos4` 反复归零**：
+   - 模型条件输入必须包含显式塞音/塞擦音子相位通道 `[is_closure, is_release, is_aspiration, is_voiced]`，训练端须按 `Tract2Area-Proxy` 最小口腔截面积帧（或声学爆破点）将塞音/塞擦音切分为真闭塞段与除阻/送气段，严禁把整段混成一个均值目标。
+   - 推理端 `engine/keyframe_lite.py` 接收到前端拆分的 `closure / release / aspiration` 微区间时，严禁把同一个塞音的 `pos4` 归零重置三次，也禁止让短至 10 ms 的 `release` 用 `nearest` 覆写相邻 50 Hz 帧覆盖闭塞。
+3. **塞音闭塞构型库必须取真最小截面积帧，严禁取前 40% 中位数**：
+   - 生成 `canonical_m33_poses_narrow.json` 的 `closure_poses_norm` 时，必须按主构音区截面积最小（目标 `< 0.05 cm²`）筛选真闭塞帧，并单独统计送气/除阻态的 `ASP_G` 目标。导出后必须自动验收双唇/齿龈/软腭闭塞面积（如 `[pʰ]` 唇距 `LD <= 0.05 cm`、截面积 `< 0.05 cm²`，`[tʰ/kʰ/tɕʰ]` 主区截面积 `< 0.05 cm²`），禁止把开口释放帧混入闭塞库造成大舌头。
+4. **清浊门控严格一致与有符号物理通道零点核对**：
+   - 清塞音/清塞擦音/清擦音（`voiced=0`）推理输出必须守住清音门控，禁止向清音闭塞段泄漏 `RA > 0.1` 或误设 `voiced=1` 导致清音浊化或与声码器门控打架产生断层。
+   - **有符号物理通道严禁按 `[0, 1]` 换算阈值**：M33 中 `RA`（`[-1, +1]`）、`CA`（`[-0.25, +0.25] cm²`）、`SKEW`（`[-0.5, +0.5]`）、`ASP_TILT`（`[-1, +1]`）均为以 `0.0` 为中心的对称有符号通道，归一化 `0.0` 即物理 `0.0`（绝非 `[0, 1]` 通道那样 `-1.0` 对应物理 `0`）。写任何 mask 或惩罚项前必须核对 `denormalize_m33` 并在 smoke test 中打印实际命中帧数（严禁出现命中率 0% 的静默死 loss）。
+5. **强制对齐句首清塞音闭塞回填、真闭塞门控与高刚度 qTA**：
+   - MFA / CTC 强制对齐常将句首或停顿后清塞音的静音持阻闭塞切入前导 `sil` 末尾；构建训练相位缓存时必须回看前导 `sil` 末尾（主区截面积 `<= 0.14 cm²`）并将真闭塞帧归还该塞音，且严禁将 Teacher 张嘴帧（主区截面积 `> 0.18 cm²`）标入 `BIT_CLOSURE` 污染闭塞监督。
+   - 许毅 qTA 基线在塞音闭塞期须使用高刚度闭塞时间常数（`M33_CLOSURE_TAU_SEC`，如舌背 `8.5 ms`、唇/舌尖 `6 ms`），防止普通元音 `26 ms` 滤波把 40–60 ms 闭塞抹开。
+6. **构型来源透传全入口统一**：
+   - 任何神经 IPA 合成入口（包括语音合成页、知乎探索页、发音卡、编曲台）均须显式透传 `ipaPoseSource`（默认 `'model'`）与 `voiceAutoGain`，禁止省略参数导致 `resolveSyllablePoseSource(undefined)` 静默回退到 `'current'` 并用静态 JD2 构型覆写模型流形。
+
+### 7.2 `Tract2Vox-Lite` 24 kHz 与发声调音台（训练端 + 推理端）
+7. **双流 HNM `noise_mag_head` 必须受物理清浊与高频滚降约束，严禁放任 6–12 kHz 白噪爆炸**：
+   - 训练双流噪声头时，必须在全部数据通道（含 Lane C 反事实 VoQS 调制样本）显式约束：1）纯浊音低气声状态（`modal / pressed / creaky / creak / falsetto`，`voiced=1` 且 `ASP_G < 0.08`、`CA < 0.04 cm²`）下 4–12 kHz 噪声幅值受上限压制（杜绝 `N/H > 1` 的白噪爆炸）；2）`whisper / whispery / breathy` 气噪频谱服从声道共振峰着色与 6–12 kHz 自然滚降，禁止输出平谱/上扬刺耳白噪；3）清塞音除阻与送气瞬态须保留清晰 2–8 kHz 能量，杜绝 `-30..-56 dB` 静音黑洞。
+   - **关键教训**：切勿仅靠 16 kHz（0–7.6 kHz）循环一致性与窄带尖峰惩罚来监督 24 kHz 噪声头——7.6–12 kHz 宽带白噪完全处于 16 kHz 教师的听觉盲区。
+8. **声门激励脉冲衰减与单点微扰原则**：
+   - `GlottisNSF24kV3` 的嘎裂脉冲谐波权重必须具有自然高频滚降（禁止过平的 `exp(-0.022*k)` 制造金属高频毛刺），且与 `engine/m33_onnx_runtime.py` 经参数文件版本标记逐位同步。
+   - F0 微扰（jitter）只允许在单处生成（由声码器 NSF 内部或上层曲线择一控制），严禁在 `engine/m33_voice_morph.py` 与 `GlottisNSF24kV3` 两处叠加双重随机抖动。
+9. **Lane C VoQS 训练覆盖与发声预设物理区分度**：
+   - 声码器 Lane C 必须完整覆盖全部发声态锚点（包括 `modal`、`pressed`、`breathy`、`whispery`、`whisper`、`creaky`、`creak`、`falsetto` 及复合发声态），且噪声强度严格单调：`modal/pressed < breathy < whispery < whisper`。
+   - 更新 `engine/m33_voqs_presets.json` 后必须跑自动声学指标矩阵核对：确认 `pressed` 与 `modal` 有清晰频谱倾斜区分、`breathy` 比 `whispery` 更柔和温暖、`falsetto` 高频柔和不尖刺、`creaky_falsetto` 保持高 `REG` 与次谐波、`creaky` 6–8 kHz 无白噪抬头。
+
+### 7.3 推理端联调与发包前强制量化验收
+10. **不得只看训练 `val_mel` 或静态单测就上线模型**：
+   - 任何新权重在写入 `.cache/custom-models/`、更新 `.cache/local-model-registry.json` 或进入便携包前，必须完成三项端到端量化回归：1）塞音/塞擦音连接音节实测（闭塞截面积、`ASP_G`、爆破相对电平、二阶加速度平滑度）；2）发声调音台 9 档全预设分频带（`<1k / 1-4k / 4-6k / 6-8k / 8-12k`）与 `N/H` 审计；3）本地运行中的 `engine/server.py` 需核对实际加载路径与 `.cache/local-model-registry.json` 一致，防止旧进程继续持有过期权重。
+11. **上游 `Vox2Tract-Lite` 是否需随声码器重训的判断边界**：
+   - 仅当 33 维物理契约定义或真实人声反演分布发生改变时，才需重训或微调 `Vox2Tract-Lite`；若仅在冻住同一教师 33 维流形下修复下游 `Tract2Vox-Lite` 的噪声头/激励缺陷，无需对 `Vox2Tract-Lite` 做非线性 AbS 微调，以免引入坐标漂移。

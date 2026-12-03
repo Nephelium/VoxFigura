@@ -24,6 +24,7 @@ export interface JapaneseAccentMora {
   /** Pause in milliseconds after this mora (0 if none). */
   pauseMs: number;
   phraseEnd?: boolean;
+  isQuestion?: boolean;
   kanaHold?: 'closure' | 'frication';
   kanaHoldSymbol?: string;
 }
@@ -125,9 +126,90 @@ interface AccentPhrase {
   text: string;
   reading: string;
   accent: number;
+  /** Optional explicit per-mora tone badges from user annotation like `(LHH)` or `(H↘L)`. */
+  explicitTones?: string[];
   pauseMs: number;
   phraseEnd: boolean;
   isQuestion: boolean;
+}
+
+const EXPLICIT_DROP_RE = /[\\＼↘ꜜ↓]/u;
+const EXPLICIT_ANNOT_PART_RE = /([ぁ-ゖァ-ヶー々一-龯\\＼↘ꜜ↓]+(?:\((?:\d+|[lLhH↘↓\\＼]+)\))?)|[,，、：:;；.!?。！？…\r\n]+|\s+/gu;
+
+/** Parse an explicit per-mora L/H/FALL tone sequence like `LHH`, `H↘L`, `LHL`. */
+function parseExplicitJaTonePattern(pattern: string): string[] {
+  const tokens: string[] = [];
+  const raw = pattern.trim();
+  for (let i = 0; i < raw.length; i++) {
+    const ch = raw[i];
+    if (ch === 'l' || ch === 'L') {
+      tokens.push('L');
+    } else if (ch === 'h' || ch === 'H') {
+      const nxt = raw[i + 1];
+      if (nxt && /[↘↓\\＼]/u.test(nxt)) {
+        tokens.push('H↘');
+        i++;
+      } else {
+        tokens.push('H');
+      }
+    } else if (/[↘↓\\＼]/u.test(ch) && tokens.length > 0 && tokens[tokens.length - 1] === 'H') {
+      tokens[tokens.length - 1] = 'H↘';
+    }
+  }
+  // If user wrote `LHL` without an explicit drop arrow, mark the final H before L as H↘ kernel.
+  if (!tokens.includes('H↘')) {
+    for (let i = 0; i < tokens.length - 1; i++) {
+      if (tokens[i] === 'H' && tokens[i + 1] === 'L') {
+        tokens[i] = 'H↘';
+        break;
+      }
+    }
+  }
+  return tokens;
+}
+
+/**
+ * Strip inline accent annotations from a Japanese chunk before dictionary segmentation:
+ *  - trailing `(0)` / `(1)` / `(2)`: explicit Tokyo accent nucleus index
+ *  - trailing `(LHH)` / `(H↘L)` / `(LHL)`: explicit per-mora pitch pattern
+ *  - inline drop mark `\` / `＼` / `↘` / `ꜜ` (e.g. `あ＼め`, `はし↘`): nucleus on the preceding mora
+ */
+function parseExplicitJaChunk(part: string): {
+  cleanRun: string;
+  explicitAccent?: number;
+  explicitTones?: string[];
+} {
+  let body = part;
+  let explicitAccent: number | undefined;
+  let explicitTones: string[] | undefined;
+
+  const parenMatch = body.match(/\(([^()]+)\)$/u);
+  if (parenMatch) {
+    const inner = parenMatch[1].trim();
+    if (/^\d+$/u.test(inner)) {
+      explicitAccent = Number(inner);
+      body = body.slice(0, -parenMatch[0].length);
+    } else if (/^[lLhH↘↓\\＼]+$/u.test(inner)) {
+      const parsed = parseExplicitJaTonePattern(inner);
+      if (parsed.length > 0) {
+        explicitTones = parsed;
+        const dropIdx = parsed.indexOf('H↘');
+        explicitAccent = dropIdx >= 0 ? dropIdx + 1 : 0;
+        body = body.slice(0, -parenMatch[0].length);
+      }
+    }
+  }
+
+  if (EXPLICIT_DROP_RE.test(body)) {
+    const idx = body.search(EXPLICIT_DROP_RE);
+    const beforeDrop = body.slice(0, idx).replace(/[\\＼↘ꜜ↓]/gu, '');
+    body = body.replace(/[\\＼↘ꜜ↓]/gu, '');
+    if (explicitAccent === undefined && beforeDrop) {
+      explicitAccent = Math.max(1, countMoras(toHira(beforeDrop)));
+    }
+  }
+
+  return { cleanRun: body, explicitAccent, explicitTones };
 }
 
 /** Count Japanese moras in a hiragana string (small ゃゅょぁぃぅぇぉ combine with the preceding kana). */
@@ -365,23 +447,26 @@ export async function analyzeJapaneseAccent(text: string): Promise<JapaneseAccen
     return undefined;
   };
 
-  // Tokenize text into runs and punctuation pauses.
-  const parts = cleaned.match(/[ぁ-ゖァ-ヶー々一-龯]+|[,，、：:;；.!?。！？…\r\n]+|\s+/gu) ?? [];
+  // Tokenize text into runs (preserving inline drop marks & parenthesized L/H/numeric accents) and punctuation pauses.
+  const parts = cleaned.match(EXPLICIT_ANNOT_PART_RE) ?? [];
   const phrases: AccentPhrase[] = [];
   let dictionaryHits = 0;
 
-  for (const part of parts) {
-    if (/^\s+$/u.test(part)) continue;
-    if (PAUSE_RE.test(part)) {
+  for (const rawPart of parts) {
+    if (/^\s+$/u.test(rawPart)) continue;
+    if (PAUSE_RE.test(rawPart)) {
       const last = phrases.at(-1);
       if (last) {
-        const ms = LONG_PAUSE_RE.test(part) ? 350 : 180;
+        const ms = LONG_PAUSE_RE.test(rawPart) ? 350 : 180;
         last.pauseMs = Math.max(last.pauseMs, ms);
         last.phraseEnd = true;
-        if (QUESTION_RE.test(part)) last.isQuestion = true;
+        if (QUESTION_RE.test(rawPart)) last.isQuestion = true;
       }
       continue;
     }
+
+    const { cleanRun: part, explicitAccent, explicitTones } = parseExplicitJaChunk(rawPart);
+    if (!part) continue;
 
     // Dynamic programming segmentation inside this Japanese run (prefers fewer words & valid continuations,
     // avoiding greedy traps like 今日はいい -> 今日 + はい + い instead of 今日 + は + いい).
@@ -477,26 +562,43 @@ export async function analyzeJapaneseAccent(text: string): Promise<JapaneseAccen
     }
     tokens.reverse();
 
-    // Group tokens into Tokyo accent phrases: particles/auxiliaries attach to preceding phrase.
-    for (const tok of tokens) {
-      const prev = phrases.at(-1);
-      if (tok.isParticle && prev && !prev.phraseEnd) {
-        const prevMoras = countMoras(prev.reading);
-        prev.text += tok.surface;
-        prev.reading += tok.reading;
-        // If preceding stem was heiban (0) and an accented auxiliary like です/ます attaches, place kernel on it.
-        if (prev.accent === 0 && tok.accent > 0 && /^(?:です|ます|ません|でした|ました|まで|だけ|から|より|ほど)$/u.test(tok.surface)) {
-          prev.accent = prevMoras + tok.accent;
-        }
-      } else {
+    // If user explicitly annotated accent or L/H tones on this chunk, emit it as one accent phrase with that override.
+    if (explicitAccent !== undefined || explicitTones?.length) {
+      const joinedSurface = tokens.map((t) => t.surface).join('');
+      const joinedReading = tokens.map((t) => t.reading).join('');
+      if (joinedReading) {
         phrases.push({
-          text: tok.surface,
-          reading: tok.reading,
-          accent: tok.accent,
+          text: joinedSurface,
+          reading: joinedReading,
+          accent: explicitAccent ?? 0,
+          explicitTones,
           pauseMs: 0,
           phraseEnd: false,
           isQuestion: false,
         });
+      }
+    } else {
+      // Group tokens into Tokyo accent phrases: particles/auxiliaries attach to preceding phrase.
+      for (const tok of tokens) {
+        const prev = phrases.at(-1);
+        if (tok.isParticle && prev && !prev.phraseEnd && !prev.explicitTones) {
+          const prevMoras = countMoras(prev.reading);
+          prev.text += tok.surface;
+          prev.reading += tok.reading;
+          // If preceding stem was heiban (0) and an accented auxiliary like です/ます attaches, place kernel on it.
+          if (prev.accent === 0 && tok.accent > 0 && /^(?:です|ます|ません|でした|ました|まで|だけ|から|より|ほど)$/u.test(tok.surface)) {
+            prev.accent = prevMoras + tok.accent;
+          }
+        } else {
+          phrases.push({
+            text: tok.surface,
+            reading: tok.reading,
+            accent: tok.accent,
+            pauseMs: 0,
+            phraseEnd: false,
+            isQuestion: false,
+          });
+        }
       }
     }
   }
@@ -530,17 +632,23 @@ export async function analyzeJapaneseAccent(text: string): Promise<JapaneseAccen
     for (let idx = 0; idx < rows.length; idx++) {
       const row = rows[idx];
       const pt = contour[idx];
+      const explicitTone = phrase.explicitTones?.[idx];
+      const finalTone = explicitTone ?? pt.tone;
+      const finalPitchSt = explicitTone
+        ? (explicitTone === 'H↘' ? 2.6 : explicitTone === 'H' ? 1.8 : -1.4) + (phrase.isQuestion && idx === rows.length - 1 ? 3.4 : 0)
+        : pt.pitchSt;
       const isLast = idx === rows.length - 1;
       moras.push({
         text: row.word,
         ipa: row.ipa,
-        tone: pt.tone,
-        pitchSt: pt.pitchSt,
+        tone: finalTone,
+        pitchSt: Math.round(finalPitchSt * 100) / 100,
         phraseText: phrase.text,
         phraseAccent: phrase.accent,
         phraseMoras: rows.length,
         pauseMs: isLast ? phrase.pauseMs : 0,
         phraseEnd: isLast && phrase.phraseEnd ? true : undefined,
+        isQuestion: isLast && phrase.isQuestion ? true : undefined,
         kanaHold: row.kanaHold,
         kanaHoldSymbol: row.kanaHoldSymbol,
       });

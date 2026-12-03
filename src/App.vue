@@ -423,10 +423,12 @@ watch(
             </button>
           </div>
         </aside>
-        <component :is="ExploreWorkspace" v-if="ExploreWorkspace && store.activeWorkspace.value === 'explore'" />
-        <HomeView v-else-if="store.activeWorkspace.value === 'home'" />
+        <KeepAlive>
+          <component :is="ExploreWorkspace" v-if="ExploreWorkspace && store.activeWorkspace.value === 'explore'" />
+        </KeepAlive>
+        <HomeView v-if="store.activeWorkspace.value === 'home'" />
         <ResearchWorkbenchView v-else-if="store.activeWorkspace.value === 'research'" />
-        <StudioView v-else />
+        <StudioView v-else-if="store.activeWorkspace.value === 'studio'" />
       </template>
 
       <!-- Subtle Scrim when AI Drawer is in floating overlay mode -->

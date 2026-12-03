@@ -969,7 +969,15 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     }
   });
 
-  it('defaults textPoseSource to auto and switches per syllable between text (model) and bracketed [IPA] (current)', () => {
+  it('defaults textPoseSource to auto (model for unedited text & [IPA], custom per-phone for user-modified poses)', async () => {
+    const {
+      RECORDED_IPA_SET_ID,
+      createIpaPoseSet,
+      deleteIpaPoseSet,
+      saveIpaPoseToSet,
+      selectIpaPoseSet,
+    } = await import('@/data/ipa-pose-sets');
+
     expect(textPoseSource.value).toBe('auto');
     expect(textPoseOptions.map((o) => o.value)).toEqual(['auto', 'model', 'current']);
     expect(textPoseOptions[0].label).toBe('自动切换');
@@ -980,10 +988,18 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     expect(isBracketedIpaSyllable({ text: '[ljɯb]' })).toBe(true);
     expect(isBracketedIpaSyllable({ text: '［ˈnɔməl］' })).toBe(true);
 
+    // Under auto, both plain text and unedited [IPA] default to the neural 'model' manifold.
     expect(resolveSyllablePoseSource('auto', { text: '今' })).toBe('model');
-    expect(resolveSyllablePoseSource('auto', { text: '[ljɯb]' })).toBe('current');
+    expect(resolveSyllablePoseSource('auto', { text: '[ljɯb]' })).toBe('model');
     expect(resolveSyllablePoseSource('model', { text: '[ljɯb]' })).toBe('model');
     expect(resolveSyllablePoseSource('current', { text: '今' })).toBe('current');
+
+    // Verify U+A7F9 open-rounding diacritic (ꟹ) parses cleanly and protrudes lips without velar backing
+    expect(splitPhoneNotation('[ɹ̠ꟹ ʃꟹ tʃꟹʰ dʒꟹ]')).toEqual(['ɹ̠ꟹ', 'ʃꟹ', 'tʃꟹʰ', 'dʒꟹ']);
+    const baseSh = tractRecordToArray19(defaultTractParams());
+    const roundedSh = applyJd2DiacriticModifiers('ʃꟹ', baseSh);
+    expect(roundedSh[4]).toBeGreaterThan(baseSh[4] + 0.4);
+    expect(roundedSh[8]).toBeCloseTo(baseSh[8], 5);
 
     const params19 = tractRecordToArray19(defaultTractParams());
     const t = (ms: number) => msToSamples(ms);
@@ -1045,9 +1061,10 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
       return res.value;
     };
 
-    // 1. Pure plain text in auto mode -> identical to model mode (omits pose_source & pose_target_19)
+    // 1. Plain text and unedited [IPA] in auto mode -> pure model manifold (omits pose_source & pose_target_19)
+    selectIpaPoseSet(RECORDED_IPA_SET_ID);
     const pureTextAuto = buildWithSyllables(
-      [makeSyl('s1', '今', 0, 180, 'a'), makeSyl('s2', 'What', 180, 360, 'i')],
+      [makeSyl('s1', '今', 0, 180, 'a'), makeSyl('s2', '[lu˥˩]', 180, 360, 'u')],
       'auto',
     );
     expect('pose_source' in pureTextAuto ? pureTextAuto.pose_source : undefined).toBeUndefined();
@@ -1055,35 +1072,46 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     expect(pureTextSpans.length).toBeGreaterThan(0);
     expect(pureTextSpans.every((sp) => sp.pose_target_19 === undefined)).toBe(true);
 
-    // 2. Pure bracketed [IPA] in auto mode -> custom pose_source with pose_target_19 on every IPA span
-    const pureIpaAuto = buildWithSyllables([makeSyl('s1', '[ljɯb]', 0, 200, 'a')], 'auto');
-    expect('pose_source' in pureIpaAuto ? pureIpaAuto.pose_source : undefined).toBe('custom');
-    const ipaNonSilence = ('articulation_spans' in pureIpaAuto ? (pureIpaAuto.articulation_spans ?? []) : [])
+    // 2. Explicit current mode still supplies pose_target_19 on every non-silence span
+    const pureIpaCurrent = buildWithSyllables([makeSyl('s1', '[ljɯb]', 0, 200, 'a')], 'current');
+    expect('pose_source' in pureIpaCurrent ? pureIpaCurrent.pose_source : undefined).toBe('custom');
+    const ipaNonSilence = ('articulation_spans' in pureIpaCurrent ? (pureIpaCurrent.articulation_spans ?? []) : [])
       .filter((sp) => sp.phase !== 'silence');
     expect(ipaNonSilence.length).toBeGreaterThan(0);
     expect(ipaNonSilence.every((sp) => Array.isArray(sp.pose_target_19))).toBe(true);
 
-    // 3. Mixed text + [IPA] in one clip -> custom pose_source, pose_target_19 ONLY on [IPA] spans
-    const mixedAuto = buildWithSyllables(
-      [
-        makeSyl('s1', '今', 0, 160, 'a'),
-        makeSyl('s2', '[ljɯb]', 160, 340, 'u'),
-        makeSyl('s3', 'What', 340, 500, 'i'),
-      ],
-      'auto',
-    );
-    expect('pose_source' in mixedAuto ? mixedAuto.pose_source : undefined).toBe('custom');
-    const mixedSpans = ('articulation_spans' in mixedAuto ? (mixedAuto.articulation_spans ?? []) : [])
-      .filter((sp) => sp.phase !== 'silence');
-    const textSpans = mixedSpans.filter((sp) => sp.ipa === 'a' || sp.ipa === 'i');
-    const bracketSpans = mixedSpans.filter((sp) => sp.ipa === 'u');
-    expect(textSpans.length).toBeGreaterThan(0);
-    expect(bracketSpans.length).toBeGreaterThan(0);
-    expect(textSpans.every((sp) => sp.pose_target_19 === undefined)).toBe(true);
-    expect(bracketSpans.every((sp) => Array.isArray(sp.pose_target_19))).toBe(true);
+    // 3. Custom pose set with user-modified 'u' under auto -> pose_target_19 ONLY on modified 'u', others stay model
+    const customSetId = createIpaPoseSet('测试自定义构型');
+    expect(customSetId).toBeTruthy();
+    try {
+      const editedU = [...params19];
+      editedU[4] = 0.85;
+      expect(saveIpaPoseToSet('u', editedU, customSetId!)).toBe(true);
+      selectIpaPoseSet(customSetId!);
+      const mixedAuto = buildWithSyllables(
+        [
+          makeSyl('s1', '今', 0, 160, 'a'),
+          makeSyl('s2', '[lu˥˩]', 160, 340, 'u'),
+          makeSyl('s3', 'What', 340, 500, 'i'),
+        ],
+        'auto',
+      );
+      expect('pose_source' in mixedAuto ? mixedAuto.pose_source : undefined).toBe('custom');
+      const mixedSpans = ('articulation_spans' in mixedAuto ? (mixedAuto.articulation_spans ?? []) : [])
+        .filter((sp) => sp.phase !== 'silence');
+      const uneditedSpans = mixedSpans.filter((sp) => sp.ipa === 'a' || sp.ipa === 'i');
+      const modifiedSpans = mixedSpans.filter((sp) => sp.ipa === 'u');
+      expect(uneditedSpans.length).toBeGreaterThan(0);
+      expect(modifiedSpans.length).toBeGreaterThan(0);
+      expect(uneditedSpans.every((sp) => sp.pose_target_19 === undefined)).toBe(true);
+      expect(modifiedSpans.every((sp) => Array.isArray(sp.pose_target_19))).toBe(true);
+    } finally {
+      selectIpaPoseSet(RECORDED_IPA_SET_ID);
+      if (customSetId) deleteIpaPoseSet(customSetId);
+    }
   });
 
-  it('routes arranger Chinese/English/Japanese lyrics to model default poses and [IPA] lyrics to current IPA poses under auto', async () => {
+  it('routes arranger unedited lyrics to model default poses and honors explicit current mode', async () => {
     const { compileArrangement } = await import('@/components/studio/arranger-compile');
     const project = createInitialProject();
     const voiceId = project.voice_order[0];
@@ -1146,7 +1174,7 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     expect(plainSpans.length).toBeGreaterThan(0);
     expect(plainSpans.every((sp) => sp.pose_target_19 === undefined)).toBe(true);
 
-    // Mixed lyric track: plain Chinese/Japanese text uses model default, explicit [IPA] keeps current IPA pose
+    // Mixed lyric track under auto: unedited [IPA] also uses model default without static overwrite
     const mixedCompiled = compileArrangement(
       {
         ok: true,
@@ -1178,7 +1206,7 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
       },
     );
     expect(mixedCompiled.clip).toBeDefined();
-    const mixedPlan = buildAnnotationSynthesis(
+    const mixedAutoPlan = buildAnnotationSynthesis(
       project,
       mixedCompiled.clip!,
       [],
@@ -1188,16 +1216,64 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
       undefined,
       'auto',
     );
-    expect(mixedPlan.ok).toBe(true);
-    if (!mixedPlan.ok) return;
-    expect('pose_source' in mixedPlan.value ? mixedPlan.value.pose_source : undefined).toBe('custom');
-    const mixedSpans = ('articulation_spans' in mixedPlan.value ? (mixedPlan.value.articulation_spans ?? []) : [])
+    expect(mixedAutoPlan.ok).toBe(true);
+    if (!mixedAutoPlan.ok) return;
+    expect('pose_source' in mixedAutoPlan.value ? mixedAutoPlan.value.pose_source : undefined).toBeUndefined();
+
+    // Explicit current mode supplies custom poses for all spans
+    const mixedCurrentPlan = buildAnnotationSynthesis(
+      project,
+      mixedCompiled.clip!,
+      [],
+      0,
+      mixedCompiled.clip!.end_smp,
+      fallback,
+      undefined,
+      'current',
+    );
+    expect(mixedCurrentPlan.ok).toBe(true);
+    if (!mixedCurrentPlan.ok) return;
+    expect('pose_source' in mixedCurrentPlan.value ? mixedCurrentPlan.value.pose_source : undefined).toBe('custom');
+    const mixedSpans = ('articulation_spans' in mixedCurrentPlan.value ? (mixedCurrentPlan.value.articulation_spans ?? []) : [])
       .filter((sp) => sp.phase !== 'silence');
-    const ipaSpan = mixedSpans.find((sp) => sp.ipa === 'pʰ');
-    const zhSpan = mixedSpans.find((sp) => sp.ipa === 'x');
-    const jaSpan = mixedSpans.filter((sp) => sp.ipa === 'a').at(-1);
-    expect(ipaSpan?.pose_target_19).toBeDefined();
-    expect(zhSpan?.pose_target_19).toBeUndefined();
-    expect(jaSpan?.pose_target_19).toBeUndefined();
+    expect(mixedSpans.find((sp) => sp.ipa === 'pʰ')?.pose_target_19).toBeDefined();
+  });
+
+  it('keeps frontend JD2 diacritic modifiers order-invariant and supports nasal/lateral release & offline-safe custom pose tracking', async () => {
+    const { applyJd2DiacriticModifiers } = await import('@/data/ptb-ipa-presets');
+    const {
+      createIpaPoseSet,
+      deleteIpaPoseSet,
+      isUserModifiedIpaPose,
+      saveIpaPoseToSet,
+      selectIpaPoseSet,
+      RECORDED_IPA_SET_ID,
+    } = await import('@/data/ipa-pose-sets');
+
+    // Order invariance across arbitrary diacritic permutations
+    const base19 = Array.from({ length: 19 }, (_, idx) => (idx === 8 ? -1.2 : idx === 9 ? -0.9 : 0.0));
+    const u1 = applyJd2DiacriticModifiers('ɯ\u0308\u031fᵝ', base19);
+    const u2 = applyJd2DiacriticModifiers('ɯ\u031f\u0308ᵝ', base19);
+    const u3 = applyJd2DiacriticModifiers('ɯᵝ\u031f\u0308', base19);
+    expect(u1).toEqual(u2);
+    expect(u1).toEqual(u3);
+
+    // Nasal release (tⁿ) elevates VO; lateral release (tˡ) drops TS3
+    const tn = applyJd2DiacriticModifiers('tⁿ', base19);
+    const tl = applyJd2DiacriticModifiers('tˡ', base19);
+    expect(tn[7]).toBeGreaterThanOrEqual(0.55);
+    expect(tl[18]).toBeLessThanOrEqual(-0.82);
+
+    // Offline-safe custom pose set: duplicated unmodified poses stay false until explicitly saved; aliases match!
+    const customId = createIpaPoseSet('audit-test-set', { 'ʈʂ': [...base19], 'a': [...base19] });
+    expect(customId).toBeDefined();
+    expect(isUserModifiedIpaPose('tʂ', customId)).toBe(false);
+    expect(isUserModifiedIpaPose('aː', customId)).toBe(false);
+    saveIpaPoseToSet('ʈʂ', base19.map((v, i) => (i === 10 ? 2.5 : v)), customId);
+    saveIpaPoseToSet('a', base19.map((v, i) => (i === 3 ? -5.0 : v)), customId);
+    expect(isUserModifiedIpaPose('tʂ', customId)).toBe(true);
+    expect(isUserModifiedIpaPose('aː', customId)).toBe(true);
+    selectIpaPoseSet(RECORDED_IPA_SET_ID);
+    deleteIpaPoseSet(customId!);
   });
 });

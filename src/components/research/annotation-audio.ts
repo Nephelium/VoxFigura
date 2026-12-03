@@ -9,7 +9,7 @@ import {
   type Syllable,
   type VcProject,
 } from '@vocalcut/core';
-import { getProtectedIpaPose } from '@/data/ipa-pose-sets';
+import { getProtectedIpaPose, getUserModifiedIpaPose, isUserModifiedIpaPose } from '@/data/ipa-pose-sets';
 import { getFullPoseForIpa } from './research-utils';
 import { nasalPoseIpa, phoneTraits, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { segmentVoicingStartSmp } from '@/data/speech-timing';
@@ -65,16 +65,18 @@ export function isBracketedIpaSyllable(syllable: Pick<Syllable, 'text'> | null |
  * Resolve the effective per-syllable pose source:
  * - `'model'` → always model default poses
  * - `'current'` → always current IPA pose library / timeline targets
- * - `'auto'` → bracketed `[IPA]` syllables use `'current'`, plain text (zh/en/ja/dialect) uses `'model'`
+ * - `'auto'` → defaults to `'model'` for both plain text and unedited `[IPA]` (including toned `[IPA]`),
+ *   while per-phone user edits, protected phones, and custom-set modifications still apply automatically
+ *   inside `buildAnnotationSynthesis`.
  */
 export function resolveSyllablePoseSource(
   poseSource: AnnotationIpaPoseSource | undefined,
-  syllable: Pick<Syllable, 'text'> | null | undefined,
+  _syllable: Pick<Syllable, 'text'> | null | undefined,
 ): 'current' | 'model' {
   if (poseSource === 'model') return 'model';
   if (poseSource === 'current') return 'current';
   if (poseSource === 'auto') {
-    return isBracketedIpaSyllable(syllable) ? 'current' : 'model';
+    return 'model';
   }
   return 'current';
 }
@@ -416,9 +418,8 @@ export function buildAnnotationSynthesis(
     }
   }
   const speaker = voice?.speaker ?? 'JD2';
-  const protectedPoses = new Map(!useReference && ['JD2', 'JD2-2D'].includes(speaker)
+  const protectedPoses = new Map(!useReference && poseSource !== 'model' && ['JD2', 'JD2-2D'].includes(speaker)
     ? syllables.flatMap(syllable => {
-        if (resolveSyllablePoseSource(poseSource, syllable) === 'model') return [];
         return syllable.segments.flatMap(phone => {
           if (authoredPoseIds.has(phone.id) || phone.role === 'rest') return [];
           const params = getProtectedIpaPose(phone.ipa);
@@ -644,6 +645,19 @@ export function buildAnnotationSynthesis(
         const traits = phoneTraits(phone.ipa);
         const lateral = lateralGestures?.get(phone.id);
         const syllableUsesModel = resolveSyllablePoseSource(poseSource, syllable) === 'model';
+        const liveUserModifiedPose =
+          poseSource === 'auto' && !useReference ? getUserModifiedIpaPose(phone.ipa) : undefined;
+        const liveProtectedPose =
+          poseSource === 'auto' && !useReference ? getProtectedIpaPose(phone.ipa) : undefined;
+        const phoneUsesCustomInAuto =
+          poseSource === 'auto' &&
+          !useReference &&
+          (authoredPoseIds.has(phone.id) || poseProtected || liveUserModifiedPose !== undefined || isUserModifiedIpaPose(phone.ipa));
+        const phoneUsesModel = syllableUsesModel && !phoneUsesCustomInAuto;
+        const effectivePoseTarget19 =
+          authoredPoseIds.has(phone.id)
+            ? phone.params
+            : (liveProtectedPose ?? liveUserModifiedPose ?? phone.params);
         const makeSpan = (start: number, end: number, phase: string, voiced: boolean) => {
           const start_frame = frameAt(start);
           const end_frame = frameAt(end);
@@ -684,7 +698,7 @@ export function buildAnnotationSynthesis(
               ...(isRefAnchor ? { reference_anchor: true } : {}),
               pose_protected: poseProtected,
               protected_phone: protectedPhone,
-              pose_target_19: phase === 'silence' || syllableUsesModel || isRefAnchor ? undefined : phone.params,
+              pose_target_19: phase === 'silence' || phoneUsesModel || isRefAnchor ? undefined : effectivePoseTarget19,
               ...(lateral && { lateral_ending: lateral.release ? 'release' as const : 'hold' as const }),
               pressure_locked: authoredPressureIds.has(syllable.id) || phonationLocked,
               phonation_locked: phonationLocked,

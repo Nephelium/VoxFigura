@@ -13,12 +13,14 @@ import { DEFAULT_JD2_VOWEL_REFS } from '@/components/phonetic-card/card/vowel-re
 
 const wb = useWorkbenchStore();
 const thumbCanvas = ref<HTMLCanvasElement | null>(null);
+const collapsed = ref(false);
 let timer = 0;
 let painting = false;
 let pending = false;
 let disposed = false;
 
 function scheduleThumb(): void {
+  if (collapsed.value) return;
   pending = true;
   if (painting || timer || disposed || session.cardStudioOpen.value) return;
   timer = window.setTimeout(() => {
@@ -29,12 +31,11 @@ function scheduleThumb(): void {
 
 async function paintThumb(): Promise<void> {
   const dest = thumbCanvas.value;
-  if (!dest || disposed || session.cardStudioOpen.value) return;
+  if (!dest || disposed || collapsed.value || session.cardStudioOpen.value) return;
   pending = false;
   painting = true;
   try {
     const compare = session.exploreMode.value === 'compare';
-    // Always render a clean 16:9 landscape miniature preview matching current site theme
     const w = 480;
     const h = 270;
     const pair = samplePair(session.exploreActiveCaseId.value);
@@ -44,18 +45,14 @@ async function paintThumb(): Promise<void> {
           compare && !session.exploreContrastAudio.value ? rasterReference(pair.b, 0, false) : Promise.resolve(null),
         ])
       : [null, null];
-    if (disposed) return;
+    if (disposed || collapsed.value) return;
 
     const paramsA = compare ? session.exploreComparePoseA.value : wb.currentTractParams.value;
     const paramsB = session.exploreComparePoseB.value;
     const stateA = compare ? session.exploreCompareStateA.value : wb.currentTractState.value;
     const stateB = session.exploreCompareStateB.value;
 
-    const tree = buildAutoLayoutTree(
-      ['tract-profile', 'cross-lip', 'transfer-fn', 'vowel-space'],
-      w / h,
-      1,
-    );
+    const tree = buildAutoLayoutTree(['tract-profile', 'cross-lip', 'transfer-fn', 'vowel-space'], w / h, 1);
     composeCardToCanvas({
       canvas: dest,
       canvasWidth: w,
@@ -122,12 +119,18 @@ async function paintThumb(): Promise<void> {
     });
   } finally {
     painting = false;
-    if (pending && !disposed) scheduleThumb();
+    if (pending && !disposed && !collapsed.value) scheduleThumb();
   }
+}
+
+function toggleCollapsed(): void {
+  collapsed.value = !collapsed.value;
+  if (!collapsed.value) scheduleThumb();
 }
 
 watch(
   [
+    collapsed,
     session.exploreSourceAudio,
     session.exploreContrastAudio,
     session.exploreUsesSourcePose,
@@ -157,49 +160,72 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <button
-    type="button"
-    class="inline-card-entry"
-    aria-label="打开知乎发音卡排版与导出工坊"
-    @click="session.openCardStudio('explore')"
-  >
-    <div class="entry-thumb-wrap">
+  <div class="inline-card-box" :class="{ 'is-collapsed': collapsed }">
+    <button
+      v-if="!collapsed"
+      type="button"
+      class="entry-thumb-wrap"
+      aria-label="打开知乎发音卡排版与导出工坊"
+      @click="session.openCardStudio('explore')"
+    >
       <canvas ref="thumbCanvas" aria-hidden="true" />
-    </div>
-    <small v-if="!session.exploreUsesSourcePose.value && !session.exploreContrastAudio.value" class="muted">当前为示例预览，试听文中发音可查看对应的发音卡。</small>
+    </button>
+    <small
+      v-if="!collapsed && !session.exploreUsesSourcePose.value && !session.exploreContrastAudio.value"
+      class="muted entry-hint"
+    >
+      当前为示例预览，试听文中发音可生成对应发音卡。
+    </small>
     <div class="entry-cta-row">
-      <span class="entry-cta-main">
-        <IconSvg name="grid" :size="13" />
-        <strong>定制并导出知乎发音卡</strong>
-      </span>
-      <span class="mono muted entry-badge">{{ session.exploreMode.value === 'compare' ? '默认 16:9' : '默认 1:1' }}</span>
+      <button
+        type="button"
+        class="btn sm entry-open-action"
+        aria-label="打开知乎发音卡排版与导出工坊"
+        @click="session.openCardStudio('explore')"
+      >
+        <IconSvg name="grid" :size="12" />
+        <span>定制并导出知乎发音卡</span>
+        <span class="mono muted entry-badge">{{ session.exploreMode.value === 'compare' ? '16:9' : '1:1' }}</span>
+      </button>
+      <button
+        type="button"
+        class="btn sm icon-only"
+        :title="collapsed ? '展开卡片预览' : '收起卡片预览，释放对话空间'"
+        :aria-label="collapsed ? '展开卡片预览' : '收起卡片预览'"
+        @click="toggleCollapsed"
+      >
+        <IconSvg :name="collapsed ? 'chevron-down' : 'chevron-up'" :size="11" />
+      </button>
     </div>
-  </button>
+  </div>
 </template>
 
 <style scoped>
-.inline-card-entry {
+.inline-card-box {
   flex: none;
   display: flex;
   flex-direction: column;
   align-items: stretch;
-  gap: 6px;
+  gap: 5px;
   width: 100%;
-  height: min(calc(56.25cqw + 42px), 44cqh);
-  min-height: 76px;
-  padding: 8px 9px;
+  height: min(calc(56.25cqw + 46px), 28cqh);
+  min-height: 118px;
+  padding: 7px 8px;
   color: var(--text);
   background: var(--ctrl-bg);
-  border: 1px solid var(--panel-border);
+  border: var(--border-w) solid var(--panel-border);
   border-radius: var(--r-panel);
-  cursor: pointer;
-  text-align: left;
-  transition: border-color 150ms ease, background-color 150ms ease;
+  transition: border-color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 
-.inline-card-entry:hover {
+.inline-card-box.is-collapsed {
+  height: auto;
+  min-height: 0;
+  padding: 5px 6px;
+}
+
+.inline-card-box:hover {
   border-color: var(--accent);
-  background: color-mix(in srgb, var(--selected) 45%, var(--ctrl-bg));
 }
 
 .entry-thumb-wrap {
@@ -210,6 +236,7 @@ onBeforeUnmount(() => {
   border-radius: var(--r-ctrl);
   background: color-mix(in srgb, var(--app) 80%, transparent);
   border: 1px solid color-mix(in srgb, var(--panel-border) 70%, transparent);
+  cursor: pointer;
 }
 
 .entry-thumb-wrap canvas {
@@ -217,29 +244,31 @@ onBeforeUnmount(() => {
   width: 100%;
   height: 100%;
   object-fit: contain;
-  border-radius: 4px;
+  border-radius: var(--r-ctrl);
+}
+
+.entry-hint {
+  font-size: 0.775rem;
+  line-height: 1.3;
 }
 
 .entry-cta-row {
   display: flex;
   flex: none;
   align-items: center;
-  justify-content: space-between;
-  gap: 6px;
+  gap: 5px;
 }
 
-.entry-cta-main {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 0.895833rem;
+.entry-open-action {
+  flex: 1;
+  min-width: 0;
+  justify-content: space-between;
 }
 
 .entry-badge {
-  font-size: 0.775rem;
-  padding: 1px 5px;
-  border-radius: 4px;
+  font-size: 0.75rem;
+  padding: 0 5px;
+  border-radius: var(--r-ctrl);
   border: 1px solid var(--panel-border);
 }
-
 </style>

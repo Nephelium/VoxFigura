@@ -1,14 +1,21 @@
 import {
   DEFAULT_SCORE_NOTATION,
-  MAX_SEQUENCE_SECONDS, PRESSURE_LIMIT_PA, SAMPLE_RATE_HZ, assertInRange, isValidF0Hz, msToSamples, samplesToMs, schedule,
-  type Clip, type ClipSourceMeta, type F0PinSegment, type PerturbationConfig, type QtaTargetSpan,
+  MAX_SEQUENCE_SECONDS, PRESSURE_LIMIT_PA, SAMPLE_RATE_HZ, assertInRange, getPhonationAnchorParams, isValidF0Hz, msToSamples, samplesToMs, schedule,
+  type Clip, type ClipSourceMeta, type F0PinSegment, type PerturbationConfig, type PhonationAnchor, type QtaTargetSpan,
   type ScheduledSyllable, type ScoreNotationId, type SegmentAnchor, type SongTonic, type Syllable,
 } from '@vocalcut/core';
 import { PORTAMENTO_RATE, arrangementPitchTargets, restrictArrangerPitchPins, withArrangerPitchPins } from './arranger-pitch';
 import { buildSegmentsForSyllable, splitIpaToPhonemes } from '@/components/research/research-utils';
 import { lookupUserLexiconReading, type UserLexiconEntry } from '@/data/user-lexicon';
 import { phoneTraits } from '@/data/ipa-segments';
-import type { LyricRow } from './arranger-edit';
+import { voqsAnchorPatch, voqsProfile } from '@/data/voqs-library';
+import {
+  ARRANGER_LARYNX_HEIGHT_RANGE,
+  isArrangerPhonationAllowed,
+  type ArrangerPhonationMode,
+  type LyricRow,
+} from './arranger-edit';
+import { resolveArrangerSegmentTiming } from './arranger-prosody';
 
 export interface ReconstructedSyllableSpan {
   text: string;
@@ -30,8 +37,9 @@ interface ArrangementRoll {
   ok: boolean;
   issueMsg: string;
   voice: {
-    rows: (Pick<LyricRow, 'char' | 'ipa' | 'tone' | 'phraseEnd' | 'vibratoCents' | 'diminuendo' | 'phoneBoundaries'
-      | 'language' | 'sourceWord' | 'syllableIndex' | 'syllableCount' | 'breath' | 'clClosure'> & { readingChoices?: string[] })[];
+    rows: (Pick<LyricRow, 'char' | 'ipa' | 'tone' | 'phraseEnd' | 'vibratoCents' | 'diminuendo'
+      | 'phonation' | 'phonationBlend' | 'larynxHeightCm' | 'phoneBoundaries'
+      | 'predictedPhoneMs' | 'language' | 'sourceWord' | 'syllableIndex' | 'syllableCount' | 'breath' | 'clClosure'> & { readingChoices?: string[] })[];
     lyricsText: string;
     fullScoreStr: string;
   };
@@ -140,26 +148,30 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     const lex = lexByRow[index];
     const breath = isBreathRow[index];
     const poses = buildSegmentsForSyllable(id, phones, 0, Math.max(msToSamples(80), nextSmp - firstNote.startSmp), speaker, lex?.poseSetId);
-    const hasRatios = lex?.segmentRatios?.length === poses.length;
     const anticipates = !breath && leadEnabled && poses.some(phone => {
       const traits = phoneTraits(phone.ipa);
       return phone.role === 'onset' && (traits.stop || traits.affricate || (traits.fricative && !traits.sonorant));
     });
+    const resolvedTiming = resolveArrangerSegmentTiming({
+      poses,
+      spanMs,
+      bpm,
+      breath,
+      anticipates,
+      leadMs,
+      userRatios: lex?.segmentRatios,
+      predictedPhoneMs: row.predictedPhoneMs,
+      rowIpa: row.ipa,
+    });
     return {
       id,
       text: row.char,
-      segments: poses.map((phone, pIdx) => ({
-        id: phone.id, ipa: phone.ipa, role: phone.role, voiced: breath ? false : phone.voiced,
-        preferred_ms: hasRatios
-          ? Math.max(20, Math.round(spanMs * lex!.segmentRatios![pIdx]))
-          : phone.role === 'onset' ? (anticipates ? Math.max(20, leadMs) : 35) : 140,
-        stop_timing: breath ? undefined : phone.stop_timing,
-      })),
+      segments: resolvedTiming.segments,
       note_hz: firstNote.hz,
       note_beats: (nextSmp - firstNote.startSmp) / samplesPerBeat,
       dynamic_level: breath ? -2 : firstNote.dynamic,
       lead_policy: anticipates ? 'nucleus_on_beat' as const : 'onset_on_beat' as const,
-      lead_ms: anticipates ? leadMs : null,
+      lead_ms: resolvedTiming.lead_ms,
       bias_ms: anticipates ? Math.min(0, biasMs) : 0,
       lambda_per_s: dampingRate,
     };
@@ -170,7 +182,8 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
   for (let end = 0; end < groups.length; end++) {
     if (!breakAfter[end]) continue;
     const availableLead = groups[start][0].startSmp - (scheduledRows.at(-1)?.end_smp ?? 0);
-    const reserve = Math.max(0, Math.min(availableLead, msToSamples(leadMs + 30)));
+    const firstLead = sylInputs[start]?.lead_ms ?? leadMs;
+    const reserve = Math.max(0, Math.min(availableLead, msToSamples(Math.max(leadMs, firstLead) + 30)));
     const offset = groups[start][0].startSmp - reserve;
     const result = schedule({
       syllables: sylInputs.slice(start, end + 1), bpm, leading_reserve_ms: samplesToMs(reserve), f_ref_hz: referenceHz,
@@ -219,9 +232,12 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
           : base.lip_shape,
         start_smp: phone.start_smp,
         end_smp: phone.end_smp,
-        stop_timing: !breath && base.stop_timing && phone.end_smp - phone.start_smp >= msToSamples(
-          base.stop_timing.closure_ms + base.stop_timing.release_ms,
-        ) ? base.stop_timing : undefined,
+        stop_timing: (() => {
+          const candidate = phone.stop_timing ?? base.stop_timing;
+          return !breath && candidate && phone.end_smp - phone.start_smp >= msToSamples(
+            candidate.closure_ms + candidate.release_ms,
+          ) ? candidate : undefined;
+        })(),
       };
     });
     const edit = activeRows[index];
@@ -311,6 +327,82 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       },
     };
   }
+  const PHONATION_MODE_TO_VOQS: Record<ArrangerPhonationMode, string> = {
+    modal: 'V',
+    breathy: 'V̤',
+    voiceless: 'V̥',
+    pressed: 'V͈',
+    falsetto: 'F',
+    creaky: 'V̰',
+  };
+  const phonationByTime = new Map<number, PhonationAnchor>();
+  let anchorSeq = 0;
+  let needsModalResetAt: number | undefined;
+  for (const [index, scheduled] of scheduledRows.entries()) {
+    const edit = activeRows[index];
+    const group = groups[index];
+    const breath = isBreathRow[index];
+    const sortedHz = group.map((n) => n.hz).sort((a, b) => a - b);
+    const medianHz = sortedHz.length
+      ? (sortedHz.length % 2 ? sortedHz[Math.floor(sortedHz.length / 2)] : Math.sqrt(sortedHz[sortedHz.length / 2 - 1] * sortedHz[sortedHz.length / 2]))
+      : undefined;
+    const rawMode: ArrangerPhonationMode = !breath && edit.phonation ? edit.phonation : 'modal';
+    const effectiveMode: ArrangerPhonationMode = isArrangerPhonationAllowed(rawMode, medianHz) ? rawMode : 'modal';
+    const larynxCm = !breath && typeof edit.larynxHeightCm === 'number' && Number.isFinite(edit.larynxHeightCm) && Math.abs(edit.larynxHeightCm) > 1e-3
+      ? Math.max(ARRANGER_LARYNX_HEIGHT_RANGE.min, Math.min(ARRANGER_LARYNX_HEIGHT_RANGE.max, Number(edit.larynxHeightCm.toFixed(2))))
+      : undefined;
+    const isCustom = effectiveMode !== 'modal' || larynxCm !== undefined;
+
+    if (needsModalResetAt !== undefined && (!isCustom || needsModalResetAt < scheduled.start_smp)) {
+      const resetT = Math.min(needsModalResetAt, scheduled.start_smp);
+      if (!phonationByTime.has(resetT)) {
+        const modalProfile = voqsProfile('V');
+        const modalPatch = modalProfile ? voqsAnchorPatch(modalProfile) : { regime: 'modal' as const, blend: 1, glottis: getPhonationAnchorParams('modal') };
+        phonationByTime.set(resetT, {
+          id: `arr_ph_${++anchorSeq}`,
+          t_smp: resetT,
+          ...modalPatch,
+          larynx_height_cm: undefined,
+        });
+      }
+      needsModalResetAt = undefined;
+    }
+
+    if (isCustom) {
+      const sym = PHONATION_MODE_TO_VOQS[effectiveMode];
+      const profile = voqsProfile(sym);
+      const patch = profile
+        ? voqsAnchorPatch(profile)
+        : { regime: effectiveMode === 'voiceless' ? 'whisper' as const : effectiveMode, blend: 1, glottis: getPhonationAnchorParams(effectiveMode === 'voiceless' ? 'whisper' : effectiveMode) };
+      const blendRatio = effectiveMode === 'modal'
+        ? 1
+        : Math.max(0, Math.min(1, (edit.phonationBlend ?? 80) / 100));
+      phonationByTime.set(scheduled.start_smp, {
+        id: `arr_ph_${++anchorSeq}`,
+        t_smp: scheduled.start_smp,
+        syllable_id: scheduled.id,
+        ...patch,
+        blend: blendRatio,
+        larynx_height_cm: larynxCm,
+      });
+      needsModalResetAt = scheduled.end_smp;
+    }
+  }
+  if (needsModalResetAt !== undefined && needsModalResetAt < totalSmp && !phonationByTime.has(needsModalResetAt)) {
+    const modalProfile = voqsProfile('V');
+    const modalPatch = modalProfile ? voqsAnchorPatch(modalProfile) : { regime: 'modal' as const, blend: 1, glottis: getPhonationAnchorParams('modal') };
+    phonationByTime.set(needsModalResetAt, {
+      id: `arr_ph_${++anchorSeq}`,
+      t_smp: needsModalResetAt,
+      ...modalPatch,
+      larynx_height_cm: undefined,
+    });
+  }
+  const sortedPhonationAnchors = [...phonationByTime.values()].sort((a, b) => a.t_smp - b.t_smp);
+  const phonationAnchorOrder = sortedPhonationAnchors.map((a) => a.id);
+  const phonationAnchorsMap: Record<string, PhonationAnchor> = {};
+  for (const anc of sortedPhonationAnchors) phonationAnchorsMap[anc.id] = anc;
+
   const pitchPins = restrictArrangerPitchPins(options.pitchPins ?? [], activeNotes);
   return { clip: {
     id: clipId, kind: 'phrase', voice_id: speakerId, start_smp: 0,
@@ -322,8 +414,8 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     },
     syllable_order: syllableOrder, syllables,
     annotation_controls: withArrangerPitchPins({
-      phonation_anchor_order: [],
-      phonation_anchors: {},
+      phonation_anchor_order: phonationAnchorOrder,
+      phonation_anchors: phonationAnchorsMap,
       vibrato: {
         enabled: vibrato && options.vibratoCents !== 0, depth_cents: options.vibratoCents ?? 25, rate_hz: 5.5,
         delay_ms: 200, fade_in_ms: 120, fade_out_ms: 90, min_hold_ms: 400,

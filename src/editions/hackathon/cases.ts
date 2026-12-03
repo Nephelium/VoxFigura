@@ -1,5 +1,6 @@
 import { publicAssetUrl } from '@/utils/asset-url';
 import type { TractPoseExtras } from '@/data/ptb-ipa-presets';
+import { ZHIHU_EXPLORE_KEYWORD_POOL } from './zhihu-keyword-pool.mjs';
 
 import type { ArticulatoryPose as ExplorePose } from '@/data/ptb-ipa-presets';
 export type { ArticulatoryPose as ExplorePose } from '@/data/ptb-ipa-presets';
@@ -32,22 +33,22 @@ const phonationCarrier = {
 
 export const EXPLORE_DEMO_NOTES: Record<string, readonly string[]> = {
   swan: [
-    '在重叠对比中同步试听，或拖动发音进度，观察嘴唇、舌体与软腭怎样变化。',
-    '两段录音从起音播放到韵尾释放、回归静息。同步试听时，算在左声道，swan 在右声道。',
+    '在重叠对比中同步或交替试听，可开启 0.5× 慢放或拖动发音进度，观察嘴唇、舌体与软腭怎样变化。',
+    '两段录音从起音播放到韵尾释放并回归静息。同步试听时左声道为算、右声道为 swan，交替试听则先后居中播放。',
   ],
   khoomei: [
     '打开 H(f) 共振谱，分别查看两个构型的共振位置。拖动舌背和舌尖，观察共振峰随声道形状的变化。',
     '模型计算的是声道对各频率的响应。呼麦录音里可听到的泛音还与发声源有关。',
   ],
   creaky: [
-    '先听常态 [a] 和气声 [a̤]。内置示例固定声道、基频和气压，通过改变声带上下缘位移和后裂隙，让气声的漏气感更明显。',
-    '嘎裂声 [a̰] 暂无试听示例。',
+    '对比常态 [a]、气声 [a̤] 与嘎裂 [a̰]：三者保持同一元音口腔构型，通过声带上下缘位移、后裂隙与低频脉冲调节呈现不同嗓音音质。',
+    '常态与气声使用内置实录对照，嘎裂声由当前本地声源按标准 VoQS 声门锚点实时合成。',
   ],
   cantonese: [
     '这个实验提供一组用于观察入声韵尾闭塞的对照构型。拖动过渡条时，可把声道形状与 A(x) 曲线一同查看，找出变窄的部位。',
   ],
   voqs: [
-    '在同一构型上依次试不同气压和声门参数，记录可重复辨认的音质变化。也可以对照鼻腔是否连通，区分声门调节与声道调节。',
+    '拖动底部鼻化度 VO 滑块或 0%→100% 过渡条，观察软腭下降后鼻腔耦合带来的反共振零点变化；如需细调全部声门参数，可一键带入科研工作台。',
   ],
 };
 
@@ -218,7 +219,7 @@ export const EXPLORE_CASES: ExploreCase[] = [
     "labelB": "音 B · 气声 [a̤]",
     "poseA": { ...phonationCarrier, XB: 0.01, XT: 0.02, CA: 0.01 },
     "poseB": { ...phonationCarrier, XB: 0.08, XT: 0.11, CA: 0.12 },
-    "kanshanTip": "依次听常态和气声示例，留意元音发声时的漏气感。"
+    "kanshanTip": "依次听常态 [a]、气声 [a̤] 与嘎裂 [a̰]，留意漏气感与低频脉冲质感差异。"
   },
   {
     "id": "cantonese",
@@ -378,72 +379,11 @@ export const EXPLORE_CASES: ExploreCase[] = [
       "FL": 18,
       "SHIM": 12
     },
-    "kanshanTip": "拉动右上角「鼻化 VO」滑块，看右上方的软腭与鼻腔旁路变化。"
+    "kanshanTip": "拖动底部「鼻化度 VO」滑块或过渡条，观察软腭下降与 H(f) 反共振零点变化。"
   }
 ];
 
-export const RANDOM_ZHIHU_KEYWORDS: string[] = [
-  "国际音标",
-  "舌位图",
-  "共振峰",
-  "卷舌音",
-  "平翘舌",
-  "清浊塞音",
-  "送气音",
-  "气声",
-  "嘎裂声",
-  "假声",
-  "喉塞音",
-  "颤音",
-  "小舌音",
-  "边擦音",
-  "圆唇元音",
-  "鼻化元音",
-  "挤喉音",
-  "搭嘴音",
-  "声门下压",
-  "VoQS 音质",
-  "协同发音",
-  "浊音起始时间 VOT",
-  "声道重建",
-  "粤语入声",
-  "粤语九声六调",
-  "闽南语连读变调",
-  "吴语清浊音",
-  "上海话连读变调",
-  "潮汕话鼻化",
-  "客家话入声",
-  "湘语全浊",
-  "赣语送气",
-  "江淮官话入声",
-  "西南官话",
-  "普通话上声变调",
-  "儿化音",
-  "尖团音",
-  "中古全浊",
-  "入派三声",
-  "五度标记法",
-  "平仄声调",
-  "汉语算和英语 swan",
-  "日语促音",
-  "日语高低音调",
-  "英语元音松紧",
-  "法语小舌音",
-  "俄语大舌颤音",
-  "韩语松紧送气",
-  "阿拉伯语咽化音",
-  "英语齿擦音 th",
-  "呼麦泛音",
-  "美声共鸣",
-  "混声换声点",
-  "假声男高音",
-  "怒音",
-  "咽音",
-  "喉位稳定",
-  "胸声头声",
-  "闭合度",
-  "气声唱法"
-];
+export const RANDOM_ZHIHU_KEYWORDS: string[] = [...ZHIHU_EXPLORE_KEYWORD_POOL];
 
 export const KANSHAN_ASSETS = {
   "idle": {
@@ -479,7 +419,7 @@ export const KANSHAN_ASSETS = {
 
 export const KANSHAN_QUIPS: string[] = [
   "把舌背往后拉一点，F2 共振峰会立刻降下来，试着拖拖声道视图控制点。",
-  "展开右侧声门动力学，再调整参数并点击发声。",
-  "去「科研工作台」可直接混写汉字、英文、日文假名和 [IPA]，并按单音素设钉住与颤音。",
+  "拖动底部过渡条时可同步观察声道形变与 H(f) / F1–F2 共振峰位移。",
+  "点顶部「带入工作台」可把当前构型或音标送到科研工作台做更细的音素与声门调节。",
   "声道重建使用当前可用的引擎，设置页可查看连接状态。"
 ];

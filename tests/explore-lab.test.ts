@@ -2,12 +2,21 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findMathSpans } from '@/editions/hackathon/explore-math';
 import { runKanshanChatTurn, type KanshanExploreSnapshot } from '@/editions/hackathon/kanshan-ai';
 import { buildSourcePronunciation } from '@/editions/hackathon/source-pronunciation';
-import { findSourceSounds, readModelSounds, type ZhihuHit } from '@/editions/hackathon/zhihu-content';
+import {
+  findSourceSounds,
+  normalizeSourceIpa,
+  readModelSounds,
+  validIpa,
+  type ZhihuHit,
+} from '@/editions/hackathon/zhihu-content';
 import {
   appendAuthor, parseAuthorEntries, rankZhihuAuthors, readZhihuPreferences, refreshAuthorEntries, storeZhihuPreferences,
 } from '@/editions/hackathon/zhihu-author-preferences';
 import { readZhihuAuthorIdentity, type ZhihuAuthorIdentity } from '@/editions/hackathon/zhihu-author-identity.mjs';
 import { hasBlockedKeyword, readZhihuKeywords, splitZhihuEntries } from '@/editions/hackathon/zhihu-keyword-preferences.mjs';
+import { ZHIHU_EXPLORE_KEYWORD_POOL } from '@/editions/hackathon/zhihu-keyword-pool.mjs';
+import { RANDOM_ZHIHU_KEYWORDS } from '@/editions/hackathon/cases';
+import { createSearchJitterMap, rankAndDiversifyZhihuHits } from '@/editions/hackathon/zhihu-search-ranking';
 import suan from '@/editions/hackathon/recordings/suan.json';
 import swan from '@/editions/hackathon/recordings/swan.json';
 import physicalSuan from '@/editions/hackathon/recordings/suan-physical.json';
@@ -72,6 +81,70 @@ describe('Explore annotations', () => {
     expect(spans.map(({ tex, display }) => [tex, display])).toEqual([
       [tex, false], ['x^2', false], [String.raw`\frac{1}{2}`, true],
     ]);
+  });
+
+  it('recognizes Greek-script IPA symbols (θ, β, χ), small caps, and tone sandhi while skipping citation tags & uppercase acronyms', () => {
+    expect(validIpa('θɪŋk')).toBe(true);
+    expect(validIpa('aβa')).toBe(true);
+    expect(validIpa('χa')).toBe(true);
+    expect(validIpa('ᴀɪɴ')).toBe(true);
+    expect(validIpa('J')).toBe(false);
+    expect(validIpa('D')).toBe(false);
+    expect(validIpa('M')).toBe(false);
+    expect(validIpa('A')).toBe(false);
+    expect(validIpa('C')).toBe(false);
+    expect(validIpa('1a')).toBe(false);
+
+    const prose = '英语齿擦音 [θ] 与 /θɪŋk/，西班牙语 [β]，德语 [χ]，参考 [PDF]、[API]、[F1]、[VOT]。';
+    expect(findSourceSounds(prose).map(sound => sound.ipa)).toEqual(['θ', 'θɪŋk', 'β', 'χ']);
+
+    const bibliography = [
+      '[1]马重奇.海峡两岸闽南方言指示代词比较研究[J].闽台文化研究,2021(03):62-73.',
+      '[4]郑艺芳.闽南方言与普通话名量词比较研究[D].山东大学,2016.',
+      'Southern Hokkien: An Introduction <Volume One>[M].国立台湾大学出版中心:2014.',
+      '[11]张淑敏.华语与闽南语差比句的句法表现[A].论文集[C].参考[EB/OL]与[1a]。',
+    ].join('\n');
+    expect(findSourceSounds(bibliography)).toEqual([]);
+
+    const sandhiText = '闽南语漳浦话阳平调值为213，变调后类似阳去调33，如：时间 sî-kan /si²¹³-³³ kan⁵⁵/。';
+    expect(findSourceSounds(sandhiText).map(sound => sound.ipa)).toEqual(['si²¹³-³³ kan⁵⁵']);
+    expect(normalizeSourceIpa('si²¹³-³³ kan⁵⁵')).toBe('si³³ kan⁵⁵');
+    const clip = buildSourcePronunciation('si²¹³-³³ kan⁵⁵', 'JD2', 'voice', 165);
+    expect(clip.syllable_order).toHaveLength(2);
+    expect(clip.syllables[clip.syllable_order[0]].tone_levels).toBe('33');
+    expect(clip.syllables[clip.syllable_order[1]].tone_levels).toBe('55');
+
+    expect(readModelSounds(JSON.stringify([{ quote: 'th', ipa: '[θ]' }]), '英语 th 发音')).toEqual([
+      { quote: 'th', ipa: 'θ' },
+    ]);
+  });
+
+  it('unifies Zhihu Explore IPA delimiter & pause behavior with Speech Synthesis (. = 0 ms, space = 110 ms, ,/| = 180 ms, ·/‖ = 350 ms)', () => {
+    expect(validIpa('pʰa, tʰa')).toBe(true);
+    expect(validIpa('pʰa.ɕi')).toBe(true);
+    expect(validIpa('pʰa tʰa')).toBe(true);
+
+    // Tight dot = 0 ms continuous syllable break (no hard disconnect)
+    const tightDot = buildSourcePronunciation('pʰa.ɕi', 'JD2', 'voice', 165);
+    expect(tightDot.syllable_order).toHaveLength(2);
+    expect(tightDot.syllables.source_2.start_smp - tightDot.syllables.source_1.end_smp).toBe(0);
+
+    // Space = 110 ms coherent short pause (5280 samples @ 48 kHz)
+    const spaced = buildSourcePronunciation('pʰa tʰa', 'JD2', 'voice', 165);
+    expect(spaced.syllable_order).toHaveLength(2);
+    expect(spaced.syllables.source_2.start_smp - spaced.syllables.source_1.end_smp).toBe(Math.round(110 * 48));
+
+    // Comma / minor break = 180 ms; middle dot / major break = 350 ms
+    const comma = buildSourcePronunciation('pʰa, tʰa', 'JD2', 'voice', 165);
+    expect(comma.syllables.source_2.start_smp - comma.syllables.source_1.end_smp).toBe(Math.round(180 * 48));
+
+    const major = buildSourcePronunciation('pʰa · tʰa', 'JD2', 'voice', 165);
+    expect(major.syllables.source_2.start_smp - major.syllables.source_1.end_smp).toBe(Math.round(350 * 48));
+
+    // Contiguous tone-marked narrow IPA splits automatically at 0 ms
+    const toned = buildSourcePronunciation('kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩', 'JD2', 'voice', 165);
+    expect(toned.syllable_order).toHaveLength(4);
+    expect(toned.syllables.source_2.start_smp - toned.syllables.source_1.end_smp).toBe(0);
   });
 
 });
@@ -216,5 +289,108 @@ describe('Kanshan tool results', () => {
     expect(requests[1].messages.at(-2).reasoning_content).toBe('opaque test continuation');
     expect(requests[1].messages.at(-1).tool_call_id).toBe('call_1');
     expect(result.continuation.messages.map(message => message.role)).toEqual(['assistant', 'tool', 'assistant']);
+  });
+
+  it('applies user personal blocked author and keyword preferences inside Kanshan search_zhihu tool', async () => {
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url.startsWith('/api/zhihu/search')) {
+        return Response.json({
+          ok: true,
+          source: 'zhihu-local-cli',
+          items: [
+            { Title: '屏蔽营销文章', Url: 'https://www.zhihu.com/question/1/answer/10', AuthorName: '普通甲', ContentText: '营销推广内容' },
+            { Title: '被屏蔽答主回答', Url: 'https://www.zhihu.com/question/1/answer/11', AuthorName: '屏蔽乙', ContentText: '正常语音内容' },
+            { Title: '正常语音学讨论', Url: 'https://www.zhihu.com/question/1/answer/12', AuthorName: '答主丙', ContentText: '讲解 [θ] 齿擦音' },
+          ],
+        });
+      }
+      if (requestsSeen === 0) {
+        requestsSeen++;
+        return Response.json({
+          choices: [{
+            message: {
+              content: null,
+              tool_calls: [{ id: 'call_s', type: 'function', function: { name: 'search_zhihu', arguments: '{"query":"齿擦音"}' } }],
+            },
+          }],
+        });
+      }
+      return Response.json({ choices: [{ message: { content: '仅保留正常讨论。' } }] });
+    });
+    let requestsSeen = 0;
+    const capturedBodies: string[] = [];
+    const origFetch = globalThis.fetch;
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (init?.body) capturedBodies.push(String(init.body));
+      return origFetch(url, init);
+    });
+    const res = await runKanshanChatTurn({
+      ...options,
+      getPreferences: () => ({
+        preferred: [],
+        blocked: [{ name: '屏蔽乙' }],
+        keywords: { preferred: [], blocked: ['营销'] },
+      }),
+    });
+    expect(res.reply).toBe('仅保留正常讨论。');
+    expect(capturedBodies[1]).toContain('正常语音学讨论');
+    expect(capturedBodies[1]).not.toContain('屏蔽营销文章');
+    expect(capturedBodies[1]).not.toContain('被屏蔽答主回答');
+  });
+});
+
+describe('Zhihu shared keyword pool and gentle randomized search ranking', () => {
+  const makeHit = (id: string, author: string, votes: number, title = id): ZhihuHit => ({
+    id, title, author, authorIdentity: { name: author }, voteupCount: votes,
+    type: 'answer', origin: 'search', url: `https://www.zhihu.com/question/1/answer/${id}`, summary: title,
+  });
+
+  it('keeps server and frontend keyword pools synchronized and deduplicated', () => {
+    expect(RANDOM_ZHIHU_KEYWORDS).toEqual([...ZHIHU_EXPLORE_KEYWORD_POOL]);
+    expect(new Set(ZHIHU_EXPLORE_KEYWORD_POOL).size).toBe(ZHIHU_EXPLORE_KEYWORD_POOL.length);
+  });
+
+  it('preserves preferred-first & blocked filtering while gently diversifying order per search', () => {
+    const hits = [
+      makeHit('1', '甲', 100, '核心回答 1'),
+      makeHit('2', '乙', 90, '核心回答 2'),
+      makeHit('3', '丙', 80, '屏蔽词营销'),
+      makeHit('4', '推荐作者', 50, '推荐作者回答'),
+      makeHit('5', '丁', 70, '核心回答 5'),
+      makeHit('6', '屏蔽作者', 200, '屏蔽作者回答'),
+    ];
+    const prefs = {
+      preferred: [{ name: '推荐作者' }],
+      blocked: [{ name: '屏蔽作者' }],
+      keywords: { preferred: [], blocked: ['营销'] },
+    };
+
+    let seed = 1337;
+    const rng = () => {
+      seed = (seed * 16807) % 2147483647;
+      return (seed - 1) / 2147483646;
+    };
+
+    const map1 = createSearchJitterMap(hits, { rng });
+    const ranked1 = rankAndDiversifyZhihuHits(hits, prefs, map1);
+    expect(ranked1[0].id).toBe('4'); // Preferred author always stays on top
+    expect(ranked1.map(h => h.id)).not.toContain('3'); // Blocked keyword excluded
+    expect(ranked1.map(h => h.id)).not.toContain('6'); // Blocked author excluded
+    // Stable for the same jitter map
+    expect(rankAndDiversifyZhihuHits(hits, prefs, map1).map(h => h.id)).toEqual(ranked1.map(h => h.id));
+
+    // Explicit re-shuffle with previousIds guarantees a different ordering when >=2 regular hits exist
+    const map2 = createSearchJitterMap(hits, { previousIds: ranked1.map(h => h.id), rng });
+    const ranked2 = rankAndDiversifyZhihuHits(hits, prefs, map2);
+    expect(ranked2[0].id).toBe('4');
+    expect(new Set(ranked2.map(h => h.id))).toEqual(new Set(ranked1.map(h => h.id)));
+
+    // Verify variety across repeated searches
+    const orders = new Set<string>();
+    for (let i = 0; i < 12; i++) {
+      const m = createSearchJitterMap(hits, { rng });
+      orders.add(rankAndDiversifyZhihuHits(hits, prefs, m).map(h => h.id).join(','));
+    }
+    expect(orders.size).toBeGreaterThan(1);
   });
 });

@@ -232,6 +232,7 @@ def verify_files(stage: Path, repo_root: Path | None = REPO_ROOT) -> dict:
             f"Bundle ONNX files must match the exact 9 M33 core slots: got {sorted(found_onnx)}")
     for asset_rel in (
         "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
+        "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json",
         "engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json",
         "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json",
         "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json",

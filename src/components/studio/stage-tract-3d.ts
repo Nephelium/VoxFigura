@@ -220,6 +220,7 @@ class OffscreenStageTract3D {
   private palateSection: THREE.Mesh | null = null;
   private tongueSection: THREE.LineSegments | null = null;
   private airway: THREE.Mesh | null = null;
+  private airwayMaterials: THREE.MeshStandardMaterial[] | null = null;
   private sectionEdge: THREE.LineLoop;
   private section: {
     air: THREE.Mesh;
@@ -232,14 +233,22 @@ class OffscreenStageTract3D {
   private coverFaces: number[] = [];
   private coverRibPoints = 0;
   private coverTriCount = 0;
+  private contextLost = false;
+  private readonly handleContextLost: (event: Event) => void;
 
-  constructor(private readonly assets: SharedHeadAssets) {
+  constructor(private readonly assets: SharedHeadAssets, onContextLost: () => void) {
     this.renderer = new THREE.WebGLRenderer({
       antialias: true,
       alpha: true,
       stencil: true,
       preserveDrawingBuffer: true,
     });
+    this.handleContextLost = (event: Event) => {
+      event.preventDefault();
+      this.contextLost = true;
+      onContextLost();
+    };
+    this.renderer.domElement.addEventListener('webglcontextlost', this.handleContextLost, false);
     this.renderer.setPixelRatio(1);
     this.renderer.setSize(960, 1040, false);
     this.renderer.localClippingEnabled = true;
@@ -322,7 +331,53 @@ class OffscreenStageTract3D {
     obj.geometry = next;
   }
 
-  render(rawState: Record<string, any>, opts: StageTract3DRenderParams): HTMLCanvasElement {
+  isContextLost(): boolean {
+    return this.contextLost || this.renderer.getContext().isContextLost();
+  }
+
+  dispose(): void {
+    this.renderer.domElement.removeEventListener('webglcontextlost', this.handleContextLost, false);
+    this.headMesh.geometry.dispose();
+    (this.headMesh.material as THREE.Material).dispose();
+    (this.headLiningMesh.material as THREE.Material).dispose();
+    for (const mesh of this.organMeshes.values()) {
+      mesh.geometry.dispose();
+      (mesh.material as THREE.Material).dispose();
+    }
+    this.organMeshes.clear();
+    if (this.softPalate) {
+      this.softPalate.geometry.dispose();
+      (this.softPalate.material as THREE.Material).dispose();
+      this.softPalate = null;
+    }
+    if (this.palateSection) {
+      this.palateSection.geometry.dispose();
+      (this.palateSection.material as THREE.Material).dispose();
+      this.palateSection = null;
+    }
+    if (this.tongueSection) {
+      this.tongueSection.geometry.dispose();
+      (this.tongueSection.material as THREE.Material).dispose();
+      this.tongueSection = null;
+    }
+    if (this.airway) {
+      this.airway.geometry.dispose();
+      this.airway = null;
+    }
+    if (this.airwayMaterials) {
+      for (const m of this.airwayMaterials) m.dispose();
+      this.airwayMaterials = null;
+    }
+    this.sectionEdge.geometry.dispose();
+    (this.sectionEdge.material as THREE.Material).dispose();
+    for (const part of Object.values(this.section)) {
+      part.geometry.dispose();
+      (part.material as THREE.Material).dispose();
+    }
+    this.renderer.dispose();
+  }
+
+  render(rawState: Record<string, any>, opts: StageTract3DRenderParams, reuseCanvas?: HTMLCanvasElement): HTMLCanvasElement {
     const outW = opts.monitor ? 640 : 960;
     const outH = opts.monitor ? 694 : 1040;
     const size = this.renderer.getSize(new THREE.Vector2());
@@ -446,21 +501,10 @@ class OffscreenStageTract3D {
       }
     }
 
-    // 4. Connected nasal/oral airway lining
-    if (this.airway) {
-      this.scene.remove(this.airway);
-      this.airway.geometry.dispose();
-      for (const m of this.airway.material as THREE.Material[]) m.dispose();
-    }
-    const airGeom = buildBufferGeometry(airData);
-    airGeom.clearGroups();
+    // 4. Connected nasal/oral airway lining (reuse PBR materials across frames to avoid shader churn)
     const noseTriLen = this.assets.noseData.triangles.length;
-    airGeom.addGroup(0, airData.oralIndexCount, 0);
-    airGeom.addGroup(airData.oralIndexCount, noseTriLen, 1);
-    airGeom.addGroup(airData.oralIndexCount + noseTriLen, Infinity, 2);
-    this.airway = new THREE.Mesh(
-      airGeom,
-      [0, 1, 2].map(i =>
+    if (!this.airwayMaterials) {
+      this.airwayMaterials = [0, 1, 2].map(i =>
         new THREE.MeshStandardMaterial({
           color: colors.lining,
           roughness: 0.55,
@@ -468,9 +512,31 @@ class OffscreenStageTract3D {
           clippingPlanes: cut ? [i === 1 ? this.nosePlane : this.halfPlane] : [],
           visible: i > 0,
         }),
-      ),
-    );
-    this.scene.add(this.airway);
+      );
+    } else {
+      for (let i = 0; i < 3; i++) {
+        const mat = this.airwayMaterials[i];
+        mat.color.set(colors.lining);
+        mat.clippingPlanes = cut ? [i === 1 ? this.nosePlane : this.halfPlane] : [];
+        mat.visible = i > 0;
+      }
+    }
+    if (!this.airway) {
+      const airGeom = buildBufferGeometry(airData);
+      airGeom.clearGroups();
+      airGeom.addGroup(0, airData.oralIndexCount, 0);
+      airGeom.addGroup(airData.oralIndexCount, noseTriLen, 1);
+      airGeom.addGroup(airData.oralIndexCount + noseTriLen, Infinity, 2);
+      this.airway = new THREE.Mesh(airGeom, this.airwayMaterials);
+      this.scene.add(this.airway);
+    } else {
+      updateMeshGeometry(this.airway, airData);
+      const airGeom = this.airway.geometry;
+      airGeom.clearGroups();
+      airGeom.addGroup(0, airData.oralIndexCount, 0);
+      airGeom.addGroup(airData.oralIndexCount, noseTriLen, 1);
+      airGeom.addGroup(airData.oralIndexCount + noseTriLen, Infinity, 2);
+    }
 
     // 5. Color & transparency styling (reads live anatomy tokens)
     const skinColor = new THREE.Color(colors.skin);
@@ -648,11 +714,14 @@ class OffscreenStageTract3D {
     this.renderer.clear(true, true, true);
     this.renderer.render(this.scene, this.camera);
 
-    const snapshot = document.createElement('canvas');
-    snapshot.width = outW;
-    snapshot.height = outH;
+    const snapshot = reuseCanvas ?? document.createElement('canvas');
+    if (snapshot.width !== outW || snapshot.height !== outH) {
+      snapshot.width = outW;
+      snapshot.height = outH;
+    }
     const ctx2d = snapshot.getContext('2d');
     if (ctx2d) {
+      ctx2d.clearRect(0, 0, outW, outH);
       const filterStr = STYLE_CANVAS_FILTERS[opts.style] ?? 'none';
       if (filterStr !== 'none') ctx2d.filter = filterStr;
       ctx2d.drawImage(this.renderer.domElement, 0, 0, outW, outH);
@@ -663,31 +732,54 @@ class OffscreenStageTract3D {
 }
 
 let sharedRendererPromise: Promise<OffscreenStageTract3D | null> | null = null;
+let sharedRendererInstance: OffscreenStageTract3D | null = null;
+
+export function disposeStageTract3D(): void {
+  sharedRendererPromise = null;
+  if (sharedRendererInstance) {
+    sharedRendererInstance.dispose();
+    sharedRendererInstance = null;
+  }
+}
 
 function getOffscreen3DRenderer(): Promise<OffscreenStageTract3D | null> {
   if (typeof document === 'undefined' || typeof WebGLRenderingContext === 'undefined') {
     return Promise.resolve(null);
   }
+  if (sharedRendererInstance?.isContextLost()) {
+    disposeStageTract3D();
+  }
   if (sharedRendererPromise) return sharedRendererPromise;
-  sharedRendererPromise = loadSharedHeadAssets()
-    .then(assets => new OffscreenStageTract3D(assets))
+  const created = loadSharedHeadAssets()
+    .then(assets => {
+      const instance = new OffscreenStageTract3D(assets, () => {
+        if (sharedRendererInstance === instance) {
+          sharedRendererPromise = null;
+          sharedRendererInstance = null;
+        }
+      });
+      sharedRendererInstance = instance;
+      return instance;
+    })
     .catch(() => {
-      sharedRendererPromise = null;
+      if (sharedRendererPromise === created) sharedRendererPromise = null;
       return null;
     });
+  sharedRendererPromise = created;
   return sharedRendererPromise;
 }
 
 export async function renderStageTract3DSnapshot(
   rawState: Record<string, any>,
   opts: StageTract3DRenderParams,
+  reuseCanvas?: HTMLCanvasElement,
 ): Promise<{ image: HTMLCanvasElement; bounds: { x: number; y: number; width: number; height: number } } | null> {
   if (!rawState || !Array.isArray(rawState.meshes) || !rawState.meshes.length || !rawState.contours) {
     return null;
   }
   const renderer = await getOffscreen3DRenderer();
-  if (!renderer) return null;
-  const image = renderer.render(rawState, opts);
+  if (!renderer || renderer.isContextLost()) return null;
+  const image = renderer.render(rawState, opts, reuseCanvas);
   const aspect = image.width / image.height;
   const hCm = opts.showHead ? 27.1 : 13.0;
   const wCm = hCm * aspect;

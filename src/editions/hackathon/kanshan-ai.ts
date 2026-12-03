@@ -1,6 +1,8 @@
 import { publicAssetUrl } from '@/utils/asset-url';
 import { METHOD_REFERENCES } from '@/data/references';
 import { readZhihuHits } from './zhihu-content';
+import type { ZhihuPreferences } from './zhihu-author-preferences';
+import { createSearchJitterMap, rankAndDiversifyZhihuHits } from './zhihu-search-ranking';
 
 export interface KanshanToolCall {
   id: string;
@@ -193,7 +195,9 @@ async function executeKanshanReadonlyTool(
   opts: {
     getSnapshot: () => KanshanExploreSnapshot;
     getZhihuHeaders: () => Record<string, string>;
+    getPreferences?: () => ZhihuPreferences;
     onStatus?: (stage: string) => void;
+    onToolStep?: (step: string) => void;
     collectedSources: Set<string>;
     signal: AbortSignal;
   },
@@ -203,6 +207,7 @@ async function executeKanshanReadonlyTool(
 
   if (name === 'get_explore_live_state') {
     opts.onStatus?.('正在读取当前探索台声道与共振峰参数…');
+    opts.onToolStep?.('读取当前探索台声道与共振峰快照');
     opts.collectedSources.add('当前探索台实时构型');
     return JSON.stringify({ ok: true, readonly: true, state: opts.getSnapshot() });
   }
@@ -212,13 +217,20 @@ async function executeKanshanReadonlyTool(
     const count = Math.min(10, Math.max(1, Number(args.count) || 6));
     if (!query) return JSON.stringify({ ok: false, hint: 'query 不能为空' });
     opts.onStatus?.(`正在通过知乎检索「${query}」…`);
+    opts.onToolStep?.(`检索知乎：${query}`);
     try {
       const resp = await fetch(publicAssetUrl(`/api/zhihu/search?q=${encodeURIComponent(query)}&count=${count}`), {
         headers: opts.getZhihuHeaders(),
         signal: opts.signal,
       });
       const json = (await resp.json()) as Record<string, unknown>;
-      const hits = readZhihuHits(json as never).slice(0, count);
+      const rawHits = readZhihuHits(json as never);
+      const prefs = opts.getPreferences?.();
+      const hits = (
+        prefs
+          ? rankAndDiversifyZhihuHits(rawHits, prefs, createSearchJitterMap(rawHits))
+          : rawHits
+      ).slice(0, count);
       if (hits.length > 0) {
         opts.collectedSources.add(json.source === 'zhihu-local-cli' ? `知乎 CLI: ${query}` : `知乎检索: ${query}`);
       }
@@ -244,13 +256,16 @@ async function executeKanshanReadonlyTool(
 
   if (name === 'get_zhihu_hot') {
     opts.onStatus?.('正在读取知乎热榜…');
+    opts.onToolStep?.('读取知乎热榜');
     try {
       const resp = await fetch(publicAssetUrl('/api/zhihu/hot'), {
         headers: opts.getZhihuHeaders(),
         signal: opts.signal,
       });
       const json = (await resp.json()) as Record<string, unknown>;
-      const hits = readZhihuHits(json as never, 'hot').slice(0, 10);
+      const rawHits = readZhihuHits(json as never, 'hot');
+      const prefs = opts.getPreferences?.();
+      const hits = (prefs ? rankAndDiversifyZhihuHits(rawHits, prefs) : rawHits).slice(0, 10);
       if (hits.length > 0) opts.collectedSources.add('知乎热榜');
       return JSON.stringify({
         ok: Boolean(json.ok),
@@ -272,13 +287,16 @@ async function executeKanshanReadonlyTool(
     const qUrl = String(args.question_url || '').trim();
     const offset = Math.max(0, Math.trunc(Number(args.offset) || 0));
     opts.onStatus?.('正在读取知乎问题下的回答摘要…');
+    opts.onToolStep?.('读取知乎问题回答摘要');
     try {
       const resp = await fetch(
         publicAssetUrl(`/api/zhihu/answers?questionUrl=${encodeURIComponent(qUrl)}&offset=${offset}`),
         { headers: opts.getZhihuHeaders(), signal: opts.signal },
       );
       const json = (await resp.json()) as Record<string, unknown>;
-      const hits = readZhihuHits(json as never, 'answers').slice(0, 8);
+      const rawHits = readZhihuHits(json as never, 'answers');
+      const prefs = opts.getPreferences?.();
+      const hits = (prefs ? rankAndDiversifyZhihuHits(rawHits, prefs) : rawHits).slice(0, 8);
       if (hits.length > 0) opts.collectedSources.add('知乎回答摘录');
       return JSON.stringify({
         ok: Boolean(json.ok),
@@ -301,6 +319,7 @@ async function executeKanshanReadonlyTool(
     const limit = Math.min(10, Math.max(1, Number(args.limit) || 6));
     if (!query) return JSON.stringify({ ok: false, hint: 'query 不能为空' });
     opts.onStatus?.(`正在检索本地知识库与源码「${query}」…`);
+    opts.onToolStep?.(`检索项目知识库：${query}`);
 
     const qLower = query.toLowerCase();
     const refHits = METHOD_REFERENCES.filter(
@@ -355,6 +374,7 @@ async function executeKanshanReadonlyTool(
     const startLine = Math.max(1, Math.trunc(Number(args.start_line) || 1));
     const endLine = Math.max(startLine, Math.trunc(Number(args.end_line) || startLine + 99));
     opts.onStatus?.(`正在只读查阅 ${path}…`);
+    opts.onToolStep?.(`只读查阅：${path}`);
     try {
       const resp = await fetch(
         publicAssetUrl(`/api/explore/repo-read?path=${encodeURIComponent(path)}&startLine=${startLine}&endLine=${endLine}`),
@@ -382,7 +402,9 @@ export async function runKanshanChatTurn(opts: {
   model: string;
   getSnapshot: () => KanshanExploreSnapshot;
   getZhihuHeaders: () => Record<string, string>;
+  getPreferences?: () => ZhihuPreferences;
   onStatus?: (stage: string) => void;
+  onToolStep?: (step: string) => void;
   signal: AbortSignal;
 }): Promise<{
   reply: string;
@@ -413,7 +435,8 @@ export async function runKanshanChatTurn(opts: {
   let useTools = true;
   const toolOptions = {
     getSnapshot: opts.getSnapshot, getZhihuHeaders: opts.getZhihuHeaders,
-    onStatus: opts.onStatus, collectedSources: sources, signal: opts.signal,
+    getPreferences: opts.getPreferences, onStatus: opts.onStatus,
+    onToolStep: opts.onToolStep, collectedSources: sources, signal: opts.signal,
   };
 
   async function ask(withTools: boolean, final = false, recoveredResults?: string): Promise<KanshanModelChoice> {

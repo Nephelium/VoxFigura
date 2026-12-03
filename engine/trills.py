@@ -34,16 +34,42 @@ TRILL_PLACES: Dict[str, str] = {
     "ʀ̊": "uvular",
 }
 
-# Rate (Hz), primary control name, opening offset, and closing offset about the JD2 base posture.
-# LD and TTY are in cm; VS is normalized velum shape (accompanied by TCY +0.26, TS2 -0.25).
-GESTURES: Dict[str, Tuple[float, str, float, float]] = {
-    "bilabial": (25.0, "LD", 0.23, -0.20),
-    "linguolabial": (28.0, "TTY", -0.38, 0.25),
-    "dental": (28.0, "TTY", -0.38, 0.25),
-    "alveolar": (27.0, "TTY", -0.40, 0.23),
-    "postalveolar": (26.0, "TTY", -0.64, 0.12),
-    "uvular": (23.0, "VS", -0.85, 0.0),
+# Physically calibrated VTL 2.4 JD2 open/close offsets verified 12/12 at 21.5 Hz (< 25 Hz Nyquist of 50 Hz):
+#   - Voiced trills oscillate between complete occlusion (~0.0001 cm2) and wide release (0.41..1.23 cm2).
+#   - Voiceless trills open into aerodynamic fricative aperture (~0.18..0.41 cm2) for crisp 1-burst-per-cycle flutter.
+TRILL_RATE_HZ = 21.5
+
+CAL_TRILL_VOICED: Dict[str, List[Tuple[str, float, float]]] = {
+    "bilabial":     [("LD",  +0.48, -0.32)],
+    "linguolabial": [("TTY", -1.05, +0.20), ("LD", +0.28, -0.08)],
+    "dental":       [("TTY", -0.58, +0.34)],
+    "alveolar":     [("TTY", -0.60, +0.34)],
+    "postalveolar": [("TTY", -0.75, +0.18)],
+    "uvular":       [("VS",  -0.90,  0.00), ("TCY", -0.15, +0.62), ("TS2", -0.25, -0.25)],
 }
+CAL_TRILL_VOICELESS: Dict[str, List[Tuple[str, float, float]]] = {
+    "bilabial":     [("LD",  +0.14, -0.35)],
+    "linguolabial": [("TTY", -1.05, +0.20), ("LD", +0.25, -0.08)],
+    "dental":       [("TTY", -0.26, +0.35)],
+    "alveolar":     [("TTY", -0.22, +0.35)],
+    "postalveolar": [("TTY", -0.34, +0.20)],
+    "uvular":       [("VS",  -0.65,  0.00), ("TCY", +0.18, +0.65), ("TS2", -0.25, -0.25)],
+}
+
+# Legacy primary-control summary kept for external callers inspecting GESTURES keys.
+GESTURES: Dict[str, Tuple[float, str, float, float]] = {
+    place: (TRILL_RATE_HZ, ctls[0][0], ctls[0][1], ctls[0][2])
+    for place, ctls in CAL_TRILL_VOICED.items()
+}
+
+_VOICELESS_MARKS = ("\u0325", "\u030a")
+
+
+def _is_voiceless_trill(symbol_or_place: Optional[str]) -> bool:
+    if not symbol_or_place or not isinstance(symbol_or_place, str):
+        return False
+    nfd = unicodedata.normalize("NFD", symbol_or_place)
+    return any(m in nfd for m in _VOICELESS_MARKS) or "voiceless" in nfd.lower() or "unvoiced" in nfd.lower()
 
 _STRIP_NON_PLACE = frozenset(
     "\u0325\u030a\u032c\u0324\u0330\u0329\u032f\u0303ʰʷʲˠˤʼːˑˈˌ"
@@ -109,18 +135,14 @@ def apply_trill(
         if place is not None and start <= seconds < end:
             local = seconds - start
             weight = smoothstep_envelope(local, end - seconds, 0.010)
-            rate, control, opened, closed = GESTURES[place]
-            closure = 0.5 - 0.5 * math.cos(2.0 * math.pi * rate * local)
+            closure = 0.5 - 0.5 * math.cos(2.0 * math.pi * TRILL_RATE_HZ * local)
             params = list(pose["params"])
+            cal = CAL_TRILL_VOICELESS[place] if _is_voiceless_trill(raw_place) else CAL_TRILL_VOICED[place]
 
-            def add(name: str, delta: float) -> None:
+            for name, opened, closed in cal:
                 i = names.index(name)
+                delta = opened + (closed - opened) * closure
                 params[i] = float(max(minimum[i], min(maximum[i], params[i] + weight * delta)))
-
-            if place == "uvular":
-                add("TCY", 0.26)
-                add("TS2", -0.25)
-            add(control, opened + (closed - opened) * closure)
             return {**pose, "params": params}
     return pose
 
@@ -155,18 +177,13 @@ def apply_trill_to_tract19(
         rem = end - t_sel
         u = np.clip(np.minimum(local / 0.010, rem / 0.010), 0.0, 1.0)
         weight = np.minimum(1.0, u * u * (3.0 - 2.0 * u))
-        rate, control, opened, closed = GESTURES[place]
-        # Avoid exact Nyquist phase-lock cancellation if step_hz == 50 Hz
-        eff_rate = min(rate, 0.44 * float(step_hz)) if step_hz <= 60.0 else rate
+        eff_rate = min(TRILL_RATE_HZ, 0.44 * float(step_hz)) if step_hz <= 60.0 else TRILL_RATE_HZ
         closure = 0.5 - 0.5 * np.cos(2.0 * math.pi * eff_rate * local + (0.35 if step_hz <= 60.0 else 0.0))
-        if place == "uvular":
-            i_tcy = name_idx["TCY"]
-            i_ts2 = name_idx["TS2"]
-            out[mask, i_tcy] = np.clip(out[mask, i_tcy] + weight * 0.26, mins[i_tcy], maxs[i_tcy])
-            out[mask, i_ts2] = np.clip(out[mask, i_ts2] + weight * (-0.25), mins[i_ts2], maxs[i_ts2])
-        i_ctl = name_idx[control]
-        delta = opened + (closed - opened) * closure
-        out[mask, i_ctl] = np.clip(out[mask, i_ctl] + weight * delta, mins[i_ctl], maxs[i_ctl])
+        cal = CAL_TRILL_VOICELESS[place] if _is_voiceless_trill(raw_place) else CAL_TRILL_VOICED[place]
+        for ctl_name, opened, closed in cal:
+            i_ctl = name_idx[ctl_name]
+            delta = opened + (closed - opened) * closure
+            out[mask, i_ctl] = np.clip(out[mask, i_ctl] + weight * delta, mins[i_ctl], maxs[i_ctl])
     return out
 
 
@@ -186,13 +203,7 @@ def apply_trill_to_m27(
     *,
     modulate_aerodynamics_50hz: bool = False,
 ) -> np.ndarray:
-    """Apply physiological trill gestures onto a (T, 27) physical M27 trajectory (PR in dPa).
-
-    At 50 Hz (Tract2Vox-Lite neural path), 25-28 Hz oscillations sit at/above the 25 Hz Nyquist
-    limit; ``eff_rate`` is smoothly alias-guarded to <= 22.5 Hz (preserving clear 22.5 Hz tap-open
-    alternation in 20 ms frames) and optional aerodynamic tap-release modulation (PR dip during
-    contact, brief release burst) reinforces audible trill flutter in the neural vocoder.
-    """
+    """Apply calibrated 21.5 Hz physiological trill gestures onto a (T, 27) physical M27 trajectory (PR in dPa)."""
     out = np.asarray(rows_m27, dtype=np.float64).copy()
     if not spans or len(out) == 0:
         return out
@@ -210,22 +221,16 @@ def apply_trill_to_m27(
         rem = end - t_sel
         u = np.clip(np.minimum(local / 0.010, rem / 0.010), 0.0, 1.0)
         weight = np.minimum(1.0, u * u * (3.0 - 2.0 * u))
-        rate, control, opened, closed = GESTURES[place]
-        eff_rate = min(rate, 22.5) if step_hz <= 60.0 else rate
+        eff_rate = min(TRILL_RATE_HZ, 22.5) if step_hz <= 60.0 else TRILL_RATE_HZ
         phase_offset = 0.35 if step_hz <= 60.0 else 0.0
         closure = 0.5 - 0.5 * np.cos(2.0 * math.pi * eff_rate * local + phase_offset)
-
-        if place == "uvular":
-            i_tcy = _M27_TRACT_IDX["TCY"]
-            i_ts2 = _M27_TRACT_IDX["TS2"]
-            out[mask, i_tcy] = np.clip(out[mask, i_tcy] + weight * 0.26, _M27_TRACT_MIN[i_tcy], _M27_TRACT_MAX[i_tcy])
-            out[mask, i_ts2] = np.clip(out[mask, i_ts2] + weight * (-0.25), _M27_TRACT_MIN[i_ts2], _M27_TRACT_MAX[i_ts2])
-        i_ctl = _M27_TRACT_IDX[control]
-        delta = opened + (closed - opened) * closure
-        out[mask, i_ctl] = np.clip(out[mask, i_ctl] + weight * delta, _M27_TRACT_MIN[i_ctl], _M27_TRACT_MAX[i_ctl])
+        cal = CAL_TRILL_VOICELESS[place] if _is_voiceless_trill(raw_place) else CAL_TRILL_VOICED[place]
+        for ctl_name, opened, closed in cal:
+            i_ctl = _M27_TRACT_IDX[ctl_name]
+            delta = opened + (closed - opened) * closure
+            out[mask, i_ctl] = np.clip(out[mask, i_ctl] + weight * delta, _M27_TRACT_MIN[i_ctl], _M27_TRACT_MAX[i_ctl])
 
         if modulate_aerodynamics_50hz:
-            # During brief oral contact (closure -> 1), radiated oral energy dips; on opening (closure -> 0), it rebounds.
             pr_scale = 1.0 - weight * (0.28 * closure - 0.06 * (1.0 - closure))
             out[mask, 18] = np.clip(out[mask, 18] * pr_scale, 0.0, 16000.0)
     return out

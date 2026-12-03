@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { renderM27TractSvg } from '@/vendor/m27-tract-studio/tract-renderer.js';
-import { audioBufferFile, sendWorkspaceAudio, takeWorkspaceAudio } from '@/data/workspace-transfer';
+import { audioBufferFile, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
+import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import { denoiseFile } from '@/data/denoise';
 import { VOQS_PROFILES, voqsProfile } from '@/data/voqs-library';
 import { M27Adapter, defaultVtlTransport } from '@vocalcut/model-adapters';
@@ -1779,7 +1780,21 @@ function selectCell(key: string): void {
   selectedCellKey.value = key;
 }
 
-async function cellAction(cell: GridCellView, dest: 'play' | 'studio' | 'annotation' | 'wav' | 'video'): Promise<void> {
+type ContinuumSendDest = Extract<AudioDestination, 'annotation' | 'studio' | 'mixer' | 'mixerA' | 'mixerB' | 'm27Align'>;
+
+const continuumSendItems = computed<SendAudioMenuItem[]>(() => {
+  const busy = controlsBusy.value || !selectedCell.value;
+  return [
+    { id: 'annotation', label: '发送到标注页', icon: 'timeline', disabled: busy },
+    { id: 'studio', label: '发送到剪辑', icon: 'stage', disabled: busy },
+    { id: 'm27Align', label: '发送到声道重建', icon: 'reconstruct', disabled: busy },
+    { id: 'mixer', label: '发送到发声调音台（单人调制）', icon: 'sliders', dividerBefore: true, disabled: busy },
+    { id: 'mixerA', label: '发送到发声调音台 · 说话人 A', icon: 'sliders', badge: 'A', disabled: busy },
+    { id: 'mixerB', label: '发送到发声调音台 · 说话人 B', icon: 'sliders', badge: 'B', disabled: busy },
+  ];
+});
+
+async function cellAction(cell: GridCellView, dest: 'play' | 'wav' | 'video' | ContinuumSendDest): Promise<void> {
   if (controlsBusy.value) return;
   const version = renderVersion.value;
   const isCurrent = () => mounted && version === renderVersion.value && selectedCellKey.value === cell.key;
@@ -1809,7 +1824,7 @@ async function cellAction(cell: GridCellView, dest: 'play' | 'studio' | 'annotat
           continuumPersisted.renderedWavMeta = renderedWavMeta.value;
         }
       }
-      if (dest === 'studio' || dest === 'annotation') {
+      if (dest !== 'play' && dest !== 'wav' && dest !== 'video') {
         sendWorkspaceAudio(dest, { file: wav, label: `连续统 ${cell.key}`, clip: result.clip, frames: result.trajectory });
         return;
       }
@@ -2407,14 +2422,14 @@ watchEffect(() => {
         </div>
 
         <div class="cont-action-group" role="group" aria-label="当前格操作">
-          <button type="button" class="btn xs" :disabled="controlsBusy" @click="cellAction(selectedCell, 'annotation')">
-            <IconSvg name="send" :size="11" />
-            <span>送到标注</span>
-          </button>
-          <button type="button" class="btn xs" :disabled="controlsBusy" @click="cellAction(selectedCell, 'studio')">
-            <IconSvg name="stage" :size="12" />
-            <span>送到剪辑</span>
-          </button>
+          <SendAudioMenu
+            :items="continuumSendItems"
+            :disabled="controlsBusy || !selectedCell"
+            size="xs"
+            align="left"
+            title="将当前选中连续统格的音频发送到其他工作区"
+            @select="selectedCell && cellAction(selectedCell, $event as ContinuumSendDest)"
+          />
           <button type="button" class="btn xs" :disabled="controlsBusy" @click="cellAction(selectedCell, 'wav')">
             <IconSvg name="music" :size="12" />
             <span>下载单格 WAV</span>

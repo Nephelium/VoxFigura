@@ -4,7 +4,7 @@ from __future__ import annotations
 from collections import defaultdict
 import re
 import time
-from typing import Any, Dict, List, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
 
@@ -17,11 +17,97 @@ def _sigmoid(x: np.ndarray) -> np.ndarray:
 _VOWEL_CHARS = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
 _LANG_ZH, _LANG_EN, _LANG_IPA, _LANG_JA, _LANG_KO, _LANG_AR, _LANG_FA = 1, 2, 3, 4, 5, 6, 7
 _LANG_STR_MAP = {"zh": _LANG_ZH, "en": _LANG_EN, "ipa": _LANG_IPA, "ja": _LANG_JA, "ko": _LANG_KO, "ar": _LANG_AR, "fa": _LANG_FA}
+_LANG_ID_TO_STR = {v: k for k, v in _LANG_STR_MAP.items()}
 _TONE_NONE, _TONE_ZH_1, _TONE_ZH_2, _TONE_ZH_3, _TONE_ZH_4, _TONE_ZH_5 = 0, 1, 2, 3, 4, 5
 _STRESS_EN_1, _STRESS_EN_2, _STRESS_EN_0 = 7, 8, 9
+_TONE_JA_L, _TONE_JA_H, _TONE_JA_FALL = 10, 11, 12
+_TONE_GEN_H, _TONE_GEN_M, _TONE_GEN_L = 13, 14, 15
 _PUNCT_NONE, _PUNCT_COMMA, _PUNCT_PERIOD, _PUNCT_QUESTION, _PUNCT_EXCLAIM = 0, 1, 2, 3, 4
 _ROLE_NORMAL = 0
 _DUR_REF_MS, _PAUSE_REF_MS = 80.0, 120.0
+_JA_MODIFIERS = set("ʰʱʲʷꟹᵝˠˤːˑ̥̬̩̯̍̃̚˞")
+_JA_AFFRICATE_PREFIXES = ("t͡", "d͡", "t͜", "d͜")
+_CHAO_CHAR_TO_DIGIT = str.maketrans({
+    "˥": "5", "˦": "4", "˧": "3", "˨": "2", "˩": "1",
+    "꜒": "5", "꜓": "4", "꜔": "3", "꜕": "2", "꜖": "1",
+    "⁵": "5", "⁴": "4", "³": "3", "²": "2", "¹": "1", "⁰": "0",
+})
+
+
+def _map_ipa_tone_to_id(tone: str, lang_hint: str, max_tone_id: int) -> int:
+    raw = (tone or "").strip().translate(_CHAO_CHAR_TO_DIGIT)
+    digits = "".join(ch for ch in raw if ch in "012345")
+    if not digits:
+        low = raw.lower()
+        if lang_hint == "en":
+            if "1" in low or "主" in raw:
+                return _STRESS_EN_1 if _STRESS_EN_1 <= max_tone_id else _TONE_NONE
+            if "2" in low or "次" in raw:
+                return _STRESS_EN_2 if _STRESS_EN_2 <= max_tone_id else _TONE_NONE
+            return _STRESS_EN_0 if _STRESS_EN_0 <= max_tone_id else _TONE_NONE
+        return _TONE_NONE
+    if digits in ("0", "00"):
+        return _TONE_ZH_5
+    if digits in ("55", "5"):
+        return _TONE_ZH_1
+    if digits in ("35", "25", "34", "24", "45"):
+        return _TONE_ZH_2
+    if digits in ("214", "213", "21", "312", "211", "113", "212"):
+        return _TONE_ZH_3
+    if digits in ("51", "53", "52", "41", "42", "54"):
+        return _TONE_ZH_4
+    if max_tone_id >= _TONE_GEN_L:
+        vals = [int(c) for c in digits if c != "0"]
+        if vals:
+            mean_v = sum(vals) / float(len(vals))
+            if mean_v >= 3.8:
+                return _TONE_GEN_H
+            if mean_v <= 2.2:
+                return _TONE_GEN_L
+            return _TONE_GEN_M
+    # Fallback onto closest Mandarin contour class for v4 10-class models
+    first, last = int(digits[0]), int(digits[-1])
+    if last - first >= 1:
+        return _TONE_ZH_2
+    if first - last >= 2:
+        return _TONE_ZH_4
+    if first <= 2 and last <= 2:
+        return _TONE_ZH_3
+    return _TONE_ZH_1
+
+
+def _map_ja_tone_to_id(tone: str) -> int:
+    raw = (tone or "").strip()
+    low = raw.lower()
+    if any(mark in raw for mark in ("↘", "↓", "\\", "＼", "ꜜ")) or low in ("fall", "h_fall", "drop", "kernel"):
+        return _TONE_JA_FALL
+    if "H" in raw or "h" in low or "高" in raw or "↗" in raw:
+        return _TONE_JA_H
+    return _TONE_JA_L
+
+
+def _split_ipa_phones_simple(ipa_text: str) -> List[str]:
+    text = (ipa_text or "").strip()
+    if not text:
+        return []
+    if " " in text:
+        return [tok.strip() for tok in text.split() if tok.strip()]
+    out: List[str] = []
+    i = 0
+    n = len(text)
+    while i < n:
+        if i + 2 < n and text[i : i + 2] in _JA_AFFRICATE_PREFIXES:
+            tok = text[i : i + 3]
+            i += 3
+        else:
+            tok = text[i]
+            i += 1
+        while i < n and (text[i] in _JA_MODIFIERS or (0x0300 <= ord(text[i]) <= 0x036F)):
+            tok += text[i]
+            i += 1
+        if tok.strip():
+            out.append(tok)
+    return out
 _PUNCT_MAP = {
     ",": _PUNCT_COMMA, "，": _PUNCT_COMMA, "、": _PUNCT_COMMA, ";": _PUNCT_COMMA, "；": _PUNCT_COMMA, ":": _PUNCT_COMMA, "：": _PUNCT_COMMA,
     ".": _PUNCT_PERIOD, "。": _PUNCT_PERIOD,
@@ -54,7 +140,9 @@ def _extract_punct_by_syllable(text: str, n_syls: int) -> Tuple[List[int], int]:
             break
         if ch.strip():
             break
-    tokens = re.findall(r"\[[^\]]+\]|[\u4e00-\u9fff]|[A-Za-z]+(?:'[A-Za-z]+)?|[,，、;；:：.。?？!！]", s)
+    # Strip inline Hanzi parenthetical reading/tone annotations like `不（bu2）` or `行(hang2)` before counting syllables
+    s_clean = re.sub(r"(?<=[\u4e00-\u9fff])[(\uff08][a-zA-Z\u00e0-\u01dcüÜvV:0-5]{1,10}[)\uff09]", "", s)
+    tokens = re.findall(r"\[[^\]]+\]|[\u4e00-\u9fff]|[A-Za-z]+(?:'[A-Za-z]+)?|[,，、;；:：.。?？!！]", s_clean)
     cur_idx = -1
     content_cnt = sum(1 for t in tokens if t not in _PUNCT_MAP)
     for tok in tokens:
@@ -79,66 +167,200 @@ def prosody_inference_steps(
     speed_scale: float = 1.0,
     pitch_scale: float = 1.35,
     tone_sandhi: bool = True,
+    ja_moras: Optional[List[Dict[str, Any]]] = None,
+    ipa_syllables: Optional[List[Dict[str, Any]]] = None,
+    max_lang_id: int = 7,
+    max_tone_id: int = 15,
 ):
     """Yield one ONNX request, then produce the desktop timing and F0 contract."""
     from kf_ipa_synth.phonetics import ipa_to_phon_features, ipa_to_phon_features_32, is_ipa_voiced
     from kf_ipa_synth.text2ipa import convert_text_to_timeline
 
     t0 = time.perf_counter()
-    tl_rule = convert_text_to_timeline(text, lang=lang, bpm=108.0, base_f0=float(base_f0), tone_sandhi=tone_sandhi)
-    kfs_rule: List[Dict[str, Any]] = [dict(k) for k in tl_rule.get("keyframes", [])]
-    syls: List[Dict[str, Any]] = tl_rule.get("syllables", [])
-    syl_by_id = {str(s["id"]): (idx, s) for idx, s in enumerate(syls)}
-    n_syls = max(1, len(syls))
-    punct_by_syl, utt_punct = _extract_punct_by_syllable(text, n_syls)
-
+    ja_accent_native = bool(max_lang_id >= _LANG_JA and max_tone_id >= _TONE_JA_FALL)
     logical_phones: List[Dict[str, Any]] = []
-    i = 0
-    while i < len(kfs_rule):
-        kf = kfs_rule[i]
-        ipa = str(kf.get("ipa", ""))
-        role = str(kf.get("role", "normal"))
-        if ipa in ("sil", "") or role == "silence":
-            i += 1
-            continue
-        member_idxs = [i]
-        sid_str = str(kf.get("syl_id", ""))
-        syl_idx, s_obj = syl_by_id.get(sid_str, (0, {}))
-        s_lang = str(s_obj.get("lang", lang)).lower()
-        lid = next((v for k, v in _LANG_STR_MAP.items() if s_lang.startswith(k)), _LANG_IPA)
-        if role == "closure" and (i + 1) < len(kfs_rule):
-            nxt = kfs_rule[i + 1]
-            if str(nxt.get("role", "")) in ("release", "aspiration") and str(nxt.get("syl_id", "")) == sid_str:
-                member_idxs.append(i + 1)
-                i += 1
-        elif lid == _LANG_ZH and (i + 1) < len(kfs_rule):
-            nxt = kfs_rule[i + 1]
-            n_ipa = str(nxt.get("ipa", ""))
-            if str(nxt.get("syl_id", "")) == sid_str and (ipa, n_ipa) in _ZH_DIPHTHONG_MERGE:
-                ipa = _ZH_DIPHTHONG_MERGE[(ipa, n_ipa)]
-                member_idxs.append(i + 1)
-                i += 1
+    kfs_rule: List[Dict[str, Any]] = []
+    syls: List[Dict[str, Any]] = []
+    tl_rule: Dict[str, Any] = {}
 
-        if lid == _LANG_ZH:
-            tid = _ZH_TONE_TO_ID.get(str(s_obj.get("tone", "55")), _TONE_ZH_1)
-        elif lid == _LANG_EN:
-            t_str = str(s_obj.get("tone", ""))
-            if "主" in t_str or "1" in t_str or float(kf.get("f0_hz", base_f0)) > base_f0 * 1.05:
-                tid = _STRESS_EN_1
-            elif "次" in t_str or "2" in t_str:
-                tid = _STRESS_EN_2
+    if ja_moras:
+        n_syls = len(ja_moras)
+        punct_by_syl = [_PUNCT_NONE] * max(1, n_syls)
+        utt_punct = _PUNCT_PERIOD
+        use_lid = _LANG_JA if ja_accent_native else _LANG_IPA
+        for idx, mora in enumerate(ja_moras):
+            sid = f"ja_{idx + 1:02d}"
+            m_text = str(mora.get("text") or "")
+            m_ipa = str(mora.get("ipa") or "").strip()
+            m_tone = str(mora.get("tone") or "L").strip() or "L"
+            phones = _split_ipa_phones_simple(m_ipa) or ["a"]
+            syls.append({
+                "id": sid,
+                "text": m_text or m_ipa,
+                "lang": "ja",
+                "tone": m_tone,
+                "candidates": [{"ipa_display": " ".join(phones)}],
+            })
+            pause_ms = float(mora.get("pause_ms") or 0.0)
+            is_q = bool(mora.get("is_question", False))
+            if is_q:
+                punct_by_syl[idx] = _PUNCT_QUESTION
+            elif pause_ms >= 300.0:
+                punct_by_syl[idx] = _PUNCT_PERIOD
+            elif pause_ms >= 120.0 or bool(mora.get("phrase_end", False)):
+                punct_by_syl[idx] = _PUNCT_COMMA
+            tid = _map_ja_tone_to_id(m_tone) if ja_accent_native else _TONE_NONE
+            for ph in phones:
+                kf_idx = len(kfs_rule)
+                kfs_rule.append({
+                    "ipa": ph,
+                    "duration_ms": 80,
+                    "f0_hz": round(float(base_f0), 1),
+                    "phonation": "auto",
+                    "role": "normal",
+                    "syl_id": sid,
+                })
+                logical_phones.append({
+                    "ipa": ph,
+                    "member_idxs": [kf_idx],
+                    "syl_idx": idx,
+                    "lang_id": use_lid,
+                    "tone_id": tid,
+                    "is_vowel": any(ch in _VOWEL_CHARS for ch in ph),
+                    "syl_text": m_text or ph,
+                })
+        if n_syls > 0:
+            if punct_by_syl[-1] == _PUNCT_NONE:
+                if "?" in (text or "") or "？" in (text or ""):
+                    punct_by_syl[-1] = _PUNCT_QUESTION
+                elif "!" in (text or "") or "！" in (text or ""):
+                    punct_by_syl[-1] = _PUNCT_EXCLAIM
+                else:
+                    punct_by_syl[-1] = _PUNCT_PERIOD
+            utt_punct = punct_by_syl[-1]
+    elif ipa_syllables:
+        n_syls = len(ipa_syllables)
+        punct_by_syl = [_PUNCT_NONE] * max(1, n_syls)
+        utt_punct = _PUNCT_PERIOD
+        for idx, item in enumerate(ipa_syllables):
+            sid = f"ipa_{idx + 1:02d}"
+            s_text = str(item.get("text") or "")
+            raw_phones = item.get("phones") or []
+            phones = [str(p or "").strip() for p in raw_phones if str(p or "").strip()] or ["ə"]
+            s_tone = str(item.get("tone") or "").strip()
+            lang_hint = str(item.get("lang_hint") or "ipa").strip().lower()
+            hint_lid = _LANG_STR_MAP.get(lang_hint, _LANG_IPA)
+            if hint_lid > max_lang_id:
+                hint_lid = _LANG_IPA
+            tid = _map_ipa_tone_to_id(s_tone, lang_hint, max_tone_id)
+            if tid > max_tone_id:
+                tid = _TONE_NONE
+            # When explicit Chao 5-level tones are present on generic IPA, condition duration/pause
+            # with tone_stress_id (ZH tone 1..5 / general H/M/L) while keeping language-neutral LANG_IPA
+            # unless the caller explicitly passed lang_hint='zh'/'en'/'ja'.
+            syls.append({
+                "id": sid,
+                "text": s_text or "".join(phones),
+                "lang": _LANG_ID_TO_STR.get(hint_lid, "ipa"),
+                "tone": s_tone,
+                "candidates": [{"ipa_display": " ".join(phones)}],
+            })
+            pause_ms = float(item.get("pause_ms") or 0.0)
+            is_q = bool(item.get("is_question", False))
+            if is_q:
+                punct_by_syl[idx] = _PUNCT_QUESTION
+            elif pause_ms >= 300.0:
+                punct_by_syl[idx] = _PUNCT_PERIOD
+            elif pause_ms >= 120.0 or bool(item.get("phrase_end", False)):
+                punct_by_syl[idx] = _PUNCT_COMMA
+            for ph in phones:
+                kf_idx = len(kfs_rule)
+                kfs_rule.append({
+                    "ipa": ph,
+                    "duration_ms": 80,
+                    "f0_hz": round(float(base_f0), 1),
+                    "phonation": "auto",
+                    "role": "normal",
+                    "syl_id": sid,
+                })
+                logical_phones.append({
+                    "ipa": ph,
+                    "member_idxs": [kf_idx],
+                    "syl_idx": idx,
+                    "lang_id": hint_lid,
+                    "tone_id": tid,
+                    "is_vowel": any(ch in _VOWEL_CHARS for ch in ph) or ("\u0329" in ph) or ("\u030d" in ph),
+                    "syl_text": s_text or ph,
+                })
+        if n_syls > 0:
+            if punct_by_syl[-1] == _PUNCT_NONE:
+                if "?" in (text or "") or "？" in (text or ""):
+                    punct_by_syl[-1] = _PUNCT_QUESTION
+                elif "!" in (text or "") or "！" in (text or ""):
+                    punct_by_syl[-1] = _PUNCT_EXCLAIM
+                else:
+                    punct_by_syl[-1] = _PUNCT_PERIOD
+            utt_punct = punct_by_syl[-1]
+    else:
+        tl_rule = convert_text_to_timeline(text, lang=lang, bpm=108.0, base_f0=float(base_f0), tone_sandhi=tone_sandhi)
+        kfs_rule = [dict(k) for k in tl_rule.get("keyframes", [])]
+        syls = tl_rule.get("syllables", [])
+        syl_by_id = {str(s["id"]): (idx, s) for idx, s in enumerate(syls)}
+        n_syls = max(1, len(syls))
+        punct_by_syl, utt_punct = _extract_punct_by_syllable(text, n_syls)
+
+        i = 0
+        while i < len(kfs_rule):
+            kf = kfs_rule[i]
+            ipa = str(kf.get("ipa", ""))
+            role = str(kf.get("role", "normal"))
+            if ipa in ("sil", "") or role == "silence":
+                i += 1
+                continue
+            member_idxs = [i]
+            sid_str = str(kf.get("syl_id", ""))
+            syl_idx, s_obj = syl_by_id.get(sid_str, (0, {}))
+            s_lang = str(s_obj.get("lang", lang)).lower()
+            lid = next((v for k, v in _LANG_STR_MAP.items() if s_lang.startswith(k)), _LANG_IPA)
+            if lid > max_lang_id:
+                lid = _LANG_IPA
+            if role == "closure" and (i + 1) < len(kfs_rule):
+                nxt = kfs_rule[i + 1]
+                if str(nxt.get("role", "")) in ("release", "aspiration") and str(nxt.get("syl_id", "")) == sid_str:
+                    member_idxs.append(i + 1)
+                    i += 1
+            elif lid == _LANG_ZH and (i + 1) < len(kfs_rule):
+                nxt = kfs_rule[i + 1]
+                n_ipa = str(nxt.get("ipa", ""))
+                if str(nxt.get("syl_id", "")) == sid_str and (ipa, n_ipa) in _ZH_DIPHTHONG_MERGE:
+                    ipa = _ZH_DIPHTHONG_MERGE[(ipa, n_ipa)]
+                    member_idxs.append(i + 1)
+                    i += 1
+
+            if lid == _LANG_ZH:
+                tid = _ZH_TONE_TO_ID.get(str(s_obj.get("tone", "55")), _TONE_ZH_1)
+            elif lid == _LANG_EN:
+                t_str = str(s_obj.get("tone", ""))
+                if "主" in t_str or "1" in t_str or float(kf.get("f0_hz", base_f0)) > base_f0 * 1.05:
+                    tid = _STRESS_EN_1
+                elif "次" in t_str or "2" in t_str:
+                    tid = _STRESS_EN_2
+                else:
+                    tid = _STRESS_EN_0
+            elif lid == _LANG_JA and ja_accent_native:
+                tid = _map_ja_tone_to_id(str(s_obj.get("tone", "L")))
             else:
-                tid = _STRESS_EN_0
-        else:
-            tid = _TONE_NONE
+                tid = _TONE_NONE
+            if tid > max_tone_id:
+                tid = _TONE_NONE
 
-        logical_phones.append({
-            "ipa": ipa, "member_idxs": member_idxs, "syl_idx": syl_idx,
-            "lang_id": lid, "tone_id": tid,
-            "is_vowel": any(ch in _VOWEL_CHARS for ch in ipa),
-            "syl_text": str(s_obj.get("text", ipa)),
-        })
-        i += 1
+            logical_phones.append({
+                "ipa": ipa, "member_idxs": member_idxs, "syl_idx": syl_idx,
+                "lang_id": lid, "tone_id": tid,
+                "is_vowel": any(ch in _VOWEL_CHARS for ch in ipa),
+                "syl_text": str(s_obj.get("text", ipa)),
+            })
+            i += 1
 
     if not logical_phones:
         return {"ok": False, "error": "文本未能解析出有效音素"}
@@ -185,8 +407,10 @@ def prosody_inference_steps(
         brk_minor = 1.0 if (is_syl_end and p_code >= _PUNCT_COMMA) else 0.0
         brk_major = 1.0 if (is_syl_end and p_code in (_PUNCT_PERIOD, _PUNCT_QUESTION, _PUNCT_EXCLAIM)) else 0.0
         phon_feat[0, li] = ipa_to_phon_features_32(lp["ipa"]) if phon_feat_dim == 32 else ipa_to_phon_features(lp["ipa"])
+        # Slot 0 of pos_struct was unused (0.0) in Batch-2 v4; M33 (ja_accent_native) uses it as explicit IPA length flag.
+        is_long_flag = 1.0 if (ja_accent_native and ("\u02d0" in lp["ipa"] or "\u02d1" in lp["ipa"])) else 0.0
         pos_struct[0, li] = np.array(
-            [0.0, 1.0 if lp["is_vowel"] else 0.0, p_pos, sw_pos, syl_phrase_pos.get(sid, u_pos), u_pos, log_utt_syls, log_w, brk_minor, brk_major],
+            [is_long_flag, 1.0 if lp["is_vowel"] else 0.0, p_pos, sw_pos, syl_phrase_pos.get(sid, u_pos), u_pos, log_utt_syls, log_w, brk_minor, brk_major],
             dtype=np.float32,
         )
         lang_arr[0, li] = lp["lang_id"]
@@ -258,7 +482,7 @@ def prosody_inference_steps(
 
         phone_cards.append({
             "ipa": lp["ipa"], "syl_text": lp["syl_text"],
-            "lang": "zh" if lp["lang_id"] == _LANG_ZH else ("en" if lp["lang_id"] == _LANG_EN else "ipa"),
+            "lang": _LANG_ID_TO_STR.get(lp["lang_id"], "ipa"),
             "start_s": round(cursor_s, 4), "end_s": round(cursor_s + actual_d, 4),
             "dur_ms": round(actual_d * 1000.0, 1),
             "f0_start": round(float(hz3[0]), 1), "f0_mid": round(float(hz3[1]), 1), "f0_end": round(float(hz3[2]), 1),
@@ -289,6 +513,7 @@ def prosody_inference_steps(
     return {
         "ok": True,
         "model_meta": {"file": model_file, "runtime": "onnx"},
+        "ja_accent_native": ja_accent_native,
         "prosody_cpu_ms": round(prosody_ms, 2),
         "total_prep_ms": round((time.perf_counter() - t0) * 1000.0, 1),
         "neural_total_sec": round(cursor_s, 3),

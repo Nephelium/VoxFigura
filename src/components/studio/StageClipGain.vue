@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { SAMPLE_RATE_HZ, msToSamples } from '@vocalcut/core';
 import { stageGainAt, visibleStageGainPoints, type StageGainPoint } from './stage-gain';
 import type { NleClip } from './nle-timeline';
@@ -8,7 +8,8 @@ const props = defineProps<{ clip: NleClip; playheadSmp: number }>();
 const emit = defineEmits<{ change: [points: StageGainPoint[]]; seek: [timeSmp: number] }>();
 const length = computed(() => Math.max(1, props.clip.endSmp - props.clip.startSmp));
 const sourceEnd = computed(() => props.clip.sourceStartSmp + length.value);
-const points = computed(() => props.clip.gainPoints ?? []);
+const dragDraftPoints = ref<StageGainPoint[] | null>(null);
+const points = computed(() => dragDraftPoints.value ?? props.clip.gainPoints ?? []);
 const visible = computed(() => visibleStageGainPoints(points.value, props.clip.sourceStartSmp, sourceEnd.value));
 const at = computed(() => props.clip.sourceStartSmp + props.playheadSmp - props.clip.startSmp);
 const inside = computed(() => at.value >= props.clip.sourceStartSmp && at.value <= sourceEnd.value);
@@ -29,12 +30,17 @@ const exact = computed(() => Boolean(nearbyPoint.value));
 const percent = ref(100);
 const curveHost = ref<HTMLElement | null>(null);
 const draggingSmp = ref<number | null>(null);
+let activeDragCleanup: (() => void) | null = null;
 
 watch([at, points, () => props.clip.id], () => {
   if (draggingSmp.value !== null) return;
   const hit = nearbyPoint.value;
   percent.value = Math.round((hit ? hit.gain : stageGainAt(points.value, at.value)) * 100);
 }, { immediate: true });
+
+watch(() => props.clip.id, () => {
+  activeDragCleanup?.();
+});
 
 const x = (smp: number) => 2 + 236 * (smp - props.clip.sourceStartSmp) / length.value;
 const y = (gain: number) => 48 - 22 * Math.max(0, Math.min(2, gain));
@@ -73,7 +79,7 @@ function seekOnCurve(event: MouseEvent) {
 function addPointOnDblClick(event: MouseEvent) {
   const smp = sourceSmpFromClientX(event.clientX);
   const gain = gainFromClientY(event.clientY);
-  const next = points.value.filter(pt => Math.abs(pt.source_smp - smp) > snapTolerance.value);
+  const next = (props.clip.gainPoints ?? []).filter(pt => Math.abs(pt.source_smp - smp) > snapTolerance.value);
   next.push({ source_smp: smp, gain });
   emit('change', next.sort((a, b) => a.source_smp - b.source_smp));
   seek(smp);
@@ -82,29 +88,62 @@ function addPointOnDblClick(event: MouseEvent) {
 function startDragPoint(point: StageGainPoint, event: PointerEvent) {
   event.preventDefault();
   event.stopPropagation();
-  draggingSmp.value = point.source_smp;
+  activeDragCleanup?.();
   const originSmp = point.source_smp;
-  let draftPoints = [...points.value];
+  const originGain = point.gain;
+  // Snapshot all non-dragged points once so pointermove never leaves ghost trail points.
+  const basePoints = (props.clip.gainPoints ?? [])
+    .filter(pt => pt.source_smp !== originSmp)
+    .map(pt => ({ ...pt }));
+  draggingSmp.value = originSmp;
+  let moved = false;
+  let latestSmp = originSmp;
+  let latestGain = originGain;
+  let draftPoints: StageGainPoint[] = [...basePoints, { source_smp: originSmp, gain: originGain }]
+    .sort((a, b) => a.source_smp - b.source_smp);
+  dragDraftPoints.value = draftPoints;
+
   const onMove = (ev: PointerEvent) => {
     const nextSmp = sourceSmpFromClientX(ev.clientX);
     const nextGain = gainFromClientY(ev.clientY);
+    if (nextSmp === latestSmp && nextGain === latestGain) return;
+    moved = true;
+    latestSmp = nextSmp;
+    latestGain = nextGain;
+    draggingSmp.value = nextSmp;
     percent.value = Math.round(nextGain * 100);
-    draftPoints = points.value.filter(pt => pt.source_smp !== originSmp && pt.source_smp !== nextSmp);
+    draftPoints = basePoints.filter(pt => pt.source_smp !== nextSmp);
     draftPoints.push({ source_smp: nextSmp, gain: nextGain });
     draftPoints.sort((a, b) => a.source_smp - b.source_smp);
-    emit('change', draftPoints);
+    dragDraftPoints.value = draftPoints;
     seek(nextSmp);
   };
-  const onUp = () => {
+  const cleanup = () => {
     draggingSmp.value = null;
+    dragDraftPoints.value = null;
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
-    window.removeEventListener('pointercancel', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+    if (activeDragCleanup === cleanup) activeDragCleanup = null;
   };
+  const onUp = () => {
+    const finalPoints = draftPoints;
+    const didChange = moved && (latestSmp !== originSmp || latestGain !== originGain);
+    cleanup();
+    if (didChange) emit('change', finalPoints);
+  };
+  const onCancel = () => {
+    cleanup();
+  };
+  activeDragCleanup = cleanup;
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
-  window.addEventListener('pointercancel', onUp);
+  window.addEventListener('pointercancel', onCancel);
 }
+
+onBeforeUnmount(() => {
+  activeDragCleanup?.();
+});
 
 const validPercent = computed(() => Number.isFinite(percent.value) && percent.value >= 0 && percent.value <= 200);
 function write() {

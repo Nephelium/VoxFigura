@@ -90,6 +90,9 @@ const filters = {
 } as const;
 const SVG = 'http://www.w3.org/2000/svg';
 const cache = new Map<string, Promise<StageAnatomy>>();
+const cache3d = new Map<string, Promise<StageAnatomy>>();
+let export3dReuseCanvas: HTMLCanvasElement | null = null;
+const MAX_3D_CACHE_ENTRIES = 24;
 const uneditedAnchor = tractRecordToArray19(defaultTractParams());
 export interface StageAnatomy {
   image: HTMLImageElement | HTMLCanvasElement;
@@ -222,31 +225,22 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
   // 3D spatial vocal tract + Synth head model (requires non-planar 3D speaker & VTL pose meshes)
   if (viewCfg.dimension === '3d' && !speaker.endsWith('-2D')) {
     const appearance = readAnatomyDisplay().key;
-    const key3d = JSON.stringify([
-      '3d',
-      poseKey,
-      style,
-      appearance,
-      viewCfg.headMode,
-      viewCfg.view3dAngle,
-      viewCfg.yawDeg,
-      viewCfg.pitchDeg,
-      monitor ? 'm' : 'e',
-    ]);
-    const cached3d = cache.get(key3d);
-    if (cached3d) return cached3d;
-    const pending3d = (async (): Promise<StageAnatomy> => {
+    const render3d = async (reuseCanvas?: HTMLCanvasElement): Promise<StageAnatomy> => {
       const source = await resolveVtlPose(input);
       const state = (source?.state as Record<string, any> | undefined) ?? source;
       if (state && Array.isArray(state.meshes) && state.meshes.length > 0) {
-        const rendered = await renderStageTract3DSnapshot(state, {
-          showHead,
-          viewAngle: viewCfg.view3dAngle,
-          yawDeg: viewCfg.yawDeg,
-          pitchDeg: viewCfg.pitchDeg,
-          style,
-          monitor,
-        });
+        const rendered = await renderStageTract3DSnapshot(
+          state,
+          {
+            showHead,
+            viewAngle: viewCfg.view3dAngle,
+            yawDeg: viewCfg.yawDeg,
+            pitchDeg: viewCfg.pitchDeg,
+            style,
+            monitor,
+          },
+          reuseCanvas,
+        );
         if (rendered) return rendered;
       }
       // Graceful fallback to 2D Synth head silhouette when 3D meshes / WebGL are unavailable
@@ -264,12 +258,34 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
         );
       }
       return stageAnatomy(() => monitorContour(input, local), style, 'contour-3d-fallback/' + poseKey, { showHead, bustBase: true });
-    })().catch(error => {
-      cache.delete(key3d);
+    };
+
+    // Offline frame-by-frame export reuses a single canvas directly instead of caching 100+ 4MB bitmaps
+    if (!monitor) {
+      if (!export3dReuseCanvas && typeof document !== 'undefined') {
+        export3dReuseCanvas = document.createElement('canvas');
+      }
+      return render3d(export3dReuseCanvas ?? undefined);
+    }
+
+    const key3d = JSON.stringify([
+      '3d',
+      poseKey,
+      style,
+      appearance,
+      viewCfg.headMode,
+      viewCfg.view3dAngle,
+      viewCfg.yawDeg,
+      viewCfg.pitchDeg,
+    ]);
+    const cached3d = cache3d.get(key3d);
+    if (cached3d) return cached3d;
+    const pending3d = render3d().catch(error => {
+      cache3d.delete(key3d);
       throw error;
     });
-    cache.set(key3d, pending3d);
-    if (cache.size > 112) cache.delete(cache.keys().next().value!);
+    cache3d.set(key3d, pending3d);
+    if (cache3d.size > MAX_3D_CACHE_ENTRIES) cache3d.delete(cache3d.keys().next().value!);
     return pending3d;
   }
 

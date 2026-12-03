@@ -1,5 +1,12 @@
-import { SAMPLE_RATE_HZ, type VcProject, type VisualLayer } from '@vocalcut/core';
-import { stageLayer, type NleClip, type StageTargetId } from './nle-timeline';
+import { SAMPLE_RATE_HZ, type VcProject, type VisualLayer, type VisualLayerKeyframe } from '@vocalcut/core';
+import {
+  baseTransformKeyForLane,
+  readVisualLaneHidden,
+  stageLayer,
+  transformKeyForLane,
+  type NleClip,
+  type StageTargetId,
+} from './nle-timeline';
 import { mediaUrl, onSessionMediaUrlReleased, sessionMedia } from './studio-media';
 import { duetScenes } from './legacy-duet';
 import { drawDuetScene, prepareDuetScene } from './duet-scene';
@@ -11,6 +18,7 @@ import {
   drawStageLookBackdrop,
   drawStagePostPolish,
   evaluateCameraPose,
+  getStageLookSpec,
   readStageCinemaConfig,
 } from './stage-fx';
 import {
@@ -22,10 +30,26 @@ import {
 export const MOVIE_WIDTH = 1920, MOVIE_HEIGHT = 1080;
 export type ActorId = 'v1' | 'v2' | 'v3';
 export interface Transform { x: number; y: number; scale: number; opacity: number }
+export interface StageCaptionFxConfig {
+  karaokeFill: boolean;
+  strokeEnabled: boolean;
+  strokeColor: string;
+  shadowEnabled: boolean;
+  customColors: boolean;
+}
+export const DEFAULT_SUBTITLE_CAPTION_FX: Readonly<StageCaptionFxConfig> = {
+  karaokeFill: false,
+  strokeEnabled: false,
+  strokeColor: '#0b1020',
+  shadowEnabled: true,
+  customColors: false,
+};
 export interface SceneOptions {
   overlay?: boolean;
   monitor?: boolean;
   tractDraft?: { segmentId: string; params: number[] };
+  laneOverrides?: Partial<Record<ActorId, Record<number, Transform>>>;
+  videoFrame?: CanvasImageSource | null;
   onSubtitleBounds?: (bounds: StageCaptionBounds[]) => void;
   onTractBounds?: (bounds: StageCaptionBounds[]) => void;
 }
@@ -43,16 +67,23 @@ export function activeClip(clips: readonly NleClip[], track: StageTargetId, t: n
   }
   return active;
 }
-export function baseLayerTransform(layer: VisualLayer | undefined, id: ActorId): Transform {
+export function hasLaneTransformOverride(layer: VisualLayer | undefined, lane = 0): boolean {
+  if (!layer || lane <= 0) return false;
+  return Boolean(layer.keys?.[transformKeyForLane(lane)]?.length || layer.keys?.[baseTransformKeyForLane(lane)]?.length);
+}
+export function baseLayerTransform(layer: VisualLayer | undefined, id: ActorId, lane = 0): Transform {
   const defaults = DEFAULT_TRANSFORMS[id];
-  const base = layer?.keys?.base_transform?.[0];
+  const laneBase = lane > 0 ? layer?.keys?.[baseTransformKeyForLane(lane)]?.[0] : undefined;
+  const base = laneBase ?? layer?.keys?.base_transform?.[0];
   return { x: base?.x ?? defaults.x, y: base?.y ?? defaults.y, scale: base?.scale ?? defaults.scale,
     opacity: base?.opacity ?? defaults.opacity };
 }
 
-export function transformAt(layer: VisualLayer, id: ActorId, t: number): Transform {
-  const fallback = baseLayerTransform(layer, id);
-  const keys = [...(layer.keys?.transform ?? [])].sort((a, b) => (a.t_smp ?? 0) - (b.t_smp ?? 0));
+export function transformAt(layer: VisualLayer, id: ActorId, t: number, lane = 0): Transform {
+  const useLane = lane > 0 && hasLaneTransformOverride(layer, lane);
+  const fallback = baseLayerTransform(layer, id, useLane ? lane : 0);
+  const rawKeys = useLane ? layer.keys?.[transformKeyForLane(lane)] : layer.keys?.transform;
+  const keys = [...(rawKeys ?? [])].sort((a, b) => (a.t_smp ?? 0) - (b.t_smp ?? 0));
   const rightIndex = keys.findIndex(k => (k.t_smp ?? 0) > t);
   const a = keys[rightIndex < 0 ? keys.length - 1 : Math.max(0, rightIndex - 1)];
   const b = rightIndex < 0 ? a : keys[rightIndex];
@@ -67,18 +98,60 @@ export function transformAt(layer: VisualLayer, id: ActorId, t: number): Transfo
   return { x: value('x'), y: value('y'), scale: value('scale'), opacity: value('opacity') };
 }
 
-export function readSubtitleKaraokeFill(layer: VisualLayer | undefined): boolean {
+export function readSubtitleCaptionFx(layer: VisualLayer | undefined): StageCaptionFxConfig {
   const raw = layer?.keys?.caption_fx?.[0]?.frame;
-  if (!raw) return false;
+  if (!raw) return { ...DEFAULT_SUBTITLE_CAPTION_FX };
   try {
-    return Boolean((JSON.parse(raw) as { karaokeFill?: unknown })?.karaokeFill);
+    const parsed = JSON.parse(raw) as Partial<StageCaptionFxConfig>;
+    return {
+      karaokeFill: Boolean(parsed.karaokeFill),
+      strokeEnabled: Boolean(parsed.strokeEnabled),
+      strokeColor: typeof parsed.strokeColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.strokeColor)
+        ? parsed.strokeColor : DEFAULT_SUBTITLE_CAPTION_FX.strokeColor,
+      shadowEnabled: parsed.shadowEnabled !== false,
+      customColors: Boolean(parsed.customColors),
+    };
   } catch {
-    return false;
+    return { ...DEFAULT_SUBTITLE_CAPTION_FX };
   }
 }
 
+export function subtitleCaptionFxKeys(cfg: StageCaptionFxConfig): VisualLayerKeyframe[] {
+  const isDefault = !cfg.karaokeFill && !cfg.strokeEnabled && cfg.shadowEnabled && !cfg.customColors
+    && cfg.strokeColor === DEFAULT_SUBTITLE_CAPTION_FX.strokeColor;
+  return isDefault ? [] : [{ t_smp: 0, frame: JSON.stringify(cfg) }];
+}
+
+export function readSubtitleKaraokeFill(layer: VisualLayer | undefined): boolean {
+  return readSubtitleCaptionFx(layer).karaokeFill;
+}
+
 const images = new Map<string, Promise<HTMLImageElement>>();
-onSessionMediaUrlReleased(url => { images.delete(url); });
+const videos = new Map<string, Promise<HTMLVideoElement>>();
+onSessionMediaUrlReleased(url => {
+  images.delete(url);
+  const pendingVideo = videos.get(url);
+  if (pendingVideo) {
+    videos.delete(url);
+    void pendingVideo.then(el => {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    }).catch(() => {});
+  }
+});
+
+export function releaseStageVideoCache(): void {
+  for (const [, pendingVideo] of videos) {
+    void pendingVideo.then(el => {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    }).catch(() => {});
+  }
+  videos.clear();
+}
+
 function decodeImage(src: string) {
   const image = new Image();
   image.src = src;
@@ -99,15 +172,128 @@ function spriteImage(url: string) {
   }
   return image;
 }
+function loadOffscreenVideo(url: string): Promise<HTMLVideoElement> {
+  let pending = videos.get(url);
+  if (!pending) {
+    pending = new Promise<HTMLVideoElement>((resolve, reject) => {
+      if (typeof document === 'undefined') {
+        reject(new Error('当前环境不支持离线视频帧采样'));
+        return;
+      }
+      const el = document.createElement('video');
+      el.muted = true;
+      el.playsInline = true;
+      el.preload = 'auto';
+      const timer = window.setTimeout(() => {
+        el.removeAttribute('src');
+        el.load();
+        reject(new Error('背景视频加载超时'));
+      }, 15000);
+      const finish = () => {
+        window.clearTimeout(timer);
+        el.onloadeddata = el.onerror = null;
+        resolve(el);
+      };
+      el.onloadeddata = finish;
+      el.onerror = () => {
+        window.clearTimeout(timer);
+        el.onloadeddata = el.onerror = null;
+        reject(new Error('浏览器无法解码背景视频'));
+      };
+      el.src = url;
+    }).catch(err => {
+      if (videos.get(url) === pending) videos.delete(url);
+      throw err;
+    });
+    videos.set(url, pending);
+    if (videos.size > 6) {
+      const oldest = videos.keys().next().value;
+      if (oldest !== undefined) {
+        const old = videos.get(oldest);
+        videos.delete(oldest);
+        void old?.then(el => { el.pause(); el.removeAttribute('src'); el.load(); }).catch(() => {});
+      }
+    }
+  }
+  return pending;
+}
+
+async function seekOffscreenVideo(el: HTMLVideoElement, targetSec: number): Promise<void> {
+  const maxSec = Number.isFinite(el.duration) && el.duration > 0 ? Math.max(0, el.duration - 0.01) : targetSec;
+  const clamped = Math.max(0, Math.min(maxSec, targetSec));
+  if (Math.abs(el.currentTime - clamped) <= 0.002 && el.readyState >= 2) return;
+  await new Promise<void>(resolve => {
+    const timer = window.setTimeout(() => {
+      el.removeEventListener('seeked', onDone);
+      resolve();
+    }, 3000);
+    const onDone = () => {
+      window.clearTimeout(timer);
+      el.removeEventListener('seeked', onDone);
+      resolve();
+    };
+    el.addEventListener('seeked', onDone, { once: true });
+    el.currentTime = clamped;
+  });
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  source: CanvasImageSource,
+  srcW: number,
+  srcH: number,
+  w: number,
+  h: number,
+  opacity: number,
+  scale: number,
+): void {
+  if (srcW <= 0 || srcH <= 0 || opacity <= 0) return;
+  const cover = Math.max(w / srcW, h / srcH);
+  const drawW = srcW * cover;
+  const drawH = srcH * cover;
+  ctx.save();
+  ctx.globalAlpha *= Math.max(0, Math.min(1, opacity));
+  ctx.translate(w / 2, h / 2);
+  ctx.scale(scale, scale);
+  ctx.drawImage(source, -drawW / 2, -drawH / 2, drawW, drawH);
+  ctx.restore();
+}
+
+function mergeBoundsByClip(list: readonly StageCaptionBounds[]): StageCaptionBounds[] {
+  const byKey = new Map<string, StageCaptionBounds>();
+  const unkeyed: StageCaptionBounds[] = [];
+  for (const item of list) {
+    if (!item.clipId) {
+      unkeyed.push(item);
+      continue;
+    }
+    const prev = byKey.get(item.clipId);
+    if (!prev) {
+      byKey.set(item.clipId, { ...item });
+    } else {
+      prev.left = Math.min(prev.left, item.left);
+      prev.top = Math.min(prev.top, item.top);
+      prev.right = Math.max(prev.right, item.right);
+      prev.bottom = Math.max(prev.bottom, item.bottom);
+    }
+  }
+  return [...byKey.values(), ...unkeyed];
+}
+
 export function visualLimit(project: VcProject, clips: readonly NleClip[]) {
   const duet = duetScenes.get(project.id);
   if (project.id.startsWith('duet_') && !duet) return '请先重新关联原始 .ptb-duet 文件。';
   const rendered = new Set((['v0', 'v1', 'v2', 'v3'] as const).map(track => stageLayer(project, track)?.id));
   const extra = Object.values(project.layers).find(layer => layer.visible && !rendered.has(layer.id));
   if (extra) return '目前无法渲染图层「' + extra.id + '」。请先隐藏该图层。';
+  const v0Hidden = readVisualLaneHidden(stageLayer(project, 'v0'));
+  const v2Hidden = readVisualLaneHidden(stageLayer(project, 'v2'));
   for (const clip of clips) {
-    if (clip.track === 'v0' && stageLayer(project, 'v0')?.visible && clip.assetId) return '背景视频支持监看，当前成片支持程序背景。请隐藏 V0 或移除视频片段。';
-    if (clip.track === 'v2' && stageLayer(project, 'v2')?.visible && !(duet && clip.duetLayer)) {
+    if (clip.track === 'v0' && stageLayer(project, 'v0')?.visible && !v0Hidden.has(clip.visualLane ?? 0) && clip.assetId) {
+      const asset = project.assets[clip.assetId];
+      if (!asset || !mediaUrl(asset)) return '请重新关联背景视频「' + clip.label + '」。';
+    }
+    if (clip.track === 'v2' && stageLayer(project, 'v2')?.visible && !v2Hidden.has(clip.visualLane ?? 0) && !(duet && clip.duetLayer)) {
       const asset = project.assets[clip.assetId || ''];
       if (!asset || !mediaUrl(asset)) return '请重新关联图像素材「' + clip.label + '」。';
       const builtinStill = /^\/(?:assets|prewarm)\/.*\.(?:png|jpe?g|webp)$/i.test(asset.path);
@@ -121,7 +307,15 @@ export function visualLimit(project: VcProject, clips: readonly NleClip[]) {
 export async function prepareScene(project: VcProject, clips: readonly NleClip[]) {
   const duet = duetScenes.get(project.id);
   if (duet) await prepareDuetScene(duet);
-  for (const c of clips.filter(c => c.track === 'v2' && stageLayer(project, 'v2')?.visible)) {
+  const v0Hidden = readVisualLaneHidden(stageLayer(project, 'v0'));
+  if (stageLayer(project, 'v0')?.visible) {
+    for (const c of clips.filter(c => c.track === 'v0' && c.assetId && !v0Hidden.has(c.visualLane ?? 0))) {
+      const url = mediaUrl(project.assets[c.assetId!]);
+      if (url) await loadOffscreenVideo(url);
+    }
+  }
+  const v2Hidden = readVisualLaneHidden(stageLayer(project, 'v2'));
+  for (const c of clips.filter(c => c.track === 'v2' && stageLayer(project, 'v2')?.visible && !v2Hidden.has(c.visualLane ?? 0))) {
     const url = mediaUrl(project.assets[c.assetId || '']);
     if (url) await spriteImage(url);
   }
@@ -138,9 +332,18 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     return drawDuetScene(canvas, project, duet, clips, t, { v1: placement[0], v2: placement[1], v3: placement[2] }, isCurrent, options);
   }
   const bg = stageLayer(project, 'v0'), tract = stageLayer(project, 'v1'), sprite = stageLayer(project, 'v2'), sub = stageLayer(project, 'v3');
+  const hiddenMap = {
+    v0: readVisualLaneHidden(bg),
+    v1: readVisualLaneHidden(tract),
+    v2: readVisualLaneHidden(sprite),
+    v3: readVisualLaneHidden(sub),
+  };
   const playing = (track: StageTargetId) => clips
-    .filter(c => c.track === track && c.startSmp <= t && t < c.endSmp)
+    .filter(c => c.track === track && c.startSmp <= t && t < c.endSmp &&
+      (track !== 'v0' && track !== 'v1' && track !== 'v2' && track !== 'v3' || !hiddenMap[track].has(c.visualLane ?? 0)))
     .sort((a, b) => (a.visualLane ?? 0) - (b.visualLane ?? 0));
+  const v0Active = bg?.visible ? playing('v0').at(-1) : undefined;
+  const v0VideoUrl = v0Active?.assetId ? mediaUrl(project.assets[v0Active.assetId]) : undefined;
   const v1Clips = tract?.visible ? playing('v1') : [];
   const v2LaneMap = new Map<number, NleClip>();
   if (!options.overlay && sprite?.visible) {
@@ -150,7 +353,19 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     .sort(([a], [b]) => a - b)
     .map(([, clip]) => ({ clip, url: mediaUrl(project.assets[clip.assetId || '']) }))
     .filter((entry): entry is { clip: NleClip; url: string } => Boolean(entry.url));
-  const [tissue, spriteImages] = await Promise.all([
+
+  const resolveOfflineVideo = async (): Promise<HTMLVideoElement | null> => {
+    if (!v0VideoUrl || !v0Active || options.videoFrame || options.monitor) return null;
+    try {
+      const el = await loadOffscreenVideo(v0VideoUrl);
+      await seekOffscreenVideo(el, sourceTime(v0Active, t) / SAMPLE_RATE_HZ);
+      return el;
+    } catch {
+      return null;
+    }
+  };
+
+  const [tissue, spriteImages, offlineVideo] = await Promise.all([
     v1Clips.length ? Promise.all(v1Clips.map(async clip => ({
       clip,
       art: await stageClipAnatomy(project, clip, clips, t,
@@ -160,6 +375,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       clip: entry.clip,
       img: await spriteImage(entry.url),
     }))) : [],
+    resolveOfflineVideo(),
     document.fonts.ready,
   ]);
   if (!isCurrent()) return;
@@ -171,6 +387,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   ctx.clearRect(0, 0, w, h);
 
   const cinema = readStageCinemaConfig(project);
+  const lookSpec = getStageLookSpec(cinema.look);
   const beatGrid = readStageBeatGrid(project);
   const totalSec = Math.max(0.5, ...clips.map(c => c.endSmp)) / SAMPLE_RATE_HZ;
   const tSec = Math.max(0, t) / SAMPLE_RATE_HZ;
@@ -181,7 +398,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     ctx.fillRect(0, 0, w, h);
   }
 
-  // Apply global cinema camera transform to backdrop + V1 + V2
+  // Apply global cinema camera transform to backdrop + V0 video + V1 + V2
   ctx.save();
   if (camera.scale !== 1 || camera.rotDeg !== 0 || camera.txPx !== 0 || camera.tyPx !== 0) {
     ctx.translate(w / 2 + camera.txPx, h / 2 + camera.tyPx);
@@ -191,29 +408,47 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   }
 
   const hasAnyV0Clip = clips.some(c => c.track === 'v0');
-  if (!options.overlay && bg?.visible && (activeClip(clips, 'v0', t) || !hasAnyV0Clip)) {
-    const tr = bg.keys?.transform?.[0];
-    drawStageLookBackdrop(ctx, w, h, cinema, tr?.opacity ?? 1, tr?.scale ?? 1, tSec);
+  const bgTransform = bg?.keys?.transform?.[0];
+  const bgOpacity = bgTransform?.opacity ?? 1;
+  const bgScale = bgTransform?.scale ?? 1;
+  if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Clip)) {
+    drawStageLookBackdrop(ctx, w, h, cinema, v0VideoUrl ? 1 : bgOpacity, v0VideoUrl ? 1 : bgScale, tSec);
+    if (v0VideoUrl) {
+      const videoSource = options.videoFrame ?? offlineVideo;
+      if (videoSource) {
+        const srcW = videoSource instanceof HTMLVideoElement ? videoSource.videoWidth : Number((videoSource as HTMLCanvasElement).width || 0);
+        const srcH = videoSource instanceof HTMLVideoElement ? videoSource.videoHeight : Number((videoSource as HTMLCanvasElement).height || 0);
+        if (srcW > 0 && srcH > 0) {
+          drawCoverImage(ctx, videoSource, srcW, srcH, w, h, bgOpacity, bgScale);
+        }
+      }
+    }
   }
 
-  function position(id: ActorId, layer: VisualLayer) {
-    const tr = overrides?.[id] ?? transformAt(layer, id, t);
+  function position(id: ActorId, layer: VisualLayer, lane = 0) {
+    const laneOverride = options.laneOverrides?.[id]?.[lane];
+    const hasCustomLane = lane > 0 && (Boolean(laneOverride) || hasLaneTransformOverride(layer, lane));
+    const tr = laneOverride ?? (lane === 0 ? overrides?.[id] : undefined) ?? transformAt(layer, id, t, hasCustomLane ? lane : 0);
     ctx!.translate(w * tr.x / 100, h * tr.y / 100);
     ctx!.scale(tr.scale, tr.scale);
     ctx!.globalAlpha *= tr.opacity;
+    return hasCustomLane;
   }
 
   const v1TransCfg = readLayerTransition(tract);
   const tractBounds: StageCaptionBounds[] = [];
   if (tract) tissue.forEach(({ clip, art: { image, bounds } }, index) => {
+    const lane = clip.visualLane ?? 0;
     const trans = computeClipTransitionState(t, clip.startSmp, clip.endSmp, v1TransCfg);
     renderWithCanvasTransition(ctx, w, h, trans, () => {
       ctx.save();
-      const multiple = tissue.length > 1;
+      const customLane = hasLaneTransformOverride(tract, lane) || Boolean(options.laneOverrides?.v1?.[lane]);
+      const multiple = tissue.length > 1 && !customLane;
       if (multiple) ctx.translate(w * ((index + .5) / tissue.length - .5), 0);
-      position('v1', tract);
+      position('v1', tract, lane);
       const ratio = bounds.width / bounds.height;
-      const width = Math.min(.62 * w, .74 * h * ratio) * Math.min(1, 1.6 / tissue.length), height = width / ratio;
+      const width = Math.min(.62 * w, .74 * h * ratio) * (multiple ? Math.min(1, 1.6 / tissue.length) : 1);
+      const height = width / ratio;
       ctx.drawImage(image, -width / 2, -height / 2, width, height);
       const m = ctx.getTransform();
       const corners = [
@@ -232,16 +467,18 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       ctx.restore();
     }, 101 + index * 31);
   });
-  options.onTractBounds?.(tractBounds);
+  options.onTractBounds?.(mergeBoundsByClip(tractBounds));
 
   const v2TransCfg = readLayerTransition(sprite);
   if (spriteImages.length && sprite) {
     spriteImages.forEach(({ clip, img }, index) => {
+      const lane = clip.visualLane ?? 0;
       const trans = computeClipTransitionState(t, clip.startSmp, clip.endSmp, v2TransCfg);
       renderWithCanvasTransition(ctx, w, h, trans, () => {
         ctx.save();
-        if (spriteImages.length > 1) ctx.translate(w * ((index + .5) / spriteImages.length - .5) * 0.45, 0);
-        position('v2', sprite);
+        const customLane = hasLaneTransformOverride(sprite, lane) || Boolean(options.laneOverrides?.v2?.[lane]);
+        if (spriteImages.length > 1 && !customLane) ctx.translate(w * ((index + .5) / spriteImages.length - .5) * 0.45, 0);
+        position('v2', sprite, lane);
         const width = w * .19, height = width * img.height / img.width;
         ctx.drawImage(img, -width / 2, -height / 2, width, height);
         ctx.restore();
@@ -251,32 +488,55 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   ctx.restore(); // End global camera group (keeps V3 subtitles anchored cleanly inside safe margin)
 
   const v3TransCfg = readLayerTransition(sub);
-  const karaokeFill = readSubtitleKaraokeFill(sub);
+  const captionFx = readSubtitleCaptionFx(sub);
   const subtitles: StageCaptionBounds[] = [];
   if (sub?.visible) {
-    const style = sub.style, size = style?.font_size_px ?? 34;
+    const rawStyle = sub.style;
+    const size = rawStyle?.font_size_px ?? 34;
+    // Automatically adapt default subtitle polarity on light stage backdrops (paper/porcelain/sand)
+    // unless the user explicitly customized subtitle colors.
+    const autoLight = !captionFx.customColors && lookSpec.light && !v0VideoUrl;
+    const resolvedTextColor = autoLight ? lookSpec.ink : (rawStyle?.text_color ?? '#eef2ff');
+    const resolvedHighlightColor = autoLight ? lookSpec.accent : (rawStyle?.highlight_color ?? '#79aaff');
+    const style = rawStyle
+      ? { ...rawStyle, text_color: resolvedTextColor, highlight_color: resolvedHighlightColor }
+      : undefined;
+    const strokeColor = captionFx.strokeEnabled
+      ? captionFx.strokeColor
+      : (v0VideoUrl ? 'rgba(6,10,18,0.82)' : undefined);
+    const strokeWidth = strokeColor ? Math.max(2, size * 0.11) : 0;
+    const shadow = captionFx.shadowEnabled
+      ? (autoLight ? 'rgba(255,255,255,0.45)' : 'rgba(4,8,16,0.75)')
+      : undefined;
     const captionLanes = new Map<number, NleClip>();
     for (const clip of playing('v3')) captionLanes.set(clip.visualLane ?? 0, clip);
     const v3 = [...captionLanes].sort(([a], [b]) => a - b);
-    v3.forEach(([, clip], index) => {
+    v3.forEach(([lane, clip], index) => {
       const tokens = stageLyricTokens(project.clips[stagePhraseId(clip, clips, clipId)!], sourceTime(clip, t), style?.reveal_mode, {
         startSmp: clip.sourceStartSmp, endSmp: clip.sourceStartSmp + clip.endSmp - clip.startSmp,
       }).map(token => ({
-        ...token, visible: token.lit, color: token.active ? style?.highlight_color ?? '#79aaff' : style?.text_color ?? '#eef2ff',
+        ...token, visible: token.lit, color: token.active ? resolvedHighlightColor : resolvedTextColor,
       }));
       const trans = computeClipTransitionState(t, clip.startSmp, clip.endSmp, v3TransCfg);
       renderWithCanvasTransition(ctx, w, h, trans, () => {
         ctx.save();
-        position('v3', sub);
-        ctx.translate(0, -index * (size * 2.4 + 8));
+        const customLane = position('v3', sub, lane);
+        if (!customLane && index > 0) ctx.translate(0, -index * (size * 2.4 + 8));
         ctx.rotate((style?.tilt_deg ?? 0) * Math.PI / 180);
-        const bounds = ctx.globalAlpha > 0 ? drawStageCaption(ctx, tokens, style, size, 0, 0, { karaokeFill }) : null;
+        const bounds = ctx.globalAlpha > 0
+          ? drawStageCaption(ctx, tokens, style, size, 0, 0, {
+            karaokeFill: captionFx.karaokeFill,
+            strokeColor,
+            strokeWidth,
+            shadow,
+          })
+          : null;
         if (bounds) subtitles.push({ ...bounds, clipId: clip.id });
         ctx.restore();
       }, 313 + index * 41);
     });
   }
-  options.onSubtitleBounds?.(subtitles);
+  options.onSubtitleBounds?.(mergeBoundsByClip(subtitles));
 
   // Film polish, rhythm FX overlays & montage outro (monitor preview == MP4/WebM export)
   if (!options.overlay) {

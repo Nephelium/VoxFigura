@@ -128,12 +128,15 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
   const vec = baseVec19.slice(0, 19);
   const stripped = stripSuprasegmentals(symbol);
   const canonical = normalizedPhone(stripped);
-  const traits = phoneTraits(canonical);
+  const traits = phoneTraits(normalizedPhone(symbol));
   const base = traits.base.replace(/[͜͡]/gu, '').replaceAll('g', 'ɡ');
-  if (!base || canonical === base) return vec;
+  const hasReleaseDiac = /[ⁿˡ]/u.test(symbol);
+  if (!base || (canonical === base && !hasReleaseDiac)) return vec;
 
   const rules = jd2Deltas[base] ?? (MODIFIER_BASE_ALIASES[base] ? jd2Deltas[MODIFIER_BASE_ALIASES[base]] : undefined);
   const signs = new Set(Array.from(canonical));
+  if (symbol.includes('ⁿ') && !symbol.includes('\u031a') && !symbol.includes('̚')) signs.add('ⁿ');
+  if (symbol.includes('ˡ') && !symbol.includes('\u031a') && !symbol.includes('̚')) signs.add('ˡ');
   for (const pair of ['̟̠', '̝̞', '̹̜', '̘̙', '̺̻']) {
     if (Array.from(pair).every((mark) => signs.has(mark))) {
       for (const mark of pair) signs.delete(mark);
@@ -155,7 +158,8 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
     for (const c of cols) touched.add(c);
   };
 
-  for (const mark of signs) {
+  const orderedSigns = [...signs].sort();
+  for (const mark of orderedSigns) {
     const ruleDeltas = rules?.[mark];
     if (ruleDeltas?.length) {
       for (const [column, delta] of ruleDeltas) {
@@ -236,6 +240,20 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[8] -= 0.18;
         touch(4, 5, 8);
       }
+    } else if (mark === 'ꟹ') {
+      // Open-rounded lip protrusion without velar backing (U+A7F9, e.g. English [ɹ̠ꟹ], [ʃꟹ], [tʃꟹʰ], [dʒꟹ])
+      if (isVowel && !isRoundedVowel) {
+        vec[4] = Math.max(vec[4] + 0.58, 0.56);
+        vec[5] = Math.max(0.28, Math.min(vec[5] - 0.45, 0.52));
+        touch(4, 5);
+      } else if (isBilabialStopOrNasal) {
+        vec[4] = Math.max(vec[4] + 0.52, 0.52);
+        touch(4);
+      } else {
+        vec[4] = Math.max(vec[4] + 0.56, 0.56);
+        vec[5] = Math.max(0.28, Math.min(vec[5] - 0.25, 0.48));
+        touch(4, 5);
+      }
     } else if (mark === 'ᵝ') {
       // Compressed / exolabial bilabial rounding (ᵝ, e.g. Tokyo Japanese [ɯᵝ], [ɰᵝ]):
       // vertical lip compression without forward lip protrusion.
@@ -244,7 +262,7 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[5] = Math.max(0.28, Math.min(vec[5] - 0.30, 0.48));
         touch(4, 5);
         if (base === 'ɯ') {
-          vec[8] += 0.28 * (0.85 - vec[8]);
+          vec[8] = signs.has('\u031f') ? Math.max(vec[8], 0.35) : vec[8] + 0.28 * (0.85 - vec[8]);
           touch(8);
         }
       } else if (isBilabialStopOrNasal) {
@@ -491,6 +509,20 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[3] = Math.min(vec[3], -4.10);
         touch(3, 10, 11, 12);
       }
+    } else if (mark === 'ⁿ') {
+      // Nasal release (ⁿ): keep oral closure while preparing velic opening (VO)
+      if (isStopOrAffric && !isGlottalStop) {
+        vec[7] = Math.max(vec[7], 0.55);
+        vec[6] = Math.min(vec[6], 0.78);
+        touch(6, 7);
+      }
+    } else if (mark === 'ˡ') {
+      // Lateral release (ˡ): keep alveolar tip seal while dropping lateral tongue margins (TS2/TS3, matching tɬ/dɮ)
+      if (isStopOrAffric && !isGlottalStop) {
+        vec[18] = Math.min(vec[18], -0.82);
+        vec[17] = Math.min(vec[17], -0.15);
+        touch(17, 18);
+      }
     }
   }
 
@@ -501,7 +533,7 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
     touched.add(5);
   }
   // 2. Never accidentally seal the lips on non-labial phones when rounding/labializing (`sʷ`, `tʷ`, `kʷ`, `a̹`, `ᴀ̹`, `u̹`, `ɔ̹`).
-  if (!isLabial && baseVec19[5] > 0.10 && (signs.has('ʷ') || signs.has('\u0339'))) {
+  if (!isLabial && baseVec19[5] > 0.10 && (signs.has('ʷ') || signs.has('ꟹ') || signs.has('\u0339'))) {
     const isOpenVowel = isVowel && new Set(['a', 'ᴀ', 'ɑ', 'æ', 'ɐ', 'ɶ', 'ɒ']).has(base);
     const ldFloor = isVowel ? (isOpenVowel ? 0.50 : 0.23) : 0.28;
     if (vec[5] < ldFloor) {

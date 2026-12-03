@@ -769,7 +769,7 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
         id: 'arranger-notation',
         selector: '[data-tour="arranger-notation"]',
         title: '五种记谱法、调号、速度与拍号',
-        body: '位于卷帘工具条中部，可自由切换 JE 谱与 Sparks NMN、jianpu-ly、jianpu-player、番茄简谱等开源简谱 DSL，简谱区与钢琴卷帘即时双向换算。紧邻可调主音（C2–G3）、BPM（40–240，变速会等比缩放音符与手绘基频）与拍号（2/4、3/4、4/4、6/8）；窗口较窄时次要项会自动收进右侧「更多」菜单保持单行不换行。',
+        body: '位于卷帘工具条中部，可自由切换 JE 谱与 Sparks NMN、jianpu-ly、jianpu-player、番茄简谱等开源简谱 DSL，简谱区与钢琴卷帘即时双向换算。紧邻可调主音（C2–G3，切调会同步移调全曲音符与手绘基频）、BPM（40–240，变速会等比缩放音符与手绘基频）与拍号（2/4、3/4、4/4、6/8）；窗口较窄时次要项会自动收进右侧「更多」菜单保持单行不换行。',
         tip: '所有记谱法均以《...》包裹单字音高，完整保留 ()、[]、{} 给各自原生语法。',
         placement: 'bottom',
         padding: 8,

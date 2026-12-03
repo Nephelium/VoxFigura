@@ -53,7 +53,7 @@ _CACHED_BANK_KEY = None
 _LATERAL_TRACT_COLS = (3, *range(8, 17))
 
 _ARTICULATORY_DIACRITICS = frozenset(
-    "ʷᵝʲˠˤ˞\u0303\u0308\u0318\u0319\u031c\u031d\u031e\u031f\u0320\u032a\u0334\u0339\u033a\u033b\u033c\u033d"
+    "ʷꟹᵝʲˠˤ˞\u0303\u0308\u0318\u0319\u031c\u031d\u031e\u031f\u0320\u032a\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348"
 )
 
 
@@ -76,7 +76,7 @@ def _secondary_diacritic_dims(active_diacs: set[str], features: np.ndarray) -> T
     is_primary_labial = float(features[3]) >= 0.8 or float(features[4]) >= 0.5
     is_primary_palatal = float(features[7]) >= 0.8
     is_primary_velar = float(features[8]) >= 0.8
-    if "ʷ" in active_diacs or "ᵝ" in active_diacs or "\u0339" in active_diacs or "\u031c" in active_diacs:
+    if "ʷ" in active_diacs or "ꟹ" in active_diacs or "ᵝ" in active_diacs or "\u0339" in active_diacs or "\u031c" in active_diacs:
         dims.add(4)  # LP
         if not is_primary_labial:
             dims.add(5)  # LD is secondary open rounding aperture on non-labial consonants
@@ -103,8 +103,8 @@ def _guard_diacritic_rounding_norm(
     features: np.ndarray,
     role: str,
 ) -> np.ndarray:
-    """Enforce physical rounding safety bounds on unlocked preset targets with ʷ / ̹ / ̜."""
-    if not active_diacs.intersection({"ʷ", "\u0339", "\u031c"}):
+    """Enforce physical rounding safety bounds on unlocked preset targets with ʷ / ꟹ / ̹ / ̜."""
+    if not active_diacs.intersection({"ʷ", "ꟹ", "\u0339", "\u031c"}):
         return selected_norm
     tract_min = M27_MIN_PA[:17]
     tract_span = M27_MAX_PA[:17] - tract_min
@@ -112,23 +112,24 @@ def _guard_diacritic_rounding_norm(
     is_vowel = float(features[1]) >= 0.5 and not (float(features[2]) >= 0.5 and float(features[15]) < 0.5)
     is_primary_labial = float(features[3]) >= 0.8 or float(features[4]) >= 0.5
     is_stop = float(features[10]) >= 0.5
-    if "ʷ" in active_diacs or "\u0339" in active_diacs:
+    if "ʷ" in active_diacs or "ꟹ" in active_diacs or "\u0339" in active_diacs:
         is_strong_w = "ʷ" in active_diacs
+        is_open_oe = "ꟹ" in active_diacs and not is_strong_w
         if is_vowel:
             is_open = phys[3] < -5.15 and phys[9] < -1.85
-            phys[4] = max(float(phys[4]), 0.88 if is_strong_w else 0.86)
-            ld_max = (0.52 if is_strong_w else 0.58) if is_open else 0.30
+            phys[4] = max(float(phys[4]), 0.88 if is_strong_w else (0.76 if is_open_oe else 0.86))
+            ld_max = (0.52 if is_strong_w else 0.58) if (is_open or is_open_oe) else 0.30
             phys[5] = float(np.clip(min(float(phys[5]), ld_max), 0.23, 0.60))
-            if phys[8] > 2.48 and phys[9] > -1.45 and phys[13] > 1.05:
+            if not is_open_oe and phys[8] > 2.48 and phys[9] > -1.45 and phys[13] > 1.05:
                 phys[8] -= 0.14
                 phys[13] -= 0.35
         elif is_primary_labial:
-            phys[4] = max(float(phys[4]), 0.72 if is_strong_w else 0.42)
+            phys[4] = max(float(phys[4]), 0.72 if is_strong_w else (0.52 if is_open_oe else 0.42))
             if role in ("release", "aspiration") and is_stop:
                 phys[5] = max(float(phys[5]), 0.22)
         else:
-            phys[4] = max(float(phys[4]), 0.74 if is_strong_w else 0.48)
-            phys[5] = float(np.clip(min(float(phys[5]), 0.42), 0.32, 0.46))
+            phys[4] = max(float(phys[4]), 0.74 if is_strong_w else (0.56 if is_open_oe else 0.48))
+            phys[5] = float(np.clip(min(float(phys[5]), 0.46 if is_open_oe else 0.42), 0.32, 0.48))
     elif "\u031c" in active_diacs:
         if is_vowel:
             phys[4] = min(float(phys[4]), 0.15)
@@ -166,7 +167,7 @@ def _resolve_canonical_poses_path():
             narrow_sibling = active_onnx.parent / "canonical_ipa_poses_narrow.json"
             if narrow_sibling.is_file():
                 return narrow_sibling, fallback
-        elif dim == 104:
+        elif dim in (104, 108):
             # Prefer sibling narrow 293-key legacy file if present for VTL PoseBank; M33 uses canonical_m33_poses_narrow.json directly
             narrow_sibling = active_onnx.parent / "canonical_ipa_poses_narrow.json"
             if narrow_sibling.is_file():
@@ -210,16 +211,17 @@ def default_poses(payload: Dict[str, Any]) -> Dict[str, Any]:
 
 
 def _adapt_legacy_kf26_to_m33_predict(cond: np.ndarray, base_26: np.ndarray, alpha: float) -> np.ndarray:
-    """Adapt legacy `(T, 111/121)` + `(T, 26)` keyframe prediction call cleanly onto `IPA2Tract-M33` -> `(T, 26)`."""
+    """Adapt legacy `(T, 111/121)` + `(T, 26)` keyframe prediction call cleanly onto `IPA2Tract-M33` (104/108) -> `(T, 26)`."""
     from chunked_synthesis import predict_ipa2tract_m33_chunked
-    from m33_onnx_runtime import M33_NEUTRAL, denormalize_m33, m33_phys_to_m27_dpa, normalize_m33
+    from m33_onnx_runtime import denormalize_m33, m27_dpa_to_m33_phys, m33_phys_to_m27_dpa, normalize_m33
+    from m33_qta_baseline import compute_m33_qta_baseline_50hz
+    from onnx_inference import active_ipa2tract_cond_dim
     from kf_ipa_synth.m27_contract import denormalize_m27, normalize_m27
 
     T = base_26.shape[0]
     f0_norm_m27 = cond[:, 78] if cond.shape[1] > 78 else np.zeros(T, dtype=np.float32)
     m27_base_norm = np.insert(base_26, 17, f0_norm_m27, axis=1)
     m27_base_dpa = denormalize_m27(m27_base_norm)
-    from m33_onnx_runtime import m27_dpa_to_m33_phys
     m33_base_phys, f0_hz, voiced = m27_dpa_to_m33_phys(m27_base_dpa)
     x_base_33 = normalize_m33(m33_base_phys)
     pin_m = np.zeros((T, 33), dtype=np.float32)
@@ -228,7 +230,6 @@ def _adapt_legacy_kf26_to_m33_predict(cond: np.ndarray, base_26: np.ndarray, alp
         pin_m[:, :17] = w26[:, :17]
         pin_m[:, 20] = w26[:, 17]
         pin_m[:, 21:26] = w26[:, 18:23]
-        pin_m[:, 27] = w26[:, 23]
         pin_m[:, 26] = w26[:, 24]
         pin_m[:, 32] = w26[:, 25]
     pf32 = np.zeros((T, 32), dtype=np.float32)
@@ -240,8 +241,16 @@ def _adapt_legacy_kf26_to_m33_predict(cond: np.ndarray, base_26: np.ndarray, alp
     pos4[:, 0] = np.linspace(0.0, 1.0, T, dtype=np.float32) if T > 1 else 0.5
     f0_n = np.where(voiced > 0.5, np.clip(np.log2(np.maximum(20.0, f0_hz) / 150.0) / 2.0, -2.0, 2.0), 0.0).astype(np.float32)
     f0v = np.stack([f0_n, voiced.astype(np.float32)], axis=-1)
-    cond_104 = np.concatenate([pf32, pos4, f0v, x_base_33, pin_m], axis=-1).astype(np.float32)
-    out_33_norm = predict_ipa2tract_m33_chunked(cond_104, x_base_33, pin_m)
+    if active_ipa2tract_cond_dim() == 108:
+        phase4 = cond[:, 84:88].astype(np.float32).copy() if cond.shape[1] >= 88 else np.zeros((T, 4), dtype=np.float32)
+        if not np.any(phase4[:, 3] > 0.5):
+            phase4[:, 3] = voiced.astype(np.float32)
+        x_qta = compute_m33_qta_baseline_50hz(x_base_33, is_closure_50hz=(phase4[:, 0] > 0.5))
+        x_base_33 = (1.0 - pin_m) * x_qta + pin_m * x_base_33
+        cond_m33 = np.concatenate([pf32, pos4, phase4, f0v, x_base_33, pin_m], axis=-1).astype(np.float32)
+    else:
+        cond_m33 = np.concatenate([pf32, pos4, f0v, x_base_33, pin_m], axis=-1).astype(np.float32)
+    out_33_norm = predict_ipa2tract_m33_chunked(cond_m33, x_base_33, pin_m)
     blended_33 = (1.0 - alpha) * x_base_33 + alpha * out_33_norm
     m27_out_dpa = m33_phys_to_m27_dpa(denormalize_m33(blended_33), f0_hz)
     m27_out_norm = normalize_m27(m27_out_dpa)
@@ -276,7 +285,7 @@ def predict(payload: Dict[str, Any]) -> Dict[str, Any]:
                 cond[:, 52 + i] = float(value == "strong_1.0")
                 cond[:, 26 + i] = base[:, i] * cond[:, 52 + i]
     with _INFER_LOCK:
-        if active_ipa2tract_cond_dim() == 104:
+        if active_ipa2tract_cond_dim() in (104, 108):
             out = _adapt_legacy_kf26_to_m33_predict(cond, base, alpha)
         else:
             out = predict_ipa2tract(cond, base, alpha=alpha)
@@ -454,7 +463,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
     ensure_pure_numpy_imports()
     ipa_cond_dim = active_ipa2tract_cond_dim()
-    ipa_phon_dim = 32 if ipa_cond_dim in (104, 121) else 22
+    ipa_phon_dim = 32 if ipa_cond_dim in (104, 108, 121) else 22
     bank = default_pose_bank()
     from kf_ipa_synth.baseline import (
         build_condition_from_segments,
@@ -756,7 +765,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     elif is_lateral_consonant and role == "normal" and not active_diacs and not pin_lateral_raw:
                         # Keep onset lateral tongue-tip motion smooth so connected-speech [l] never snaps like a flap.
                         tip_mask = (np.arange(17) == 10) | (np.arange(17) == 11) | (np.arange(17) == 12) | (np.arange(17) == 13)
-                        target_weights = np.where(tip_mask, target_weights * 0.40, target_weights)
+                        target_weights = np.where(tip_mask, target_weights * 0.30, target_weights)
                     elif (
                         not is_nasal_consonant
                         and "\u0303" not in active_diacs
@@ -892,22 +901,33 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     sample = np.minimum(centers, size - 1)
     f0 = normalized[sample, 17]
     m33_gen_phys: Optional[np.ndarray] = None
-    if ipa_cond_dim == 104:
+    m33_unv_clean_50: Optional[np.ndarray] = None
+    if ipa_cond_dim in (104, 108):
         from chunked_synthesis import predict_ipa2tract_m33_chunked
         from kf_ipa_synth.phonetics import ipa_to_phon_features_32
         from m33_onnx_runtime import (
+            _M33_COLLISION_FORCE_REF_DYN,
+            compute_m33_organ_mask_20,
             denormalize_m33,
+            has_phonation_diacritics,
+            is_exact_canonical_m33_symbol,
             load_canonical_m33_poses,
+            load_ref_dynamic_m33_bank,
             lookup_canonical_m33_pose_norm,
+            lookup_ref_dynamic_m33_template,
             m27_dpa_to_m33_phys,
             m33_phys_to_m27_dpa,
             normalize_m33,
         )
+        from m33_qta_baseline import compute_m33_qta_baseline_50hz
 
         n_50 = len(sample)
-        m33_bank = load_canonical_m33_poses(LOCAL_MODEL_MANAGER.active_path("IPA2Tract-Lite"))
+        active_ipa_path = LOCAL_MODEL_MANAGER.active_path("IPA2Tract-Lite")
+        m33_bank = load_canonical_m33_poses(active_ipa_path)
+        dyn_bank = load_ref_dynamic_m33_bank(active_ipa_path)
         pf32 = np.zeros((n_50, 32), dtype=np.float32)
         pos4 = np.zeros((n_50, 4), dtype=np.float32)
+        phase4 = np.zeros((n_50, 4), dtype=np.float32)
         raw_base_33 = np.broadcast_to(m33_bank["sil_pose"][None, :], (n_50, 33)).copy()
         pin_m33 = np.zeros((n_50, 33), dtype=np.float32)
         frame_t50 = centers / float(hz)
@@ -917,34 +937,191 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         raw_m33_norm_50 = normalize_m33(raw_m33_phys_50)
         seg_voiced_50 = np.zeros(n_50, dtype=np.float32)
 
-        for seg in segments:
-            idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
-            if idxs.size == 0:
-                nearest = int(np.clip(np.floor(0.5 * (seg.start_sec + seg.end_sec) * 50.0), 0, n_50 - 1))
-                idxs = np.array([nearest], dtype=np.int64)
-            s0, s1 = int(idxs[0]), int(idxs[-1]) + 1
-            span = max(1, s1 - s0)
-            prog = np.linspace(0.0, 1.0, span, dtype=np.float32) if span > 1 else np.array([0.5], dtype=np.float32)
-            pos4[s0:s1, 0] = prog
-            pos4[s0:s1, 1] = float(np.clip(np.log(max(1.0, span * 20.0) / 80.0), -2.0, 2.5))
-            pos4[s0, 2] = 1.0
-            pos4[s1 - 1, 3] = 1.0
-            seg_voiced_50[s0:s1] = 1.0 if seg.is_voiced else 0.0
-            if not seg.is_sil:
-                pf32[s0:s1] = ipa_to_phon_features_32(seg.ipa)
-            pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa if not seg.is_sil else "sil")
-            raw_base_33[s0:s1] = pose_n
+        def _bell_env(length: int, peak: float, edge: float) -> np.ndarray:
+            if length <= 1:
+                return np.array([peak], dtype=np.float32)
+            u = np.linspace(0.0, 1.0, length, dtype=np.float32)
+            return (edge + (peak - edge) * np.sin(np.pi * u)).astype(np.float32)
 
-        # Smooth 3-frame box filter matching IPA2Tract-M33 training
-        if n_50 >= 3:
+        deferred_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
+        deferred_src_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
+
+        # Group consecutive stop/affricate micro-phases (closure -> release -> aspiration) of the SAME phoneme
+        # so whole-phoneme `pos4` NEVER resets 3x and sub-20ms `release` NEVER overwrites closure frames!
+        phone_groups: List[List[Tuple[Any, str]]] = []
+        for seg, role in zip(segments, roles):
+            if phone_groups:
+                prev_seg, prev_role = phone_groups[-1][-1]
+                same_stop_phone = (
+                    (not prev_seg.is_sil)
+                    and (not seg.is_sil)
+                    and (prev_seg.ipa == seg.ipa)
+                    and (prev_role in STOP_PHASES and role in STOP_PHASES)
+                    and not (prev_role in ("release", "aspiration", "nasal_release", "lateral_release") and role == "closure")
+                )
+                if same_stop_phone:
+                    phone_groups[-1].append((seg, role))
+                    continue
+            phone_groups.append([(seg, role)])
+
+        for group in phone_groups:
+            g_start_sec = group[0][0].start_sec
+            g_end_sec = group[-1][0].end_sec
+            g_idxs = np.flatnonzero((frame_t50 >= g_start_sec) & (frame_t50 < g_end_sec))
+            if g_idxs.size == 0:
+                nearest = int(np.clip(np.floor(0.5 * (g_start_sec + g_end_sec) * 50.0), 0, n_50 - 1))
+                g_idxs = np.array([nearest], dtype=np.int64)
+            g_s0, g_s1 = int(g_idxs[0]), int(g_idxs[-1]) + 1
+            g_span = max(1, g_s1 - g_s0)
+
+            rep_seg = group[0][0]
+            # Whole-phoneme pos4 (bit-exact match with IPA2Tract-M33 v4 training!)
+            g_prog = np.linspace(0.0, 1.0, g_span, dtype=np.float32) if g_span > 1 else np.array([0.5], dtype=np.float32)
+            pos4[g_s0:g_s1, 0] = g_prog
+            pos4[g_s0:g_s1, 1] = float(np.clip(np.log(max(1.0, g_span * 20.0) / 80.0), -2.0, 2.5))
+            pos4[g_s0, 2] = 1.0
+            pos4[g_s1 - 1, 3] = 1.0
+
+            if not rep_seg.is_sil:
+                pf32[g_s0:g_s1] = ipa_to_phon_features_32(rep_seg.ipa)
+            g_voiced = any(s.is_voiced for s, _ in group) and (not rep_seg.is_sil)
+            seg_voiced_50[g_s0:g_s1] = 1.0 if g_voiced else 0.0
+            phase4[g_s0:g_s1, 3] = 1.0 if g_voiced else 0.0
+
+            last_cl_end = g_s0
+            for seg, role in group:
+                idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
+                if idxs.size > 0:
+                    s0, s1 = int(idxs[0]), int(idxs[-1]) + 1
+                    span = max(1, s1 - s0)
+                    if not seg.is_sil:
+                        seg_voiced_50[s0:s1] = 1.0 if seg.is_voiced else 0.0
+                        phase4[s0:s1, 3] = 1.0 if seg.is_voiced else 0.0
+                    if role == "closure":
+                        phase4[s0:s1, 0] = 1.0
+                        last_cl_end = max(last_cl_end, s1)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=True)
+                    elif role in ("nasal_release", "lateral_release"):
+                        phase4[s0:s1, 0] = 1.0
+                        phase4[s1 - 1, 1] = 1.0
+                        last_cl_end = max(last_cl_end, s1)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=True)
+                    elif role == "release":
+                        phase4[s0:s1, 1] = 1.0
+                        if seg.is_aspiration:
+                            phase4[s0:s1, 2] = 1.0
+                        pose_n = lookup_canonical_m33_pose_norm(
+                            m33_bank, seg.ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
+                        )
+                    elif role == "aspiration":
+                        phase4[s0:s1, 2] = 1.0
+                        if not np.any(phase4[g_s0:g_s1, 1] > 0.5):
+                            phase4[s0, 1] = 1.0
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=False, is_aspiration=True)
+                    else:
+                        pose_n = lookup_canonical_m33_pose_norm(
+                            m33_bank, "sil" if seg.is_sil else seg.ipa, is_closure=bool(seg.is_closure),
+                        )
+                    raw_base_33[s0:s1] = pose_n
+                else:
+                    # Sub-20ms micro-phase fell between 50 Hz frame centers: place without clobbering closure!
+                    if role == "closure":
+                        s0, s1 = g_s0, g_s0 + 1
+                        phase4[s0, 0] = 1.0
+                        last_cl_end = max(last_cl_end, s1)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=True)
+                        raw_base_33[s0] = pose_n
+                    elif role in ("release", "nasal_release", "lateral_release"):
+                        rel_idx = min(last_cl_end, g_s1 - 1)
+                        s0, s1 = rel_idx, rel_idx + 1
+                        phase4[rel_idx, 1] = 1.0
+                        if seg.is_aspiration:
+                            phase4[rel_idx, 2] = 1.0
+                        pose_n = lookup_canonical_m33_pose_norm(
+                            m33_bank, seg.ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
+                        )
+                        if rel_idx >= last_cl_end:
+                            raw_base_33[rel_idx] = pose_n
+                    elif role == "aspiration":
+                        asp_idx = g_s1 - 1
+                        s0, s1 = asp_idx, asp_idx + 1
+                        phase4[asp_idx, 2] = 1.0
+                        if not np.any(phase4[g_s0:g_s1, 1] > 0.5):
+                            phase4[asp_idx, 1] = 1.0
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=False, is_aspiration=True)
+                        if asp_idx >= last_cl_end:
+                            raw_base_33[asp_idx] = pose_n
+                    else:
+                        s0, s1 = g_s0, g_s1
+                        pose_n = lookup_canonical_m33_pose_norm(
+                            m33_bank, "sil" if seg.is_sil else seg.ipa, is_closure=bool(seg.is_closure),
+                        )
+                        raw_base_33[s0:s1] = pose_n
+                    span = max(1, s1 - s0)
+
+                # Rare/OOV IPA+ dynamic prototype injection & unseen stacked-diacritic DAC organ-selective bell pinning
+                if not seg.is_sil:
+                    exact_in_vocab = is_exact_canonical_m33_symbol(m33_bank, seg.ipa)
+                    tmpl = lookup_ref_dynamic_m33_template(dyn_bank, seg.ipa)
+                    use_dyn_ref = tmpl is not None and (
+                        (tmpl.get("vocab_id") is None)
+                        or (not exact_in_vocab)
+                        or (str(tmpl.get("symbol", "")) in _M33_COLLISION_FORCE_REF_DYN)
+                    )
+                    if use_dyn_ref and tmpl is not None:
+                        org20 = tmpl["organ_mask_20"]
+                        traj16 = tmpl["traj_16x33_norm"]
+                        half_n = max(2, len(traj16) // 2)
+                        if seg.is_closure and not seg.is_release:
+                            traj_part = traj16[:half_n]
+                        elif seg.is_release and not seg.is_closure:
+                            traj_part = traj16[len(traj16) - half_n :]
+                        else:
+                            traj_part = traj16
+                        t_src = np.linspace(0.0, 1.0, len(traj_part), dtype=np.float32)
+                        t_dst = np.linspace(0.0, 1.0, span, dtype=np.float32) if span > 1 else np.array([0.5], dtype=np.float32)
+                        dyn_20 = np.stack([np.interp(t_dst, t_src, traj_part[:, d]) for d in range(20)], axis=-1).astype(np.float32)
+                        bell = _bell_env(span, peak=0.95, edge=0.28)[:, None]
+                        pin_2d = bell * org20[None, :]
+                        deferred_pins.append((s0, s1, dyn_20, pin_2d))
+                    elif not exact_in_vocab and not seg.is_closure:
+                        org20 = compute_m33_organ_mask_20(seg.ipa)
+                        bell = _bell_env(span, peak=0.88, edge=0.25)[:, None]
+                        pin_2d = bell * org20[None, :]
+                        static_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        deferred_pins.append((s0, s1, static_20, pin_2d))
+
+                    if not seg.is_closure and has_phonation_diacritics(seg.ipa):
+                        bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
+                        src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
+                        deferred_src_pins.append((s0, s1, src_13, np.broadcast_to(bell_s, (span, 13)).copy()))
+
+        # v4 (`cond_108`) uses exact Xu Yi 3rd-order critically damped asynchronous qTA (high ballistic closure stiffness);
+        # legacy v3 (`cond_104`) retains its 3-frame box filter for exact checkpoint parity.
+        if ipa_cond_dim == 108:
+            x_base_33 = compute_m33_qta_baseline_50hz(raw_base_33, is_closure_50hz=(phase4[:, 0] > 0.5))
+        elif n_50 >= 3:
             x_base_33 = raw_base_33.copy()
             x_base_33[1:-1] = 0.25 * raw_base_33[:-2] + 0.50 * raw_base_33[1:-1] + 0.25 * raw_base_33[2:]
         else:
             x_base_33 = raw_base_33.copy()
 
+        # Apply deferred DAC organ-selective tract pins after baseline smoothing so pinned centers stay razor-sharp
+        for s0, s1, target_20, pin_2d in deferred_pins:
+            active_org = pin_2d > 0.05
+            x_base_33[s0:s1, :20] = np.where(active_org, target_20, x_base_33[s0:s1, :20])
+            pin_m33[s0:s1, :20] = np.maximum(pin_m33[s0:s1, :20], pin_2d)
+
+        # Apply segment-level phonation diacritic source pins on spans without outer user VoQS locks
+        vo_lk_50 = locks[sample, 19:].max(axis=1)
+        for s0, s1, src_13, pin_13 in deferred_src_pins:
+            free_voqs = (vo_lk_50[s0:s1] <= 1e-3)[:, None]
+            if np.any(free_voqs):
+                x_base_33[s0:s1, 20:33] = np.where(free_voqs, src_13, x_base_33[s0:s1, 20:33])
+                pin_m33[s0:s1, 20:33] = np.where(free_voqs, np.maximum(pin_m33[s0:s1, 20:33], pin_13), pin_m33[s0:s1, 20:33])
+
         # Pin user/VoQS phonation & pressure locks cleanly onto M33 native source dims (20..32)
         pr_lk_50 = locks[sample, 18]
-        vo_lk_50 = locks[sample, 19:].max(axis=1)
         if np.any(pr_lk_50 > 1e-3):
             w_p = pr_lk_50.astype(np.float32)
             x_base_33[:, 20] = (1.0 - w_p) * x_base_33[:, 20] + w_p * raw_m33_norm_50[:, 20]
@@ -972,6 +1149,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         # while preserving real/VoQS voicing on phonation-locked or untouched reference anchor frames.
         use_raw_v = (vo_lk_50 > 0.5) | anchor_50
         eff_voiced = np.where(use_raw_v, raw_v_50 > 0.5, seg_voiced_50 > 0.5)
+        m33_unv_clean_50 = (~zero_sil_50) & (~use_raw_v) & (seg_voiced_50 <= 0.5)
         v_in_50 = ((~zero_sil_50) & eff_voiced).astype(np.float32)
         f0_in_50 = np.where(
             v_in_50 > 0.5,
@@ -979,11 +1157,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             0.0,
         ).astype(np.float32)
         f0v_50 = np.stack([f0_in_50, v_in_50], axis=-1)
-        cond_104 = np.concatenate([pf32, pos4, f0v_50, x_base_33, pin_m33], axis=-1).astype(np.float32)
+        if ipa_cond_dim == 108:
+            cond_m33 = np.concatenate([pf32, pos4, phase4, f0v_50, x_base_33, pin_m33], axis=-1).astype(np.float32)
+        else:
+            cond_m33 = np.concatenate([pf32, pos4, f0v_50, x_base_33, pin_m33], axis=-1).astype(np.float32)
 
         with _INFER_LOCK:
             output_33_norm = predict_ipa2tract_m33_chunked(
-                cond_104,
+                cond_m33,
                 x_base_33,
                 pin_m33,
                 articulation_spans=payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None,
@@ -1037,7 +1218,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     if payload.get("synth_mode", "physical") == "physical":
         rows_200 = qta_filter_m27_50_to_200(generated)[:size]
     else:
-        rows_200 = np.column_stack([np.interp(np.arange(size), centers, col) for col in generated.T])
+        from m33_qta_baseline import qta_filter_m27_anim_50_to_200
+        rows_200 = qta_filter_m27_anim_50_to_200(generated, target_n200=size)
     rows_200 = _apply_unreleased_zero_pressure_200hz(
         _apply_soft_onset_200hz(rows_200, leading_sil_sec), segments, roles,
     )
@@ -1110,10 +1292,18 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_200[zero_pr_200, 18] = 0.0
         rows_50[zero_pr_50, 18] = 0.0
 
-    preserve_stop_transients(
-        rows_50, rows_200, spans, 4, zero_pr_50, locks_50=transient_locks,
-        short_targets=short_phase_targets, step_samples=samples_per_frame,
+    skip_v4_model_transient_overwrite = (
+        ipa_cond_dim == 108
+        and payload.get("synth_mode", "physical") != "physical"
+        and not articulation_targets
+        and not bell_overlays
+        and not short_phase_targets
     )
+    if not skip_v4_model_transient_overwrite:
+        preserve_stop_transients(
+            rows_50, rows_200, spans, 4, zero_pr_50, locks_50=transient_locks,
+            short_targets=short_phase_targets, step_samples=samples_per_frame,
+        )
 
     if protected_ipa:
         rows_200[:, :17] = _apply_locks(rows_200[:, :17], tract_arr[:, indices], protected_weights[:, None])
@@ -1174,16 +1364,20 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         m33_final[:, 20] = np.clip(rows_50[:, 18] / 10.0, 0.0, 1600.0).astype(np.float32)
         m33_final[:, 21:26] = rows_50[:, 19:24].astype(np.float32)
         m33_final[:, 26] = rows_50[:, 25].astype(np.float32)
-        m33_final[:, 27] = np.clip(rows_50[:, 24], 0.0, 1.0).astype(np.float32)
         m33_final[:, 32] = rows_50[:, 26].astype(np.float32)
-        # Blend VoQS/authored SKEW/REG/ASP_G/ASP_TILT whenever voice/phonation locks are active
+        # Blend VoQS/authored DP/SKEW/REG/ASP_G/ASP_TILT whenever voice/phonation locks are active
         voqs_m33, f0_50_final, voiced_50_final = m27_dpa_to_m33_phys(rows_50)
         vo_lk = locks[sample, 19:].max(axis=1).astype(np.float32)
         if np.any(vo_lk > 1e-3):
             w_vo = vo_lk[:, None]
-            m33_final[:, 28:32] = (1.0 - w_vo) * m33_final[:, 28:32] + w_vo * voqs_m33[:, 28:32]
+            m33_final[:, 27:32] = (1.0 - w_vo) * m33_final[:, 27:32] + w_vo * voqs_m33[:, 27:32]
         m33_final[zero_pr_50, 20] = 0.0
         m33_final[zero_pr_50, 30] = 0.0
+        if m33_unv_clean_50 is not None and np.any(m33_unv_clean_50):
+            # Honor voiceless segment gating on unpinned voiceless consonants (prevents stop RA leakage)
+            voiced_50_final[m33_unv_clean_50] = 0.0
+            if ipa_cond_dim == 108:
+                m33_final[m33_unv_clean_50, 25] = np.minimum(m33_final[m33_unv_clean_50, 25], np.float32(-0.04))
         m33_final = np.clip(m33_final, M33_MIN, M33_MAX).astype(np.float32)
         voiced_50_final[zero_pr_50] = 0.0
         m33_extras = {

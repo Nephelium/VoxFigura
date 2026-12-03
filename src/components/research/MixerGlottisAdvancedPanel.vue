@@ -366,7 +366,7 @@ function startSaveAsCopy() {
                 v-model="presetNameInput"
                 class="inp"
                 maxlength="40"
-                :placeholder="isCustomSelected && !saveAsMode ? '输入新名称或保留原名' : '给这组参数起个名字，如「轻气假声」'"
+                :placeholder="isCustomSelected && !saveAsMode ? '输入新名称或保留原名' : '请给这组参数起个名字，如「糙声」'"
                 :disabled="disabled || saving"
               />
               <button

@@ -1,0 +1,536 @@
+"""Regression tests for M33 narrow-IPA 32D/33D rules, vocab fixes, 121D->104D adapter, and toned [IPA] prosody."""
+from __future__ import annotations
+
+from pathlib import Path
+import sys
+import unittest
+
+import numpy as np
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ENGINE = REPO_ROOT / "engine"
+BUNDLE_PKG = ENGINE / "model_bundle" / "packages" / "kf_ipa_synth"
+M33_DIR = REPO_ROOT / "experiments" / "m33_v2"
+for p in (str(ENGINE), str(BUNDLE_PKG), str(M33_DIR)):
+    if p not in sys.path:
+        sys.path.insert(0, p)
+
+from kf_ipa_synth.phonetics import (  # noqa: E402
+    PHON_FEAT_NAMES_32,
+    apply_diacritics_to_phys27,
+    ipa_to_phon_features_32_checked,
+    validate_ipa_diacritics,
+)
+from m33_onnx_runtime import (  # noqa: E402
+    M33_INDEX,
+    M33_NEUTRAL,
+    apply_diacritics_to_phys33,
+    denormalize_m33,
+    lookup_canonical_m33_pose_norm,
+    normalize_m33,
+)
+from prosody_timeline import (  # noqa: E402
+    _TONE_ZH_1,
+    _TONE_ZH_3,
+    _TONE_ZH_4,
+    _map_ipa_tone_to_id,
+    prosody_inference_steps,
+)
+try:
+    import vox2align_m33_vocab as mv  # noqa: E402
+except ImportError:
+    mv = None  # type: ignore[assignment]
+
+F32_IDX = {name: i for i, name in enumerate(PHON_FEAT_NAMES_32)}
+
+
+class NarrowIpaM33FixesTest(unittest.TestCase):
+    @unittest.skipIf(mv is None, "experiments/m33_v2 training vocab module not present")
+    def test_vocab_p0_fixes_and_zero_train_runtime_mismatch(self) -> None:
+        # P0-1: 'x' must NEVER map to silence
+        self.assertEqual(mv.normalize_ipa_to_id("x"), mv.IPA_TO_ID["x"])
+        self.assertNotEqual(mv.normalize_ipa_to_id("x"), mv.SIL_ID)
+
+        # P0-2: U+0329 ɻ̩ and U+030D ɻ̍ unify cleanly
+        self.assertEqual(mv.normalize_ipa_to_id("ɻ̩"), mv.IPA_TO_ID["ɻ̍"])
+        self.assertEqual(mv.normalize_ipa_to_id("ɻ̍"), mv.IPA_TO_ID["ɻ̍"])
+        self.assertEqual(mv.normalize_ipa_to_id("ɹ̟̍"), mv.IPA_TO_ID["ɹ̩"])
+
+        # P0-3: Tie-bar affricates & harmful aliases fixed
+        self.assertEqual(mv.normalize_ipa_to_id("ʈ͡ʂʰ"), mv.IPA_TO_ID["tʂʰ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ʈ͡ʂ"), mv.IPA_TO_ID["tʂ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ɖʐ"), mv.IPA_TO_ID["dʐ"])
+        self.assertEqual(mv.normalize_ipa_to_id("lˠ"), mv.IPA_TO_ID["ɫ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ə˞"), mv.IPA_TO_ID["ɚ"])
+        self.assertEqual(mv.normalize_ipa_to_id("l̥"), mv.IPA_TO_ID["l̥"])
+        self.assertNotEqual(mv.normalize_ipa_to_id("l̥"), mv.IPA_TO_ID["ɬ"])
+        self.assertEqual(mv.normalize_ipa_to_id("r̥"), mv.IPA_TO_ID["r̥"])
+        self.assertNotEqual(mv.normalize_ipa_to_id("r̥"), mv.IPA_TO_ID["r"])
+        self.assertNotEqual(mv.normalize_ipa_to_id("u̥"), mv.IPA_TO_ID["ɯ̥̈ᵝ"])
+
+        # P0-4: Non-pulmonic detection includes ASCII apostrophe ejectives (VoxAngeles col)
+        for bad in ("ǃ", "ǁʼ", "kʼ", "ɓ", "k'", "t͡ɬ'"):
+            self.assertTrue(mv.is_non_pulmonic(bad), f"{bad} must be flagged non-pulmonic")
+            self.assertIsNone(mv.normalize_ipa_to_id(bad))
+
+        # English U+A7F9 open-rounded slots separate from bare & Mandarin apical slots
+        self.assertEqual(mv.normalize_ipa_to_id("ɹ̠ꟹ"), mv.IPA_TO_ID["ɹ̠ꟹ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ɹ̠̹"), mv.IPA_TO_ID["ɹ̠ꟹ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ʃꟹ"), mv.IPA_TO_ID["ʃꟹ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ʃ̹"), mv.IPA_TO_ID["ʃꟹ"])
+        self.assertEqual(mv.normalize_ipa_to_id("tʃꟹʰ"), mv.IPA_TO_ID["tʃꟹʰ"])
+        self.assertEqual(mv.normalize_ipa_to_id("tʃʰꟹ"), mv.IPA_TO_ID["tʃꟹʰ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ʃ̺"), mv.IPA_TO_ID["ʃ̺"])
+        self.assertEqual(mv.normalize_ipa_to_id("tʃ̺ʰ"), mv.IPA_TO_ID["tʃ̺ʰ"])
+        self.assertEqual(mv.normalize_ipa_to_id("ɯ̟ᵝ"), mv.IPA_TO_ID["ɯ̟ᵝ"])
+        self.assertEqual(mv.normalize_ipa_to_id("hʷ"), mv.IPA_TO_ID["hʷ"])
+        self.assertTrue(mv.extract_length_flag("aː"))
+        self.assertFalse(mv.extract_length_flag("a"))
+
+        # Single source of truth: 0 train/runtime discrepancies across ALL 252 vocab entries (including sil!)
+        self.assertEqual(mv.VOCAB_SIZE, 252)
+        for ucla_cr in ("ɤ̰", "ɹ̩̰", "ɔ̰", "ɯ̰", "ṵ̃", "zʲ", "tⁿ", "dⁿ", "pⁿ", "bⁿ", "tˡ", "dˡ"):
+            self.assertEqual(mv.normalize_ipa_to_id(ucla_cr), mv.IPA_TO_ID[ucla_cr])
+        mat = mv.build_vocab_feat32_matrix()
+        self.assertEqual(mat.shape, (mv.VOCAB_SIZE, 32))
+        self.assertEqual(float(mat[mv.SIL_ID, 0]), 1.0)
+        for idx, sym in enumerate(mv.ALIGN_M33_VOCAB):
+            if idx == mv.BLANK_ID:
+                continue
+            rt_vec, ok = ipa_to_phon_features_32_checked(sym)
+            self.assertTrue(ok, f"Runtime 32D failed for vocab[{idx}]={sym!r}")
+            np.testing.assert_allclose(mat[idx], np.clip(rt_vec, -1.0, 1.0), atol=1e-6)
+
+    def test_32d_phonetics_diacritic_contrasts(self) -> None:
+        # Bare ʃ / ɹ are unrounded; ʃꟹ / ɹ̠ꟹ are open-rounded; ʃ̺ is apical retroflex & unrounded
+        f_sh, _ = ipa_to_phon_features_32_checked("ʃ")
+        f_sh_en, _ = ipa_to_phon_features_32_checked("ʃꟹ")
+        f_sh_ap, _ = ipa_to_phon_features_32_checked("ʃ̺")
+        self.assertEqual(float(f_sh[F32_IDX["rounded"]]), 0.0)
+        self.assertAlmostEqual(float(f_sh_en[F32_IDX["rounded"]]), 0.75, places=5)
+        self.assertEqual(float(f_sh_ap[F32_IDX["rounded"]]), 0.0)
+        self.assertGreaterEqual(float(f_sh_ap[F32_IDX["place_retroflex"]]), 0.899)
+
+        f_r_bare, _ = ipa_to_phon_features_32_checked("ɹ")
+        f_r_en, _ = ipa_to_phon_features_32_checked("ɹ̠ꟹ")
+        self.assertEqual(float(f_r_bare[F32_IDX["rounded"]]), 0.0)
+        self.assertAlmostEqual(float(f_r_en[F32_IDX["rounded"]]), 0.75, places=5)
+        self.assertGreater(float(f_r_en[F32_IDX["place_retroflex"]]), 0.3)
+
+        # Korean fortis U+0348 now resolves cleanly (previously ok=False neutral vowel!)
+        for fortis in ("p͈", "t͈", "k͈", "s͈", "ɕ͈", "tɕ͈"):
+            diag = validate_ipa_diacritics(fortis)
+            self.assertTrue(diag["valid"], f"{fortis} should validate: {diag}")
+            vec, ok = ipa_to_phon_features_32_checked(fortis)
+            self.assertTrue(ok)
+            self.assertEqual(float(vec[F32_IDX["is_consonant"]]), 1.0)
+            self.assertEqual(float(vec[F32_IDX["voiced"]]), 0.0)
+            self.assertAlmostEqual(float(vec[F32_IDX["phonation_creaky"]]), 0.35, places=5)
+
+        # Japanese post-coronal fronted ɯ̟ᵝ must be strictly more front than centralized ɯ̈ᵝ
+        f_u_cen, _ = ipa_to_phon_features_32_checked("ɯ̈ᵝ")
+        f_u_front, _ = ipa_to_phon_features_32_checked("ɯ̟ᵝ")
+        self.assertLess(
+            float(f_u_front[F32_IDX["vowel_backness"]]),
+            float(f_u_cen[F32_IDX["vowel_backness"]]),
+        )
+
+        # Apical syllabic vowels ɻ̩ and ɻ̍ produce identical 32D vectors; stacked creaky ɹ̩̰ preserves vowel coords!
+        f_zh1, _ = ipa_to_phon_features_32_checked("ɻ̩")
+        f_zh2, _ = ipa_to_phon_features_32_checked("ɻ̍")
+        np.testing.assert_allclose(f_zh1, f_zh2, atol=1e-6)
+        f_ap_cr1, ok_cr1 = ipa_to_phon_features_32_checked("ɹ\u0329\u0330")
+        f_ap_cr2, ok_cr2 = ipa_to_phon_features_32_checked("ɹ\u0330\u0329")
+        self.assertTrue(ok_cr1 and ok_cr2)
+        np.testing.assert_allclose(f_ap_cr1, f_ap_cr2, atol=1e-6)
+        self.assertGreater(float(f_ap_cr1[F32_IDX["vowel_height"]]), 0.90)
+        self.assertEqual(float(f_ap_cr1[F32_IDX["phonation_creaky"]]), 1.0)
+
+        # ALL 32 official IPA UI diacritics + extra narrow marks + dotted circle + spacing variants resolve cleanly
+        all_32_ui_diacritics_cases = [
+            "d\u0325", "t\u032c", "tʰ", "o\u0339",
+            "o\u031c", "u\u031f", "u\u0320", "u\u0308",
+            "e\u033d", "n\u0329", "i\u032f", "ə˞",
+            "a\u0324", "a\u0330", "t\u033c", "kʷ",
+            "tʲ", "lˠ", "tˤ", "l\u0334",
+            "e\u031d", "e\u031e", "e\u0318", "e\u0319",
+            "t\u032a", "s\u033a", "s\u033b", "a\u0303",
+            "tⁿ", "tˡ", "t\u031a", "ŋ\u030a",
+            # Extra narrow/extIPA + dotted circle + spacing variants + precomposed Latin
+            "ʃꟹ", "ɯᵝ", "bʱ", "p\u0348", "p\u0346", "t\u0347", "a\u25cc\u0339", "e˔", "u˖", "ă", "ā", "gɣ",
+        ]
+        for sym in all_32_ui_diacritics_cases:
+            vec, ok = ipa_to_phon_features_32_checked(sym)
+            self.assertTrue(ok, f"UI diacritic symbol {sym!r} failed 32D lookup!")
+            self.assertGreater(float(np.abs(vec).sum()), 0.5)
+
+        # Nasal release (tⁿ), lateral release (tˡ), and non-syllabic glide (i̯) have distinct 32D features
+        f_tn, _ = ipa_to_phon_features_32_checked("tⁿ")
+        f_tl, _ = ipa_to_phon_features_32_checked("tˡ")
+        f_ig, _ = ipa_to_phon_features_32_checked("i\u032f")
+        self.assertGreaterEqual(float(f_tn[F32_IDX["manner_nasal"]]), 0.349)
+        self.assertGreaterEqual(float(f_tl[F32_IDX["manner_lateral"]]), 0.499)
+        self.assertGreaterEqual(float(f_ig[F32_IDX["manner_approx"]]), 0.499)
+
+        # Combination-order invariance across arbitrary diacritic permutations
+        for group in (
+            ("ɹ\u030a\u0320ꟹ", "ɹ\u0320\u030aꟹ", "ɹꟹ\u0320\u030a", "ɹ\u0325\u0320ꟹ"),
+            ("ɯ\u0308\u0325ᵝ", "ɯ\u0325\u0308ᵝ", "ɯᵝ\u0325\u0308"),
+            ("tʃꟹʰ", "tʃʰꟹ"),
+            ("a\u0303\u0330", "a\u0330\u0303", "ã\u0330"),
+            ("ɯ\u031f\u0325ᵝ", "ɯ\u0325\u031fᵝ", "ɯᵝ\u031f\u0325"),
+        ):
+            ref, ok0 = ipa_to_phon_features_32_checked(group[0])
+            self.assertTrue(ok0)
+            for alt in group[1:]:
+                v, ok1 = ipa_to_phon_features_32_checked(alt)
+                self.assertTrue(ok1, f"Failed {alt!r}")
+                np.testing.assert_allclose(ref, v, atol=1e-6, err_msg=f"Order mismatch: {group[0]!r} vs {alt!r}")
+
+        # Dynamic 2-target 32D split for explicit non-syllabic diphthongs (`aɪ̯`, `œʏ̯`) in baseline conditioning
+        from kf_ipa_synth.baseline import build_condition_from_segments
+        from kf_ipa_synth.phonetics import SegmentEvent
+
+        segs_d = [SegmentEvent(start_sec=0.0, end_sec=0.20, ipa="aɪ\u032f")]
+        cond_d, _, _, _ = build_condition_from_segments(
+            segs_d,
+            n_frames=10,
+            f0_norm_50hz=np.zeros(10, dtype=np.float32),
+            pose_lookup=lambda _s: np.zeros(26, dtype=np.float32),
+            phon_dim=32,
+        )
+        pf_a, _ = ipa_to_phon_features_32_checked("a")
+        pf_i_glide, _ = ipa_to_phon_features_32_checked("ɪ\u032f")
+        np.testing.assert_allclose(cond_d[0, 88:120], pf_a, atol=1e-6)
+        np.testing.assert_allclose(cond_d[-1, 88:120], pf_i_glide, atol=1e-6)
+
+        # Unlisted 2-vowel diphthong fallback (`œʏ`) averages vowels (NOT broken max())
+        f_oe, _ = ipa_to_phon_features_32_checked("œ")
+        f_y, _ = ipa_to_phon_features_32_checked("ʏ")
+        f_oey, ok_oey = ipa_to_phon_features_32_checked("œʏ")
+        self.assertTrue(ok_oey)
+        self.assertLess(float(f_oey[F32_IDX["vowel_height"]]), float(f_y[F32_IDX["vowel_height"]]))
+        self.assertGreater(float(f_oey[F32_IDX["vowel_height"]]), float(f_oe[F32_IDX["vowel_height"]]))
+
+        # 27D ɯ̟ᵝ must be strictly more front (larger TCX) than centralized ɯ̈ᵝ on back ɯ!
+        back_u = np.zeros(27, dtype=np.float32)
+        back_u[8] = -1.5
+        back_u[9] = -0.8
+        u_cen_27 = apply_diacritics_to_phys27(back_u, "ɯ\u0308ᵝ")
+        u_frt_27 = apply_diacritics_to_phys27(back_u, "ɯ\u031fᵝ")
+        self.assertGreater(float(u_frt_27[8]), float(u_cen_27[8]))
+
+    def test_apply_diacritics_to_phys33_and_m33_lookup(self) -> None:
+        base = M33_NEUTRAL.copy()
+        # Open-rounded ʃꟹ protrudes LP without retracting TCX
+        mod_sh = apply_diacritics_to_phys33(base, "ʃꟹ")
+        self.assertGreater(float(mod_sh[M33_INDEX["LP"]]), float(base[M33_INDEX["LP"]]) + 0.45)
+        self.assertAlmostEqual(float(mod_sh[M33_INDEX["TCX"]]), float(base[M33_INDEX["TCX"]]), places=5)
+
+        # Pharyngealized tˤ retracts native TRX and elevates LH
+        mod_ph = apply_diacritics_to_phys33(base, "tˤ")
+        self.assertLess(float(mod_ph[M33_INDEX["TRX"]]), float(base[M33_INDEX["TRX"]]) - 0.5)
+        self.assertGreater(float(mod_ph[M33_INDEX["LH"]]), float(base[M33_INDEX["LH"]]))
+
+        # Creaky a̰ sets DP & SHIM; breathy a̤ sets ASP_G & CA; fortis p͈ tightens glottis
+        mod_cr = apply_diacritics_to_phys33(base, "a̰")
+        self.assertGreaterEqual(float(mod_cr[M33_INDEX["DP"]]), 0.549)
+        self.assertGreaterEqual(float(mod_cr[M33_INDEX["SHIM"]]), 59.9)
+        mod_br = apply_diacritics_to_phys33(base, "a̤")
+        self.assertGreaterEqual(float(mod_br[M33_INDEX["ASP_G"]]), 0.449)
+        self.assertGreaterEqual(float(mod_br[M33_INDEX["CA"]]), 0.099)
+        mod_fo = apply_diacritics_to_phys33(base, "p͈")
+        self.assertGreaterEqual(float(mod_fo[M33_INDEX["PR"]]), 899.9)
+        self.assertGreaterEqual(float(mod_fo[M33_INDEX["SKEW"]]), 0.299)
+
+        # lookup_canonical_m33_pose_norm applies 33D diacritic rules instead of returning raw base pose
+        base_norm = normalize_m33(base)
+        fake_bank = {
+            "poses_norm": {"t": base_norm.copy(), "ʃ": base_norm.copy(), "ɻ̍": base_norm.copy()},
+            "sil_pose": base_norm.copy(),
+            "syms": ["t", "ʃ", "ɻ̍"],
+            "feats_unit": np.ones((3, 32), dtype=np.float32) / np.sqrt(32.0),
+        }
+        out_tw = denormalize_m33(lookup_canonical_m33_pose_norm(fake_bank, "tʷ"))
+        self.assertGreater(float(out_tw[M33_INDEX["LP"]]), float(base[M33_INDEX["LP"]]) + 0.5)
+        out_she = denormalize_m33(lookup_canonical_m33_pose_norm(fake_bank, "ʃꟹ"))
+        self.assertGreater(float(out_she[M33_INDEX["LP"]]), float(base[M33_INDEX["LP"]]) + 0.45)
+        # Voiced aspirated stop bʰ triggers breathy G2019 offset & M33 VO>1.0 is preserved unclipped
+        high_vo = base.copy()
+        high_vo[M33_INDEX["VO"]] = 1.25
+        mod_bh = apply_diacritics_to_phys33(high_vo, "bʰ")
+        self.assertGreaterEqual(float(mod_bh[M33_INDEX["ASP_G"]]), 0.449)
+        self.assertAlmostEqual(float(mod_bh[M33_INDEX["VO"]]), 1.25, places=4)
+
+        # P0-3: _M33_LOOKUP_ALIASES is NFC-normalized (no dead keys) and lang_map matches vocab!
+        import m33_onnx_runtime as m33rt
+        import unicodedata as ud
+        for raw_k in ("ɹ\u030a\u0320\u0339", "ɯ\u0308\u031fᵝ", "ɯ\u0308\u031f\u0325ᵝ"):
+            self.assertIn(ud.normalize("NFC", raw_k), m33rt._M33_LOOKUP_ALIASES)
+
+        # 27D physical rules also accept ꟹ, ͈, bʰ, tⁿ, tˡ cleanly
+        m27 = np.zeros(27, dtype=np.float32)
+        m27[18] = 8000.0
+        m27_fo = apply_diacritics_to_phys27(m27, "p͈")
+        self.assertGreaterEqual(float(m27_fo[18]), 8800.0)
+        m27_tn = apply_diacritics_to_phys27(m27, "tⁿ")
+        self.assertGreaterEqual(float(m27_tn[7]), 0.549)
+        m27_tl = apply_diacritics_to_phys27(m27, "tˡ")
+        self.assertLessEqual(float(m27_tl[16]), -0.819)
+
+    def test_toned_ipa_syllables_prosody_steps_contract(self) -> None:
+        self.assertEqual(_map_ipa_tone_to_id("55", "ipa", 15), _TONE_ZH_1)
+        self.assertEqual(_map_ipa_tone_to_id("214", "ipa", 15), _TONE_ZH_3)
+        self.assertEqual(_map_ipa_tone_to_id("51", "ipa", 15), _TONE_ZH_4)
+
+        ipa_syls = [
+            {"text": "[lu˥˩]", "phones": ["l", "u"], "tone": "51", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "[jɑŋ˥]", "phones": ["j", "ɑ", "ŋ"], "tone": "55", "pause_ms": 180.0, "phrase_end": True},
+            {"text": "[wuo˨˩˦]", "phones": ["w", "u", "o"], "tone": "214", "pause_ms": 0.0, "phrase_end": False},
+        ]
+        gen = prosody_inference_steps(
+            "[lu˥˩ jɑŋ˥, wuo˨˩˦]",
+            phon_feat_dim=32,
+            model_file="test.onnx",
+            lang="ipa",
+            ipa_syllables=ipa_syls,
+            max_lang_id=7,
+            max_tone_id=15,
+        )
+        names, feeds = next(gen)
+        self.assertEqual(feeds["phon_feat"].shape, (1, 8, 32))
+        self.assertEqual(feeds["tone_stress_id"][0].tolist(), [4, 4, 1, 1, 1, 3, 3, 3])
+        # Send synthetic ONNX outputs and verify 1:1 syllable count + inserted pause silence
+        n_p = 8
+        fake_outputs = [
+            np.zeros((1, n_p), dtype=np.float32),          # log_dur -> 80 ms each
+            np.zeros((1, n_p, 3), dtype=np.float32),       # f0_st3
+            np.full((1, n_p), 2.0, dtype=np.float32),      # voiced_logit
+            np.full((1, n_p), -3.0, dtype=np.float32),     # pause_logit
+            np.zeros((1, n_p), dtype=np.float32),          # log_pause_dur
+        ]
+        try:
+            gen.send(fake_outputs)
+            self.fail("Generator should have terminated")
+        except StopIteration as done:
+            res = done.value
+            self.assertTrue(res["ok"])
+            self.assertEqual(len(res["syllables"]), 3)
+            # Comma pause inserted between ipa_02 and ipa_03
+            sil_kfs = [kf for kf in res["keyframes_neural"] if kf["role"] == "silence"]
+            self.assertGreaterEqual(len(sil_kfs), 3)  # leading + internal comma + trailing
+
+    def test_chunked_synthesis_121d_to_104d_slice_alignment(self) -> None:
+        from unittest.mock import patch
+        import chunked_synthesis as cs
+
+        c121 = np.zeros((1, 10, 121), dtype=np.float32)
+        c121[:, :, 78] = 0.42           # exact f0 slot
+        c121[:, :, 79:83] = [0.1, 0.2, 0.3, 0.4]  # exact pos4 (u, dt_start, dt_end, log_dur)
+        c121[:, :, 87] = 1.0            # exact is_voiced slot
+        c121[:, :, 88:120] = np.arange(32, dtype=np.float32) / 32.0  # exact pf32
+        c121[:, :, 120] = 1.0           # has_phon
+        x_base_26 = np.zeros((1, 10, 26), dtype=np.float32)
+        captured = {}
+
+        def fake_m33(cond_104, x_base_33, pin_33, **_kw):
+            captured["cond_104"] = cond_104.copy()
+            captured["x_base_33"] = x_base_33.copy()
+            captured["pin_33"] = pin_33.copy()
+            return x_base_33.copy()
+
+        c121[:, :, 52:78] = 0.75  # w_mask active
+        with patch.object(cs.LOCAL_MODEL_MANAGER, "require_session", return_value=(object(), None)), \
+             patch("m33_onnx_runtime.is_ipa2tract_m33_session", return_value=True), \
+             patch.object(cs, "predict_ipa2tract_m33_chunked", side_effect=fake_m33):
+            out = cs.predict_ipa2tract_chunked(c121, x_base_26, alpha=1.0)
+            self.assertEqual(out.shape, (1, 10, 26))
+
+        got = captured["cond_104"]
+        xb33_phys = denormalize_m33(captured["x_base_33"][0, 0])
+        np.testing.assert_allclose(got[0, 0, :32], np.arange(32, dtype=np.float32) / 32.0, atol=1e-6)
+        self.assertAlmostEqual(float(got[0, 0, 32]), 0.1, places=5)  # prog
+        self.assertAlmostEqual(float(got[0, 0, 37]), 1.0, places=5)  # voiced
+        # Unmapped M33 DP/REG/ASP_G sit at clean modal rest (NOT 0.5 heavy vocal fry / falsetto!)
+        self.assertLess(float(xb33_phys[M33_INDEX["DP"]]), 0.1)
+        self.assertLess(float(xb33_phys[M33_INDEX["REG"]]), 0.1)
+        # w_mask propagates into pin_33 WITHOUT bleeding M27 PS into M33 DP
+        self.assertAlmostEqual(float(captured["pin_33"][0, 0, 0]), 0.75, places=5)
+        self.assertEqual(float(captured["pin_33"][0, 0, M33_INDEX["DP"]]), 0.0)
+
+    def test_live_toned_ipa_prosody_onnx_bridge(self) -> None:
+        from prosody_bridge import ProsodyBridge
+
+        bridge = ProsodyBridge()
+        # Real Chinese-like toned [IPA] phrase mirroring the user's screenshot example
+        ipa_syls = [
+            {"text": "[lu˥˩]", "phones": ["l", "u"], "tone": "51", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "[jɑŋ˥]", "phones": ["j", "ɑ", "ŋ"], "tone": "55", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "[tɕi˥˩]", "phones": ["tɕ", "i"], "tone": "51", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "[wuo˨˩˦]", "phones": ["w", "u", "o"], "tone": "214", "pause_ms": 180.0, "phrase_end": True},
+            {"text": "[tɕi˥˩]", "phones": ["tɕ", "i"], "tone": "51", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "[kʰaɪ˥]", "phones": ["kʰ", "a", "ɪ"], "tone": "55", "pause_ms": 0.0, "phrase_end": False},
+        ]
+        res = bridge.predict({
+            "text": "[lu˥˩ jɑŋ˥ tɕi˥˩ wuo˨˩˦, tɕi˥˩ kʰaɪ˥]",
+            "lang": "ipa",
+            "ipa_syllables": ipa_syls,
+            "base_f0": 165.0,
+        })
+        self.assertTrue(res["ok"])
+        self.assertEqual(len(res["syllables"]), len(ipa_syls))
+        non_sil = [kf for kf in res["keyframes"] if kf["role"] != "silence"]
+        self.assertEqual(len(non_sil), sum(len(s["phones"]) for s in ipa_syls))
+        durs = [kf["duration_ms"] for kf in non_sil]
+        # Model predicts varied contextual phoneme durations (not flat static constants)
+        self.assertGreater(max(durs) - min(durs), 25)
+        sil_kfs = [kf for kf in res["keyframes"] if kf["role"] == "silence"]
+        self.assertGreaterEqual(len(sil_kfs), 3)  # leading + internal comma + trailing
+
+    def test_mandarin_paren_overrides_and_refined_sandhi(self) -> None:
+        from kf_ipa_synth.text2ipa import convert_text_to_timeline
+        from prosody_timeline import prosody_inference_steps
+
+        # 1. Explicit parenthetical tone/pinyin overrides (fullwidth & ASCII parens, tone marks, pure digits)
+        tl_bu = convert_text_to_timeline("这道题不（bu2）对", lang="zh", tone_sandhi=True)
+        self.assertTrue(tl_bu["ok"])
+        self.assertEqual([s["text"] for s in tl_bu["syllables"]], ["这", "道", "题", "不", "对"])
+        self.assertEqual(tl_bu["syllables"][3]["tone"], "35")
+        self.assertEqual(tl_bu["syllables"][3]["tone_note"], "指定")
+
+        tl_bank = convert_text_to_timeline("去银行（hang2）行不行？", lang="zh", tone_sandhi=True)
+        self.assertTrue(tl_bank["ok"])
+        self.assertEqual([s["text"] for s in tl_bank["syllables"]], ["去", "银", "行", "行", "不", "行"])
+        self.assertEqual(tl_bank["syllables"][2]["tone"], "35")
+        self.assertEqual(tl_bank["syllables"][2]["tone_note"], "指定")
+        self.assertTrue(tl_bank["syllables"][2]["ipa_display"].startswith("x"))
+        # Reduplication '行不行' turns middle '不' into neutral tone "0"
+        self.assertEqual(tl_bank["syllables"][4]["tone"], "0")
+        self.assertEqual(tl_bank["syllables"][4]["tone_note"], "轻声")
+
+        # 2. Automatic '一' / '不' sandhi with ordinal, digit, date, and A一A exceptions
+        tl_yi = convert_text_to_timeline("第一名一定要看一看", lang="zh", tone_sandhi=True)
+        self.assertEqual([s["text"] for s in tl_yi["syllables"]], ["第", "一", "名", "一", "定", "要", "看", "一", "看"])
+        self.assertEqual(tl_yi["syllables"][1]["tone"], "55")  # 第一 -> yi1 (ordinal)
+        self.assertEqual(tl_yi["syllables"][3]["tone"], "35")  # 一定 -> yi2 (before 4th tone)
+        self.assertEqual(tl_yi["syllables"][7]["tone"], "0")   # 看一看 -> neutral tone
+
+        tl_yi4 = convert_text_to_timeline("一个人一月一日", lang="zh", tone_sandhi=True)
+        self.assertEqual(tl_yi4["syllables"][0]["tone"], "35")  # 一个 (ge4) -> yi2
+        self.assertEqual(tl_yi4["syllables"][3]["tone"], "55")  # 一月 -> yi1 (date)
+        self.assertEqual(tl_yi4["syllables"][5]["tone"], "55")  # 一日 -> yi1 (date)
+
+        # 3. Tone-marked pinyin and pure digit override feed exact tone_stress_id into prosody_inference_steps
+        gen = prosody_inference_steps("去银行（háng）行不行？", phon_feat_dim=32, model_file="test", lang="zh", tone_sandhi=True)
+        _, feeds = next(gen)
+        # Ensure '行(háng)' has tone_stress_id=2 and middle '不' of '行不行' has neutral tone_stress_id=5
+        tone_ids = feeds["tone_stress_id"][0].tolist()
+        self.assertIn(2, tone_ids)
+        self.assertIn(5, tone_ids)
+
+    def test_m33_qta_baseline_ballistic_closure_and_anim_smooth(self) -> None:
+        from m33_qta_baseline import compute_m33_qta_baseline_50hz, qta_filter_m27_anim_50_to_200
+
+        raw = np.zeros((20, 33), dtype=np.float32)
+        raw[:, 8] = -0.5  # TCX open vowel
+        raw[7:10, 8] = 0.85  # 60 ms velar closure burst target
+        cl_mask = np.zeros(20, dtype=bool)
+        cl_mask[7:10] = True
+        slow = compute_m33_qta_baseline_50hz(raw, is_closure_50hz=None)
+        fast = compute_m33_qta_baseline_50hz(raw, is_closure_50hz=cl_mask)
+        # Ballistic closure stiffness reaches significantly closer to the 60 ms closure target
+        self.assertGreater(float(fast[7:10, 8].max()), float(slow[7:10, 8].max()) + 0.10)
+        self.assertGreater(float(fast[7:10, 8].max()), 0.72)
+
+        m27_50 = np.zeros((20, 27), dtype=np.float64)
+        m27_50[:, 17] = 150.0
+        m27_50[7:10, 5] = -0.8
+        anim_200 = qta_filter_m27_anim_50_to_200(m27_50, target_n200=78)
+        self.assertEqual(anim_200.shape, (78, 27))
+        self.assertTrue(np.isfinite(anim_200).all())
+        # Linear interpolation has sharp 2nd-order corners at every 50 Hz frame boundary; qTA keeps accel smooth
+        lin_200 = np.interp(np.arange(78), np.arange(20) * 4 + 2, m27_50[:, 5])
+        self.assertLess(
+            float(np.max(np.abs(np.diff(anim_200[:, 5], n=2)))),
+            float(np.max(np.abs(np.diff(lin_200, n=2)))),
+        )
+
+    def test_keyframe_lite_cond_108_whole_phone_pos4_and_short_release(self) -> None:
+        from unittest.mock import patch
+        import keyframe_lite as kl
+        import chunked_synthesis as cs
+
+        # 200 Hz (5 ms/frame): sil(16) + pʰ closure(12=60ms) + release(2=10ms) + aspiration(8=40ms) + a(16=80ms)
+        n = 54
+        tract_frame = [0.28, -4.87, -0.07, -4.03, 0.20, 0.23, 0.56, -0.10, 0.08, -2.16, 4.17, -0.29, 2.08, -0.78, -1.80, -2.40, 0.18, 0.13, 0.03]
+        spans = [
+            {"start_frame": 0, "end_frame": 16, "ipa": "sil", "phase": "silence", "voiced": False},
+            {"start_frame": 16, "end_frame": 28, "ipa": "pʰ", "phase": "closure", "voiced": False},
+            {"start_frame": 28, "end_frame": 30, "ipa": "pʰ", "phase": "release", "voiced": False},
+            {"start_frame": 30, "end_frame": 38, "ipa": "pʰ", "phase": "aspiration", "voiced": False},
+            {"start_frame": 38, "end_frame": 54, "ipa": "a", "phase": "normal", "voiced": True},
+        ]
+        payload = {
+            "step_hz": 200,
+            "speaker": "JD2",
+            "synth_mode": "neural",
+            "f0_hz": [140.0] * n,
+            "pressure_pa": [0.0] * 16 + [900.0] * (n - 16),
+            "tract_frames": [tract_frame] * n,
+            "glottis_frames": [[0.04, 0.04, 0.02, 1.22, 0.8, 0.5, 10.0, 0.0]] * n,
+            "articulation_spans": spans,
+        }
+        captured = {}
+
+        def fake_m33_v4(cond_m33, x_base_33, pin_33, **_kw):
+            captured["cond"] = cond_m33.copy()
+            # Intentionally simulate a slightly leaky raw model RA (+0.15) to verify voiceless guard
+            out = x_base_33.copy()
+            out[:, M33_INDEX["RA"]] = 0.15
+            return out
+
+        with patch("onnx_inference.active_ipa2tract_cond_dim", return_value=108), \
+             patch.object(cs, "predict_ipa2tract_m33_chunked", side_effect=fake_m33_v4):
+            res, _, _ = kl.apply_annotation_trajectory(payload)
+
+        cond = captured["cond"]
+        self.assertEqual(cond.shape[1], 108)
+        # Frames covering pʰ (200 Hz [16..38) -> 50 Hz centers 18,22,26,30,34 -> indices 4,5,6,7,8)
+        pos_prog = cond[4:9, 32]
+        # Whole-phoneme pos4 progresses strictly monotonically across closure->release->aspiration (NEVER resets 3x!)
+        self.assertTrue(np.all(np.diff(pos_prog) > 0.0), f"pos4 reset inside stop: {pos_prog}")
+        # Phase4 channels [36:40]: closure preserved on 4..6, release marked without wiping closure, aspiration on 7..8
+        self.assertTrue(np.all(cond[4:7, 36] > 0.5), f"closure lost: {cond[4:9, 36]}")
+        self.assertGreater(float(cond[4:9, 37].max()), 0.5, f"release missing: {cond[4:9, 37]}")
+        self.assertGreater(float(cond[7:9, 38].max()), 0.5, f"aspiration missing: {cond[4:9, 38]}")
+        # Voiceless guard keeps pʰ strictly unvoiced with non-positive RA
+        self.assertTrue(np.all(res["_m33_50hz_voiced"][4:9] == 0.0))
+        self.assertTrue(np.all(res["_m33_50hz_phys"][4:9, M33_INDEX["RA"]] <= -0.039))
+
+    def test_glottis_nsf_v3_2_clean_params_applied(self) -> None:
+        from m33_onnx_runtime import M33_NEUTRAL, normalize_m33, synthesize_glottis_nsf_v3_24k_np
+
+        T = 25
+        phys = np.repeat(M33_NEUTRAL[None, :], T, axis=0)
+        phys[:, M33_INDEX["DP"]] = 0.65
+        phys[:, M33_INDEX["RA"]] = 0.80
+        phys[:, M33_INDEX["PR"]] = 750.0
+        m_norm = normalize_m33(phys)
+        f0 = np.full(T, 55.0, dtype=np.float32)
+        v = np.ones(T, dtype=np.float32)
+
+        har_v31, _ = synthesize_glottis_nsf_v3_24k_np(m_norm, f0, v, nsf_params={"v3_clean_nsf": False}, seed=42)
+        har_v32, _ = synthesize_glottis_nsf_v3_24k_np(m_norm, f0, v, nsf_params={"v3_clean_nsf": True, "w_imp_decay": 0.055}, seed=42)
+        # Measure 3-8 kHz vs <1 kHz spectral energy ratio: V3.2 natural impulse roll-off is strictly warmer
+        spec31 = np.abs(np.fft.rfft(har_v31)) ** 2
+        spec32 = np.abs(np.fft.rfft(har_v32)) ** 2
+        freqs = np.fft.rfftfreq(len(har_v31), 1.0 / 24000.0)
+        lo = (freqs >= 50.0) & (freqs <= 1000.0)
+        hi = (freqs >= 3000.0) & (freqs <= 8000.0)
+        ratio31 = float(spec31[hi].sum() / (spec31[lo].sum() + 1e-12))
+        ratio32 = float(spec32[hi].sum() / (spec32[lo].sum() + 1e-12))
+        self.assertLess(ratio32, ratio31 * 0.55)
+
+
+if __name__ == "__main__":
+    unittest.main()

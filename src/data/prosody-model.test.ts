@@ -1,8 +1,17 @@
 import { describe, expect, it } from 'vitest';
+import { analyzeJapaneseAccent } from '@vocalcut/g2p';
+import { buildSegmentsForSyllable } from '@/components/research/research-utils';
+import {
+  alignPredictedPhonesToRow,
+  bpmToProsodySpeedScale,
+  resolveArrangerSegmentTiming,
+} from '@/components/studio/arranger-prosody';
 import {
   extractMixedProsodyRuns,
   mapProsodyRunDurationsMs,
+  mapProsodyRunPhoneDurationsMs,
   mapProsodyRunPitchToTimeline,
+  mapProsodyRunTrailingPausesMs,
   type MixedProsodyRowInput,
 } from './prosody-model';
 
@@ -134,5 +143,206 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
       { startIndex: 0, endIndex: 2, text: '[n ɔ m ə l] [v ɔ ɪ s].' },
       { startIndex: 2, endIndex: 4, text: '[t ɛ s t], [w ʌ n].' },
     ]);
+  });
+
+  it('maps per-phoneme natural durations from Text2Prosody runs', () => {
+    const predicted = {
+      syllableOrder: ['s1', 's2'],
+      syllables: {
+        s1: {
+          segments: [
+            { start_smp: 0, end_smp: 4320 },      // 90 ms
+            { start_smp: 4320, end_smp: 10560 },  // 130 ms
+          ],
+        },
+        s2: {
+          segments: [
+            { start_smp: 10560, end_smp: 13440 }, // 60 ms
+            { start_smp: 13440, end_smp: 18240 }, // 100 ms
+            { start_smp: 18240, end_smp: 21600 }, // 70 ms
+          ],
+        },
+      },
+    };
+    const mapped = mapProsodyRunPhoneDurationsMs(
+      [{ phonemeCount: 2 }, { phonemeCount: 3 }],
+      predicted as never,
+    );
+    expect(mapped).toEqual([
+      [90, 130],
+      [60, 100, 70],
+    ]);
+  });
+
+  it('parses explicit Japanese accent drop marks, numeric kernels, and L/H patterns', async () => {
+    const dropPlan = await analyzeJapaneseAccent('あ＼め');
+    expect(dropPlan.moras.map((m) => m.tone)).toEqual(['H↘', 'L']);
+
+    const numPlan = await analyzeJapaneseAccent('さくら(0)');
+    expect(numPlan.moras.map((m) => m.tone)).toEqual(['L', 'H', 'H']);
+
+    const lhPlan = await analyzeJapaneseAccent('こころ(LHL)');
+    expect(lhPlan.moras.map((m) => m.tone)).toEqual(['L', 'H↘', 'L']);
+  });
+
+  it('uses Text2Prosody natural durations for arranger onset/nucleus/coda at active BPM', () => {
+    expect(bpmToProsodySpeedScale(108)).toBe(1);
+    expect(bpmToProsodySpeedScale(72)).toBeCloseTo(0.67, 2);
+
+    const poses = buildSegmentsForSyllable('s1', ['tɕʰ', 'j', 'a', 'ŋ'], 0, 24000, 'JD2');
+    const resolved = resolveArrangerSegmentTiming({
+      poses,
+      spanMs: 500,
+      bpm: 108,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      predictedPhoneMs: { ipa: 'tɕʰ j a ŋ', durationsMs: [115, 45, 160, 75], bpm: 108 },
+      rowIpa: 'tɕʰ j a ŋ',
+    });
+
+    // Aspirated affricate onset preserves ~115 ms natural duration instead of being clamped to 60 ms;
+    // nasal coda stays compact (~75 ms) instead of hardcoded 140 ms.
+    expect(resolved.segments[0].preferred_ms).toBe(115);
+    expect(resolved.segments[3].preferred_ms).toBe(75);
+    expect(resolved.lead_ms).toBeGreaterThanOrEqual(115);
+
+    // Alignment across mismatched phone counts preserves onset/nucleus/coda budgets cleanly
+    const aligned = alignPredictedPhonesToRow(
+      [
+        { ipa: 'tʰ', role: 'onset', start_smp: 0, end_smp: 4800 },       // 100 ms
+        { ipa: 'jɛ', role: 'nucleus', start_smp: 4800, end_smp: 12000 }, // 150 ms
+        { ipa: 'n', role: 'coda', start_smp: 12000, end_smp: 15840 },    // 80 ms
+      ],
+      ['tʰ', 'j', 'ɛ', 'n'],
+    );
+    expect(aligned).toHaveLength(4);
+    expect(aligned[0] + aligned[1] + aligned[2] + aligned[3]).toBe(330);
+    expect(aligned[3]).toBe(80);
+  });
+
+  it('extracts timing-only runs with ipaSyllables for toned [IPA] and maps predicted inter-syllable micro-pauses', () => {
+    const rows: MixedProsodyRowInput[] = [
+      { word: '[lu˥˩]', language: 'ipa', ipaPhones: ['l', 'u'], ipaTone: '51', ipaTimingOnly: true, pause: 0, eligible: true, groupKey: 'plain' },
+      { word: '[jɑŋ˥]', language: 'ipa', ipaPhones: ['j', 'ɑ', 'ŋ'], ipaTone: '55', ipaTimingOnly: true, pause: 0, eligible: true, groupKey: 'plain' },
+      { word: '[tɕi˥˩]', language: 'ipa', ipaPhones: ['tɕ', 'i'], ipaTone: '51', ipaTimingOnly: true, pause: 180, phraseEnd: true, eligible: true, groupKey: 'plain' },
+      { word: '[wuo˨˩˦]', language: 'ipa', ipaPhones: ['w', 'u', 'o'], ipaTone: '214', ipaTimingOnly: true, pause: 0, eligible: true, groupKey: 'plain' },
+    ];
+    const runs = extractMixedProsodyRuns(rows);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].timingOnly).toBe(true);
+    expect(runs[0].ipaSyllables).toEqual([
+      { text: '[lu˥˩]', phones: ['l', 'u'], tone: '51', lang_hint: 'ipa', pause_ms: 0, phrase_end: false },
+      { text: '[jɑŋ˥]', phones: ['j', 'ɑ', 'ŋ'], tone: '55', lang_hint: 'ipa', pause_ms: 0, phrase_end: false },
+      { text: '[tɕi˥˩]', phones: ['tɕ', 'i'], tone: '51', lang_hint: 'ipa', pause_ms: 180, phrase_end: true },
+      { text: '[wuo˨˩˦]', phones: ['w', 'u', 'o'], tone: '214', lang_hint: 'ipa', pause_ms: 0, phrase_end: false },
+    ]);
+
+    const predicted = {
+      syllableOrder: ['ipa_01', 'ipa_02', 'ipa_03', 'ipa_04'],
+      syllables: {
+        ipa_01: { start_smp: 2880, end_smp: 11520 },
+        ipa_02: { start_smp: 11520, end_smp: 23040 },
+        ipa_03: { start_smp: 28800, end_smp: 38400 }, // 120 ms gap after ipa_02
+        ipa_04: { start_smp: 48000, end_smp: 62400 }, // 200 ms gap after ipa_03
+      },
+    };
+    expect(mapProsodyRunTrailingPausesMs(rows, predicted)).toEqual([0, 120, 200, 0]);
+  });
+
+  it('builds speech prosody clips cleanly for short normal-role stops like [pa˥] and [ɡa˥] while enforcing 11 ms floor', async () => {
+    const { buildSpeechProsodyClipData } = await import('./prosody-model');
+    const okData = {
+      ok: true as const,
+      text: '[pa˥ ɡa˥]',
+      syllables: [
+        { id: 'ipa_01', text: '[pa˥]', tone: '55', candidates: [] },
+        { id: 'ipa_02', text: '[ɡa˥]', tone: '55', candidates: [] },
+      ],
+      keyframes: [
+        { ipa: 'p', role: 'normal' as const, duration_ms: 48, f0_hz: 165, voiced: false, syl_id: 'ipa_01' },
+        { ipa: 'a', role: 'normal' as const, duration_ms: 169, f0_hz: 210, voiced: true, syl_id: 'ipa_01' },
+        { ipa: 'ɡ', role: 'normal' as const, duration_ms: 75, f0_hz: 165, voiced: true, syl_id: 'ipa_02' },
+        { ipa: 'a', role: 'normal' as const, duration_ms: 257, f0_hz: 210, voiced: true, syl_id: 'ipa_02' },
+      ],
+      f0_knots: [
+        { t: 0.05, hz: 210 },
+        { t: 0.5, hz: 210 },
+      ],
+      total_s: 0.55,
+    };
+    const clip = buildSpeechProsodyClipData(okData, 'JD2', 1.0, 165);
+    expect(clip.syllableOrder).toEqual(['ipa_01', 'ipa_02']);
+    const pStop = clip.syllables.ipa_01.segments[0].stop_timing;
+    expect(pStop).toBeDefined();
+    expect(pStop!.closure_ms + pStop!.release_ms).toBeLessThanOrEqual(48);
+    expect(pStop!.closure_ms).toBeGreaterThanOrEqual(10);
+    expect(pStop!.release_ms).toBeGreaterThanOrEqual(1);
+
+    // Even a very short predicted stop (e.g. 12 ms -> scaled 15 ms) still respects the 10 ms closure + 1 ms release floor
+    const shortStopData = {
+      ...okData,
+      keyframes: [
+        { ipa: 'p', role: 'normal' as const, duration_ms: 12, f0_hz: 165, voiced: false, syl_id: 'ipa_01' },
+        { ipa: 'a', role: 'normal' as const, duration_ms: 169, f0_hz: 210, voiced: true, syl_id: 'ipa_01' },
+      ],
+      syllables: [{ id: 'ipa_01', text: '[pa˥]', tone: '55', candidates: [] }],
+    };
+    const shortClip = buildSpeechProsodyClipData(shortStopData, 'JD2', 1.0, 165);
+    const shortStop = shortClip.syllables.ipa_01.segments[0].stop_timing!;
+    expect(shortStop.closure_ms).toBeGreaterThanOrEqual(10);
+    expect(shortStop.release_ms).toBeGreaterThanOrEqual(1);
+    expect(shortStop.closure_ms + shortStop.release_ms).toBeLessThanOrEqual(15);
+  });
+
+  it('supports inline Mandarin parenthetical polyphone/tone overrides without affecting ordinary parentheses', async () => {
+    const { reviewText, sandhiSuggestions } = await import('@vocalcut/g2p');
+    const { classifySentenceLanguage } = await import('./sentence-compiler');
+
+    expect(classifySentenceLanguage('这道题不（bu2）对')).toBe('zh');
+    expect(classifySentenceLanguage('去银行（hang2）行不行？')).toBe('zh');
+    expect(classifySentenceLanguage('去银行（háng）行不行？')).toBe('zh');
+    expect(classifySentenceLanguage('这道题不(2)对')).toBe('zh');
+    expect(classifySentenceLanguage('去银行（hang2）open account')).toBe('zh_en');
+
+    const empty = new Map<string, string[]>();
+    const rowsBu = reviewText('这道题不（bu2）对', 'Standard Chinese (Beijing)', empty, empty);
+    expect(rowsBu.map((r) => r.word)).toEqual(['这', '道', '题', '不', '对']);
+    expect(rowsBu[3].explicitReading).toBe(true);
+    expect(rowsBu[3].explicitAnnotation).toBe('bu2');
+    expect(rowsBu[3].ipa).toMatch(/˧˥$/u);
+    expect(sandhiSuggestions(rowsBu)[3]).toBeUndefined();
+
+    const rowsBank = reviewText('去银行（hang2）行不行？', 'Standard Chinese (Beijing)', empty, empty);
+    expect(rowsBank.map((r) => r.word)).toEqual(['去', '银', '行', '行', '不', '行']);
+    expect(rowsBank[2].explicitReading).toBe(true);
+    expect(rowsBank[2].explicitAnnotation).toBe('hang2');
+    expect(rowsBank[2].ipa).toMatch(/^x/u); // hang2 starts with /x/, NOT xing2 /ɕ/!
+    expect(rowsBank[2].ipa).toMatch(/˧˥$/u);
+
+    // Pure tone digit and tone-marked pinyin also resolve cleanly
+    const rowsToneOnly = reviewText('这道题不(2)对', 'Standard Chinese (Beijing)', empty, empty);
+    expect(rowsToneOnly[3].explicitAnnotation).toBe('2');
+    expect(rowsToneOnly[3].ipa).toMatch(/˧˥$/u);
+
+    const rowsToneMark = reviewText('去银行（háng）行不行？', 'Standard Chinese (Beijing)', empty, empty);
+    expect(rowsToneMark[2].explicitAnnotation).toBe('hang2');
+    expect(rowsToneMark[2].ipa).toMatch(/^x.*˧˥$/u);
+
+    // Mixed prosody runs preserve explicit annotations when forwarding to Text2Prosody-Lite
+    const mixedRuns = extractMixedProsodyRuns([
+      { word: '银', language: 'zh', pause: 0, eligible: true, groupKey: 'plain' },
+      { word: '行', language: 'zh', explicitAnnotation: 'hang2', pause: 0, eligible: true, groupKey: 'plain' },
+      { word: 'open', language: 'en', pause: 0, eligible: true, groupKey: 'plain' },
+    ]);
+    expect(mixedRuns).toHaveLength(1);
+    expect(mixedRuns[0].text).toBe('银行(hang2) open');
+
+    // Ordinary prose / English parentheses are NOT misidentified as pinyin annotations
+    const rowsProse = reviewText('今天（周三）很开心', 'Standard Chinese (Beijing)', empty, empty);
+    expect(rowsProse.map((r) => r.word)).toEqual(['今', '天', '周', '三', '很', '开', '心']);
+    const rowsEnParen = reviewText('银行(world)', 'Standard Chinese (Beijing)', empty, empty);
+    expect(rowsEnParen.map((r) => r.word)).toEqual(['银', '行', 'world']);
+    expect(rowsEnParen[2].language).toBe('en');
   });
 });

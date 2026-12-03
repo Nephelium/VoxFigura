@@ -501,14 +501,14 @@ export function createInitialProject(): VcProject {
         kind: 'tract',
         z_index: 10,
         visible: true,
-        keys: { transform: [{ t_smp: 0, x: 50, y: 46, scale: 1, opacity: 1 }] },
+        keys: { base_transform: [{ t_smp: 0, x: 46, y: 46, scale: 1, opacity: 1 }] },
       },
       layer_v2_sprite: {
         id: 'layer_v2_sprite',
         kind: 'sprite',
         z_index: 20,
         visible: true,
-        keys: { transform: [{ t_smp: 0, x: 84, y: 74, scale: 0.9, opacity: 1 }] },
+        keys: { base_transform: [{ t_smp: 0, x: 82, y: 72, scale: 0.92, opacity: 1 }] },
       },
       layer_v3_sub: {
         id: 'layer_v3_sub',
@@ -546,6 +546,8 @@ interface HistorySnapshot {
   label: string;
   projectJson: string;
   assetIds: string[];
+  /** Reference IDs into the bounded NLE heavy motion-blob pool (avoids duplicating dense 50 Hz matrices across 100 undo slots) */
+  nleBlobRefs?: string[];
   activeClipId: string;
   activeVoiceId: string;
   tractParams: Record<TractParamName, number>;
@@ -1103,7 +1105,74 @@ function createWorkbenchStore(): WorkbenchStore {
   const redoStack = ref<HistorySnapshot[]>([]);
   const editedAudioCache = new Map<string, AudioBuffer>();
   const editedAudioIds = new WeakMap<AudioBuffer, string>();
+  const snapshotNleBlobPool = new Map<string, string>();
+  const NLE_BLOB_PREFIX = '__vc_nle_blob__:';
   let editedAudioSeq = 0;
+
+  const hashBlobString = (raw: string): string => {
+    let h1 = 0x811c9dc5;
+    let h2 = 0x9e3779b9;
+    for (let i = 0; i < raw.length; i++) {
+      const code = raw.charCodeAt(i);
+      h1 = Math.imul(h1 ^ code, 0x01000193);
+      h2 = Math.imul(h2 ^ code, 0x85ebca6b);
+    }
+    return `${raw.length}_${(h1 >>> 0).toString(36)}_${(h2 >>> 0).toString(36)}`;
+  };
+
+  const serializeProjectForSnapshot = (proj: VcProject): { projectJson: string; nleBlobRefs?: string[] } => {
+    const bg = stageLayer(proj, 'v0');
+    const meta = bg?.keys?.nle_meta;
+    if (!bg || !Array.isArray(meta) || !meta.some(entry => typeof entry.frame === 'string' && entry.frame.length > 2048)) {
+      return { projectJson: JSON.stringify(proj) };
+    }
+    const refs: string[] = [];
+    const compactedMeta = meta.map(entry => {
+      const frame = entry.frame;
+      if (typeof frame !== 'string' || frame.length <= 2048) return entry;
+      let key = hashBlobString(frame);
+      while (snapshotNleBlobPool.has(key) && snapshotNleBlobPool.get(key) !== frame) {
+        key += '_c';
+      }
+      snapshotNleBlobPool.set(key, frame);
+      refs.push(key);
+      return { ...entry, frame: NLE_BLOB_PREFIX + key };
+    });
+    const compactedProject: VcProject = {
+      ...proj,
+      layers: {
+        ...proj.layers,
+        [bg.id]: {
+          ...bg,
+          keys: {
+            ...(bg.keys ?? {}),
+            nle_meta: compactedMeta,
+          },
+        },
+      },
+    };
+    return { projectJson: JSON.stringify(compactedProject), nleBlobRefs: refs };
+  };
+
+  const hydrateProjectFromSnapshot = (rawJson: string): VcProject => {
+    const restored = JSON.parse(rawJson) as VcProject;
+    const bg = stageLayer(restored, 'v0');
+    const meta = bg?.keys?.nle_meta;
+    if (bg && Array.isArray(meta)) {
+      bg.keys = {
+        ...(bg.keys ?? {}),
+        nle_meta: meta.map(entry => {
+          if (typeof entry.frame === 'string' && entry.frame.startsWith(NLE_BLOB_PREFIX)) {
+            const key = entry.frame.slice(NLE_BLOB_PREFIX.length);
+            const resolved = snapshotNleBlobPool.get(key);
+            if (resolved !== undefined) return { ...entry, frame: resolved };
+          }
+          return entry;
+        }),
+      };
+    }
+    return restored;
+  };
 
   const registerEditedAudioId = (buf: AudioBuffer | null): string | null => {
     if (!buf) return null;
@@ -1118,15 +1187,22 @@ function createWorkbenchStore(): WorkbenchStore {
 
   const pruneEditedAudioCache = (): void => {
     const liveIds = new Set<string>();
+    const liveBlobRefs = new Set<string>();
     if (editedAnnotationAudio.value) {
       const curId = editedAudioIds.get(editedAnnotationAudio.value);
       if (curId) liveIds.add(curId);
     }
     for (const snap of [...undoStack.value, ...redoStack.value]) {
       if (snap.editedAnnotationAudioId) liveIds.add(snap.editedAnnotationAudioId);
+      if (snap.nleBlobRefs) {
+        for (const refKey of snap.nleBlobRefs) liveBlobRefs.add(refKey);
+      }
     }
     for (const id of Array.from(editedAudioCache.keys())) {
       if (!liveIds.has(id)) editedAudioCache.delete(id);
+    }
+    for (const key of Array.from(snapshotNleBlobPool.keys())) {
+      if (!liveBlobRefs.has(key)) snapshotNleBlobPool.delete(key);
     }
   };
 
@@ -1135,17 +1211,21 @@ function createWorkbenchStore(): WorkbenchStore {
   const undoCount = computed(() => undoStack.value.length);
   const redoCount = computed(() => redoStack.value.length);
 
-  const captureSnapshot = (label: string): HistorySnapshot => ({
-    label,
-    activeClipId: activeClipId.value,
-    activeVoiceId: activeVoiceId.value,
-    projectJson: JSON.stringify(project.value),
-    assetIds: Object.keys(project.value.assets),
-    tractParams: { ...currentTractParams.value },
-    tractExtras: cloneTractExtras(currentTractExtras.value),
-    glottisParams: { ...currentGlottisParams.value },
-    editedAnnotationAudioId: registerEditedAudioId(editedAnnotationAudio.value),
-  });
+  const captureSnapshot = (label: string): HistorySnapshot => {
+    const { projectJson, nleBlobRefs } = serializeProjectForSnapshot(project.value);
+    return {
+      label,
+      activeClipId: activeClipId.value,
+      activeVoiceId: activeVoiceId.value,
+      projectJson,
+      nleBlobRefs,
+      assetIds: Object.keys(project.value.assets),
+      tractParams: { ...currentTractParams.value },
+      tractExtras: cloneTractExtras(currentTractExtras.value),
+      glottisParams: { ...currentGlottisParams.value },
+      editedAnnotationAudioId: registerEditedAudioId(editedAnnotationAudio.value),
+    };
+  };
 
   const getRestorableAssetIds = (): Set<string> => {
     const ids = new Set(Object.keys(project.value.assets));
@@ -1158,7 +1238,7 @@ function createWorkbenchStore(): WorkbenchStore {
   const restoreSnapshot = (snap: HistorySnapshot): void => {
     // Keep revision strictly monotonic across undo/redo to prevent ABA proposal conflicts
     const nextRevision = project.value.revision + 1;
-    const restored = JSON.parse(snap.projectJson) as VcProject;
+    const restored = hydrateProjectFromSnapshot(snap.projectJson);
     restored.revision = nextRevision;
     project.value = restored;
     activeClipId.value = snap.activeClipId;
@@ -1790,6 +1870,13 @@ function createWorkbenchStore(): WorkbenchStore {
           if (!Number.isSafeInteger(j.seed)) {
             return { ok: false, error: { code: 'validation_error', hint: '字幕角度抖动种子须为整数' } };
           }
+        }
+        const validHexColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim());
+        if (p.text_color !== undefined && !validHexColor(p.text_color)) {
+          return { ok: false, error: { code: 'validation_error', hint: '字幕文字颜色须为 6 位十六进制色值（如 #eef2ff）' } };
+        }
+        if (p.highlight_color !== undefined && !validHexColor(p.highlight_color)) {
+          return { ok: false, error: { code: 'validation_error', hint: '字幕高亮颜色须为 6 位十六进制色值（如 #79aaff）' } };
         }
         const prevMode = layer.style.reveal_mode;
         Object.assign(layer.style, p);

@@ -14,7 +14,7 @@ export const ExploreWorkspace = defineAsyncComponent(() => import('./ExploreLabV
 export const editionGuideModule = EXPLORE_GUIDE_MODULE;
 export const editionTourDefinition = EXPLORE_TOUR_DEFINITION;
 export const editionDisplayLabel = '知乎黑客松参赛版（含探索实验室与赛事素材）';
-export const editionIsolationNote = '同一套前端与内核代码通过构建时别名 @vocalcut/edition 输出面向不同场景的构建产物：公开版（通用科研与排版导出）、群友版（保留本地署名）与知乎黑客松参赛版（新增知乎探索首屏与刘看山互动展示），三版共享全部声学核心、发音卡工坊与本地引擎。';
+export const editionIsolationNote = '同一套前端与内核代码通过构建时别名 @vocalcut/edition 输出开源版与知乎黑客松参赛版两个构建产物：开源版面向通用科研与发音卡导出，参赛版额外提供知乎探索首屏与刘看山互动展示，两版共享全部声学核心、发音卡工坊与本地引擎。';
 export const editionCorpusBoundary = '第三方公开语料不随仓再分发原音频；知乎与刘看山素材仅限参赛版展示，登记于 DISCLOSURE.md。';
 export const cardOptions: CardOptions = {
   ...brandedCard,

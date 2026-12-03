@@ -36,8 +36,9 @@ function cliError(stdout) {
   return 'CLI_UNAVAILABLE';
 }
 
-export async function readLocalZhihu(req, command, query, count) {
+export async function readLocalZhihu(req, command, query, count, signal) {
   if (!canReuseLocalZhihu(req)) return { ok: false, fallback: true, code: 'NO_SECRET' };
+  if (signal?.aborted) return { ok: false, fallback: true, code: 'ABORTED' };
   let flags;
   if (command === 'search' && typeof query === 'string' && query.length <= 320 && query.trim() &&
       !/[\u0000-\u001f\u007f]/u.test(query) && Number.isInteger(count) && count >= 1 && count <= 10) {
@@ -54,14 +55,17 @@ export async function readLocalZhihu(req, command, query, count) {
   } catch {
     return { ok: false, fallback: true, code: 'NO_SECRET' };
   }
+  if (signal?.aborted) return { ok: false, fallback: true, code: 'ABORTED' };
   try {
     const { stdout } = await runFile(cli, [...flags, '--timeout=10s'], {
       encoding: 'utf8', windowsHide: true, shell: false, timeout: 14000, maxBuffer: 2 * 1024 * 1024,
+      ...(signal ? { signal } : {}),
     });
     const data = JSON.parse(stdout);
     if (Number(data?.Code) !== 0 || !data?.Data) return { ok: false, fallback: true, code: cliError(stdout) };
     return { ok: true, fallback: false, source: 'zhihu-local-cli', data };
   } catch (error) {
+    if (signal?.aborted) return { ok: false, fallback: true, code: 'ABORTED' };
     return { ok: false, fallback: true, code: cliError(error?.stdout) };
   }
 }

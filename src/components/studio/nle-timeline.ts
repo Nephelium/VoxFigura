@@ -72,6 +72,93 @@ export function stageVisualLaneCount(project: VcProject, track: StageVisualTrack
   return Number.isSafeInteger(count) && count >= 1 && count <= MAX_VISUAL_LANES ? count : 1;
 }
 
+export function transformKeyForLane(lane = 0): string {
+  return lane > 0 ? `transform_lane_${lane}` : 'transform';
+}
+
+export function baseTransformKeyForLane(lane = 0): string {
+  return lane > 0 ? `base_transform_lane_${lane}` : 'base_transform';
+}
+
+export function readVisualLaneHidden(layer: VcProject['layers'][string] | undefined): Set<number> {
+  const raw = layer?.keys?.nle_hidden_lanes?.[0]?.frame;
+  if (!raw) return new Set();
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((n): n is number => Number.isSafeInteger(n) && n > 0 && n < MAX_VISUAL_LANES));
+  } catch {
+    return new Set();
+  }
+}
+
+export function visualLaneHiddenKeys(hidden: Iterable<number>): VisualLayerKeyframe[] {
+  const list = [...new Set([...hidden].filter(n => Number.isSafeInteger(n) && n > 0 && n < MAX_VISUAL_LANES))].sort((a, b) => a - b);
+  return list.length ? [{ t_smp: 0, frame: JSON.stringify(list) }] : [];
+}
+
+export function removeVisualLaneFromProject(
+  project: VcProject,
+  clips: readonly NleClip[],
+  track: StageVisualTrack,
+  lane: number,
+): { nextClips: NleClip[]; removedCount: number } | null {
+  const layer = stageLayer(project, track);
+  const count = stageVisualLaneCount(project, track);
+  if (!layer || !Number.isSafeInteger(lane) || lane <= 0 || lane >= count) return null;
+
+  let removedCount = 0;
+  const nextClips: NleClip[] = [];
+  for (const clip of clips) {
+    if (clip.track === track) {
+      const clipLane = clip.visualLane ?? 0;
+      if (clipLane === lane) {
+        removedCount++;
+        continue;
+      }
+      if (clipLane > lane) {
+        const shifted = clipLane - 1;
+        nextClips.push({ ...clip, visualLane: shifted > 0 ? shifted : undefined });
+        continue;
+      }
+    }
+    nextClips.push(clip);
+  }
+
+  const nextKeys: Record<string, VisualLayerKeyframe[]> = { ...(layer.keys ?? {}) };
+  nextKeys.nle_lanes = count - 1 > 1 ? [{ t_smp: 0, frame: String(count - 1) }] : [];
+  const hidden = readVisualLaneHidden(layer);
+  const remappedHidden: number[] = [];
+  for (const h of hidden) {
+    if (h === lane) continue;
+    remappedHidden.push(h > lane ? h - 1 : h);
+  }
+  nextKeys.nle_hidden_lanes = visualLaneHiddenKeys(remappedHidden);
+
+  for (let i = lane; i < count; i++) {
+    const curT = transformKeyForLane(i);
+    const curB = baseTransformKeyForLane(i);
+    if (i + 1 < count) {
+      const nextT = transformKeyForLane(i + 1);
+      const nextB = baseTransformKeyForLane(i + 1);
+      if (nextKeys[nextT]) nextKeys[curT] = nextKeys[nextT];
+      else delete nextKeys[curT];
+      if (nextKeys[nextB]) nextKeys[curB] = nextKeys[nextB];
+      else delete nextKeys[curB];
+    } else {
+      delete nextKeys[curT];
+      delete nextKeys[curB];
+    }
+  }
+
+  layer.keys = nextKeys;
+  const bg = stageLayer(project, 'v0');
+  if (bg) {
+    bg.keys = { ...(bg.keys ?? {}), nle_meta: timelineKeys(nextClips) };
+  }
+  return { nextClips, removedCount };
+}
+
 function defaultTimeline(project: VcProject, clipId: string): NleClip[] {
   const phrase = project.clips[clipId];
   if (!phrase || phrase.end_smp <= phrase.start_smp) return [];

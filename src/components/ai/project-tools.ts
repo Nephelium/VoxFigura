@@ -9,8 +9,9 @@ import type { WorkbenchCommand, WorkbenchStore } from '@/stores/workbench';
 import { compileArrangement } from '@/components/studio/arranger-compile';
 import { arrangerDampingRate } from '@/components/studio/arranger-pitch';
 import { timelineOfScore } from '@/components/studio/arranger-score';
-import { readTimeline, stageLayer, timelineKeys, type NleClip } from '@/components/studio/nle-timeline';
+import { isStageVocalTrack, readTimeline, stageAudioSettings, stageLayer, timelineKeys, type NleClip } from '@/components/studio/nle-timeline';
 import { placementCollision } from '@/components/studio/nle-edit';
+import { voiceCompanionClips } from '@/components/studio/stage-voice-clips';
 import { mediaUrl, sessionMedia } from '@/components/studio/studio-media';
 
 export type ToolArgs = Record<string, unknown>;
@@ -342,7 +343,11 @@ export function placeMedia(args: ToolArgs, context: ToolContext): WorkbenchComma
   if (!mediaUrl(asset)) throw new Error('该素材尚未关联，请重新导入原文件');
   const layer = stageLayer(project, 'v0');
   if (!layer) throw new Error('工程缺少背景图层，无法写入剪辑序列');
-  const track = asset.kind === 'audio' ? 'a2' : asset.kind === 'video' ? 'v0' : 'v2';
+  const audioTracks = stageAudioSettings(project);
+  const defaultVocalTrack = audioTracks.find(t => t.id === 'a2')?.id
+    ?? audioTracks.find(t => isStageVocalTrack(t.id))?.id
+    ?? 'a1';
+  const track = asset.kind === 'audio' ? defaultVocalTrack : asset.kind === 'video' ? 'v0' : 'v2';
   const start = args.at_ms === undefined ? context.playheadSmp : msToSamples(Number(args.at_ms));
   const duration = asset.duration_smp ?? Math.max(SAMPLE_RATE_HZ, store.durationSmp.value);
   const end = start + duration;
@@ -351,16 +356,13 @@ export function placeMedia(args: ToolArgs, context: ToolContext): WorkbenchComma
   const label = baseName(asset.path);
   const phrase = Object.values(project.clips).find(c => c.asset_id === id);
   const clip: NleClip = {
-    id: crypto.randomUUID(), track, label, startSmp: start, endSmp: end, sourceStartSmp: 0, assetId: id, phraseId: phrase?.id,
+    id: crypto.randomUUID(), track, label, startSmp: start, endSmp: end, sourceStartSmp: 0, sourceLength: duration, assetId: id, phraseId: phrase?.id,
   };
   if (clips.some(c => c.track === track && c.assetId === id && c.startSmp === start)) throw new Error('同一素材已排在该图层的同一时刻');
   const placed = [...clips, clip];
-  if (track === 'a2' && phrase?.syllable_order.length) {
-    placed.push({ ...clip, id: crypto.randomUUID(), track: 'v3', assetId: undefined, sourceStartSmp: phrase.start_smp });
-  }
-  const transfer = sessionMedia.get(id)?.transferred;
-  if (track === 'a2' && transfer) {
-    placed.push({ ...clip, id: crypto.randomUUID(), track: 'v1', sourceLength: duration, poseFrames: transfer.frames, m27RowsPa: transfer.rowsPa });
+  if (isStageVocalTrack(track)) {
+    const transfer = sessionMedia.get(id)?.transferred;
+    placed.push(...voiceCompanionClips(clip, phrase, transfer?.frames ?? [], transfer?.rowsPa));
   }
   const collision = placementCollision(clips, placed);
   if (collision) throw new Error(`与 ${collision.track.toUpperCase()} 的「${collision.label}」重叠，请换一个时间位置`);

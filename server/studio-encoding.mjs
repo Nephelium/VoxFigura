@@ -24,13 +24,49 @@ const transcodes = {
   flac: ['flac','flac','audio/flac'], mp3:['libmp3lame','mp3','audio/mpeg'],
   m4a:['aac','ipod','audio/mp4'], wav:['pcm_s16le','wav','audio/wav'],
 };
+const MAX_STDERR_BYTES = 4096;
+
+class PayloadTooLargeError extends Error {
+  constructor(message = '输入超出编码容量') {
+    super(message);
+    this.statusCode = 413;
+  }
+}
+
+function summarizeFfmpegStderr(raw) {
+  const cleaned = raw
+    .replace(/[\r\n]+/g, ' | ')
+    .replace(/[A-Za-z]:\\[^\s|]+/g, '<path>')
+    .replace(/\/(?:tmp|var|Users|home)\/[^\s|]+/g, '<path>')
+    .trim();
+  if (!cleaned) return '';
+  return cleaned.length > 260 ? cleaned.slice(-260) : cleaned;
+}
+
 function run(args, pipeInput = false) {
   const child = spawn(process.env.VOCALCUT_FFMPEG || 'ffmpeg',['-hide_banner','-loglevel','error','-y',...args],
-    {windowsHide:true,stdio:[pipeInput ? 'pipe':'ignore','ignore','ignore']});
+    {windowsHide:true,stdio:[pipeInput ? 'pipe':'ignore','ignore','pipe']});
   child.stdin?.on('error',()=>{});
+  const stderrChunks = [];
+  let stderrBytes = 0;
+  child.stderr?.on('data', chunk => {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    stderrChunks.push(buf);
+    stderrBytes += buf.length;
+    while (stderrBytes > MAX_STDERR_BYTES && stderrChunks.length > 1) {
+      stderrBytes -= stderrChunks.shift().length;
+    }
+  });
   const done = new Promise((resolve,reject) => {
     child.once('error',()=>reject(new Error('无法启动本机 FFmpeg')));
-    child.once('close',code => code === 0 ? resolve() : reject(new Error('FFmpeg 编码未完成')));
+    child.once('close',code => {
+      if (code === 0) {
+        resolve();
+        return;
+      }
+      const detail = summarizeFfmpegStderr(Buffer.concat(stderrChunks).toString('utf8'));
+      reject(new Error(detail ? `FFmpeg 编码未完成（${detail}）` : 'FFmpeg 编码未完成'));
+    });
   });
   done.catch(()=>{});
   return {child,done};
@@ -72,7 +108,7 @@ function limited(max) {
   let size=0;
   return new Transform({transform(chunk,encoding,cb) {
     size+=chunk.length;
-    cb(size>max ? new Error('输入超出编码容量') : null,chunk);
+    cb(size>max ? new PayloadTooLargeError('输入超出编码容量上限') : null,chunk);
   }});
 }
 
@@ -180,6 +216,7 @@ async function receiveMix(req, wav, digest) {
 }
 async function dispose(id,job) {
   if (jobs.get(id)!==job) return;
+  job.disposed = true;
   jobs.delete(id);clearTimeout(job.timer);
   job.child.kill();job.mux?.kill();
   await Promise.all([job.done.catch(()=>{}), job.muxDone?.catch(()=>{})]);
@@ -213,7 +250,10 @@ async function audio(req,res,url) {
     await Promise.all([pipeline(req,limited(768*1024*1024),runner.child.stdin),runner.done]);
     if (!res.destroyed) await sendFile(res,output,mime);
   } catch (e) {
-    if (!res.headersSent && !res.destroyed) json(res, 500, { hint: e instanceof Error ? e.message : '音频转码失败' });
+    if (!res.headersSent && !res.destroyed) {
+      const status = e instanceof PayloadTooLargeError ? 413 : 500;
+      json(res, status, { hint: e instanceof Error ? e.message : '音频转码失败' });
+    }
   } finally {
     res.off('close', onClose);
     runner?.child.kill();
@@ -223,6 +263,16 @@ async function audio(req,res,url) {
 }
 export async function studioEncoding(req,res,url) {
   const path=url.pathname;
+  if(req.method==='GET' && path==='/api/studio/encoder') {
+    const fps = Number(url.searchParams.get('fps') || 60);
+    if(![30,60].includes(fps)) return json(res,400,{hint:'请选择 30 或 60 fps'});
+    try {
+      const encoder = await pickMovieEncoder(fps);
+      return json(res, 200, { encoder: encoder.name, encoderLabel: encoder.label });
+    } catch (e) {
+      return json(res, 500, { hint: e instanceof Error ? e.message : '编码器检测失败' });
+    }
+  }
   if(req.method==='POST' && path==='/api/studio/audio') return audio(req,res,url);
   if(req.method==='POST' && path==='/api/studio/movie') {
     const fps=Number(url.searchParams.get('fps'));
@@ -237,7 +287,7 @@ export async function studioEncoding(req,res,url) {
       const video = join(dir, 'video.mp4');
       const task = run(['-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'mjpeg',
         '-i', 'pipe:0', '-an', ...encoderArguments(encoder), video], true);
-      const job = { ...task, dir, video, frame: 0, batches: new Map(), busy: false,
+      const job = { ...task, dir, video, frame: 0, batches: new Map(), busy: false, disposed: false,
         timer: undefined, mux: undefined, muxDone: undefined, finishKey: undefined, output: undefined };
       jobs.set(id, job);
       renew(id, job);
@@ -251,6 +301,7 @@ export async function studioEncoding(req,res,url) {
   if(!job) return json(res,404,{hint:'导出任务不存在或已取消'});
   if(req.method==='DELETE') {await dispose(id,job);return json(res,200,{ok:true});}
   if(req.method!=='POST') return json(res,405,{hint:'该编码接口只接收 POST'});
+  if(job.disposed) { req.resume(); return json(res,404,{hint:'导出任务已取消'}); }
   if(job.busy) { req.resume(); return json(res,409,{hint:'编码任务正在处理另一批帧',retryable:true}); }
   job.busy=true;renew(id,job);
   try {
@@ -270,19 +321,26 @@ export async function studioEncoding(req,res,url) {
     if(withSound) {
       let valid;
       try { valid = await receiveMix(req,wav,digest); }
-      catch {
+      catch (err) {
+        if (err instanceof PayloadTooLargeError) {
+          if (!res.destroyed) json(res, 413, { hint: '混音文件超出 768 MiB 编码容量上限，请缩短导出区间' });
+          return;
+        }
         if(!res.destroyed) json(res,408,{hint:'混音传输中断，可以重传'});
         return;
       }
       if(!valid) return json(res,422,{hint:'混音校验失败，未封装成片'});
     }
+    if (job.disposed) return;
     job.finishKey = key;
     job.child.stdin.end();
     await job.done;
+    if (job.disposed) return;
     const mux=run(['-i',job.video,...(withSound?['-f','wav','-i',wav,'-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','256k']:[]),'-c:v','copy','-movflags','+faststart',output]);
     job.mux=mux.child;
     job.muxDone=mux.done;
     await mux.done;
+    if (job.disposed) return;
     job.output = output;
     if (!res.destroyed) {
       try { await sendFile(res,output,'video/mp4'); } catch { /* Finished file remains available for download retry. */ }
@@ -292,6 +350,6 @@ export async function studioEncoding(req,res,url) {
     if(!res.headersSent && !res.destroyed) json(res,500,{hint:e.message || '成片导出失败'});
   } finally {
     job.busy=false;
-    if (jobs.get(id) === job) renew(id,job);
+    if (jobs.get(id) === job && !job.disposed) renew(id,job);
   }
 }

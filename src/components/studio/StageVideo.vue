@@ -1,17 +1,25 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
-const props = defineProps<{ src: string; timeSmp: number; playing: boolean; muted: boolean }>();
+const props = defineProps<{ src: string; timeSmp: number; playing: boolean; muted: boolean; headless?: boolean }>();
+const emit = defineEmits<{ frame: [source: HTMLVideoElement | HTMLCanvasElement | null] }>();
 const video = ref<HTMLVideoElement | null>(null);
 const canvas = ref<HTMLCanvasElement | null>(null);
 let raf = 0;
 let unmounted = false;
 function draw() {
-  const media = video.value, surface = canvas.value;
-  if (!media || !surface || !media.videoWidth || media.readyState < 2) return;
+  const media = video.value;
+  if (!media || !media.videoWidth || media.readyState < 2) return;
+  if (props.headless) {
+    emit('frame', media);
+    return;
+  }
+  const surface = canvas.value;
+  if (!surface) return;
   const ratio = Math.min(1, (props.playing ? 1920 : 1280) / media.videoWidth, (props.playing ? 1080 : 720) / media.videoHeight);
   const w = Math.round(media.videoWidth * ratio), h = Math.round(media.videoHeight * ratio);
   if (surface.width !== w || surface.height !== h) { surface.width = w; surface.height = h; }
   surface.getContext('2d')?.drawImage(media, 0, 0, w, h);
+  emit('frame', surface);
 }
 function animate() {
   cancelAnimationFrame(raf);
@@ -43,6 +51,7 @@ onBeforeUnmount(() => {
   unmounted = true;
   cancelAnimationFrame(raf);
   raf = 0;
+  emit('frame', null);
   const media = video.value;
   if (media) {
     if (!media.paused) media.pause();
@@ -50,11 +59,17 @@ onBeforeUnmount(() => {
     media.load();
   }
 });
+defineExpose({
+  getFrameSource: (): HTMLVideoElement | null => {
+    const media = video.value;
+    return media && media.videoWidth > 0 && media.readyState >= 2 ? media : null;
+  },
+});
 </script>
 <template>
   <div>
     <video ref="video" hidden :src="src" :muted="muted" playsinline preload="auto" @loadedmetadata="sync" @loadeddata="onMediaReady" @canplay="onMediaReady" @playing="animate" @seeked="draw" />
-    <canvas ref="canvas" aria-label="视频背景画面" />
+    <canvas v-if="!headless" ref="canvas" aria-label="视频背景画面" />
   </div>
 </template>
 <style scoped>canvas { width: 100%; height: 100%; object-fit: cover; }</style>

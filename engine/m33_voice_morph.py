@@ -945,7 +945,19 @@ def apply_m33_preset_phonation_morph(
         phys_out[:, M33_INDEX["FL"]] = ((1.0 - w_eff) * phys_in[:, M33_INDEX["FL"]] + w_eff * fl_target).astype(np.float32)
         phys_out[:, M33_INDEX["SHIM"]] = ((1.0 - w_eff) * phys_in[:, M33_INDEX["SHIM"]] + w_eff * shim_target).astype(np.float32)
 
-        f0_jitter_ratio = float(preset_dict.get("f0_jitter_ratio") or 0.0)
+        # Single-source jitter contract (MODEL_INTERFACE_SPEC.md §7.2):
+        # When active Tract2Vox-Lite is V3.2-Clean (`v3_clean_nsf`), GlottisNSF24kV3 handles organic
+        # 100 Hz micro-jitter internally; skip redundant 50 Hz F0 sine-wave wobble!
+        skip_dup_jitter = False
+        try:
+            from m33_onnx_runtime import get_nsf_params, resolve_m33_model_paths
+            nsf_p = resolve_m33_model_paths().get("vocoder_nsf")
+            if nsf_p is not None and bool(get_nsf_params(nsf_p).get("v3_clean_nsf", False)):
+                skip_dup_jitter = True
+        except Exception:
+            skip_dup_jitter = False
+
+        f0_jitter_ratio = 0.0 if skip_dup_jitter else float(preset_dict.get("f0_jitter_ratio") or 0.0)
         if f0_jitter_ratio > 1e-4 and irreg > 1e-4:
             t_sec = np.arange(n_frames, dtype=np.float64) / float(config.fps)
             j_gate = (w_smooth * np.minimum(voiced_gate / 0.75, 1.0)).astype(np.float64) if config.enable_voicing_gate else w_smooth.astype(np.float64)

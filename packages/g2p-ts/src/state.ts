@@ -39,11 +39,150 @@ const data=rawData as RawData;
 if(data.schema_version!=='m13-ipa-data/1'||data.row_count!==data.rows.length||data.columns.length!==3+mappingStandards.length||mappingStandards.some(name=>!data.columns.includes(name)))throw displayError(displayMessage('modules.mandarin-ipa.text.eef49d1a8309'));
 const standardColumn=new Map<MappingStandard,number>(mappingStandards.map(name=>[name,data.columns.indexOf(name)-3]));
 const index=new Map<string,IpaEntry[]>();
+const pinyinToneIndex=new Map<string,IpaEntry>();
+const pinyinBaseIndex=new Map<string,IpaEntry>();
+const validMandarinPinyins=new Set<string>();
+const normPinyinKey=(py:string)=>py.trim().toLowerCase().replace(/u:/g,'ü').replace(/v/g,'ü');
 for(const row of data.rows){
   const char=String(row[0]??''),entry:IpaEntry={tone:Number(row[1]),pinyin:String(row[2]??''),values:row.slice(3).map(value=>value==null?null:String(value))};
   const entries=index.get(char);if(entries)entries.push(entry);else index.set(char,[entry]);
+  const pyKey=normPinyinKey(entry.pinyin);
+  if(pyKey){
+    validMandarinPinyins.add(pyKey);
+    const ptKey=`${pyKey}:${entry.tone}`;
+    if(!pinyinToneIndex.has(ptKey))pinyinToneIndex.set(ptKey,entry);
+    if(!pinyinBaseIndex.has(pyKey))pinyinBaseIndex.set(pyKey,entry);
+  }
 }
 export function mandarinCharacters(): readonly string[] { return [...index.keys()]; }
+
+export interface MandarinParenAnnotation {
+  pinyin?: string;
+  /** Standard Mandarin tone number: 1..4 for lexical tones, 0 for neutral tone (5/0). */
+  tone?: number;
+  /** Canonical ASCII/Unicode annotation passed to Text2Prosody-Lite (e.g. `bu2`, `hang2`, `bu5`, `2`). */
+  canonical: string;
+}
+
+const PINYIN_TONE_MARK_DECODE: Record<string, readonly [string, number]> = {
+  ā: ['a', 1], á: ['a', 2], ǎ: ['a', 3], à: ['a', 4],
+  ē: ['e', 1], é: ['e', 2], ě: ['e', 3], è: ['e', 4],
+  ī: ['i', 1], í: ['i', 2], ǐ: ['i', 3], ì: ['i', 4],
+  ō: ['o', 1], ó: ['o', 2], ǒ: ['o', 3], ò: ['o', 4],
+  ū: ['u', 1], ú: ['u', 2], ǔ: ['u', 3], ù: ['u', 4],
+  ǖ: ['ü', 1], ǘ: ['ü', 2], ǚ: ['ü', 3], ǜ: ['ü', 4],
+};
+const MANDARIN_TONE_CHAO: Record<number, string> = { 0: '', 1: '˥', 2: '˧˥', 3: '˨˩˦', 4: '˥˩' };
+
+/**
+ * Parse an inline Hanzi parenthetical reading/tone override such as `bu2`, `hang2`, `háng`, `nv3`, `2`, `0`, `5`.
+ * Returns `null` for ordinary prose or English words so normal parenthetical text is never touched.
+ */
+export function parseMandarinParenAnnotation(rawInner: string): MandarinParenAnnotation | null {
+  const trimmed = (rawInner ?? '').trim().toLowerCase();
+  if (!trimmed || trimmed.length > 10) return null;
+  if (/^[0-5]$/u.test(trimmed)) {
+    const rawDigit = Number(trimmed);
+    const tone = rawDigit === 5 ? 0 : rawDigit;
+    return { tone, canonical: String(rawDigit === 0 ? 5 : rawDigit) };
+  }
+  let toneFromMark: number | undefined;
+  let decoded = '';
+  for (const ch of trimmed) {
+    const hit = PINYIN_TONE_MARK_DECODE[ch];
+    if (hit) {
+      if (toneFromMark !== undefined) return null;
+      toneFromMark = hit[1];
+      decoded += hit[0];
+    } else {
+      decoded += ch;
+    }
+  }
+  const normalized = decoded.replace(/u:/g, 'ü');
+  const match = /^([a-züv]+)([0-5]?)$/u.exec(normalized);
+  if (!match) return null;
+  const [, rawSyl, toneStr] = match;
+  if (toneFromMark !== undefined && toneStr) return null;
+  const pyKey = normPinyinKey(rawSyl);
+  if (!validMandarinPinyins.has(pyKey)) return null;
+  const rawDigit = toneStr ? Number(toneStr) : toneFromMark;
+  const tone = rawDigit === undefined ? undefined : (rawDigit === 5 ? 0 : rawDigit);
+  const canonicalTone = tone === undefined ? '' : String(tone === 0 ? 5 : tone);
+  return {
+    pinyin: pyKey,
+    ...(tone !== undefined ? { tone } : {}),
+    canonical: `${pyKey}${canonicalTone}`,
+  };
+}
+
+/**
+ * Remove valid inline Hanzi parenthetical pinyin/tone annotations (`不（bu2）` -> `不`) for language classification.
+ */
+export function stripMandarinParenAnnotations(text: string): string {
+  return text.replace(
+    /(\p{Script=Han})(?:\(([^()]{1,10})\)|（([^（）]{1,10})）)/gu,
+    (full, han: string, half?: string, fullw?: string) =>
+      parseMandarinParenAnnotation(half ?? fullw ?? '') ? han : full,
+  );
+}
+
+/**
+ * Resolve an explicit inline reading/tone override for a single Han character into ordered IPA choices.
+ */
+export function resolveMandarinPinyinOverride(
+  char: string,
+  override: MandarinParenAnnotation,
+  standard: MappingStandard,
+): { primary: string; choices: string[]; canonical: string } | null {
+  const charEntries = index.get(char) ?? [];
+  const baseChoices = charEntries
+    .map((entry) => displayEntry(entry, standard, true))
+    .filter((v) => v && v !== '?');
+
+  let targetIpa: string | null = null;
+  let canonical = override.canonical;
+
+  if (override.pinyin) {
+    const pyKey = normPinyinKey(override.pinyin);
+    let tone = override.tone;
+    if (tone === undefined) {
+      const charMatch = charEntries.find((e) => normPinyinKey(e.pinyin) === pyKey);
+      tone = charMatch ? charMatch.tone : 1;
+      canonical = `${pyKey}${tone === 0 ? 5 : tone}`;
+    }
+    const exactChar = charEntries.find((e) => normPinyinKey(e.pinyin) === pyKey && e.tone === tone);
+    const exactGlobal = exactChar ?? pinyinToneIndex.get(`${pyKey}:${tone}`);
+    if (exactGlobal) {
+      const val = displayEntry(exactGlobal, standard, true);
+      if (val && val !== '?') targetIpa = val;
+    }
+    if (!targetIpa) {
+      const baseEntry = charEntries.find((e) => normPinyinKey(e.pinyin) === pyKey) ?? pinyinBaseIndex.get(pyKey);
+      if (baseEntry) {
+        const bare = displayEntry(baseEntry, standard, false);
+        if (bare && bare !== '?') {
+          targetIpa = `${bare}${MANDARIN_TONE_CHAO[tone] ?? ''}`;
+        }
+      }
+    }
+  } else if (override.tone !== undefined) {
+    const exactChar = charEntries.find((e) => e.tone === override.tone);
+    if (exactChar) {
+      const val = displayEntry(exactChar, standard, true);
+      if (val && val !== '?') targetIpa = val;
+    }
+    if (!targetIpa && charEntries.length > 0) {
+      const bare = displayEntry(charEntries[0], standard, false);
+      if (bare && bare !== '?') {
+        targetIpa = `${bare}${MANDARIN_TONE_CHAO[override.tone] ?? ''}`;
+      }
+    }
+  }
+
+  if (!targetIpa) return null;
+  const choices = [targetIpa, ...baseChoices.filter((c) => c !== targetIpa)];
+  return { primary: targetIpa, choices, canonical };
+}
 
 export const dataInventory=Object.freeze({
   schemaVersion:data.schema_version,sourcePath:data.source_path,sourceSha256:data.source_sha256,

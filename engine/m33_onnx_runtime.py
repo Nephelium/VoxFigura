@@ -865,12 +865,13 @@ def synthesize_glottis_nsf_v3_24k_np(
     f0_hz: np.ndarray,
     voiced: np.ndarray,
     *,
+    nsf_params: Optional[Dict[str, Any]] = None,
     seed: int = 20261203,
     jit_rand_100hz: Optional[np.ndarray] = None,
     shim_rand_table: Optional[np.ndarray] = None,
     w_noise: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray]:
-    """Pure-NumPy exact replica of `GlottisNSF24kV3` returning `(exc_har, exc_noi)` each `(T * 480,)` @ 24 kHz."""
+    """Pure-NumPy exact replica of `GlottisNSF24kV3` (V3.1 & V3.2-Clean) returning `(exc_har, exc_noi)` @ 24 kHz."""
     m = np.asarray(m33_norm, dtype=np.float32)
     f0 = np.asarray(f0_hz, dtype=np.float32).reshape(-1)
     v = np.asarray(voiced, dtype=np.float32).reshape(-1)
@@ -880,8 +881,16 @@ def synthesize_glottis_nsf_v3_24k_np(
         z = np.zeros(0, dtype=np.float32)
         return z, z
 
+    cfg = nsf_params or {}
+    v3_clean = bool(cfg.get("v3_clean_nsf", False))
+    w_imp_decay = float(cfg.get("w_imp_decay", 0.055 if v3_clean else 0.022))
+    jit_fl = float(cfg.get("jit_fl", 0.015 if v3_clean else 0.025))
+    jit_dp = float(cfg.get("jit_dp", 0.032 if v3_clean else 0.055))
+    jit_rescue = float(cfg.get("jit_rescue", 0.045 if v3_clean else 0.080))
+    jit_cap = float(cfg.get("jit_cap", 0.085 if v3_clean else 0.140))
+
     pr_01 = np.clip((m[:, M33_INDEX["PR"]] + 1.0) * 0.5, 0.0, 1.0)
-    ra_pos = np.clip(m[:, M33_INDEX["RA"]], 0.0, 1.0)
+    ra_raw = np.clip(m[:, M33_INDEX["RA"]], -1.0, 1.0)
     fl_01 = np.clip((m[:, M33_INDEX["FL"]] + 1.0) * 0.5, 0.0, 1.0)
     dp_01 = np.clip((m[:, M33_INDEX["DP"]] + 1.0) * 0.5, 0.0, 1.0)
     skew_m11 = np.clip(m[:, M33_INDEX["SKEW"]], -1.0, 1.0)
@@ -890,12 +899,12 @@ def synthesize_glottis_nsf_v3_24k_np(
 
     v_in = np.clip(v, 0.0, 1.0)
     creak_rescue = (
-        np.clip((dp_01 - 0.14) / 0.28, 0.0, 1.0)
-        * np.clip((ra_pos - 0.06) / 0.18, 0.0, 1.0)
+        np.clip((dp_01 - 0.10) / 0.16, 0.0, 1.0)
+        * np.clip((ra_raw - 0.10) / 0.18, 0.0, 1.0)
         * (pr_01 > 0.08).astype(np.float32)
     )
     v_eff = np.maximum(v_in, creak_rescue)
-    ra_drive = np.power(np.clip(ra_pos, 0.0, 1.0) + np.float32(1e-6), np.float32(0.75)) * (ra_pos > 0.02).astype(np.float32)
+    ra_drive = np.clip((ra_raw + 0.25) / 1.25, 0.0, 1.0)
     v_gate = np.clip(v_eff * ra_drive * (pr_01 > 0.02).astype(np.float32), 0.0, 1.0)
 
     f0_filled = _fill_unvoiced_f0_smooth_np(f0, v)
@@ -919,7 +928,11 @@ def synthesize_glottis_nsf_v3_24k_np(
     else:
         jit_rand_100hz = np.asarray(jit_rand_100hz, dtype=np.float32).reshape(-1)
     jit_up = np.clip(_upsample_linear_align_false(jit_rand_100hz, L), -2.0, 2.0)
-    jit_depth = np.clip(0.025 * np.clip(fl_up - 0.20, 0.0, 0.80) + 0.055 * dp_up + 0.08 * rescue_up, 0.0, 0.14)
+    jit_depth = np.clip(
+        jit_fl * np.clip(fl_up - 0.25, 0.0, 0.75) + jit_dp * dp_up + jit_rescue * rescue_up,
+        0.0,
+        jit_cap,
+    )
     f0_jit = np.clip(f0_up * (1.0 + jit_depth * jit_up), F0_WIDE_MIN, F0_WIDE_MAX).astype(np.float32)
 
     step_cycles = f0_jit.astype(np.float64) / float(SR_24K)
@@ -933,7 +946,7 @@ def synthesize_glottis_nsf_v3_24k_np(
     ks = np.arange(1, n_harm + 1, dtype=np.float32)
     w_modal = np.power(ks, -0.85)
     w_modal = (w_modal / w_modal.sum()).astype(np.float32)
-    w_imp = np.exp(-0.022 * (ks - 1.0))
+    w_imp = np.exp(-np.float32(w_imp_decay) * (ks - 1.0))
     w_imp = (w_imp / w_imp.sum()).astype(np.float32)
 
     tilt_slope = np.clip(0.042 + 0.075 * reg_up - 0.028 * skew_up, 0.015, 0.16)
@@ -1018,6 +1031,8 @@ def find_vocoder_nsf_sidecar(voc_path: Optional[Path]) -> Optional[Path]:
         voc_path.with_name("tract2vox_m33_24k_nsf_params.json"),
         voc_path.parent / "tract2vox_m33_24k_nsf_params.json",
         M33_V1_ROOT / "tract2vox_m33_24k_nsf_params.json",
+        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_2_clean_hnm" / "tract2vox_m33_24k_nsf_params.json",
+        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_1_hnm" / "tract2vox_m33_24k_nsf_params.json",
         M33_CKPT_ROOT / "tract2vox_m33_24k_v2_clean" / "tract2vox_m33_24k_nsf_params.json",
     ))
 
@@ -1039,6 +1054,8 @@ def resolve_m33_model_paths() -> Dict[str, Optional[Path]]:
     vocoder = _first_existing((
         voc_slot if (voc_slot and find_vocoder_nsf_sidecar(voc_slot) is not None and ("m33" in voc_slot.name.lower() or voc_slot.stat().st_size > 35_000_000)) else None,
         M33_V1_ROOT / "tract2vox_m33_24k_fp16s.onnx",
+        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_2_clean_hnm" / "tract2vox_m33_24k_fp16s.onnx",
+        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_1_hnm" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CKPT_ROOT / "tract2vox_m33_24k_v2_clean" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CKPT_ROOT / "tract2vox_m33_24k_r2_trill" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CUSTOM_ROOT / "tract2vox_m33_24k_fp16s.onnx",
@@ -1073,6 +1090,7 @@ _SESSION_LOCK = threading.Lock()
 _SESSIONS: Dict[Tuple[str, str, int], ort.InferenceSession] = {}
 _NSF_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 _CANONICAL_M33_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
+_REF_DYNAMIC_M33_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 _ALIGN_VOCAB_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 
 
@@ -1126,7 +1144,7 @@ def is_tract2area_m33_session(sess: Any) -> bool:
 
 def is_ipa2tract_m33_session(sess: Any) -> bool:
     names = {i.name for i in sess.get_inputs()}
-    return "cond_104" in names and "x_base_33" in names and "pin_mask_33" in names
+    return ("cond_108" in names or "cond_104" in names) and "x_base_33" in names and "pin_mask_33" in names
 
 
 def is_vox2align_m33_session(sess: Any) -> bool:
@@ -1184,7 +1202,7 @@ def synthesize_tract2vox_m33_24k_session(
     *,
     seed: int = 20261203,
 ) -> np.ndarray:
-    """Run M33 24 kHz Vocoder ONNX session + V2-Clean GlottisNSF24k + 100 Hz iSTFT -> `(T*480,)` float32."""
+    """Run M33 24 kHz Vocoder ONNX session + V3.1/V2 GlottisNSF24k + 100 Hz iSTFT -> `(T*480,)` float32."""
     m = np.asarray(m33_norm, dtype=np.float32)
     if m.ndim == 3:
         m = m[0]
@@ -1213,7 +1231,7 @@ def synthesize_tract2vox_m33_24k_session(
     is_v3 = has_noise_head
 
     if is_v3:
-        exc_wav, exc_noi = synthesize_glottis_nsf_v3_24k_np(m, f0, v, seed=seed)
+        exc_wav, exc_noi = synthesize_glottis_nsf_v3_24k_np(m, f0, v, nsf_params=nsf_params, seed=seed)
         noi_spec = _stft_100hz_center(exc_noi, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
         noi_mag = np.sqrt(noi_spec.real * noi_spec.real + noi_spec.imag * noi_spec.imag + np.float32(1e-7))
         noi_u_cos = (noi_spec.real / noi_mag).astype(np.float32)
@@ -1264,13 +1282,14 @@ def synthesize_tract2vox_m33_24k_session(
 
 
 def load_vox2align_m33_vocab(onnx_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Load sibling `vox2align_m33_vocab.json` (182 narrow-IPA symbols + 10 lang names + 32d matrix)."""
+    """Load sibling `vox2align_m33_vocab.json` (252/182 narrow-IPA symbols + 10 lang names + 32d matrix)."""
     cands: List[Optional[Path]] = []
     if onnx_path is not None:
         cands.append(onnx_path.with_name("vox2align_m33_vocab.json"))
         cands.append(onnx_path.parent / "vox2align_m33_vocab.json")
     cands.extend((
         M33_V1_ROOT / "vox2align_m33_vocab.json",
+        M33_CKPT_ROOT / "vox2align_m33_v2_strict" / "vox2align_m33_vocab.json",
         M33_CKPT_ROOT / "vox2align_m33" / "vox2align_m33_vocab.json",
     ))
     p = _first_existing(cands)
@@ -1301,10 +1320,12 @@ def run_vox2align_m33_session(
     lang: str = "auto",
     chunk_frames: int = 480,
 ) -> Dict[str, np.ndarray]:
-    """Run standalone `Vox2Align-M33` session -> phone_frame_logits(T,182), phone_ctc_logits(T,182), bnd_logits(T,2), speech_logit(T), lang_logits(T,10)."""
+    """Run standalone `Vox2Align-M33` session -> phone_frame_logits, phone_ctc_logits, feat32_logits, bnd_logits, speech_logit, lang_logits."""
+    # Exact ID order from `vox2align_m33_vocab.py` & `vox2align_m33_vocab.json`:
+    # 0=auto_ipa, 1=zh, 2=en, 3=ja, 4=ko, 5=fa, 6=ar, 7=world, 8=singing_zh, 9=singing_en
     lang_map = {
-        "auto": 0, "ipa": 0, "zh": 1, "en": 2, "ja": 3, "ko": 4,
-        "singing_zh": 5, "singing_en": 6, "ar": 7, "fa": 8, "world": 9,
+        "auto": 0, "auto_ipa": 0, "ipa": 0, "zh": 1, "en": 2, "ja": 3, "ko": 4,
+        "fa": 5, "ar": 6, "world": 7, "singing_zh": 8, "singing_en": 9,
     }
     lid = np.array([lang_map.get((lang or "auto").strip().lower(), 0)], dtype=np.int64)
     n_f = int(ac_full.shape[1])
@@ -1327,13 +1348,15 @@ def run_vox2align_m33_session(
 
 
 def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]:
-    """Load sibling `canonical_m33_poses_narrow.json` (182-vocab normalized 33d poses)."""
+    """Load sibling `canonical_m33_poses_narrow.json` (252/182-vocab normalized 33d poses + stop closures)."""
     cands: List[Optional[Path]] = []
     if onnx_path is not None:
         cands.append(onnx_path.with_name("canonical_m33_poses_narrow.json"))
         cands.append(onnx_path.parent / "canonical_m33_poses_narrow.json")
     cands.extend((
         M33_V1_ROOT / "canonical_m33_poses_narrow.json",
+        M33_CKPT_ROOT / "ipa2tract_m33_v4_qta" / "canonical_m33_poses_narrow.json",
+        M33_CKPT_ROOT / "ipa2tract_m33_v3_strict" / "canonical_m33_poses_narrow.json",
         M33_CKPT_ROOT / "ipa2tract_m33" / "canonical_m33_poses_narrow.json",
     ))
     p = _first_existing(cands)
@@ -1343,8 +1366,30 @@ def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]
     with _SESSION_LOCK:
         cached = _CANONICAL_M33_CACHE.get(key)
         if cached is None:
+            import unicodedata
+
             raw = json.loads(p.read_text(encoding="utf-8"))
-            poses_dict = {k: np.asarray(v, dtype=np.float32) for k, v in raw["poses_norm"].items()}
+            poses_dict: Dict[str, np.ndarray] = {}
+            for k, v in raw["poses_norm"].items():
+                arr = np.asarray(v, dtype=np.float32)
+                poses_dict[k] = arr
+                k_nfc = unicodedata.normalize("NFC", k)
+                if k_nfc not in poses_dict:
+                    poses_dict[k_nfc] = arr
+            closure_dict: Dict[str, np.ndarray] = {}
+            for k, v in (raw.get("closure_poses_norm") or {}).items():
+                arr = np.asarray(v, dtype=np.float32)
+                closure_dict[k] = arr
+                k_nfc = unicodedata.normalize("NFC", k)
+                if k_nfc not in closure_dict:
+                    closure_dict[k_nfc] = arr
+            aspiration_dict: Dict[str, np.ndarray] = {}
+            for k, v in (raw.get("aspiration_poses_norm") or {}).items():
+                arr = np.asarray(v, dtype=np.float32)
+                aspiration_dict[k] = arr
+                k_nfc = unicodedata.normalize("NFC", k)
+                if k_nfc not in aspiration_dict:
+                    aspiration_dict[k_nfc] = arr
             # Precompute stripped-diacritic aliases and feature table for OOV narrow symbols
             from onnx_inference import ensure_pure_numpy_imports
             ensure_pure_numpy_imports()
@@ -1355,6 +1400,8 @@ def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]
             cached = {
                 "path": p,
                 "poses_norm": poses_dict,
+                "closure_poses_norm": closure_dict,
+                "aspiration_poses_norm": aspiration_dict,
                 "sil_pose": poses_dict.get("sil", REST_M33_NORM.copy()),
                 "syms": syms,
                 "feats_unit": feats / norms[:, None] if len(syms) else feats,
@@ -1363,47 +1410,355 @@ def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]
         return cached
 
 
-def lookup_canonical_m33_pose_norm(bank: Dict[str, Any], symbol: str) -> np.ndarray:
-    """Return normalized `(33,)` canonical M33 pose for any narrow IPA symbol (exact -> stripped -> 32d NN)."""
+def load_ref_dynamic_m33_bank(onnx_path: Optional[Path] = None) -> Optional[Dict[str, Any]]:
+    """Optionally load sibling `ref_dynamic_m33_bank.json` (212 IPA+ 16x33 dynamic prototypes + 20D DAC masks)."""
+    cands: List[Optional[Path]] = []
+    if onnx_path is not None:
+        cands.append(onnx_path.with_name("ref_dynamic_m33_bank.json"))
+        cands.append(onnx_path.parent / "ref_dynamic_m33_bank.json")
+    cands.extend((
+        M33_V1_ROOT / "ref_dynamic_m33_bank.json",
+        M33_CKPT_ROOT / "ipa2tract_m33_v4_qta" / "ref_dynamic_m33_bank.json",
+        M33_CKPT_ROOT / "ipa2tract_m33_v3_strict" / "ref_dynamic_m33_bank.json",
+    ))
+    p = _first_existing(cands)
+    if p is None:
+        return None
+    key = (str(p), p.stat().st_mtime_ns)
+    with _SESSION_LOCK:
+        cached = _REF_DYNAMIC_M33_CACHE.get(key)
+        if cached is None:
+            import unicodedata
+
+            raw = json.loads(p.read_text(encoding="utf-8"))
+            templates: Dict[str, Dict[str, Any]] = {}
+            for sym, entry in (raw.get("templates") or {}).items():
+                traj = np.asarray(entry["traj_16x33_norm"], dtype=np.float32)
+                org20 = np.asarray(entry.get("organ_mask_20") or np.ones(20, dtype=np.float32), dtype=np.float32)
+                item = {
+                    "symbol": sym,
+                    "vocab_id": entry.get("vocab_id"),
+                    "median_frames_50hz": int(entry.get("median_frames_50hz", 8)),
+                    "organ_mask_20": np.clip(org20[:20], 0.0, 1.0),
+                    "traj_16x33_norm": np.clip(traj, -1.0, 1.0),
+                }
+                templates[sym] = item
+                sym_nfc = unicodedata.normalize("NFC", sym)
+                if sym_nfc not in templates:
+                    templates[sym_nfc] = item
+            cached = {"path": p, "templates": templates}
+            _REF_DYNAMIC_M33_CACHE[key] = cached
+        return cached
+
+
+_M33_COLLISION_FORCE_REF_DYN = frozenset({"ʜ", "ⱱ̟"})
+_PHONATION_DIACRITICS_NFD = frozenset({"\u0324", "\u0330", "\u0325", "\u030a", "\u032c", "\u0348", "ʱ"})
+
+
+def has_phonation_diacritics(symbol: str) -> bool:
+    """Return True when an IPA symbol carries explicit segment-level phonation/voicing diacritics."""
+    import unicodedata
+    s = unicodedata.normalize("NFD", (symbol or "").strip())
+    return any(ch in _PHONATION_DIACRITICS_NFD for ch in s)
+
+
+def compute_m33_organ_mask_20(symbol: str) -> np.ndarray:
+    """Compute Recasens (1997) DAC 20-dim supraglottal organ constraint weights in [0, 1] for M33."""
+    import unicodedata
+    from onnx_inference import ensure_pure_numpy_imports
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.phonetics import default_organ_mask, ipa_to_phon_features_32_checked
+
+    w20 = np.zeros(20, dtype=np.float32)
     s = (symbol or "").strip()
-    if not s or s.lower() in ("sil", "sp", "pau", "<blank>"):
-        return bank["sil_pose"].copy()
+    if not s or s.lower() in ("<blank>", "sil", "sp", "pau"):
+        return w20
+    w26 = default_organ_mask(s)
+    w20[:17] = np.clip(np.asarray(w26[:17], dtype=np.float32), 0.0, 1.0)
+    f32, ok = ipa_to_phon_features_32_checked(s)
+    s_nfd = unicodedata.normalize("NFD", s)
+    is_root = (
+        (ok and (float(f32[25]) >= 0.35 or float(f32[24]) >= 0.5))
+        or any(ch in s_nfd for ch in ("ˤ", "\u0318", "\u0319", "\u0334", "ħ", "ʕ", "ʡ", "ʜ", "ʢ"))
+    )
+    if is_root:
+        w20[17] = 0.90
+        w20[18] = 0.85
+        w20[19] = 0.65
+    elif ok and float(f32[1]) >= 0.5 and float(f32[2]) < 0.5:
+        w20[17] = 0.45
+        w20[18] = 0.45
+        w20[19] = 0.25
+    if float(w20.max()) < 0.15:
+        w20[7] = 0.75
+    return w20
+
+
+def lookup_ref_dynamic_m33_template(dyn_bank: Optional[Dict[str, Any]], symbol: str) -> Optional[Dict[str, Any]]:
+    """Lookup exact/NFC/tie-stripped dynamic 16x33 prototype from `ref_dynamic_m33_bank.json`."""
+    if not dyn_bank:
+        return None
+    import unicodedata
+    s_raw = (symbol or "").strip()
+    if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
+        return None
+    tmpls = dyn_bank["templates"]
+    if s_raw in tmpls:
+        return tmpls[s_raw]
+    s_nfc = unicodedata.normalize("NFC", s_raw)
+    if s_nfc in tmpls:
+        return tmpls[s_nfc]
+    s_clean = s_nfc.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+    if s_clean in tmpls:
+        return tmpls[s_clean]
+    return None
+
+
+def is_exact_canonical_m33_symbol(bank: Dict[str, Any], symbol: str) -> bool:
+    """Return True when `symbol` hits a trained in-vocab entry in `canonical_m33_poses_narrow.json`."""
+    import unicodedata
+    s_raw = (symbol or "").strip()
+    if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
+        return True
     poses = bank["poses_norm"]
-    if s in poses:
-        return poses[s].copy()
-    s_clean = s.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "")
+    if s_raw in poses:
+        return True
+    s_nfc = unicodedata.normalize("NFC", s_raw)
+    if s_nfc in poses:
+        return True
+    s_clean = s_nfc.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+    if s_clean in poses:
+        return True
+    aliased = _M33_LOOKUP_ALIASES.get(s_clean)
+    return bool(aliased and aliased in poses)
+
+
+import unicodedata as _unicodedata
+
+_M33_LOOKUP_ALIASES_RAW: Dict[str, str] = {
+    "g": "ɡ", "gʲ": "ɡʲ", "gʷ": "ɡʷ", "gʰ": "ɡʰ", "g̚": "ɡ̚", "g̥": "ɡ̥",
+    "ɻ̩": "ɻ̍", "ɹ̍": "ɹ̩", "ɹ̟̍": "ɹ̩", "ɿ": "ɹ̩", "ʅ": "ɻ̍",
+    "ʈʂ": "tʂ", "ʈʂʰ": "tʂʰ", "ɖʐ": "dʐ",
+    "lˠ": "ɫ", "l̴": "ɫ", "ə˞": "ɚ",
+    "ḛ": "ḛ", "ḭ": "ḭ", "ṵ": "ṵ", "ṳ": "ṳ",
+    "ɯ̟̈ᵝ": "ɯ̟ᵝ", "ɯ̟̥̈ᵝ": "ɯ̟̥ᵝ",
+    "ɹ̠̹": "ɹ̠ꟹ", "ɹ̠̹̊": "ɹ̠̊ꟹ", "ɹ̠ʷ": "ɹ̠ꟹ", "ɹ̠̊ʷ": "ɹ̠̊ꟹ",
+    "ʃ̹": "ʃꟹ", "ʒ̹": "ʒꟹ", "tʃ̹": "tʃꟹ", "tʃʰ̹": "tʃꟹʰ", "tʃ̹ʰ": "tʃꟹʰ", "tʃʰꟹ": "tʃꟹʰ", "dʒ̹": "dʒꟹ",
+    "tʃʰ̺": "tʃ̺ʰ",
+}
+_M33_LOOKUP_ALIASES: Dict[str, str] = {
+    _unicodedata.normalize("NFC", k): _unicodedata.normalize("NFC", v)
+    for k, v in _M33_LOOKUP_ALIASES_RAW.items()
+}
+
+
+def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
+    """Apply Place x Manner x DAC 27D articulatory diacritic rules plus native M33 TRX/TRY/LH & 13D glottis rules."""
+    import unicodedata
+
+    from onnx_inference import ensure_pure_numpy_imports
+
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.phonetics import (
+        _classify_ipa_for_diacritics,
+        apply_diacritics_to_phys27,
+        validate_ipa_diacritics,
+    )
+
+    out = np.asarray(phys33, dtype=np.float32).copy()
+    s = unicodedata.normalize("NFD", (ipa_sym or "").strip())
+    if not s:
+        return out
+
+    val = validate_ipa_diacritics(s)
+    ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
+    base_info = _classify_ipa_for_diacritics(str(val["base"]))
+
+    def _active(ch: str) -> bool:
+        return (ch in s) and (ch not in ignored)
+
+    # 1. Reuse verified 27D supraglottal + core glottis rules (PR converted Pa -> dPa -> Pa)
+    # Apply only delta on tract17 so unmodified M33 channels above M27 caps (VO/TTX/TBX) are not clipped down
+    m27 = np.zeros(27, dtype=np.float32)
+    m27[:17] = out[:17]
+    m27[17] = 130.0
+    m27[18] = float(out[20]) * 10.0  # PR Pa -> dPa
+    m27[19] = float(out[21])  # XB
+    m27[20] = float(out[22])  # XT
+    m27[21] = float(out[23])  # CA
+    m27[22] = float(out[24])  # LAG
+    m27[23] = float(out[25])  # RA
+    m27[24] = 0.0             # PS (M27 only)
+    m27[25] = float(out[26])  # FL
+    m27[26] = float(out[32])  # SHIM
+    m27_base_clipped = apply_diacritics_to_phys27(m27, str(val["base"]))
+    m27_mod = apply_diacritics_to_phys27(m27, s)
+    out[:17] = out[:17] + (m27_mod[:17] - m27_base_clipped[:17])
+    out[20] = float(m27_mod[18]) / 10.0
+    out[21] = float(m27_mod[19])
+    out[22] = float(m27_mod[20])
+    out[23] = float(m27_mod[21])
+    out[24] = float(m27_mod[22])
+    out[25] = float(m27_mod[23])
+    out[26] = float(m27_mod[25])
+    out[32] = float(m27_mod[26])
+
+    # 2. Native M33 tongue-root (17=TRX, 18=TRY) & independent larynx height (19=LH)
+    if _active("\u0318"):  # ATR (̘)
+        out[17] += 0.45
+        out[18] += 0.15
+        out[19] -= 0.12
+    if _active("\u0319"):  # RTR (̙)
+        out[17] -= 0.45
+        out[18] -= 0.18
+        out[19] += 0.12
+    if _active("ˤ"):  # pharyngealized (ˤ)
+        out[17] -= 0.65
+        out[18] -= 0.25
+        out[19] += 0.18
+    if _active("\u0334"):  # velarized/pharyngealized (̴)
+        out[17] -= 0.35
+        out[18] -= 0.10
+    if _active("ʼ"):  # ejective (ʼ): raised larynx piston
+        out[19] = max(float(out[19]) + 0.55, 0.45)
+        out[20] = max(float(out[20]), 950.0)
+        out[25] = 0.0
+
+    # 3. Native M33 G2019 source dims (27=DP, 28=SKEW, 29=REG, 30=ASP_G, 31=ASP_TILT, 32=SHIM)
+    is_voiced_asp_stop = _active("ʰ") and bool(base_info["voiced"]) and bool(base_info["is_plosive_or_affric"])
+    if _active("\u0348"):  # Korean fortis / strong (͈)
+        out[19] = max(float(out[19]) + 0.15, 0.12)
+        out[20] = max(float(out[20]), 900.0)
+        out[21] = min(float(out[21]), 0.015)
+        out[22] = min(float(out[22]), 0.015)
+        out[23] = min(float(out[23]), 0.0)
+        out[24] = max(float(out[24]), 1.55)
+        out[28] = max(float(out[28]), 0.30)
+        out[29] = min(float(out[29]), 0.10)
+        out[30] = min(float(out[30]), 0.04)
+    if _active("\u0324") or _active("ʱ") or is_voiced_asp_stop:  # breathy (̤) / murmured aspiration (ʱ, bʰ/dʰ/ɡʰ)
+        out[28] = min(float(out[28]), 0.0)
+        out[30] = max(float(out[30]), 0.45)
+        out[31] = min(float(out[31]), -0.15)
+    if _active("\u0330"):  # creaky (̰)
+        out[27] = max(float(out[27]), 0.55)
+        out[28] = max(float(out[28]), 0.25)
+        out[29] = min(float(out[29]), 0.10)
+        out[32] = max(float(out[32]), 60.0)
+    if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊)
+        out[25] = 0.0
+        out[30] = max(float(out[30]), 0.28)
+    if _active("\u031a"):  # unreleased (̚)
+        out[20] = min(float(out[20]), 320.0)
+        out[30] = 0.0
+
+    return np.clip(out, M33_MIN, M33_MAX).astype(np.float32)
+
+
+def lookup_canonical_m33_pose_norm(
+    bank: Dict[str, Any],
+    symbol: str,
+    *,
+    is_closure: bool = False,
+    is_aspiration: bool = False,
+) -> np.ndarray:
+    """Return normalized `(33,)` canonical M33 pose for any narrow IPA symbol (with closure & aspiration banks).
+
+    Order: closure bank (when is_closure) -> aspiration bank (when is_aspiration) -> exact/NFC/alias ->
+    tie/len-stripped -> base + `apply_diacritics_to_phys33()` -> tie-bar limb blend -> 32D cosine nearest neighbor.
+    """
+    import re
+    import unicodedata
+
+    s_raw = (symbol or "").strip()
+    if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
+        return bank["sil_pose"].copy()
+    s_nfc = unicodedata.normalize("NFC", s_raw)
+    s_clean = s_nfc.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+    if is_closure:
+        closures = bank.get("closure_poses_norm") or {}
+        for cand in (s_raw, s_nfc, s_clean, _M33_LOOKUP_ALIASES.get(s_clean, "")):
+            if cand and cand in closures:
+                return closures[cand].copy()
+    elif is_aspiration:
+        aspirations = bank.get("aspiration_poses_norm") or {}
+        for cand in (s_raw, s_nfc, s_clean, _M33_LOOKUP_ALIASES.get(s_clean, "")):
+            if cand and cand in aspirations:
+                return aspirations[cand].copy()
+    poses = bank["poses_norm"]
+    if s_raw in poses:
+        return poses[s_raw].copy()
+    if s_nfc in poses:
+        return poses[s_nfc].copy()
     if s_clean in poses:
         return poses[s_clean].copy()
+    aliased = _M33_LOOKUP_ALIASES.get(s_clean)
+    if aliased and aliased in poses:
+        return poses[aliased].copy()
+
     from onnx_inference import ensure_pure_numpy_imports
     ensure_pure_numpy_imports()
     from kf_ipa_synth.phonetics import ipa_to_phon_features_32, strip_ipa_diacritics
+
+    # Strip diacritics to locate base pose, then apply full 33D physical diacritic rules!
     base = strip_ipa_diacritics(s_clean)
-    if base in poses:
-        return poses[base].copy()
+    base_hit = poses.get(base) if base else None
+    if base_hit is None and base:
+        base_alias = _M33_LOOKUP_ALIASES.get(base)
+        if base_alias:
+            base_hit = poses.get(base_alias)
+    if base_hit is not None:
+        if base != s_clean:
+            phys33 = denormalize_m33(base_hit)
+            phys33 = apply_diacritics_to_phys33(phys33, s_clean)
+            return normalize_m33(phys33)
+        return base_hit.copy()
+
+    # Compose multi-limb tie-bar articulations (e.g. k͡pʷ, ɡ͡b, t̪͡s)
+    if "͡" in s_nfc or "͜" in s_nfc:
+        limbs = [p.strip() for p in re.split(r"[͜͡]", s_nfc) if p.strip()]
+        if len(limbs) == 2:
+            p1 = lookup_canonical_m33_pose_norm(bank, limbs[0])
+            p2 = lookup_canonical_m33_pose_norm(bank, limbs[1])
+            return np.clip(0.5 * (p1 + p2), -1.0, 1.0).astype(np.float32)
+
     # Nearest neighbor in 32-dim articulatory/phonatory feature space
-    q = np.asarray(ipa_to_phon_features_32(s), dtype=np.float32)
+    q = np.asarray(ipa_to_phon_features_32(s_nfc), dtype=np.float32)
     qn = float(np.linalg.norm(q))
     if qn > 1e-5 and len(bank["syms"]) > 0:
         sims = bank["feats_unit"] @ (q / qn)
         best_sym = bank["syms"][int(np.argmax(sims))]
-        return poses[best_sym].copy()
+        best_pose = poses[best_sym].copy()
+        if best_sym != s_clean and strip_ipa_diacritics(s_clean) != s_clean and strip_ipa_diacritics(best_sym) == best_sym:
+            phys33 = denormalize_m33(best_pose)
+            phys33 = apply_diacritics_to_phys33(phys33, s_clean)
+            return normalize_m33(phys33)
+        return best_pose
     return bank["sil_pose"].copy()
 
 
 def run_ipa2tract_m33_session(
     sess: Any,
-    cond_104: np.ndarray,
+    cond_m33: np.ndarray,
     x_base_33: np.ndarray,
     pin_mask_33: np.ndarray,
 ) -> np.ndarray:
-    """Run `IPA2Tract-M33` ONNX session `(B,T,104)+(B,T,33)+(B,T,33) -> (B,T,33)` float32."""
-    c = np.ascontiguousarray(cond_104, dtype=np.float32)
+    """Run `IPA2Tract-M33` ONNX session `(B,T,108|104)+(B,T,33)+(B,T,33) -> (B,T,33)` float32."""
+    c = np.ascontiguousarray(cond_m33, dtype=np.float32)
     b = np.ascontiguousarray(x_base_33, dtype=np.float32)
     p = np.ascontiguousarray(pin_mask_33, dtype=np.float32)
     squeeze = c.ndim == 2
     if squeeze:
         c, b, p = c[None, :, :], b[None, :, :], p[None, :, :]
-    out = sess.run(["m33_norm"], {"cond_104": c, "x_base_33": b, "pin_mask_33": p})[0]
+    in_name = "cond_108" if c.shape[-1] == 108 else "cond_104"
+    get_inputs = getattr(sess, "get_inputs", None)
+    if callable(get_inputs):
+        in_names = [i.name for i in get_inputs()]
+        if "cond_108" in in_names:
+            in_name = "cond_108"
+        elif "cond_104" in in_names:
+            in_name = "cond_104"
+    out = sess.run(["m33_norm"], {in_name: c, "x_base_33": b, "pin_mask_33": p})[0]
     out = np.clip(out.astype(np.float32), -1.0, 1.0)
     return out[0] if squeeze else out
 

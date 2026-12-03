@@ -188,26 +188,33 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(reviewText('back!', 'Standard Chinese (Beijing)', cmu, new Map([['back', ['bæk̚']]]))[0].ipa).toBe('bæk̚');
   });
 
-  it('splits tone-marked IPA syllables automatically, keeps [...] whitespace at 0 ms, and maps , / | to 180 ms and . / · / ‖ to 350 ms', () => {
+  it('splits tone-marked IPA syllables automatically, maps IPA whitespace to 110 ms coherent short pause, tight dot to 0 ms, , / | to 180 ms, and . / · / ‖ to 350 ms', () => {
     const read = (text: string) => reviewText(text, 'Standard Chinese (Beijing)', new Map(), new Map());
 
-    // Space inside [...] stays 0 ms (visual word/syllable boundary, not an artificial silence)
+    // Space inside [...] emits 110 ms coherent short pause (phraseEnd=false, no sentence split)
     const spaced = read('[ˈnɔməl ˈvɔɪs]');
     expect(spaced.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) }))).toEqual([
-      { ipa: 'ˈnɔməl', pause: 0, phraseEnd: false },
+      { ipa: 'ˈnɔməl', pause: 110, phraseEnd: false },
       { ipa: 'ˈvɔɪs', pause: 0, phraseEnd: false },
     ]);
 
-    // Both spaced and contiguous tone-marked narrow IPA split cleanly into 4 toned syllables with 0 ms gaps
-    for (const sample of ['[kʰɛ˥ ɕin˥ tɕjəʊ˦˩ xaʊ˨˩]', '[kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩]', 'kʰɛ˥ ɕin˥ tɕjəʊ˦˩ xaʊ˨˩']) {
+    // Spaced tone-marked IPA (both bracketed and bare) maps whitespace to 110 ms coherent short pause
+    for (const sample of ['[kʰɛ˥ ɕin˥ tɕjəʊ˦˩ xaʊ˨˩]', 'kʰɛ˥ ɕin˥ tɕjəʊ˦˩ xaʊ˨˩']) {
       const rows = read(sample);
-      expect(rows.map((r) => ({ ipa: r.ipa, pause: r.pause })), sample).toEqual([
-        { ipa: 'kʰɛ˥', pause: 0 },
-        { ipa: 'ɕin˥', pause: 0 },
-        { ipa: 'tɕjəʊ˦˩', pause: 0 },
-        { ipa: 'xaʊ˨˩', pause: 0 },
+      expect(rows.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) })), sample).toEqual([
+        { ipa: 'kʰɛ˥', pause: 110, phraseEnd: false },
+        { ipa: 'ɕin˥', pause: 110, phraseEnd: false },
+        { ipa: 'tɕjəʊ˦˩', pause: 110, phraseEnd: false },
+        { ipa: 'xaʊ˨˩', pause: 0, phraseEnd: false },
       ]);
     }
+    // Contiguous tone-marked narrow IPA splits cleanly into 4 toned syllables with 0 ms gaps
+    expect(read('[kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩]').map((r) => ({ ipa: r.ipa, pause: r.pause }))).toEqual([
+      { ipa: 'kʰɛ˥', pause: 0 },
+      { ipa: 'ɕin˥', pause: 0 },
+      { ipa: 'tɕjəʊ˦˩', pause: 0 },
+      { ipa: 'xaʊ˨˩', pause: 0 },
+    ]);
 
     // Superscript tones and parenthesized sandhi contours also split cleanly without breaking inside a contour
     expect(read('[jɜu¹¹jɜt⁴⁵]').map((r) => r.ipa)).toEqual(['jɜu¹¹', 'jɜt⁴⁵']);

@@ -15,9 +15,11 @@ import {
   deepCloneVoiceDraftFields,
   formatEventsAsNotation,
   parseScoreToEvents,
+  planTonicTransposition,
   replaceSyllableEventsFromCell,
   scaleInstrumentRegionsByFactor,
   scalePitchPinsByFactor,
+  transposePitchPinsBySemitones,
 } from '../src/components/studio/arranger-notation-sync';
 import type { LyricRow } from '../src/components/studio/arranger-edit';
 import type { EventNote } from '../src/components/studio/midi-score';
@@ -243,5 +245,98 @@ describe('Multi-notation numbered score engine (JE + 4 open-source DSLs)', () =>
     expect(formatPitchInNotation(60, 'C3', 'je')).toBe('[1]');
     expect(formatPitchInNotation(60, 'C3', 'jianpu-player')).toBe("'1");
     expect(formatSingleNoteInNotation(60, 'C3', 0.5, 'jianpu-ly')).toBe("q1'");
+  });
+
+  it('transposes all pitched tracks and hand-drawn F0 pins on tonic change while preserving jianpu degrees and skipping drums', () => {
+    const leadingSmp = 5040;
+    const bpm = 84;
+    const spb = (60 * SAMPLE_RATE_HZ) / bpm;
+    const rows = makeRows(['汉', '皇']);
+    const vocalEvents: EventNote[] = [
+      { id: 'v1', midi: 63, startSmp: leadingSmp, endSmp: leadingSmp + Math.round(0.5 * spb), velocity: 86, lyricId: 'r_0' },
+      { id: 'v2', midi: 61, startSmp: leadingSmp + Math.round(0.5 * spb), endSmp: leadingSmp + Math.round(spb), velocity: 86, lyricId: 'r_0' },
+      { id: 'v3', midi: 59, startSmp: leadingSmp + Math.round(spb), endSmp: leadingSmp + Math.round(1.5 * spb), velocity: 86, lyricId: 'r_1' },
+      { id: 'v4', midi: 56, startSmp: leadingSmp + Math.round(1.5 * spb), endSmp: leadingSmp + Math.round(2 * spb), velocity: 86, lyricId: 'r_1' },
+    ];
+    const xiaoEvents: EventNote[] = [
+      { id: 'x1', midi: 71, startSmp: leadingSmp, endSmp: leadingSmp + Math.round(spb), velocity: 86 },
+    ];
+    const drumEvents: EventNote[] = [
+      { id: 'd1', midi: 36, startSmp: leadingSmp, endSmp: leadingSmp + Math.round(0.5 * spb), velocity: 100 },
+    ];
+    const pins = [
+      {
+        id: 'arranger-f0-1',
+        start_smp: leadingSmp,
+        end_smp: leadingSmp + Math.round(spb),
+        transition_ms: 25,
+        exit_fit_ms: 35,
+        points: [{ t_smp: leadingSmp, f0_hz: 220 }, { t_smp: leadingSmp + Math.round(0.5 * spb), f0_hz: 246.94 }],
+      },
+    ];
+
+    const beforeNotation = formatEventsAsNotation(vocalEvents, rows, 'B2', bpm, 'je', leadingSmp).full;
+    expect(beforeNotation).toBe('《[3]/ [2]/》 《[1]/ 6/》');
+
+    const parts = [
+      { id: 'vocal', name: '长恨歌', events: vocalEvents, pitchPins: pins },
+      { id: 'xiao', name: '洞箫间奏', events: xiaoEvents },
+      { id: 'drums', name: '鼓轨', locked: true, midiSource: { channel: 10, program: 0 }, events: drumEvents },
+    ];
+
+    const plan = planTonicTransposition(parts, 'B2', 'D3');
+    expect(plan.ok).toBe(true);
+    if (!plan.ok) return;
+    expect(plan.delta).toBe(3);
+
+    // Input events remain untouched (immutable plan)
+    expect(vocalEvents.map((e) => e.midi)).toEqual([63, 61, 59, 56]);
+
+    // Vocal and instrument tracks transpose by +3 semitones; drum track is skipped
+    const nextVocal = plan.updates.get('vocal')!;
+    const nextXiao = plan.updates.get('xiao')!;
+    expect(nextVocal.events.map((e) => e.midi)).toEqual([66, 64, 62, 59]);
+    expect(nextXiao.events.map((e) => e.midi)).toEqual([74]);
+    expect(plan.updates.has('drums')).toBe(false);
+
+    // Hand-drawn F0 pins scale by 2^(3/12)
+    expect(nextVocal.pitchPins?.[0].points[0].f0_hz).toBeCloseTo(220 * (2 ** (3 / 12)), 4);
+    expect(nextVocal.pitchPins?.[0].points[1].f0_hz).toBeCloseTo(246.94 * (2 ** (3 / 12)), 4);
+
+    // Movable-do jianpu stays clean and unchanged under the new tonic
+    const afterNotation = formatEventsAsNotation(nextVocal.events, rows, 'D3', bpm, 'je', leadingSmp).full;
+    expect(afterNotation).toBe(beforeNotation);
+
+    // Locked pitched track blocks whole-song transposition
+    const lockedPlan = planTonicTransposition(
+      [{ id: 'xiao', name: '洞箫间奏', locked: true, events: xiaoEvents }],
+      'B2',
+      'C3',
+    );
+    expect(lockedPlan.ok).toBe(false);
+    if (!lockedPlan.ok) expect(lockedPlan.reason).toBe('locked');
+
+    // Out-of-range MIDI (>127 or <0) is rejected without silent clamping
+    const highOverflow = planTonicTransposition(
+      [{ id: 'hi', name: '超高音轨', events: [{ id: 'h1', midi: 126, startSmp: leadingSmp, endSmp: leadingSmp + 4800, velocity: 86 }] }],
+      'C3',
+      'D3',
+    );
+    expect(highOverflow.ok).toBe(false);
+    if (!highOverflow.ok) expect(highOverflow.reason).toBe('out_of_range');
+
+    const lowOverflow = planTonicTransposition(
+      [{ id: 'lo', name: '超低音轨', events: [{ id: 'l1', midi: 2, startSmp: leadingSmp, endSmp: leadingSmp + 4800, velocity: 86 }] }],
+      'G3',
+      'C2',
+    );
+    expect(lowOverflow.ok).toBe(false);
+    if (!lowOverflow.ok) expect(lowOverflow.reason).toBe('out_of_range');
+
+    // Invalid F0 pin value is rejected cleanly
+    expect(transposePitchPinsBySemitones(
+      [{ id: 'bad', start_smp: 0, end_smp: 480, transition_ms: 20, exit_fit_ms: 20, points: [{ t_smp: 0, f0_hz: 0 }] }],
+      2,
+    ).ok).toBe(false);
   });
 });

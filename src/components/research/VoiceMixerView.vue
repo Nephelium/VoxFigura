@@ -97,6 +97,7 @@ import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
 import { clipFromTextGrid, readTextGridFile } from '@/data/textgrid-alignment';
@@ -1497,6 +1498,74 @@ const handoffSourceName = computed(() => {
   return base.value?.name ?? '发声调音台音频.wav';
 });
 
+const mixerSendItems = computed<SendAudioMenuItem[]>(() => {
+  const disabled = !handoffBlob.value;
+  return [
+    {
+      id: 'mixerA',
+      label: '发送到双人混合 · 说话人 A',
+      icon: 'sliders',
+      badge: 'A',
+      disabled,
+      title: '将当前音频直接载入双人器官混合的说话人 A 槽位',
+    },
+    {
+      id: 'mixerB',
+      label: '发送到双人混合 · 说话人 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled,
+      title: '将当前音频直接载入双人器官混合的说话人 B 槽位',
+    },
+    {
+      id: 'm27Align',
+      label: '发送到声道重建',
+      icon: 'reconstruct',
+      dividerBefore: true,
+      disabled,
+      title: '将当前音频送入声道重建页进行三视图解剖与边界精修',
+    },
+    {
+      id: 'annotation',
+      label: '发送到标注页',
+      icon: 'timeline',
+      disabled,
+      title: '将当前音频及对齐边界送入语音标注页',
+    },
+    {
+      id: 'arranger',
+      label: '发送到编曲工作台',
+      icon: 'piano',
+      disabled,
+      title: '将当前音频送入编曲工作台修改音高旋律',
+    },
+    {
+      id: 'studio',
+      label: '发送到剪辑',
+      icon: 'stage',
+      disabled,
+      title: '将当前音频发送到剪辑',
+    },
+    {
+      id: 'continuumA',
+      label: '发送到连续统端点 A',
+      icon: 'sliders',
+      badge: 'A',
+      dividerBefore: true,
+      disabled,
+      title: '送入语音连续统实验室端点 A',
+    },
+    {
+      id: 'continuumB',
+      label: '发送到连续统端点 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled,
+      title: '送入语音连续统实验室端点 B',
+    },
+  ];
+});
+
 function sendToWorkspace(target: AudioDestination) {
   const blob = handoffBlob.value;
   if (!blob) return;
@@ -1514,31 +1583,65 @@ function sendToWorkspace(target: AudioDestination) {
     alignmentText: transcript,
     sourceKind: 'audio-reconstruct',
   });
+  if (target === 'mixer' || target === 'mixerA' || target === 'mixerB') {
+    void consumeIncomingMixerAudio();
+  }
 }
 
-function consumeIncomingMixerAudio() {
-  const incoming = takeWorkspaceAudio('mixer');
-  if (!incoming?.file) return;
+async function consumeIncomingMixerAudio() {
+  const incomingA = takeWorkspaceAudio('mixerA');
+  const incomingB = takeWorkspaceAudio('mixerB');
+  const incomingPreset = takeWorkspaceAudio('mixer');
+  const pair: { slot: InputId; data: NonNullable<typeof incomingPreset> } | null =
+    incomingA?.file
+      ? { slot: 'a', data: incomingA }
+      : incomingB?.file
+        ? { slot: 'b', data: incomingB }
+        : incomingPreset?.file
+          ? { slot: 'preset', data: incomingPreset }
+          : null;
+  if (!pair) return;
+
+  const { slot, data: incoming } = pair;
   const label = incoming.label || incoming.file.name || '来自工作区.wav';
-  const targetSlot: InputId = mode.value === 'preset' ? 'preset' : 'a';
-  if (mode.value === 'preset') {
+
+  if (slot === 'preset') {
+    if (mode.value !== 'preset') {
+      mode.value = 'preset';
+      await nextTick();
+    }
     if (incoming.alignmentText) presetTranscript.value = incoming.alignmentText;
-    void presetInputRef.value?.loadExternalBlob(incoming.file, label).then(() => {
-      if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, [targetSlot]: incoming.rawSourceFile };
-      if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, [targetSlot]: incoming.reconstructedFile };
-      if (incoming.textGrid) presetGrid.value = incoming.textGrid;
-    });
-  } else {
-    if (incoming.alignmentText) dualTranscript.value = incoming.alignmentText;
-    void dualAInputRef.value?.loadExternalBlob(incoming.file, label).then(() => {
-      if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, [targetSlot]: incoming.rawSourceFile };
-      if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, [targetSlot]: incoming.reconstructedFile };
-      if (incoming.textGrid) {
-        grids.value = { ...grids.value, a: { name: '来自工作区 · A', grid: incoming.textGrid } };
-      }
-    });
+    await presetInputRef.value?.loadExternalBlob(incoming.file, label);
+    if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, preset: incoming.rawSourceFile };
+    if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, preset: incoming.reconstructedFile };
+    if (incoming.textGrid) presetGrid.value = incoming.textGrid;
+    statusNote.value = `已载入发声型调制：${label}`;
+    return;
   }
-  statusNote.value = `已从工作区接收音频：${label}`;
+
+  if (mode.value !== 'dual') {
+    mode.value = 'dual';
+    await nextTick();
+  }
+  if (slot === 'a') {
+    if (incoming.alignmentText) dualTranscript.value = incoming.alignmentText;
+    await dualAInputRef.value?.loadExternalBlob(incoming.file, label);
+    if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, a: incoming.rawSourceFile };
+    if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, a: incoming.reconstructedFile };
+    if (incoming.textGrid) {
+      grids.value = { ...grids.value, a: { name: '来自工作区 · A', grid: incoming.textGrid } };
+    }
+    statusNote.value = `已载入双人器官混合 · 说话人 A：${label}`;
+  } else {
+    if (incoming.alignmentText) dualTranscriptB.value = incoming.alignmentText;
+    await dualBInputRef.value?.loadExternalBlob(incoming.file, label);
+    if (incoming.rawSourceFile) rawOrigins.value = { ...rawOrigins.value, b: incoming.rawSourceFile };
+    if (incoming.reconstructedFile) transferredBaselines.value = { ...transferredBaselines.value, b: incoming.reconstructedFile };
+    if (incoming.textGrid) {
+      grids.value = { ...grids.value, b: { name: '来自工作区 · B', grid: incoming.textGrid } };
+    }
+    statusNote.value = `已载入双人器官混合 · 说话人 B：${label}`;
+  }
 }
 
 watch(
@@ -2921,81 +3024,28 @@ onBeforeUnmount(() => {
               />
             </div>
 
-            <!-- Unified One-Click Workspace Handoff Strip -->
+            <!-- Unified Send Audio Menu -->
             <div class="mx-handoff-strip" data-tour="mixer-handoff">
               <div class="mx-handoff-title">
-                <strong>一键流转至工作区</strong>
                 <span class="muted" :class="{ 'mx-handoff-warn': !output && !!base }">
                   {{
                     output
                       ? '当前发送：调音成品'
                       : base
                         ? '当前发送：未调制原声（点击上方「生成」后将发送调音成品）'
-                        : '载入或生成音频后可流转'
+                        : '载入或生成音频后可发送至其他工作区或双人混合 A / B'
                   }}
                 </span>
               </div>
               <div class="mx-handoff-btns">
-                <button
-                  type="button"
-                  class="btn xs"
+                <SendAudioMenu
+                  :items="mixerSendItems"
                   :disabled="!handoffBlob"
-                  title="将当前音频送入声道重建页进行三视图解剖与边界精修"
-                  @click="sendToWorkspace('m27Align')"
-                >
-                  <IconSvg name="reconstruct" :size="12" />
-                  <span>送入声道重建</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  :disabled="!handoffBlob"
-                  title="将当前音频及对齐边界送入语音标注页"
-                  @click="sendToWorkspace('annotation')"
-                >
-                  <IconSvg name="timeline" :size="12" />
-                  <span>送入标注页</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  :disabled="!handoffBlob"
-                  title="将当前音频送入编曲工作台修改音高旋律"
-                  @click="sendToWorkspace('arranger')"
-                >
-                  <IconSvg name="piano" :size="12" />
-                  <span>送入编曲改音高</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  :disabled="!handoffBlob"
-                  title="将当前音频发送到剪辑"
-                  @click="sendToWorkspace('studio')"
-                >
-                  <IconSvg name="stage" :size="12" />
-                  <span>发送到剪辑</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  :disabled="!handoffBlob"
-                  title="送入语音连续统实验室端点 A"
-                  @click="sendToWorkspace('continuumA')"
-                >
-                  <IconSvg name="sliders" :size="12" />
-                  <span>连续统 A</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  :disabled="!handoffBlob"
-                  title="送入语音连续统实验室端点 B"
-                  @click="sendToWorkspace('continuumB')"
-                >
-                  <IconSvg name="sliders" :size="12" />
-                  <span>连续统 B</span>
-                </button>
+                  size="sm"
+                  align="right"
+                  title="将当前调音台音频发送到其他工作区或双人混合说话人 A / B"
+                  @select="sendToWorkspace($event as AudioDestination)"
+                />
               </div>
             </div>
           </div>

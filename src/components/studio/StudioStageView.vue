@@ -5,11 +5,14 @@ import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from '@/data/onboard
 import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, shallowRef, watch } from 'vue';
 import {
   F0_UI_SLIDER_HZ,
+  PHONATION_M27_ANCHORS,
   PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
+  interpolateGlottis10D,
   msToSamples,
   retime,
   samplesToMs,
+  validateGlottisM27,
   type AssetRef,
   type Clip,
   type SubtitleStyleConfig,
@@ -38,22 +41,33 @@ import {
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import { interpolateTrackFrame, withImportedTractFrames } from '@/components/research/annotation-edit';
 import { writeRecordedVoqs } from '@/components/research/voqs-actions';
-import type { VoqsProfile, VoqsTake } from '@/data/voqs-library';
+import { voqsAnchorPatch, type VoqsProfile, type VoqsTake } from '@/data/voqs-library';
 import VoqsAnchorPicker from '@/components/research/VoqsAnchorPicker.vue';
 import {
   readTimeline, timelineKeys, stageLayer, stageAudioSettings, stageAudioTrackKeys, mixStageTrackSettings,
   canRemoveStageAudioTrack, inferPhraseSourceKind, isStageAudioTrack, isStageVisualTrack, isStageVocalTrack,
   stageVisualLaneCount, MAX_VISUAL_LANES,
+  transformKeyForLane, baseTransformKeyForLane, readVisualLaneHidden, visualLaneHiddenKeys, removeVisualLaneFromProject,
   type StageAudioTrack, type StageAudioTrackSettings, type StageTargetId, type StageVisualTrack, type NleClip, type VocalSourceKind,
 } from './nle-timeline';
-import { takeWorkspaceAudio, sendWorkspaceAudio, pendingPianoPitch, arrangerReturn, arrangerSource, arrangerStageOrigin, arrangerStageTarget, audioBufferFile, type WorkspaceAudio } from '@/data/workspace-transfer';
-import { overlapsTimeline, placementCollision, sameTimelineLane, splitTimelineClips, textSplitSamples, timelineGap } from './nle-edit';
+import {
+  takeWorkspaceAudio, sendWorkspaceAudio, workspaceTransferVersion,
+  pendingPianoPitch, arrangerReturn, arrangerSource, arrangerStageOrigin, arrangerStageTarget, audioBufferFile,
+  type WorkspaceAudio,
+} from '@/data/workspace-transfer';
+import {
+  detectMoveCollision, findMagneticSnap, placementCollision, sameTimelineLane, splitTimelineClips, textSplitSamples, timelineGap,
+} from './nle-edit';
 import { companionGroupRootId, companionOf, companionPeersOf, copyStageAudio, cropStageFrames, cropStagePhrase, voiceCompanionClips } from './stage-voice-clips';
 import { openStageDirectory, STAGE_DIRECTORY_DRAG_TYPE, stageFolderFromFiles, supportsStageDirectoryPicker, type StageDirectoryFile, type StageDirectoryFolder } from './stage-directory';
-import { readTextGridFile,clipFromTextGrid } from '@/data/textgrid-alignment';
+import { readTextGridFile, clipFromTextGrid } from '@/data/textgrid-alignment';
 import { denoiseFile } from '@/data/denoise';
 import { importMedia, mediaUrl, pruneSessionMedia, studioAudioContext, sessionMedia } from './studio-media';
-import { baseLayerTransform, DEFAULT_TRANSFORMS, drawScene, readSubtitleKaraokeFill, visualLimit } from './stage-scene';
+import {
+  baseLayerTransform, DEFAULT_SUBTITLE_CAPTION_FX, DEFAULT_TRANSFORMS, drawScene,
+  hasLaneTransformOverride, readSubtitleCaptionFx, releaseStageVideoCache, subtitleCaptionFxKeys, visualLimit,
+  type StageCaptionFxConfig,
+} from './stage-scene';
 import {
   EASING_OPTIONS,
   encodeKeyframeEasing,
@@ -89,12 +103,19 @@ import { getStagePhrase, prepareStageAudio, scheduleStageAudio, stageSoundForCli
 import { applyDuetScorebook, importLegacyDuet, pruneDuetScenes } from './legacy-duet';
 import AudioWaveform from './AudioWaveform.vue';
 import StageClipGain from './StageClipGain.vue';
+import StageClipGainOverlay from './StageClipGainOverlay.vue';
+import StageMediaBin from './StageMediaBin.vue';
+import StageMonitor from './StageMonitor.vue';
+import StageContextMenu, { type StageContextMenuItem } from './StageContextMenu.vue';
+import {
+  KEYFRAME_SNAP_SMP, SUBTITLE_COLOR_PRESETS, TRACK_HDR_W, VISUAL_TRACKS, ZOOM_MAX, ZOOM_MIN, ZOOM_RATIO,
+  type ActorTransform, type KeyframedTrackId, type ResizeCorner, type StudioAssetItem, type StudioAssetKind, type SubtitleColorPreset, type TransformKeyframe,
+} from './stage-types';
 import { visibleStageGainPoints } from './stage-gain';
 import StudioDirectoryBrowser from './StudioDirectoryBrowser.vue';
-import StudioVideoThumbnail from './StudioVideoThumbnail.vue';
 import VoiceTransferPanel from './VoiceTransferPanel.vue';
 import type { TransferChoice, VoiceTransferResult } from './voice-transfer';
-import StageVideo from './StageVideo.vue';
+import { disposeStageTract3D } from './stage-tract-3d';
 import {
   DEFAULT_STAGE_TRACT_VIEW,
   TRACT_3D_ANGLE_OPTIONS,
@@ -136,19 +157,13 @@ const directoryW = ref(200);
 const mediaW = ref(268);
 const rightW = ref(276);
 const nleH = ref(316);
-const TRACK_HDR_W = 206;
+const mediaBinRef = ref<InstanceType<typeof StageMediaBin> | null>(null);
+const stageMonitorRef = ref<InstanceType<typeof StageMonitor> | null>(null);
+const subtitleLyricInputRef = ref<HTMLInputElement | null>(null);
 
-type StudioAssetKind = 'jianpu' | 'audio' | 'sprite' | 'video';
-interface StudioAssetItem {
-  id: string; name: string; kind: StudioAssetKind; detail: string; url?: string; content?: string; durationSmp?: number;
-  sourceKind?: VocalSourceKind;
-}
-const icons = { jianpu: 'piano', audio: 'waveform', sprite: 'image', video: 'video' };
 const assetKindMap: Partial<Record<AssetRef['kind'], StudioAssetKind>> = { audio: 'audio', video: 'video', image: 'sprite', spritesheet: 'sprite', score: 'jianpu' };
 const assetKinds: Record<StudioAssetKind, string> = { jianpu: '简谱', audio: '音频', sprite: '图像', video: '视频' };
 const focusedAssetId = ref<string | null>(null);
-const assetQuery = ref('');
-const assetView = ref<'grid' | 'list'>('grid');
 const assets = computed(() => {
   const project = store.project.value;
   const list: StudioAssetItem[] = [];
@@ -173,9 +188,7 @@ const assets = computed(() => {
   }
   return list;
 });
-const filteredAssets = computed(() => assets.value.filter(a => (a.name + assetKinds[a.kind]).toLowerCase().includes(assetQuery.value.trim().toLowerCase())));
 const focusedAsset = computed(() => assets.value.find(a => a.id === focusedAssetId.value));
-const selectedBinAsset = computed(() => filteredAssets.value.find(asset => asset.id === focusedAssetId.value));
 const assetDropActive = ref(false);
 const projectLoading = ref(false);
 const fileInputRef = ref<HTMLInputElement | null>(null);
@@ -258,42 +271,33 @@ async function dropOnMediaBin(event: DragEvent) {
 }
 
 
-type KeyframedTrackId = 'v1' | 'v2' | 'v3';
-
-interface ActorTransform {
-  x: number; // % of stage width
-  y: number; // % of stage height
-  scale: number;
-  opacity: number;
-  visible: boolean;
-}
-
-interface TransformKeyframe {
-  t_smp: number;
-  x: number;
-  y: number;
-  scale: number;
-  opacity: number;
-  ease?: EasingName;
-}
-
-const KEYFRAME_SNAP_SMP = msToSamples(45);
-
 const DEFAULT_ACTOR_TRANSFORM = DEFAULT_TRANSFORMS;
-const stageBoxRef = ref<HTMLDivElement | null>(null);
+const stageBoxRef = computed<HTMLDivElement | null>(() => stageMonitorRef.value?.stageBoxRef ?? null);
 
 const selectedStageTarget = ref<StageTargetId>('v1');
+const selectedVisualLane = ref(0);
 const showSafeMargin = ref(false);
+const inspectorAudioTab = ref<'mix' | 'phoneme' | 'transfer'>('mix');
+const inspectorVisualTab = ref<'main' | 'fx'>('main');
 
 const v1Tract = ref<ActorTransform>({ ...DEFAULT_ACTOR_TRANSFORM.v1, visible: true });
 const v2Sprite = ref<ActorTransform>({ ...DEFAULT_ACTOR_TRANSFORM.v2, visible: true });
-const v3Sub = ref<ActorTransform & { reveal: SubtitleStyleConfig['reveal_mode']; fontSizePx: number; showIpa: boolean; tiltDeg: number }>({
+const v3Sub = ref<ActorTransform & {
+  reveal: SubtitleStyleConfig['reveal_mode'];
+  fontSizePx: number;
+  showIpa: boolean;
+  tiltDeg: number;
+  textColor: string;
+  highlightColor: string;
+}>({
   ...DEFAULT_ACTOR_TRANSFORM.v3,
   visible: true,
   reveal: 'char_by_char',
-  fontSizePx: 22,
+  fontSizePx: 34,
   showIpa: true,
   tiltDeg: 0,
+  textColor: SUBTITLE_COLOR_PRESETS[0].textColor,
+  highlightColor: SUBTITLE_COLOR_PRESETS[0].highlightColor,
 });
 
 const subtitleJitter = ref<SubtitleJitterConfig>({ ...DEFAULT_SUBTITLE_JITTER });
@@ -302,8 +306,17 @@ const tractRenderStyle = computed(() => stageLayer(store.project.value, 'v1')?.t
 const tractViewConfig = ref<StageTractViewConfig>({ ...DEFAULT_STAGE_TRACT_VIEW });
 
 const layerKeyframes = ref<Record<KeyframedTrackId, TransformKeyframe[]>>({ v1: [], v2: [], v3: [] });
+const subLaneKeyframes = ref<Record<string, TransformKeyframe[]>>({});
+const hiddenVisualLanes = ref<Record<StageVisualTrack, Set<number>>>({
+  v0: new Set(),
+  v1: new Set(),
+  v2: new Set(),
+  v3: new Set(),
+});
 
 const activeTransformDragTarget = ref<KeyframedTrackId | null>(null);
+const activeTransformDragLane = ref<number>(0);
+const stageSnapGuides = ref<{ xPct: number | null; yPct: number | null }>({ xPct: null, yPct: null });
 
 const v0Video = ref({ visible: true, muted: true, opacity: 1, scale: 1 });
 const cinemaFx = ref<StageCinemaConfig>({ ...DEFAULT_STAGE_CINEMA });
@@ -312,10 +325,24 @@ const layerTransitions = ref<Record<KeyframedTrackId, LayerTransitionConfig>>({
   v2: { ...DEFAULT_LAYER_TRANSITION },
   v3: { ...DEFAULT_LAYER_TRANSITION },
 });
-const subtitleKaraokeFill = ref(false);
+const subtitleCaptionFx = ref<StageCaptionFxConfig>({ ...DEFAULT_SUBTITLE_CAPTION_FX });
 const beatGrid = shallowRef<StageBeatGrid | null>(null);
 const beatSnapEnabled = ref(false);
 const analyzingBeats = ref(false);
+
+function laneMapKey(target: KeyframedTrackId, lane: number): string {
+  return `${target}/${lane}`;
+}
+
+function selectedLaneFor(target: KeyframedTrackId): number {
+  return selectedStageTarget.value === target ? selectedVisualLane.value : 0;
+}
+
+function getLaneKeyframes(target: KeyframedTrackId, lane = 0): TransformKeyframe[] {
+  if (lane <= 0) return layerKeyframes.value[target];
+  return subLaneKeyframes.value[laneMapKey(target, lane)] ?? [];
+}
+
 function getStageActor(target: KeyframedTrackId): ActorTransform {
   return target === 'v1' ? v1Tract.value : target === 'v2' ? v2Sprite.value : v3Sub.value;
 }
@@ -363,10 +390,11 @@ function evalLayerTransformAt(
 
 function parseProjectTransformKeyframes(
   target: KeyframedTrackId,
+  lane = 0,
 ): TransformKeyframe[] {
   const layer = store.project.value.layers[getStageLayerId(target)];
-  const fallback = baseLayerTransform(layer, target);
-  const raw = layer?.keys?.transform;
+  const fallback = baseLayerTransform(layer, target, lane);
+  const raw = layer?.keys?.[transformKeyForLane(lane)];
   if (!Array.isArray(raw)) return [];
   return raw
     .map((k) => ({
@@ -381,12 +409,16 @@ function parseProjectTransformKeyframes(
 }
 
 function syncActorTransformFromPlayhead(target: KeyframedTrackId): void {
-  if (activeTransformDragTarget.value === target) return;
+  const lane = selectedLaneFor(target);
+  if (activeTransformDragTarget.value === target && activeTransformDragLane.value === lane) return;
   const actor = getStageActor(target);
+  const layer = stageLayer(store.project.value, target);
+  const useLane = lane > 0 && hasLaneTransformOverride(layer, lane);
+  const activeLane = useLane ? lane : 0;
   const evaluated = evalLayerTransformAt(
-    layerKeyframes.value[target],
+    getLaneKeyframes(target, activeLane),
     store.playheadSmp.value,
-    baseLayerTransform(stageLayer(store.project.value, target), target),
+    baseLayerTransform(layer, target, activeLane),
   );
   actor.x = evaluated.x;
   actor.y = evaluated.y;
@@ -404,9 +436,24 @@ function syncAllActorTransformsFromPlayhead(): void {
 function hydrateLayersFromProject(): void {
   const project = store.project.value;
   layerKeyframes.value = {
-    v1: parseProjectTransformKeyframes('v1'),
-    v2: parseProjectTransformKeyframes('v2'),
-    v3: parseProjectTransformKeyframes('v3'),
+    v1: parseProjectTransformKeyframes('v1', 0),
+    v2: parseProjectTransformKeyframes('v2', 0),
+    v3: parseProjectTransformKeyframes('v3', 0),
+  };
+  const nextSub: Record<string, TransformKeyframe[]> = {};
+  for (const target of ['v1', 'v2', 'v3'] as const) {
+    const count = stageVisualLaneCount(project, target);
+    for (let lane = 1; lane < count; lane++) {
+      const keys = parseProjectTransformKeyframes(target, lane);
+      if (keys.length) nextSub[laneMapKey(target, lane)] = keys;
+    }
+  }
+  subLaneKeyframes.value = nextSub;
+  hiddenVisualLanes.value = {
+    v0: readVisualLaneHidden(stageLayer(project, 'v0')),
+    v1: readVisualLaneHidden(stageLayer(project, 'v1')),
+    v2: readVisualLaneHidden(stageLayer(project, 'v2')),
+    v3: readVisualLaneHidden(stageLayer(project, 'v3')),
   };
   v1Tract.value.visible = stageLayer(project, 'v1')?.visible ?? true;
   const sprite = stageLayer(store.project.value, 'v2');
@@ -424,7 +471,7 @@ function hydrateLayersFromProject(): void {
     v3: readLayerTransition(stageLayer(project, 'v3')),
   };
   const subtitle = stageLayer(project, 'v3');
-  subtitleKaraokeFill.value = readSubtitleKaraokeFill(subtitle);
+  subtitleCaptionFx.value = readSubtitleCaptionFx(subtitle);
   if (subtitle) {
     v3Sub.value.visible = subtitle.visible;
     const subStyle = subtitle.style;
@@ -435,14 +482,16 @@ function hydrateLayersFromProject(): void {
       v3Sub.value.showIpa = subStyle.show_ipa;
       v3Sub.value.fontSizePx = subStyle.font_size_px;
       v3Sub.value.tiltDeg = subStyle.tilt_deg;
+      v3Sub.value.textColor = subStyle.text_color ?? SUBTITLE_COLOR_PRESETS[0].textColor;
+      v3Sub.value.highlightColor = subStyle.highlight_color ?? SUBTITLE_COLOR_PRESETS[0].highlightColor;
     }
   }
   syncAllActorTransformsFromPlayhead();
 }
 
-function findKeyframeNearPlayhead(target: KeyframedTrackId): { kf: TransformKeyframe; index: number } | null {
+function findKeyframeNearPlayhead(target: KeyframedTrackId, lane = selectedLaneFor(target)): { kf: TransformKeyframe; index: number } | null {
   const t = store.playheadSmp.value;
-  const list = layerKeyframes.value[target];
+  const list = getLaneKeyframes(target, lane);
   let bestIdx = -1;
   let bestDist = Number.POSITIVE_INFINITY;
   for (let i = 0; i < list.length; i++) {
@@ -455,43 +504,43 @@ function findKeyframeNearPlayhead(target: KeyframedTrackId): { kf: TransformKeyf
   return bestIdx >= 0 ? { kf: list[bestIdx], index: bestIdx } : null;
 }
 
-function findPrevKeyframe(target: KeyframedTrackId): TransformKeyframe | null {
-  const near = findKeyframeNearPlayhead(target);
+function findPrevKeyframe(target: KeyframedTrackId, lane = selectedLaneFor(target)): TransformKeyframe | null {
+  const near = findKeyframeNearPlayhead(target, lane);
   const threshold = near ? near.kf.t_smp : store.playheadSmp.value - KEYFRAME_SNAP_SMP;
-  const list = layerKeyframes.value[target];
+  const list = getLaneKeyframes(target, lane);
   for (let i = list.length - 1; i >= 0; i--) {
     if (list[i].t_smp < threshold) return list[i];
   }
   return null;
 }
 
-function findNextKeyframe(target: KeyframedTrackId): TransformKeyframe | null {
-  const near = findKeyframeNearPlayhead(target);
+function findNextKeyframe(target: KeyframedTrackId, lane = selectedLaneFor(target)): TransformKeyframe | null {
+  const near = findKeyframeNearPlayhead(target, lane);
   const threshold = near ? near.kf.t_smp : store.playheadSmp.value + KEYFRAME_SNAP_SMP;
-  const list = layerKeyframes.value[target];
+  const list = getLaneKeyframes(target, lane);
   for (let i = 0; i < list.length; i++) {
     if (list[i].t_smp > threshold) return list[i];
   }
   return null;
 }
 
-function isKeyframeAtPlayhead(target: KeyframedTrackId, kf: TransformKeyframe): boolean {
-  const near = findKeyframeNearPlayhead(target);
+function isKeyframeAtPlayhead(target: KeyframedTrackId, kf: TransformKeyframe, lane = 0): boolean {
+  const near = findKeyframeNearPlayhead(target, lane);
   return near !== null && near.kf.t_smp === kf.t_smp;
 }
 
-function getKeyframeStatus(target: KeyframedTrackId): {
+function getKeyframeStatus(target: KeyframedTrackId, lane = selectedLaneFor(target)): {
   count: number;
   near: { kf: TransformKeyframe; index: number } | null;
   prev: TransformKeyframe | null;
   next: TransformKeyframe | null;
   statusText: string;
 } {
-  const list = layerKeyframes.value[target];
-  const near = findKeyframeNearPlayhead(target);
-  const prev = findPrevKeyframe(target);
-  const next = findNextKeyframe(target);
-  let statusText = '静态变换';
+  const list = getLaneKeyframes(target, lane);
+  const near = findKeyframeNearPlayhead(target, lane);
+  const prev = findPrevKeyframe(target, lane);
+  const next = findNextKeyframe(target, lane);
+  let statusText = lane > 0 && !hasLaneTransformOverride(stageLayer(store.project.value, target), lane) ? '继承主轨变换' : '静态变换';
   if (near) {
     statusText = `位于第 ${near.index + 1} 帧 (${formatTimecode(near.kf.t_smp)})`;
   } else if (prev && next) {
@@ -506,14 +555,32 @@ const activeKeyframeTrack = computed<KeyframedTrackId | null>(() =>
   isKeyframedTrack(selectedStageTarget.value) ? selectedStageTarget.value : null,
 );
 
+const activeVisualLaneHasOverride = computed(() => {
+  const target = activeKeyframeTrack.value;
+  if (!target || selectedVisualLane.value <= 0) return false;
+  return hasLaneTransformOverride(stageLayer(store.project.value, target), selectedVisualLane.value);
+});
+
 const activeKfStatus = computed(() =>
-  activeKeyframeTrack.value ? getKeyframeStatus(activeKeyframeTrack.value) : null,
+  activeKeyframeTrack.value ? getKeyframeStatus(activeKeyframeTrack.value, selectedVisualLane.value) : null,
 );
+
+function setLaneKeyframesLocal(target: KeyframedTrackId, lane: number, sorted: TransformKeyframe[]): void {
+  if (lane <= 0) {
+    layerKeyframes.value = { ...layerKeyframes.value, [target]: sorted };
+  } else {
+    const next = { ...subLaneKeyframes.value };
+    if (sorted.length) next[laneMapKey(target, lane)] = sorted;
+    else delete next[laneMapKey(target, lane)];
+    subLaneKeyframes.value = next;
+  }
+}
 
 function commitLayerKeyframes(
   target: KeyframedTrackId,
   nextKeys: TransformKeyframe[],
   label: string,
+  lane = selectedLaneFor(target),
 ): void {
   const sorted = [...nextKeys]
     .map((k) => ({
@@ -525,16 +592,16 @@ function commitLayerKeyframes(
       ease: k.ease ?? 'linear',
     }))
     .sort((a, b) => a.t_smp - b.t_smp);
-  layerKeyframes.value = { ...layerKeyframes.value, [target]: sorted };
+  setLaneKeyframesLocal(target, lane, sorted);
   const actor = getStageActor(target);
   store.executeCommand({
     type: 'visual.set_keys',
     label,
     payload: {
       layer_id: getStageLayerId(target),
-      visible: actor.visible,
+      ...(lane <= 0 ? { visible: actor.visible } : {}),
       keys: {
-        transform: sorted.map(({ ease, ...rest }) => {
+        [transformKeyForLane(lane)]: sorted.map(({ ease, ...rest }) => {
           const frame = encodeKeyframeEasing(ease);
           return frame ? { ...rest, frame } : rest;
         }),
@@ -543,12 +610,29 @@ function commitLayerKeyframes(
   });
 }
 
-function updateActiveKeyframeEasing(target: KeyframedTrackId, value: string | number): void {
-  const near = findKeyframeNearPlayhead(target);
+function clearSubLaneTransformOverride(target: KeyframedTrackId, lane: number): void {
+  if (lane <= 0) return;
+  setLaneKeyframesLocal(target, lane, []);
+  store.executeCommand({
+    type: 'visual.set_keys',
+    label: `恢复 ${target.toUpperCase()} 子轨 ${lane + 1} 继承主轨变换`,
+    payload: {
+      layer_id: getStageLayerId(target),
+      keys: {
+        [transformKeyForLane(lane)]: [],
+        [baseTransformKeyForLane(lane)]: [],
+      },
+    },
+  });
+  syncActorTransformFromPlayhead(target);
+}
+
+function updateActiveKeyframeEasing(target: KeyframedTrackId, value: string | number, lane = selectedLaneFor(target)): void {
+  const near = findKeyframeNearPlayhead(target, lane);
   if (!near) return;
   const ease = String(value) as EasingName;
-  const list = layerKeyframes.value[target].map((k, idx) => idx === near.index ? { ...k, ease } : { ...k });
-  commitLayerKeyframes(target, list, `设置 ${target.toUpperCase()} 关键帧缓动`);
+  const list = getLaneKeyframes(target, lane).map((k, idx) => idx === near.index ? { ...k, ease } : { ...k });
+  commitLayerKeyframes(target, list, `设置 ${target.toUpperCase()} 关键帧缓动`, lane);
 }
 
 function commitLayerVisibility(target: KeyframedTrackId): void {
@@ -564,11 +648,13 @@ function upsertKeyframeAtPlayhead(
   target: KeyframedTrackId,
   label?: string,
   notify = false,
+  lane = selectedLaneFor(target),
 ): void {
   const actor = getStageActor(target);
   const t = Math.max(0, Math.round(store.playheadSmp.value));
-  const list = layerKeyframes.value[target].map((k) => ({ ...k }));
-  const near = findKeyframeNearPlayhead(target);
+  const list = getLaneKeyframes(target, lane).map((k) => ({ ...k }));
+  const near = findKeyframeNearPlayhead(target, lane);
+  const laneTag = lane > 0 ? ` 子轨 ${lane + 1}` : '';
   if (near) {
     list[near.index] = {
       t_smp: near.kf.t_smp,
@@ -581,10 +667,11 @@ function upsertKeyframeAtPlayhead(
     commitLayerKeyframes(
       target,
       list,
-      label ?? `更新 ${target.toUpperCase()} 关键帧 (${formatTimecode(near.kf.t_smp)})`,
+      label ?? `更新 ${target.toUpperCase()}${laneTag} 关键帧 (${formatTimecode(near.kf.t_smp)})`,
+      lane,
     );
     if (notify) {
-      store.pushToast(`已更新 ${target.toUpperCase()} 在 ${formatTimecode(near.kf.t_smp)} 处的关键帧`, 'success', 2000);
+      store.pushToast(`已更新 ${target.toUpperCase()}${laneTag} 在 ${formatTimecode(near.kf.t_smp)} 处的关键帧`, 'success', 2000);
     }
   } else {
     list.push({
@@ -597,78 +684,86 @@ function upsertKeyframeAtPlayhead(
     commitLayerKeyframes(
       target,
       list,
-      label ?? `新增 ${target.toUpperCase()} 关键帧 (${formatTimecode(t)})`,
+      label ?? `新增 ${target.toUpperCase()}${laneTag} 关键帧 (${formatTimecode(t)})`,
+      lane,
     );
     if (notify) {
-      store.pushToast(`已在 ${formatTimecode(t)} 为 ${target.toUpperCase()} 打入关键帧`, 'success', 2000);
+      store.pushToast(`已在 ${formatTimecode(t)} 为 ${target.toUpperCase()}${laneTag} 打入关键帧`, 'success', 2000);
     }
   }
 }
 
 const autoKeyframe = ref(true);
 
-function commitTransformEdit(target: KeyframedTrackId, label = `调整 ${target.toUpperCase()} 变换`) {
-  const keys = layerKeyframes.value[target];
+function commitTransformEdit(target: KeyframedTrackId, label = `调整 ${target.toUpperCase()} 变换`, lane = selectedLaneFor(target)) {
+  const keys = getLaneKeyframes(target, lane);
   if (!keys.length) {
     const { x, y, scale, opacity } = getStageActor(target);
     store.executeCommand({
       type: 'visual.set_keys',
       label,
-      payload: { layer_id: getStageLayerId(target), keys: { base_transform: [{ t_smp: 0, x, y, scale, opacity }] } },
+      payload: {
+        layer_id: getStageLayerId(target),
+        keys: { [baseTransformKeyForLane(lane)]: [{ t_smp: 0, x, y, scale, opacity }] },
+      },
     });
-  } else if (keys.length === 1 && keys[0].t_smp === 0) {
-    const { x, y, scale, opacity } = getStageActor(target);
-    commitLayerKeyframes(target, [{ t_smp: 0, x, y, scale, opacity }], label);
-  } else if (findKeyframeNearPlayhead(target) || autoKeyframe.value) {
-    upsertKeyframeAtPlayhead(target, label);
+  } else if (findKeyframeNearPlayhead(target, lane) || autoKeyframe.value) {
+    upsertKeyframeAtPlayhead(target, label, false, lane);
   } else {
     syncActorTransformFromPlayhead(target);
     store.pushToast('此处没有变换关键帧。可开启「自动插帧」或点击「打关键帧」再调整。', 'info');
   }
 }
 
-function resetActorTransform(target: KeyframedTrackId): void {
+function resetActorTransform(target: KeyframedTrackId, lane = selectedLaneFor(target)): void {
   const def = DEFAULT_ACTOR_TRANSFORM[target];
   const actor = getStageActor(target);
   actor.x = def.x;
   actor.y = def.y;
   actor.scale = def.scale;
   actor.opacity = def.opacity;
-  commitTransformEdit(target, `重置 ${target.toUpperCase()} 变换`);
+  commitTransformEdit(target, `重置 ${target.toUpperCase()} 变换`, lane);
 }
 
-function deleteKeyframeAtPlayhead(target: KeyframedTrackId): void {
-  const near = findKeyframeNearPlayhead(target);
+function deleteKeyframeAtPlayhead(target: KeyframedTrackId, lane = selectedLaneFor(target)): void {
+  const near = findKeyframeNearPlayhead(target, lane);
   if (!near) {
     store.pushToast('当前播放头未位于关键帧上', 'warning', 1800);
     return;
   }
-  const nextKeys = layerKeyframes.value[target].filter((_, idx) => idx !== near.index);
+  const nextKeys = getLaneKeyframes(target, lane).filter((_, idx) => idx !== near.index);
   commitLayerKeyframes(
     target,
     nextKeys,
     `删除 ${target.toUpperCase()} 关键帧 (${formatTimecode(near.kf.t_smp)})`,
+    lane,
   );
   syncActorTransformFromPlayhead(target);
   store.pushToast(`已删除 ${target.toUpperCase()} 在 ${formatTimecode(near.kf.t_smp)} 处的关键帧`, 'info', 2000);
 }
 
-function jumpToPrevKeyframe(target: KeyframedTrackId): void {
-  const prev = findPrevKeyframe(target);
+function jumpToPrevKeyframe(target: KeyframedTrackId, lane = selectedLaneFor(target)): void {
+  const prev = findPrevKeyframe(target, lane);
   if (prev) store.playheadSmp.value = prev.t_smp;
 }
 
-function jumpToNextKeyframe(target: KeyframedTrackId): void {
-  const next = findNextKeyframe(target);
+function jumpToNextKeyframe(target: KeyframedTrackId, lane = selectedLaneFor(target)): void {
+  const next = findNextKeyframe(target, lane);
   if (next) store.playheadSmp.value = next.t_smp;
 }
 
 function commitTractRenderStyle(value: string | number): void {
   const option = TRACT_STYLE_OPTIONS.find(item => item.value === value);
-  const project = structuredClone(JSON.parse(JSON.stringify(store.project.value))) as VcProject;
-  const layer = stageLayer(project, 'v1');
-  if (!layer || !option || layer.tract_render_style === option.value) return;
-  layer.tract_render_style = option.value;
+  const current = store.project.value;
+  const existingLayer = stageLayer(current, 'v1');
+  if (!existingLayer || !option || existingLayer.tract_render_style === option.value) return;
+  const project: VcProject = {
+    ...current,
+    layers: {
+      ...current.layers,
+      [existingLayer.id]: { ...existingLayer, tract_render_style: option.value },
+    },
+  };
   store.executeCommand({ type: 'project.replace', label: '更改 V1 声道画风', payload: { project } });
 }
 
@@ -685,7 +780,61 @@ function commitTractViewConfig(patch: Partial<StageTractViewConfig>, label = '�
 }
 
 function commitSubtitleStyle(style: Partial<SubtitleStyleConfig>): void {
-  store.executeCommand({ type: 'subtitle.style', label: '更新 V3 字幕样式', payload: style });
+  const res = store.executeCommand({ type: 'subtitle.style', label: '更新 V3 字幕样式', payload: style });
+  if (!res.ok) store.pushToast(res.error?.hint ?? '字幕样式更新失败', 'warning');
+}
+
+function commitSubtitleCaptionFx(patch: Partial<StageCaptionFxConfig>, label = '更新 V3 字幕外观'): void {
+  const next: StageCaptionFxConfig = { ...subtitleCaptionFx.value, ...patch };
+  subtitleCaptionFx.value = next;
+  const layerId = getStageLayerId('v3');
+  if (!layerId) return;
+  store.executeCommand({
+    type: 'visual.set_keys',
+    label,
+    payload: {
+      layer_id: layerId,
+      keys: { caption_fx: subtitleCaptionFxKeys(next) },
+    },
+  });
+}
+
+function applySubtitleColorPreset(preset: SubtitleColorPreset): void {
+  v3Sub.value.textColor = preset.textColor;
+  v3Sub.value.highlightColor = preset.highlightColor;
+  const nextFx: StageCaptionFxConfig = {
+    ...subtitleCaptionFx.value,
+    customColors: preset.customColors,
+    strokeEnabled: preset.strokeEnabled,
+    strokeColor: preset.strokeColor,
+  };
+  subtitleCaptionFx.value = nextFx;
+  const layerId = getStageLayerId('v3');
+  const commands: WorkbenchCommand[] = [
+    { type: 'subtitle.style', payload: { text_color: preset.textColor, highlight_color: preset.highlightColor } },
+  ];
+  if (layerId) {
+    commands.push({ type: 'visual.set_keys', payload: { layer_id: layerId, keys: { caption_fx: subtitleCaptionFxKeys(nextFx) } } });
+  }
+  store.executeCommand({ type: 'batch', label: `套用字幕配色：${preset.label}`, payload: { commands } });
+}
+
+function onSubtitleColorPick(field: 'text_color' | 'highlight_color', hex: string): void {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+  if (field === 'text_color') v3Sub.value.textColor = hex;
+  else v3Sub.value.highlightColor = hex;
+  const commands: WorkbenchCommand[] = [
+    { type: 'subtitle.style', payload: { [field]: hex } },
+  ];
+  if (!subtitleCaptionFx.value.customColors) {
+    const nextFx: StageCaptionFxConfig = { ...subtitleCaptionFx.value, customColors: true };
+    subtitleCaptionFx.value = nextFx;
+    const layerId = getStageLayerId('v3');
+    if (layerId) {
+      commands.push({ type: 'visual.set_keys', payload: { layer_id: layerId, keys: { caption_fx: subtitleCaptionFxKeys(nextFx) } } });
+    }
+  }
+  store.executeCommand({ type: 'batch', label: '自定义 V3 字幕配色', payload: { commands } });
 }
 
 function commitSubtitleJitter(): void {
@@ -736,21 +885,6 @@ function commitLayerTransition(target: KeyframedTrackId, patch: Partial<LayerTra
     type: 'visual.set_keys',
     label: `设置 ${target.toUpperCase()} 镜头转场`,
     payload: { layer_id: layerId, keys: { transition_fx: layerTransitionKeys(next) } },
-  });
-}
-
-function commitSubtitleKaraokeFill(): void {
-  const layerId = getStageLayerId('v3');
-  if (!layerId) return;
-  store.executeCommand({
-    type: 'visual.set_keys',
-    label: subtitleKaraokeFill.value ? '开启卡拉 OK 柔边随读' : '关闭卡拉 OK 柔边随读',
-    payload: {
-      layer_id: layerId,
-      keys: {
-        caption_fx: subtitleKaraokeFill.value ? [{ t_smp: 0, frame: JSON.stringify({ karaokeFill: true }) }] : [],
-      },
-    },
   });
 }
 
@@ -823,10 +957,20 @@ function onStageBackdropClick(e: MouseEvent): void {
   inspectStageActor('v0');
 }
 
-// Direct-Manipulation Drag & 4-Corner Resize on 16:9 Stage (calibrated with getCurrentPageScale)
-type ResizeCorner = 'nw' | 'ne' | 'sw' | 'se';
-const RESIZE_CORNERS: readonly ResizeCorner[] = ['nw', 'ne', 'sw', 'se'];
+// Direct-Manipulation Drag, Smart Center/Safe-Margin Snapping & 4-Corner Resize on 16:9 Stage
 const resizingTarget = ref<KeyframedTrackId | null>(null);
+const STAGE_SNAP_TARGETS = [5, 50, 95] as const;
+const STAGE_SNAP_THRESHOLD_PCT = 1.4;
+
+function snapStageCoord(value: number, bypass: boolean): { value: number; guide: number | null } {
+  if (bypass) return { value, guide: null };
+  for (const anchor of STAGE_SNAP_TARGETS) {
+    if (Math.abs(value - anchor) <= STAGE_SNAP_THRESHOLD_PCT) {
+      return { value: anchor, guide: anchor };
+    }
+  }
+  return { value, guide: null };
+}
 
 function startStageActorDrag(target: KeyframedTrackId, e: PointerEvent, clipId?: string): void {
   if ((e.target as HTMLElement | null)?.closest('.stage-resize-handle')) return;
@@ -835,12 +979,14 @@ function startStageActorDrag(target: KeyframedTrackId, e: PointerEvent, clipId?:
   inspectStageActor(target, clipId);
   const stageEl = stageBoxRef.value;
   if (!stageEl) return;
+  const lane = selectedLaneFor(target);
   const actor = getStageActor(target);
   const startX = e.clientX;
   const startY = e.clientY;
   const origX = actor.x;
   const origY = actor.y;
   activeTransformDragTarget.value = target;
+  activeTransformDragLane.value = lane;
 
   const onMove = (ev: PointerEvent) => {
     const scale = getCurrentPageScale();
@@ -849,19 +995,25 @@ function startStageActorDrag(target: KeyframedTrackId, e: PointerEvent, clipId?:
     const unscaledH = Math.max(1, rect.height / scale);
     const dxPct = (((ev.clientX - startX) / scale) / unscaledW) * 100;
     const dyPct = (((ev.clientY - startY) / scale) / unscaledH) * 100;
-    actor.x = Math.round(Math.max(5, Math.min(95, origX + dxPct)) * 10) / 10;
-    actor.y = Math.round(Math.max(8, Math.min(94, origY + dyPct)) * 10) / 10;
+    const rawX = Math.max(5, Math.min(95, origX + dxPct));
+    const rawY = Math.max(8, Math.min(94, origY + dyPct));
+    const snappedX = snapStageCoord(rawX, ev.altKey);
+    const snappedY = snapStageCoord(rawY, ev.altKey);
+    actor.x = Math.round(snappedX.value * 10) / 10;
+    actor.y = Math.round(snappedY.value * 10) / 10;
+    stageSnapGuides.value = { xPct: snappedX.guide, yPct: snappedY.guide };
   };
   const captureEl = e.currentTarget as HTMLElement | null;
   try { captureEl?.setPointerCapture?.(e.pointerId); } catch { /* noop */ }
   const onUp = () => {
     try { captureEl?.releasePointerCapture?.(e.pointerId); } catch { /* noop */ }
     activeTransformDragTarget.value = null;
+    stageSnapGuides.value = { xPct: null, yPct: null };
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
     if (actor.x !== origX || actor.y !== origY) {
-      commitTransformEdit(target, `拖拽 ${target.toUpperCase()} 位置 (${actor.x}%, ${actor.y}%)`);
+      commitTransformEdit(target, `拖拽 ${target.toUpperCase()} 位置 (${actor.x}%, ${actor.y}%)`, lane);
     }
   };
   window.addEventListener('pointermove', onMove);
@@ -875,6 +1027,7 @@ function startStageActorResize(target: KeyframedTrackId, _corner: ResizeCorner, 
   inspectStageActor(target, clipId);
   const stageEl = stageBoxRef.value;
   if (!stageEl) return;
+  const lane = selectedLaneFor(target);
   const actor = getStageActor(target);
   const origScale = actor.scale;
   const pageScale = getCurrentPageScale();
@@ -889,6 +1042,7 @@ function startStageActorResize(target: KeyframedTrackId, _corner: ResizeCorner, 
 
   resizingTarget.value = target;
   activeTransformDragTarget.value = target;
+  activeTransformDragLane.value = lane;
 
   const onMove = (ev: PointerEvent) => {
     const s = getCurrentPageScale();
@@ -909,12 +1063,42 @@ function startStageActorResize(target: KeyframedTrackId, _corner: ResizeCorner, 
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
     if (actor.scale !== origScale) {
-      commitTransformEdit(target, `缩放 ${target.toUpperCase()} 至 ${Math.round(actor.scale * 100)}%`);
+      commitTransformEdit(target, `缩放 ${target.toUpperCase()} 至 ${Math.round(actor.scale * 100)}%`, lane);
     }
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
   window.addEventListener('pointercancel', onUp);
+}
+
+function nudgeStageActor(target: KeyframedTrackId, dxPct: number, dyPct: number, clipId?: string): void {
+  inspectStageActor(target, clipId);
+  const lane = selectedLaneFor(target);
+  const actor = getStageActor(target);
+  actor.x = Math.round(Math.max(5, Math.min(95, actor.x + dxPct)) * 10) / 10;
+  actor.y = Math.round(Math.max(8, Math.min(94, actor.y + dyPct)) * 10) / 10;
+  commitTransformEdit(target, `微调 ${target.toUpperCase()} 位置 (${actor.x}%, ${actor.y}%)`, lane);
+}
+
+function onStageSubtitleDblClick(clipId?: string): void {
+  inspectStageActor('v3', clipId);
+  inspectorVisualTab.value = 'main';
+  void nextTick(() => {
+    const input = subtitleLyricInputRef.value;
+    if (input) {
+      input.focus();
+      input.select();
+    }
+  });
+}
+
+function tractLabelForClip(clipId?: string): string {
+  if (!clipId) return 'V1 声道演员';
+  const group = companionGroupMap.value.get(clipId);
+  if (group) return `V1 · ${group.badge}`;
+  const clip = nleClips.value.find(c => c.id === clipId);
+  if (clip?.visualLane) return `V1 子轨 ${clip.visualLane + 1}`;
+  return clip?.label ? `V1 · ${clip.label.slice(0, 14)}` : 'V1 声道演员';
 }
 
 const importingArrangement = ref(false);
@@ -1352,12 +1536,37 @@ function onAssetClick(asset: StudioAssetItem) {
  }
 }
 
+function locateAssetUsage(assetId: string): void {
+  const matches = nleClips.value.filter(clip => clip.assetId === assetId);
+  if (!matches.length) {
+    store.pushToast('时间轴暂未引用此素材。', 'info', 1800);
+    return;
+  }
+  const curIdx = matches.findIndex(c => c.id === selectedNleClipId.value);
+  const nextClip = matches[(curIdx + 1) % matches.length] ?? matches[0];
+  selectNleClip(nextClip);
+  if (store.playheadSmp.value < nextClip.startSmp || store.playheadSmp.value >= nextClip.endSmp) {
+    store.playheadSmp.value = nextClip.startSmp;
+  }
+  const scrollEl = timelineScroll.value;
+  if (scrollEl) {
+    const px = smpToNleX(nextClip.startSmp);
+    const visibleW = Math.max(160, scrollEl.clientWidth - TRACK_HDR_W);
+    if (px < scrollEl.scrollLeft || px > scrollEl.scrollLeft + visibleW - 60) {
+      scrollEl.scrollLeft = Math.max(0, px - visibleW * 0.25);
+    }
+  }
+  store.pushToast(`已定位至 ${nextClip.track.toUpperCase()} · ${nextClip.label}（共 ${matches.length} 处引用）`, 'info', 2000);
+}
+
 function removeSelectedAsset(): void {
-  const asset = selectedBinAsset.value;
+  const asset = focusedAsset.value;
   if (!asset || projectLoading.value) return;
   const current = store.project.value;
-  if (nleClips.value.some(clip => clip.assetId === asset.id)) {
-    store.pushToast('请先移除时间轴上使用此素材的片段。', 'info');
+  const usedCount = assetUseCounts.value.get(asset.id) ?? 0;
+  if (usedCount > 0) {
+    locateAssetUsage(asset.id);
+    store.pushToast(`时间轴有 ${usedCount} 个片段正引用此素材，已为你定位，请先删除时间轴片段后再移除素材。`, 'info', 3000);
     return;
   }
   if (Object.values(current.clips).some(clip => clip.asset_id === asset.id) ||
@@ -1366,9 +1575,9 @@ function removeSelectedAsset(): void {
     return;
   }
 
-  const assets = { ...current.assets };
-  delete assets[asset.id];
-  const project = { ...current, assets, asset_order: current.asset_order.filter(id => id !== asset.id) };
+  const nextAssets = { ...current.assets };
+  delete nextAssets[asset.id];
+  const project = { ...current, assets: nextAssets, asset_order: current.asset_order.filter(id => id !== asset.id) };
   const result = store.executeCommand({ type: 'project.replace', label: `删除素材 ${asset.name}`, payload: { project } });
   if (!result.ok) return;
   focusedAssetId.value = null;
@@ -1404,13 +1613,6 @@ async function dropOnTrack(track: StageTargetId, event: DragEvent, lane = 0) {
   }
 }
 
-const VISUAL_TRACKS: ReadonlyArray<{ id: StageVisualTrack; name: string; tag: string; colorVar: string; tip: string }> = [
-  { id: 'v3', name: 'V3 歌词字幕', tag: '字幕', colorVar: 'var(--warning)', tip: '控制上方视频画布顶层的逐字歌词与 [IPA] 字幕渲染' },
-  { id: 'v2', name: 'V2 角色形象', tag: '形象', colorVar: 'var(--violet)', tip: '控制上方视频画布的角色立绘与图像图层' },
-  { id: 'v1', name: 'V1 声道动画', tag: '解剖', colorVar: 'var(--teal)', tip: '控制上方视频画布的 2D/3D 声道解剖运动渲染' },
-  { id: 'v0', name: 'V0 背景', tag: '背景', colorVar: 'var(--accent)', tip: '控制上方视频画布最底层的背景视频或背景底色' },
-];
-const selectedVisualLane = ref(0);
 const visualTrackOptions = computed(() => VISUAL_TRACKS
   .filter(track => stageLayer(store.project.value, track.id) && stageVisualLaneCount(store.project.value, track.id) < MAX_VISUAL_LANES)
   .map(track => ({ value: track.id, label: track.name })));
@@ -1432,6 +1634,33 @@ function addVisualTrack(kind: string | number) {
     payload: { layer_id: layer.id, keys: { nle_lanes: [{ t_smp: 0, frame: String(count + 1) }] } } });
   if (result.ok) chooseTrack(kind, count);
 }
+
+function removeVisualTrackLane(id: StageVisualTrack, lane: number): void {
+  if (lane <= 0) return;
+  stopTransport();
+  const project: VcProject = JSON.parse(JSON.stringify(store.project.value));
+  const removed = removeVisualLaneFromProject(project, nleClips.value, id, lane);
+  if (!removed) return;
+  const { nextClips, removedCount } = removed;
+  const res = store.executeCommand({
+    type: 'project.replace',
+    label: `删除 ${id.toUpperCase()} 子轨 ${lane + 1}`,
+    payload: { project },
+  });
+  if (!res.ok) return;
+  nleClips.value = nextClips;
+  if (selectedStageTarget.value === id && selectedVisualLane.value >= lane) {
+    chooseTrack(id, Math.max(0, lane - 1));
+  }
+  store.pushToast(
+    removedCount > 0
+      ? `已删除 ${id.toUpperCase()} 子轨 ${lane + 1} 及其 ${removedCount} 个片段（可按 Ctrl+Z 撤销）`
+      : `已删除 ${id.toUpperCase()} 子轨 ${lane + 1}`,
+    'info',
+    2200,
+  );
+}
+
 const duetProject = computed(() => store.project.value.id.startsWith('duet_'));
 const audioTrackSettings = computed(() => stageAudioSettings(store.project.value));
 const stageVocalTracks = computed(() => audioTrackSettings.value.filter(row => isStageVocalTrack(row.id)));
@@ -1452,14 +1681,35 @@ const NLE_TRACKS = computed(() => [
   ...AUDIO_TRACKS.value,
 ]);
 
-function isVisualTrackVisible(id: 'v0' | 'v1' | 'v2' | 'v3'): boolean {
-  if (id === 'v0') return v0Video.value.visible;
-  if (id === 'v1') return v1Tract.value.visible;
-  if (id === 'v2') return v2Sprite.value.visible;
-  return v3Sub.value.visible;
+function isVisualTrackVisible(id: StageVisualTrack, lane = 0): boolean {
+  const layerVisible = id === 'v0' ? v0Video.value.visible
+    : id === 'v1' ? v1Tract.value.visible
+    : id === 'v2' ? v2Sprite.value.visible
+    : v3Sub.value.visible;
+  if (!layerVisible) return false;
+  if (lane > 0) return !hiddenVisualLanes.value[id].has(lane);
+  return true;
 }
 
-function toggleVisualTrackVisible(id: 'v0' | 'v1' | 'v2' | 'v3'): void {
+function toggleVisualTrackVisible(id: StageVisualTrack, lane = 0): void {
+  if (lane > 0) {
+    const layer = stageLayer(store.project.value, id);
+    if (!layer) return;
+    const next = new Set(hiddenVisualLanes.value[id]);
+    const nowHidden = !next.has(lane);
+    if (nowHidden) next.add(lane);
+    else next.delete(lane);
+    hiddenVisualLanes.value = { ...hiddenVisualLanes.value, [id]: next };
+    store.executeCommand({
+      type: 'visual.set_keys',
+      label: `${nowHidden ? '隐藏' : '显示'} ${id.toUpperCase()} 子轨 ${lane + 1}`,
+      payload: {
+        layer_id: layer.id,
+        keys: { nle_hidden_lanes: visualLaneHiddenKeys(next) },
+      },
+    });
+    return;
+  }
   if (id === 'v0') {
     v0Video.value.visible = !v0Video.value.visible;
     commitBackground();
@@ -1715,6 +1965,11 @@ const nleTotalSec = computed(() => {
       if (kf.t_smp + msToSamples(500) > maxSmp) maxSmp = kf.t_smp + msToSamples(500);
     }
   }
+  for (const list of Object.values(subLaneKeyframes.value)) {
+    for (const kf of list) {
+      if (kf.t_smp + msToSamples(500) > maxSmp) maxSmp = kf.t_smp + msToSamples(500);
+    }
+  }
   return maxSmp / SAMPLE_RATE_HZ;
 });
 const nleCanvasWidth = computed(() => Math.max(1, Math.round(nleTotalSec.value * nlePxPerSec.value) + 32));
@@ -1725,9 +1980,24 @@ const tickSeconds = computed(() => {
   return Array.from({ length: Math.floor(nleTotalSec.value / interval) + 1 }, (_, i) => i * interval);
 });
 
+const selectedClipIds = ref<Set<string>>(new Set(selectedNleClipId.value ? [selectedNleClipId.value] : []));
 const selectedNleClip = computed(() => nleClips.value.find((c) => c.id === selectedNleClipId.value) ?? null);
 const linkCompanions = ref(true);
 const hoveredClipId = ref<string | null>(null);
+
+function setClipSelection(ids: Iterable<string>, primaryId?: string | null): void {
+  const validIds = new Set(nleClips.value.map(c => c.id));
+  const next = new Set<string>();
+  for (const id of ids) {
+    if (validIds.has(id)) next.add(id);
+  }
+  selectedClipIds.value = next;
+  if (primaryId !== undefined) {
+    selectedNleClipId.value = primaryId && next.has(primaryId) ? primaryId : (next.values().next().value ?? null);
+  } else if (!selectedNleClipId.value || !next.has(selectedNleClipId.value)) {
+    selectedNleClipId.value = next.values().next().value ?? null;
+  }
+}
 
 function resolveNleClipSourceKind(clip: NleClip | null | undefined): VocalSourceKind | undefined {
   if (!clip) return undefined;
@@ -1748,6 +2018,59 @@ function resolveNleClipSourceKind(clip: NleClip | null | undefined): VocalSource
   const phrase = stagePhrase(clip);
   const hasRows = Boolean(clip.m27RowsPa?.length || rootAudio?.m27RowsPa?.length);
   return inferPhraseSourceKind(phrase, hasRows);
+}
+
+// Precomputed lookup maps to eliminate hot-path O(N) template filters & redundant source-kind resolution
+const clipsByVisualLane = computed(() => {
+  const map = new Map<string, NleClip[]>();
+  for (const clip of nleClips.value) {
+    if (!isStageVisualTrack(clip.track)) continue;
+    const key = `${clip.track}/${clip.visualLane ?? 0}`;
+    const list = map.get(key);
+    if (list) list.push(clip);
+    else map.set(key, [clip]);
+  }
+  return map;
+});
+
+const clipsByAudioTrack = computed(() => {
+  const map = new Map<StageAudioTrack, NleClip[]>();
+  for (const clip of nleClips.value) {
+    if (!isStageAudioTrack(clip.track)) continue;
+    const list = map.get(clip.track);
+    if (list) list.push(clip);
+    else map.set(clip.track, [clip]);
+  }
+  return map;
+});
+
+const clipSourceKindMap = computed(() => {
+  const map = new Map<string, VocalSourceKind>();
+  for (const clip of nleClips.value) {
+    const kind = resolveNleClipSourceKind(clip);
+    if (kind) map.set(clip.id, kind);
+  }
+  return map;
+});
+
+const assetUseCounts = computed(() => {
+  const map = new Map<string, number>();
+  for (const clip of nleClips.value) {
+    if (!clip.assetId) continue;
+    map.set(clip.assetId, (map.get(clip.assetId) ?? 0) + 1);
+  }
+  return map;
+});
+
+function clipVisibleWaveRange(clip: NleClip): { start: number; end: number } | null {
+  const { start, end } = visibleTimeline.value;
+  if (clip.endSmp <= start || clip.startSmp >= end) return null;
+  const visStart = Math.max(clip.startSmp, start);
+  const visEnd = Math.min(clip.endSmp, end);
+  return {
+    start: clip.sourceStartSmp + (visStart - clip.startSmp),
+    end: clip.sourceStartSmp + (visEnd - clip.startSmp),
+  };
 }
 
 const companionGroupMap = computed(() => {
@@ -1784,6 +2107,7 @@ const voiceTransferPanel = ref<InstanceType<typeof VoiceTransferPanel> | null>(n
 const voiceTransferForcedOpen = ref(false);
 function openVoiceTransferForClip(clipId: string): void {
   voiceTransferForcedOpen.value = true;
+  inspectorAudioTab.value = 'transfer';
   void nextTick(() => voiceTransferPanel.value?.openFor(clipId));
 }
 const selectedAudioTrackSettings = computed(() => audioTrackSettings.value.find(track => track.id === selectedStageTarget.value));
@@ -1826,6 +2150,7 @@ const activeClipsByTrack = computed<Record<StageTargetId, NleClip | null>>(() =>
   const t = store.playheadSmp.value;
   const active = Object.fromEntries(NLE_TRACKS.value.map(track => [track.id, null])) as Record<StageTargetId, NleClip | null>;
   for (const clip of nleClips.value) {
+    if (isStageVisualTrack(clip.track) && hiddenVisualLanes.value[clip.track].has(clip.visualLane ?? 0)) continue;
     if (clip.startSmp <= t && t < clip.endSmp && (clip.visualLane ?? 0) >= (active[clip.track]?.visualLane ?? 0)) {
       active[clip.track] = clip;
     }
@@ -1837,9 +2162,15 @@ const isV0StageVisible = computed(() => v0Video.value.visible && activeClipsByTr
 const isV1StageVisible = computed(() => v1Tract.value.visible && activeClipsByTrack.value.v1 !== null);
 const activeSprite = computed(() => assets.value.find(a => a.id === activeClipsByTrack.value.v2?.assetId));
 const activeVideo = computed(() => assets.value.find(a => a.id === activeClipsByTrack.value.v0?.assetId));
+const activeVideoTimeSmp = computed(() => {
+  const v0Clip = activeClipsByTrack.value.v0;
+  if (!v0Clip) return 0;
+  return Math.max(0, store.playheadSmp.value - v0Clip.startSmp + v0Clip.sourceStartSmp);
+});
 const isV2StageVisible = computed(() => v2Sprite.value.visible && !!activeSprite.value?.url);
-const sharedScene = computed(() => { projectLoading.value; return !visualLimit(store.project.value, nleClips.value); });
-const sceneCanvas = ref<HTMLCanvasElement | null>(null);
+const sharedScene = computed(() => { void projectLoading.value; return !visualLimit(store.project.value, nleClips.value); });
+const sceneCanvas = computed<HTMLCanvasElement | null>(() => stageMonitorRef.value?.sceneCanvas ?? null);
+const liveVideoFrame = shallowRef<HTMLVideoElement | HTMLCanvasElement | null>(null);
 const sceneError = ref('');
 const subtitleBounds = ref<StageCaptionBounds[]>([]);
 const tractBounds = ref<StageCaptionBounds[]>([]);
@@ -1860,6 +2191,12 @@ const monitorFrameSmp = computed(() => {
   return transportRunning.value ? Math.floor(sample / interval) * interval : sample;
 });
 
+function onStageVideoFrame(source: HTMLVideoElement | HTMLCanvasElement | null): void {
+  liveVideoFrame.value = source;
+  stageRevision++;
+  queueStageCanvas();
+}
+
 function queueStageCanvas() {
   if (stageRendering || stageDrawRaf || !sceneCanvas.value) return;
   stageDrawRaf = requestAnimationFrame(() => {
@@ -1868,21 +2205,45 @@ function queueStageCanvas() {
   });
 }
 
+function resolveLane0Transform(target: KeyframedTrackId): { x: number; y: number; scale: number; opacity: number } {
+  if (selectedLaneFor(target) === 0) {
+    const actor = getStageActor(target);
+    return { x: actor.x, y: actor.y, scale: actor.scale, opacity: actor.opacity };
+  }
+  return evalLayerTransformAt(
+    layerKeyframes.value[target],
+    monitorFrameSmp.value,
+    baseLayerTransform(stageLayer(store.project.value, target), target, 0),
+  );
+}
+
 async function refreshStageCanvas() {
   const canvas = sceneCanvas.value;
   if (!canvas) return;
   stageRendering = true;
   const revision = stageRevision;
   const project = store.project.value;
-  const draft = liveA1TractDraft.value;
   const current = () => stageMounted && canvas === sceneCanvas.value && project === store.project.value
     && (revision === stageRevision || transportRunning.value);
+  const laneOverrides: Partial<Record<KeyframedTrackId, Record<number, { x: number; y: number; scale: number; opacity: number }>>> = {};
+  for (const target of ['v1', 'v2', 'v3'] as const) {
+    const lane = selectedLaneFor(target);
+    if (lane > 0 && (activeTransformDragTarget.value === target || hasLaneTransformOverride(stageLayer(project, target), lane))) {
+      const actor = getStageActor(target);
+      laneOverrides[target] = { [lane]: { x: actor.x, y: actor.y, scale: actor.scale, opacity: actor.opacity } };
+    }
+  }
   try {
     await drawScene(canvas, project, store.activeClipId.value, monitorSequence.value, monitorFrameSmp.value,
-      { v1: { ...v1Tract.value }, v2: { ...v2Sprite.value }, v3: { ...v3Sub.value } }, current, {
+      {
+        v1: resolveLane0Transform('v1'),
+        v2: resolveLane0Transform('v2'),
+        v3: resolveLane0Transform('v3'),
+      }, current, {
         overlay: !sharedScene.value,
         monitor: true,
-        tractDraft: draft ? { segmentId: draft.segId, params: tractRecordToArray19(draft.params) } : undefined,
+        videoFrame: liveVideoFrame.value ?? stageMonitorRef.value?.getVideoFrameSource() ?? null,
+        laneOverrides,
         onSubtitleBounds(bounds) {
           if (bounds.length || subtitleBounds.value.length) subtitleBounds.value = bounds;
         },
@@ -1899,10 +2260,6 @@ async function refreshStageCanvas() {
   }
 }
 
-function subtitleBox(bounds: StageCaptionBounds) {
-  return { left: 100 * bounds.left + '%', top: 100 * bounds.top + '%',
-    width: 100 * (bounds.right - bounds.left) + '%', height: 100 * (bounds.bottom - bounds.top) + '%' };
-}
 const duetSubtitle = computed(() => {
   const clip = selectedNleClip.value;
   const phrase = clip?.track === 'v3' ? stagePhrase(clip) : null;
@@ -1980,15 +2337,106 @@ function jumpPlayheadToNearestClip(track: StageTargetId): void {
   store.pushToast(`已定位播放头至 ${track.toUpperCase()} 最近片段入点 (${formatTimecode(nearest.startSmp)})`, 'info', 2000);
 }
 
-function onNleKeyframeClick(track: KeyframedTrackId, kf: TransformKeyframe): void {
-  store.playheadSmp.value = kf.t_smp;
+const draggingKfKey = ref<string | null>(null);
+function startNleKeyframeDrag(track: KeyframedTrackId, lane: number, kf: TransformKeyframe, e: PointerEvent): void {
+  if (e.button !== 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  stopTransport();
+  (e.currentTarget as HTMLElement | null)?.focus?.({ preventScroll: true });
   selectedStageTarget.value = track;
+  selectedVisualLane.value = lane;
   focusedAssetId.value = null;
-  const covering = nleClips.value.find(
-    c => c.track === track && !c.visualLane && c.startSmp <= kf.t_smp && kf.t_smp < c.endSmp,
-  );
-  if (covering) selectNleClip(covering);
-  else chooseTrack(track);
+  const origList = getLaneKeyframes(track, lane).map(item => ({ ...item }));
+  const kfIndex = origList.findIndex(item => item.t_smp === kf.t_smp);
+  if (kfIndex < 0) return;
+  const origSmp = kf.t_smp;
+  const startClientX = e.clientX;
+  let moved = false;
+  let curSmp = origSmp;
+  const kfKey = `${track}/${lane}/${origSmp}`;
+  const thresholdSmp = Math.max(1, Math.round((10 / nlePxPerSec.value) * SAMPLE_RATE_HZ));
+
+  const onMove = (ev: PointerEvent) => {
+    if (!moved && Math.abs(ev.clientX - startClientX) < 4) return;
+    moved = true;
+    draggingKfKey.value = kfKey;
+    const raw = Math.max(0, origSmp + pointerDeltaSmp(ev.clientX, startClientX));
+    let nextSmp = raw;
+    if (!ev.altKey && magneticSnapEnabled.value) {
+      const snap = findMagneticSnap(raw, 0, store.playheadSmp.value, nleClips.value, thresholdSmp);
+      if (snap.guideSmp !== null) {
+        nextSmp = snap.snappedSmp;
+        activeSnapGuideSmp.value = snap.guideSmp;
+      } else {
+        nextSmp = quantize(raw);
+        activeSnapGuideSmp.value = null;
+      }
+    } else {
+      nextSmp = quantize(raw);
+      activeSnapGuideSmp.value = null;
+    }
+    curSmp = nextSmp;
+    const preview = origList.map((item, idx) => idx === kfIndex ? { ...item, t_smp: curSmp } : item)
+      .sort((a, b) => a.t_smp - b.t_smp);
+    setLaneKeyframesLocal(track, lane, preview);
+    store.playheadSmp.value = curSmp;
+  };
+  const cleanup = () => {
+    draggingKfKey.value = null;
+    activeSnapGuideSmp.value = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onCancel);
+  };
+  const onUp = () => {
+    cleanup();
+    if (!moved || curSmp === origSmp) {
+      store.playheadSmp.value = origSmp;
+      const covering = nleClips.value.find(
+        c => c.track === track && (c.visualLane ?? 0) === lane && c.startSmp <= origSmp && origSmp < c.endSmp,
+      );
+      if (covering) selectNleClip(covering);
+      else chooseTrack(track, lane);
+      return;
+    }
+    // Deduplicate if dropped onto an existing keyframe timestamp
+    const merged = origList
+      .filter((item, idx) => idx === kfIndex || item.t_smp !== curSmp)
+      .map(item => (item.t_smp === origSmp && item === origList[kfIndex] ? { ...item, t_smp: curSmp } : item));
+    commitLayerKeyframes(track, merged, `移动 ${track.toUpperCase()} 关键帧至 ${formatTimecode(curSmp)}`, lane);
+    store.playheadSmp.value = curSmp;
+  };
+  const onCancel = () => {
+    cleanup();
+    setLaneKeyframesLocal(track, lane, origList);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onCancel);
+}
+
+function deleteSpecificKeyframe(track: KeyframedTrackId, lane: number, tSmp: number): void {
+  const list = getLaneKeyframes(track, lane);
+  const next = list.filter(item => item.t_smp !== tSmp);
+  if (next.length === list.length) return;
+  commitLayerKeyframes(track, next, `删除 ${track.toUpperCase()} 关键帧 (${formatTimecode(tSmp)})`, lane);
+  syncActorTransformFromPlayhead(track);
+  store.pushToast(`已删除 ${track.toUpperCase()} 关键帧 (${formatTimecode(tSmp)})`, 'info', 1800);
+}
+
+function setSpecificKeyframeEasing(track: KeyframedTrackId, lane: number, tSmp: number, ease: EasingName): void {
+  const list = getLaneKeyframes(track, lane);
+  const next = list.map(item => item.t_smp === tSmp ? { ...item, ease } : { ...item });
+  commitLayerKeyframes(track, next, `设置 ${track.toUpperCase()} 关键帧缓动`, lane);
+}
+
+function onKeyframeDotKeyDown(track: KeyframedTrackId, lane: number, kf: TransformKeyframe, e: KeyboardEvent): void {
+  if (e.key === 'Delete' || e.key === 'Backspace') {
+    e.preventDefault();
+    e.stopPropagation();
+    deleteSpecificKeyframe(track, lane, kf.t_smp);
+  }
 }
 
 // ===== A1 Main Vocal Real-Time Sync with V1 Mouth Pose + V3 Relative Subtitle + Rich A1 Inspector =====
@@ -2011,12 +2459,12 @@ function isUntouchedDefaultParams(arr?: number[]): boolean {
   return true;
 }
 
-function resolveSegmentTractParams(seg: SegmentAnchor): Record<TractParamName, number> {
+function resolveSegmentTractParams(seg: SegmentAnchor, speaker = selectedTrackSpeaker.value): Record<TractParamName, number> {
   void ptbPresetsVersion.value;
   if (seg.params && seg.params.length >= 19 && !isUntouchedDefaultParams(seg.params)) {
     return tractArray19ToRecord(seg.params);
   }
-  return getFullPoseForIpa(seg.ipa, undefined, activeSpeaker.value).params;
+  return getFullPoseForIpa(seg.ipa, undefined, speaker).params;
 }
 
 const activeVocalNleClip = computed<NleClip | null>(() => {
@@ -2032,6 +2480,12 @@ const activeVocalNleClip = computed<NleClip | null>(() => {
   return activeClipsByTrack.value.a1 ?? findNearestTrackClip('a1');
 });
 
+const selectedClipUsesBakedAudio = computed(() => {
+  const clip = activeVocalNleClip.value;
+  if (!clip?.assetId) return false;
+  return Boolean(sessionMedia.get(clip.assetId)?.audio);
+});
+
 const activeProjectClip = computed(() => {
   const nle = activeVocalNleClip.value;
   if (nle) {
@@ -2039,6 +2493,21 @@ const activeProjectClip = computed(() => {
     if (p) return p;
   }
   return store.project.value.clips[store.activeClipId.value] ?? null;
+});
+
+const isScopedNonMainPhrase = computed(() => {
+  const clip = activeProjectClip.value;
+  return Boolean(clip && clip.id !== store.activeClipId.value);
+});
+
+const activeVocalVoice = computed(() => {
+  const nle = activeVocalNleClip.value;
+  const trackId = nle && isStageVocalTrack(nle.track)
+    ? nle.track
+    : (isStageVocalTrack(selectedStageTarget.value) ? selectedStageTarget.value : 'a1');
+  const trackRow = audioTrackSettings.value.find(row => row.id === trackId);
+  const voiceId = trackRow?.voiceId ?? activeProjectClip.value?.voice_id ?? store.activeVoiceId.value;
+  return store.project.value.voices[voiceId] ?? null;
 });
 
 const a1Syllables = computed<Syllable[]>(() => {
@@ -2076,7 +2545,6 @@ const activeA1Segment = computed<FlatA1Segment | null>(() => {
   );
 });
 
-const liveA1TractDraft = ref<{ segId: string; params: Record<TractParamName, number> } | null>(null);
 const activeV1Pose = computed(() => {
   const selected = selectedNleClip.value;
   const clip = (selected?.track === 'v1' && selected.startSmp <= store.playheadSmp.value && store.playheadSmp.value < selected.endSmp)
@@ -2105,20 +2573,14 @@ const activeV1Pose = computed(() => {
   return { track, segment, syllable };
 });
 
-// Real-time 19-dim vocal tract pose & 5-field extras for V1 stage actor driven by active A1 phoneme
+// Real-time 19-dim vocal tract pose & 5-field extras for V1 stage actor driven by active vocal phoneme
 const stageTractParams = computed<Record<TractParamName, number>>(() => {
   void ptbPresetsVersion.value;
   const pose = activeV1Pose.value;
-  if (pose.segment && liveA1TractDraft.value?.segId === pose.segment.id) return liveA1TractDraft.value.params;
   if (pose.track) return tractArray19ToRecord(pose.track.params);
   if (pose.segment) return resolveSegmentTractParams(pose.segment);
   const active = activeA1Segment.value;
-  if (active) {
-    if (liveA1TractDraft.value && liveA1TractDraft.value.segId === active.seg.id) {
-      return { ...liveA1TractDraft.value.params };
-    }
-    return { ...resolveSegmentTractParams(active.seg) };
-  }
+  if (active) return { ...resolveSegmentTractParams(active.seg) };
   return { ...store.currentTractParams.value };
 });
 
@@ -2126,25 +2588,26 @@ const stageTractExtras = computed<TractPoseExtras>(() => {
   void ptbPresetsVersion.value;
   const pose = activeV1Pose.value;
   if (pose.track) return cloneTractExtras(DEFAULT_TRACT_EXTRAS);
-  if (pose.segment) return extractSegmentExtras(pose.segment, activeSpeaker.value);
+  if (pose.segment) return extractSegmentExtras(pose.segment, selectedTrackSpeaker.value);
   const active = activeA1Segment.value;
   if (active) {
-    return extractSegmentExtras(active.seg, activeSpeaker.value);
+    return extractSegmentExtras(active.seg, selectedTrackSpeaker.value);
   }
   return cloneTractExtras(store.currentTractExtras.value);
 });
 
 watch([sceneCanvas, sharedScene, store.project, store.activeClipId, monitorSequence, () => nleClips.value
   .filter(clip => !isStageAudioTrack(clip.track)).map(clip => [clip.id, clip.startSmp, clip.endSmp, clip.sourceStartSmp, clip.visualLane]),
-  monitorFrameSmp, transportRunning, transportFocus, activeTransformDragTarget, liveA1TractDraft, ptbPresetsVersion,
-  cinemaFx, layerTransitions, subtitleKaraokeFill, beatGrid, tractViewConfig,
+  monitorFrameSmp, transportRunning, transportFocus, activeTransformDragTarget, activeTransformDragLane,
+  selectedVisualLane, hiddenVisualLanes, ptbPresetsVersion,
+  cinemaFx, layerTransitions, subtitleCaptionFx, beatGrid, tractViewConfig,
   store.anatomyAppearance, store.paletteId, store.customAccentHex, store.resolvedColorMode,
   () => activeTransformDragTarget.value ? { ...getStageActor(activeTransformDragTarget.value) } : null], () => {
   stageRevision++;
   queueStageCanvas();
 }, { flush: 'post', deep: true });
 
-// Selected Phoneme in A1 Inspector
+// Selected Phoneme in Vocal Inspector
 const selectedA1Entry = computed<FlatA1Segment | null>(() => {
   const firstId = store.selectedPhonemeIds.value[0];
   if (firstId) {
@@ -2158,9 +2621,6 @@ const selectedA1Entry = computed<FlatA1Segment | null>(() => {
 const selectedA1TractParams = computed<Record<TractParamName, number>>(() => {
   const entry = selectedA1Entry.value;
   if (!entry) return { ...store.currentTractParams.value };
-  if (liveA1TractDraft.value && liveA1TractDraft.value.segId === entry.seg.id) {
-    return liveA1TractDraft.value.params;
-  }
   return resolveSegmentTractParams(entry.seg);
 });
 
@@ -2176,13 +2636,13 @@ function phonemeRoleLabel(role: SegmentAnchor['role']): string {
 function selectA1Phoneme(syl: Syllable, seg: SegmentAnchor): void {
   store.selectedSyllableId.value = syl.id;
   store.selectedPhonemeIds.value = [seg.id];
-  liveA1TractDraft.value = null;
   a1DurDraftMs.value = null;
-  const pose = resolveSegmentTractParams(seg);
-  const extras = extractSegmentExtras(seg, activeSpeaker.value);
+  const speaker = selectedTrackSpeaker.value;
+  const pose = resolveSegmentTractParams(seg, speaker);
+  const extras = extractSegmentExtras(seg, speaker);
   store.currentTractParams.value = { ...pose };
   store.currentTractExtras.value = cloneTractExtras(extras);
-  void store.requestVtlPose(pose, activeSpeaker.value, extras);
+  void store.requestVtlPose(pose, speaker, extras);
   const vocalClip = activeVocalNleClip.value;
   if (vocalClip) {
     selectedNleClipId.value = vocalClip.id;
@@ -2281,24 +2741,14 @@ function commitA1SegmentDuration(newMs: number): void {
   }
 }
 
-// A1 Voice Source F0 (60-600 Hz) & Pressure PR (0-1600 Pa) via voice.set_glottis
-const f0DraftHz = ref<number | null>(null);
-const prDraftPa = ref<number | null>(null);
+// Track-scoped VoQS anchors & voice source controls (isolated from main A1 when inspecting non-main phrases/tracks)
+const scopedPhonationAnchors = computed<PhonationAnchor[]>(() => {
+  if (!isScopedNonMainPhrase.value) return store.phonationAnchors.value;
+  const ctrl = activeProjectClip.value?.annotation_controls;
+  if (!ctrl?.phonation_anchors) return [];
+  return Object.values(ctrl.phonation_anchors).sort((a, b) => a.t_smp - b.t_smp);
+});
 
-const a1F0DisplayHz = computed(() => f0DraftHz.value ?? store.currentGlottisParams.value.f0_hz);
-const a1PrDisplayPa = computed(() => prDraftPa.value ?? store.currentGlottisParams.value.pr_pa);
-
-function commitGlottisField(key: 'f0_hz' | 'pr_pa', val: number): void {
-  if (key === 'f0_hz') f0DraftHz.value = null;
-  else prDraftPa.value = null;
-  store.executeCommand({
-    type: 'voice.set_glottis',
-    label: key === 'f0_hz' ? `调节声源基频 F0 = ${Math.round(val)} Hz` : `调节声门下压 PR = ${Math.round(val)} Pa`,
-    payload: { [key]: val },
-  });
-}
-
-// VoQS source selection at the A1 playhead.
 const a1PhonationTargetSmp = computed<number>(() => {
   if (activeA1LocalSmp.value !== null) return Math.max(0, Math.round(activeA1LocalSmp.value));
   if (selectedA1Entry.value) return Math.max(0, Math.round(selectedA1Entry.value.seg.start_smp));
@@ -2307,22 +2757,173 @@ const a1PhonationTargetSmp = computed<number>(() => {
 
 const nearbyA1Anchor = computed<PhonationAnchor | undefined>(() => {
   const t = a1PhonationTargetSmp.value;
-  return store.phonationAnchors.value.reduce<PhonationAnchor | undefined>((best, anchor) => {
+  return scopedPhonationAnchors.value.reduce<PhonationAnchor | undefined>((best, anchor) => {
     const distance = Math.abs(anchor.t_smp - t);
     return distance <= KEYFRAME_SNAP_SMP && (!best || distance < Math.abs(best.t_smp - t)) ? anchor : best;
   }, undefined);
 });
 
-function applyA1Voqs(profile: VoqsProfile, take: VoqsTake, height?: number): void {
-  writeRecordedVoqs(store, profile, take, a1PhonationTargetSmp.value, nearbyA1Anchor.value, height);
+const f0DraftHz = ref<number | null>(null);
+const prDraftPa = ref<number | null>(null);
+
+const a1F0DisplayHz = computed(() => {
+  if (f0DraftHz.value !== null) return f0DraftHz.value;
+  if (isScopedNonMainPhrase.value || (activeVocalVoice.value && activeVocalVoice.value.id !== store.activeVoiceId.value)) {
+    return activeVocalVoice.value?.f0_ref_hz ?? nearbyA1Anchor.value?.glottis?.f0_hz ?? store.currentGlottisParams.value.f0_hz;
+  }
+  return store.currentGlottisParams.value.f0_hz;
+});
+
+const a1PrDisplayPa = computed(() => {
+  if (prDraftPa.value !== null) return prDraftPa.value;
+  if (isScopedNonMainPhrase.value) {
+    return nearbyA1Anchor.value?.glottis?.pr_pa ?? scopedPhonationAnchors.value[0]?.glottis?.pr_pa ?? store.currentGlottisParams.value.pr_pa;
+  }
+  return store.currentGlottisParams.value.pr_pa;
+});
+
+function commitGlottisField(key: 'f0_hz' | 'pr_pa', val: number): void {
+  if (key === 'f0_hz') f0DraftHz.value = null;
+  else prDraftPa.value = null;
+  const candidate = { ...store.currentGlottisParams.value, [key]: val };
+  const validated = validateGlottisM27(candidate);
+  if (!validated.ok) {
+    store.pushToast(validated.error.hint, 'danger', 3600);
+    return;
+  }
+
+  const isIndependentScope = isScopedNonMainPhrase.value
+    || Boolean(activeVocalVoice.value && activeVocalVoice.value.id !== store.activeVoiceId.value);
+
+  if (!isIndependentScope) {
+    store.executeCommand({
+      type: 'voice.set_glottis',
+      label: key === 'f0_hz' ? `调节声源基频 F0 = ${Math.round(val)} Hz` : `调节声门下压 PR = ${Math.round(val)} Pa`,
+      payload: { [key]: val },
+    });
+    return;
+  }
+
+  if (key === 'f0_hz') {
+    const nle = activeVocalNleClip.value;
+    const trackId = nle && isStageVocalTrack(nle.track)
+      ? nle.track
+      : (isStageVocalTrack(selectedStageTarget.value) ? selectedStageTarget.value : 'a1');
+    const project: VcProject = JSON.parse(JSON.stringify(store.project.value));
+    const tracks = stageAudioSettings(project);
+    const row = tracks.find(t => t.id === trackId);
+    const baseVoiceId = row?.voiceId ?? activeProjectClip.value?.voice_id ?? store.activeVoiceId.value;
+    const baseVoice = project.voices[baseVoiceId] ?? project.voices[project.voice_order[0]];
+    if (!baseVoice) return;
+    let targetVoiceId = row?.voiceId;
+    if (!targetVoiceId || targetVoiceId === store.activeVoiceId.value) {
+      targetVoiceId = 'studio_voice_' + crypto.randomUUID();
+      project.voices[targetVoiceId] = { ...baseVoice, id: targetVoiceId, f0_ref_hz: val };
+      project.voice_order.push(targetVoiceId);
+      if (row) {
+        row.voiceId = targetVoiceId;
+        const v0 = stageLayer(project, 'v0');
+        if (v0) v0.keys = { ...v0.keys, nle_audio_tracks: stageAudioTrackKeys(tracks, existingRemovedDefaultTracks(project)) };
+      }
+    } else {
+      project.voices[targetVoiceId] = { ...project.voices[targetVoiceId], f0_ref_hz: val };
+    }
+    if (activeProjectClip.value && project.clips[activeProjectClip.value.id]) {
+      project.clips[activeProjectClip.value.id].voice_id = targetVoiceId;
+    }
+    store.executeCommand({
+      type: 'project.replace',
+      label: `调节 ${trackId.toUpperCase()} 基频 F0 = ${Math.round(val)} Hz`,
+      payload: { project },
+    });
+    return;
+  }
+
+  // Track-scoped PR (Pa) stored inside this phrase's annotation_controls without mutating main A1
+  const clip = activeProjectClip.value;
+  if (!clip) return;
+  const tSmp = a1PhonationTargetSmp.value;
+  const existing = nearbyA1Anchor.value;
+  const baseGlottis = { ...(existing?.glottis ?? PHONATION_M27_ANCHORS.modal), f0_hz: a1F0DisplayHz.value, pr_pa: val };
+  const nextAnchor: PhonationAnchor = existing
+    ? { ...existing, glottis: baseGlottis }
+    : {
+      id: `pa_${crypto.randomUUID()}`,
+      t_smp: tSmp,
+      regime: 'modal',
+      blend: 1,
+      glottis: baseGlottis,
+    };
+  const nextList = [
+    ...scopedPhonationAnchors.value.filter(a => a.id !== nextAnchor.id && a.t_smp !== nextAnchor.t_smp),
+    nextAnchor,
+  ].sort((a, b) => a.t_smp - b.t_smp);
+  const nextMap = Object.fromEntries(nextList.map(a => [a.id, a]));
+  const updatedClip: Clip = {
+    ...clip,
+    annotation_controls: {
+      ...(clip.annotation_controls ?? { phonation_anchor_order: [], phonation_anchors: {} }),
+      phonation_anchors: nextMap,
+      phonation_anchor_order: nextList.map(a => a.id),
+    },
+  };
+  store.executeCommand({
+    type: 'clip.edit',
+    label: `调节片段声门下压 PR = ${Math.round(val)} Pa`,
+    payload: { clip: updatedClip },
+  });
 }
 
-// A1 ±200 ms Local Window Audition (synthesizeRange + playAudioBuffer)
+function applyA1Voqs(profile: VoqsProfile, take: VoqsTake, height?: number): void {
+  if (!isScopedNonMainPhrase.value) {
+    writeRecordedVoqs(store, profile, take, a1PhonationTargetSmp.value, nearbyA1Anchor.value, height);
+    return;
+  }
+  const clip = activeProjectClip.value;
+  if (!clip) return;
+  const update = nearbyA1Anchor.value;
+  const tSmp = update?.t_smp ?? a1PhonationTargetSmp.value;
+  const basePatch = voqsAnchorPatch(profile, take, height);
+  const mixed = profile.group === 'height' ? null : interpolateGlottis10D(PHONATION_M27_ANCHORS.modal, take.glottis, 1);
+  const glottis = mixed && mixed.ok
+    ? { ...mixed.value, f0_hz: profile.group === 'closure' ? PHONATION_M27_ANCHORS.modal.f0_hz : mixed.value.f0_hz }
+    : { ...take.glottis };
+  const anchor: PhonationAnchor = {
+    ...update,
+    ...basePatch,
+    blend: 1,
+    glottis,
+    id: update?.id ?? `pa_${crypto.randomUUID()}`,
+    t_smp: Math.max(0, Math.round(tSmp)),
+  };
+  const nextList = [
+    ...scopedPhonationAnchors.value.filter(a => a.id !== anchor.id && a.t_smp !== anchor.t_smp),
+    anchor,
+  ].sort((a, b) => a.t_smp - b.t_smp);
+  const nextMap = Object.fromEntries(nextList.map(a => [a.id, a]));
+  const updatedClip: Clip = {
+    ...clip,
+    annotation_controls: {
+      ...(clip.annotation_controls ?? { phonation_anchor_order: [], phonation_anchors: {} }),
+      phonation_anchors: nextMap,
+      phonation_anchor_order: nextList.map(a => a.id),
+    },
+  };
+  const res = store.executeCommand({
+    type: 'clip.edit',
+    label: `写入片段 VoQS ${profile.symbol} · ${profile.label}`,
+    payload: { clip: updatedClip },
+  });
+  if (res.ok) store.pushToast(`已写入当前片段 VoQS ${profile.symbol} · ${profile.label}`, 'success');
+}
+
+// Vocal ±200 ms Local Window Audition (uses selectedTrackSpeaker and track-scoped F0/PR)
 const isAuditioningA1 = ref(false);
 
 async function auditionSelectedPhonemeLocal(): Promise<void> {
   stopTransport();
   const entry = selectedA1Entry.value;
+  const speaker = selectedTrackSpeaker.value;
   const centerSmp = entry
     ? Math.round((entry.seg.start_smp + entry.seg.end_smp) / 2)
     : (activeA1LocalSmp.value ?? store.playheadSmp.value);
@@ -2332,26 +2933,32 @@ async function auditionSelectedPhonemeLocal(): Promise<void> {
   const durationMs = Math.max(400, Math.round(samplesToMs(endSmp - startSmp)));
   const tractPose = entry ? selectedA1TractParams.value : stageTractParams.value;
   const tractExtras = entry
-    ? extractSegmentExtras(entry.seg, activeSpeaker.value)
+    ? extractSegmentExtras(entry.seg, speaker)
     : cloneTractExtras(stageTractExtras.value);
   const height = nearbyA1Anchor.value?.larynx_height_cm;
   store.currentTractExtras.value = height === undefined ? tractExtras : { ...tractExtras, larynx_height: height };
 
   isAuditioningA1.value = true;
   try {
+    const glottis = {
+      ...store.currentGlottisParams.value,
+      ...(nearbyA1Anchor.value?.glottis ?? {}),
+      f0_hz: a1F0DisplayHz.value,
+      pr_pa: a1PrDisplayPa.value,
+    };
     const buf = await store.synthesizeRange({
-      speaker: activeSpeaker.value,
+      speaker,
       startSmp,
       endSmp,
       durationMs,
       tractParams: tractPose,
-      glottis: store.currentGlottisParams.value,
-      f0Hz: store.currentGlottisParams.value.f0_hz,
+      glottis,
+      f0Hz: a1F0DisplayHz.value,
     });
     if (buf) {
       await store.playAudioBuffer(buf);
       const lbl = entry ? `/${entry.seg.ipa}/` : formatTimecode(centerSmp);
-      store.pushToast(`正在试听 ${lbl} ±200 ms 局部窗口 (${durationMs} ms)`, 'info', 2000);
+      store.pushToast(`正在试听 ${speaker} · ${lbl} ±200 ms 局部窗口 (${durationMs} ms)`, 'info', 2000);
     }
   } finally {
     isAuditioningA1.value = false;
@@ -2393,16 +3000,50 @@ function syncNleUndoCheckpoint(label: string): void {
 }
 
 const focusedPhraseSource = ref<string|null>(null);
-function selectNleClip(clip: NleClip): void {
+const magneticSnapEnabled = ref(true);
+const activeSnapGuideSmp = ref<number | null>(null);
+const collisionClipIds = ref<Set<string>>(new Set());
+const nleCanvasRef = ref<HTMLDivElement | null>(null);
+const marqueeBox = ref<{ left: number; top: number; width: number; height: number } | null>(null);
+
+function selectNleClip(clip: NleClip, opts?: { additive?: boolean; range?: boolean; keepGroup?: boolean }): void {
   pendingPianoPitch.value = null;
-  focusedPhraseSource.value=clip.phraseId??(['a1','v1','v3'].includes(clip.track)?store.activeClipId.value:null);
+  focusedPhraseSource.value = clip.phraseId ?? (['a1', 'v1', 'v3'].includes(clip.track) ? store.activeClipId.value : null);
   const audioTrack = isStageVocalTrack(clip.track) ? clip.track : nleClips.value.find(item => item.id === clip.linkedAudioId)?.track;
   if (audioTrack && isStageVocalTrack(audioTrack)) arrangerStageTarget.value = audioTrack;
   if (isStageAudioTrack(clip.track)) assetAudioTarget.value = clip.track;
-  selectedNleClipId.value = clip.id;
+
+  if (opts?.additive) {
+    const next = new Set(selectedClipIds.value);
+    if (next.has(clip.id) && next.size > 1) {
+      next.delete(clip.id);
+      setClipSelection(next);
+    } else {
+      next.add(clip.id);
+      setClipSelection(next, clip.id);
+    }
+  } else if (opts?.range && selectedNleClip.value && sameTimelineLane(selectedNleClip.value, clip)) {
+    const lo = Math.min(selectedNleClip.value.startSmp, clip.startSmp);
+    const hi = Math.max(selectedNleClip.value.endSmp, clip.endSmp);
+    const laneMatches = nleClips.value
+      .filter(item => sameTimelineLane(item, clip) && item.endSmp > lo && item.startSmp < hi)
+      .map(item => item.id);
+    setClipSelection([...selectedClipIds.value, ...laneMatches, clip.id], clip.id);
+  } else if (opts?.keepGroup && selectedClipIds.value.has(clip.id) && selectedClipIds.value.size > 1) {
+    selectedNleClipId.value = clip.id;
+  } else {
+    setClipSelection([clip.id], clip.id);
+  }
+
+  const prevTarget = selectedStageTarget.value;
   selectedStageTarget.value = clip.track;
   selectedVisualLane.value = clip.visualLane ?? 0;
   focusedAssetId.value = null;
+  if (prevTarget !== clip.track) {
+    if (isStageAudioTrack(clip.track) && !isStageVocalTrack(clip.track) && inspectorAudioTab.value === 'phoneme') {
+      inspectorAudioTab.value = 'mix';
+    }
+  }
 }
 
 function pointerDeltaSmp(clientX: number, startX: number) {
@@ -2414,60 +3055,137 @@ function startClipMove(clip: NleClip, e: PointerEvent): void {
   (e.currentTarget as HTMLElement).focus({ preventScroll: true });
   e.preventDefault();
   stopTransport();
-  selectNleClip(clip);
+  if (e.ctrlKey || e.metaKey) {
+    selectNleClip(clip, { additive: true });
+    return;
+  }
+  if (e.shiftKey) {
+    selectNleClip(clip, { range: true });
+    return;
+  }
+  const wasInMultiSelect = selectedClipIds.value.size > 1 && selectedClipIds.value.has(clip.id);
+  selectNleClip(clip, { keepGroup: wasInMultiSelect });
+
   const origin = { ...clip };
-  const peers = linkCompanions.value ? companionPeersOf(clip, nleClips.value) : [];
-  const moving = [clip, ...peers];
+  const movingMap = new Map<string, NleClip>();
+  movingMap.set(clip.id, clip);
+  const seedList = wasInMultiSelect
+    ? nleClips.value.filter(item => selectedClipIds.value.has(item.id))
+    : [clip];
+  for (const seed of seedList) {
+    movingMap.set(seed.id, seed);
+    if (linkCompanions.value) {
+      for (const peer of companionPeersOf(seed, nleClips.value)) {
+        movingMap.set(peer.id, peer);
+      }
+    }
+  }
+  const moving = [...movingMap.values()];
   const originals = moving.map(item => ({ ...item }));
-  const others = nleClips.value.filter(item => !moving.includes(item));
-  const bounds = originals.map(item => timelineGap(item, others));
+  const others = nleClips.value.filter(item => !movingMap.has(item.id));
+  const minOrigStart = Math.min(...originals.map(item => item.startSmp));
+  const allowCrossTrack = !wasInMultiSelect;
+  const snapThresholdSmp = Math.max(1, Math.round((10 / nlePxPerSec.value) * SAMPLE_RATE_HZ));
+  let hasDragged = false;
+  let lastCollision: NleClip | undefined;
 
   const onMove = (ev: PointerEvent) => {
-    const lane = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('.ss-nle-lane');
-    const targetTrack = lane?.dataset.track;
+    const rawPointerDelta = pointerDeltaSmp(ev.clientX, e.clientX);
+    if (!hasDragged && Math.abs(ev.clientX - e.clientX) < 3 && Math.abs(ev.clientY - e.clientY) < 4) return;
+    hasDragged = true;
+
+    const laneEl = document.elementFromPoint(ev.clientX, ev.clientY)?.closest<HTMLElement>('.ss-nle-lane');
+    const targetTrack = laneEl?.dataset.track;
     const destination: NleClip = { ...origin };
-    if (targetTrack === origin.track && isStageVisualTrack(origin.track)) {
-      destination.visualLane = Number(lane?.dataset.lane) || undefined;
-    } else if (targetTrack && isStageVocalTrack(targetTrack) && isStageVocalTrack(origin.track)) {
-      destination.track = targetTrack;
+    if (allowCrossTrack) {
+      if (targetTrack === origin.track && isStageVisualTrack(origin.track)) {
+        destination.visualLane = Number(laneEl?.dataset.lane) || undefined;
+      } else if (targetTrack && isStageAudioTrack(targetTrack) && isStageAudioTrack(origin.track)) {
+        destination.track = targetTrack;
+      }
     }
-    const changedLane = !sameTimelineLane(origin, destination);
-    const raw = quantize(origin.startSmp + pointerDeltaSmp(ev.clientX, e.clientX)) - origin.startSmp;
-    let low = -origin.startSmp, high = Infinity;
-    for (const [index, item] of originals.entries()) {
-      if (index === 0 && changedLane) continue;
-      low = Math.max(low, bounds[index].start - item.startSmp);
-      high = Math.min(high, bounds[index].end - item.endSmp);
+
+    const clampedRaw = Math.max(-minOrigStart, rawPointerDelta);
+    const candidateStart = origin.startSmp + clampedRaw;
+    let delta = clampedRaw;
+    if (!ev.altKey && magneticSnapEnabled.value) {
+      const snap = findMagneticSnap(candidateStart, origin.endSmp - origin.startSmp, store.playheadSmp.value, others, snapThresholdSmp);
+      if (snap.guideSmp !== null) {
+        delta = Math.max(-minOrigStart, snap.snappedSmp - origin.startSmp);
+        activeSnapGuideSmp.value = snap.guideSmp;
+      } else {
+        delta = Math.max(-minOrigStart, quantize(candidateStart) - origin.startSmp);
+        activeSnapGuideSmp.value = null;
+      }
+    } else {
+      delta = Math.max(-minOrigStart, quantize(candidateStart) - origin.startSmp);
+      activeSnapGuideSmp.value = null;
     }
-    const delta = Math.max(low, Math.min(high, raw));
-    destination.startSmp += delta;
-    destination.endSmp += delta;
-    if (changedLane && others.some(item => overlapsTimeline(destination, item))) return;
-    clip.track = destination.track;
-    clip.visualLane = destination.visualLane;
-    selectedStageTarget.value = clip.track;
-    selectedVisualLane.value = clip.visualLane ?? 0;
+
+    const primaryOverride = allowCrossTrack
+      ? { track: destination.track, visualLane: destination.visualLane }
+      : undefined;
+    lastCollision = detectMoveCollision(originals, others, delta, primaryOverride);
+    collisionClipIds.value = lastCollision ? new Set(moving.map(item => item.id)) : new Set();
+
+    if (allowCrossTrack) {
+      clip.track = destination.track;
+      clip.visualLane = destination.visualLane;
+      selectedStageTarget.value = clip.track;
+      selectedVisualLane.value = clip.visualLane ?? 0;
+    }
     for (const [index, item] of moving.entries()) {
       item.startSmp = originals[index].startSmp + delta;
       item.endSmp = originals[index].endSmp + delta;
     }
   };
   const cleanup = () => {
+    activeSnapGuideSmp.value = null;
+    collisionClipIds.value = new Set();
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
   };
   const onUp = () => {
     cleanup();
-    if (clip.startSmp !== origin.startSmp || !sameTimelineLane(clip, origin)) {
-      selectNleClip(clip);
-      syncNleUndoCheckpoint(`移动片段 ${clip.label}`);
+    if (!hasDragged) {
+      if (wasInMultiSelect) selectNleClip(clip);
+      return;
     }
+    if (lastCollision) {
+      moving.forEach((item, index) => Object.assign(item, originals[index]));
+      selectNleClip(clip, { keepGroup: wasInMultiSelect });
+      store.pushToast(collisionMessage(lastCollision), 'warning');
+      return;
+    }
+    const changedTrack = clip.track !== origin.track;
+    const changed = clip.startSmp !== origin.startSmp || !sameTimelineLane(clip, origin);
+    if (!changed) return;
+
+    if (allowCrossTrack && changedTrack && isStageAudioTrack(origin.track) && isStageAudioTrack(clip.track)) {
+      if (clip.track === 'a3') {
+        nleClips.value = nleClips.value.filter(item => !companionOf(item, clip));
+      } else if (origin.track === 'a3') {
+        const media = clip.assetId ? sessionMedia.get(clip.assetId)?.transferred : undefined;
+        const companions = placeVisualCompanions(
+          store.project.value,
+          nleClips.value,
+          voiceCompanionClips(clip, stagePhrase(clip), media?.frames, media?.rowsPa),
+        );
+        const withCompanions = [...nleClips.value, ...companions];
+        if (!placementCollision(nleClips.value, withCompanions)) {
+          nleClips.value = withCompanions;
+        }
+      }
+    }
+
+    selectNleClip(clip, { keepGroup: wasInMultiSelect });
+    syncNleUndoCheckpoint(wasInMultiSelect ? `批量移动 ${selectedClipIds.value.size} 个片段` : `移动片段 ${clip.label}`);
   };
   const onCancel = () => {
     cleanup();
     moving.forEach((item, index) => Object.assign(item, originals[index]));
-    selectNleClip(clip);
+    selectNleClip(clip, { keepGroup: wasInMultiSelect });
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
@@ -2497,6 +3215,7 @@ function startClipTrim(clip: NleClip, side: 'left' | 'right', e: PointerEvent): 
   const editing = [clip, ...peers];
   const sourceStarts = editing.map(item => item.sourceStartSmp);
   const others = nleClips.value.filter(item => !editing.includes(item));
+  const snapThresholdSmp = Math.max(1, Math.round((10 / nlePxPerSec.value) * SAMPLE_RATE_HZ));
   let first = 0, last = Infinity;
   for (const item of editing) {
     const gap = timelineGap(item, others);
@@ -2506,16 +3225,32 @@ function startClipTrim(clip: NleClip, side: 'left' | 'right', e: PointerEvent): 
   }
   const onMove = (ev: PointerEvent) => {
     const delta = pointerDeltaSmp(ev.clientX, e.clientX);
+    const rawEdge = side === 'left' ? origStart + delta : origEnd + delta;
+    let snappedEdge = rawEdge;
+    if (!ev.altKey && magneticSnapEnabled.value) {
+      const snap = findMagneticSnap(rawEdge, 0, store.playheadSmp.value, others, snapThresholdSmp);
+      if (snap.guideSmp !== null) {
+        snappedEdge = snap.snappedSmp;
+        activeSnapGuideSmp.value = snap.guideSmp;
+      } else {
+        snappedEdge = quantize(rawEdge);
+        activeSnapGuideSmp.value = null;
+      }
+    } else {
+      snappedEdge = quantize(rawEdge);
+      activeSnapGuideSmp.value = null;
+    }
     for (const [index, item] of editing.entries()) {
       if (side === 'left') {
-        item.startSmp = Math.max(first, Math.min(origEnd - minDur, quantize(origStart + delta)));
+        item.startSmp = Math.max(first, Math.min(origEnd - minDur, snappedEdge));
         item.sourceStartSmp = sourceStarts[index] + item.startSmp - origStart;
       } else {
-        item.endSmp = Math.min(last, Math.max(origStart + minDur, quantize(origEnd + delta)));
+        item.endSmp = Math.min(last, Math.max(origStart + minDur, snappedEdge));
       }
     }
   };
   const cleanup = () => {
+    activeSnapGuideSmp.value = null;
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onCancel);
@@ -2613,8 +3348,8 @@ function pasteClipboardClip(): void {
     store.pushToast('剪贴板暂无片段，请先复制', 'warning', 1800);
     return;
   }
-  const assets = store.project.value.assets;
-  if ([clipboardClip.value, ...clipboardCompanions.value].some(clip => clip.assetId && !assets[clip.assetId])) {
+  const projectAssets = store.project.value.assets;
+  if ([clipboardClip.value, ...clipboardCompanions.value].some(clip => clip.assetId && !projectAssets[clip.assetId])) {
     store.pushToast('剪贴板片段引用的素材已移出工程。', 'warning');
     return;
   }
@@ -2631,9 +3366,8 @@ function pasteClipboardClip(): void {
     endSmp: store.playheadSmp.value + dur,
     label: `${clipboardClip.value.label.replace(/\s*\[(粘贴|克隆)\]$/, '')} [粘贴]`,
   };
-  const projectCopy: VcProject = JSON.parse(JSON.stringify(store.project.value));
   const rawCompanions = duplicateClipCompanions(clipboardClip.value, pasted, clipboardCompanions.value);
-  const placedCompanions = placeVisualCompanions(projectCopy, [...nleClips.value, pasted], rawCompanions);
+  const placedCompanions = placeVisualCompanions(store.project.value, [...nleClips.value, pasted], rawCompanions);
   const next = [...nleClips.value, pasted, ...placedCompanions];
   if (!canPlaceTimeline(next)) return;
   nleClips.value = next;
@@ -2657,9 +3391,8 @@ function cloneSelectedClip(): void {
     endSmp: c.endSmp + msToSamples(80) + dur,
     label: `${c.label.replace(/\s*\[(粘贴|克隆)\]$/, '')} [克隆]`,
   };
-  const projectCopy: VcProject = JSON.parse(JSON.stringify(store.project.value));
   const rawCompanions = duplicateClipCompanions(c, cloned, nleClips.value.filter(item => item.linkedAudioId === c.id));
-  const placedCompanions = placeVisualCompanions(projectCopy, [...nleClips.value, cloned], rawCompanions);
+  const placedCompanions = placeVisualCompanions(store.project.value, [...nleClips.value, cloned], rawCompanions);
   const next = [...nleClips.value, cloned, ...placedCompanions];
   if (!canPlaceTimeline(next)) return;
   nleClips.value = next;
@@ -2667,21 +3400,37 @@ function cloneSelectedClip(): void {
   syncNleUndoCheckpoint(`克隆片段 ${c.label}`);
 }
 
-function deleteClipById(targetId: string): void {
-  const c = nleClips.value.find(x => x.id === targetId);
-  if (!c) return;
+function deleteClipsByIds(ids: readonly string[]): void {
+  const targets = nleClips.value.filter(x => ids.includes(x.id));
+  if (!targets.length) return;
   stopTransport();
-  const peers = linkCompanions.value ? companionPeersOf(c, nleClips.value) : [];
-  const removeIds = new Set([c.id, ...peers.map(p => p.id)]);
+  const removeIds = new Set<string>();
+  for (const c of targets) {
+    removeIds.add(c.id);
+    if (linkCompanions.value) {
+      for (const peer of companionPeersOf(c, nleClips.value)) removeIds.add(peer.id);
+    }
+  }
+  const fallbackTrack = targets[0].track;
   nleClips.value = nleClips.value.filter(x => !removeIds.has(x.id));
   if (hoveredClipId.value && removeIds.has(hoveredClipId.value)) hoveredClipId.value = null;
-  if (selectedNleClipId.value && removeIds.has(selectedNleClipId.value)) {
-    selectedNleClipId.value = nleClips.value.find(x => x.track === c.track)?.id ?? nleClips.value[0]?.id ?? null;
-  }
-  syncNleUndoCheckpoint(peers.length > 0 ? `删除同源片段组 ${c.label}` : `删除片段 ${c.label}`);
+  const nextPrimary = nleClips.value.find(x => x.track === fallbackTrack)?.id ?? nleClips.value[0]?.id ?? null;
+  setClipSelection(nextPrimary ? [nextPrimary] : [], nextPrimary);
+  const label = targets.length > 1
+    ? `批量删除 ${targets.length} 个片段`
+    : (removeIds.size > 1 ? `删除同源片段组 ${targets[0].label}` : `删除片段 ${targets[0].label}`);
+  syncNleUndoCheckpoint(label);
+}
+
+function deleteClipById(targetId: string): void {
+  deleteClipsByIds([targetId]);
 }
 
 function deleteSelectedClip(): void {
+  if (selectedClipIds.value.size > 1) {
+    deleteClipsByIds([...selectedClipIds.value]);
+    return;
+  }
   if (!selectedNleClip.value) return;
   deleteClipById(selectedNleClip.value.id);
 }
@@ -2703,6 +3452,80 @@ function onNleRulerDown(e: PointerEvent): void {
     window.removeEventListener('pointermove', onMove);
     window.removeEventListener('pointerup', onUp);
     window.removeEventListener('pointercancel', onUp);
+  };
+  window.addEventListener('pointermove', onMove);
+  window.addEventListener('pointerup', onUp);
+  window.addEventListener('pointercancel', onUp);
+}
+
+function onNleLanePointerDown(e: PointerEvent): void {
+  if (e.button !== 0) return;
+  const canvasEl = nleCanvasRef.value;
+  if (!canvasEl) {
+    onNleRulerDown(e);
+    return;
+  }
+  stopTransport();
+  const startClientX = e.clientX;
+  const startClientY = e.clientY;
+  let draggingMarquee = false;
+
+  const updateMarquee = (ev: PointerEvent) => {
+    const scale = getCurrentPageScale();
+    const rect = canvasEl.getBoundingClientRect();
+    const x1 = (Math.min(startClientX, ev.clientX) - rect.left) / scale;
+    const x2 = (Math.max(startClientX, ev.clientX) - rect.left) / scale;
+    const y1 = (Math.min(startClientY, ev.clientY) - rect.top) / scale;
+    const y2 = (Math.max(startClientY, ev.clientY) - rect.top) / scale;
+    marqueeBox.value = { left: x1, top: y1, width: Math.max(1, x2 - x1), height: Math.max(1, y2 - y1) };
+
+    const selLeft = Math.min(startClientX, ev.clientX);
+    const selRight = Math.max(startClientX, ev.clientX);
+    const selTop = Math.min(startClientY, ev.clientY);
+    const selBottom = Math.max(startClientY, ev.clientY);
+    const hits: string[] = [];
+    for (const el of canvasEl.querySelectorAll<HTMLElement>('.nle-clip[data-clip-id]')) {
+      const r = el.getBoundingClientRect();
+      if (r.right >= selLeft && r.left <= selRight && r.bottom >= selTop && r.top <= selBottom) {
+        const cid = el.dataset.clipId;
+        if (cid) hits.push(cid);
+      }
+    }
+    if (hits.length) {
+      setClipSelection(hits, hits[0]);
+      const primary = nleClips.value.find(c => c.id === hits[0]);
+      if (primary) {
+        selectedStageTarget.value = primary.track;
+        selectedVisualLane.value = primary.visualLane ?? 0;
+        focusedAssetId.value = null;
+      }
+    } else {
+      setClipSelection([], null);
+    }
+  };
+
+  const onMove = (ev: PointerEvent) => {
+    if (!draggingMarquee && Math.hypot(ev.clientX - startClientX, ev.clientY - startClientY) < 5) return;
+    draggingMarquee = true;
+    updateMarquee(ev);
+  };
+  const cleanup = () => {
+    marqueeBox.value = null;
+    window.removeEventListener('pointermove', onMove);
+    window.removeEventListener('pointerup', onUp);
+    window.removeEventListener('pointercancel', onUp);
+  };
+  const onUp = (ev: PointerEvent) => {
+    const wasMarquee = draggingMarquee;
+    cleanup();
+    if (!wasMarquee) {
+      const rect = canvasEl.getBoundingClientRect();
+      const lx = (ev.clientX - rect.left) / getCurrentPageScale();
+      store.playheadSmp.value = nleXToSmp(lx);
+      if (selectedClipIds.value.size > 1) {
+        setClipSelection(selectedNleClipId.value ? [selectedNleClipId.value] : []);
+      }
+    }
   };
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', onUp);
@@ -2748,7 +3571,7 @@ function onTimelineWheel(event: WheelEvent) {
 
   const previous = nleZoom.value;
   const factor = Math.exp(-Math.max(-160, Math.min(160, delta)) * 0.004);
-  const next = Math.max(0.02, Math.min(16, previous * factor));
+  const next = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, previous * factor));
   if (next === previous) return;
   const rect = element.getBoundingClientRect();
   const visibleW = Math.max(120, element.clientWidth - TRACK_HDR_W);
@@ -2762,9 +3585,6 @@ function onTimelineWheel(event: WheelEvent) {
   });
 }
 
-const ZOOM_MIN = 0.02;
-const ZOOM_MAX = 16;
-const ZOOM_RATIO = ZOOM_MAX / ZOOM_MIN;
 const zoomSliderPct = computed<number>({
   get() {
     const clamped = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, nleZoom.value));
@@ -2781,51 +3601,161 @@ function fitTimeline() {
   nleZoom.value = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, (width - 36) / (155 * Math.max(.5, nleTotalSec.value))));
 }
 
-interface ClipContextMenuState {
-  clipId: string;
-  x: number;
-  y: number;
-}
-const clipContextMenu = ref<ClipContextMenuState | null>(null);
-const contextMenuClip = computed(() =>
-  clipContextMenu.value ? nleClips.value.find(c => c.id === clipContextMenu.value?.clipId) ?? null : null,
-);
+type UnifiedContextMenuState =
+  | { kind: 'clip'; clipId: string; x: number; y: number }
+  | { kind: 'keyframe'; target: KeyframedTrackId; lane: number; tSmp: number; x: number; y: number }
+  | { kind: 'actor'; target: KeyframedTrackId; lane: number; clipId?: string; x: number; y: number };
+
+const contextMenuState = ref<UnifiedContextMenuState | null>(null);
+
+const contextMenuItems = computed<StageContextMenuItem[]>(() => {
+  const state = contextMenuState.value;
+  if (!state) return [];
+  if (state.kind === 'clip') {
+    const clip = nleClips.value.find(c => c.id === state.clipId);
+    if (!clip) return [];
+    const multiCount = selectedClipIds.value.size > 1 && selectedClipIds.value.has(clip.id) ? selectedClipIds.value.size : 0;
+    const items: StageContextMenuItem[] = [
+      { id: 'clip:split', label: '在播放头切分', shortcut: 'B' },
+      { id: 'clip:copy', label: '复制片段', shortcut: 'Ctrl+C' },
+      { id: 'clip:paste', label: '粘贴至播放头', shortcut: 'Ctrl+V', disabled: !clipboardClip.value },
+      { id: 'clip:clone', label: '向后生成副本', shortcut: 'Ctrl+D' },
+      { id: 'clip:mute', label: clip.muted ? '取消静音片段' : '静音此片段', dividerBefore: true },
+    ];
+    if (clip.assetId) {
+      items.push({ id: 'clip:locate', label: '在媒体库中定位' });
+    }
+    items.push({
+      id: 'clip:delete',
+      label: multiCount > 1
+        ? `删除已选 ${multiCount} 个片段`
+        : (linkCompanions.value && companionGroupMap.value.get(clip.id) ? '删除同源片段组' : '删除此片段'),
+      shortcut: 'Del',
+      danger: true,
+      dividerBefore: true,
+    });
+    return items;
+  }
+  if (state.kind === 'keyframe') {
+    const kf = getLaneKeyframes(state.target, state.lane).find(k => k.t_smp === state.tSmp);
+    const activeEase = kf?.ease ?? 'linear';
+    return [
+      ...EASING_OPTIONS.map((opt, idx) => ({
+        id: `kf:ease:${opt.value}`,
+        label: `缓动 · ${opt.label}`,
+        active: activeEase === opt.value,
+        dividerBefore: idx === 0 ? false : undefined,
+      })),
+      { id: 'kf:delete', label: '删除此关键帧', shortcut: 'Del', danger: true, dividerBefore: true },
+    ];
+  }
+  const actorVisible = isVisualTrackVisible(state.target, state.lane);
+  return [
+    { id: 'actor:center-x', label: '水平居中 (X = 50%)' },
+    { id: 'actor:center-y', label: '垂直居中 (Y = 50%)' },
+    { id: 'actor:keyframe', label: '在当前时刻打关键帧', dividerBefore: true },
+    { id: 'actor:reset', label: '复位位置与缩放' },
+    { id: 'actor:toggle-vis', label: actorVisible ? '隐藏此图层' : '显示此图层', dividerBefore: true },
+  ];
+});
+
 function openClipContextMenu(clip: NleClip, event: MouseEvent): void {
-  selectNleClip(clip);
-  const menuW = 190;
-  const menuH = 230;
-  const x = Math.max(8, Math.min(window.innerWidth - menuW - 8, event.clientX));
-  const y = Math.max(8, Math.min(window.innerHeight - menuH - 8, event.clientY));
-  clipContextMenu.value = { clipId: clip.id, x, y };
+  const keepGroup = selectedClipIds.value.size > 1 && selectedClipIds.value.has(clip.id);
+  selectNleClip(clip, { keepGroup });
+  contextMenuState.value = { kind: 'clip', clipId: clip.id, x: event.clientX, y: event.clientY };
 }
+
+function openKeyframeContextMenu(target: KeyframedTrackId, lane: number, kf: TransformKeyframe, event: MouseEvent): void {
+  selectedStageTarget.value = target;
+  selectedVisualLane.value = lane;
+  store.playheadSmp.value = kf.t_smp;
+  contextMenuState.value = { kind: 'keyframe', target, lane, tSmp: kf.t_smp, x: event.clientX, y: event.clientY };
+}
+
+function openStageActorContextMenu(target: KeyframedTrackId, event: MouseEvent, clipId?: string): void {
+  inspectStageActor(target, clipId);
+  contextMenuState.value = {
+    kind: 'actor',
+    target,
+    lane: selectedLaneFor(target),
+    clipId,
+    x: event.clientX,
+    y: event.clientY,
+  };
+}
+
 function closeClipContextMenu(): void {
-  clipContextMenu.value = null;
+  contextMenuState.value = null;
 }
-function runClipContextAction(action: 'split' | 'copy' | 'paste' | 'clone' | 'mute' | 'locate' | 'delete'): void {
-  const clip = contextMenuClip.value;
+
+function runContextMenuItem(id: string): void {
+  const state = contextMenuState.value;
   closeClipContextMenu();
-  if (!clip) return;
-  selectNleClip(clip);
-  if (action === 'split') splitAtPlayhead();
-  else if (action === 'copy') copySelectedClip();
-  else if (action === 'paste') pasteClipboardClip();
-  else if (action === 'clone') cloneSelectedClip();
-  else if (action === 'mute') editDuetMix(clip, { muted: !clip.muted }, clip.muted ? '取消静音' : '静音片段');
-  else if (action === 'locate' && clip.assetId) focusedAssetId.value = clip.assetId;
-  else if (action === 'delete') deleteClipById(clip.id);
+  if (!state) return;
+
+  if (state.kind === 'clip') {
+    const clip = nleClips.value.find(c => c.id === state.clipId);
+    if (!clip) return;
+    const keepGroup = selectedClipIds.value.size > 1 && selectedClipIds.value.has(clip.id);
+    if (id === 'clip:delete') {
+      if (keepGroup) deleteClipsByIds([...selectedClipIds.value]);
+      else deleteClipById(clip.id);
+      return;
+    }
+    selectNleClip(clip);
+    if (id === 'clip:split') splitAtPlayhead();
+    else if (id === 'clip:copy') copySelectedClip();
+    else if (id === 'clip:paste') pasteClipboardClip();
+    else if (id === 'clip:clone') cloneSelectedClip();
+    else if (id === 'clip:mute') editDuetMix(clip, { muted: !clip.muted }, clip.muted ? '取消静音' : '静音片段');
+    else if (id === 'clip:locate' && clip.assetId) focusedAssetId.value = clip.assetId;
+    return;
+  }
+
+  if (state.kind === 'keyframe') {
+    if (id === 'kf:delete') {
+      deleteSpecificKeyframe(state.target, state.lane, state.tSmp);
+    } else if (id.startsWith('kf:ease:')) {
+      setSpecificKeyframeEasing(state.target, state.lane, state.tSmp, id.slice('kf:ease:'.length) as EasingName);
+    }
+    return;
+  }
+
+  const actor = getStageActor(state.target);
+  if (id === 'actor:center-x') {
+    actor.x = 50;
+    commitTransformEdit(state.target, `水平居中 ${state.target.toUpperCase()}`, state.lane);
+  } else if (id === 'actor:center-y') {
+    actor.y = 50;
+    commitTransformEdit(state.target, `垂直居中 ${state.target.toUpperCase()}`, state.lane);
+  } else if (id === 'actor:keyframe') {
+    upsertKeyframeAtPlayhead(state.target, undefined, true, state.lane);
+  } else if (id === 'actor:reset') {
+    resetActorTransform(state.target, state.lane);
+  } else if (id === 'actor:toggle-vis') {
+    toggleVisualTrackVisible(state.target, state.lane);
+  }
 }
+
 function onWindowPointerDownForMenu(e: PointerEvent): void {
-  if (!clipContextMenu.value) return;
+  if (!contextMenuState.value) return;
   if ((e.target as HTMLElement | null)?.closest('.ss-clip-ctx-menu')) return;
   closeClipContextMenu();
 }
+
 function chooseTrack(track: StageTargetId, lane = 0) {
   selectedStageTarget.value = track; focusedAssetId.value = null;
   selectedVisualLane.value = lane;
   const t = store.playheadSmp.value;
   const active = nleClips.value.filter(clip => clip.track === track && (clip.visualLane ?? 0) === lane && clip.startSmp <= t && t < clip.endSmp).at(-1);
-  selectedNleClipId.value = active?.id ?? findNearestTrackClip(track, lane)?.id ?? null;
-  if (isStageAudioTrack(track)) assetAudioTarget.value = track;
+  const nextId = active?.id ?? findNearestTrackClip(track, lane)?.id ?? null;
+  setClipSelection(nextId ? [nextId] : [], nextId);
+  if (isStageAudioTrack(track)) {
+    assetAudioTarget.value = track;
+    if (!isStageVocalTrack(track) && inspectorAudioTab.value === 'phoneme') {
+      inspectorAudioTab.value = 'mix';
+    }
+  }
 }
 function canOpenClipInArranger(clip: NleClip | null | undefined): boolean {
   if (!clip) return false;
@@ -3033,6 +3963,7 @@ async function renderStageVoice() {
 async function toggleStagePlay(focus?: NleClip) {
   if (transportRunning.value || transportBusy.value) { stopTransport(); return; }
   if (!duration.value) return;
+  mediaBinRef.value?.stopPreview();
   store.stopPlayback();
   if (focus) {
     store.playheadSmp.value = focus.startSmp;
@@ -3081,13 +4012,13 @@ async function toggleStagePlay(focus?: NleClip) {
 }
 function seek(t: number) { stopTransport(); store.playheadSmp.value = Math.max(0, Math.min(duration.value, t)); }
 function step(frames: number) { seek(store.playheadSmp.value + Math.round(frames * SAMPLE_RATE_HZ / store.project.value.settings.fps)); }
-watch(store.playheadSmp, syncAllActorTransformsFromPlayhead);
+watch([store.playheadSmp, selectedStageTarget, selectedVisualLane], syncAllActorTransformsFromPlayhead);
 watch([voiceRenderMode, synthesisGainMode, store.computeDevice], () => {
   if (transportRunning.value || transportBusy.value) stopTransport();
 });
 
 watch(
-  layerKeyframes,
+  [layerKeyframes, subLaneKeyframes],
   () => {
     syncAllActorTransformsFromPlayhead();
   },
@@ -3100,8 +4031,18 @@ watch(
     stopTransport();
     nleClips.value = readTimeline(store.project.value, store.activeClipId.value);
     if (!nleClips.value.length) store.playheadSmp.value = 0;
-    if (!selectedNleClip.value) chooseTrack(selectedStageTarget.value);
+    setClipSelection([...selectedClipIds.value], selectedNleClipId.value);
+    if (!selectedNleClip.value) chooseTrack(selectedStageTarget.value, selectedVisualLane.value);
     hydrateLayersFromProject();
+  },
+);
+
+watch(
+  workspaceTransferVersion,
+  () => {
+    if (stageMounted && store.activeWorkspace.value === 'studio' && store.studioTab.value === 'stage') {
+      void receiveWorkspaceAudio();
+    }
   },
 );
 
@@ -3109,7 +4050,6 @@ watch(
   () => selectedA1Entry.value?.seg.id,
   () => {
     a1DurDraftMs.value = null;
-    liveA1TractDraft.value = null;
   },
 );
 
@@ -3122,6 +4062,20 @@ function isStageShortcutBlocked(): boolean {
     || Boolean(document.querySelector('[role="dialog"], .export-modal-mask'));
 }
 
+function toggleSelectedAudioTrackFlag(flag: 'muted' | 'solo'): void {
+  const row = selectedAudioTrackSettings.value
+    ?? audioTrackSettings.value.find(t => t.id === (activeVocalNleClip.value?.track ?? 'a1'))
+    ?? audioTrackSettings.value[0];
+  if (!row) return;
+  const nextVal = flag === 'muted' ? !row.muted : !row.solo;
+  configureStageTrack(row.id, { [flag]: nextVal });
+  store.pushToast(
+    `${audioTrackLabel(row)} 已${nextVal ? (flag === 'muted' ? '静音' : '开启独奏') : (flag === 'muted' ? '取消静音' : '取消独奏')}`,
+    'info',
+    1500,
+  );
+}
+
 function onKeyDown(e: KeyboardEvent): void {
   const target = e.target as HTMLElement | null;
   if (
@@ -3130,44 +4084,87 @@ function onKeyDown(e: KeyboardEvent): void {
     || target?.closest('input,textarea,select,[contenteditable="true"],[role="dialog"],.ai-drawer')
     || isStageShortcutBlocked()
   ) return;
+
+  if (e.key === 'Escape') {
+    if (contextMenuState.value) {
+      e.preventDefault();
+      closeClipContextMenu();
+      return;
+    }
+    if (selectedClipIds.value.size > 1) {
+      e.preventDefault();
+      setClipSelection(selectedNleClipId.value ? [selectedNleClipId.value] : []);
+      return;
+    }
+  }
+
   if (e.code === 'Space' && !e.altKey && !e.ctrlKey && !e.metaKey) {
     if (target?.closest('button')) return;
     e.preventDefault(); e.stopImmediatePropagation(); void toggleStagePlay(); return;
   }
   if (!e.ctrlKey && !e.metaKey && !e.altKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
-    if (target?.closest('[role="separator"], .split-pane-handle')) return;
+    if (target?.closest('[role="separator"], .split-pane-handle, .stage-actor')) return;
     e.preventDefault(); step((e.shiftKey ? 5 : 1) * (e.key === 'ArrowRight' ? 1 : -1)); return;
   }
   if (e.altKey) return;
   const mod = e.ctrlKey || e.metaKey;
   const lower = e.key.toLowerCase();
-  if (!mod && ['Home', 'End', '=', '-', String.fromCharCode(92)].includes(e.key) || (!mod && lower === 's')) {
+
+  if (!mod && ['Home', 'End', '=', '-', String.fromCharCode(92)].includes(e.key)) {
     e.preventDefault();
     if (e.key === 'Home' || e.key === 'End') seek(e.key === 'Home' ? 0 : duration.value);
-    else if (lower === 's') {
-      snapEnabled.value = !snapEnabled.value;
-      store.pushToast(snapEnabled.value ? '已开启吸附至帧' : '已关闭吸附至帧', 'info', 1400);
-    }
     else if (e.key === '=' || e.key === '-') nleZoom.value = Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, nleZoom.value * (e.key === '=' ? 1.2 : 1 / 1.2)));
     else fitTimeline();
     return;
   }
+  if (!mod && lower === 'n') {
+    e.preventDefault();
+    magneticSnapEnabled.value = !magneticSnapEnabled.value;
+    store.pushToast(magneticSnapEnabled.value ? '已开启时间轴磁吸吸附 (N)' : '已关闭时间轴磁吸吸附 (N)', 'info', 1400);
+    return;
+  }
+  if (!mod && lower === 'm') {
+    e.preventDefault();
+    toggleSelectedAudioTrackFlag('muted');
+    return;
+  }
+  if (!mod && lower === 's') {
+    e.preventDefault();
+    toggleSelectedAudioTrackFlag('solo');
+    return;
+  }
+  if (!mod && lower === 'j') {
+    e.preventDefault();
+    step(-5);
+    return;
+  }
+  if (!mod && lower === 'k') {
+    e.preventDefault();
+    stopTransport();
+    return;
+  }
+  if (!mod && lower === 'l') {
+    e.preventDefault();
+    if (!transportRunning.value && !transportBusy.value) void toggleStagePlay();
+    return;
+  }
+
   const inMediaBin = Boolean(target?.closest('.ss-media'));
-  const inTimelineOrStage = Boolean(target?.closest('.ss-nle-panel, .ss-stage-panel'));
+  const inRightInspector = Boolean(target?.closest('.ss-right'));
   if (!mod && lower === 'b') {
     e.preventDefault();
     splitAtPlayhead();
-  } else if (mod && lower === 'c' && inTimelineOrStage) {
+  } else if (mod && lower === 'c' && !inRightInspector && selectedNleClip.value) {
     e.preventDefault(); copySelectedClip();
-  } else if (mod && lower === 'v' && inTimelineOrStage) {
+  } else if (mod && lower === 'v' && !inRightInspector && clipboardClip.value) {
     e.preventDefault(); pasteClipboardClip();
-  } else if (mod && lower === 'd' && inTimelineOrStage) {
+  } else if (mod && lower === 'd' && !inRightInspector && selectedNleClip.value) {
     e.preventDefault(); cloneSelectedClip();
   } else if (e.key === 'Delete' || e.key === 'Backspace') {
     if (inMediaBin && focusedAssetId.value) {
       e.preventDefault();
       removeSelectedAsset();
-    } else if (inTimelineOrStage && selectedNleClipId.value) {
+    } else if (!inRightInspector && (selectedClipIds.value.size > 0 || selectedNleClipId.value)) {
       e.preventDefault();
       deleteSelectedClip();
     }
@@ -3176,14 +4173,14 @@ function onKeyDown(e: KeyboardEvent): void {
 
 
 watch(
-  [ptbPresetsVersion, activeSpeaker],
+  [ptbPresetsVersion, selectedTrackSpeaker],
   ([, spk], [, prevSpk]) => {
     if (spk !== prevSpk) {
       void preloadPtbIpaPresets(spk);
     }
     const active = activeA1Segment.value;
     if (active) {
-      const pose = resolveSegmentTractParams(active.seg);
+      const pose = resolveSegmentTractParams(active.seg, spk);
       const extras = extractSegmentExtras(active.seg, spk);
       store.currentTractParams.value = { ...pose };
       store.currentTractExtras.value = cloneTractExtras(extras);
@@ -3234,6 +4231,7 @@ onActivated(() => {
 
 onDeactivated(() => {
   stopTransport();
+  mediaBinRef.value?.stopPreview();
   unbindStageListeners();
   cancelAnimationFrame(stageDrawRaf);
   stageDrawRaf = 0;
@@ -3302,6 +4300,9 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(timelineViewportRaf);
   cancelAnimationFrame(stageDrawRaf);
   stopTransport();
+  mediaBinRef.value?.stopPreview();
+  disposeStageTract3D();
+  releaseStageVideoCache();
   pruneSessionMedia(store.getRestorableAssetIds());
   unbindStageListeners();
   stageTourAbort?.abort();
@@ -3330,6 +4331,14 @@ onBeforeUnmount(() => {
       <VoiceRenderSelect />
       <button type="button" class="btn primary sm" @click="store.openExportModal('studio')"><IconSvg name="download" :size="13" />导出</button>
       <span data-tour="stage-guide-btn"><ModuleGuideButton module-id="stage" size="sm" /></span>
+      <input
+        ref="fileInputRef"
+        type="file"
+        multiple
+        accept=".wav,.mp3,.ogg,.flac,.m4a,.TextGrid,.png,.gif,.jpg,.jpeg,.webp,.mp4,.webm,.mov,.jianpu,.txt,.vcproj,.ptb-duet"
+        class="hidden"
+        @change="importFromPicker"
+      />
       <input
         ref="videoInputRef"
         type="file"
@@ -3361,239 +4370,74 @@ onBeforeUnmount(() => {
       </aside>
       <SplitPane v-if="directoryOpen" v-model="directoryW" direction="vertical" :min="160" :max="420" :default-value="200" storage-key="studio-directory" title="调整本地目录宽度" />
 
-      <aside
-        class="panel ss-media"
-        data-tour="stage-media"
-        aria-label="媒体库"
-        :class="{ 'drop-active': assetDropActive }"
-        :style="{ width: `${mediaW}px` }"
-        @dragover="dragOverMediaBin"
-        @dragleave="leaveMediaBin"
-        @drop.prevent="dropOnMediaBin"
-      >
-        <div class="p-head">
-          <strong><IconSvg name="layers" :size="14" />媒体库 <small class="asset-count mono">{{ assets.length }}</small></strong>
-          <div class="asset-header-actions">
-            <button type="button" class="btn xs" :disabled="projectLoading" @click="fileInputRef?.click()"><IconSvg name="plus" :size="12"/>{{ projectLoading ? '读取项目…' : '导入' }}</button>
-            <button type="button" class="btn xs icon-only" aria-label="删除所选素材" title="删除所选素材"
-              :disabled="projectLoading || !selectedBinAsset" @click="removeSelectedAsset"><IconSvg name="trash" :size="14" /></button>
-          </div>
-        </div>
-        <input
-          ref="fileInputRef"
-          type="file"
-          multiple
-          accept=".wav,.mp3,.ogg,.flac,.m4a,.TextGrid,.png,.gif,.jpg,.jpeg,.webp,.mp4,.webm,.mov,.jianpu,.txt,.vcproj,.ptb-duet"
-          class="hidden"
-          @change="importFromPicker"
-        />
-        <div class="ss-asset-body">
-          <div class="asset-tools">
-            <label class="asset-search"><IconSvg name="search" :size="13"/><input v-model="assetQuery" aria-label="搜索素材" placeholder="搜索素材" /></label>
-            <div class="asset-view-switch" role="group" aria-label="素材视图">
-              <button type="button" class="btn xs icon-only" :class="{ active: assetView === 'list' }" :aria-pressed="assetView === 'list'"
-                aria-label="列表视图" title="列表视图" @click="assetView = 'list'"><IconSvg name="list" :size="14" /></button>
-              <button type="button" class="btn xs icon-only" :class="{ active: assetView === 'grid' }" :aria-pressed="assetView === 'grid'"
-                aria-label="缩略图视图" title="缩略图视图" @click="assetView = 'grid'"><IconSvg name="grid" :size="14" /></button>
-            </div>
-          </div>
-          <div class="asset-scroll">
-            <div v-if="filteredAssets.length" class="asset-items" :class="`asset-items-${assetView}`">
-              <button v-for="asset in filteredAssets" :key="asset.id" type="button" class="ss-asset-row"
-                :data-source="asset.sourceKind" :class="{ active: focusedAssetId === asset.id }" :aria-pressed="focusedAssetId === asset.id"
-                :aria-label="asset.name"
-                :title="`${asset.name} · ${assetKinds[asset.kind]} · ${asset.detail}`"
-                :draggable="asset.kind !== 'jianpu' && !!asset.url"
-                @dragstart="e => e.dataTransfer?.setData('application/x-vocalcut-media', asset.id)" @click="onAssetClick(asset)">
-                <span v-if="assetView === 'grid'" class="asset-thumb" :data-kind="asset.kind" :data-src="asset.sourceKind">
-                  <AudioWaveform v-if="asset.kind === 'audio' && sessionMedia.get(asset.id)?.audio" :asset-id="asset.id" :start-smp="0" :duration-smp="asset.durationSmp || 1" />
-                  <IconSvg v-else :name="icons[asset.kind]" :size="24" />
-                  <img v-if="asset.kind === 'sprite' && asset.url" :key="asset.url" :src="asset.url" alt="" loading="lazy" draggable="false"
-                    @error="event => (event.currentTarget as HTMLImageElement).hidden = true" />
-                  <StudioVideoThumbnail v-if="asset.kind === 'video' && asset.url" :src="asset.url" />
-                </span>
-                <IconSvg v-else class="asset-list-icon" :name="icons[asset.kind]" :size="14" />
-                <span class="ss-asset-name">{{ asset.name }}</span>
-              </button>
-            </div>
-            <p v-else-if="assetQuery.trim()" class="asset-empty muted">没有匹配的素材</p>
-            <button v-else type="button" class="drop-target" :disabled="projectLoading" @click="fileInputRef?.click()">
-              <IconSvg name="upload" :size="16" /><span>拖入素材或工程文件</span>
-            </button>
-          </div>
-          <button v-if="focusedAsset?.kind === 'audio' || focusedAsset?.kind === 'video'" type="button" class="btn xs asset-action"
-            :disabled="denoiseBusy" @click="denoiseAsset">{{ denoiseBusy ? 'DPDFNet 处理中…' : focusedAsset.kind === 'video' ? '提取音轨并用 DPDFNet 降噪' : 'DPDFNet 降噪 · 新建素材' }}</button>
-        </div>
-      </aside>
+      <StageMediaBin
+        ref="mediaBinRef"
+        :width="mediaW"
+        :assets="assets"
+        :focused-asset-id="focusedAssetId"
+        :asset-use-counts="assetUseCounts"
+        :project-loading="projectLoading"
+        :denoise-busy="denoiseBusy"
+        :drop-active="assetDropActive"
+        @pick-files="fileInputRef?.click()"
+        @remove-selected="removeSelectedAsset"
+        @select="onAssetClick"
+        @insert="asset => appendAsset(asset)"
+        @locate-usage="locateAssetUsage"
+        @denoise="denoiseAsset"
+        @drag-over="dragOverMediaBin"
+        @drag-leave="leaveMediaBin"
+        @drop-files="dropOnMediaBin"
+      />
 
       <SplitPane v-model="mediaW" direction="vertical" :min="190" :max="540" :default-value="268" storage-key="studio-left" title="调整媒体库宽度" />
 
-      <!-- CENTER COLUMN: Top 16:9 Direct-Manipulation Stage + Bottom PR-Level NLE Multi-Track -->
-      <div class="ss-center">
-        <!-- 16:9 Dark Protected Stage Host (Clean: zero corner overlay clutter; flex: 1 fills viewport generously) -->
-        <div class="panel ss-stage-panel" data-tour="stage-monitor">
-          <div class="p-head monitor-head"><strong><IconSvg name="stage" :size="14"/>节目监视器</strong><button class="btn xs" type="button" :aria-pressed="showSafeMargin" :class="{ active: showSafeMargin }" @click="showSafeMargin = !showSafeMargin"><IconSvg name="grid" :size="12"/>安全框</button></div>
-          <div class="ss-stage-viewport">
-            <div ref="stageBoxRef" class="stage-16x9-box" :class="{ composited: sharedScene }" @click="onStageBackdropClick">
-              <!-- V0 <=1080p Short Video Background Layer (strictly gated by visible && activeClipsByTrack.v0) -->
-              <canvas ref="sceneCanvas" class="stage-v0-media stage-scene-canvas" :class="{ overlay: !sharedScene }"
-                :width="1280" :height="720" aria-label="序列合成画面"/>
-              <span v-if="sceneError" class="scene-error">{{ sceneError }}</span>
-              <template v-if="!sharedScene && isV0StageVisible">
-                <StageVideo v-if="activeVideo?.url" class="stage-v0-media" :src="activeVideo.url" :key="activeVideo.id"
-                  :time-smp="store.playheadSmp.value - activeClipsByTrack.v0!.startSmp + activeClipsByTrack.v0!.sourceStartSmp"
-                  :playing="transportRunning" :muted="!!transportFocus || v0Video.muted" :style="{ opacity: v0Video.opacity, transform: 'scale(' + v0Video.scale + ')' }" />
-                <div v-else-if="!activeClipsByTrack.v0?.assetId" class="stage-base-matte" :style="{ opacity: v0Video.opacity, transform: 'scale(' + v0Video.scale + ')' }"/>
-              </template>
-
-              <!-- Safe Margin Frame (96, 54 on 1920x1080 = 5% horizontal & vertical) -->
-              <div v-if="showSafeMargin" class="stage-safe-frame" aria-hidden="true" />
-
-              <!-- V1 Vocal Tract Actor(s) (Per-clip hit boxes when parallel lanes are active) -->
-              <template v-if="isV1StageVisible && tractBounds.length">
-                <div
-                  v-for="(bounds, i) in tractBounds"
-                  :key="bounds.clipId ?? `v1_${i}`"
-                  class="stage-actor stage-v1-tract stage-v1-bounded"
-                  :class="{ selected: selectedStageTarget === 'v1' && (!bounds.clipId || selectedNleClipId === bounds.clipId || tractBounds.length === 1), resizing: resizingTarget === 'v1' }"
-                  :style="{ ...subtitleBox(bounds), opacity: v1Tract.opacity, '--inv-scale': '1' }"
-                  @pointerdown="startStageActorDrag('v1', $event, bounds.clipId)"
-                  @click.stop
-                >
-                  <template v-if="selectedStageTarget === 'v1' && (!bounds.clipId || selectedNleClipId === bounds.clipId || tractBounds.length === 1)">
-                    <span class="actor-handle-tag mono">
-                      V1 声道演员<template v-if="activeV1Pose.segment"> · /{{ activeV1Pose.segment.ipa }}/</template><template v-if="resizingTarget === 'v1'"> · {{ Math.round(v1Tract.scale * 100) }}%</template>
-                    </span>
-                    <button
-                      v-for="corner in RESIZE_CORNERS"
-                      :key="`v1_${bounds.clipId ?? i}_${corner}`"
-                      type="button"
-                      class="stage-resize-handle"
-                      :class="`corner-${corner}`"
-                      :title="`拖拽缩放 V1 (${Math.round(v1Tract.scale * 100)}%)`"
-                      @pointerdown="startStageActorResize('v1', corner, $event, bounds.clipId)"
-                      @click.stop
-                    />
-                  </template>
-                </div>
-              </template>
-              <div
-                v-else-if="isV1StageVisible"
-                class="stage-actor stage-v1-tract"
-                :class="{ selected: selectedStageTarget === 'v1', resizing: resizingTarget === 'v1' }"
-                :style="{
-                  left: `${v1Tract.x}%`,
-                  top: `${v1Tract.y}%`,
-                  opacity: v1Tract.opacity,
-                  transform: `translate(-50%, -50%) scale(${v1Tract.scale})`,
-                  '--inv-scale': (1 / Math.max(0.25, v1Tract.scale)).toFixed(4),
-                }"
-                @pointerdown="startStageActorDrag('v1', $event)"
-                @click.stop
-              >
-                <template v-if="selectedStageTarget === 'v1'">
-                  <span class="actor-handle-tag mono">
-                    V1 声道演员<template v-if="activeV1Pose.segment"> · /{{ activeV1Pose.segment.ipa }}/</template><template v-if="resizingTarget === 'v1'"> · {{ Math.round(v1Tract.scale * 100) }}%</template>
-                  </span>
-                  <button
-                    v-for="corner in RESIZE_CORNERS"
-                    :key="`v1_${corner}`"
-                    type="button"
-                    class="stage-resize-handle"
-                    :class="`corner-${corner}`"
-                    :title="`拖拽缩放 V1 (${Math.round(v1Tract.scale * 100)}%)`"
-                    @pointerdown="startStageActorResize('v1', corner, $event)"
-                    @click.stop
-                  />
-                </template>
-              </div>
-
-              <!-- V2 Image Sprite Actor (Directly clickable, draggable & 4-corner resizable) -->
-              <div
-                v-if="isV2StageVisible"
-                class="stage-actor stage-v2-sprite"
-                :class="{ selected: selectedStageTarget === 'v2', resizing: resizingTarget === 'v2' }"
-                :style="{
-                  left: `${v2Sprite.x}%`,
-                  top: `${v2Sprite.y}%`,
-                  opacity: v2Sprite.opacity,
-                  transform: `translate(-50%, -50%) scale(${v2Sprite.scale})`,
-                  '--inv-scale': (1 / Math.max(0.25, v2Sprite.scale)).toFixed(4),
-                }"
-                @pointerdown="startStageActorDrag('v2', $event)"
-                @click.stop
-              >
-                <img :src="activeSprite?.url" :alt="activeSprite?.name" class="sprite-img" draggable="false" />
-                <template v-if="selectedStageTarget === 'v2'">
-                  <span class="actor-handle-tag mono">
-                    V2 立绘<template v-if="resizingTarget === 'v2'"> · {{ Math.round(v2Sprite.scale * 100) }}%</template>
-                  </span>
-                  <button
-                    v-for="corner in RESIZE_CORNERS"
-                    :key="`v2_${corner}`"
-                    type="button"
-                    class="stage-resize-handle"
-                    :class="`corner-${corner}`"
-                    :title="`拖拽缩放 V2 立绘 (${Math.round(v2Sprite.scale * 100)}%)`"
-                    @pointerdown="startStageActorResize('v2', corner, $event)"
-                    @click.stop
-                  />
-                </template>
-              </div>
-
-              <!-- V3 Char-by-Char IPA / Lyrics Subtitle Layer (Directly clickable, draggable & 4-corner resizable) -->
-              <div
-                v-for="(bounds, i) in subtitleBounds" :key="bounds.clipId ?? i"
-                class="stage-actor stage-v3-sub"
-                :class="{ selected: selectedStageTarget === 'v3' && (!bounds.clipId || selectedNleClipId === bounds.clipId), resizing: resizingTarget === 'v3' }"
-                :style="subtitleBox(bounds)"
-                @pointerdown="startStageActorDrag('v3', $event, bounds.clipId)"
-                @click.stop
-              >
-                <template v-if="selectedStageTarget === 'v3' && (!bounds.clipId || selectedNleClipId === bounds.clipId)">
-                  <span class="actor-handle-tag mono">
-                    V3 逐字字幕<template v-if="resizingTarget === 'v3'"> · {{ Math.round(v3Sub.scale * 100) }}%</template>
-                  </span>
-                  <button
-                    v-for="corner in RESIZE_CORNERS"
-                    :key="`v3_${corner}`"
-                    type="button"
-                    class="stage-resize-handle"
-                    :class="`corner-${corner}`"
-                    :title="`拖拽缩放 V3 字幕 (${Math.round(v3Sub.scale * 100)}%)`"
-                    @pointerdown="startStageActorResize('v3', corner, $event, bounds.clipId)"
-                    @click.stop
-                  />
-                </template>
-              </div>
-            </div>
-          </div>
-          <div class="monitor-transport">
-            <span class="mono monitor-time">{{ formatTimecode(store.playheadSmp.value) }} <small>/ {{ formatTimecode(duration) }}</small></span>
-            <div class="transport-buttons">
-              <button type="button" class="btn sm icon-only" title="回到起点" @click="seek(0)"><IconSvg name="arrow-left" :size="14" /></button>
-              <button type="button" class="btn sm icon-only" title="上一帧" @click="step(-1)"><IconSvg name="chevron-left" :size="14" /></button>
-              <button type="button" class="btn sm icon-only primary"
-                :title="transportBusy ? '取消音频准备' : transportRunning ? '暂停' : '播放序列'"
-                :aria-label="transportBusy ? '取消音频准备' : transportRunning ? '暂停' : '播放序列'"
-                :aria-busy="transportBusy" @click="toggleStagePlay()">
-                <IconSvg :name="transportRunning || transportBusy ? 'stop' : 'play'" :size="14" />
-              </button>
-              <button type="button" class="btn sm icon-only" title="下一帧" @click="step(1)"><IconSvg name="chevron-right" :size="14" /></button>
-            </div>
-            <span v-if="importingArrangement" class="muted monitor-format" role="status">正在导入剪辑素材…</span>
-            <span v-else-if="transportFocus" class="muted monitor-format" role="status" :title="transportFocus.label">
-              {{ transportBusy ? '准备片段' : '试听片段' }} · {{ transportFocus.track.toUpperCase() }} {{ transportFocus.label }}
-            </span>
-            <span v-else-if="transportBusy" class="muted monitor-format" role="status">准备序列音频…</span>
-            <span v-else class="mono monitor-format">16:9</span>
-          </div>
-        </div>
-      </div>
+      <StageMonitor
+        ref="stageMonitorRef"
+        v-model:show-safe-margin="showSafeMargin"
+        :shared-scene="sharedScene"
+        :scene-error="sceneError"
+        :is-v0-visible="isV0StageVisible"
+        :is-v1-visible="isV1StageVisible"
+        :is-v2-visible="isV2StageVisible"
+        :active-video="activeVideo"
+        :active-video-time-smp="activeVideoTimeSmp"
+        :active-sprite="activeSprite"
+        :v0-opacity="v0Video.opacity"
+        :v0-scale="v0Video.scale"
+        :v0-muted="v0Video.muted"
+        :v1-tract="v1Tract"
+        :v2-sprite="v2Sprite"
+        :v3-sub="v3Sub"
+        :selected-stage-target="selectedStageTarget"
+        :selected-nle-clip-id="selectedNleClipId"
+        :tract-bounds="tractBounds"
+        :subtitle-bounds="subtitleBounds"
+        :tract-label-for-clip="tractLabelForClip"
+        :active-v1-ipa="activeV1Pose.segment?.ipa"
+        :resizing-target="resizingTarget"
+        :playhead-smp="store.playheadSmp.value"
+        :duration-smp="duration"
+        :transport-running="transportRunning"
+        :transport-busy="transportBusy"
+        :transport-focus="transportFocus"
+        :importing-arrangement="importingArrangement"
+        :snap-guides="stageSnapGuides"
+        @backdrop-click="onStageBackdropClick"
+        @actor-drag="startStageActorDrag"
+        @actor-resize="startStageActorResize"
+        @actor-context-menu="openStageActorContextMenu"
+        @actor-nudge="nudgeStageActor"
+        @subtitle-dbl-click="onStageSubtitleDblClick"
+        @video-frame="onStageVideoFrame"
+        @seek="seek"
+        @step="step"
+        @toggle-play="toggleStagePlay()"
+      />
 
       <SplitPane v-model="rightW" direction="vertical" invert :min="220" :max="540" :default-value="276" storage-key="studio-right" />
 
-      <!-- RIGHT PROPERTY INSPECTOR (NEVER locked when V0 or any clip/asset is selected!) -->
+      <!-- RIGHT PROPERTY INSPECTOR (Organized with .seg.control-seg sub-tabs) -->
       <aside class="panel ss-right" data-tour="stage-inspector" :style="{ width: `${rightW}px` }">
         <div class="p-head">
           <strong><IconSvg name="sliders" :size="14" />属性检查器</strong>
@@ -3602,7 +4446,8 @@ onBeforeUnmount(() => {
         <div class="p-body ss-insp-body">
           <template v-if="focusedAsset">
             <h3 class="inspect-title">{{ focusedAsset.name }}</h3>
-            <AudioFormatExport v-if="focusedAsset.kind === 'audio'" :key="focusedAsset.id" :asset-id="focusedAsset.id" :label="focusedAsset.name" /><p class="muted">{{ focusedAsset.detail }}</p>
+            <AudioFormatExport v-if="focusedAsset.kind === 'audio'" :key="focusedAsset.id" :asset-id="focusedAsset.id" :label="focusedAsset.name" />
+            <p class="muted">{{ focusedAsset.detail }}</p>
             <pre v-if="focusedAsset.kind === 'jianpu'" class="ss-jp-preview mono">{{ focusedAsset.content }}</pre>
             <img v-if="focusedAsset.kind === 'sprite' && focusedAsset.url" class="source-preview" :src="focusedAsset.url" :alt="focusedAsset.name" />
             <video v-else-if="focusedAsset.kind === 'video' && focusedAsset.url" class="source-preview" controls :src="focusedAsset.url" />
@@ -3627,24 +4472,92 @@ onBeforeUnmount(() => {
               <div class="inspect-sel-meta">
                 <small>{{ selectedTrackName }}</small>
                 <span
-                  v-if="selectedNleClip && resolveNleClipSourceKind(selectedNleClip)"
+                  v-if="selectedNleClip && clipSourceKindMap.get(selectedNleClip.id)"
                   class="asset-src-badge"
-                  :class="resolveNleClipSourceKind(selectedNleClip) === 'audio-reconstruct' ? 'is-reconstruct' : 'is-ipa'"
+                  :class="clipSourceKindMap.get(selectedNleClip.id) === 'audio-reconstruct' ? 'is-reconstruct' : 'is-ipa'"
                 >
-                  <IconSvg :name="resolveNleClipSourceKind(selectedNleClip) === 'audio-reconstruct' ? 'reconstruct' : 'ipa'" :size="10" />
-                  <span>{{ resolveNleClipSourceKind(selectedNleClip) === 'audio-reconstruct' ? '声道重建' : 'IPA 合成' }}</span>
+                  <IconSvg :name="clipSourceKindMap.get(selectedNleClip.id) === 'audio-reconstruct' ? 'reconstruct' : 'ipa'" :size="10" />
+                  <span>{{ clipSourceKindMap.get(selectedNleClip.id) === 'audio-reconstruct' ? '声道重建' : 'IPA 合成' }}</span>
                 </span>
               </div>
               <h3>{{ selectedNleClip?.label ?? '空轨道' }}</h3>
               <div v-if="selectedNleClip" class="clip-range"><span>入点<b>{{ formatTimecode(selectedNleClip.startSmp) }}</b></span><span>出点<b>{{ formatTimecode(selectedNleClip.endSmp) }}</b></span></div>
             </div>
-            <button v-if="selectedNleClip && !isStageAudioTrack(selectedNleClip.track) && stagePhrase(selectedNleClip)" type="button" class="btn sm"
-              @click="openAlignedArranger(stagePhrase(selectedNleClip)!.id)">打开编曲台</button>
-            <button v-if="selectedNleClip?.track === 'v1' && selectedStageVoice" type="button" class="btn sm primary"
-              :disabled="sendingStageVoice" @click="sendStageVoiceToAnnotation">
-              {{ sendingStageVoice ? '准备人声…' : '送语音合成微调' }}
-            </button>
-            <div v-if="selectedAudioTrackSettings" class="param-sec stage-audio-inspector">
+
+            <!-- Inspector Sub-Tabs (.seg.control-seg) -->
+            <div v-if="isStageAudioTrack(selectedStageTarget)" class="seg control-seg ss-insp-tabs" role="tablist" aria-label="音轨检查器分组">
+              <button
+                type="button"
+                role="tab"
+                :class="{ active: inspectorAudioTab === 'mix' }"
+                :aria-selected="inspectorAudioTab === 'mix'"
+                @click="inspectorAudioTab = 'mix'"
+              >混音与包络</button>
+              <button
+                v-if="isStageVocalTrack(selectedStageTarget)"
+                type="button"
+                role="tab"
+                :class="{ active: inspectorAudioTab === 'phoneme' }"
+                :aria-selected="inspectorAudioTab === 'phoneme'"
+                @click="inspectorAudioTab = 'phoneme'"
+              >音素与发声</button>
+              <button
+                type="button"
+                role="tab"
+                :class="{ active: inspectorAudioTab === 'transfer' }"
+                :aria-selected="inspectorAudioTab === 'transfer'"
+                @click="inspectorAudioTab = 'transfer'"
+              >声音迁移</button>
+            </div>
+            <div v-else class="seg control-seg ss-insp-tabs" role="tablist" aria-label="画面检查器分组">
+              <button
+                type="button"
+                role="tab"
+                :class="{ active: inspectorVisualTab === 'main' }"
+                :aria-selected="inspectorVisualTab === 'main'"
+                @click="inspectorVisualTab = 'main'"
+              >{{ selectedStageTarget === 'v0' ? '背景与运镜' : selectedStageTarget === 'v3' ? '字幕与配色' : '变换与关键帧' }}</button>
+              <button
+                type="button"
+                role="tab"
+                :class="{ active: inspectorVisualTab === 'fx' }"
+                :aria-selected="inspectorVisualTab === 'fx'"
+                @click="inspectorVisualTab = 'fx'"
+              >{{ selectedStageTarget === 'v0' ? '质感与收尾' : selectedStageTarget === 'v3' ? '变换与转场' : '外观与转场' }}</button>
+            </div>
+
+            <!-- Quick Cross-Module Links -->
+            <div v-if="selectedNleClip && !isStageAudioTrack(selectedNleClip.track) && (stagePhrase(selectedNleClip) || (selectedNleClip.track === 'v1' && selectedStageVoice))" class="stage-voice-actions">
+              <button v-if="selectedNleClip.track === 'v1' && selectedStageVoice" type="button" class="btn sm primary"
+                :disabled="sendingStageVoice" @click="sendStageVoiceToAnnotation">
+                {{ sendingStageVoice ? '准备人声…' : '送语音合成微调' }}
+              </button>
+              <button v-if="stagePhrase(selectedNleClip)" type="button" class="btn sm"
+                @click="openAlignedArranger(stagePhrase(selectedNleClip)!.id)">打开编曲台</button>
+            </div>
+
+            <!-- Strict Timeline Gating Notice When Playhead Is Outside Active Clip Interval -->
+            <div v-if="!playheadInInspectorSelection" class="editorial-card ss-oor-card">
+              <div class="ss-oor-head">
+                <IconSvg name="warn" :size="13" />
+                <span>{{ selectedNleClip ? '播放头在所选片段之外' : '播放头处没有片段' }}</span>
+              </div>
+              <button
+                v-if="nearestClipForSelectedTrack"
+                type="button"
+                class="btn xs primary"
+                @click="jumpPlayheadToNearestClip(selectedStageTarget)"
+              >
+                <IconSvg name="chevron-right" :size="11" />
+                <span>定位至{{ selectedNleClip ? '所选' : '最近' }}片段入点 ({{ formatTimecode(nearestClipForSelectedTrack.startSmp) }})</span>
+              </button>
+              <span v-else class="muted ss-oor-empty">
+                {{ selectedTrackName }} 暂无片段
+              </span>
+            </div>
+
+            <!-- ===== AUDIO TRACKS: MIX & ENVELOPE TAB ===== -->
+            <div v-if="selectedAudioTrackSettings && inspectorAudioTab === 'mix'" class="param-sec stage-audio-inspector">
               <div class="param-sec-title">
                 <span>{{ isStageVocalTrack(selectedStageTarget) ? '人声轨混音' : '伴奏轨混音' }}</span>
                 <button
@@ -3713,226 +4626,161 @@ onBeforeUnmount(() => {
                 </div>
               </template>
             </div>
-            <div v-if="subtitleDraft && selectedNleClip?.track==='v3'" class="duet-controls">
-              <div class="stage-track-setting">
-                <span>字幕区间</span>
-                <CustomSelect
-                  :model-value="subtitleDraft.id"
-                  :options="subtitleIntervalOptions"
-                  size="sm"
-                  aria-label="选择字幕音节区间"
-                  @update:model-value="selectSubtitleInterval"
-                />
-              </div>
-              <label>歌词 <input class="inp" :value="subtitleDraft.text" @change="e=>editDuetSubtitle('text',e)" /></label>
-              <label>IPA <input class="inp ipa" translate="no" :value="subtitleDraft.ipa.join('')" @change="e=>editDuetSubtitle('ipa',e)" /></label>
-            </div>
-            <div v-if="duetProject && selectedStageTarget==='v2' && duetV2ClipOptions.length" class="duet-controls">
-              <div class="stage-track-setting">
-                <span>剪辑图层</span>
-                <CustomSelect
-                  :model-value="selectedNleClip?.id || ''"
-                  :options="duetV2ClipOptions"
-                  size="sm"
-                  aria-label="选择角色立绘图层"
-                  @update:model-value="selectDuetV2Clip"
-                />
-              </div>
-            </div>
-            <!-- Strict Timeline Gating Notice When Playhead Is Outside Active Clip Interval -->
-            <div v-if="!playheadInInspectorSelection" class="editorial-card ss-oor-card">
-              <div class="ss-oor-head">
-                <IconSvg name="warn" :size="13" />
-                <span>{{ selectedNleClip ? '播放头在所选片段之外' : '播放头处没有片段' }}</span>
-              </div>
-              <button
-                v-if="nearestClipForSelectedTrack"
-                type="button"
-                class="btn xs primary"
-                @click="jumpPlayheadToNearestClip(selectedStageTarget)"
-              >
-                <IconSvg name="chevron-right" :size="11" />
-                <span>定位至{{ selectedNleClip ? '所选' : '最近' }}片段入点 ({{ formatTimecode(nearestClipForSelectedTrack.startSmp) }})</span>
-              </button>
-              <span v-else class="muted ss-oor-empty">
-                {{ selectedTrackName }} 暂无片段
-              </span>
-            </div>
 
-            <div v-if="selectedStageTarget === 'v3'" class="param-sec">
-              <div class="param-sec-title">
-                <span>字幕样式 · V3</span>
-                <label class="ss-vis-chk"><input v-model="v3Sub.visible" type="checkbox" @change="commitLayerVisibility('v3')" /> 可见</label>
-              </div>
-              <div class="ss-check-row">
-                <label><input v-model="v3Sub.showIpa" type="checkbox" @change="commitSubtitleStyle({ show_ipa: v3Sub.showIpa })" /> 同步显示 [IPA] 音标行</label>
-                <label><input v-model="subtitleKaraokeFill" type="checkbox" @change="commitSubtitleKaraokeFill" /> 卡拉 OK 柔边随读填充</label>
-              </div>
-              <CustomSelect style="margin-bottom:10px" :model-value="v3Sub.reveal" :options="[{value:'char_by_char',label:'逐字显现（单行）'},{value:'single_char',label:'逐字显现（单字）'},{value:'word',label:'按音节显现'},{value:'line',label:'整行显示'}]" size="sm" @update:model-value="value => commitSubtitleStyle({ reveal_mode: value as SubtitleStyleConfig['reveal_mode'] })"/>
-              <CompactSlider v-model="v3Sub.fontSizePx" label="字幕字号" :min="14" :max="SUBTITLE_MAX_FONT_PX" :step="1" :decimals="0" :default-value="22" unit="px" @change="value => commitSubtitleStyle({ font_size_px: value })" />
-              <CompactSlider v-model="v3Sub.tiltDeg" label="字幕倾角" :min="-12" :max="12" :step="0.5" :decimals="1" :default-value="0" unit="°" @change="value => commitSubtitleStyle({ tilt_deg: value })" />
-              <div class="stage-jitter" aria-label="字幕字号抖动">
-                <label><input v-model="subtitleJitter.enabled" type="checkbox" @change="commitSubtitleJitter" /> 随机抖动每字字号</label>
-                <div class="stage-jitter-values" v-if="subtitleJitter.enabled">
-                  <label>下限 (%)<input v-model.number="subtitleJitter.min_pct" class="inp mono" type="number" :min="SUBTITLE_MIN_JITTER_PCT"
-                    :max="SUBTITLE_MAX_JITTER_PCT" step="1" @change="commitSubtitleJitter" /></label>
-                  <label>上限 (%)<input v-model.number="subtitleJitter.max_pct" class="inp mono" type="number" :min="SUBTITLE_MIN_JITTER_PCT"
-                    :max="SUBTITLE_MAX_JITTER_PCT" step="1" @change="commitSubtitleJitter" /></label>
-                  <label>随机种子<input v-model.number="subtitleJitter.seed" class="inp mono" type="number" step="1" @change="commitSubtitleJitter" /></label>
+            <!-- ===== VOCAL TRACKS: PHONEME & PHONATION TAB ===== -->
+            <template v-if="isStageVocalTrack(selectedStageTarget) && inspectorAudioTab === 'phoneme'">
+              <div v-if="selectedClipUsesBakedAudio" class="editorial-card ss-baked-card">
+                <div class="ss-baked-head">
+                  <IconSvg name="warn" :size="13" />
+                  <span>当前片段播放已烘焙音频</span>
                 </div>
-              </div>
-              <div class="stage-jitter" aria-label="字幕角度抖动">
-                <label><input v-model="subtitleAngleJitter.enabled" type="checkbox" @change="commitSubtitleAngleJitter" /> 随机抖动每字角度</label>
-                <div class="stage-jitter-values" v-if="subtitleAngleJitter.enabled">
-                  <label>下限 (°)<input v-model.number="subtitleAngleJitter.min_deg" class="inp mono" type="number" :min="SUBTITLE_MIN_ANGLE_JITTER_DEG"
-                    :max="SUBTITLE_MAX_ANGLE_JITTER_DEG" step="1" @change="commitSubtitleAngleJitter" /></label>
-                  <label>上限 (°)<input v-model.number="subtitleAngleJitter.max_deg" class="inp mono" type="number" :min="SUBTITLE_MIN_ANGLE_JITTER_DEG"
-                    :max="SUBTITLE_MAX_ANGLE_JITTER_DEG" step="1" @change="commitSubtitleAngleJitter" /></label>
-                  <label>随机种子<input v-model.number="subtitleAngleJitter.seed" class="inp mono" type="number" step="1" @change="commitSubtitleAngleJitter" /></label>
-                </div>
-              </div>
-            </div>
-
-            <!-- Multi-Keyframe Transform Control Bar for V1 / V2 / V3 -->
-            <div v-if="activeKeyframeTrack && activeKfStatus" class="param-sec ss-kf-sec">
-              <div class="param-sec-title">
-                <span>变换关键帧 ({{ activeKeyframeTrack.toUpperCase() }})</span>
-                <div class="ss-kf-head-right">
-                  <button
-                    type="button"
-                    class="btn xs"
-                    :class="{ active: autoKeyframe }"
-                    :aria-pressed="autoKeyframe"
-                    title="开启后，在非关键帧位置拖拽舞台或微调滑块将自动在当前播放头插帧"
-                    @click="autoKeyframe = !autoKeyframe"
-                  >
-                    自动插帧
-                  </button>
-                  <span class="mono tree-tag">{{ activeKfStatus.count }} 枚</span>
-                </div>
-              </div>
-              <div class="ss-kf-status">
-                <span class="kf-inline-diamond" :class="{ filled: Boolean(activeKfStatus.near) }" aria-hidden="true" />
-                <span class="ss-kf-status-txt mono">{{ activeKfStatus.statusText }}</span>
-              </div>
-              <div class="ss-kf-btns">
+                <p class="muted ss-baked-desc">调整下方音素时长、基频、气压或 VoQS 后，需点击重新合成以更新波形与导出的声音。</p>
                 <button
-                  type="button"
-                  class="btn xs"
-                  title="跳转至上一关键帧"
-                  :disabled="!activeKfStatus.prev"
-                  @click="jumpToPrevKeyframe(activeKeyframeTrack)"
-                >
-                  <IconSvg name="chevron-left" :size="11" />
-                  <span>上一关键帧</span>
-                </button>
-                <button
+                  v-if="selectedNleClip && stagePhrase(selectedNleClip)"
                   type="button"
                   class="btn xs primary"
-                  :title="activeKfStatus.near ? '更新当前时刻关键帧' : '在播放头位置打入关键帧'"
-                  @click="upsertKeyframeAtPlayhead(activeKeyframeTrack, undefined, true)"
+                  :disabled="renderingStageVoice"
+                  @click="renderStageVoice"
                 >
-                  <span class="kf-btn-diamond" :class="{ filled: Boolean(activeKfStatus.near) }" aria-hidden="true" />
-                  <span>{{ activeKfStatus.near ? '更新关键帧' : '打关键帧' }}</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  title="删除当前时刻关键帧"
-                  :disabled="!activeKfStatus.near"
-                  @click="deleteKeyframeAtPlayhead(activeKeyframeTrack)"
-                >
-                  <IconSvg name="trash" :size="11" />
-                  <span>删除关键帧</span>
-                </button>
-                <button
-                  type="button"
-                  class="btn xs"
-                  title="跳转至下一关键帧"
-                  :disabled="!activeKfStatus.next"
-                  @click="jumpToNextKeyframe(activeKeyframeTrack)"
-                >
-                  <span>下一关键帧</span>
-                  <IconSvg name="chevron-right" :size="11" />
+                  {{ renderingStageVoice ? '合成中…' : '重合成所选片段' }}
                 </button>
               </div>
-              <div v-if="activeKfStatus.near" class="stage-track-setting">
-                <span>关键帧缓动曲线</span>
-                <CustomSelect
-                  :model-value="activeKfStatus.near.kf.ease ?? 'linear'"
-                  :options="EASING_OPTIONS"
-                  size="sm"
-                  aria-label="关键帧缓动曲线"
-                  @update:model-value="v => updateActiveKeyframeEasing(activeKeyframeTrack!, v)"
-                />
-              </div>
-            </div>
 
-            <!-- Clip-Edge Transitions for V1 / V2 / V3 (adapted from video-shotcraft, Apache-2.0) -->
-            <details v-if="activeKeyframeTrack" class="param-sec ss-fx-details">
-              <summary class="ss-fx-summary">
-                <span>镜头转场 ({{ activeKeyframeTrack.toUpperCase() }})</span>
-                <span class="mono muted">
-                  {{ layerTransitions[activeKeyframeTrack].inType === 'none' && layerTransitions[activeKeyframeTrack].outType === 'none' ? '未启用' : `${layerTransitions[activeKeyframeTrack].durationMs} ms` }}
-                </span>
-              </summary>
-              <div class="ss-fx-body">
-                <div class="stage-track-setting">
-                  <span>片段入场转场</span>
-                  <CustomSelect
-                    :model-value="layerTransitions[activeKeyframeTrack].inType"
-                    :options="TRANSITION_OPTIONS"
-                    size="sm"
-                    aria-label="片段入场转场"
-                    @update:model-value="v => commitLayerTransition(activeKeyframeTrack!, { inType: v as LayerTransitionConfig['inType'] })"
-                  />
-                </div>
-                <div class="stage-track-setting">
-                  <span>片段出场转场</span>
-                  <CustomSelect
-                    :model-value="layerTransitions[activeKeyframeTrack].outType"
-                    :options="TRANSITION_OPTIONS"
-                    size="sm"
-                    aria-label="片段出场转场"
-                    @update:model-value="v => commitLayerTransition(activeKeyframeTrack!, { outType: v as LayerTransitionConfig['outType'] })"
-                  />
-                </div>
-                <CompactSlider
-                  :model-value="layerTransitions[activeKeyframeTrack].durationMs"
-                  label="转场时长"
-                  :min="120"
-                  :max="1800"
-                  :step="20"
-                  :decimals="0"
-                  :default-value="420"
-                  unit="ms"
-                  @change="v => commitLayerTransition(activeKeyframeTrack!, { durationMs: Math.round(v) })"
-                />
-              </div>
-            </details>
-
-            <!-- V0 Short Video Background & Cinema Stage Properties (Always fully unlocked & editable!) -->
-            <template v-if="selectedStageTarget === 'v0'">
+              <!-- 1. Syllable & Clickable Phoneme Chips -->
               <div class="param-sec">
                 <div class="param-sec-title">
-                  <span>背景</span>
+                  <span>{{ selectedStageTarget.toUpperCase() }} 音节与音素序列</span>
+                  <span v-if="activeA1Segment" class="mono tree-tag ss-a1-live-tag">
+                    播放中 /{{ activeA1Segment.seg.ipa }}/
+                  </span>
+                  <span v-else class="mono muted">{{ a1Syllables.length }} 音节</span>
                 </div>
-                <p class="ss-v0-status">{{ activeVideo?.name ?? '背景底色' }}</p>
-                <button type="button" class="btn sm" @click="videoInputRef?.click()"><IconSvg name="upload" :size="12" />在播放头插入视频</button>
-                <div class="ss-check-row">
-                  <label><input v-model="v0Video.visible" type="checkbox" @change="commitBackground" /> 可见</label>
-                  <label v-if="activeVideo"><input v-model="v0Video.muted" type="checkbox" /> 预览静音</label>
+                <div class="ss-a1-syl-list">
+                  <div
+                    v-for="syl in a1Syllables"
+                    :key="syl.id"
+                    class="ss-a1-syl-card"
+                    :class="{ selected: store.selectedSyllableId.value === syl.id }"
+                  >
+                    <div class="ss-a1-syl-hdr">
+                      <span class="ss-a1-syl-txt">{{ syl.text }}</span>
+                      <span v-if="syl.tone_levels" class="mono muted ss-a1-syl-tone">{{ syl.tone_levels }}</span>
+                    </div>
+                    <div class="ss-a1-seg-row">
+                      <button
+                        v-for="seg in syl.segments"
+                        :key="seg.id"
+                        type="button"
+                        class="ss-a1-chip ipa"
+                        translate="no"
+                        :class="{
+                          selected: store.selectedPhonemeIds.value.includes(seg.id),
+                          playing: activeA1Segment?.seg.id === seg.id,
+                        }"
+                        :title="`点击选中 /${seg.ipa}/ (${Math.round(samplesToMs(seg.end_smp - seg.start_smp))} ms) 并定位播放头`"
+                        @click="selectA1Phoneme(syl, seg)"
+                      >
+                        <span>{{ seg.ipa }}</span>
+                      </button>
+                    </div>
+                  </div>
                 </div>
-                <CompactSlider v-model="v0Video.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="1" @change="commitBackground" />
-                <CompactSlider v-model="v0Video.scale" label="画面缩放" :min="0.5" :max="2" :step="0.02" :default-value="1" @change="commitBackground" />
               </div>
 
-              <details open class="param-sec ss-fx-details">
-                <summary class="ss-fx-summary">
-                  <span>舞台风格与全局运镜</span>
-                  <span class="mono muted">{{ cinemaFx.camera === 'none' ? cinemaFx.look : cinemaFx.camera }}</span>
-                </summary>
-                <div class="ss-fx-body">
+              <!-- 2. Inline Selected Phoneme Duration (retime) + Local Audition -->
+              <div v-if="selectedA1Entry" class="param-sec">
+                <div class="param-sec-title">
+                  <span>音素编辑 · 「{{ selectedA1Entry.syl.text }}」 /{{ selectedA1Entry.seg.ipa }}/</span>
+                  <span class="mono tree-tag">{{ phonemeRoleLabel(selectedA1Entry.seg.role) }}</span>
+                </div>
+                <div class="ss-a1-seg-meta mono">
+                  <span>{{ selectedA1Entry.seg.voiced ? '浊音' : '清音' }}</span>
+                  <span>{{ formatTimecode(selectedA1Entry.seg.start_smp) }}–{{ formatTimecode(selectedA1Entry.seg.end_smp) }}</span>
+                  <span v-if="selectedA1Entry.seg.stop_timing" class="ss-stop-badge">塞音刚性 ≥11 ms</span>
+                </div>
+                <button
+                  type="button"
+                  class="btn sm primary ss-a1-audition"
+                  :disabled="isAuditioningA1 || store.isSynthesizing.value"
+                  @click="auditionSelectedPhonemeLocal"
+                >
+                  <IconSvg name="volume" :size="12" />
+                  <span>{{ isAuditioningA1 ? '正在合成试听...' : `±200 ms 局部试听 (${selectedTrackSpeaker})` }}</span>
+                </button>
+                <CompactSlider
+                  :model-value="selectedA1DurMs"
+                  label="音素时长 (retime 刚性校验)"
+                  :min="5"
+                  :max="600"
+                  :step="1"
+                  :decimals="0"
+                  :default-value="100"
+                  unit="ms"
+                  @update:model-value="onA1DurationInput"
+                  @change="commitA1SegmentDuration"
+                />
+              </div>
+
+              <!-- 3. Voice source and recorded VoQS anchors (scoped per vocal phrase/track) -->
+              <div class="param-sec">
+                <div class="param-sec-title">
+                  <span>声源与发声类型{{ isScopedNonMainPhrase ? '（独立片段）' : '' }}</span>
+                  <span class="mono muted">{{ scopedPhonationAnchors.length }} 锚点</span>
+                </div>
+                <CompactSlider
+                  :model-value="a1F0DisplayHz"
+                  label="声源基频 F0"
+                  :min="Math.min(F0_UI_SLIDER_HZ.min, Number.isFinite(a1F0DisplayHz) && a1F0DisplayHz > 0 ? Math.floor(a1F0DisplayHz) : F0_UI_SLIDER_HZ.min)"
+                  :max="Math.max(F0_UI_SLIDER_HZ.max, Number.isFinite(a1F0DisplayHz) ? Math.ceil(a1F0DisplayHz) : F0_UI_SLIDER_HZ.max)"
+                  :step="1"
+                  :decimals="0"
+                  unit="Hz"
+                  :default-value="125"
+                  @update:model-value="(v) => { f0DraftHz = v; }"
+                  @change="(v) => commitGlottisField('f0_hz', v)"
+                />
+                <CompactSlider
+                  :model-value="a1PrDisplayPa"
+                  label="声门下压 PR"
+                  :min="PRESSURE_LIMIT_PA.min"
+                  :max="PRESSURE_LIMIT_PA.max"
+                  :step="10"
+                  :decimals="0"
+                  unit="Pa"
+                  :default-value="800"
+                  @update:model-value="(v) => { prDraftPa = v; }"
+                  @change="(v) => commitGlottisField('pr_pa', v)"
+                />
+                <div class="ss-a1-subhead">
+                  <span>VoQS 实录锚点</span>
+                  <span class="mono muted">{{ formatTimecode(a1PhonationTargetSmp) }}</span>
+                </div>
+                <VoqsAnchorPicker :anchor="nearbyA1Anchor" @apply="applyA1Voqs" />
+              </div>
+            </template>
+
+            <!-- ===== V0 BACKGROUND & CINEMA ===== -->
+            <template v-if="selectedStageTarget === 'v0'">
+              <template v-if="inspectorVisualTab === 'main'">
+                <div class="param-sec">
+                  <div class="param-sec-title">
+                    <span>背景媒体</span>
+                    <label class="ss-vis-chk"><input v-model="v0Video.visible" type="checkbox" @change="commitBackground" /> 可见</label>
+                  </div>
+                  <p class="ss-v0-status">{{ activeVideo?.name ?? '背景底色（舞台调色渲染）' }}</p>
+                  <button type="button" class="btn sm" @click="videoInputRef?.click()"><IconSvg name="upload" :size="12" />在播放头插入视频</button>
+                  <div v-if="activeVideo" class="ss-check-row">
+                    <label><input v-model="v0Video.muted" type="checkbox" /> 预览静音</label>
+                  </div>
+                  <CompactSlider v-model="v0Video.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="1" @change="commitBackground" />
+                  <CompactSlider v-model="v0Video.scale" label="画面缩放" :min="0.5" :max="2" :step="0.02" :default-value="1" @change="commitBackground" />
+                </div>
+
+                <div class="param-sec ss-fx-body">
+                  <div class="param-sec-title">
+                    <span>舞台风格与全局运镜</span>
+                    <span class="mono muted">{{ cinemaFx.camera === 'none' ? cinemaFx.look : cinemaFx.camera }}</span>
+                  </div>
                   <div class="stage-track-setting">
                     <span>舞台调色风格</span>
                     <CustomSelect
@@ -3985,127 +4833,394 @@ onBeforeUnmount(() => {
                     @change="v => commitCinemaFx({ handheldAmp: v }, '调整手持漂移')"
                   />
                 </div>
-              </details>
+              </template>
 
-              <details class="param-sec ss-fx-details">
-                <summary class="ss-fx-summary">
+              <div v-else class="param-sec ss-fx-body">
+                <div class="param-sec-title">
                   <span>胶片质感、节拍特效与收尾</span>
                   <span class="mono muted">{{ cinemaFx.outro !== 'none' ? cinemaFx.outro : cinemaFx.rhythmFx !== 'none' ? cinemaFx.rhythmFx : '后处理' }}</span>
-                </summary>
-                <div class="ss-fx-body">
-                  <CompactSlider
-                    :model-value="cinemaFx.vignette"
-                    label="暗角强度 (Vignette)"
-                    :min="0"
-                    :max="1"
-                    :step="0.05"
-                    :decimals="2"
-                    :default-value="0"
-                    @change="v => commitCinemaFx({ vignette: v }, '调整暗角强度')"
-                  />
-                  <CompactSlider
-                    :model-value="cinemaFx.grain"
-                    label="胶片颗粒 (Grain)"
-                    :min="0"
-                    :max="1"
-                    :step="0.05"
-                    :decimals="2"
-                    :default-value="0"
-                    @change="v => commitCinemaFx({ grain: v }, '调整胶片颗粒')"
-                  />
-                  <CompactSlider
-                    :model-value="cinemaFx.halation"
-                    label="高光晕染 (Halation)"
-                    :min="0"
-                    :max="1"
-                    :step="0.05"
-                    :decimals="2"
-                    :default-value="0"
-                    @change="v => commitCinemaFx({ halation: v }, '调整高光晕染')"
-                  />
-                  <div class="stage-track-setting">
-                    <span>节拍卡点特效</span>
-                    <CustomSelect
-                      :model-value="cinemaFx.rhythmFx"
-                      :options="RHYTHM_FX_OPTIONS"
-                      size="sm"
-                      aria-label="节拍卡点特效"
-                      @update:model-value="v => commitCinemaFx({ rhythmFx: v as StageCinemaConfig['rhythmFx'] }, '切换节拍特效')"
-                    />
-                  </div>
-                  <CompactSlider
-                    v-if="cinemaFx.rhythmFx !== 'none'"
-                    :model-value="cinemaFx.rhythmIntensity"
-                    label="节拍冲击强度"
-                    :min="0.1"
-                    :max="1"
-                    :step="0.05"
-                    :decimals="2"
-                    :default-value="0.65"
-                    @change="v => commitCinemaFx({ rhythmIntensity: v }, '调整节拍特效强度')"
-                  />
-                  <div class="stage-track-setting">
-                    <span>蒙太奇片尾收尾</span>
-                    <CustomSelect
-                      :model-value="cinemaFx.outro"
-                      :options="OUTRO_PRESET_OPTIONS"
-                      size="sm"
-                      aria-label="蒙太奇片尾收尾"
-                      @update:model-value="v => commitCinemaFx({ outro: v as StageCinemaConfig['outro'] }, '切换片尾收尾预设')"
-                    />
-                  </div>
-                  <template v-if="cinemaFx.outro !== 'none'">
-                    <CompactSlider
-                      :model-value="cinemaFx.outroSec"
-                      label="片尾时长"
-                      :min="0.6"
-                      :max="4"
-                      :step="0.1"
-                      :decimals="1"
-                      :default-value="1.5"
-                      unit="s"
-                      @change="v => commitCinemaFx({ outroSec: v }, '调整片尾收尾时长')"
-                    />
-                    <template v-if="cinemaFx.outro === 'title-lockup'">
-                      <label class="stage-track-setting">片尾主标题
-                        <input
-                          class="inp"
-                          maxlength="60"
-                          :value="cinemaFx.outroTitle"
-                          @change="e => commitCinemaFx({ outroTitle: (e.target as HTMLInputElement).value }, '编辑片尾主标题')"
-                        />
-                      </label>
-                      <label class="stage-track-setting">片尾副标题
-                        <input
-                          class="inp"
-                          maxlength="80"
-                          :value="cinemaFx.outroSubtitle"
-                          @change="e => commitCinemaFx({ outroSubtitle: (e.target as HTMLInputElement).value }, '编辑片尾副标题')"
-                        />
-                      </label>
-                    </template>
-                  </template>
                 </div>
-              </details>
+                <CompactSlider
+                  :model-value="cinemaFx.vignette"
+                  label="暗角强度 (Vignette)"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  :decimals="2"
+                  :default-value="0"
+                  @change="v => commitCinemaFx({ vignette: v }, '调整暗角强度')"
+                />
+                <CompactSlider
+                  :model-value="cinemaFx.grain"
+                  label="胶片颗粒 (Grain)"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  :decimals="2"
+                  :default-value="0"
+                  @change="v => commitCinemaFx({ grain: v }, '调整胶片颗粒')"
+                />
+                <CompactSlider
+                  :model-value="cinemaFx.halation"
+                  label="高光晕染 (Halation)"
+                  :min="0"
+                  :max="1"
+                  :step="0.05"
+                  :decimals="2"
+                  :default-value="0"
+                  @change="v => commitCinemaFx({ halation: v }, '调整高光晕染')"
+                />
+                <div class="stage-track-setting">
+                  <span>节拍卡点特效</span>
+                  <CustomSelect
+                    :model-value="cinemaFx.rhythmFx"
+                    :options="RHYTHM_FX_OPTIONS"
+                    size="sm"
+                    aria-label="节拍卡点特效"
+                    @update:model-value="v => commitCinemaFx({ rhythmFx: v as StageCinemaConfig['rhythmFx'] }, '切换节拍特效')"
+                  />
+                </div>
+                <CompactSlider
+                  v-if="cinemaFx.rhythmFx !== 'none'"
+                  :model-value="cinemaFx.rhythmIntensity"
+                  label="节拍冲击强度"
+                  :min="0.1"
+                  :max="1"
+                  :step="0.05"
+                  :decimals="2"
+                  :default-value="0.65"
+                  @change="v => commitCinemaFx({ rhythmIntensity: v }, '调整节拍特效强度')"
+                />
+                <div class="stage-track-setting">
+                  <span>蒙太奇片尾收尾</span>
+                  <CustomSelect
+                    :model-value="cinemaFx.outro"
+                    :options="OUTRO_PRESET_OPTIONS"
+                    size="sm"
+                    aria-label="蒙太奇片尾收尾"
+                    @update:model-value="v => commitCinemaFx({ outro: v as StageCinemaConfig['outro'] }, '切换片尾收尾预设')"
+                  />
+                </div>
+                <template v-if="cinemaFx.outro !== 'none'">
+                  <CompactSlider
+                    :model-value="cinemaFx.outroSec"
+                    label="片尾时长"
+                    :min="0.6"
+                    :max="4"
+                    :step="0.1"
+                    :decimals="1"
+                    :default-value="1.5"
+                    unit="s"
+                    @change="v => commitCinemaFx({ outroSec: v }, '调整片尾收尾时长')"
+                  />
+                  <template v-if="cinemaFx.outro === 'title-lockup'">
+                    <label class="stage-track-setting">片尾主标题
+                      <input
+                        class="inp"
+                        maxlength="60"
+                        :value="cinemaFx.outroTitle"
+                        @change="e => commitCinemaFx({ outroTitle: (e.target as HTMLInputElement).value }, '编辑片尾主标题')"
+                      />
+                    </label>
+                    <label class="stage-track-setting">片尾副标题
+                      <input
+                        class="inp"
+                        maxlength="80"
+                        :value="cinemaFx.outroSubtitle"
+                        @change="e => commitCinemaFx({ outroSubtitle: (e.target as HTMLInputElement).value }, '编辑片尾副标题')"
+                      />
+                    </label>
+                  </template>
+                </template>
+              </div>
             </template>
 
-            <!-- V1 Vocal Tract Actor Properties -->
-            <template v-else-if="selectedStageTarget === 'v1'">
+            <!-- ===== V3 SUBTITLE CONTENT & COLORS (MAIN TAB) ===== -->
+            <template v-else-if="selectedStageTarget === 'v3' && inspectorVisualTab === 'main'">
+              <div v-if="subtitleDraft && selectedNleClip?.track === 'v3'" class="param-sec duet-controls">
+                <div class="param-sec-title"><span>逐字字幕编辑</span></div>
+                <div class="stage-track-setting">
+                  <span>字幕区间</span>
+                  <CustomSelect
+                    :model-value="subtitleDraft.id"
+                    :options="subtitleIntervalOptions"
+                    size="sm"
+                    aria-label="选择字幕音节区间"
+                    @update:model-value="selectSubtitleInterval"
+                  />
+                </div>
+                <label>歌词 <input ref="subtitleLyricInputRef" class="inp" :value="subtitleDraft.text" @change="e => editDuetSubtitle('text', e)" /></label>
+                <label>IPA <input class="inp ipa" translate="no" :value="subtitleDraft.ipa.join('')" @change="e => editDuetSubtitle('ipa', e)" /></label>
+              </div>
+
               <div class="param-sec">
                 <div class="param-sec-title">
-                  <span>声道图层变换</span>
-                  <div class="ss-kf-head-right">
-                    <button type="button" class="btn xs" title="复位 V1 位置、缩放与不透明度" @click="resetActorTransform('v1')">重置</button>
-                    <label class="ss-vis-chk"><input v-model="v1Tract.visible" type="checkbox" @change="commitLayerVisibility('v1')" /> 可见</label>
+                  <span>字幕样式与配色 · V3</span>
+                  <label class="ss-vis-chk"><input v-model="v3Sub.visible" type="checkbox" @change="commitLayerVisibility('v3')" /> 可见</label>
+                </div>
+                <div class="ss-check-row">
+                  <label><input v-model="v3Sub.showIpa" type="checkbox" @change="commitSubtitleStyle({ show_ipa: v3Sub.showIpa })" /> 显示 [IPA] 音标行</label>
+                  <label>
+                    <input
+                      type="checkbox"
+                      :checked="subtitleCaptionFx.karaokeFill"
+                      @change="e => commitSubtitleCaptionFx({ karaokeFill: (e.target as HTMLInputElement).checked }, '切换卡拉 OK 柔边随读')"
+                    /> 卡拉 OK 随读
+                  </label>
+                </div>
+                <CustomSelect
+                  class="ss-sub-reveal-sel"
+                  :model-value="v3Sub.reveal"
+                  :options="[
+                    { value: 'char_by_char', label: '逐字显现（单行）' },
+                    { value: 'single_char', label: '逐字显现（单字）' },
+                    { value: 'word', label: '按音节显现' },
+                    { value: 'line', label: '整行显示' },
+                  ]"
+                  size="sm"
+                  @update:model-value="value => commitSubtitleStyle({ reveal_mode: value as SubtitleStyleConfig['reveal_mode'] })"
+                />
+                <CompactSlider v-model="v3Sub.fontSizePx" label="字幕字号" :min="14" :max="SUBTITLE_MAX_FONT_PX" :step="1" :decimals="0" :default-value="34" unit="px" @change="value => commitSubtitleStyle({ font_size_px: value })" />
+                <CompactSlider v-model="v3Sub.tiltDeg" label="字幕倾角" :min="-12" :max="12" :step="0.5" :decimals="1" :default-value="0" unit="°" @change="value => commitSubtitleStyle({ tilt_deg: value })" />
+
+                <!-- Subtitle Color Presets & Adaptive Contrast -->
+                <div class="ss-a1-subhead">
+                  <span>配色预设</span>
+                  <label class="ss-vis-chk">
+                    <input
+                      type="checkbox"
+                      :checked="!subtitleCaptionFx.customColors"
+                      @change="e => commitSubtitleCaptionFx({ customColors: !(e.target as HTMLInputElement).checked }, '切换字幕明暗自适应')"
+                    /> 随舞台自适应
+                  </label>
+                </div>
+                <div class="ss-color-presets">
+                  <button
+                    v-for="preset in SUBTITLE_COLOR_PRESETS"
+                    :key="preset.id"
+                    type="button"
+                    class="btn xs"
+                    :class="{ active: preset.customColors ? (subtitleCaptionFx.customColors && v3Sub.textColor.toLowerCase() === preset.textColor.toLowerCase() && v3Sub.highlightColor.toLowerCase() === preset.highlightColor.toLowerCase()) : !subtitleCaptionFx.customColors }"
+                    @click="applySubtitleColorPreset(preset)"
+                  >
+                    {{ preset.label }}
+                  </button>
+                </div>
+                <div class="ss-color-row">
+                  <label class="ss-color-chip">
+                    <span>文字色</span>
+                    <input
+                      type="color"
+                      aria-label="字幕文字色"
+                      :value="v3Sub.textColor"
+                      @input="e => onSubtitleColorPick('text_color', (e.target as HTMLInputElement).value)"
+                    />
+                  </label>
+                  <label class="ss-color-chip">
+                    <span>高亮色</span>
+                    <input
+                      type="color"
+                      aria-label="字幕高亮色"
+                      :value="v3Sub.highlightColor"
+                      @input="e => onSubtitleColorPick('highlight_color', (e.target as HTMLInputElement).value)"
+                    />
+                  </label>
+                </div>
+                <div class="ss-check-row">
+                  <label>
+                    <input
+                      type="checkbox"
+                      :checked="subtitleCaptionFx.strokeEnabled"
+                      @change="e => commitSubtitleCaptionFx({ strokeEnabled: (e.target as HTMLInputElement).checked }, '切换字幕描边')"
+                    /> 描边
+                  </label>
+                  <input
+                    v-if="subtitleCaptionFx.strokeEnabled"
+                    type="color"
+                    class="ss-stroke-picker"
+                    aria-label="字幕描边色"
+                    :value="subtitleCaptionFx.strokeColor"
+                    @input="e => commitSubtitleCaptionFx({ strokeColor: (e.target as HTMLInputElement).value }, '修改字幕描边色')"
+                  />
+                  <label>
+                    <input
+                      type="checkbox"
+                      :checked="subtitleCaptionFx.shadowEnabled"
+                      @change="e => commitSubtitleCaptionFx({ shadowEnabled: (e.target as HTMLInputElement).checked }, '切换字幕投影')"
+                    /> 投影
+                  </label>
+                </div>
+
+                <div class="stage-jitter" aria-label="字幕字号抖动">
+                  <label><input v-model="subtitleJitter.enabled" type="checkbox" @change="commitSubtitleJitter" /> 随机抖动每字字号</label>
+                  <div class="stage-jitter-values" v-if="subtitleJitter.enabled">
+                    <label>下限 (%)<input v-model.number="subtitleJitter.min_pct" class="inp mono" type="number" :min="SUBTITLE_MIN_JITTER_PCT"
+                      :max="SUBTITLE_MAX_JITTER_PCT" step="1" @change="commitSubtitleJitter" /></label>
+                    <label>上限 (%)<input v-model.number="subtitleJitter.max_pct" class="inp mono" type="number" :min="SUBTITLE_MIN_JITTER_PCT"
+                      :max="SUBTITLE_MAX_JITTER_PCT" step="1" @change="commitSubtitleJitter" /></label>
+                    <label>随机种子<input v-model.number="subtitleJitter.seed" class="inp mono" type="number" step="1" @change="commitSubtitleJitter" /></label>
                   </div>
                 </div>
-                <div class="editorial-card ss-v1-sync-note">
+                <div class="stage-jitter" aria-label="字幕角度抖动">
+                  <label><input v-model="subtitleAngleJitter.enabled" type="checkbox" @change="commitSubtitleAngleJitter" /> 随机抖动每字角度</label>
+                  <div class="stage-jitter-values" v-if="subtitleAngleJitter.enabled">
+                    <label>下限 (°)<input v-model.number="subtitleAngleJitter.min_deg" class="inp mono" type="number" :min="SUBTITLE_MIN_ANGLE_JITTER_DEG"
+                      :max="SUBTITLE_MAX_ANGLE_JITTER_DEG" step="1" @change="commitSubtitleAngleJitter" /></label>
+                    <label>上限 (°)<input v-model.number="subtitleAngleJitter.max_deg" class="inp mono" type="number" :min="SUBTITLE_MIN_ANGLE_JITTER_DEG"
+                      :max="SUBTITLE_MAX_ANGLE_JITTER_DEG" step="1" @change="commitSubtitleAngleJitter" /></label>
+                    <label>随机种子<input v-model.number="subtitleAngleJitter.seed" class="inp mono" type="number" step="1" @change="commitSubtitleAngleJitter" /></label>
+                  </div>
+                </div>
+              </div>
+            </template>
+
+            <!-- ===== KEYFRAMED TRACKS (V1/V2 MAIN TAB OR V3 FX TAB): TRANSFORM + KEYFRAMES ===== -->
+            <template v-if="activeKeyframeTrack && ((activeKeyframeTrack === 'v3' && inspectorVisualTab === 'fx') || (activeKeyframeTrack !== 'v3' && inspectorVisualTab === 'main'))">
+              <div v-if="selectedVisualLane > 0" class="editorial-card ss-sublane-card">
+                <span>正在编辑 {{ activeKeyframeTrack.toUpperCase() }} 子轨 {{ selectedVisualLane + 1 }}</span>
+                <button
+                  v-if="activeVisualLaneHasOverride"
+                  type="button"
+                  class="btn xs"
+                  @click="clearSubLaneTransformOverride(activeKeyframeTrack, selectedVisualLane)"
+                >恢复继承主轨</button>
+                <span v-else class="muted">拖动滑块或舞台即可覆盖主轨位置</span>
+              </div>
+
+              <div v-if="duetProject && selectedStageTarget === 'v2' && duetV2ClipOptions.length" class="duet-controls">
+                <div class="stage-track-setting">
+                  <span>剪辑图层</span>
+                  <CustomSelect
+                    :model-value="selectedNleClip?.id || ''"
+                    :options="duetV2ClipOptions"
+                    size="sm"
+                    aria-label="选择角色立绘图层"
+                    @update:model-value="selectDuetV2Clip"
+                  />
+                </div>
+              </div>
+
+              <div v-if="activeKfStatus" class="param-sec ss-kf-sec">
+                <div class="param-sec-title">
+                  <span>变换关键帧 ({{ activeKeyframeTrack.toUpperCase() }}{{ selectedVisualLane > 0 ? ` · 子轨 ${selectedVisualLane + 1}` : '' }})</span>
+                  <div class="ss-kf-head-right">
+                    <button
+                      type="button"
+                      class="btn xs"
+                      :class="{ active: autoKeyframe }"
+                      :aria-pressed="autoKeyframe"
+                      title="开启后，在非关键帧位置拖拽舞台或微调滑块将自动在当前播放头插帧"
+                      @click="autoKeyframe = !autoKeyframe"
+                    >
+                      自动插帧
+                    </button>
+                    <span class="mono tree-tag">{{ activeKfStatus.count }} 枚</span>
+                  </div>
+                </div>
+                <div class="ss-kf-status">
+                  <span class="kf-inline-diamond" :class="{ filled: Boolean(activeKfStatus.near) }" aria-hidden="true" />
+                  <span class="ss-kf-status-txt mono">{{ activeKfStatus.statusText }}</span>
+                </div>
+                <div class="ss-kf-btns">
+                  <button
+                    type="button"
+                    class="btn xs"
+                    title="跳转至上一关键帧"
+                    :disabled="!activeKfStatus.prev"
+                    @click="jumpToPrevKeyframe(activeKeyframeTrack)"
+                  >
+                    <IconSvg name="chevron-left" :size="11" />
+                    <span>上一关键帧</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xs primary"
+                    :title="activeKfStatus.near ? '更新当前时刻关键帧' : '在播放头位置打入关键帧'"
+                    @click="upsertKeyframeAtPlayhead(activeKeyframeTrack, undefined, true)"
+                  >
+                    <span class="kf-btn-diamond" :class="{ filled: Boolean(activeKfStatus.near) }" aria-hidden="true" />
+                    <span>{{ activeKfStatus.near ? '更新关键帧' : '打关键帧' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xs"
+                    title="删除当前时刻关键帧"
+                    :disabled="!activeKfStatus.near"
+                    @click="deleteKeyframeAtPlayhead(activeKeyframeTrack)"
+                  >
+                    <IconSvg name="trash" :size="11" />
+                    <span>删除关键帧</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xs"
+                    title="跳转至下一关键帧"
+                    :disabled="!activeKfStatus.next"
+                    @click="jumpToNextKeyframe(activeKeyframeTrack)"
+                  >
+                    <span>下一关键帧</span>
+                    <IconSvg name="chevron-right" :size="11" />
+                  </button>
+                </div>
+                <div v-if="activeKfStatus.near" class="stage-track-setting">
+                  <span>关键帧缓动曲线</span>
+                  <CustomSelect
+                    :model-value="activeKfStatus.near.kf.ease ?? 'linear'"
+                    :options="EASING_OPTIONS"
+                    size="sm"
+                    aria-label="关键帧缓动曲线"
+                    @update:model-value="v => updateActiveKeyframeEasing(activeKeyframeTrack!, v)"
+                  />
+                </div>
+              </div>
+
+              <!-- Transform Sliders for V1 / V2 / V3 -->
+              <div class="param-sec">
+                <div class="param-sec-title">
+                  <span>{{ activeKeyframeTrack === 'v1' ? '声道图层变换' : activeKeyframeTrack === 'v2' ? '图像变换' : '字幕位置与变换' }}</span>
+                  <div class="ss-kf-head-right">
+                    <button type="button" class="btn xs" @click="resetActorTransform(activeKeyframeTrack)">重置</button>
+                    <label v-if="selectedVisualLane === 0 && activeKeyframeTrack !== 'v3'" class="ss-vis-chk">
+                      <input
+                        type="checkbox"
+                        :checked="activeKeyframeTrack === 'v1' ? v1Tract.visible : v2Sprite.visible"
+                        @change="e => { const v = (e.target as HTMLInputElement).checked; if (activeKeyframeTrack === 'v1') v1Tract.visible = v; else v2Sprite.visible = v; commitLayerVisibility(activeKeyframeTrack!); }"
+                      /> 可见
+                    </label>
+                  </div>
+                </div>
+                <div v-if="activeKeyframeTrack === 'v1'" class="editorial-card ss-v1-sync-note">
                   <span>当前音素</span>
                   <span v-if="activeV1Pose.segment" class="mono ss-v1-sync-live">
                     <template v-if="activeV1Pose.syllable">「{{ activeV1Pose.syllable.text }}」</template>/{{ activeV1Pose.segment.ipa }}/
                   </span>
                   <span v-else class="muted">—</span>
                 </div>
+                <template v-if="activeKeyframeTrack === 'v1'">
+                  <CompactSlider v-model="v1Tract.x" label="水平位置 X" :min="5" :max="95" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v1.x" unit="%" @change="commitTransformEdit('v1')" />
+                  <CompactSlider v-model="v1Tract.y" label="垂直位置 Y" :min="8" :max="94" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v1.y" unit="%" @change="commitTransformEdit('v1')" />
+                  <CompactSlider v-model="v1Tract.scale" label="缩放倍率" :min="0.25" :max="2.6" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v1.scale" @change="commitTransformEdit('v1')" />
+                  <CompactSlider v-model="v1Tract.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v1.opacity" @change="commitTransformEdit('v1')" />
+                </template>
+                <template v-else-if="activeKeyframeTrack === 'v2'">
+                  <CompactSlider v-model="v2Sprite.x" label="水平位置 X" :min="5" :max="95" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v2.x" unit="%" @change="commitTransformEdit('v2')" />
+                  <CompactSlider v-model="v2Sprite.y" label="垂直位置 Y" :min="8" :max="94" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v2.y" unit="%" @change="commitTransformEdit('v2')" />
+                  <CompactSlider v-model="v2Sprite.scale" label="缩放倍率" :min="0.25" :max="2.6" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v2.scale" @change="commitTransformEdit('v2')" />
+                  <CompactSlider v-model="v2Sprite.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v2.opacity" @change="commitTransformEdit('v2')" />
+                </template>
+                <template v-else>
+                  <CompactSlider v-model="v3Sub.scale" label="缩放倍率" :min="0.25" :max="2.6" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v3.scale" @change="commitTransformEdit('v3')" />
+                  <CompactSlider v-model="v3Sub.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v3.opacity" @change="commitTransformEdit('v3')" />
+                  <CompactSlider v-model="v3Sub.x" label="水平位置 X" :min="5" :max="95" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v3.x" unit="%" @change="commitTransformEdit('v3')" />
+                  <CompactSlider v-model="v3Sub.y" label="垂直位置 Y" :min="8" :max="94" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v3.y" unit="%" @change="commitTransformEdit('v3')" />
+                </template>
+              </div>
+            </template>
+
+            <!-- ===== V1 APPEARANCE + V1/V2/V3 TRANSITIONS (FX TAB) ===== -->
+            <template v-if="activeKeyframeTrack && inspectorVisualTab === 'fx'">
+              <div v-if="activeKeyframeTrack === 'v1'" class="param-sec">
+                <div class="param-sec-title"><span>声道外观与 3D 视角</span></div>
                 <div class="stage-style-field">
                   <span>声道维度</span>
                   <div class="seg control-seg" role="group" aria-label="V1 声道维度">
@@ -4173,8 +5288,8 @@ onBeforeUnmount(() => {
                     unit="°"
                     @change="v => commitTractViewConfig({ pitchDeg: Math.round(v) }, '调整 V1 3D 俯仰角度')"
                   />
-                  <p v-if="activeSpeaker.endsWith('-2D')" class="muted ss-tract-3d-note">
-                    当前说话人（{{ activeSpeaker }}）仅含 2D 矢状轮廓，已自动以 2D 同款人头渲染。
+                  <p v-if="selectedTrackSpeaker.endsWith('-2D')" class="muted ss-tract-3d-note">
+                    当前说话人（{{ selectedTrackSpeaker }}）仅含 2D 矢状轮廓，已自动以 2D 同款人头渲染。
                   </p>
                 </template>
                 <div class="stage-style-field">
@@ -4182,162 +5297,53 @@ onBeforeUnmount(() => {
                   <CustomSelect :model-value="tractRenderStyle" :options="TRACT_STYLE_OPTIONS" size="sm"
                     aria-label="声道画风" @update:model-value="commitTractRenderStyle" />
                 </div>
-                <CompactSlider v-model="v1Tract.x" label="水平位置 X" :min="5" :max="95" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v1.x" unit="%" @change="commitTransformEdit('v1')" />
-                <CompactSlider v-model="v1Tract.y" label="垂直位置 Y" :min="8" :max="94" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v1.y" unit="%" @change="commitTransformEdit('v1')" />
-                <CompactSlider v-model="v1Tract.scale" label="缩放倍率" :min="0.25" :max="2.6" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v1.scale" @change="commitTransformEdit('v1')" />
-                <CompactSlider v-model="v1Tract.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v1.opacity" @change="commitTransformEdit('v1')" />
               </div>
-            </template>
 
-            <template v-else-if="selectedStageTarget === 'v2'">
-              <div class="param-sec">
-                <div class="param-sec-title"><span>图像变换</span>
-                  <div class="ss-kf-head-right">
-                    <button type="button" class="btn xs" title="复位 V2 位置、缩放与不透明度" @click="resetActorTransform('v2')">重置</button>
-                    <label class="ss-vis-chk"><input v-model="v2Sprite.visible" type="checkbox" @change="commitLayerVisibility('v2')" /> 可见</label>
-                  </div>
-                </div>
-                <CompactSlider v-model="v2Sprite.x" label="水平位置 X" :min="5" :max="95" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v2.x" unit="%" @change="commitTransformEdit('v2')" />
-                <CompactSlider v-model="v2Sprite.y" label="垂直位置 Y" :min="8" :max="94" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v2.y" unit="%" @change="commitTransformEdit('v2')" />
-                <CompactSlider v-model="v2Sprite.scale" label="缩放倍率" :min="0.25" :max="2.6" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v2.scale" @change="commitTransformEdit('v2')" />
-                <CompactSlider v-model="v2Sprite.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v2.opacity" @change="commitTransformEdit('v2')" />
-              </div>
-            </template>
-
-            <!-- V3 Char-by-Char IPA / Lyrics Subtitle Properties -->
-            <template v-else-if="selectedStageTarget === 'v3'">
-              <div class="param-sec">
+              <!-- Clip-Edge Transitions for V1 / V2 / V3 -->
+              <div class="param-sec ss-fx-body">
                 <div class="param-sec-title">
-                  <span>字幕位置与变换</span>
-                  <button type="button" class="btn xs" title="复位 V3 位置、缩放与不透明度" @click="resetActorTransform('v3')">重置</button>
-                </div>
-                <CompactSlider v-model="v3Sub.scale" label="缩放倍率" :min="0.25" :max="2.6" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v3.scale" @change="commitTransformEdit('v3')" />
-                <CompactSlider v-model="v3Sub.opacity" label="不透明度" :min="0" :max="1" :step="0.02" :default-value="DEFAULT_TRANSFORMS.v3.opacity" @change="commitTransformEdit('v3')" />
-                <CompactSlider v-model="v3Sub.x" label="水平位置 X" :min="5" :max="95" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v3.x" unit="%" @change="commitTransformEdit('v3')" />
-                <CompactSlider v-model="v3Sub.y" label="垂直位置 Y" :min="8" :max="94" :step="0.5" :decimals="1" :default-value="DEFAULT_TRANSFORMS.v3.y" unit="%" @change="commitTransformEdit('v3')" />
-              </div>
-            </template>
-
-            <template v-else-if="isStageVocalTrack(selectedStageTarget)">
-              <!-- 1. Syllable & Clickable Phoneme Chips -->
-              <div class="param-sec">
-                <div class="param-sec-title">
-                  <span>{{ selectedStageTarget.toUpperCase() }} 音节与音素序列</span>
-                  <span v-if="activeA1Segment" class="mono tree-tag ss-a1-live-tag">
-                    播放中 /{{ activeA1Segment.seg.ipa }}/
+                  <span>镜头转场 ({{ activeKeyframeTrack.toUpperCase() }})</span>
+                  <span class="mono muted">
+                    {{ layerTransitions[activeKeyframeTrack].inType === 'none' && layerTransitions[activeKeyframeTrack].outType === 'none' ? '未启用' : `${layerTransitions[activeKeyframeTrack].durationMs} ms` }}
                   </span>
-                  <span v-else class="mono muted">{{ a1Syllables.length }} 音节</span>
                 </div>
-                <div class="ss-a1-syl-list">
-                  <div
-                    v-for="syl in a1Syllables"
-                    :key="syl.id"
-                    class="ss-a1-syl-card"
-                    :class="{ selected: store.selectedSyllableId.value === syl.id }"
-                  >
-                    <div class="ss-a1-syl-hdr">
-                      <span class="ss-a1-syl-txt">{{ syl.text }}</span>
-                      <span v-if="syl.tone_levels" class="mono muted ss-a1-syl-tone">{{ syl.tone_levels }}</span>
-                    </div>
-                    <div class="ss-a1-seg-row">
-                      <button
-                        v-for="seg in syl.segments"
-                        :key="seg.id"
-                        type="button"
-                        class="ss-a1-chip ipa"
-                        translate="no"
-                        :class="{
-                          selected: store.selectedPhonemeIds.value.includes(seg.id),
-                          playing: activeA1Segment?.seg.id === seg.id,
-                        }"
-                        :title="`点击选中 /${seg.ipa}/ (${Math.round(samplesToMs(seg.end_smp - seg.start_smp))} ms) 并定位播放头`"
-                        @click="selectA1Phoneme(syl, seg)"
-                      >
-                        <span>{{ seg.ipa }}</span>
-                      </button>
-                    </div>
-                  </div>
+                <div class="stage-track-setting">
+                  <span>片段入场转场</span>
+                  <CustomSelect
+                    :model-value="layerTransitions[activeKeyframeTrack].inType"
+                    :options="TRANSITION_OPTIONS"
+                    size="sm"
+                    aria-label="片段入场转场"
+                    @update:model-value="v => commitLayerTransition(activeKeyframeTrack!, { inType: v as LayerTransitionConfig['inType'] })"
+                  />
                 </div>
-              </div>
-
-              <!-- 2. Inline Selected Phoneme Duration (retime) + Core 6 Tract Parameters + Local Audition -->
-              <div v-if="selectedA1Entry" class="param-sec">
-                <div class="param-sec-title">
-                  <span>音素编辑 · 「{{ selectedA1Entry.syl.text }}」 /{{ selectedA1Entry.seg.ipa }}/</span>
-                  <span class="mono tree-tag">{{ phonemeRoleLabel(selectedA1Entry.seg.role) }}</span>
+                <div class="stage-track-setting">
+                  <span>片段出场转场</span>
+                  <CustomSelect
+                    :model-value="layerTransitions[activeKeyframeTrack].outType"
+                    :options="TRANSITION_OPTIONS"
+                    size="sm"
+                    aria-label="片段出场转场"
+                    @update:model-value="v => commitLayerTransition(activeKeyframeTrack!, { outType: v as LayerTransitionConfig['outType'] })"
+                  />
                 </div>
-                <div class="ss-a1-seg-meta mono">
-                  <span>{{ selectedA1Entry.seg.voiced ? '浊音' : '清音' }}</span>
-                  <span>{{ formatTimecode(selectedA1Entry.seg.start_smp) }}–{{ formatTimecode(selectedA1Entry.seg.end_smp) }}</span>
-                  <span v-if="selectedA1Entry.seg.stop_timing" class="ss-stop-badge">塞音刚性 ≥11 ms</span>
-                </div>
-                <button
-                  type="button"
-                  class="btn sm primary ss-a1-audition"
-                  :disabled="isAuditioningA1 || store.isSynthesizing.value"
-                  @click="auditionSelectedPhonemeLocal"
-                >
-                  <IconSvg name="volume" :size="12" />
-                  <span>{{ isAuditioningA1 ? '正在合成试听...' : '±200 ms 局部试听' }}</span>
-                </button>
                 <CompactSlider
-                  :model-value="selectedA1DurMs"
-                  label="音素时长 (retime 刚性校验)"
-                  :min="5"
-                  :max="600"
-                  :step="1"
+                  :model-value="layerTransitions[activeKeyframeTrack].durationMs"
+                  label="转场时长"
+                  :min="120"
+                  :max="1800"
+                  :step="20"
                   :decimals="0"
-                  :default-value="100"
+                  :default-value="420"
                   unit="ms"
-                  @update:model-value="onA1DurationInput"
-                  @change="commitA1SegmentDuration"
+                  @change="v => commitLayerTransition(activeKeyframeTrack!, { durationMs: Math.round(v) })"
                 />
-
-              </div>
-
-              <!-- 3. Voice source and recorded VoQS anchors -->
-              <div class="param-sec">
-                <div class="param-sec-title">
-                  <span>声源与 PHON 发声类型</span>
-                  <span class="mono muted">{{ store.phonationAnchors.value.length }} 锚点</span>
-                </div>
-                <CompactSlider
-                  :model-value="a1F0DisplayHz"
-                  label="声源基频 F0"
-                  :min="Math.min(F0_UI_SLIDER_HZ.min, Number.isFinite(a1F0DisplayHz) && a1F0DisplayHz > 0 ? Math.floor(a1F0DisplayHz) : F0_UI_SLIDER_HZ.min)"
-                  :max="Math.max(F0_UI_SLIDER_HZ.max, Number.isFinite(a1F0DisplayHz) ? Math.ceil(a1F0DisplayHz) : F0_UI_SLIDER_HZ.max)"
-                  :step="1"
-                  :decimals="0"
-                  unit="Hz"
-                  :default-value="125"
-                  @update:model-value="(v) => { f0DraftHz = v; }"
-                  @change="(v) => commitGlottisField('f0_hz', v)"
-                />
-                <CompactSlider
-                  :model-value="a1PrDisplayPa"
-                  label="声门下压 PR"
-                  :min="PRESSURE_LIMIT_PA.min"
-                  :max="PRESSURE_LIMIT_PA.max"
-                  :step="10"
-                  :decimals="0"
-                  unit="Pa"
-                  :default-value="800"
-                  @update:model-value="(v) => { prDraftPa = v; }"
-                  @change="(v) => commitGlottisField('pr_pa', v)"
-                />
-                <div class="ss-a1-subhead">
-                  <span>VoQS 实录锚点</span>
-                  <span class="mono muted">{{ formatTimecode(a1PhonationTargetSmp) }}</span>
-                </div>
-                <VoqsAnchorPicker :anchor="nearbyA1Anchor" @apply="applyA1Voqs" />
               </div>
             </template>
-
-
           </template>
 
           <VoiceTransferPanel
-            v-show="focusedAsset?.kind === 'audio' || isStageAudioTrack(selectedStageTarget) || voiceTransferForcedOpen"
+            v-show="focusedAsset?.kind === 'audio' || (isStageAudioTrack(selectedStageTarget) && inspectorAudioTab === 'transfer') || voiceTransferForcedOpen"
             ref="voiceTransferPanel"
             :choices="voiceTransferChoices"
             :save="saveVoiceTransfer"
@@ -4356,6 +5362,7 @@ onBeforeUnmount(() => {
               <CustomSelect :model-value="''" :options="visualTrackOptions" :disabled="!visualTrackOptions.length"
                 placeholder="添加画面轨" size="xs" @update:model-value="addVisualTrack" />
               <button type="button" class="btn xs" @click="addStageVoice"><IconSvg name="plus" :size="11" />添加人声轨</button>
+              <span class="nle-bar-sep" aria-hidden="true" />
               <button
                 type="button"
                 class="btn xs"
@@ -4367,6 +5374,17 @@ onBeforeUnmount(() => {
                 <IconSvg name="layers" :size="11" />
                 <span>{{ linkCompanions ? '同源联动 · 开' : '同源联动 · 关' }}</span>
               </button>
+              <button
+                type="button"
+                class="btn xs"
+                :aria-pressed="magneticSnapEnabled"
+                :class="{ active: magneticSnapEnabled }"
+                title="拖拽或修剪片段时自动磁吸至播放头与跨轨片段边沿（按住 Alt 临时解除，快捷键 N）"
+                @click="magneticSnapEnabled = !magneticSnapEnabled"
+              >
+                <span>磁吸</span><kbd>N</kbd>
+              </button>
+              <span class="nle-bar-sep" aria-hidden="true" />
               <button type="button" class="btn xs" title="在播放头切分选中片段 (快捷键 B)" @click="splitAtPlayhead">
                 <span>切分</span><kbd>B</kbd>
               </button>
@@ -4384,10 +5402,11 @@ onBeforeUnmount(() => {
               <button type="button" class="btn xs" title="向后克隆片段 (Ctrl+D)" :disabled="!selectedNleClip" @click="cloneSelectedClip">
                 <span>生成副本</span>
               </button>
-              <button type="button" class="btn xs" title="删除选中片段 (Del)" :disabled="!selectedNleClip" @click="deleteSelectedClip">
+              <button type="button" class="btn xs" title="删除选中片段 (Del)" :disabled="!selectedNleClip && selectedClipIds.size === 0" @click="deleteSelectedClip">
                 <IconSvg name="trash" :size="11" />
-                <span>删除片段</span>
+                <span>{{ selectedClipIds.size > 1 ? `删除 (${selectedClipIds.size})` : '删除片段' }}</span>
               </button>
+              <span v-if="selectedClipIds.size > 1" class="mono tree-tag ss-multi-badge">已选 {{ selectedClipIds.size }} 段</span>
             </div>
             <div class="ss-nle-zoom" data-tour="stage-beat-sync">
               <button
@@ -4481,9 +5500,8 @@ onBeforeUnmount(() => {
                   class="ss-nle-hdr-row"
                   :class="{
                     active: selectedStageTarget === trk.id && selectedVisualLane === trk.lane,
-                    'is-off': !isVisualTrackVisible(trk.id) || !nleClips.some(clip =>
-                      clip.track === trk.id && (clip.visualLane ?? 0) === trk.lane &&
-                      clip.startSmp <= store.playheadSmp.value && store.playheadSmp.value < clip.endSmp),
+                    'is-off': !isVisualTrackVisible(trk.id, trk.lane) || !(clipsByVisualLane.get(trk.key)?.some(clip =>
+                      clip.startSmp <= store.playheadSmp.value && store.playheadSmp.value < clip.endSmp)),
                     'duet-stacked': !trk.lane && duetProject && (trk.id === 'v1' || trk.id === 'v3'),
                   }"
                   :title="trk.tip"
@@ -4492,17 +5510,28 @@ onBeforeUnmount(() => {
                   <span class="ss-trk-dot" :style="{ background: trk.colorVar }" />
                   <span class="ss-trk-name">{{ trk.name }}</span>
                   <span class="mono muted ss-trk-tag">{{ trk.tag }}</span>
-                  <button
-                    v-if="!trk.lane"
-                    type="button"
-                    class="btn xs icon-only trk-toggle"
-                    :class="{ 'is-eye-off': !isVisualTrackVisible(trk.id) }"
-                    :aria-pressed="isVisualTrackVisible(trk.id)"
-                    :title="isVisualTrackVisible(trk.id) ? `隐藏 ${trk.name} 画面图层` : `显示 ${trk.name} 画面图层`"
-                    @click.stop="toggleVisualTrackVisible(trk.id)"
-                  >
-                    <IconSvg name="eye" :size="11" />
-                  </button>
+                  <div class="trk-mix-btns" @click.stop>
+                    <button
+                      type="button"
+                      class="btn xs icon-only trk-toggle"
+                      :class="{ 'is-eye-off': !isVisualTrackVisible(trk.id, trk.lane) }"
+                      :aria-pressed="isVisualTrackVisible(trk.id, trk.lane)"
+                      :title="isVisualTrackVisible(trk.id, trk.lane) ? `隐藏 ${trk.name}` : `显示 ${trk.name}`"
+                      @click.stop="toggleVisualTrackVisible(trk.id, trk.lane)"
+                    >
+                      <IconSvg name="eye" :size="11" />
+                    </button>
+                    <button
+                      v-if="trk.lane > 0"
+                      type="button"
+                      class="btn xs icon-only trk-toggle trk-remove"
+                      :title="`删除画面子轨 ${trk.name}`"
+                      :aria-label="`删除画面子轨 ${trk.name}`"
+                      @click.stop="removeVisualTrackLane(trk.id, trk.lane)"
+                    >
+                      <IconSvg name="trash" :size="11" />
+                    </button>
+                  </div>
                 </div>
 
                 <div
@@ -4528,7 +5557,7 @@ onBeforeUnmount(() => {
                       class="btn xs mono trk-ms"
                       :class="{ 'is-muted': trk.settings.muted }"
                       :aria-pressed="trk.settings.muted"
-                      :title="trk.settings.muted ? '取消轨道静音 (Mute)' : '静音此音轨 (Mute)'"
+                      :title="trk.settings.muted ? '取消轨道静音 (快捷键 M)' : '静音此音轨 (快捷键 M)'"
                       @click.stop="configureStageTrack(trk.id, { muted: !trk.settings.muted })"
                     >
                       M
@@ -4538,7 +5567,7 @@ onBeforeUnmount(() => {
                       class="btn xs mono trk-ms"
                       :class="{ 'is-solo': Boolean(trk.settings.solo) }"
                       :aria-pressed="Boolean(trk.settings.solo)"
-                      :title="trk.settings.solo ? '取消轨道独奏 (Solo)' : '独奏此音轨 (Solo)'"
+                      :title="trk.settings.solo ? '取消轨道独奏 (快捷键 S)' : '独奏此音轨 (快捷键 S)'"
                       @click.stop="configureStageTrack(trk.id, { solo: !trk.settings.solo })"
                     >
                       S
@@ -4558,8 +5587,29 @@ onBeforeUnmount(() => {
               </div>
 
               <!-- Scrollable Lanes Canvas -->
-              <div class="ss-nle-canvas" :style="{ width: `${nleCanvasWidth}px`, '--second-w': nlePxPerSec + 'px' }">
+              <div
+                ref="nleCanvasRef"
+                class="ss-nle-canvas"
+                :style="{ width: `${nleCanvasWidth}px`, '--second-w': nlePxPerSec + 'px' }"
+              >
                 <div class="ss-nle-playhead" :style="{ left: `${smpToNleX(store.playheadSmp.value)}px` }" />
+                <div
+                  v-if="activeSnapGuideSmp !== null"
+                  class="ss-nle-snap-guide"
+                  :style="{ left: `${smpToNleX(activeSnapGuideSmp)}px` }"
+                  aria-hidden="true"
+                />
+                <div
+                  v-if="marqueeBox"
+                  class="ss-nle-marquee"
+                  :style="{
+                    left: `${marqueeBox.left}px`,
+                    top: `${marqueeBox.top}px`,
+                    width: `${marqueeBox.width}px`,
+                    height: `${marqueeBox.height}px`,
+                  }"
+                  aria-hidden="true"
+                />
 
                 <!-- Visual Section Divider -->
                 <div class="ss-nle-sec-lane is-visual-sec">
@@ -4569,33 +5619,35 @@ onBeforeUnmount(() => {
                   v-for="trk in visualTimelineTracks"
                   :key="trk.key"
                   class="ss-nle-lane"
-                  :class="{ 'duet-stacked': !trk.lane && duetProject && (trk.id === 'v1' || trk.id === 'v3'), 'lane-hidden': !isVisualTrackVisible(trk.id) }"
+                  :class="{ 'duet-stacked': !trk.lane && duetProject && (trk.id === 'v1' || trk.id === 'v3'), 'lane-hidden': !isVisualTrackVisible(trk.id, trk.lane) }"
                   :data-track="trk.id"
                   :data-lane="trk.lane"
                   @dragover.prevent
                   @drop.prevent="dropOnTrack(trk.id, $event, trk.lane)"
-                  @pointerdown.self="onNleRulerDown"
+                  @pointerdown.self="onNleLanePointerDown"
                 >
-                  <span v-if="!nleClips.some(c => c.track === trk.id && (c.visualLane ?? 0) === trk.lane)" class="empty-lane">
+                  <span v-if="!(clipsByVisualLane.get(trk.key)?.length)" class="empty-lane">
                     {{ trk.lane && (trk.id === 'v1' || trk.id === 'v3') ? '拖入同类轨道的片段' : trk.id === 'v2' ? '拖入角色形象图像' : trk.id === 'v0' ? '拖入背景视频或使用背景底色' : trk.id === 'v1' ? '随人声声部自动生成声道解剖动画' : '随人声声部自动生成逐字歌词字幕' }}
                   </span>
                   <div
-                    v-for="clip in nleClips.filter(c => c.track === trk.id && (c.visualLane ?? 0) === trk.lane)"
+                    v-for="clip in clipsByVisualLane.get(trk.key) ?? []"
                     :key="clip.id"
+                    :data-clip-id="clip.id"
                     class="nle-clip" tabindex="0" role="button" :aria-label="clip.label" @keydown.enter="selectNleClip(clip)"
                     :class="{
-                      selected: selectedNleClipId === clip.id,
+                      selected: selectedNleClipId === clip.id || selectedClipIds.has(clip.id),
+                      'is-collision': collisionClipIds.has(clip.id),
                       'at-playhead': clip.startSmp <= store.playheadSmp.value && store.playheadSmp.value < clip.endSmp,
                       'duet-voice-two': clip.duetVoice === 1,
-                      'is-muted': clip.muted || !isVisualTrackVisible(trk.id),
-                      'src-ipa': resolveNleClipSourceKind(clip) === 'ipa-synth',
-                      'src-reconstruct': resolveNleClipSourceKind(clip) === 'audio-reconstruct',
-                      'is-linked-peer': Boolean(highlightedGroupRootId && companionGroupMap.get(clip.id)?.rootId === highlightedGroupRootId && selectedNleClipId !== clip.id),
+                      'is-muted': clip.muted || !isVisualTrackVisible(trk.id, trk.lane),
+                      'src-ipa': clipSourceKindMap.get(clip.id) === 'ipa-synth',
+                      'src-reconstruct': clipSourceKindMap.get(clip.id) === 'audio-reconstruct',
+                      'is-linked-peer': Boolean(highlightedGroupRootId && companionGroupMap.get(clip.id)?.rootId === highlightedGroupRootId && selectedNleClipId !== clip.id && !selectedClipIds.has(clip.id)),
                     }"
                     :style="{
                       left: `${smpToNleX(clip.startSmp)}px`,
                       width: `${Math.max(1, smpToNleX(clip.endSmp - clip.startSmp))}px`,
-                      '--clip-c': resolveNleClipSourceKind(clip) === 'audio-reconstruct' ? 'var(--teal)' : resolveNleClipSourceKind(clip) === 'ipa-synth' ? 'var(--accent)' : trk.colorVar,
+                      '--clip-c': clipSourceKindMap.get(clip.id) === 'audio-reconstruct' ? 'var(--teal)' : clipSourceKindMap.get(clip.id) === 'ipa-synth' ? 'var(--accent)' : trk.colorVar,
                     }"
                     @pointerenter="hoveredClipId = clip.id"
                     @pointerleave="hoveredClipId === clip.id && (hoveredClipId = null)"
@@ -4612,11 +5664,11 @@ onBeforeUnmount(() => {
                       {{ companionGroupMap.get(clip.id)!.badge }}
                     </span>
                     <span
-                      v-if="resolveNleClipSourceKind(clip)"
+                      v-if="clipSourceKindMap.get(clip.id)"
                       class="clip-src-pill"
-                      :class="resolveNleClipSourceKind(clip) === 'audio-reconstruct' ? 'is-reconstruct' : 'is-ipa'"
+                      :class="clipSourceKindMap.get(clip.id) === 'audio-reconstruct' ? 'is-reconstruct' : 'is-ipa'"
                     >
-                      {{ resolveNleClipSourceKind(clip) === 'audio-reconstruct' ? '声道重建' : 'IPA 合成' }}
+                      {{ clipSourceKindMap.get(clip.id) === 'audio-reconstruct' ? '声道重建' : 'IPA 合成' }}
                     </span>
                     <span class="nle-clip-lbl">{{ clip.label }}</span>
                     <template v-if="trk.id === 'v1'">
@@ -4631,25 +5683,29 @@ onBeforeUnmount(() => {
                     <div class="nle-trim right" title="右边缘修剪 (Trim)" @pointerdown="startClipTrim(clip, 'right', $event)" />
                   </div>
 
-                  <!-- Clickable CSS Diamond Keyframe Markers on V1 / V2 / V3 -->
-                  <template v-if="!trk.lane && isKeyframedTrack(trk.id)">
+                  <!-- Draggable & Right-Clickable CSS Diamond Keyframe Markers on V1 / V2 / V3 (main & overridden sub-lanes) -->
+                  <template v-if="isKeyframedTrack(trk.id)">
                     <button
-                      v-for="(kf, kIdx) in layerKeyframes[trk.id]"
-                      :key="`${trk.id}_kf_${kf.t_smp}_${kIdx}`"
+                      v-for="(kf, kIdx) in getLaneKeyframes(trk.id, trk.lane)"
+                      :key="`${trk.key}_kf_${kf.t_smp}_${kIdx}`"
                       type="button"
                       class="nle-kf-dot"
-                      :class="{ active: isKeyframeAtPlayhead(trk.id, kf) }"
+                      :class="{
+                        active: isKeyframeAtPlayhead(trk.id, kf, trk.lane),
+                        dragging: draggingKfKey === `${trk.id}/${trk.lane}/${kf.t_smp}`,
+                      }"
                       :style="{ left: `${Math.max(5, smpToNleX(kf.t_smp))}px` }"
-                      :title="`${trk.id.toUpperCase()} 关键帧 @ ${formatTimecode(kf.t_smp)} (X:${kf.x}% Y:${kf.y}% 缩放:${Math.round(kf.scale * 100)}% 透明:${Math.round(kf.opacity * 100)}%)`"
-                      @pointerdown.stop
-                      @click.stop="onNleKeyframeClick(trk.id, kf)"
+                      :title="`${trk.name} 关键帧 @ ${formatTimecode(kf.t_smp)}（左右拖拽改时刻 · 右键选缓动 · Del 删除）`"
+                      @pointerdown.stop="startNleKeyframeDrag(trk.id, trk.lane, kf, $event)"
+                      @contextmenu.prevent.stop="openKeyframeContextMenu(trk.id, trk.lane, kf, $event)"
+                      @keydown="onKeyframeDotKeyDown(trk.id, trk.lane, kf, $event)"
                     />
                   </template>
                 </div>
 
                 <!-- Audio Mix Section Divider -->
                 <div class="ss-nle-sec-lane is-audio-sec">
-                  <span>A1/A2… 人声声部（联动 V1/V3） · A3 伴奏配乐</span>
+                  <span>A1/A2… 人声声部（联动 V1/V3） · A3 伴奏配乐（支持跨轨自由拖放）</span>
                 </div>
                 <div
                   v-for="trk in AUDIO_TRACKS"
@@ -4659,27 +5715,29 @@ onBeforeUnmount(() => {
                   :data-track="trk.id"
                   @dragover.prevent
                   @drop.prevent="dropOnTrack(trk.id, $event)"
-                  @pointerdown.self="onNleRulerDown"
+                  @pointerdown.self="onNleLanePointerDown"
                 >
-                  <span v-if="!nleClips.some(c => c.track === trk.id)" class="empty-lane">
+                  <span v-if="!(clipsByAudioTrack.get(trk.id)?.length)" class="empty-lane">
                     {{ trk.id === 'a3' ? '拖入伴奏配乐音频' : '拖入人声录音，或从编曲台 / 标注页 / 声道重建页发送至此轨' }}
                   </span>
                   <div
-                    v-for="clip in nleClips.filter((c) => c.track === trk.id)"
+                    v-for="clip in clipsByAudioTrack.get(trk.id) ?? []"
                     :key="clip.id"
+                    :data-clip-id="clip.id"
                     class="nle-clip" tabindex="0" role="button" :aria-label="clip.label" @keydown.enter="selectNleClip(clip)"
                     :class="{
-                      selected: selectedNleClipId === clip.id,
+                      selected: selectedNleClipId === clip.id || selectedClipIds.has(clip.id),
+                      'is-collision': collisionClipIds.has(clip.id),
                       'at-playhead': clip.startSmp <= store.playheadSmp.value && store.playheadSmp.value < clip.endSmp,
                       'is-muted': clip.muted || trk.settings.muted,
-                      'src-ipa': resolveNleClipSourceKind(clip) === 'ipa-synth',
-                      'src-reconstruct': resolveNleClipSourceKind(clip) === 'audio-reconstruct',
-                      'is-linked-peer': Boolean(highlightedGroupRootId && companionGroupMap.get(clip.id)?.rootId === highlightedGroupRootId && selectedNleClipId !== clip.id),
+                      'src-ipa': clipSourceKindMap.get(clip.id) === 'ipa-synth',
+                      'src-reconstruct': clipSourceKindMap.get(clip.id) === 'audio-reconstruct',
+                      'is-linked-peer': Boolean(highlightedGroupRootId && companionGroupMap.get(clip.id)?.rootId === highlightedGroupRootId && selectedNleClipId !== clip.id && !selectedClipIds.has(clip.id)),
                     }"
                     :style="{
                       left: `${smpToNleX(clip.startSmp)}px`,
                       width: `${Math.max(1, smpToNleX(clip.endSmp - clip.startSmp))}px`,
-                      '--clip-c': resolveNleClipSourceKind(clip) === 'audio-reconstruct' ? 'var(--teal)' : resolveNleClipSourceKind(clip) === 'ipa-synth' ? 'var(--accent)' : trk.colorVar,
+                      '--clip-c': clipSourceKindMap.get(clip.id) === 'audio-reconstruct' ? 'var(--teal)' : clipSourceKindMap.get(clip.id) === 'ipa-synth' ? 'var(--accent)' : trk.colorVar,
                     }"
                     @pointerenter="hoveredClipId = clip.id"
                     @pointerleave="hoveredClipId === clip.id && (hoveredClipId = null)"
@@ -4696,14 +5754,28 @@ onBeforeUnmount(() => {
                       {{ companionGroupMap.get(clip.id)!.badge }}
                     </span>
                     <span
-                      v-if="resolveNleClipSourceKind(clip)"
+                      v-if="clipSourceKindMap.get(clip.id)"
                       class="clip-src-pill"
-                      :class="resolveNleClipSourceKind(clip) === 'audio-reconstruct' ? 'is-reconstruct' : 'is-ipa'"
+                      :class="clipSourceKindMap.get(clip.id) === 'audio-reconstruct' ? 'is-reconstruct' : 'is-ipa'"
                     >
-                      {{ resolveNleClipSourceKind(clip) === 'audio-reconstruct' ? '声道重建' : 'IPA 合成' }}
+                      {{ clipSourceKindMap.get(clip.id) === 'audio-reconstruct' ? '声道重建' : 'IPA 合成' }}
                     </span>
                     <span class="nle-clip-lbl">{{ clip.label }}</span>
-                    <AudioWaveform v-if="clip.assetId" class="clip-wave" :asset-id="clip.assetId" :start-smp="clip.sourceStartSmp" :duration-smp="clip.endSmp - clip.startSmp"/>
+                    <AudioWaveform
+                      v-if="clip.assetId && clipVisibleWaveRange(clip)"
+                      class="clip-wave"
+                      :asset-id="clip.assetId"
+                      :start-smp="clip.sourceStartSmp"
+                      :duration-smp="clip.endSmp - clip.startSmp"
+                      :visible-start-smp="clipVisibleWaveRange(clip)!.start"
+                      :visible-end-smp="clipVisibleWaveRange(clip)!.end"
+                    />
+                    <StageClipGainOverlay
+                      v-if="clip.gainPoints?.length"
+                      :points="clip.gainPoints"
+                      :source-start-smp="clip.sourceStartSmp"
+                      :duration-smp="clip.endSmp - clip.startSmp"
+                    />
                     <button v-for="point in visibleStageGainPoints(clip.gainPoints, clip.sourceStartSmp, clip.sourceStartSmp + clip.endSmp - clip.startSmp)"
                       :key="point.source_smp" type="button" class="clip-gain-marker"
                       :style="{ left: smpToNleX(point.source_smp - clip.sourceStartSmp) + 'px' }"
@@ -4721,37 +5793,14 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
-    <Teleport to="body">
-      <div
-        v-if="clipContextMenu && contextMenuClip"
-        class="vc-sel-menu ss-clip-ctx-menu"
-        role="menu"
-        :style="{ left: `${clipContextMenu.x}px`, top: `${clipContextMenu.y}px` }"
-      >
-        <button type="button" class="vc-sel-opt" role="menuitem" @click="runClipContextAction('split')">
-          <span>在播放头切分</span><span class="mono muted">B</span>
-        </button>
-        <button type="button" class="vc-sel-opt" role="menuitem" @click="runClipContextAction('copy')">
-          <span>复制片段</span><span class="mono muted">Ctrl+C</span>
-        </button>
-        <button type="button" class="vc-sel-opt" role="menuitem" :disabled="!clipboardClip" @click="runClipContextAction('paste')">
-          <span>粘贴至播放头</span><span class="mono muted">Ctrl+V</span>
-        </button>
-        <button type="button" class="vc-sel-opt" role="menuitem" @click="runClipContextAction('clone')">
-          <span>向后生成副本</span><span class="mono muted">Ctrl+D</span>
-        </button>
-        <button type="button" class="vc-sel-opt" role="menuitem" @click="runClipContextAction('mute')">
-          <span>{{ contextMenuClip.muted ? '取消静音片段' : '静音此片段' }}</span>
-        </button>
-        <button v-if="contextMenuClip.assetId" type="button" class="vc-sel-opt" role="menuitem" @click="runClipContextAction('locate')">
-          <span>在媒体库中定位</span>
-        </button>
-        <button type="button" class="vc-sel-opt ss-ctx-danger" role="menuitem" @click="runClipContextAction('delete')">
-          <span>{{ linkCompanions && companionGroupMap.get(contextMenuClip.id) ? '删除同源片段组' : '删除此片段' }}</span>
-          <span class="mono muted">Del</span>
-        </button>
-      </div>
-    </Teleport>
+    <StageContextMenu
+      :open="Boolean(contextMenuState && contextMenuItems.length)"
+      :x="contextMenuState?.x ?? 0"
+      :y="contextMenuState?.y ?? 0"
+      :items="contextMenuItems"
+      @select="runContextMenuItem"
+      @close="closeClipContextMenu"
+    />
   </div>
 </template>
 
@@ -4776,16 +5825,10 @@ onBeforeUnmount(() => {
 }
 
 .ss-directory,
-.ss-media,
 .ss-right {
   flex: none;
   min-width: 0;
   min-height: 0;
-}
-
-.ss-media.drop-active {
-  border-color: var(--accent);
-  box-shadow: inset 0 0 0 1px var(--accent);
 }
 
 .ss-directory-empty {
@@ -4794,201 +5837,12 @@ onBeforeUnmount(() => {
   padding: 10px;
 }
 
-.ss-asset-body {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding: 8px 9px;
-}
-
-.ss-center {
-  flex: 1;
-  min-width: 300px;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-  gap: 0;
-}
-
-.ss-stage-panel {
-  flex: 1;
-  min-height: 240px;
-  padding: 8px;
-  align-items: center;
-  justify-content: center;
-}
-
-.ss-stage-viewport {
-  width: 100%;
-  height: 100%;
-  container-type: size;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-width: 0;
-  min-height: 0;
-}
-
-/* Protected 16:9 Dark Stage with exact container-query 16:9 contain sizing & high-contrast bright vector tokens */
-.stage-16x9-box {
-  position: relative;
-  width: min(100cqw, calc(100cqh * 16 / 9));
-  height: min(100cqh, calc(100cqw * 9 / 16));
-  aspect-ratio: 16 / 9;
-  background: #071124;
-  border-radius: max(4px, calc(var(--r-panel) - 2px));
-  border: 1px solid rgba(219, 231, 255, 0.22);
-  overflow: hidden;
-  /* Mandatory high-contrast bright vector tokens inside protected dark stage */
-  --text: #dbe7ff;
-  --muted: #9cb3da;
-  --border: rgba(219, 231, 255, 0.26);
-  --panel: #131b2c;
-  --app: #0b101b;
-  --tract-tongue: rgba(246, 185, 190, 0.34);
-  --tract-tongue-stroke: #f6b9be;
-  --teal: #5eead4;
-  --teal-bg: rgba(94, 234, 212, 0.16);
-  --accent: #79aaff;
-  --violet: #c6b4ec;
-}
-
-.stage-v0-media {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  object-fit: cover;
-  pointer-events: none;
-}
-
-.stage-safe-frame {
-  position: absolute;
-  inset: 5% 5%;
-  border: 1px dashed rgba(219, 231, 255, 0.34);
-  border-radius: 4px;
-  pointer-events: none;
-  z-index: 4;
-}
-
-.stage-actor {
-  position: absolute;
-  cursor: move;
-  z-index: 6;
-  border: 1.5px solid transparent;
-  border-radius: 6px;
-  transition: border-color 0.12s;
-  user-select: none;
-  touch-action: none;
-}
-
-.stage-actor:hover {
-  border-color: rgba(121, 170, 255, 0.6);
-}
-
-.stage-actor.selected {
-  border-color: #5eead4;
-  box-shadow: 0 0 0 2px rgba(94, 234, 212, 0.28);
-}
-
-.stage-v1-tract {
-  width: 48%;
-  height: 62%;
-}
-
-.stage-v2-sprite {
-  width: 19%;
-  z-index: 7;
-}
-
-.sprite-img {
-  width: 100%;
-  height: auto;
-  display: block;
-  pointer-events: none;
-}
-
-.stage-v3-sub { z-index: 8; }
-.actor-handle-tag {
-  position: absolute;
-  bottom: calc(100% + 4px);
-  left: 0;
-  padding: 2px 5px;
-  border-radius: 3px;
-  color: #e0fcfa;
-  background: #183033;
-  font-size: 0.833333rem;
-  line-height: 1.2;
-  white-space: nowrap;
-  pointer-events: none;
-  transform: scale(var(--inv-scale, 1));
-  transform-origin: left bottom;
-}
-.stage-scene-canvas { z-index: 2; }
-.stage-scene-canvas.overlay { z-index: 4; }
 .stage-style-field { display: grid; gap: 4px; margin: 0 0 8px; }
 .ss-tract-3d-note { margin: 0 0 8px; font-size: 0.8rem; line-height: 1.45; }
 .stage-jitter { display: grid; gap: 8px; margin: 8px 0; }
 .stage-jitter-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .stage-jitter-values label { display: grid; gap: 3px; min-width: 0; font-size: 0.916667rem; }
 .stage-jitter-values input { min-width: 0; box-sizing: border-box; width: 100%; }
-
-.stage-resize-handle {
-  position: absolute;
-  width: 18px;
-  height: 18px;
-  padding: 0;
-  border: 0;
-  background: transparent;
-  z-index: 12;
-  display: grid;
-  place-items: center;
-  transform: translate(-50%, -50%) scale(var(--inv-scale, 1));
-}
-
-.stage-resize-handle::after {
-  content: '';
-  width: 8.5px;
-  height: 8.5px;
-  border-radius: 2px;
-  background: #ffffff;
-  border: 1.8px solid #5eead4;
-  box-shadow: 0 1px 4px rgba(5, 10, 20, 0.55);
-  transition: transform 0.1s, background-color 0.1s, border-color 0.1s;
-}
-
-.stage-resize-handle:hover::after,
-.stage-actor.resizing .stage-resize-handle::after {
-  transform: scale(1.22);
-  border-color: #79aaff;
-  background: #eff6ff;
-}
-
-.stage-resize-handle.corner-nw {
-  top: 0;
-  left: 0;
-  cursor: nwse-resize;
-}
-
-.stage-resize-handle.corner-ne {
-  top: 0;
-  left: 100%;
-  cursor: nesw-resize;
-}
-
-.stage-resize-handle.corner-sw {
-  top: 100%;
-  left: 0;
-  cursor: nesw-resize;
-}
-
-.stage-resize-handle.corner-se {
-  top: 100%;
-  left: 100%;
-  cursor: nwse-resize;
-}
 
 /* PR-Level Non-Linear Multi-Track Timeline */
 .ss-nle-panel {
@@ -5773,5 +6627,113 @@ onBeforeUnmount(() => {
   width: 2px;
   height: 12px;
   background: var(--warning);
+}
+.ss-insp-tabs {
+  width: 100%;
+}
+.ss-insp-tabs > button {
+  flex: 1;
+}
+.ss-baked-card {
+  border-color: color-mix(in srgb, var(--warning) 58%, var(--border));
+  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+  gap: 5px;
+  font-size: 0.85rem;
+}
+.ss-baked-head {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-weight: 600;
+  color: var(--warning);
+}
+.ss-baked-desc {
+  margin: 0;
+  font-size: 0.8rem;
+  line-height: 1.45;
+}
+.ss-sublane-card {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.833333rem;
+}
+.ss-sub-reveal-sel {
+  margin-bottom: 10px;
+}
+.ss-color-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-bottom: 7px;
+}
+.ss-color-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 6px;
+}
+.ss-color-chip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 3px 7px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  background: var(--app);
+  font-size: 0.833333rem;
+  color: var(--muted);
+  cursor: pointer;
+}
+.ss-color-chip input[type="color"],
+.ss-stroke-picker {
+  inline-size: 24px;
+  block-size: 18px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: max(2px, calc(var(--r-ctrl) / 2));
+  background: transparent;
+  cursor: pointer;
+}
+.nle-bar-sep {
+  width: 1px;
+  height: 16px;
+  margin: 0 2px;
+  background: var(--border);
+  flex: none;
+}
+.ss-multi-badge {
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 45%, var(--border));
+}
+.ss-nle-snap-guide {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  border-left: 1px dashed var(--teal);
+  z-index: var(--z-sticky);
+  pointer-events: none;
+}
+.ss-nle-marquee {
+  position: absolute;
+  border: 1px solid var(--accent);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  border-radius: 2px;
+  z-index: var(--z-sticky);
+  pointer-events: none;
+}
+.nle-clip.is-collision {
+  border-color: var(--danger);
+  outline: 1.5px solid var(--danger);
+  background: color-mix(in srgb, var(--danger) 28%, var(--panel));
+}
+.nle-kf-dot.dragging {
+  transform: translate(-50%, -50%) rotate(45deg) scale(1.38);
+  background: var(--accent);
+  border-color: var(--on-accent);
 }
 </style>

@@ -220,7 +220,9 @@ async function render() {
     const [operandA, operandB] = await Promise.all([voiceTransferOperand(targetRange, project), sourceRange ? voiceTransferOperand(sourceRange, project) : null]);
     if (version !== renderVersion) return;
     const response = await fetch('/api/models/voice-transfer', {
-      method: 'POST', signal: cancel.signal, headers: { 'Content-Type': 'application/json' },
+      method: 'POST',
+      signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(180000)]),
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ target: operandA, source: operandB, anchors: sourceRange ? transferAnchors(targetRange, sourceRange) : [],
         voqs_source_id: sourceRange ? undefined : voqsTake.value?.id, audio_gain: synthesisGainMode.value,
         curves: Object.fromEntries(enabled.value.map(group => [group, curves.value[group]])), rhythm: rhythm.value, voicing_gate: voicingGate.value }),

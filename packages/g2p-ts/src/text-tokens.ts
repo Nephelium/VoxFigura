@@ -1,12 +1,13 @@
 import {tr} from './shims.ts';
+import {parseMandarinParenAnnotation} from './state.ts';
 
 export const pauseMark=/^[,，、：:;；.·!?。！？…|‖\r\n]+$/u;
 export const longPause=/[.·!?。！？…‖\n]/u;
 /** Period following a common English abbreviation with more speech ahead. */
 export const englishAbbreviationEnd = /(?:^|[\s(（"“'‘])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|fig|no|vol|eq|inc|ltd|co|dept|capt|sgt|lt|pt|ft|qt|oct|sept)$/iu;
-export const IPA_SPACE_PAUSE_MS = 175;
+export const IPA_SPACE_PAUSE_MS = 110;
 export const IPA_LONG_PAUSE_MS = 350;
-/** Internal token emitted inside `[...]` only when `preserveSpacePause` is explicitly enabled. */
+/** Internal token emitted between space-separated IPA syllables when `preserveSpacePause` is enabled. */
 export const IPA_SPACE_PAUSE_TOKEN = '\u2420';
 export const startsIpa=(word:string)=>word.startsWith('[')||word.startsWith('［');
 
@@ -158,15 +159,49 @@ export function splitIpaSpanTokens(
  *  - Plain Latin words (with apostrophes)
  *  - Punctuation / line breaks
  */
-export function tokens(text: string): string[] {
-  const rawRuns =
-    text.match(
-      /\p{Script=Han}|\d+|[^\s\p{Script=Han},，、：:;；!?。！？…|‖\[\]［］"“”‘’《》「」]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?|\r?\n|[^\s]/gu,
-    ) ?? [];
+export function tokens(
+  text: string,
+  options?: { preserveSpacePause?: boolean },
+): string[] {
+  const preserveSpacePause = Boolean(options?.preserveSpacePause);
+  const rawRe =
+    /\p{Script=Han}(?:\([^()]{1,10}\)|（[^（）]{1,10}）)?|\d+|[^\s\p{Script=Han},，、：:;；!?。！？…|‖\[\]［］"“”‘’《》「」]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?|\r?\n|[^\s]/gu;
+  const rawMatches: Array<{ run: string; hadSpaceBefore: boolean }> = [];
+  let prevEnd = 0;
+  for (const m of text.matchAll(rawRe)) {
+    const start = m.index ?? 0;
+    const run = m[0];
+    const hadSpaceBefore = start > prevEnd && /\s/u.test(text.slice(prevEnd, start));
+    rawMatches.push({ run, hadSpaceBefore });
+    prevEnd = start + run.length;
+  }
 
-  // Heuristic: if ≥40% of multi-char runs in this chunk contain unambiguous IPA markers,
+  // Expand Han+paren runs that are NOT valid Mandarin pinyin/tone annotations back into normal tokens
+  const normalizedRuns: Array<{ run: string; hadSpaceBefore: boolean }> = [];
+  for (const { run, hadSpaceBefore } of rawMatches) {
+    const hanParen = /^(\p{Script=Han})(?:\(([^()]{1,10})\)|（([^（）]{1,10})）)$/u.exec(run);
+    if (hanParen) {
+      const parsed = parseMandarinParenAnnotation(hanParen[2] ?? hanParen[3] ?? '');
+      if (parsed) {
+        normalizedRuns.push({ run: `${hanParen[1]}(${parsed.canonical})`, hadSpaceBefore });
+      } else {
+        normalizedRuns.push({ run: hanParen[1], hadSpaceBefore });
+        const rest = run.slice(hanParen[1].length);
+        const sub = rest.match(/\p{Script=Han}|\d+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu) ?? [];
+        for (const s of sub) normalizedRuns.push({ run: s, hadSpaceBefore: false });
+      }
+    } else {
+      normalizedRuns.push({ run, hadSpaceBefore });
+    }
+  }
+
+  // Heuristic: if >=50% of multi-char runs in this chunk contain unambiguous IPA markers,
   // treat adjacent short ASCII phonetic syllables (like `la`, `ma`, `si`, `mi`) in the same IPA sentence as IPA too.
-  const wordLike = rawRuns.filter((r) => r.length > 1 && !pauseMark.test(r) && !/^\d+$/u.test(r));
+  const wordLike = normalizedRuns
+    .map((entry) => entry.run)
+    .filter(
+      (r) => r.length > 1 && !pauseMark.test(r) && !/^\d+$/u.test(r) && !/^\p{Script=Han}\([^()]+\)$/u.test(r),
+    );
   const ipaRatio =
     wordLike.length > 0
       ? wordLike.filter((r) => looksLikeBareIpaToken(r)).length / wordLike.length
@@ -174,13 +209,29 @@ export function tokens(text: string): string[] {
   const inBareIpaPassage = ipaRatio >= 0.5 && wordLike.length >= 2;
 
   const out: string[] = [];
-  for (const run of rawRuns) {
-    if (/^\p{Script=Han}$/u.test(run) || /^\d+$/u.test(run) || pauseMark.test(run)) {
+  for (const { run, hadSpaceBefore } of normalizedRuns) {
+    if (
+      /^\p{Script=Han}$/u.test(run) ||
+      /^\p{Script=Han}\([^()]+\)$/u.test(run) ||
+      /^\d+$/u.test(run) ||
+      pauseMark.test(run)
+    ) {
       out.push(run);
       continue;
     }
     if (looksLikeBareIpaToken(run) || (inBareIpaPassage && /^[\p{Script=Latin}\p{M}']+$/u.test(run))) {
-      out.push(...splitIpaSpanTokens(run));
+      const prev = out.at(-1);
+      if (
+        preserveSpacePause &&
+        hadSpaceBefore &&
+        prev &&
+        startsIpa(prev) &&
+        !prev.endsWith('‿]') &&
+        !prev.endsWith('‿］')
+      ) {
+        out.push(IPA_SPACE_PAUSE_TOKEN);
+      }
+      out.push(...splitIpaSpanTokens(run, options));
       continue;
     }
     // Split plain text run into standard words, numbers, and punctuation
@@ -206,7 +257,7 @@ export function speechTokens(
     } else if (/[\[\]［］]/u.test(chunk)) {
       throw Error(tr('modules.vocal-tract.text_brackets'));
     } else {
-      result.push(...tokens(chunk));
+      result.push(...tokens(chunk, options));
     }
   }
   return result;

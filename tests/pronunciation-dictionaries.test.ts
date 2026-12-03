@@ -74,12 +74,12 @@ describe('pronunciation dictionary management', () => {
     expect(userLexiconBooks.value).toBe(before);
   });
 
-  it('requests the prosody model with explicit rule-based sandhi disabled', async () => {
+  it('requests the prosody model with Mandarin tone sandhi enabled by default', async () => {
     const fetchMock = vi.fn(async () => ({ json: async () => ({ ok: false, hint: 'test' }) }));
     vi.stubGlobal('fetch', fetchMock);
     await expect(predictSpeechProsody('你好 hello', 'JD2')).rejects.toThrow('test');
     expect(fetchMock).toHaveBeenCalledWith('/api/models/text-prosody', expect.objectContaining({
-      body: JSON.stringify({ text: '你好 hello', tone_sandhi: false }),
+      body: JSON.stringify({ text: '你好 hello', tone_sandhi: true }),
     }));
   });
 

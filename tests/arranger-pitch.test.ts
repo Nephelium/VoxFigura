@@ -174,4 +174,84 @@ describe('arranger singing F0', () => {
     expect(edited.overrides.vibrato?.depth_cents).toBe(67);
     expect(edited.overrides.pressure.at(-1)?.pressure_pa).toBeCloseTo(280);
   });
+
+  it('compiles per-syllable phonation & larynx height with pitch-range gating for falsetto and creaky', () => {
+    const project = createInitialProject();
+    const voiceId = project.voice_order[0];
+    const referenceHz = project.voices[voiceId].f0_ref_hz;
+    const pitchedNotes = [
+      { rowIdx: 0, hz: 220, startSmp: 12000, endSmp: 24000, dynamic: 0, pressurePa: 800 }, // mid: breathy + low larynx allowed, falsetto/creaky blocked
+      { rowIdx: 1, hz: 330, startSmp: 24000, endSmp: 36000, dynamic: 0, pressurePa: 800 }, // high: falsetto allowed
+      { rowIdx: 2, hz: 100, startSmp: 36000, endSmp: 48000, dynamic: 0, pressurePa: 800 }, // low: creaky allowed
+      { rowIdx: 3, hz: 220, startSmp: 48000, endSmp: 60000, dynamic: 0, pressurePa: 800 }, // modal reset
+    ];
+    const result = compileArrangement({
+      ok: true,
+      issueMsg: '',
+      notes: pitchedNotes,
+      endSmp: 60000,
+      voice: {
+        lyricsText: '啊哦呃衣',
+        fullScoreStr: '1 5 1 2',
+        rows: [
+          { char: '啊', ipa: 'a', phonation: 'breathy', phonationBlend: 75, larynxHeightCm: -0.6 },
+          { char: '哦', ipa: 'o', phonation: 'falsetto', phonationBlend: 90 },
+          { char: '呃', ipa: 'ə', phonation: 'creaky', phonationBlend: 85 },
+          { char: '衣', ipa: 'i' },
+        ],
+      },
+    }, {
+      clipId: 'phonation-test',
+      speakerId: voiceId,
+      bpm: 120,
+      tonic: 'C3',
+      referenceHz,
+      leadEnabled: true,
+      leadMs: 75,
+      biasMs: 0,
+      dampingRate: 30,
+      vibrato: false,
+    });
+    if (!result.clip) throw Error(result.issue);
+    const controls = result.clip.annotation_controls!;
+    const anchors = controls.phonation_anchor_order.map((id) => controls.phonation_anchors[id]);
+    expect(anchors.map((a) => a.regime)).toEqual(['breathy', 'falsetto', 'creaky', 'modal']);
+    expect(anchors[0].blend).toBeCloseTo(0.75);
+    expect(anchors[0].larynx_height_cm).toBeCloseTo(-0.6);
+    expect(anchors[1].voqs?.symbol).toBe('F');
+    expect(anchors[2].voqs?.symbol).toBe('V̰');
+    expect(anchors[3].larynx_height_cm).toBeUndefined();
+
+    // Out-of-range falsetto on low note (100 Hz) & creaky on high note (330 Hz) fall back to modal
+    const gated = compileArrangement({
+      ok: true,
+      issueMsg: '',
+      notes: [
+        { rowIdx: 0, hz: 100, startSmp: 12000, endSmp: 24000, dynamic: 0, pressurePa: 800 },
+        { rowIdx: 1, hz: 330, startSmp: 24000, endSmp: 36000, dynamic: 0, pressurePa: 800 },
+      ],
+      endSmp: 36000,
+      voice: {
+        lyricsText: '啊哦',
+        fullScoreStr: '1 5',
+        rows: [
+          { char: '啊', ipa: 'a', phonation: 'falsetto', phonationBlend: 90 },
+          { char: '哦', ipa: 'o', phonation: 'creaky', phonationBlend: 90 },
+        ],
+      },
+    }, {
+      clipId: 'phonation-gated-test',
+      speakerId: voiceId,
+      bpm: 120,
+      tonic: 'C3',
+      referenceHz,
+      leadEnabled: true,
+      leadMs: 75,
+      biasMs: 0,
+      dampingRate: 30,
+      vibrato: false,
+    });
+    if (!gated.clip) throw Error(gated.issue);
+    expect(gated.clip.annotation_controls?.phonation_anchor_order).toEqual([]);
+  });
 });

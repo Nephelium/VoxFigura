@@ -262,9 +262,80 @@ def _split_aligned_english_word(phones: List[Dict[str, Any]]) -> List[List[Dict[
     return [phones[start:end] for start, end in zip(starts, starts[1:] + [len(phones)])]
 
 
-def _text_to_v2_target_hierarchy(text: str, lang: str = "auto") -> Tuple[List[Dict[str, Any]], List[int], List[bool]]:
+def _load_m33_align_vocab() -> Optional[Tuple[Tuple[str, ...], Any]]:
+    """Load expanded M33 narrow-IPA vocabulary (works in both workspace and portable bundles)."""
+    try:
+        import unicodedata
+        from m33_onnx_runtime import _M33_LOOKUP_ALIASES, load_vox2align_m33_vocab
+        from model_registry_runtime import LOCAL_MODEL_MANAGER
+
+        active_p = LOCAL_MODEL_MANAGER.active_path("Vox2Align-Lite v2")
+        vpack = load_vox2align_m33_vocab(active_p)
+        vocab = tuple(vpack["vocab"])
+        sym_to_id = {str(s): i for i, s in enumerate(vocab)}
+        nfc_to_id = {unicodedata.normalize("NFC", str(s)): i for i, s in enumerate(vocab)}
+
+        def _norm_from_json(raw_sym: str) -> Optional[int]:
+            s = (raw_sym or "").strip().replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+            if not s:
+                return V2_SIL_ID
+            hit = sym_to_id.get(s)
+            if hit is not None:
+                return hit
+            s_nfc = unicodedata.normalize("NFC", s)
+            hit = nfc_to_id.get(s_nfc)
+            if hit is not None:
+                return hit
+            aliased = _M33_LOOKUP_ALIASES.get(s_nfc)
+            if aliased:
+                hit = nfc_to_id.get(aliased)
+                if hit is not None:
+                    return hit
+            nfd = unicodedata.normalize("NFD", s_nfc)
+            keep_core = {"ʰ", "͈", "\u0348", "̚", "\u031a", "ᵝ", "ꟹ", "ⁿ", "ˡ", "\u0303", "\u030a", "\u030d", "\u0324", "\u0325", "\u0329", "\u0330", "\u033a"}
+            core = unicodedata.normalize("NFC", "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn" or ch in keep_core))
+            core = _M33_LOOKUP_ALIASES.get(core, core)
+            hit = nfc_to_id.get(core)
+            if hit is not None:
+                return hit
+            base_only = unicodedata.normalize("NFC", "".join(ch for ch in nfd if unicodedata.category(ch) != "Mn" and ch not in "ʲʷꟹˤˠʱᵝ"))
+            base_only = _M33_LOOKUP_ALIASES.get(base_only, base_only)
+            return nfc_to_id.get(base_only)
+
+        return vocab, _norm_from_json
+    except Exception:
+        pass
+    try:
+        from pathlib import Path
+        import sys
+        m33_dir = Path(__file__).resolve().parents[1] / "experiments" / "m33_v2"
+        if m33_dir.is_dir() and str(m33_dir) not in sys.path:
+            sys.path.insert(0, str(m33_dir))
+        from vox2align_m33_vocab import ALIGN_M33_VOCAB, normalize_ipa_to_id
+        return ALIGN_M33_VOCAB, normalize_ipa_to_id
+    except Exception:
+        return None
+
+
+def _text_to_v2_target_hierarchy(
+    text: str,
+    lang: str = "auto",
+    *,
+    vocab_size: int = len(ALIGN_VOCAB_V2),
+) -> Tuple[List[Dict[str, Any]], List[int], List[bool]]:
     from kf_ipa_synth.text2ipa import convert_text_to_timeline
     from tt3.mandarin_unt_ipa import add_pinyin_tone_mark, normalize_mandarin_pinyin, pinyin_to_unt_phones
+
+    m33_vocab_pack = _load_m33_align_vocab() if int(vocab_size) > len(ALIGN_VOCAB_V2) else None
+
+    def _map_narrow_phone_for_m33(raw_p: str) -> Tuple[int, str]:
+        if m33_vocab_pack is not None:
+            m33_vocab, norm_fn = m33_vocab_pack
+            pid_m33 = norm_fn(raw_p)
+            if pid_m33 is not None and V2_SIL_ID < int(pid_m33) < int(vocab_size):
+                return int(pid_m33), str(m33_vocab[int(pid_m33)])
+        np_ipa = _normalize_en_ipa_v2(raw_p)
+        return ALIGN_V2_IPA_TO_ID.get(np_ipa, V2_SIL_ID), np_ipa
 
     tl = convert_text_to_timeline(text, lang=lang, base_f0=165.0, tone_sandhi=True)
     kfs = tl.get("keyframes", [])
@@ -299,17 +370,23 @@ def _text_to_v2_target_hierarchy(text: str, lang: str = "auto") -> Tuple[List[Di
             unt_phs = pinyin_to_unt_phones(base_py, tone=t_num, char=txt_lbl[:1])
             py_display = add_pinyin_tone_mark(base_py, t_num)
             for p in unt_phs:
-                pid = ALIGN_V2_IPA_TO_ID.get(p, V2_SIL_ID)
+                if m33_vocab_pack is not None:
+                    pid, disp_p = _map_narrow_phone_for_m33(p)
+                else:
+                    pid, disp_p = ALIGN_V2_IPA_TO_ID.get(p, V2_SIL_ID), p
                 if pid > V2_SIL_ID:
                     pids.append(pid)
-                    norm_ipas.append(p)
+                    norm_ipas.append(disp_p)
         else:
             for p in cur_ipas:
-                np_ipa = _normalize_en_ipa_v2(p)
-                pid = ALIGN_V2_IPA_TO_ID.get(np_ipa, V2_SIL_ID)
+                if m33_vocab_pack is not None:
+                    pid, disp_p = _map_narrow_phone_for_m33(p)
+                else:
+                    disp_p = _normalize_en_ipa_v2(p)
+                    pid = ALIGN_V2_IPA_TO_ID.get(disp_p, V2_SIL_ID)
                 if pid > V2_SIL_ID:
                     pids.append(pid)
-                    norm_ipas.append(np_ipa)
+                    norm_ipas.append(disp_p)
         if pids:
             syl_groups.append({
                 "text": txt_lbl or "".join(norm_ipas),
@@ -359,7 +436,8 @@ def decode_guided_alignment(
     syllables: List[Dict[str, Any]] = []
     english_word_spans: List[Tuple[float, float, str]] = []
     if mode == "guided" and not alignment_error:
-        syl_groups, flat_pids, opt_sil = _text_to_v2_target_hierarchy(text_clean, lang=lang)
+        vocab_sz = int(frame_lp.shape[-1]) if frame_lp.ndim >= 2 else len(ALIGN_VOCAB_V2)
+        syl_groups, flat_pids, opt_sil = _text_to_v2_target_hierarchy(text_clean, lang=lang, vocab_size=vocab_sz)
         if strict:
             han = re.findall(r"[\u4e00-\u9fff]", text_clean)
             aligned_han = re.findall(r"[\u4e00-\u9fff]", "".join(g["text"] for g in syl_groups))
@@ -391,12 +469,17 @@ def decode_guided_alignment(
             for pid, ipa_s in zip(sg["pids"], sg["ipas"]):
                 s_s, e_s, _, sc = spans[cur_idx]
                 cur_idx += 1
+                is_v = ipa_s in ALIGN_V2_VOWEL_SET
+                if not is_v and vocab_size > len(ALIGN_VOCAB_V2):
+                    from kf_ipa_synth.phonetics import ipa_to_phon_features_32_checked
+                    fv, ok_v = ipa_to_phon_features_32_checked(ipa_s)
+                    is_v = bool(ok_v and float(fv[1]) >= 0.5)
                 ph_obj = {
                     "ipa": ipa_s, "pid": pid,
                     "start_s": round(s_s, 4), "end_s": round(e_s, 4),
                     "dur_ms": round((e_s - s_s) * 1000.0, 1),
                     "conf": round(float(np.exp(np.clip(sc, -8.0, 0.0))), 3),
-                    "is_sil": False, "is_vowel": ipa_s in ALIGN_V2_VOWEL_SET,
+                    "is_sil": False, "is_vowel": is_v,
                     "lang": sg["lang"],
                 }
                 sub_phones.append(ph_obj)

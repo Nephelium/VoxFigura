@@ -55,6 +55,14 @@ def trill_audio_path(entry_id):
     return path if path.is_file() else path.with_suffix(".wav")
 
 
+def trill_recon_path(entry_id):
+    path = LIBRARY / "trill-demos" / f"{entry_id}-recon.mp3"
+    if path.is_file():
+        return path
+    wav = path.with_suffix(".wav")
+    return wav if wav.is_file() else None
+
+
 def _trill_fallback_paths(entry_id):
     audio = trill_audio_path(entry_id)
     track = LIBRARY / "trill-demos" / f"{entry_id}.json"
@@ -153,6 +161,42 @@ def recording_path(entry):
     return wav if wav.is_file() or not mp3.is_file() else mp3
 
 
+def _direct_m33_reconstruction_wav(speaker: Path, bridge) -> bytes | None:
+    """Invert real recording directly with Vox2Tract-M33 (33D) and synthesize with Tract2Vox-M33-24k.
+
+    Avoids the lossy 27D -> 33D approximation path whenever M33 ONNX models are available.
+    """
+    try:
+        from m27_bridge import apply_synthesis_gain, ofr, pcm_float_to_wav_bytes
+        from m33_onnx_runtime import (
+            extract_vox2spk_v3_onnx,
+            is_m33_voice_morph_available,
+            run_vox2tract_m33_onnx,
+            synthesize_tract2vox_m33_24k_onnx,
+        )
+        if not is_m33_voice_morph_available():
+            return None
+        device = bridge._preferred_vocoder_device() if bridge is not None and hasattr(bridge, "_preferred_vocoder_device") else "cpu"
+        wav_16k = ofr.load_audio_16k(speaker, max_duration_sec=30.0)
+        m33_norm, _m33_phys, f0_hz, voiced = run_vox2tract_m33_onnx(wav_16k, device=device)
+        spk_emb = extract_vox2spk_v3_onnx(wav_16k, device=device)
+        wav_24k, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb, device=device)
+        return pcm_float_to_wav_bytes(apply_synthesis_gain(wav_24k, "peak"), sr)
+    except Exception:
+        return None
+
+
+def _active_vocoder_mtime_ns() -> int:
+    try:
+        from m33_onnx_runtime import resolve_m33_model_paths
+        voc = resolve_m33_model_paths().get("vocoder")
+        if voc is not None and voc.is_file():
+            return voc.stat().st_mtime_ns
+    except Exception:
+        pass
+    return 0
+
+
 def reconstruction_audio(entry, bridge):
     controls = LIBRARY / f"{entry['id']}.json"
     speaker = recording_path(entry)
@@ -160,10 +204,12 @@ def reconstruction_audio(entry, bridge):
         return None
     cache = NEURAL_CACHE / f"{entry['id']}-peak.wav"
     with _NEURAL_CACHE_LOCK:
-        freshness = max(controls.stat().st_mtime_ns, speaker.stat().st_mtime_ns)
+        freshness = max(controls.stat().st_mtime_ns, speaker.stat().st_mtime_ns, _active_vocoder_mtime_ns())
         if not cache.is_file() or cache.stat().st_mtime_ns < freshness:
-            rows = json.loads(controls.read_text(encoding="utf-8"))["m27_50hz_pa"]
-            audio = bridge.neural_reference_audio(rows, speaker)
+            audio = _direct_m33_reconstruction_wav(speaker, bridge)
+            if audio is None:
+                rows = json.loads(controls.read_text(encoding="utf-8"))["m27_50hz_pa"]
+                audio = bridge.neural_reference_audio(rows, speaker)
             cache.parent.mkdir(parents=True, exist_ok=True)
             tmp = cache.with_suffix(".tmp")
             tmp.write_bytes(audio)
@@ -179,24 +225,10 @@ def load_resource(reference_id, resource, bridge=None, *, audio_gain="peak"):
     if is_trill_demo or (raw_entry is not None and not raw_entry.get("exists")):
         fb_wav, fb_track = _trill_fallback_paths(reference_id)
         if resource in ("audio", "reconstruction") and fb_wav is not None:
-            if resource == "reconstruction" and bridge is not None and fb_track is not None:
-                ref_spk = recording_path({"id": "main-T061"})
-                if ref_spk.is_file():
-                    try:
-                        rows = json.loads(fb_track.read_text(encoding="utf-8")).get("m27_50hz_pa")
-                        if rows:
-                            cache = NEURAL_CACHE / f"{reference_id}-trill-peak.wav"
-                            with _NEURAL_CACHE_LOCK:
-                                freshness = max(fb_track.stat().st_mtime_ns, ref_spk.stat().st_mtime_ns)
-                                if not cache.is_file() or cache.stat().st_mtime_ns < freshness:
-                                    audio = bridge.neural_reference_audio(rows, ref_spk)
-                                    cache.parent.mkdir(parents=True, exist_ok=True)
-                                    tmp = cache.with_suffix(".tmp")
-                                    tmp.write_bytes(audio)
-                                    tmp.replace(cache)
-                            return scale_wav_bytes(cache, audio_gain=audio_gain), "audio/wav"
-                    except Exception:
-                        pass
+            if resource == "reconstruction":
+                recon_wav = trill_recon_path(reference_id)
+                if recon_wav is not None:
+                    return scale_wav_bytes(recon_wav, audio_gain=audio_gain), "audio/wav"
             return scale_wav_bytes(fb_wav, audio_gain=audio_gain), "audio/wav"
         if resource == "animation" and fb_track is not None:
             return fb_track.read_bytes(), "application/json; charset=utf-8"

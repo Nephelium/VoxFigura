@@ -47,6 +47,9 @@ export function zhihuContentIdentity(url: URL): { type: ZhihuContentType; id: st
 }
 
 export function asPlainText(html: string): string {
+  if (typeof document === 'undefined') {
+    return html.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+  }
   const template = document.createElement('template');
   template.innerHTML = html;
   template.content.querySelectorAll('script,style,iframe,template').forEach(node => node.remove());
@@ -97,14 +100,33 @@ export function readZhihuHits(payload: ZhihuResult, origin: ZhihuContentOrigin =
 export type SourceSound = { start: number; text: string; ipa: string; inferred?: boolean };
 export type ModelSound = { quote: string; ipa: string };
 
-const ipaBody = /^[\p{Script=Latin}\p{M}ɐ-ʯʰ-˿꜒-ꜟʘǀǁǂǃ¹²³⁴⁵⁶⁷⁸⁹⁰0-9.·‿↗↘↑↓() \t]+$/u;
+const ipaBody = /^[\p{Script=Latin}\p{M}ɐ-ʯʰ-˿꜒-ꜟʘǀǁǂǃβθχᶿᵡ¹²³⁴⁵⁶⁷⁸⁹⁰0-9.·‿↗↘↑↓,|‖()\-–⁻→ \t]+$/u;
 const markedIpa = /\[([^\[\]\r\n]{1,120})\]|(?<![\w/:])\/\/([^/\r\n]{1,120})\/\/(?![\w/])|(?<![\w/:])\/([^/\r\n]{1,120})\/(?![\w/])/gu;
+// Standard IPA uses no Unicode uppercase letters (small capitals like ᴀ/ɪ/ɴ are category Ll);
+// rejecting uppercase letters & leading digits filters out GB/T 7714 tags ([J]/[D]/[M]/[A]/[C]),
+// acronyms ([PDF]/[F1]/[VOT]), Roman numerals ([I]/[IV]), and indexed notes ([1a]).
+const nonIpaAutoToken = /\p{Lu}|^[0-9]/u;
 
-function validIpa(ipa: string): boolean {
-  if (!ipa || ipa.length > 120 || !ipaBody.test(ipa)) return false;
-  const phones = splitIpaToPhonemes(ipa);
+/**
+ * Normalize dialectology tone-sandhi notation (e.g. `si²¹³-³³ kan⁵⁵` -> `si³³ kan⁵⁵`)
+ * and syllable hyphens (`sî-kan` -> `sî kan`) before phoneme segmentation or synthesis.
+ */
+export function normalizeSourceIpa(raw: string): string {
+  return raw
+    .trim()
+    .replace(/([¹²³⁴⁵⁶⁷⁸⁹⁰0-9˥˦˧˨˩꜒-꜖]+)\s*[-–⁻→]\s*([¹²³⁴⁵⁶⁷⁸⁹⁰0-9˥˦˧˨˩꜒-꜖]+)/gu, '$2')
+    .replace(/[-–⁻→]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+export function validIpa(ipa: string): boolean {
+  if (!ipa || ipa.length > 120 || !ipaBody.test(ipa) || nonIpaAutoToken.test(ipa)) return false;
+  const normalized = normalizeSourceIpa(ipa);
+  if (!normalized) return false;
+  const phones = splitIpaToPhonemes(normalized);
   return phones.length > 0 && phones.length <= 40 &&
-    phones.every(phone => /^[\p{Script=Latin}ɐ-ʯʘǀǁǂǃ]/u.test(phone));
+    phones.every(phone => /^[\p{Script=Latin}ɐ-ʯʘǀǁǂǃβθχ]/u.test(phone));
 }
 
 export function readModelSounds(output: string, source: string): ModelSound[] {
@@ -134,7 +156,7 @@ export function findSourceSounds(text: string): SourceSound[] {
   const found: SourceSound[] = [];
   for (const match of text.matchAll(markedIpa)) {
     const ipa = (match[1] ?? match[2] ?? match[3]).trim();
-    if (validIpa(ipa)) found.push({ start: match.index, text: match[0], ipa });
+    if (!nonIpaAutoToken.test(ipa) && validIpa(ipa)) found.push({ start: match.index, text: match[0], ipa });
   }
   return found;
 }
@@ -266,8 +288,14 @@ export function sanitizeZhihuHtml(raw: string, annotate: boolean, modelSounds: M
 /** Offsets count UTF-16 code units in the rendered reader, as DOM Range does. */
 export type ReaderMark = ModelSound & { start: number };
 
-export function renderReaderMarks(html: string, edits: ReaderMark[]): string {
-  if (!edits.length) return html;
+export interface ReaderSlotHighlight {
+  slotA?: string;
+  slotB?: string;
+}
+
+export function renderReaderMarks(html: string, edits: ReaderMark[], slots?: ReaderSlotHighlight): string {
+  const hasSlots = Boolean(slots?.slotA || slots?.slotB);
+  if (!edits.length && !hasSlots) return html;
   const root = document.createElement('div');
   root.innerHTML = html; // Already sanitized by sanitizeZhihuHtml.
   for (const edit of edits) {
@@ -287,13 +315,21 @@ export function renderReaderMarks(html: string, edits: ReaderMark[]): string {
         range.setEnd(node, end - pos);
         const existing = range.startContainer.parentElement?.closest('button[data-ipa]');
         if (existing && existing.textContent === edit.quote && existing.contains(range.endContainer)) {
-          if (edit.ipa) (existing as HTMLElement).dataset.ipa = edit.ipa;
-          else existing.replaceWith(edit.quote);
+          if (edit.ipa) {
+            const btn = existing as HTMLElement;
+            btn.dataset.ipa = edit.ipa;
+            btn.dataset.manual = 'true';
+            btn.title = `手动标注 · 试听 [${edit.ipa}]`;
+          } else {
+            existing.replaceWith(edit.quote);
+          }
         } else if (edit.ipa) {
           const button = document.createElement('button');
           button.className = 'source-sound';
           button.type = 'button';
           button.dataset.ipa = edit.ipa;
+          button.dataset.manual = 'true';
+          button.title = `手动标注 · 试听 [${edit.ipa}]`;
           button.textContent = edit.quote;
           range.deleteContents();
           range.insertNode(button);
@@ -303,5 +339,81 @@ export function renderReaderMarks(html: string, edits: ReaderMark[]): string {
       pos = next;
     }
   }
+  if (hasSlots) {
+    const comparing = Boolean(slots?.slotB);
+    for (const btn of root.querySelectorAll<HTMLButtonElement>('button[data-ipa]')) {
+      const ipa = btn.dataset.ipa ?? '';
+      const isA = Boolean(slots?.slotA && ipa === slots.slotA);
+      const isB = Boolean(slots?.slotB && ipa === slots.slotB);
+      if (comparing) {
+        if (isA && isB) {
+          btn.dataset.slot = 'AB';
+          btn.title = `当前音 A / B · 试听 [${ipa}]`;
+        } else if (isA) {
+          btn.dataset.slot = 'A';
+          btn.title = `当前音 A · 试听 [${ipa}]`;
+        } else if (isB) {
+          btn.dataset.slot = 'B';
+          btn.title = `当前音 B · 试听 [${ipa}]`;
+        }
+      } else if (isA) {
+        btn.dataset.active = 'true';
+      }
+    }
+  }
   return root.innerHTML;
+}
+
+/**
+ * Turns bracketed/slashed IPA expressions and Zhihu content links in chat Markdown
+ * into interactive triggers so Liu Kanshan / Zhida answers can drive the vocal tract
+ * stage and open Zhihu articles directly in the left reader panel.
+ */
+export function enhanceChatRichHtml(html: string): string {
+  const template = document.createElement('template');
+  template.innerHTML = html;
+
+  for (const anchor of [...template.content.querySelectorAll<HTMLAnchorElement>('a[href]')]) {
+    const valid = zhihuContentUrl(anchor.getAttribute('href'));
+    if (!valid) continue;
+    const openBtn = document.createElement('button');
+    openBtn.type = 'button';
+    openBtn.className = 'chat-open-zhihu';
+    openBtn.dataset.zhihuUrl = valid.href;
+    openBtn.title = '在左侧知乎阅读区打开此条目';
+    openBtn.textContent = '左栏打开';
+    anchor.insertAdjacentElement('afterend', openBtn);
+  }
+
+  const walker = document.createTreeWalker(template.content, NodeFilter.SHOW_TEXT);
+  const textNodes: Text[] = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+    const parent = (node as Text).parentElement;
+    if (parent?.closest('a, code, pre, button, .katex, .explore-math')) continue;
+    textNodes.push(node as Text);
+  }
+
+  for (const node of textNodes) {
+    const text = node.data;
+    const sounds = findSourceSounds(text);
+    if (!sounds.length) continue;
+    const fragment = document.createDocumentFragment();
+    let cursor = 0;
+    for (const sound of sounds) {
+      if (sound.start < cursor) continue;
+      if (sound.start > cursor) fragment.append(text.slice(cursor, sound.start));
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'chat-ipa-chip';
+      button.dataset.ipa = sound.ipa;
+      button.title = `在声道舞台试听 [${sound.ipa}]`;
+      button.textContent = sound.text;
+      fragment.append(button);
+      cursor = sound.start + sound.text.length;
+    }
+    if (cursor < text.length) fragment.append(text.slice(cursor));
+    node.replaceWith(fragment);
+  }
+
+  return template.innerHTML;
 }

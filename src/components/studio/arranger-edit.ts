@@ -37,9 +37,10 @@ import {
   lookupUserLexiconReading,
   type LexiconLang,
 } from '@/data/user-lexicon';
-import { predictSpeechProsody, supportsProsodyText, textProsodyEnabled } from '@/data/prosody-model';
+import { textProsodyEnabled } from '@/data/prosody-model';
 import { absolutePianoNotes, isArrangedNote } from '@/components/research/control-pitch';
 import { INSTRUMENT_MIDI_RANGE, readArrangerScore, type ScoreMark } from './arranger-score';
+import { predictArrangerPhoneDurations, type PredictedPhoneDurations } from './arranger-prosody';
 
 export const mandarinStandards = mappingStandards;
 export function readingStandard(value?: string): string {
@@ -48,6 +49,26 @@ export function readingStandard(value?: string): string {
   }
   const preferred = dictionaryPrefs.value.zhStandard;
   return mandarinStandards.some((standard) => standard === preferred) ? preferred : 'UntPhesoca宽';
+}
+
+export type ArrangerPhonationMode = 'modal' | 'breathy' | 'voiceless' | 'pressed' | 'falsetto' | 'creaky';
+
+export const ARRANGER_FALSETTO_MIN_HZ = 240;
+export const ARRANGER_CREAKY_MAX_HZ = 125;
+export const ARRANGER_LARYNX_HEIGHT_RANGE = { min: -1.2, max: 1.2, default: 0 } as const;
+
+export function isArrangerPhonationAllowed(mode: ArrangerPhonationMode, f0Hz?: number): boolean {
+  if (mode === 'falsetto') return typeof f0Hz === 'number' && Number.isFinite(f0Hz) && f0Hz >= ARRANGER_FALSETTO_MIN_HZ;
+  if (mode === 'creaky') return typeof f0Hz === 'number' && Number.isFinite(f0Hz) && f0Hz > 0 && f0Hz <= ARRANGER_CREAKY_MAX_HZ;
+  return true;
+}
+
+export function hasCustomArrangerPhonation(row?: Pick<LyricRow, 'phonation' | 'larynxHeightCm'>): boolean {
+  if (!row) return false;
+  return Boolean(
+    (row.phonation && row.phonation !== 'modal')
+    || (typeof row.larynxHeightCm === 'number' && Math.abs(row.larynxHeightCm) > 1e-3),
+  );
 }
 
 export interface LyricRow {
@@ -70,7 +91,12 @@ export interface LyricRow {
   marks?: ScoreMark[];
   vibratoCents?: number;
   diminuendo?: number;
+  phonation?: ArrangerPhonationMode;
+  phonationBlend?: number;
+  larynxHeightCm?: number;
   phoneBoundaries?: { ipa: string; ratios: Record<number, number> };
+  /** Natural per-phoneme durations (ms) predicted by Text2Prosody at the given BPM. */
+  predictedPhoneMs?: PredictedPhoneDurations;
 }
 
 export interface AnalyzeLyricsOptions {
@@ -78,6 +104,8 @@ export interface AnalyzeLyricsOptions {
   secondaryLang?: LyricsLanguage | '';
   /** Arranger singing defaults to true (disables Japanese Tokyo high-vowel devoicing). */
   singing?: boolean;
+  /** Current score BPM so Text2Prosody predicts natural phoneme durations at the active tempo. */
+  bpm?: number;
 }
 
 const CL_STOP_ONSET_RE = /^(?:[td]͡[ɕʑszʃʂ]|([pbtdkɡ]))/u;
@@ -380,20 +408,22 @@ export async function analyzeLyrics(
     }));
   }
   const result = finalizeControlRows(readings.map((row) => fromReading(row, effectiveStandard)));
-  if (!useProsody || !textProsodyEnabled.value || !supportsProsodyText(text)) return result;
-  if (primaryLang && primaryLang !== 'zh' && primaryLang !== 'en') return result;
-  try {
-    const prediction = await predictSpeechProsody(text, speaker);
-    const syllables = prediction.syllableOrder.map((id) => prediction.syllables[id]);
-    if (syllables.length === result.length && syllables.every((syllable, i) => sameWord(syllable.text) === sameWord(result[i].char))) {
-      return result.map((row, i) => ({
-        ...row,
-        tone: row.tone ?? syllables[i].tone_levels,
-        preferredSmp: row.preferredSmp ?? (syllables[i].end_smp - syllables[i].start_smp),
-      }));
-    }
-  } catch { /* Use the same rule dictionaries if model timing is unavailable. */ }
-  return result;
+  if (!useProsody || !textProsodyEnabled.value) return result;
+  const patches = await predictArrangerPhoneDurations(result, text, speaker, {
+    bpm: langOpts?.bpm,
+    primaryLang,
+  });
+  if (!patches.size) return result;
+  return result.map((row, idx) => {
+    const patch = patches.get(idx);
+    if (!patch) return row;
+    return {
+      ...row,
+      tone: row.tone ?? patch.tone,
+      preferredSmp: row.preferredSmp ?? patch.preferredSmp,
+      predictedPhoneMs: patch.predictedPhoneMs,
+    };
+  });
 }
 
 /** Recognize standalone singing control tokens (`br` breath, `cl` closure/glottal stop) across all languages. */
@@ -474,15 +504,22 @@ export function mergeLyrics(previous: LyricRow[], next: LyricRow[]) {
   while (i < previous.length && j < next.length) {
     if (oldWords[i] === newWords[j]) {
       const old = previous[i++], current = result[j];
+      const nextIpa = old.ipa || current.ipa;
       result[j++] = {
         ...current,
         ...old,
         char: current.char,
-        ipa: old.ipa || current.ipa,
+        ipa: nextIpa,
         phraseEnd: current.phraseEnd,
         sourceWord: current.sourceWord,
         syllableIndex: current.syllableIndex,
         syllableCount: current.syllableCount,
+        predictedPhoneMs:
+          current.predictedPhoneMs?.ipa === nextIpa
+            ? current.predictedPhoneMs
+            : old.predictedPhoneMs?.ipa === nextIpa
+              ? old.predictedPhoneMs
+              : undefined,
         preferredSmp: old.preferredSmp ?? current.preferredSmp,
         tone: old.tone ?? current.tone,
         choices: [...new Set([...old.choices, ...current.choices])],

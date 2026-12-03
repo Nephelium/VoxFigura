@@ -1,4 +1,10 @@
-import {convertText,variantsFor,type MappingStandard} from './state.ts';
+import {
+  convertText,
+  parseMandarinParenAnnotation,
+  resolveMandarinPinyinOverride,
+  variantsFor,
+  type MappingStandard,
+} from './state.ts';
 import {
   tokens,
   englishAbbreviationEnd,
@@ -41,6 +47,8 @@ export interface ReadingRow {
   syllableIndex?:number;
   syllableCount?:number;
   linkedToNext?:boolean;
+  explicitReading?:boolean;
+  explicitAnnotation?:string;
   kanaHold?:'closure'|'frication';kanaHoldSymbol?:string;
   kanaEntry?:{word:string;variants:string[][]};
 }
@@ -463,7 +471,7 @@ export function reviewText(
     const list=phraseIndex.get(parts[0])??[];list.push({parts,choices});phraseIndex.set(parts[0],list);
   }
   for(const list of phraseIndex.values())list.sort((a,b)=>b.parts.length-a.parts.length);
-  const words=typeof text==='string'?mixedSpeechTokens(text):text;
+  const words=typeof text==='string'?mixedSpeechTokens(text, { preserveSpacePause: true }):text;
   const hasLatinContext = words.some((w) => !startsIpa(w) && /\p{Script=Latin}/u.test(w));
 
   for(let i=0;i<words.length;i++){
@@ -570,6 +578,24 @@ export function reviewText(
       i+=entry.parts.length-1;continue;
     }
     if(/^['’"“”‘’()（）《》「」\-—]$/u.test(word))continue;
+    const hanExplicitMatch = /^(\p{Script=Han})\(([^()]{1,10})\)$/u.exec(word);
+    if (hanExplicitMatch) {
+      const [, hanChar, rawAnn] = hanExplicitMatch;
+      const parsedAnn = parseMandarinParenAnnotation(rawAnn);
+      if (parsedAnn) {
+        const resolved = resolveMandarinPinyinOverride(hanChar, parsedAnn, standard);
+        if (resolved) {
+          row(hanChar, resolved.choices, 'zh', {
+            explicitReading: true,
+            explicitAnnotation: resolved.canonical,
+          });
+          continue;
+        }
+      }
+      const token = convertText(hanChar, standard)[0];
+      row(hanChar, token.kind === 'mapped' ? [token.value, ...variantsFor(token, standard).map((v) => v.value)] : [], 'zh');
+      continue;
+    }
     if(/^\p{Script=Han}$/u.test(word)){
       if (prefersYueHanzi) {
         if (options?.yueLexicon) {

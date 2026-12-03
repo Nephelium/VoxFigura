@@ -18,6 +18,7 @@ import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import { applyPeakAudioGain, normalizeAudioFile, synthesisGainMode, voiceRenderLabels, voiceRenderMode } from '@/data/voice-renderer';
 import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import IconSvg from '@/components/common/IconSvg.vue';
+import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
 import { audioBufferFile, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
@@ -3099,8 +3100,9 @@ async function sendAudio(target: AudioDestination) {
       (target === 'continuumA' ? m27ImportedEndpointA : m27ImportedEndpointB).value = endpoint;
     }
 
+    const isMixerTarget = target === 'mixer' || target === 'mixerA' || target === 'mixerB';
     const rawSourceForMixer =
-      target === 'mixer' && speakerInputBlob
+      isMixerTarget && speakerInputBlob
         ? speakerInputBlob instanceof File
           ? speakerInputBlob
           : new File([speakerInputBlob], sourceName.value || '原声录音.wav', {
@@ -3108,7 +3110,7 @@ async function sendAudio(target: AudioDestination) {
             })
         : undefined;
     const reconBlobForMixer =
-      target === 'mixer'
+      isMixerTarget
         ? chosen !== 'source'
           ? outputs.value[chosen]
           : (outputs.value.neural ?? outputs.value.physical)
@@ -3120,7 +3122,7 @@ async function sendAudio(target: AudioDestination) {
       : undefined;
 
     sendWorkspaceAudio(target, {
-      file: target === 'mixer' && rawSourceForMixer ? rawSourceForMixer : file,
+      file: isMixerTarget && rawSourceForMixer ? rawSourceForMixer : file,
       analysisFile: (target === 'continuumA' || target === 'continuumB') && speakerInputBlob instanceof File
         ? speakerInputBlob : undefined,
       rawSourceFile: rawSourceForMixer,
@@ -3138,6 +3140,75 @@ async function sendAudio(target: AudioDestination) {
     if (token === sourceGeneration) status.value = safeReason(error);
   }
 }
+
+const m27SendItems = computed<SendAudioMenuItem[]>(() => {
+  const noAudio = !selectedUrl.value;
+  const arrangerDisabled = noAudio || working.value || aligning.value || transcribing.value || cleaningSource.value || cleaningSpeaker.value || cutting.value;
+  return [
+    {
+      id: 'annotation',
+      label: '送回标注页',
+      icon: 'timeline',
+      disabled: noAudio,
+      title: '将当前音频、50 Hz 27 维声道轨迹及校正后的音节/音素边界完整送回标注时间轴',
+    },
+    {
+      id: 'arranger',
+      label: workingAction.value === 'arranger' ? '正在重建…' : '发送到编曲工作台',
+      icon: 'piano',
+      disabled: arrangerDisabled,
+      title: '将录音与声道轨迹送入编曲修改音高和节奏，尚无轨迹时先自动重建',
+    },
+    {
+      id: 'studio',
+      label: '发送到剪辑',
+      icon: 'stage',
+      disabled: noAudio,
+      title: '将当前所选音频与声道轨迹发送到剪辑',
+    },
+    {
+      id: 'mixer',
+      label: '发送到发声调音台（单人调制）',
+      icon: 'sliders',
+      dividerBefore: true,
+      disabled: noAudio,
+      title: '将当前音频与对齐文本/边界送入发声调音台进行发声类型调制',
+    },
+    {
+      id: 'mixerA',
+      label: '发送到发声调音台 · 说话人 A',
+      icon: 'sliders',
+      badge: 'A',
+      disabled: noAudio,
+      title: '将当前音频送入发声调音台双人器官混合的说话人 A 槽位',
+    },
+    {
+      id: 'mixerB',
+      label: '发送到发声调音台 · 说话人 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled: noAudio,
+      title: '将当前音频送入发声调音台双人器官混合的说话人 B 槽位',
+    },
+    {
+      id: 'continuumA',
+      label: '发送到连续统端点 A',
+      icon: 'sliders',
+      badge: 'A',
+      dividerBefore: true,
+      disabled: noAudio,
+      title: '送入语音连续统实验室端点 A',
+    },
+    {
+      id: 'continuumB',
+      label: '发送到连续统端点 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled: noAudio,
+      title: '送入语音连续统实验室端点 B',
+    },
+  ];
+});
 
 // T-04: Check incoming audio sent from ResearchMainView / VoiceMixerView (`m27Align`)
 function consumeIncomingM27Align() {
@@ -3888,69 +3959,17 @@ onBeforeUnmount(() => {
         </section>
 
         <section class="handoff-section" data-tour="m27-handoff">
-          <h3>一键流转至工作区</h3>
-          <button
-            type="button"
-            class="btn primary sm handoff-primary"
+          <SendAudioMenu
+            :items="m27SendItems"
             :disabled="!selectedUrl"
-            title="将当前音频、50 Hz 27 维声道轨迹及校正后的音节/音素边界完整送回标注时间轴"
-            @click="sendAudio('annotation')"
-          >
-            <IconSvg name="timeline" :size="14" />
-            <span>送回标注页</span>
-          </button>
-          <div class="handoff-grid">
-            <button
-              type="button"
-              class="btn xs handoff-span-2"
-              :disabled="!selectedUrl"
-              title="将当前音频与对齐文本/边界送入发声调音台进行发声类型调制或双人混合"
-              @click="sendAudio('mixer')"
-            >
-              <IconSvg name="sliders" :size="12" />
-              <span>送入发声调音台</span>
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!selectedUrl || working || aligning || transcribing || cleaningSource || cleaningSpeaker || cutting"
-              title="将录音与声道轨迹送入编曲修改音高和节奏，尚无轨迹时先自动重建"
-              @click="sendAudio('arranger')"
-            >
-              <IconSvg name="piano" :size="12" />
-              <span>{{ workingAction === 'arranger' ? '正在重建…' : '送入编曲改音高' }}</span>
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!selectedUrl"
-              title="将当前所选音频与声道轨迹发送到剪辑"
-              @click="sendAudio('studio')"
-            >
-              <IconSvg name="stage" :size="12" />
-              <span>发送到剪辑</span>
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!selectedUrl"
-              title="送入语音连续统实验室端点 A"
-              @click="sendAudio('continuumA')"
-            >
-              <IconSvg name="sliders" :size="12" />
-              <span>连续统 A</span>
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!selectedUrl"
-              title="送入语音连续统实验室端点 B"
-              @click="sendAudio('continuumB')"
-            >
-              <IconSvg name="sliders" :size="12" />
-              <span>连续统 B</span>
-            </button>
-          </div>
+            :busy="workingAction === 'arranger'"
+            busy-label="正在重建…"
+            size="sm"
+            align="left"
+            full-width
+            title="将当前音频、轨迹与对齐边界发送到其他工作区"
+            @select="sendAudio($event as AudioDestination)"
+          />
         </section>
       </div>
     </aside>

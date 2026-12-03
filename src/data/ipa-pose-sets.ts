@@ -8,6 +8,7 @@ export interface IpaPoseSet {
   name: string;
   poses: Record<string, number[]>;
   protectedPhones?: string[];
+  modifiedPhones?: string[];
 }
 type StoredSets = { selected: string; sets: IpaPoseSet[] };
 const defaults: StoredSets = { selected: RECORDED_IPA_SET_ID, sets: [] };
@@ -67,6 +68,7 @@ export function createIpaPoseSet(
   name: string,
   poses: Record<string, number[]> = {},
   protectedPhones: readonly string[] = [],
+  modifiedPhones: readonly string[] = [],
 ): string | undefined {
   const trimmed = name.trim();
   if (!trimmed || ipaPoseSets.value.some(set => set.name === trimmed)) return;
@@ -76,6 +78,7 @@ export function createIpaPoseSet(
   ipaPoseSets.value = [...ipaPoseSets.value, {
     id, name: trimmed, poses: normalizedPoses,
     protectedPhones: [...new Set(protectedPhones.map(ipaPoseKey))].filter(key => validPose(normalizedPoses[key])),
+    modifiedPhones: [...new Set(modifiedPhones.map(ipaPoseKey))].filter(key => validPose(normalizedPoses[key])),
   }];
   selectIpaPoseSet(id);
   return id;
@@ -93,7 +96,12 @@ export function renameIpaPoseSet(id: string, name: string): boolean {
 export function saveIpaPoseToSet(symbol: string, params: number[], id = selectedIpaPoseSetId.value): boolean {
   const key = ipaPoseKey(symbol);
   if (!key || id === RECORDED_IPA_SET_ID || !validPose(params) || !ipaPoseSets.value.some(set => set.id === id)) return false;
-  ipaPoseSets.value = ipaPoseSets.value.map(set => set.id === id ? { ...set, poses: { ...set.poses, [key]: [...params] } } : set);
+  ipaPoseSets.value = ipaPoseSets.value.map(set => {
+    if (set.id !== id) return set;
+    const mod = new Set(set.modifiedPhones ?? []);
+    mod.add(key);
+    return { ...set, poses: { ...set.poses, [key]: [...params] }, modifiedPhones: [...mod] };
+  });
   persist();
   return true;
 }
@@ -111,17 +119,75 @@ export function resetIpaPoseInSet(symbol: string, id = selectedIpaPoseSetId.valu
     delete nextPoses[key];
   }
   const nextProtected = target.protectedPhones?.filter(item => item !== key);
+  const nextModified = target.modifiedPhones?.filter(item => item !== key);
   ipaPoseSets.value = ipaPoseSets.value.map(set =>
-    set.id === id ? { ...set, poses: nextPoses, protectedPhones: nextProtected } : set,
+    set.id === id ? { ...set, poses: nextPoses, protectedPhones: nextProtected, modifiedPhones: nextModified } : set,
   );
   persist();
   return true;
 }
 
+function directAndAliasPoseKeys(symbol: string): string[] {
+  const exact = ipaPoseKey(symbol);
+  if (!exact) return [];
+  const noLen = exact.replace(/[ːˑ]/gu, '');
+  const out: string[] = [];
+  for (const k of [exact, noLen]) {
+    if (!k) continue;
+    if (!out.includes(k)) out.push(k);
+    const alias = POSE_KEY_ALIASES[k];
+    if (alias && !out.includes(alias)) out.push(alias);
+  }
+  return out;
+}
+
 export function getProtectedIpaPose(symbol: string, id = selectedIpaPoseSetId.value): number[] | undefined {
-  const key = ipaPoseKey(symbol);
   const set = ipaPoseSets.value.find(item => item.id === id && item.id !== RECORDED_IPA_SET_ID);
-  return key && set?.protectedPhones?.includes(key) && validPose(set.poses[key]) ? set.poses[key] : undefined;
+  if (!set?.protectedPhones?.length) return undefined;
+  for (const key of directAndAliasPoseKeys(symbol)) {
+    if (set.protectedPhones.includes(key) && validPose(set.poses[key])) return set.poses[key];
+  }
+  return undefined;
+}
+
+/**
+ * True when the active pose set is a user custom set and the user has explicitly modified or
+ * protected this IPA symbol's pose (so `auto` mode honors the user's custom articulation for
+ * this specific phone without forcing static poses onto unedited phones).
+ */
+export function isUserModifiedIpaPose(symbol: string, id = selectedIpaPoseSetId.value): boolean {
+  if (id === RECORDED_IPA_SET_ID) return false;
+  const set = ipaPoseSets.value.find(item => item.id === id);
+  if (!set) return false;
+  const defaultPoses = ipaPoseSets.value[0]?.poses ?? {};
+  const defaultLoaded = Object.keys(defaultPoses).length > 0;
+  for (const key of directAndAliasPoseKeys(symbol)) {
+    const custom = set.poses[key];
+    if (!validPose(custom)) continue;
+    if (set.protectedPhones?.includes(key) || set.modifiedPhones?.includes(key)) return true;
+    if (!defaultLoaded) continue;
+    const baseline = defaultPoses[key];
+    if (!validPose(baseline)) return true;
+    if (custom.some((val, idx) => Math.abs(val - baseline[idx]) > 1e-4)) return true;
+  }
+  return false;
+}
+
+export function getUserModifiedIpaPose(symbol: string, id = selectedIpaPoseSetId.value): number[] | undefined {
+  if (id === RECORDED_IPA_SET_ID) return undefined;
+  const set = ipaPoseSets.value.find(item => item.id === id);
+  if (!set) return undefined;
+  const defaultPoses = ipaPoseSets.value[0]?.poses ?? {};
+  const defaultLoaded = Object.keys(defaultPoses).length > 0;
+  for (const key of directAndAliasPoseKeys(symbol)) {
+    const custom = set.poses[key];
+    if (!validPose(custom)) continue;
+    if (set.protectedPhones?.includes(key) || set.modifiedPhones?.includes(key)) return custom;
+    if (!defaultLoaded) continue;
+    const baseline = defaultPoses[key];
+    if (!validPose(baseline) || custom.some((val, idx) => Math.abs(val - baseline[idx]) > 1e-4)) return custom;
+  }
+  return undefined;
 }
 
 export function setIpaPoseProtected(symbol: string, enabled: boolean, id = selectedIpaPoseSetId.value): boolean {
@@ -154,7 +220,7 @@ function candidatePoseKeys(symbol: string): string[] {
   const exact = ipaPoseKey(symbol);
   if (!exact) return [];
   const noLen = exact.replace(/[ːˑ̚ⁿˡ̩̯]/gu, '');
-  const noSecondary = noLen.replace(/[\p{M}ʷᵝʲˠˤ˞ʼ]/gu, '');
+  const noSecondary = noLen.replace(/[\p{M}ʷꟹᵝʲˠˤ˞ʼ]/gu, '');
   const bare = noSecondary.replace(/[ʰʱ]/gu, '');
   const rawList = [exact, noLen, noSecondary, bare];
   const expanded: string[] = [];
@@ -195,7 +261,7 @@ export function getSelectedIpaPoseParams(symbol: string, setId = selectedIpaPose
 
 export function duplicateActiveIpaPoseSet(name: string, sourceId = selectedIpaPoseSetId.value): string | undefined {
   const source = ipaPoseSets.value.find(set => set.id === sourceId) ?? ipaPoseSets.value[0];
-  return createIpaPoseSet(name, source?.poses ?? {}, source?.protectedPhones);
+  return createIpaPoseSet(name, source?.poses ?? {}, source?.protectedPhones, source?.modifiedPhones);
 }
 
 export function deleteIpaPoseSet(id: string): boolean {

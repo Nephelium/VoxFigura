@@ -7,18 +7,26 @@ const props = withDefaults(
   defineProps<{
     metricsA: TractMetrics;
     metricsB?: TractMetrics | null;
+    metricsMorph?: TractMetrics | null;
+    morphPct?: number;
     compareMode?: boolean;
     heightPx?: number;
     metric?: 'spectrum' | 'area' | 'vowels';
   }>(),
-  { metricsB: null, compareMode: false, heightPx: 168, metric: 'spectrum' },
+  { metricsB: null, metricsMorph: null, morphPct: 0, compareMode: false, heightPx: 168, metric: 'spectrum' },
 );
 
 const W = 600;
 const H = 112;
-const series = computed(() =>
-  props.compareMode && props.metricsB ? [props.metricsA, props.metricsB] : [props.metricsA],
+const showMorphSeries = computed(
+  () => Boolean(props.compareMode && props.metricsMorph && props.morphPct > 0 && props.morphPct < 100),
 );
+const series = computed(() => {
+  if (!props.compareMode || !props.metricsB) return [props.metricsA];
+  return showMorphSeries.value && props.metricsMorph
+    ? [props.metricsA, props.metricsB, props.metricsMorph]
+    : [props.metricsA, props.metricsB];
+});
 const titles = {
   spectrum: 'H(f) 声道传递函数',
   area: 'A(x) 声道面积函数',
@@ -108,7 +116,8 @@ const curves = computed(() =>
   ),
 );
 
-const seriesClass = (i: number) => (i ? 'peer' : 'primary');
+const seriesClass = (i: number) => (i === 0 ? 'primary' : i === 1 ? 'peer' : 'morph');
+const seriesLabel = (i: number) => (i === 0 ? 'A ' : i === 1 ? 'B ' : `${props.morphPct}% `);
 const source = computed(() =>
   series.value.every((m) => m.source === 'vtl-engine') ? 'VTL 模型' : '含解析参考',
 );
@@ -126,6 +135,7 @@ const source = computed(() =>
       <span v-if="metric === 'spectrum' && hasNasalCoupled" class="nasal-badge">鼻腔耦合</span>
       <span v-if="compareMode" class="series-key">
         <i class="primary" /><b>A</b><i class="peer" /><b>B</b>
+        <template v-if="showMorphSeries"><i class="morph" /><b>过渡 {{ morphPct }}%</b></template>
       </span>
     </header>
 
@@ -138,6 +148,12 @@ const source = computed(() =>
         <svg :viewBox="`0 0 ${W} ${H}`" preserveAspectRatio="none" role="img" :aria-label="titles[metric]">
           <path v-for="tick in yTicks" :key="`y-${tick}`" class="grid" :d="`M0 ${mapY(tick)}H${W}`" />
           <path v-for="tick in xTicks" :key="`x-${tick}`" class="grid minor" :d="`M${mapX(tick)} 0V${H}`" />
+
+          <path
+            v-if="metric === 'vowels' && compareMode && pathData[0]?.[0] && pathData[1]?.[0]"
+            class="vowel-link"
+            :d="`M${mapX(pathData[0][0][0]).toFixed(2)},${mapY(pathData[0][0][1]).toFixed(2)} L${mapX(pathData[1][0][0]).toFixed(2)},${mapY(pathData[1][0][1]).toFixed(2)}`"
+          />
 
           <template v-if="metric !== 'vowels'">
             <path
@@ -184,9 +200,9 @@ const source = computed(() =>
             <span
               v-for="(hz, j) in peaks.slice(0, 5)"
               :key="'f-' + i + '-' + j"
-              :class="['marker-pill', 'formant-pill', seriesClass(i), { 'row-b': i > 0 }]"
+              :class="['marker-pill', 'formant-pill', seriesClass(i), { 'row-b': i === 1, 'row-c': i === 2 }]"
               :style="{ left: (mapX(hz) / W) * 100 + '%' }"
-              :title="`共振峰 F${j + 1} · ${Math.round(hz)} Hz`"
+              :title="`${compareMode ? seriesLabel(i) : ''}共振峰 F${j + 1} · ${Math.round(hz)} Hz`"
             >
               F{{ j + 1 }}
             </span>
@@ -220,7 +236,7 @@ const source = computed(() =>
                 left: (mapX(points[0][0]) / W) * 100 + '%',
                 top: (mapY(points[0][1]) / H) * 100 + '%',
               }"
-              :title="`F1 ${points[0][1]} Hz · F2 ${points[0][0]} Hz`"
+              :title="`${compareMode ? seriesLabel(i) : ''}F1 ${points[0][1]} Hz · F2 ${points[0][0]} Hz`"
             />
           </div>
         </template>
@@ -244,7 +260,7 @@ const source = computed(() =>
           :class="seriesClass(i)"
           :data-peak-count="peaks.length"
         >
-          {{ compareMode ? (i ? 'B ' : 'A ') : ''
+          {{ compareMode ? seriesLabel(i) : ''
           }}{{ peaks.map((hz, j) => `F${j + 1} ${Math.round(hz)}`).join(' · ')
           }}{{ peaks.length ? ' Hz' : '暂无共振峰' }}
           <template v-if="shownZeros[i]?.length">
@@ -296,9 +312,9 @@ const source = computed(() =>
   border-radius: 3px;
   font-size: 0.75rem;
   font-weight: 600;
-  color: var(--warning, #b45309);
-  background: color-mix(in srgb, var(--warning, #b45309) 14%, transparent);
-  border: 1px solid color-mix(in srgb, var(--warning, #b45309) 36%, transparent);
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 14%, transparent);
+  border: 1px solid color-mix(in srgb, var(--warning) 36%, transparent);
 }
 
 .series-key {
@@ -316,6 +332,10 @@ const source = computed(() =>
 
 .series-key .peer {
   border-top-style: dashed;
+}
+
+.series-key .morph {
+  border-top-style: solid;
 }
 
 .plot-body {
@@ -370,8 +390,25 @@ const source = computed(() =>
   color: var(--chart-peer);
 }
 
+.morph {
+  color: var(--teal);
+}
+
 .curve.peer {
   stroke-dasharray: 5 3;
+}
+
+.curve.morph {
+  stroke-width: calc(var(--chart-line) + 0.5px);
+}
+
+.vowel-link {
+  fill: none;
+  stroke: var(--muted);
+  stroke-width: 1.25;
+  stroke-dasharray: 4 3;
+  opacity: 0.72;
+  vector-effect: non-scaling-stroke;
 }
 
 .series-area {
@@ -387,7 +424,7 @@ const source = computed(() =>
 }
 
 .zero-guide {
-  stroke: var(--warning, #c2410c);
+  stroke: var(--warning);
   stroke-dasharray: 4 2.5;
   stroke-width: 1.15;
   opacity: 0.85;
@@ -396,7 +433,7 @@ const source = computed(() =>
 .marker-pill {
   position: absolute;
   pointer-events: auto;
-  font: 700 8px/1 var(--font-mono, monospace);
+  font: 700 8px/1 var(--font-mono);
   padding: 1.5px 3.5px;
   border-radius: 2.5px;
   white-space: nowrap;
@@ -414,14 +451,18 @@ const source = computed(() =>
   top: 15px;
 }
 
+.formant-pill.row-c {
+  top: 28px;
+}
+
 .zero-pill {
   display: inline-flex;
   align-items: center;
   gap: 2px;
   transform: translate(-50%, -100%);
-  color: var(--warning, #c2410c);
+  color: var(--warning);
   background: color-mix(in srgb, var(--chart-panel) 92%, transparent);
-  border: 1px dashed var(--warning, #c2410c);
+  border: 1px dashed var(--warning);
 }
 
 .zero-pill b {
@@ -435,7 +476,7 @@ const source = computed(() =>
 }
 
 .zero-readout {
-  color: var(--warning, #c2410c);
+  color: var(--warning);
 }
 
 .ticks {

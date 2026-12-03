@@ -46,6 +46,84 @@ export function timelineGap(clip: NleClip, otherClips: readonly NleClip[]): { st
   return { start, end };
 }
 
+export interface MagneticSnapResult {
+  snappedSmp: number;
+  guideSmp: number | null;
+}
+
+/**
+ * Magnetic snap to playhead and all non-moving clips' start/end edges across tracks.
+ * Returns the closest target within `thresholdSmp` (testing both leading and trailing edge of the dragged span).
+ */
+export function findMagneticSnap(
+  candidateStartSmp: number,
+  spanDurationSmp: number,
+  playheadSmp: number,
+  otherClips: readonly NleClip[],
+  thresholdSmp: number,
+): MagneticSnapResult {
+  if (thresholdSmp <= 0) return { snappedSmp: candidateStartSmp, guideSmp: null };
+  const anchors = new Set<number>([0, playheadSmp]);
+  for (const clip of otherClips) {
+    anchors.add(clip.startSmp);
+    anchors.add(clip.endSmp);
+  }
+  const candidateEndSmp = candidateStartSmp + spanDurationSmp;
+  let bestDelta = 0;
+  let bestDist = thresholdSmp + 1;
+  let bestGuide: number | null = null;
+
+  for (const anchor of anchors) {
+    const startDist = Math.abs(anchor - candidateStartSmp);
+    if (startDist < bestDist) {
+      bestDist = startDist;
+      bestDelta = anchor - candidateStartSmp;
+      bestGuide = anchor;
+    }
+    if (spanDurationSmp > 0) {
+      const endDist = Math.abs(anchor - candidateEndSmp);
+      if (endDist < bestDist && anchor - spanDurationSmp >= 0) {
+        bestDist = endDist;
+        bestDelta = anchor - candidateEndSmp;
+        bestGuide = anchor;
+      }
+    }
+  }
+
+  if (bestGuide === null || bestDist > thresholdSmp) {
+    return { snappedSmp: Math.max(0, candidateStartSmp), guideSmp: null };
+  }
+  return {
+    snappedSmp: Math.max(0, candidateStartSmp + bestDelta),
+    guideSmp: bestGuide,
+  };
+}
+
+/**
+ * Check if moving a set of clips by `deltaSmp` (with optional lane reassignment on the primary clip)
+ * causes any overlap against stationary clips. Returns the first colliding clip, or undefined if free.
+ */
+export function detectMoveCollision(
+  movingOriginals: readonly NleClip[],
+  stationaryClips: readonly NleClip[],
+  deltaSmp: number,
+  primaryOverride?: { track: NleClip['track']; visualLane?: number },
+): NleClip | undefined {
+  for (let i = 0; i < movingOriginals.length; i++) {
+    const orig = movingOriginals[i];
+    const startSmp = orig.startSmp + deltaSmp;
+    const endSmp = orig.endSmp + deltaSmp;
+    if (startSmp < 0) return orig;
+    const candidate: NleClip = i === 0 && primaryOverride
+      ? { ...orig, track: primaryOverride.track, visualLane: primaryOverride.visualLane, startSmp, endSmp }
+      : { ...orig, startSmp, endSmp };
+    for (const other of stationaryClips) {
+      if (overlapsTimeline(candidate, other)) return other;
+    }
+  }
+  return undefined;
+}
+
 export function textSplitSamples(clip: NleClip, syllables: readonly Syllable[]) {
   const sourceEnd = clip.sourceStartSmp + clip.endSmp - clip.startSmp;
   const boundaries = new Set<number>();

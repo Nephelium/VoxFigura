@@ -63,7 +63,7 @@ const props = withDefaults(defineProps<{
   beatMap?: BeatChange[];
   meters?: MeterChange[];
   originSmp?: number;
-  lyricTimes?: { id: string; text: string; start: number; end: number }[];
+  lyricTimes?: { id: string; rowId?: string; text: string; start: number; end: number; phonationBadge?: string }[];
   pitchReference?: readonly { t_smp: number; f0_hz: number }[];
   referenceOrigin?: number;
   synthF0Points?: readonly SynthF0Point[];
@@ -114,6 +114,7 @@ const emit = defineEmits<{
   removeEvent: [id: string];
   transpose: [semitones: number];
   voiceControls: [rowId: string, noteIndex: number, anchor: HTMLButtonElement];
+  phonationControls: [rowId: string, anchor: HTMLElement];
   duration: [rowId: string, note: number, beats: number];
   strike: [midi: number, assign: boolean];
   previewPitch: [midi: number];
@@ -1077,8 +1078,19 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
       >
         <i v-for="(beat, index) in expressiveBeats" :key="index" class="tempo-beat" :class="{ measure: beat.measure }" :style="{ left: beat.x + 'px' }" />
         <span v-for="(position, index) in measureLabels" :key="index" :style="{ left: position + 'px' }">{{ index + 1 }}</span>
-        <div v-if="lyricTimes?.length" class="sung-tier" aria-label="实际演唱字界">
-          <div v-for="word in lyricTimes" :key="word.id" class="phone-span" :style="{ left: x(word.start) + 'px', width: Math.max(1, x(word.end - word.start)) + 'px' }" :title="'演唱字界 · ' + word.text">{{ word.text }}</div>
+        <div v-if="lyricTimes?.length" class="sung-tier" aria-label="实际演唱字界" @pointerdown.stop @click.stop>
+          <div
+            v-for="word in lyricTimes"
+            :key="word.id"
+            class="phone-span sung-word-span"
+            :class="{ 'is-clickable': Boolean(word.rowId), 'has-phonation': Boolean(word.phonationBadge) }"
+            :style="{ left: x(word.start) + 'px', width: Math.max(1, x(word.end - word.start)) + 'px' }"
+            :title="word.rowId ? `演唱字界 · ${word.text} · 点击微调发声类型` : `演唱字界 · ${word.text}`"
+            @click.stop="word.rowId && emit('phonationControls', word.rowId, $event.currentTarget as HTMLElement)"
+          >
+            <span class="sung-word-text">{{ word.text }}</span>
+            <span v-if="word.phonationBadge" class="phonation-badge" translate="no">{{ word.phonationBadge }}</span>
+          </div>
         </div>
         <div v-if="phones?.length" class="phone-tier" aria-label="音素" @pointerdown.stop @click.stop>
           <div
@@ -1086,8 +1098,9 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :key="phone.rowId + ':' + phone.index"
             class="phone-span ipa editable-phone"
             :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
-            :title="locked ? phone.ipa : `${phone.ipa} · 双击直接修改音素`"
+            :title="locked ? phone.ipa : `${phone.ipa} · 单击微调发声类型 · 双击修改音素`"
             translate="no"
+            @click.stop="emit('phonationControls', phone.rowId, $event.currentTarget as HTMLElement)"
             @dblclick.stop.prevent="beginPhoneEdit(phone)"
           >{{ phone.ipa }}</div>
           <input
@@ -1452,6 +1465,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   height: var(--note-block-height);
   display: flex;
   align-items: center;
+  gap: 3px;
   line-height: 1;
   padding: 0 3px;
   border: 1px solid var(--border);
@@ -1461,6 +1475,32 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   font-size: min(0.91rem, calc((var(--note-block-height) - 2px) * 0.74));
   white-space: nowrap;
   overflow: hidden;
+}
+.sung-word-span.is-clickable,
+.editable-phone {
+  cursor: pointer;
+}
+.sung-word-span.is-clickable:hover,
+.editable-phone:hover {
+  border-color: color-mix(in srgb, var(--violet) 68%, var(--border));
+  background: color-mix(in srgb, var(--violet) 15%, var(--panel));
+}
+.sung-word-span.has-phonation {
+  border-color: color-mix(in srgb, var(--violet) 64%, var(--border));
+  background: color-mix(in srgb, var(--violet) 16%, var(--panel));
+}
+.sung-word-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.phonation-badge {
+  flex-shrink: 0;
+  padding: 0 3px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--violet) 22%, transparent);
+  color: var(--violet);
+  font-size: 0.76em;
+  font-weight: 600;
 }
 .phone-boundary {
   position: absolute;

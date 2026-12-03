@@ -107,6 +107,28 @@ export function computeClipTransitionState(
   return null;
 }
 
+let glitchScratchCanvas: HTMLCanvasElement | null = null;
+let glitchContentCanvas: HTMLCanvasElement | null = null;
+
+function ensureScratchCanvas(
+  slot: 'backdrop' | 'content',
+  width: number,
+  height: number,
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  let canvas = slot === 'backdrop' ? glitchScratchCanvas : glitchContentCanvas;
+  if (!canvas) {
+    canvas = document.createElement('canvas');
+    if (slot === 'backdrop') glitchScratchCanvas = canvas;
+    else glitchContentCanvas = canvas;
+  }
+  if (canvas.width !== width || canvas.height !== height) {
+    canvas.width = width;
+    canvas.height = height;
+  }
+  return canvas;
+}
+
 /**
  * Render `drawContent()` wrapped in one of the 9 Canvas 2D transitions.
  * Coordinates operate in stage logical space (`0..w`, `0..h`).
@@ -230,25 +252,64 @@ export function renderWithCanvasTransition(
       const frameBucket = Math.floor(p * 18);
       const rng = mulberry32(seed + frameBucket * 97);
       const jitterMag = Math.sin(p * Math.PI) * 76;
-      for (let b = 0; b < bands; b++) {
-        const dx = (rng() - 0.5) * 2 * jitterMag;
-        const showBand = rng() < clamp01(p * 1.3);
-        if (!showBand) continue;
-        ctx.save();
-        ctx.beginPath();
-        ctx.rect(0, b * bandH, w, bandH + 1);
-        ctx.clip();
-        ctx.translate(dx, 0);
-        ctx.globalAlpha *= clamp01(0.45 + p * 0.55);
-        drawContent();
-        // Occasional subtle chromatic bar tint
-        if (Math.abs(dx) > jitterMag * 0.55) {
-          ctx.globalCompositeOperation = 'screen';
-          ctx.fillStyle = b % 2 === 0 ? 'rgba(56,189,248,0.18)' : 'rgba(244,114,182,0.18)';
-          ctx.fillRect(0, b * bandH, w, bandH);
+      // Render drawContent once into a reused offscreen scratch canvas so hit-box collection
+      // and heavy layer drawing never repeat 8x per frame.
+      const scratch = ensureScratchCanvas('backdrop', ctx.canvas.width || w, ctx.canvas.height || h);
+      const sctx = scratch?.getContext('2d');
+      const contentCanvas = ensureScratchCanvas('content', ctx.canvas.width || w, ctx.canvas.height || h);
+      const cctx = contentCanvas?.getContext('2d');
+      if (scratch && sctx && contentCanvas && cctx) {
+        const curTransform = ctx.getTransform();
+        sctx.setTransform(1, 0, 0, 1, 0, 0);
+        sctx.clearRect(0, 0, scratch.width, scratch.height);
+        sctx.drawImage(ctx.canvas, 0, 0);
+        cctx.setTransform(1, 0, 0, 1, 0, 0);
+        cctx.clearRect(0, 0, contentCanvas.width, contentCanvas.height);
+        {
+          ctx.save();
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+          ctx.setTransform(curTransform);
+          drawContent();
+          cctx.drawImage(ctx.canvas, 0, 0);
+          // Restore original backdrop before compositing glitched bands
+          ctx.setTransform(1, 0, 0, 1, 0, 0);
+          ctx.clearRect(0, 0, ctx.canvas.width, ctx.canvas.height);
+          ctx.drawImage(scratch, 0, 0);
+          ctx.restore();
+          const sxScale = contentCanvas.width / w;
+          const syScale = contentCanvas.height / h;
+          for (let b = 0; b < bands; b++) {
+            const dx = (rng() - 0.5) * 2 * jitterMag;
+            const showBand = rng() < clamp01(p * 1.3);
+            if (!showBand) continue;
+            const sy = b * bandH * syScale;
+            const sh = (bandH + 1) * syScale;
+            ctx.save();
+            ctx.setTransform(1, 0, 0, 1, 0, 0);
+            ctx.globalAlpha *= clamp01(0.45 + p * 0.55);
+            ctx.drawImage(
+              contentCanvas,
+              0, sy, contentCanvas.width, sh,
+              dx * sxScale, sy, contentCanvas.width, sh,
+            );
+            if (Math.abs(dx) > jitterMag * 0.55) {
+              ctx.globalCompositeOperation = 'screen';
+              ctx.fillStyle = b % 2 === 0 ? 'rgba(56,189,248,0.18)' : 'rgba(244,114,182,0.18)';
+              ctx.fillRect(0, sy, contentCanvas.width, sh);
+            }
+            ctx.restore();
+          }
+          break;
         }
-        ctx.restore();
       }
+      // Fallback for headless/mock canvas without offscreen DOM support (single drawContent call)
+      const dx = (rng() - 0.5) * 2 * jitterMag;
+      ctx.save();
+      ctx.translate(dx, 0);
+      ctx.globalAlpha *= clamp01(0.45 + p * 0.55);
+      drawContent();
+      ctx.restore();
       break;
     }
 

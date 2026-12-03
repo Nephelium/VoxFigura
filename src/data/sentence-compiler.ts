@@ -1,4 +1,4 @@
-import { englishAbbreviationEnd, looksLikeBareIpaToken } from '@vocalcut/g2p';
+import { englishAbbreviationEnd, looksLikeBareIpaToken, stripMandarinParenAnnotations } from '@vocalcut/g2p';
 import { msToSamples, type Clip } from '@vocalcut/core';
 
 export type SentenceLanguage = 'zh' | 'en' | 'ja' | 'zh_en' | 'rule';
@@ -37,8 +37,9 @@ function shouldSplitAsciiDot(text: string, dotIndex: number, fragmentSoFar: stri
   // Decimals / versions like 3.14 or v2.0
   if (/\d/u.test(prev) && /\d/u.test(next)) return false;
 
-  // Embedded dot directly inside identifier / initialism like U.S.A. or foo.bar
-  if (/[A-Za-z0-9]/u.test(next)) return false;
+  // Embedded dot directly inside identifier, initialism, or bare IPA syllable boundary
+  // (e.g. `U.S.A.`, `foo.bar`, `pʰa.ɕi`, `ˈnɔ.ˈməl`, `a.ə`) -> keep in the same sentence (0 ms syllable break).
+  if (!/\p{Script=Han}/u.test(next) && /[\p{L}\p{N}\p{M}ˈˌʰʱʷʲˠˤ˞̚ʼⁿˡ]/u.test(next)) return false;
 
   // Ellipsis `...` at top level acts as a real pause boundary.
   if (next === '.' || prev === '.') return true;
@@ -170,16 +171,19 @@ export function classifySentenceLanguage(sentence: string): SentenceLanguage {
     return 'rule';
   }
 
-  const tokens = sentence
+  // Strip valid inline Hanzi reading/tone annotations like `不（bu2）` / `行(háng)` before language detection
+  const cleaned = stripMandarinParenAnnotations(sentence);
+
+  const tokens = cleaned
     .split(/[\s,，、：:;；.!?。！？…()（）"“”‘’《》「」]+/u)
     .filter(Boolean);
   if (tokens.some((tok) => looksLikeBareIpaToken(tok))) {
     return 'rule';
   }
 
-  const hasKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(sentence);
-  const hasHan = /\p{Script=Han}/u.test(sentence);
-  const hasLatin = /\p{Script=Latin}/u.test(sentence);
+  const hasKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(cleaned);
+  const hasHan = /\p{Script=Han}/u.test(cleaned);
+  const hasLatin = /\p{Script=Latin}/u.test(cleaned);
 
   if (hasKana && !hasLatin) return 'ja';
   if (hasHan && !hasKana && !hasLatin) return 'zh';

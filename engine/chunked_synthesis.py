@@ -395,24 +395,64 @@ def predict_ipa2tract_chunked(
     from m33_onnx_runtime import is_ipa2tract_m33_session
 
     if is_ipa2tract_m33_session(sess):
+        from m33_onnx_runtime import denormalize_m33, m27_dpa_to_m33_phys, m33_phys_to_m27_dpa, normalize_m33
+        from onnx_inference import ensure_pure_numpy_imports
+
+        ensure_pure_numpy_imports()
+        from kf_ipa_synth.m27_contract import denormalize_m27, normalize_m27
+
         c121 = _adapt_ipa_cond_dim(c, 121)
         x_base_33 = np.zeros((bsz, n_frames, 33), dtype=np.float32)
         pin_33 = np.zeros((bsz, n_frames, 33), dtype=np.float32)
-        x_base_33[:, :, :17] = b[:, :, :17]
-        x_base_33[:, :, 20] = b[:, :, 17]
-        x_base_33[:, :, 21:26] = b[:, :, 18:23]
-        x_base_33[:, :, 26] = b[:, :, 24]
-        x_base_33[:, :, 32] = b[:, :, 25]
-        # Map 32D phon features (c121[:,:,89:121]), pos4, and F0/voiced into cond_104
-        pf32 = c121[:, :, 89:121]
-        pos4 = np.zeros((bsz, n_frames, 4), dtype=np.float32)
-        pos4[:, :, :2] = c121[:, :, 86:88]
         f0v = np.zeros((bsz, n_frames, 2), dtype=np.float32)
-        f0v[:, :, 0] = c121[:, :, 85]
-        f0v[:, :, 1] = ((b[:, :, 17] > -0.95) & (b[:, :, 22] > 0.1)).astype(np.float32)
-        cond_104 = np.concatenate([pf32, pos4, f0v, x_base_33, pin_33], axis=-1).astype(np.float32)
+        f0_hz_batch = np.zeros((bsz, n_frames), dtype=np.float32)
+        has_ev_voiced = np.any(c121[:, :, 87] > 0.5)
+        for bi in range(bsz):
+            m27_base_norm = np.insert(b[bi], 17, c121[bi, :, 78], axis=1)
+            m27_base_dpa = denormalize_m27(m27_base_norm)
+            m33_base_phys, f0_hz_i, voiced_i = m27_dpa_to_m33_phys(m27_base_dpa)
+            x_base_33[bi] = normalize_m33(m33_base_phys)
+            f0_hz_batch[bi] = f0_hz_i
+            v_i = c121[bi, :, 87] if has_ev_voiced else voiced_i
+            f0v[bi, :, 0] = np.where(
+                v_i > 0.5,
+                np.clip(np.log2(np.maximum(20.0, f0_hz_i) / 150.0) / 2.0, -2.0, 2.0),
+                0.0,
+            ).astype(np.float32)
+            f0v[bi, :, 1] = v_i.astype(np.float32)
+
+        # Map w_mask (c121[:,:,52:78]) into pin_33 without bleeding M27 PS into M33 DP
+        w26 = np.clip(c121[:, :, 52:78], 0.0, 1.0)
+        pin_33[:, :, :17] = w26[:, :, :17]
+        pin_33[:, :, 20] = w26[:, :, 17]
+        pin_33[:, :, 21:26] = w26[:, :, 18:23]
+        pin_33[:, :, 26] = w26[:, :, 24]
+        pin_33[:, :, 32] = w26[:, :, 25]
+
+        # Verified baseline.py layout: [x_base(26), g_masked(26), w_mask(26), f0(1)@78, phase(5)@79..83, ev(4)@84..87, phon(32)@88..119, has_phon(1)@120]
+        # Convert baseline phase [u, dt_start/0.5, dt_end/0.5, log(dur/0.1)] -> M33 pos4 [prog, log(dur_ms/80), is_start, is_end]
+        pf32 = c121[:, :, 88:120]
+        prog = np.clip(c121[:, :, 79], 0.0, 1.0)
+        log_dur_80 = np.clip(c121[:, :, 82] + float(np.log(100.0 / 80.0)), -2.0, 2.0)
+        is_start = (c121[:, :, 80] <= (0.021 / 0.5)).astype(np.float32)
+        is_end = (c121[:, :, 81] <= (0.021 / 0.5)).astype(np.float32)
+        pos4 = np.stack([prog, log_dur_80, is_start, is_end], axis=-1).astype(np.float32)
+
+        expected_m33_dim = 104
+        get_inputs_fn = getattr(sess, "get_inputs", None)
+        if callable(get_inputs_fn):
+            in0_shape = get_inputs_fn()[0].shape
+            if len(in0_shape) >= 3 and isinstance(in0_shape[2], int) and in0_shape[2] == 108:
+                expected_m33_dim = 108
+        if expected_m33_dim == 108:
+            phase4 = c121[:, :, 84:88].astype(np.float32).copy()
+            if not has_ev_voiced:
+                phase4[:, :, 3] = f0v[:, :, 1]
+            cond_m33 = np.concatenate([pf32, pos4, phase4, f0v, x_base_33, pin_33], axis=-1).astype(np.float32)
+        else:
+            cond_m33 = np.concatenate([pf32, pos4, f0v, x_base_33, pin_33], axis=-1).astype(np.float32)
         out_33 = predict_ipa2tract_m33_chunked(
-            cond_104,
+            cond_m33,
             x_base_33,
             pin_33,
             articulation_spans=articulation_spans,
@@ -420,12 +460,10 @@ def predict_ipa2tract_chunked(
             max_frames=max_frames,
         )
         out_26 = np.zeros((bsz, n_frames, 26), dtype=np.float32)
-        out_26[:, :, :17] = out_33[:, :, :17]
-        out_26[:, :, 17] = out_33[:, :, 20]
-        out_26[:, :, 18:23] = out_33[:, :, 21:26]
-        out_26[:, :, 23] = b[:, :, 23]
-        out_26[:, :, 24] = out_33[:, :, 26]
-        out_26[:, :, 25] = out_33[:, :, 32]
+        for bi in range(bsz):
+            m27_out_dpa = m33_phys_to_m27_dpa(denormalize_m33(out_33[bi]), f0_hz_batch[bi])
+            m27_out_norm = normalize_m27(m27_out_dpa)
+            out_26[bi] = np.delete(m27_out_norm, 17, axis=1)
         out_blend = b + float(alpha) * (out_26 - b)
         return out_blend[0] if squeeze else out_blend
 
@@ -851,6 +889,7 @@ def synthesize_tract2vox_chunked(
         if nsf_path is None:
             raise FileNotFoundError("Tract2Vox-M33-24k 缺少配套的 tract2vox_m33_24k_nsf_params.json 配置文件")
         nsf_params = get_nsf_params(nsf_path)
+        model_ver = f"{model_ver}|nsf={nsf_path.stat().st_mtime_ns}"
         m33_n_all, f0_all, v_all = _prepare_m33_vocoder_inputs(m27, m27_phys_dpa, m33_norm_full, f0_hz_full, voiced_full)
 
     results: List[Optional[Tuple[ChunkSpec, np.ndarray, int, int]]] = [None] * len(chunks)
@@ -1000,6 +1039,7 @@ def iter_tract2vox_chunks_48k_stream(
         if nsf_path is None:
             raise FileNotFoundError("Tract2Vox-M33-24k 缺少配套的 tract2vox_m33_24k_nsf_params.json 配置文件")
         nsf_params = get_nsf_params(nsf_path)
+        model_ver = f"{model_ver}|nsf={nsf_path.stat().st_mtime_ns}"
         full_phys_dpa = None
         if m33_norm_full is None:
             lead = np.repeat(core_phys[:1], lead_frames, axis=0)

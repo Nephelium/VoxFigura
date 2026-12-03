@@ -24,6 +24,7 @@ const loadedAnnotationRecording = rememberFiles<{
 import { annotationSource, collectEditedReferencePhoneIds, referenceForClip } from './annotation-reference-context';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
+import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import { publishPanelSnapshot } from '@/data/panel-snapshots';
 import {
   getSavedCorpusDirectory, pickCorpusDirectory, readCorpusDirectory, saveCorpusDirectory,
@@ -47,6 +48,7 @@ import {
 } from '@vocalcut/core';
 import {
   IPA_LONG_PAUSE_MS,
+  IPA_SPACE_PAUSE_MS,
   japaneseKanjiReadingsFor,
   loadCmu,
   reviewText, japaneseReadingsFor, type KanaLexicon,
@@ -112,13 +114,15 @@ import {
   buildJapaneseAccentClipData,
   extractMixedProsodyRuns,
   mapProsodyRunDurationsMs,
+  mapProsodyRunPhoneDurationsMs,
   mapProsodyRunPitchToTimeline,
+  mapProsodyRunTrailingPausesMs,
   predictSpeechProsody,
   textProsodyEnabled,
 } from '@/data/prosody-model';
 import { splitTextIntoSentences, type SentenceLanguage } from '@/data/sentence-compiler';
 import { synthesizeClipBySentences } from './sentence-synthesis';
-import { RECORDED_IPA_SET_ID, ipaPoseSetRevision, ipaPoseSets, loadDefaultIpaPoses, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
+import { RECORDED_IPA_SET_ID, ipaPoseSetRevision, ipaPoseSets, isUserModifiedIpaPose, loadDefaultIpaPoses, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
 import {
   formatVowelChartLabel,
   isRoundedVowelSymbol,
@@ -904,9 +908,10 @@ async function applyModelIpaPoses(clip: Clip, stillCurrent: () => boolean): Prom
   try {
     const segments = clip.syllable_order.flatMap((id) => {
       const syllable = clip.syllables[id];
-      return syllable && resolveSyllablePoseSource(textPoseSource.value, syllable) === 'model'
-        ? syllable.segments
-        : [];
+      if (!syllable || resolveSyllablePoseSource(textPoseSource.value, syllable) !== 'model') return [];
+      return textPoseSource.value === 'auto'
+        ? syllable.segments.filter((seg) => !isUserModifiedIpaPose(seg.ipa))
+        : syllable.segments;
     });
     if (!segments.length) return stillCurrent();
     if (!['JD2', 'JD2-2D'].includes(speakerModel.value))
@@ -1147,6 +1152,7 @@ async function compileG2pToTrack(): Promise<void> {
             rateScale,
             fRef,
             selectedIpaPoseSetId.value,
+            textProsodyEnabled.value,
           );
           if (!stillCurrent()) return;
           const firstSmp = jaProsody.syllables[jaProsody.syllableOrder[0]]?.start_smp ?? 0;
@@ -1154,13 +1160,19 @@ async function compileG2pToTrack(): Promise<void> {
           const clampedPitch = sentences.length > 1
             ? clampF0PinPointsToSpan(jaProsody.pitch, firstSmp, lastSmp)
             : jaProsody.pitch;
+          const jaBadge =
+            jaProsody.prosodySource === 'neural_ja'
+              ? `Text2Prosody-Lite 日语韵律 · ${jaProsody.syllableOrder.length} 拍`
+              : jaProsody.prosodySource === 'hybrid_dur'
+                ? `Text2Prosody 时长 + 日语声调词典 · ${jaProsody.syllableOrder.length} 拍`
+                : `日语精简声调词典 · ${jaProsody.syllableOrder.length} 拍`;
           compiled = {
             syllableOrder: jaProsody.syllableOrder,
             syllables: jaProsody.syllables,
             totalSmp: jaProsody.totalSmp,
             f0Pins: clampedPitch.length >= 2 ? [{ id: `prosody-${clipId}`, points: clampedPitch }] : [],
             voqsAnchors: [],
-            badge: `日语精简声调词典 · ${jaProsody.syllableOrder.length} 拍`,
+            badge: jaBadge,
             appliedMixedProsodyRuns: 0,
             skippedVoqsSymbols: [],
           };
@@ -1584,6 +1596,12 @@ async function compileRuleSentence(
   const scopedRows: Array<{ row: ReadingRow; voqsState: ActiveVoqsState | null }> = [];
   for (const chunk of voqsReadingChunks(voqsParsed)) {
     if (!chunk.text.trim()) {
+      if (!chunk.syntheticSpace && scopedRows.length > 0) {
+        const prev = scopedRows[scopedRows.length - 1].row;
+        if (prev.language === 'ipa' && !prev.linkedToNext) {
+          prev.pause = Math.max(prev.pause, IPA_SPACE_PAUSE_MS);
+        }
+      }
       continue;
     }
     const hasKanaAndHan =
@@ -1672,31 +1690,47 @@ async function compileRuleSentence(
     prediction: MixedProsodyPrediction;
   }> = [];
   const predictedDurMsByRow = new Map<number, number>();
+  const predictedPhoneMsByRow = new Map<number, number[]>();
+  const predictedPauseMsByRow = new Map<number, number>();
   if (opts.useTextProsody) {
     const runs = extractMixedProsodyRuns(
-      speechRows.map(({ row, voqsState, userEntry, supraseg, phonemes }) => ({
-        word: row.word,
-        language: speechLangOf(row.language),
-        ipaPhones: row.language === 'ipa' ? phonemes : undefined,
-        sourceWord: row.sourceWord,
-        syllableIndex: row.syllableIndex,
-        syllableCount: row.syllableCount,
-        pause: row.pause,
-        phraseEnd: row.phraseEnd,
-        linkedToNext: row.linkedToNext,
-        eligible:
-          (row.language === 'zh' || row.language === 'en' || row.language === 'ipa') &&
-          supraseg.effectiveTone === undefined &&
-          userEntry?.toneLevels === undefined &&
-          !/[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖‿ꜛꜜ]/u.test(row.word) &&
-          !phonemes.some(usesTrialReferenceTrajectory) &&
-          phonemes.length > 0,
-        groupKey: voqsState ? `${voqsState.phonation?.symbol ?? ''}:${voqsState.larynxHeightCm ?? ''}` : 'plain',
-      })),
+      speechRows.map(({ row, voqsState, userEntry, supraseg, phonemes }) => {
+        const hasExplicitToneMark =
+          supraseg.effectiveTone !== undefined ||
+          userEntry?.toneLevels !== undefined ||
+          /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word);
+        const canPredict = !phonemes.some(usesTrialReferenceTrajectory) && phonemes.length > 0;
+        const isTonedIpaTimingOnly = row.language === 'ipa' && hasExplicitToneMark && canPredict;
+        return {
+          word: row.word,
+          language: speechLangOf(row.language),
+          ipaPhones: row.language === 'ipa' ? phonemes : undefined,
+          ipaTone: isTonedIpaTimingOnly ? (supraseg.effectiveTone ?? userEntry?.toneLevels) : undefined,
+          ipaTimingOnly: isTonedIpaTimingOnly || undefined,
+          sourceWord: row.sourceWord,
+          explicitAnnotation: row.explicitAnnotation,
+          syllableIndex: row.syllableIndex,
+          syllableCount: row.syllableCount,
+          pause: row.pause,
+          phraseEnd: row.phraseEnd,
+          linkedToNext: row.linkedToNext,
+          eligible:
+            ((row.language === 'zh' || row.language === 'en' || row.language === 'ipa') &&
+              !hasExplicitToneMark &&
+              canPredict) ||
+            isTonedIpaTimingOnly,
+          groupKey: voqsState ? `${voqsState.phonation?.symbol ?? ''}:${voqsState.larynxHeightCm ?? ''}` : 'plain',
+        };
+      }),
     );
     if (runs.length > 0) {
       const settled = await Promise.allSettled(
         runs.map((run) => {
+          if (run.ipaSyllables?.length) {
+            return predictSpeechProsody(run.text, opts.speaker, opts.rateScale, 'ipa', undefined, {
+              ipaSyllables: run.ipaSyllables,
+            });
+          }
           if (run.text.includes('[')) {
             return predictSpeechProsody(run.text, opts.speaker, opts.rateScale, 'auto');
           }
@@ -1712,9 +1746,9 @@ async function compileRuleSentence(
         if (result.status !== 'fulfilled') return;
         const run = runs[runIdx];
         const prediction = result.value;
-        const runSlice = speechRows.slice(run.startIndex, run.endIndex).map((s) => s.row);
+        const runSlice = speechRows.slice(run.startIndex, run.endIndex);
         const mappedDurs = mapProsodyRunDurationsMs(
-          runSlice,
+          runSlice.map((s) => s.row),
           prediction,
           naturalDurationWeightsMs.slice(run.startIndex, run.endIndex),
         );
@@ -1723,7 +1757,32 @@ async function compileRuleSentence(
             predictedDurMsByRow.set(run.startIndex + offset, ms);
           });
         }
-        mixedProsodyByRun.push({ run, prediction });
+        const mappedPhones = mapProsodyRunPhoneDurationsMs(
+          runSlice.map((s) => ({
+            sourceWord: s.row.sourceWord,
+            syllableIndex: s.row.syllableIndex,
+            syllableCount: s.row.syllableCount,
+            phonemeCount: s.phonemes.length,
+          })),
+          prediction,
+        );
+        if (mappedPhones) {
+          mappedPhones.forEach((pMs, offset) => {
+            if (pMs) predictedPhoneMsByRow.set(run.startIndex + offset, pMs);
+          });
+        }
+        const mappedPauses = mapProsodyRunTrailingPausesMs(
+          runSlice.map((s) => s.row),
+          prediction,
+        );
+        if (mappedPauses) {
+          mappedPauses.forEach((pMs, offset) => {
+            if (pMs > 0) predictedPauseMsByRow.set(run.startIndex + offset, pMs);
+          });
+        }
+        if (!run.timingOnly) {
+          mixedProsodyByRun.push({ run, prediction });
+        }
       });
     }
   }
@@ -1731,7 +1790,7 @@ async function compileRuleSentence(
   speechRows.forEach(({ row, voqsState, userEntry, supraseg, phonemes, gapMs }, idx) => {
     const sid = `syl_${String(idx + 1).padStart(2, '0')}`;
     cumulativeStepOffsetSt += supraseg.stepOffsetSt;
-    const phoneDurations = phoneDurationsList[idx];
+    const phoneDurations = predictedPhoneMsByRow.get(idx) ?? phoneDurationsList[idx];
     const predictedMs = predictedDurMsByRow.get(idx);
     const floorMs = phonemes.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 12 : 15), 0);
     const durMs = userEntry?.preferredDurationMs
@@ -1821,7 +1880,11 @@ async function compileRuleSentence(
       state: voqsState,
     });
 
-    curSmp = endSmp + msToSamples(gapMs * opts.rateScale);
+    const predictedGapMs = predictedPauseMsByRow.get(idx) ?? 0;
+    const scaledRuleGapMs = gapMs * opts.rateScale;
+    const effectiveScaledGapMs =
+      row.linkedToNext || supraseg.linkedAfter ? 0 : Math.min(380, Math.max(scaledRuleGapMs, predictedGapMs));
+    curSmp = endSmp + msToSamples(effectiveScaledGapMs);
     if (row.phraseEnd) cumulativeStepOffsetSt = 0;
   });
 
@@ -4031,16 +4094,74 @@ async function toggleTransportPlay(): Promise<void> {
 }
 
 const sendingAudio = ref(false);
-// T-05 & T-45: Teleport floating popovers (Send Audio menu & Multi-Language Dictionary menu)
-const sendMenuOpen = ref(false);
-const sendMenuBtnRef = ref<HTMLButtonElement | null>(null);
-const sendMenuFloatingRef = ref<HTMLDivElement | null>(null);
-const sendMenuStyle = ref<Record<string, string>>({});
-
+// T-45: Teleport floating popover (Multi-Language Dictionary menu)
 const dictMenuOpen = ref(false);
 const dictMenuBtnRef = ref<HTMLButtonElement | null>(null);
 const dictMenuFloatingRef = ref<HTMLDivElement | null>(null);
 const dictMenuStyle = ref<ReturnType<typeof positionDictionaryPopover>>({});
+
+const annotationSendItems = computed<SendAudioMenuItem[]>(() => {
+  const busy = sendingAudio.value || compilingText.value;
+  return [
+    {
+      id: 'studio',
+      label: returnSource.value?.origin ? '送回剪辑原片段' : '发送到剪辑',
+      icon: 'stage',
+      disabled: busy,
+    },
+    {
+      id: 'arranger',
+      label: '发送到编曲工作台',
+      icon: 'piano',
+      disabled: busy,
+    },
+    {
+      id: 'mixer',
+      label: '发送到发声调音台（单人调制）',
+      icon: 'sliders',
+      dividerBefore: true,
+      disabled: busy,
+    },
+    {
+      id: 'mixerA',
+      label: '发送到发声调音台 · 说话人 A',
+      icon: 'sliders',
+      badge: 'A',
+      disabled: busy,
+    },
+    {
+      id: 'mixerB',
+      label: '发送到发声调音台 · 说话人 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled: busy,
+    },
+    {
+      id: 'continuumA',
+      label: '发送到连续统端点 A',
+      icon: 'sliders',
+      badge: 'A',
+      dividerBefore: true,
+      disabled: busy,
+    },
+    {
+      id: 'continuumB',
+      label: '发送到连续统端点 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled: busy,
+    },
+  ];
+});
+
+function onSelectAnnotationSend(target: string): void {
+  dictMenuOpen.value = false;
+  if (target === 'arranger') {
+    openAnnotationInArranger();
+    return;
+  }
+  void sendAnnotationAudio(target as AudioDestination);
+}
 
 watchEffect((onCleanup) => {
   const button = dictMenuBtnRef.value;
@@ -4060,49 +4181,13 @@ watchEffect((onCleanup) => {
   });
 }, { flush: 'post' });
 
-function toggleSendAudioMenu(): void {
-  if (sendMenuOpen.value) {
-    sendMenuOpen.value = false;
-    return;
-  }
-  dictMenuOpen.value = false;
-  const btn = sendMenuBtnRef.value;
-  if (btn) {
-    const rect = btn.getBoundingClientRect();
-    const scale = Math.max(0.5, getCurrentPageScale());
-    const vw = window.innerWidth / scale;
-    const vh = window.innerHeight / scale;
-    const menuW = 196;
-    const left = Math.max(8, Math.min(vw - menuW - 8, rect.right / scale - menuW));
-    let top = rect.bottom / scale + 6;
-    if (top + 214 > vh) top = Math.max(8, rect.top / scale - 220);
-    sendMenuStyle.value = {
-      left: `${Math.round(left)}px`,
-      top: `${Math.round(top)}px`,
-      minWidth: `${menuW}px`,
-      maxHeight: `${Math.max(140, Math.round(vh - 16))}px`,
-    };
-  }
-  sendMenuOpen.value = true;
-}
-
 function toggleDictMenu(): void {
-  if (dictMenuOpen.value) {
-    dictMenuOpen.value = false;
-    return;
-  }
-  sendMenuOpen.value = false;
-  dictMenuOpen.value = true;
+  dictMenuOpen.value = !dictMenuOpen.value;
 }
 
 function onGlobalPopoverDown(e: PointerEvent): void {
   const t = e.target as HTMLElement | null;
   if (t?.closest('#vcSelectMenu')) return;
-  if (sendMenuOpen.value) {
-    if (!sendMenuFloatingRef.value?.contains(t) && !sendMenuBtnRef.value?.contains(t)) {
-      sendMenuOpen.value = false;
-    }
-  }
   if (dictMenuOpen.value) {
     if (!dictMenuFloatingRef.value?.contains(t) && !dictMenuBtnRef.value?.contains(t)) {
       dictMenuOpen.value = false;
@@ -4122,8 +4207,7 @@ function onSynthesisPageKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     return;
   }
-  if (sendMenuOpen.value || dictMenuOpen.value) {
-    sendMenuOpen.value = false;
+  if (dictMenuOpen.value) {
     dictMenuOpen.value = false;
     e.preventDefault();
     return;
@@ -4585,10 +4669,11 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       return phone?.params ? { ...frame, params: [...phone.params] } : frame;
     }) : renderedFrames);
     const label = clip.source?.lyrics?.slice(0, 25) || recording?.raw.name.replace(/\.wav$/i,'') || '标注音频';
-    const textGridForTarget = target === 'mixer'
+    const isMixerTarget = target === 'mixer' || target === 'mixerA' || target === 'mixerB';
+    const textGridForTarget = isMixerTarget
       ? (recording?.uploadedTextGrid ?? buildClipTextGridForHandoff(clip, duration))
       : undefined;
-    const alignmentTextForTarget = target === 'mixer'
+    const alignmentTextForTarget = isMixerTarget
       ? (g2pText.value.trim() || clip.source?.lyrics?.trim() || undefined)
       : undefined;
     sendWorkspaceAudio(target, {
@@ -4917,20 +5002,15 @@ onBeforeUnmount(() => {
         <SpeakerReferenceSelect v-if="annotationRenderMode === 'neural'" class="rm-speaker-reference" />
         <span v-else class="muted" title="VTL 物理声管运行在本机 CPU">CPU</span>
 
-        <button
-          ref="sendMenuBtnRef"
-          type="button"
-          class="btn sm"
-          :class="{ active: sendMenuOpen }"
+        <SendAudioMenu
+          :items="annotationSendItems"
           :disabled="sendingAudio"
-          aria-haspopup="menu"
-          :aria-expanded="sendMenuOpen"
-          @click="toggleSendAudioMenu"
-        >
-          <IconSvg name="send" :size="12" />
-          <span>{{ sendingAudio ? '发送中…' : '发送音频' }}</span>
-          <IconSvg name="chevron-down" :size="11" />
-        </button>
+          :busy="sendingAudio"
+          busy-label="发送中…"
+          size="sm"
+          align="right"
+          @select="onSelectAnnotationSend"
+        />
 
         <button
           type="button"
@@ -5731,8 +5811,8 @@ onBeforeUnmount(() => {
               type="text"
               class="inp rm-g2p-inp notranslate"
               translate="no"
-              placeholder="输入中/英/日、[IPA¹²³ / ˥˩]（国际音标须加方括号，已支持多数附加符号、少部分待适配）或 {3V̤ ... 3V̤}"
-              title='国际音标必须放在方括号 [...] 中（目前已支持大多数附加符号，尚有少部分待适配）；VoQS 内若要输入中/英/日原词而非国际音标，可用英文双引号包住，例如 [a {F "falsetto" F}]、[a {F "你好" F}]、[a {F "こんにちは" F}]'
+              placeholder="输入中/英/日（日语支持 あ＼め / 桜(0) / こころ(LHL) 高低核）、[IPA¹²³ / ˥˩] 或 {3V̤ ... 3V̤}"
+              title='国际音标须放在方括号 [...] 中；日语默认查词典并走 Text2Prosody 韵律，亦可用降核符(あ＼め / はし↘)、数字型(雨(1) / 桜(0))或逐拍高低(こころ(LHL))手动定核；VoQS 内输入中/英/日原词请加英文双引号，如 {F "falsetto" F}、{F "你好" F}、{W "こんにちは" W}'
               @keydown.enter="compileG2pToTrack"
             />
           </div>
@@ -5755,9 +5835,9 @@ onBeforeUnmount(() => {
           </button>
 
           <CustomSelect v-model="textPoseSource" :options="textPoseOptions" size="xs"
-            aria-label="文本合成构型" title="自动切换（推荐）：中英日等文本使用模型默认构型，[IPA] 使用当前 IPA 构型，混排自动按段切换；也可手动固定为模型默认构型或当前 IPA 构型" />
+            aria-label="文本合成构型" title="自动切换（推荐）：未手动修改的文本与 [IPA] 均使用模型默认构型以保持自然声道流形，在时间轴手改或自定义构型方案中修改/保护的音素会自动按个人构型参与合成；也可手动固定为模型默认构型或当前 IPA 构型" />
           <CustomSelect v-model="speechRate" :options="speechRateOptions" size="xs"
-            aria-label="合成语速" title="切换语速后立即缩放当前合成轨时长，并在编译入轨时作用于中英文韵律与规则合成" />
+            aria-label="合成语速" title="切换语速后立即缩放当前合成轨时长，并在编译入轨时作用于中英日韵律与规则合成" />
           <button v-if="hasKanaPlaceholders" type="button" class="btn xs" @click="convertLegacyKana">假名转 IPA</button>
           <button type="button" class="btn xs primary" :disabled="compilingText" @click="compileG2pToTrack">
             <IconSvg name="send" :size="11" />
@@ -5814,62 +5894,6 @@ onBeforeUnmount(() => {
 
     <!-- Teleported Floating Menus & Modals -->
     <Teleport to="body">
-      <!-- Send Audio Floating Menu -->
-      <div
-        v-if="sendMenuOpen"
-        ref="sendMenuFloatingRef"
-        class="rm-teleport-menu panel"
-        :style="sendMenuStyle"
-        role="menu"
-        aria-label="发送音频目标菜单"
-      >
-        <button
-          type="button"
-          class="rm-menu-item"
-          :disabled="sendingAudio || compilingText"
-          @click="sendMenuOpen = false; void sendAnnotationAudio('studio')"
-        >
-          <IconSvg name="stage" :size="13" />
-          <span>{{ returnSource?.origin ? '送回剪辑原片段' : '发送到剪辑' }}</span>
-        </button>
-        <button
-          type="button"
-          class="rm-menu-item"
-          :disabled="sendingAudio || compilingText"
-          @click="sendMenuOpen = false; void sendAnnotationAudio('mixer')"
-        >
-          <IconSvg name="sliders" :size="13" />
-          <span>发送到发声调音台</span>
-        </button>
-        <button
-          type="button"
-          class="rm-menu-item"
-          :disabled="compilingText || sendingAudio"
-          @click="sendMenuOpen = false; openAnnotationInArranger()"
-        >
-          <IconSvg name="piano" :size="13" />
-          <span>发送到编曲工作台</span>
-        </button>
-        <button
-          type="button"
-          class="rm-menu-item"
-          :disabled="sendingAudio || compilingText"
-          @click="sendMenuOpen = false; void sendAnnotationAudio('continuumA')"
-        >
-          <IconSvg name="sliders" :size="13" />
-          <span>发送到连续统端点 A</span>
-        </button>
-        <button
-          type="button"
-          class="rm-menu-item"
-          :disabled="sendingAudio || compilingText"
-          @click="sendMenuOpen = false; void sendAnnotationAudio('continuumB')"
-        >
-          <IconSvg name="sliders" :size="13" />
-          <span>发送到连续统端点 B</span>
-        </button>
-      </div>
-
       <!-- Multi-Language Dictionary & Personal Lexicon Popover -->
       <div
         v-if="dictMenuOpen"

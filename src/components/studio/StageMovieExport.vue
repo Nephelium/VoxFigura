@@ -1,5 +1,6 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { isStageAudioTrack, mixStageTrackSettings, readTimeline } from './nle-timeline';
 import { visualLimit } from './stage-scene';
@@ -9,7 +10,7 @@ import { movieFormat, recordStageMovie } from './stage-movie';
 import { triggerDownload } from '@/components/modals/download';
 import IconSvg from '@/components/common/IconSvg.vue';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
-import { mixTimeline, renderStageMp4 } from './stage-mp4';
+import { mixTimeline, renderStageMp4, type StageExportRange } from './stage-mp4';
 
 const VIDEO_FORMAT_OPTIONS: ReadonlyArray<SelectOption<'mp4' | 'webm'>> = [
   { value: 'mp4', label: 'MP4 · H.264' },
@@ -30,12 +31,58 @@ const format = ref<'mp4' | 'webm'>('mp4');
 const audioFormat = ref<'wav' | 'flac' | 'mp3' | 'm4a'>('wav');
 const store = useWorkbenchStore();
 const fps = ref<30 | 60>(store.project.value.settings.fps === 30 ? 30 : 60);
+const rangeMode = ref<'full' | 'custom'>('full');
+const rangeStartSec = ref(0);
+const rangeEndSec = ref(0);
+const detectedEncoderLabel = ref('');
+let encoderProbeController: AbortController | undefined;
+
 const clips = computed(() => mixStageTrackSettings(store.project.value, readTimeline(store.project.value, store.activeClipId.value)));
+const totalDurationSmp = computed(() => Math.max(0, ...clips.value.map(c => c.endSmp)));
+const totalDurationSec = computed(() => totalDurationSmp.value / SAMPLE_RATE_HZ);
+
+watch(totalDurationSec, dur => {
+  if (rangeEndSec.value <= 0 || rangeEndSec.value > dur) {
+    rangeEndSec.value = Math.round(dur * 100) / 100;
+  }
+  if (rangeStartSec.value >= rangeEndSec.value) {
+    rangeStartSec.value = 0;
+  }
+}, { immediate: true });
+
+const activeRange = computed<StageExportRange | undefined>(() => {
+  if (rangeMode.value !== 'custom' || totalDurationSmp.value <= 0) return undefined;
+  const startSmp = Math.max(0, Math.min(totalDurationSmp.value, Math.round(rangeStartSec.value * SAMPLE_RATE_HZ)));
+  const endSmp = Math.max(0, Math.min(totalDurationSmp.value, Math.round(rangeEndSec.value * SAMPLE_RATE_HZ)));
+  return { startSmp, endSmp };
+});
+const rangeInvalid = computed(() => {
+  if (rangeMode.value !== 'custom') return '';
+  if (!Number.isFinite(rangeStartSec.value) || !Number.isFinite(rangeEndSec.value)) return '导出区间数值无效';
+  if (rangeStartSec.value < 0 || rangeEndSec.value > totalDurationSec.value + 0.01) return '导出区间超出时间线范围';
+  if (rangeEndSec.value - rangeStartSec.value < 0.05) return '自定义导出区间至少需要 0.05 秒';
+  return '';
+});
+const exportDurationSec = computed(() => {
+  if (rangeMode.value === 'custom' && activeRange.value) {
+    return Math.max(0, (activeRange.value.endSmp - activeRange.value.startSmp) / SAMPLE_RATE_HZ);
+  }
+  return totalDurationSec.value;
+});
+const estimatedFrames = computed(() => Math.ceil(exportDurationSec.value * (format.value === 'mp4' ? fps.value : 30)));
+const estimatedSizeMb = computed(() => {
+  const sec = exportDurationSec.value;
+  if (sec <= 0) return '0 MB';
+  const mbps = format.value === 'mp4' ? (fps.value === 60 ? 11.5 : 7.2) : 8.2;
+  const mb = (sec * mbps) / 8;
+  return mb < 1 ? `${Math.max(0.1, mb).toFixed(1)} MB` : `${mb.toFixed(1)} MB`;
+});
+
 const hasAudibleClips = computed(() => clips.value.some(c => isStageAudioTrack(c.track) && !c.muted && c.gain !== 0));
 const limit = computed(() => format.value === 'webm' && !movieFormat() ? '浏览器缺少 WebM 编码支持' : !clips.value.length ? '时间线没有片段' :
-  visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
+  rangeInvalid.value || visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
 const audioMixLimit = computed(() => !hasAudibleClips.value ? '时间线没有可导出的启用音轨' :
-  stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
+  rangeInvalid.value || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
 
 const busy = ref(false);
 const audioBusy = ref(false);
@@ -45,15 +92,62 @@ const preparingAudio = ref(false);
 const encoderLabel = ref('');
 let controller: AbortController | undefined;
 
-function cancel() { controller?.abort(); }
-onBeforeUnmount(cancel);
+async function probeEncoder() {
+  if (format.value !== 'mp4') return;
+  encoderProbeController?.abort();
+  const next = new AbortController();
+  encoderProbeController = next;
+  try {
+    const resp = await fetch('/api/studio/encoder?fps=' + fps.value, {
+      signal: AbortSignal.any([next.signal, AbortSignal.timeout(8000)]),
+    });
+    if (!resp.ok || next.signal.aborted) return;
+    const data = await resp.json().catch(() => ({})) as { encoderLabel?: string };
+    if (typeof data.encoderLabel === 'string') detectedEncoderLabel.value = data.encoderLabel;
+  } catch {
+    // Non-fatal preflight probe
+  }
+}
+
+function setRangeFromPlayhead(edge: 'start' | 'end') {
+  const sec = Math.round((store.playheadSmp.value / SAMPLE_RATE_HZ) * 100) / 100;
+  if (edge === 'start') {
+    rangeStartSec.value = Math.max(0, Math.min(totalDurationSec.value, sec));
+    if (rangeEndSec.value <= rangeStartSec.value) {
+      rangeEndSec.value = Math.round(totalDurationSec.value * 100) / 100;
+    }
+  } else {
+    rangeEndSec.value = Math.max(0, Math.min(totalDurationSec.value, sec));
+    if (rangeStartSec.value >= rangeEndSec.value) rangeStartSec.value = 0;
+  }
+}
+
+function cancel(reason?: string) {
+  if (controller && (busy.value || audioBusy.value)) {
+    controller.abort();
+    if (reason) message.value = reason;
+  }
+}
+onMounted(() => { void probeEncoder(); });
+onBeforeUnmount(() => {
+  encoderProbeController?.abort();
+  cancel();
+});
+watch([format, fps], () => {
+  if (!busy.value && format.value === 'mp4') void probeEncoder();
+});
 watch(() => store.project.value.settings.fps, projectFps => {
   if (!busy.value) fps.value = projectFps === 30 ? 30 : 60;
 });
 watch([
-  store.project, store.activeClipId, store.computeDevice,
-  voiceRenderMode, synthesisGainMode, store.customSpeakerAudioBase64, store.customSpeakerName,
-], cancel);
+  () => store.project.value.id,
+  store.activeClipId,
+  store.computeDevice,
+  voiceRenderMode,
+  synthesisGainMode,
+  store.customSpeakerAudioBase64,
+  store.customSpeakerName,
+], () => cancel('工程或渲染配置已变更，已中止当前导出'));
 defineExpose({ isBusy: () => busy.value || audioBusy.value });
 
 async function save() {
@@ -62,23 +156,27 @@ async function save() {
   busy.value = true;
   percent.value = 0;
   message.value = '';
-  encoderLabel.value = '';
+  encoderLabel.value = detectedEncoderLabel.value;
   try {
     const project = store.project.value;
     const phraseId = store.activeClipId.value;
     const timeline = clips.value;
+    const exportRange = activeRange.value;
     preparingAudio.value = true;
-    const sound = await prepareStageAudio(store, project, phraseId, timeline, 0, controller.signal);
+    const sound = await prepareStageAudio(store, project, phraseId, timeline, exportRange?.startSmp ?? 0, controller.signal);
     preparingAudio.value = false;
     const advance = (n: number) => { percent.value = Math.floor(n * 100); };
     const movie = format.value === 'mp4'
       ? await renderStageMp4(project, phraseId, timeline, sound, fps.value, controller.signal, advance,
-          label => { encoderLabel.value = label; })
-      : await recordStageMovie(project, phraseId, timeline, sound, controller.signal, advance);
-    triggerDownload(movie, (project.name || project.id) + '.' + format.value);
+          label => { encoderLabel.value = label; detectedEncoderLabel.value = label; }, exportRange)
+      : await recordStageMovie(project, phraseId, timeline, sound, controller.signal, advance, exportRange);
+    const suffix = exportRange ? `-${rangeStartSec.value.toFixed(1)}s_${rangeEndSec.value.toFixed(1)}s` : '';
+    triggerDownload(movie, (project.name || project.id) + suffix + '.' + format.value);
     message.value = '已导出 ' + format.value.toUpperCase() + ' 成片';
   } catch (e) {
-    message.value = controller?.signal.aborted ? '已取消导出' : (e instanceof Error ? e.message : '导出失败');
+    if (!message.value) {
+      message.value = controller?.signal.aborted ? '已取消导出' : (e instanceof Error ? e.message : '导出失败');
+    }
   } finally {
     controller = undefined;
     busy.value = false;
@@ -96,10 +194,13 @@ async function saveSequenceAudioMix() {
     const project = store.project.value;
     const phraseId = store.activeClipId.value;
     const timeline = clips.value;
-    const sound = await prepareStageAudio(store, project, phraseId, timeline, 0, controller.signal);
+    const exportRange = activeRange.value;
+    const fromSmp = exportRange?.startSmp ?? 0;
+    const sound = await prepareStageAudio(store, project, phraseId, timeline, fromSmp, controller.signal);
     controller.signal.throwIfAborted();
-    const endSmp = Math.max(0, ...sound.map(p => p.startSmp + p.lengthSmp));
-    const wav = endSmp > 0 ? await mixTimeline(sound, endSmp) : undefined;
+    const endSmp = exportRange?.endSmp ?? Math.max(0, ...sound.map(p => p.startSmp + p.lengthSmp));
+    const spanSmp = Math.max(0, endSmp - fromSmp);
+    const wav = spanSmp > 0 ? await mixTimeline(sound, spanSmp, fromSmp) : undefined;
     if (!wav) throw new Error('时间线没有可导出的有效音频内容');
     controller.signal.throwIfAborted();
     let blob = wav;
@@ -115,10 +216,13 @@ async function saveSequenceAudioMix() {
       }
       blob = await resp.blob();
     }
-    triggerDownload(blob, `${project.name || project.id}-序列总混音.${ext}`);
+    const suffix = exportRange ? `-${rangeStartSec.value.toFixed(1)}s_${rangeEndSec.value.toFixed(1)}s` : '';
+    triggerDownload(blob, `${project.name || project.id}-序列总混音${suffix}.${ext}`);
     message.value = `已导出序列总混音 (${ext.toUpperCase()})`;
   } catch (e) {
-    message.value = controller?.signal.aborted ? '已取消导出' : (e instanceof Error ? e.message : '序列混音导出失败');
+    if (!message.value) {
+      message.value = controller?.signal.aborted ? '已取消导出' : (e instanceof Error ? e.message : '序列混音导出失败');
+    }
   } finally {
     controller = undefined;
     audioBusy.value = false;
@@ -128,6 +232,30 @@ async function saveSequenceAudioMix() {
 
 <template>
   <section class="movie-export">
+    <div v-if="totalDurationSmp > 0" class="movie-preflight mono">
+      <span>时长 {{ exportDurationSec.toFixed(2) }} s</span>
+      <span>约 {{ estimatedFrames }} 帧</span>
+      <span v-if="format === 'mp4' && detectedEncoderLabel">{{ detectedEncoderLabel }}</span>
+      <span>估算 ~{{ estimatedSizeMb }}</span>
+    </div>
+
+    <div class="movie-range-bar">
+      <div class="seg control-seg" role="group" aria-label="导出时间范围">
+        <button type="button" :class="{ active: rangeMode === 'full' }" :disabled="busy || audioBusy" @click="rangeMode = 'full'">全序列</button>
+        <button type="button" :class="{ active: rangeMode === 'custom' }" :disabled="busy || audioBusy" @click="rangeMode = 'custom'">自定义区间</button>
+      </div>
+      <div v-if="rangeMode === 'custom'" class="movie-range-inputs">
+        <label>入点 (s)
+          <input v-model.number="rangeStartSec" type="number" class="inp mono" min="0" :max="totalDurationSec" step="0.1" :disabled="busy || audioBusy" />
+        </label>
+        <button type="button" class="btn xs" :disabled="busy || audioBusy" title="将入点设为当前播放头" @click="setRangeFromPlayhead('start')">取播放头</button>
+        <label>出点 (s)
+          <input v-model.number="rangeEndSec" type="number" class="inp mono" min="0" :max="totalDurationSec" step="0.1" :disabled="busy || audioBusy" />
+        </label>
+        <button type="button" class="btn xs" :disabled="busy || audioBusy" title="将出点设为当前播放头" @click="setRangeFromPlayhead('end')">取播放头</button>
+      </div>
+    </div>
+
     <div class="movie-options">
       <div class="movie-opt-field">
         <span class="movie-opt-label">成片格式</span>
@@ -156,7 +284,7 @@ async function saveSequenceAudioMix() {
       <span class="mono">{{ format.toUpperCase() }}</span>
       <span>
         <strong>导出剪辑成片</strong>
-        <small>{{ limit || (format === 'mp4' ? '1920 × 1080 · 逐帧渲染 · 48 kHz 序列混音' : '1920 × 1080 · 实时录制，目标 30 fps · 序列混音') }}</small>
+        <small>{{ limit || (format === 'mp4' ? '1920 × 1080 · 双缓冲逐帧渲染 · 48 kHz 序列混音' : '1920 × 1080 · 实时录制，目标 30 fps · 序列混音') }}</small>
       </span>
       <IconSvg name="download" :size="14" />
     </button>
@@ -188,7 +316,7 @@ async function saveSequenceAudioMix() {
     <div v-if="busy || audioBusy" class="movie-progress">
       <progress v-if="busy" max="100" :value="percent" />
       <span>{{ audioBusy ? '正在渲染并编码序列总混音…' : preparingAudio ? '准备序列音频…' : (encoderLabel ? encoderLabel + ' · ' : '') + percent + '%' }}</span>
-      <button type="button" class="btn xs" @click="cancel">取消</button>
+      <button type="button" class="btn xs" @click="cancel()">取消</button>
     </div>
     <small v-if="message" role="status">{{ message }}</small>
   </section>
@@ -196,7 +324,22 @@ async function saveSequenceAudioMix() {
 
 <style scoped>
 .movie-export { display: grid; gap: 6px; }
-.movie-options { display: flex; gap: 10px; padding: 6px 0 2px; align-items: end; flex-wrap: wrap; }
+.movie-preflight {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px 12px;
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--app) 65%, transparent);
+  color: var(--muted);
+  font-size: 0.833333rem;
+}
+.movie-range-bar { display: grid; gap: 6px; padding-top: 2px; }
+.movie-range-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.movie-range-inputs label { display: inline-flex; align-items: center; gap: 4px; font-size: 0.875rem; color: var(--muted); }
+.movie-range-inputs input { width: 68px; box-sizing: border-box; }
+.movie-options { display: flex; gap: 10px; padding: 4px 0 2px; align-items: end; flex-wrap: wrap; }
 .movie-opt-field { display: flex; align-items: center; gap: 6px; }
 .movie-opt-label { font-size: 0.916667rem; color: var(--muted); white-space: nowrap; }
 .movie-mix-section { display: grid; gap: 6px; padding-top: 6px; border-top: 1px solid var(--border); }

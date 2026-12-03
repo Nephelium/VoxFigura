@@ -19,6 +19,7 @@ function readAutoPitchPref(): boolean {
 
 const selected = shallowRef<{ id: string; wavBase64: string; medianF0Hz?: number | null }>();
 const cachedMedianF0ById = new Map<string, number | null>();
+const cachedWavById = new Map<string, string>();
 export const speakerPitchAutoMatch = ref<boolean>(readAutoPitchPref());
 export function setSpeakerPitchAutoMatch(enabled: boolean): void {
   speakerPitchAutoMatch.value = enabled;
@@ -44,6 +45,24 @@ export const speakerReferenceOptions = computed(() => [
   { value: defaultId, label: DEFAULT_SPEAKER_REFERENCE_NAME },
   ...reconstructionVoices.value.map(voice => ({ value: voice.id, label: voice.name })),
 ]);
+export function speakerReferenceLabelById(id?: string | null): string {
+  if (!id || id === defaultId) return DEFAULT_SPEAKER_REFERENCE_NAME;
+  return reconstructionVoices.value.find(voice => voice.id === id)?.name ?? DEFAULT_SPEAKER_REFERENCE_NAME;
+}
+export async function resolveSpeakerReferenceAudio(id?: string | null): Promise<string | null> {
+  if (!id || id === defaultId) return null;
+  if (selected.value?.id === id) return selected.value.wavBase64;
+  const cached = cachedWavById.get(id);
+  if (cached) return cached;
+  if (!reconstructionVoices.value.length) {
+    await loadReconstructionVoices();
+  }
+  const voice = reconstructionVoices.value.find(item => item.id === id);
+  if (!voice) return null;
+  const wavBase64 = await readSpeakerWav(voice.file, 0.08);
+  cachedWavById.set(id, wavBase64);
+  return wavBase64;
+}
 export const speakerReferenceBusy = ref(false);
 let initialization: Promise<void> | undefined;
 

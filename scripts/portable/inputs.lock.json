@@ -87,20 +87,20 @@
       "sha256": "10fa8911f6ec6800cf6aba3d16475d18d60043ac0ecf1bd38650ef1295174480"
     },
     "engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx": {
-      "bytes": 38827374,
-      "sha256": "f44f02dbc27e2d18124ef85c227f88c280eeea60673d55731c907ae5ae50aa2b"
+      "bytes": 38899614,
+      "sha256": "d04fd02acf6e240b54f01f3c1d6c7598a0b0ab854eab0971c4e114f63e2f1db3"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/ipa2tract_lite.onnx": {
-      "bytes": 22388400,
-      "sha256": "98f2cbfde1626d9be2b0aa2dbeed3e001e6f7a07a581d80f4d211c98f80fd7d7"
+      "bytes": 22390448,
+      "sha256": "5f2b40a206b2fa6e2238551d007b17c8f7451fbc719625b5e9e7d3771eec0a92"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/tract2area_proxy.onnx": {
       "bytes": 3055171,
       "sha256": "436f37835cff3fe89dcf3d34aa4996b009190eb5d4bdb423599250133c9b2073"
     },
     "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_lite.onnx": {
-      "bytes": 44890201,
-      "sha256": "2ad0ef483be920205d641ca796fa17d73fe4bb015a8b8cf9c72b52183564aa22"
+      "bytes": 45679896,
+      "sha256": "7872f32cc1237b48693f10073b348bda3a2a60cd66ed4a06bbad8d315e0ad94e"
     },
     "engine/model_bundle/models/Vox2Spk-Lite/vox2spk_lite.onnx": {
       "bytes": 9215812,
@@ -108,7 +108,7 @@
     },
     "engine/model_bundle/models/Text2Prosody-Lite/text2prosody_lite.onnx": {
       "bytes": 12906548,
-      "sha256": "5fcc7a23342343d83152f47ceb28feeb44c861c8d78bffe671d5472de735ffca"
+      "sha256": "34c6a2375fe1cab9a20211877702ec784c78350538fb8a448e0acbed4be52f70"
     },
     "engine/model_bundle/ptb/resources/neural/dpdfnet2_48khz_hr.onnx": {
       "bytes": 10493337,
@@ -121,20 +121,24 @@
   },
   "model_assets": {
     "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": {
-      "bytes": 97467,
-      "sha256": "48ab91b056eaf0488dea004242d32c04ea16941d7f18198c13484e5cee8cabd7"
+      "bytes": 218928,
+      "sha256": "c65c9b5e50abb474da471536b8a4bada8b905be7072cfad889a935baccffa282"
+    },
+    "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json": {
+      "bytes": 2358629,
+      "sha256": "28c1f27b86fa6bb0c1c4ec8a50131006eb34e4400911693d0476e78b93525004"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json": {
       "bytes": 204703,
       "sha256": "eca3be86e9c16d4cda552f7755b5231472c901eaddc0d05828317565022151fb"
     },
     "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json": {
-      "bytes": 1995,
-      "sha256": "8b82f33b9dcf23110ad237a576c27ceca0a130b5abde08f37b759d8316974b77"
+      "bytes": 227,
+      "sha256": "76c22d141810137189a125b088d92622d1be870eacd15201d8273cd4a676c097"
     },
     "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json": {
-      "bytes": 76965,
-      "sha256": "7d02d22c77a48aa72bd647d9b678b14c89fb4ca208f6b18304183c71bae8687d"
+      "bytes": 106681,
+      "sha256": "ba25b2c6f5b631a291fb089b0df1e6e9553b555621f5bca96cf0ec529ceea50d"
     }
   },
   "vendor_packages": [

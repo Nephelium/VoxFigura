@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from pathlib import Path
 import re
 from typing import Dict, List, Optional, Sequence, Tuple
+import unicodedata
 
 import numpy as np
 
@@ -265,26 +266,67 @@ _IPA_SPECS: Dict[str, Dict[str, float]] = {
     "oʊ":  {"is_vowel": 1.0, "voiced": 1.0, "rounded": 0.95, "vowel_height": 0.72, "vowel_backness": 0.92},
 }
 
-# Standard IPA 2020 diacritics stripped when locating base symbol, then applied compositionally
+# Standard IPA 2020 (all 32 chart diacritics) + extIPA diacritics stripped when locating base symbol, then applied compositionally
 _IPA_DIACRITIC_RE = re.compile(
-    r"[\u0303\u0306\u0308\u030a\u030d\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d"
-    r"ʰʷᵝʲˠˤʼ˞ːˑˈˌⁿˡ]"
+    r"[\u0303\u0306\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348\u0351\u0357"
+    r"ʰʱʷꟹᵝʲˠˤʼ˞ːˑˈˌⁿˡ˘˔˕˖˗˓˒]"
 )
+
+_SPACING_DIACRITIC_EQUIV: Dict[str, str] = {
+    "\u25cc": "",     # Dotted circle placeholder (◌) from IPA charts / Wikipedia
+    "˖": "\u031f",    # Advanced (spacing -> combining)
+    "˗": "\u0320",    # Retracted
+    "˔": "\u031d",    # Raised
+    "˕": "\u031e",    # Lowered
+    "˓": "\u0339",    # More rounded (spacing)
+    "˒": "\u031c",    # Less rounded (spacing)
+    "\u0357": "\u0339",  # Combining right half ring above -> more rounded
+    "\u0351": "\u031c",  # Combining left half ring above -> less rounded
+    "˘": "\u0306",    # Extra-short (spacing -> combining breve)
+    "\u0311": "\u032f",  # Combining inverted breve above -> non-syllabic
+    "g": "ɡ",         # ASCII g -> IPA U+0261
+}
 
 _PRECOMPOSED_IPA_MAP: Dict[str, str] = {
     "ä": "a\u0308", "ë": "e\u0308", "ï": "i\u0308", "ö": "o\u0308", "ü": "u\u0308",
     "ã": "a\u0303", "ẽ": "e\u0303", "ĩ": "i\u0303", "õ": "o\u0303", "ũ": "u\u0303",
+    "ḛ": "e\u0330", "ḭ": "i\u0330", "ṵ": "u\u0330", "ṳ": "u\u0324", "ḁ": "a\u0325",
 }
+
+# Combining tone/accent marks stripped only if attached to precomposed Latin vowels (e.g. ā, ă, á)
+_NFD_EXTRA_STRIP_RE = re.compile(r"[\u0300\u0301\u0302\u0304\u030b\u030c\u030f]")
+
+
+def _canonicalize_ipa_input(sym: str) -> str:
+    """Normalize arbitrary user/corpus IPA strings cleanly without order sensitivity.
+
+    - Strips dotted-circle chart placeholders (`◌`, U+25CC)
+    - Maps spacing IPA diacritic variants (`˖ ˗ ˔ ˕ ˓ ˒ ˘`) and ASCII `g` to canonical forms
+    - Runs controlled NFD decomposition (preserving standalone IPA `ç`, `ø`, `æ`, `ð`, `ħ`, `ɫ`)
+      so ANY precomposed vowel (`ä̃`, `ḛ`, `ă`, `ā`, `ã̰`) and ANY diacritic stacking order
+      resolves identically across 22D, 32D, 27D, and 33D engines.
+    """
+    s = (sym or "").strip()
+    if not s:
+        return ""
+    for k, v in _PRECOMPOSED_IPA_MAP.items():
+        if k in s:
+            s = s.replace(k, v)
+    # Protect `ç` (`U+00E7`) before NFD so it never splits into `c + \u0327`
+    has_cedilla = "ç" in s
+    if has_cedilla:
+        s = s.replace("ç", "\uE000")
+    s = unicodedata.normalize("NFD", s)
+    if has_cedilla:
+        s = s.replace("\uE000", "ç")
+    for k, v in _SPACING_DIACRITIC_EQUIV.items():
+        if k in s:
+            s = s.replace(k, v)
+    return s
 
 
 def _decompose_precomposed_ipa(sym: str) -> str:
-    if not sym:
-        return ""
-    out = sym
-    for k, v in _PRECOMPOSED_IPA_MAP.items():
-        if k in out:
-            out = out.replace(k, v)
-    return out
+    return _canonicalize_ipa_input(sym)
 
 # Canonical place/manner lookup sets for fine-grained Place x Manner diacritic rules
 _NON_PULMONIC_BASES = {"ɓ", "ɗ", "ᶑ", "ʄ", "ɠ", "ʛ", "ʘ", "ǀ", "ǃ", "ǂ", "ǁ"}
@@ -509,6 +551,19 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
             ignored.add("ʰ")
         elif eff_voiced and is_plosive_or_affric and "ʰ" not in ignored:
             warnings.append(f"[{s}] 标写提示：浊送气塞音更规范的 IPA 写法为气声浊塞音 [{base}̤] 或 [{base}ʱ]，引擎将按浊闭塞+清送气段近似")
+
+    if "ʱ" in s:
+        if kind == "vowel" or is_glottal_stop:
+            errors.append(f"[{s}] 非法组合：[{base}] 不能加气声浊送气(ʱ)（元音气声请使用 ◌̤）")
+            ignored.add("ʱ")
+
+    if "\u0348" in s:  # extIPA strong / Korean fortis (͈)
+        if kind == "vowel" or is_glottal_stop:
+            errors.append(f"[{s}] 非法组合：紧音/强构音(͈)仅适用于口腔阻塞辅音，不适用于 [{base}]")
+            ignored.add("\u0348")
+        elif any(x in s for x in ("ʰ", "ʱ", "\u032c")):
+            errors.append(f"[{s}] 非法冲突：紧音(͈)不能与送气(ʰ/ʱ)或浊化(̬)同时使用")
+            ignored.update({"\u0348", "ʰ", "ʱ", "\u032c"})
 
     if "ʼ" in s:
         if kind == "vowel" or is_glottal_stop or (not bool(info["is_obstruent"])) or eff_voiced:
@@ -820,6 +875,13 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[11] += 0.30; out[13] -= 0.35
     if _active("\u033b"):  # laminal (̻)
         out[13] += 0.45; out[12] += 0.25; out[11] -= 0.18
+    if _active("\u0346"):  # extIPA dentolabial (͆): upper lip to lower teeth
+        out[2] = min(0.0, float(out[2]) + 0.20)
+        out[4] = max(-1.0, float(out[4]) - 0.15)
+        out[3] = max(float(out[3]), -2.50)
+    if _active("\u0347"):  # extIPA alveolar (͇)
+        out[10] = float(out[10]) + 0.35 * (4.65 - float(out[10]))
+        out[11] += 0.12
 
     # --- 4. Vowel Centralization (̈ / ̽) & Tongue Root ATR/RTR (̘ / ̙) ---
     if _active("\u0308"):  # centralized (̈)
@@ -874,10 +936,11 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
         else:
             out[0] -= 0.28; out[1] += 0.20; out[8] -= 0.22; out[9] -= 0.14
 
-    # --- 5. Rounding & Secondary Articulations (ʷ / ̹ / ̜ / ʲ / ˠ / ̴ / ˤ / ˞ / ̃ / ̩) ---
-    has_round_up = _active("ʷ") or _active("\u0339")
+    # --- 5. Rounding & Secondary Articulations (ʷ / ꟹ / ̹ / ̜ / ʲ / ˠ / ̴ / ˤ / ˞ / ̃ / ̩) ---
+    has_round_up = _active("ʷ") or _active("ꟹ") or _active("\u0339")
     if has_round_up:
         is_strong_w = _active("ʷ")
+        is_open_protrude = _active("ꟹ") and not is_strong_w
         if kind == "vowel":
             lp0, ld0 = float(out[4]), float(out[5])
             ja0, tcx0, tcy0, tby0 = float(out[3]), float(out[8]), float(out[9]), float(out[13])
@@ -889,10 +952,10 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
                 # Strict floor LD >= 0.23 so already-rounded vowels (y, o, u, ɔ) NEVER pinch lips shut
                 out[5] = max(0.23, min(ld0 - 0.05, 0.27))
             else:
-                lp_tgt = 0.90 if is_strong_w else 0.88
-                out[4] = min(0.98, max(lp0 + 0.68, lp_tgt))
-                if is_open:
-                    ld_tgt = 0.50 if is_strong_w else 0.56
+                lp_tgt = 0.90 if is_strong_w else (0.78 if is_open_protrude else 0.88)
+                out[4] = min(0.98, max(lp0 + (0.58 if is_open_protrude else 0.68), lp_tgt))
+                if is_open or is_open_protrude:
+                    ld_tgt = 0.50 if is_strong_w else (0.48 if is_open_protrude else 0.56)
                     out[5] = max(0.26, min(ld0, ld_tgt))
                 else:
                     ld_tgt = 0.25 if is_strong_w else 0.26
@@ -905,28 +968,28 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
         elif place in ("bilabial", "labiodental"):
             if is_stop_like:
                 # Preserve bilabial/labiodental closure seal on LD; strongly protrude LP
-                out[4] = max(float(out[4]) + (0.65 if is_strong_w else 0.42), 0.74 if is_strong_w else 0.45)
+                out[4] = max(float(out[4]) + (0.65 if is_strong_w else (0.52 if is_open_protrude else 0.42)), 0.74 if is_strong_w else (0.56 if is_open_protrude else 0.45))
                 if is_strong_w:
                     out[8] -= 0.18; out[9] += 0.12
             elif is_fric_like:
                 # Increasing LP narrows JD2 lip slit; compensate LD slightly upward so fricative stays open
                 if place == "bilabial":
-                    out[4] = max(float(out[4]) + (0.58 if is_strong_w else 0.42), 0.62 if is_strong_w else 0.42)
+                    out[4] = max(float(out[4]) + (0.58 if is_strong_w else (0.50 if is_open_protrude else 0.42)), 0.62 if is_strong_w else (0.52 if is_open_protrude else 0.42))
                     out[5] = max(float(out[5]) + (0.14 if is_strong_w else 0.12), 0.17)
                 else:
-                    out[4] = max(float(out[4]) + (0.68 if is_strong_w else 0.42), 0.35 if is_strong_w else 0.05)
+                    out[4] = max(float(out[4]) + (0.68 if is_strong_w else (0.52 if is_open_protrude else 0.42)), 0.35 if is_strong_w else (0.20 if is_open_protrude else 0.05))
                     out[5] = max(float(out[5]) + 0.10, 0.65)
                 if is_strong_w:
                     out[8] -= 0.15; out[9] += 0.10
             else:
-                out[4] = max(float(out[4]) + (0.60 if is_strong_w else 0.40), 0.65 if is_strong_w else 0.40)
+                out[4] = max(float(out[4]) + (0.60 if is_strong_w else (0.50 if is_open_protrude else 0.40)), 0.65 if is_strong_w else (0.52 if is_open_protrude else 0.40))
                 out[5] = max(0.24, min(float(out[5]), 0.40))
         else:
-            # Non-labial consonants (tʷ, kʷ, sʷ, nʷ, lʷ, ʃʷ, ħʷ, ʎʷ, ʟʷ, ...):
-            # Strong protrusion LP + strictly open lip aperture LD >= 0.28 (NEVER bilabial seal!)
-            out[4] = max(float(out[4]) + (0.68 if is_strong_w else 0.45), 0.74 if is_strong_w else 0.48)
-            ld_tgt = 0.34 if is_strong_w else 0.42
-            out[5] = max(0.28, min(float(out[5]) - (0.28 if is_strong_w else 0.18), ld_tgt))
+            # Non-labial consonants (tʷ, kʷ, ʃꟹ, ɹ̠ꟹ, ...):
+            # ꟹ (U+A7F9) = pure open-rounded lip protrusion (LP+) without velar backing (TCX untouched!)
+            out[4] = max(float(out[4]) + (0.68 if is_strong_w else (0.56 if is_open_protrude else 0.45)), 0.74 if is_strong_w else (0.58 if is_open_protrude else 0.48))
+            ld_tgt = 0.34 if is_strong_w else (0.46 if is_open_protrude else 0.42)
+            out[5] = max(0.28, min(float(out[5]) - (0.28 if is_strong_w else (0.20 if is_open_protrude else 0.18)), ld_tgt))
             if not is_stop_like and float(out[2]) < -0.25 and float(out[3]) > -3.10:
                 # Retracted closed jaw + protruded lips pinches incisors (e.g. ʎʷ, ʟʷ); relax JX/JA slightly
                 out[2] = max(float(out[2]), -0.20)
@@ -948,7 +1011,11 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
             out[4] = min(float(out[4]), 0.08)
             out[5] = max(0.28, min(float(out[5]) - 0.30, 0.48))
             if base == "ɯ":
-                out[8] = float(out[8]) + 0.28 * (0.85 - float(out[8]))
+                if _active("\u031f"):
+                    # Post-sibilant fronted Tokyo Japanese /u/ (ɯ̟ᵝ): strictly more front than centralized ɯ̈ᵝ
+                    out[8] = max(float(out[8]), 0.35)
+                else:
+                    out[8] = float(out[8]) + 0.28 * (0.85 - float(out[8]))
         elif place in ("bilabial", "labiodental") and is_stop_like:
             out[4] = min(float(out[4]), 0.05)
         else:
@@ -1186,7 +1253,17 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
             out[11] -= 0.08
         out[3] = min(float(out[3]), -2.80)
 
+    if _active("ⁿ") and is_stop_like:
+        # Nasal release (tⁿ/dⁿ/pⁿ/bⁿ): oral closure held while velum prepares wide nasal release (VO+)
+        out[7] = max(float(out[7]), 0.55)
+        out[6] = min(float(out[6]), 0.78)
+    if _active("ˡ") and is_stop_like:
+        # Lateral release (tˡ/dˡ): alveolar tip held while lateral tongue margins drop (mirroring tɬ/dɮ)
+        out[16] = min(float(out[16]), -0.82)
+        out[15] = min(float(out[15]), -0.15)
+
     # --- 6. Phonation & Voicing Diacritics ---
+    is_voiced_asp_stop = _active("ʰ") and bool(info["voiced"]) and bool(info["is_plosive_or_affric"])
     if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊)
         out[23] = 0.0
         out[19] = max(float(out[19]), 0.16)
@@ -1198,7 +1275,7 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[19] = min(float(out[19]), 0.042)
         out[20] = min(float(out[20]), 0.042)
         out[21] = min(float(out[21]), 0.025)
-    if _active("\u0324"):  # breathy (̤)
+    if _active("\u0324") or _active("ʱ") or is_voiced_asp_stop:  # breathy (̤) / murmured aspiration (ʱ / bʰ/dʰ/ɡʰ)
         out[19] = max(float(out[19]), 0.085)
         out[20] = max(float(out[20]), 0.085)
         out[21] = max(float(out[21]), 0.105)
@@ -1216,6 +1293,13 @@ def apply_diacritics_to_phys27(phys27: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[24] = max(float(out[24]), 0.75)
         out[25] = max(float(out[25]), 70.0)
         out[26] = max(float(out[26]), 70.0)
+    if _active("\u0348"):  # extIPA strong / Korean fortis (͈): stiff adducted glottis & high driving pressure
+        out[18] = max(float(out[18]), 8800.0)
+        out[19] = min(float(out[19]), 0.015)
+        out[20] = min(float(out[20]), 0.015)
+        out[21] = min(float(out[21]), 0.0)
+        out[22] = max(float(out[22]), 1.55)
+        out[24] = max(float(out[24]), 0.45)
 
     # Keep TTX <= 7.0, TBX <= 5.5, VO <= 1.0 so both JD2 and frame-editor limits stay strictly satisfied
     hi = M27_MAX.astype(np.float32).copy()
@@ -1245,14 +1329,21 @@ def _apply_ipa_diacritics(base_spec: Dict[str, float], full_sym: str) -> Dict[st
         spec["voiced"] = 1.0
     if "ʰ" in full_sym and spec.get("is_vowel", 0.0) < 0.5 and not is_glottal_base and "\u031a" not in full_sym:
         spec["aspirated"] = 1.0
+    if "ʱ" in full_sym and spec.get("is_vowel", 0.0) < 0.5 and not is_glottal_stop and "\u031a" not in full_sym:
+        spec["aspirated"] = 1.0
+        if not has_voiceless:
+            spec["voiced"] = 1.0
+    if "\u0348" in full_sym and spec.get("is_vowel", 0.0) < 0.5 and not is_glottal_stop:
+        spec["voiced"] = 0.0
+        spec["aspirated"] = 0.0
     is_obstr = is_plosive_or_affric or (spec.get("manner_fric", 0.0) >= 0.5)
     if "ʼ" in full_sym and is_obstr and not is_glottal_stop and spec.get("voiced", 0.0) < 0.5:
         spec["voiced"] = 0.0
         spec["place_glottal"] = max(spec.get("place_glottal", 0.0), 0.5)
     # Secondary articulation diacritics: labialization (ʷ) sets rounded=1.0 ONLY — never
     # place_labial=0.5 on non-labial consonants (which would misclassify tʷ/kʷ/sʷ as bilabial!).
-    if ("ʷ" in full_sym or "\u0339" in full_sym) and not ("\u0339" in full_sym and "\u031c" in full_sym):
-        spec["rounded"] = 1.0
+    if ("ʷ" in full_sym or "ꟹ" in full_sym or "\u0339" in full_sym) and not ("\u0339" in full_sym and "\u031c" in full_sym):
+        spec["rounded"] = 1.0 if "ʷ" in full_sym else (0.75 if "ꟹ" in full_sym else 1.0)
     elif "ᵝ" in full_sym and "\u031c" not in full_sym:
         spec["rounded"] = max(spec.get("rounded", 0.0), 0.45)
         if spec.get("is_vowel", 0.0) >= 0.5 and base_sym == "ɯ":
@@ -1345,18 +1436,29 @@ def _resolve_ipa_spec(sym: str) -> Optional[Dict[str, float]]:
         base_spec = _IPA_SPECS.get(base)
         if base_spec is not None:
             return _apply_ipa_diacritics(base_spec, clean)
-        # Try 2-char untied affricate / double articulation split (e.g. "p̪f", "t̠s̠", "kp")
+        # Try 2-char untied affricate / double articulation / diphthong split (e.g. "p̪f", "t̠s̠", "kp", "əʊ")
         if len(base) == 2:
             sp1 = _IPA_SPECS.get(base[0])
             sp2 = _IPA_SPECS.get(base[1])
             if sp1 is not None and sp2 is not None:
-                merged = {k: max(sp1.get(k, 0.0), sp2.get(k, 0.0)) for k in set(sp1.keys()) | set(sp2.keys())}
-                if sp1.get("manner_stop", 0.0) >= 0.5 and sp2.get("manner_fric", 0.0) >= 0.5:
-                    merged["manner_affric"] = 1.0
-                    merged["manner_stop"] = 0.5
-                    merged["manner_fric"] = 0.5
-                    if sp1.get("voiced", 0.0) < 0.5 or sp2.get("voiced", 0.0) < 0.5:
-                        merged["voiced"] = 0.0
+                both_vowels = (
+                    sp1.get("is_vowel", 0.0) >= 0.5 and sp1.get("is_consonant", 0.0) < 0.5
+                    and sp2.get("is_vowel", 0.0) >= 0.5 and sp2.get("is_consonant", 0.0) < 0.5
+                )
+                if both_vowels:
+                    merged = {
+                        k: 0.55 * sp1.get(k, 0.0) + 0.45 * sp2.get(k, 0.0)
+                        for k in set(sp1.keys()) | set(sp2.keys())
+                    }
+                    merged["is_vowel"] = 1.0
+                else:
+                    merged = {k: max(sp1.get(k, 0.0), sp2.get(k, 0.0)) for k in set(sp1.keys()) | set(sp2.keys())}
+                    if sp1.get("manner_stop", 0.0) >= 0.5 and sp2.get("manner_fric", 0.0) >= 0.5:
+                        merged["manner_affric"] = 1.0
+                        merged["manner_stop"] = 0.5
+                        merged["manner_fric"] = 0.5
+                        if sp1.get("voiced", 0.0) < 0.5 or sp2.get("voiced", 0.0) < 0.5:
+                            merged["voiced"] = 0.0
                 return _apply_ipa_diacritics(merged, clean)
     return None
 
@@ -1417,11 +1519,9 @@ _PHON_FEAT_INDEX_32: Dict[str, int] = {name: i for i, name in enumerate(PHON_FEA
 _PRECOMPOSED_IPA_MAP_32: Dict[str, str] = {
     "ä": "a\u0308", "ë": "e\u0308", "ï": "i\u0308", "ö": "o\u0308", "ü": "u\u0308",
     "ã": "a\u0303", "ẽ": "e\u0303", "ĩ": "i\u0303", "õ": "o\u0303", "ũ": "u\u0303",
+    "ḛ": "e\u0330", "ḭ": "i\u0330", "ṵ": "u\u0330", "ṳ": "u\u0324", "ḁ": "a\u0325",
 }
-_IPA_DIACRITIC_RE_32 = re.compile(
-    r"[\u0303\u0306\u0308\u030a\u030d\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347"
-    r"ʰʷᵝʲˠˤʼ˞ːˑˈˌⁿˡ]"
-)
+_IPA_DIACRITIC_RE_32 = _IPA_DIACRITIC_RE
 _EXTRA_32_SPECS: Dict[str, Dict[str, float]] = {}
 for _s32 in ("s", "z", "ʃ", "ʒ", "ʂ", "ʐ", "ɕ", "ʑ", "ts", "tsʰ", "dz", "tʃ", "tʃʰ", "dʒ", "tʂ", "tʂʰ", "ʈʂ", "ʈʂʰ", "dʐ", "ɖʐ", "tɕ", "tɕʰ", "dʑ", "ȶɕ", "ȡʑ"):
     _EXTRA_32_SPECS.setdefault(_s32, {})["manner_sibilant"] = 1.0
@@ -1444,16 +1544,16 @@ for _s32 in ("ʘ", "ǀ", "ǃ", "ǂ", "ǁ"):
 
 
 def _normalize_precomposed_ipa_32(sym: str) -> str:
-    if not sym:
-        return ""
-    out = sym
-    for k, v in _PRECOMPOSED_IPA_MAP_32.items():
-        if k in out:
-            out = out.replace(k, v)
-    return out
+    return _canonicalize_ipa_input(sym)
 
 
 _OVERRIDE_32_SPECS: Dict[str, Dict[str, float]] = {
+    # Unrounded bare postalveolars in 32D narrow space (English rounded uses explicit ʃʷ/ʒʷ/tʃʰʷ/dʒʷ or ʃ̹/tʃʰ̹/dʒ̹)
+    "ʃ": {"is_consonant": 1.0, "place_coronal": 1.0, "place_retroflex": 0.6, "place_palatal": 0.4, "manner_fric": 1.0, "manner_sibilant": 1.0},
+    "ʒ": {"is_consonant": 1.0, "place_coronal": 1.0, "place_retroflex": 0.6, "place_palatal": 0.4, "manner_fric": 1.0, "voiced": 1.0, "manner_sibilant": 1.0},
+    "tʃ": {"is_consonant": 1.0, "place_coronal": 1.0, "place_retroflex": 0.6, "place_palatal": 0.4, "manner_affric": 1.0, "manner_stop": 0.5, "manner_fric": 0.5, "manner_sibilant": 1.0},
+    "tʃʰ": {"is_consonant": 1.0, "place_coronal": 1.0, "place_retroflex": 0.6, "place_palatal": 0.4, "manner_affric": 1.0, "manner_stop": 0.5, "manner_fric": 0.5, "aspirated": 1.0, "manner_sibilant": 1.0},
+    "dʒ": {"is_consonant": 1.0, "place_coronal": 1.0, "place_retroflex": 0.6, "place_palatal": 0.4, "manner_affric": 1.0, "manner_stop": 0.5, "manner_fric": 0.5, "voiced": 1.0, "manner_sibilant": 1.0},
     "ʈʂʰ": {"is_consonant": 1.0, "place_coronal": 1.0, "place_retroflex": 1.0, "manner_affric": 1.0, "manner_stop": 0.5, "manner_fric": 0.5, "aspirated": 1.0, "manner_sibilant": 1.0},
     "ȶ": {"is_consonant": 1.0, "place_palatal": 1.0, "place_coronal": 0.5, "manner_stop": 1.0},
     "ȡ": {"is_consonant": 1.0, "place_palatal": 1.0, "place_coronal": 0.5, "manner_stop": 1.0, "voiced": 1.0},
@@ -1467,7 +1567,10 @@ _OVERRIDE_32_SPECS: Dict[str, Dict[str, float]] = {
     "ᴀ": {"is_vowel": 1.0, "voiced": 1.0, "vowel_height": 0.05, "vowel_backness": 0.50},
     "ᴇ": {"is_vowel": 1.0, "voiced": 1.0, "vowel_height": 0.52, "vowel_backness": 0.10},
     "ɹ̩": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "manner_approx": 1.0, "vowel_height": 0.92, "vowel_backness": 0.25, "is_syllabic": 1.0},
+    "ɹ̍": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "manner_approx": 1.0, "vowel_height": 0.92, "vowel_backness": 0.25, "is_syllabic": 1.0},
+    "ɹ̟̍": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "manner_approx": 1.0, "vowel_height": 0.92, "vowel_backness": 0.25, "is_syllabic": 1.0},
     "ɻ̩": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "place_retroflex": 1.0, "manner_approx": 1.0, "vowel_height": 0.88, "vowel_backness": 0.45, "is_syllabic": 1.0},
+    "ɻ̍": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "place_retroflex": 1.0, "manner_approx": 1.0, "vowel_height": 0.88, "vowel_backness": 0.45, "is_syllabic": 1.0},
     "ɿ": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "manner_approx": 1.0, "vowel_height": 0.92, "vowel_backness": 0.25, "is_syllabic": 1.0},
     "ʅ": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "place_retroflex": 1.0, "manner_approx": 1.0, "vowel_height": 0.88, "vowel_backness": 0.45, "is_syllabic": 1.0},
     "ʮ": {"is_vowel": 0.5, "is_consonant": 1.0, "voiced": 1.0, "place_coronal": 1.0, "manner_approx": 1.0, "rounded": 1.0, "vowel_height": 0.92, "vowel_backness": 0.25, "is_syllabic": 1.0},
@@ -1507,6 +1610,18 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         spec["voiced"] = 1.0
     if "ʰ" in full_sym and spec.get("is_vowel", 0.0) < 0.5 and not is_glottal_base and "\u031a" not in full_sym:
         spec["aspirated"] = 1.0
+        if spec.get("voiced", 0.0) >= 0.5 and is_plosive_or_affric:
+            spec["phonation_breathy"] = max(spec.get("phonation_breathy", 0.0), 1.0)
+    if "ʱ" in full_sym and spec.get("is_vowel", 0.0) < 0.5 and not is_glottal_stop and "\u031a" not in full_sym:
+        spec["aspirated"] = 1.0
+        spec["phonation_breathy"] = max(spec.get("phonation_breathy", 0.0), 1.0)
+        if not has_voiceless:
+            spec["voiced"] = 1.0
+    if "\u0348" in full_sym and spec.get("is_vowel", 0.0) < 0.5 and not is_glottal_stop:
+        # Korean fortis / extIPA strong articulation: voiceless, unaspirated, stiff constricted glottis
+        spec["voiced"] = 0.0
+        spec["aspirated"] = 0.0
+        spec["phonation_creaky"] = max(spec.get("phonation_creaky", 0.0), 0.35)
     if "\u031a" in full_sym:
         spec["is_unreleased"] = 1.0
         spec["aspirated"] = 0.0
@@ -1523,6 +1638,9 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         spec["rounded"] = 1.0
         if spec.get("is_consonant", 0.0) >= 0.5:
             spec["place_labial"] = max(spec.get("place_labial", 0.0), 0.5)
+    elif "ꟹ" in full_sym and "\u031c" not in full_sym:
+        # extIPA U+A7F9 open-rounded lip protrusion without velar backing (English ɹ̠ꟹ, ʃꟹ, ʒꟹ, tʃꟹʰ, dʒꟹ)
+        spec["rounded"] = max(spec.get("rounded", 0.0), 0.75)
     elif "\u0339" in full_sym and "\u031c" not in full_sym:
         spec["rounded"] = max(spec.get("rounded", 0.0), 0.65)
     elif "ᵝ" in full_sym and "\u031c" not in full_sym:
@@ -1537,17 +1655,35 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         spec["place_palatal"] = max(spec.get("place_palatal", 0.0), 0.7)
     if "ˠ" in full_sym or "\u0334" in full_sym:
         spec["place_velar"] = max(spec.get("place_velar", 0.0), 0.7)
+        if "\u0334" in full_sym and is_obstr:
+            spec["place_pharyngeal"] = max(spec.get("place_pharyngeal", 0.0), 0.55)
     if "ˤ" in full_sym:
         spec["place_glottal"] = max(spec.get("place_glottal", 0.0), 0.6)
         spec["place_pharyngeal"] = max(spec.get("place_pharyngeal", 0.0), 0.7)
     if "\u0303" in full_sym and not is_plosive_or_affric and not is_glottal_stop:
         spec["manner_nasal"] = max(spec.get("manner_nasal", 0.0), 0.75)
+    if "ⁿ" in full_sym and is_plosive_or_affric and not is_glottal_stop and "\u031a" not in full_sym:
+        # Nasal release (tⁿ/dⁿ/pⁿ/bⁿ): stop closure retained while velic release opens nasal tract
+        spec["manner_nasal"] = max(spec.get("manner_nasal", 0.0), 0.35)
+    if "ˡ" in full_sym and is_plosive_or_affric and not is_glottal_stop and "\u031a" not in full_sym:
+        # Lateral release (tˡ/dˡ): stop closure retained while lateral tongue margins release (like tɬ/dɮ)
+        spec["manner_lateral"] = max(spec.get("manner_lateral", 0.0), 0.50)
     if "˞" in full_sym:
         spec["place_retroflex"] = max(spec.get("place_retroflex", 0.0), 0.85)
     if "\u0329" in full_sym or "\u030d" in full_sym:
         spec["is_syllabic"] = 1.0
         if spec.get("is_consonant", 0.0) >= 0.5 and spec.get("is_vowel", 0.0) < 0.5:
             spec["is_vowel"] = 0.5
+        if base_sym == "ɹ":
+            spec["vowel_height"] = max(spec.get("vowel_height", 0.0), 0.92)
+            spec["vowel_backness"] = max(spec.get("vowel_backness", 0.0), 0.25)
+        elif base_sym == "ɻ":
+            spec["vowel_height"] = max(spec.get("vowel_height", 0.0), 0.88)
+            spec["vowel_backness"] = max(spec.get("vowel_backness", 0.0), 0.45)
+    elif ("\u032f" in full_sym or "\u0311" in full_sym) and spec.get("is_vowel", 0.0) >= 0.5:
+        # Non-syllabic vowel glide (i̯/u̯/ɪ̯/ʊ̯): reduced syllabicity with approximant glide cue
+        spec["is_syllabic"] = 0.0
+        spec["manner_approx"] = max(spec.get("manner_approx", 0.0), 0.50)
     if "\u0308" in full_sym and spec.get("is_vowel", 0.0) >= 0.5:
         vb = float(spec.get("vowel_backness", 0.5))
         spec["vowel_backness"] = vb + 0.75 * (0.50 - vb)
@@ -1556,6 +1692,24 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         vh = float(spec.get("vowel_height", 0.5))
         spec["vowel_backness"] = vb + 0.50 * (0.50 - vb)
         spec["vowel_height"] = vh + 0.50 * (0.50 - vh)
+    if "\u0318" in full_sym and "\u0319" not in full_sym and spec.get("is_vowel", 0.0) >= 0.5:
+        spec["vowel_height"] = min(1.0, spec.get("vowel_height", 0.5) + 0.06)
+        spec["vowel_backness"] = max(0.0, spec.get("vowel_backness", 0.5) - 0.06)
+    if "\u0319" in full_sym and "\u0318" not in full_sym and not is_glottal_stop:
+        spec["place_pharyngeal"] = max(spec.get("place_pharyngeal", 0.0), 0.35)
+        if spec.get("is_vowel", 0.0) >= 0.5:
+            spec["vowel_height"] = max(0.0, spec.get("vowel_height", 0.5) - 0.06)
+            spec["vowel_backness"] = min(1.0, spec.get("vowel_backness", 0.5) + 0.06)
+    if "\u033a" in full_sym and "\u033b" not in full_sym and spec.get("place_coronal", 0.0) >= 0.5:
+        # Apical postalveolars (e.g. Mandarin literature ʃ̺ / tʃ̺ / tʃ̺ʰ) are apical & unrounded,
+        # cleanly separated from English domed/rounded ʃʷ / tʃʰʷ.
+        if spec.get("place_retroflex", 0.0) >= 0.5 or spec.get("manner_sibilant", 0.0) >= 0.5:
+            spec["place_retroflex"] = max(spec.get("place_retroflex", 0.0), 0.90)
+            spec["place_palatal"] = min(spec.get("place_palatal", 0.0), 0.15)
+            if "ʷ" not in full_sym and "\u0339" not in full_sym and "ꟹ" not in full_sym and "ᵝ" not in full_sym:
+                spec["rounded"] = 0.0
+    if "\u033b" in full_sym and "\u033a" not in full_sym and spec.get("place_coronal", 0.0) >= 0.5:
+        spec["place_palatal"] = max(spec.get("place_palatal", 0.0), 0.30)
     if "\u0346" in full_sym:
         spec["place_labial"] = max(spec.get("place_labial", 0.0), 1.0)
         spec["place_labiodent"] = 1.0
@@ -1581,8 +1735,17 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
             spec["manner_fric"] = max(spec.get("manner_fric", 0.0), 0.75)
         elif spec.get("is_vowel", 0.0) >= 0.5:
             spec["vowel_height"] = min(1.0, spec.get("vowel_height", 0.5) + 0.10)
-    if "\u031f" in full_sym and "\u0320" not in full_sym and spec.get("is_vowel", 0.0) >= 0.5:
-        spec["vowel_backness"] = max(0.0, spec.get("vowel_backness", 0.5) - 0.10)
+    if "\u031f" in full_sym and "\u0320" not in full_sym and not is_glottal_base:
+        if spec.get("is_vowel", 0.0) >= 0.5:
+            if base_sym == "ɯ" and "ᵝ" in full_sym:
+                # Tokyo Japanese post-coronal fronted /u/ ([ɯ̟ᵝ]/[ɯ̟̈ᵝ] after s/ts/z): clearly more front than centralized ɯ̈ᵝ (~0.59)
+                spec["vowel_backness"] = min(0.45, max(0.0, spec.get("vowel_backness", 0.5) - 0.15))
+            else:
+                spec["vowel_backness"] = max(0.0, spec.get("vowel_backness", 0.5) - 0.10)
+        elif spec.get("place_coronal", 0.0) >= 0.5:
+            spec["place_dental"] = max(spec.get("place_dental", 0.0), 0.50)
+        elif spec.get("place_velar", 0.0) >= 0.5:
+            spec["place_palatal"] = max(spec.get("place_palatal", 0.0), 0.35)
     if "\u0320" in full_sym and "\u031f" not in full_sym and not is_glottal_base:
         if spec.get("is_vowel", 0.0) >= 0.5:
             spec["vowel_backness"] = min(1.0, spec.get("vowel_backness", 0.5) + 0.10)
@@ -1626,6 +1789,10 @@ def _resolve_ipa_spec_32(sym: str) -> Optional[Dict[str, float]]:
                 return merged
 
     base = _IPA_DIACRITIC_RE_32.sub("", clean)
+    if base and _lookup_base_spec_32(base) is None:
+        base_no_accent = _NFD_EXTRA_STRIP_RE.sub("", base)
+        if base_no_accent:
+            base = base_no_accent
     if base:
         base_spec = _lookup_base_spec_32(base)
         if base_spec is not None:
@@ -1634,13 +1801,24 @@ def _resolve_ipa_spec_32(sym: str) -> Optional[Dict[str, float]]:
             sp1 = _lookup_base_spec_32(base[0])
             sp2 = _lookup_base_spec_32(base[1])
             if sp1 is not None and sp2 is not None:
-                merged = {k: max(sp1.get(k, 0.0), sp2.get(k, 0.0)) for k in set(sp1.keys()) | set(sp2.keys())}
-                if sp1.get("manner_stop", 0.0) >= 0.5 and sp2.get("manner_fric", 0.0) >= 0.5:
-                    merged["manner_affric"] = 1.0
-                    merged["manner_stop"] = 0.5
-                    merged["manner_fric"] = 0.5
-                    if sp1.get("voiced", 0.0) < 0.5 or sp2.get("voiced", 0.0) < 0.5:
-                        merged["voiced"] = 0.0
+                both_vowels = (
+                    sp1.get("is_vowel", 0.0) >= 0.5 and sp1.get("is_consonant", 0.0) < 0.5
+                    and sp2.get("is_vowel", 0.0) >= 0.5 and sp2.get("is_consonant", 0.0) < 0.5
+                )
+                if both_vowels:
+                    merged = {
+                        k: 0.55 * sp1.get(k, 0.0) + 0.45 * sp2.get(k, 0.0)
+                        for k in set(sp1.keys()) | set(sp2.keys())
+                    }
+                    merged["is_vowel"] = 1.0
+                else:
+                    merged = {k: max(sp1.get(k, 0.0), sp2.get(k, 0.0)) for k in set(sp1.keys()) | set(sp2.keys())}
+                    if sp1.get("manner_stop", 0.0) >= 0.5 and sp2.get("manner_fric", 0.0) >= 0.5:
+                        merged["manner_affric"] = 1.0
+                        merged["manner_stop"] = 0.5
+                        merged["manner_fric"] = 0.5
+                        if sp1.get("voiced", 0.0) < 0.5 or sp2.get("voiced", 0.0) < 0.5:
+                            merged["voiced"] = 0.0
                 return _apply_ipa_diacritics_32(merged, clean)
     return None
 
@@ -1813,11 +1991,11 @@ def default_organ_mask(
                 set_w(("TBX", "TBY"), 0.75)
             else:
                 set_w(("TCX", "TCY", "TBX", "TBY"), 0.82)
-        if _act("ʷ") or _act("\u0339") or _act("\u031c"):
+        if _act("ʷ") or _act("ꟹ") or _act("ᵝ") or _act("\u0339") or _act("\u031c"):
             set_w(("LP",), 0.96 if is_vowel else 0.94)
             if is_vowel:
                 set_w(("LD",), 0.95)
-                if _act("ʷ") or _act("\u0339"):
+                if _act("ʷ") or _act("ꟹ") or _act("\u0339"):
                     set_w(("TBY",), 0.72)
             elif labial and (is_stop or is_nasal) and not (is_release and not is_closure):
                 set_w(("LD",), 1.0)
@@ -1852,7 +2030,7 @@ def default_organ_mask(
             set_w(("TS3", "TS2"), 0.95)
         if _act("ⁿ"):
             set_w(("VO", "VS"), 1.0)
-        if _act("\u0324") or _act("\u0330"):
+        if _act("\u0324") or _act("\u0330") or _act("ʱ") or _act("\u0348"):
             phonation_pinned = True
     elif labiodent:
         set_w(("JX", "LP", "LD", "JA"), 0.85)

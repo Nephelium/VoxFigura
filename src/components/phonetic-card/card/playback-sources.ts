@@ -1033,6 +1033,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
             phrase: arrClip,
             startSmp: s0,
             endSmp: s1,
+            ipaPoseSource: textPoseSource.value,
             signal,
           });
           if (fullBuffer) alreadySliced = true;

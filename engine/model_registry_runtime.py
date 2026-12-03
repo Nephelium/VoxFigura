@@ -132,7 +132,7 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         slug="vox2align_lite_v2",
         rel_path="models/Vox2Align-Lite/vox2align_lite_v2.onnx",
         fallback_params=19300000,
-        role="多语种与歌唱 182 词表严式 IPA 音素边界对齐、盲测标音与静音门控",
+        role="多语种 252 词表严式窄标 IPA 音素边界对齐、盲测标音与静音门控",
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
@@ -141,8 +141,8 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
             TensorSpec("lang_id", 1, "tensor(int64)"),
         ),
         outputs=(
-            TensorSpec("phone_frame_logits", 3, "tensor(float)", ((2, 182),)),
-            TensorSpec("phone_ctc_logits", 3, "tensor(float)", ((2, 182),)),
+            TensorSpec("phone_frame_logits", 3, "tensor(float)", ((2, (182, 252)),)),
+            TensorSpec("phone_ctc_logits", 3, "tensor(float)", ((2, (182, 252)),)),
             TensorSpec("feat32_logits", 3, "tensor(float)", ((2, 32),)),
             TensorSpec("bnd_logits", 3, "tensor(float)", ((2, 2),)),
             TensorSpec("speech_logit", 2, "tensor(float)"),
@@ -167,7 +167,7 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
             ),
         ),
         filename_patterns=("vox2align", "align_v2", "align_m33", "aligner"),
-        contract_summary="M33: (B,T,165)+(B,T,4)+lang_id -> 182 严式 IPA 对齐头（兼容旧版 v2）",
+        contract_summary="M33: (B,T,165)+(B,T,4)+lang_id -> 252/182 严式 IPA 对齐头（兼容旧版 v2）",
     ),
     ModelSlotSpec(
         name="IPA2Tract-Lite",
@@ -178,7 +178,7 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         dtype_detail="ONNX",
         threads=AUTO_THREADS_HEAVY,
         inputs=(
-            TensorSpec("cond_104", 3, "tensor(float)", ((2, 104),)),
+            TensorSpec("cond_108", 3, "tensor(float)", ((2, 108),)),
             TensorSpec("x_base_33", 3, "tensor(float)", ((2, 33),)),
             TensorSpec("pin_mask_33", 3, "tensor(float)", ((2, 33),)),
         ),
@@ -186,6 +186,11 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
             TensorSpec("m33_norm", 3, "tensor(float)", ((2, 33),)),
         ),
         alt_inputs=(
+            (
+                TensorSpec("cond_104", 3, "tensor(float)", ((2, 104),)),
+                TensorSpec("x_base_33", 3, "tensor(float)", ((2, 33),)),
+                TensorSpec("pin_mask_33", 3, "tensor(float)", ((2, 33),)),
+            ),
             (
                 TensorSpec("cond", 3, "tensor(float)", ((2, (111, 121)),)),
                 TensorSpec("x_base", 3, "tensor(float)", ((2, 26),)),
@@ -199,7 +204,7 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         ),
         filename_patterns=("ipa2tract", "kf2tract", "keyframe_tract"),
         optional_fallback_hint="卸载后协同构音将退回基础 qTA / 手工轨迹",
-        contract_summary="M33: (B,T,104)+(B,T,33)+(B,T,33) -> (B,T,33)（兼容旧版 111/121ch）",
+        contract_summary="M33 v4: (B,T,108)+(B,T,33)+(B,T,33) -> (B,T,33)（兼容 M33 v3 104ch 与旧版 111/121ch）",
     ),
     ModelSlotSpec(
         name="Tract2Vox-Lite",

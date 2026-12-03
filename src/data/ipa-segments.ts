@@ -9,8 +9,8 @@ import {
 } from '@vocalcut/core';
 
 /** Unicode spelling is preserved on the annotation. Normalization is only for lookup. */
-const suffix = /[\p{M}ʰʱʷᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒]/u;
-const boundary = /[\s.·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-9]/u;
+const suffix = /[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒]/u;
+const boundary = /[\s.,;·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-9]/u;
 const ties = new Set(['͡', '͜']);
 const DOTTED_CIRCLE = '\u25cc';
 const referenceAffricates = [
@@ -34,7 +34,7 @@ const trialReferenceConsonants = new Set([
  */
 export function stripDottedCirclePlaceholders(raw: string): string {
   return raw.replace(
-    /(?<=[^\s.·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()\u25cc])\u25cc(?=[\p{M}ʰʱʷᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒])/gu,
+    /(?<=[^\s.·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()\u25cc])\u25cc(?=[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒])/gu,
     '',
   );
 }
@@ -218,7 +218,7 @@ export type PhoneReleaseMode = 'oral' | 'unreleased' | 'nasal' | 'lateral';
 
 export function phoneTraits(raw: string) {
   const text = normalizedPhone(raw);
-  const base = text.replace(/[\p{M}ʰʱʷᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒\u25cc]/gu, '');
+  const base = text.replace(/[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒\u25cc]/gu, '');
   const first = Array.from(base)[0] ?? '';
   let lengthScale = 1.0;
   if (raw.includes('ː')) lengthScale *= 1.65;

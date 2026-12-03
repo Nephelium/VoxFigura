@@ -214,10 +214,10 @@ def predict_tract_area_cm2(tract17_norm: np.ndarray) -> np.ndarray:
 # ---------------------------------------------------------------------------
 
 def active_ipa2tract_cond_dim() -> int:
-    """Return the active `IPA2Tract-Lite` ONNX `cond` channel width (104 for M33, 121 for v4 32d, 111 for legacy)."""
+    """Return the active `IPA2Tract-Lite` ONNX `cond` channel width (108 for M33 v4, 104 for M33 v3, 121 for M27 v4, 111 legacy)."""
     sess, _ = LOCAL_MODEL_MANAGER.require_session("IPA2Tract-Lite", device="cpu")
     shape = sess.get_inputs()[0].shape
-    if len(shape) >= 3 and isinstance(shape[2], int) and shape[2] in (104, 111, 121):
+    if len(shape) >= 3 and isinstance(shape[2], int) and shape[2] in (104, 108, 111, 121):
         return int(shape[2])
     return 111
 
@@ -1176,7 +1176,8 @@ def analyze_waveform_onnx(
         align_step = 10000 if align_ver == "joint-v4" else 35000
     elif v2_is_m33:
         v2_file = LOCAL_MODEL_MANAGER.active_path("Vox2Align-Lite v2").name
-        align_ver = "m33-182"
+        v_sz = len(m33_align_vocab["vocab"]) if m33_align_vocab is not None else int(frame_lp.shape[-1])
+        align_ver = f"m33-{v_sz}"
         align_step = 24000
     else:
         v2_file = LOCAL_MODEL_MANAGER.active_path("Vox2Align-Lite v2").name
@@ -1226,6 +1227,34 @@ def analyze_waveform_onnx(
 # 7. Text2Prosody-Lite (ONNX, zero-torch)
 # ---------------------------------------------------------------------------
 
+_PROSODY_VOCAB_LIMITS_CACHE: Dict[int, Tuple[int, int]] = {}
+
+
+def _detect_prosody_vocab_limits(session: Any, phon_feat_dim: int) -> Tuple[int, int]:
+    """Detect whether loaded Text2Prosody ONNX supports M33 extended lang(0..7)/tone(0..15) or legacy v4(0..3 / 0..9)."""
+    key = id(session)
+    cached = _PROSODY_VOCAB_LIMITS_CACHE.get(key)
+    if cached is not None:
+        return cached
+    try:
+        session.run(
+            ["log_dur"],
+            {
+                "phon_feat": np.zeros((1, 1, phon_feat_dim), dtype=np.float32),
+                "pos_struct": np.zeros((1, 1, 10), dtype=np.float32),
+                "lang_id": np.array([[4]], dtype=np.int64),
+                "tone_stress_id": np.array([[12]], dtype=np.int64),
+                "punct_id": np.zeros((1, 1), dtype=np.int64),
+                "role_id": np.zeros((1, 1), dtype=np.int64),
+            },
+        )
+        limits = (7, 15)
+    except Exception:
+        limits = (3, 9)
+    _PROSODY_VOCAB_LIMITS_CACHE[key] = limits
+    return limits
+
+
 def predict_prosody_timeline_onnx(
     text: str,
     *,
@@ -1234,14 +1263,18 @@ def predict_prosody_timeline_onnx(
     speed_scale: float = 1.0,
     pitch_scale: float = 1.35,
     tone_sandhi: bool = True,
+    ja_moras: Optional[List[Dict[str, Any]]] = None,
+    ipa_syllables: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     ensure_pure_numpy_imports()
     session, _ = LOCAL_MODEL_MANAGER.require_session("Text2Prosody-Lite", device="cpu")
     shape = session.get_inputs()[0].shape
     dimension = shape[2] if len(shape) >= 3 and shape[2] in (22, 32) else 22
+    max_lang_id, max_tone_id = _detect_prosody_vocab_limits(session, dimension)
     steps = prosody_inference_steps(
         text, phon_feat_dim=dimension, model_file=LOCAL_MODEL_MANAGER.active_path("Text2Prosody-Lite").name,
         lang=lang, base_f0=base_f0, speed_scale=speed_scale, pitch_scale=pitch_scale, tone_sandhi=tone_sandhi,
+        ja_moras=ja_moras, ipa_syllables=ipa_syllables, max_lang_id=max_lang_id, max_tone_id=max_tone_id,
     )
     try:
         names, feeds = next(steps)

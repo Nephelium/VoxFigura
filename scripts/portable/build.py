@@ -26,7 +26,7 @@ ENGINE_FILES = """
 asr_features asr_install asr_models audio_transitions chunked_synthesis dense_channel dpdf_audio
 high_pitch_preview ipa_articulation ipa_glottis_movie ipa_library_bundle ipa_materials
 ipa_recording_edits ipa_reference_library ipa_reference_trajectory keyframe_lite m27_bridge
-m33_onnx_runtime m33_voice_morph
+m33_onnx_runtime m33_qta_baseline m33_voice_morph
 model_registry_runtime onnx_frontends onnx_guided_alignment onnx_inference prosody_bridge prosody_timeline realtime_m27 server
 speech_to_text swift_pitch trills validation voice_morph_bridge voqs_creak voqs_reference vowel_response
 """.split()
@@ -37,6 +37,7 @@ models/Vox2Align-Lite/vox2align_lite_v2.onnx
 models/Vox2Align-Lite/vox2align_m33_vocab.json
 models/IPA2Tract-Lite/ipa2tract_lite.onnx
 models/IPA2Tract-Lite/canonical_m33_poses_narrow.json
+models/IPA2Tract-Lite/ref_dynamic_m33_bank.json
 models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json
 models/IPA2Tract-Lite/tract2area_proxy.onnx
 models/Tract2Vox-Lite/tract2vox_lite.onnx
@@ -52,6 +53,7 @@ MODEL_FILE_OVERRIDES = {
     "models/Vox2Align-Lite/vox2align_m33_vocab.json": ".cache/custom-models/m33_v1/vox2align_m33_vocab.json",
     "models/IPA2Tract-Lite/ipa2tract_lite.onnx": ".cache/custom-models/m33_v1/ipa2tract_m33_fp16s.onnx",
     "models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": ".cache/custom-models/m33_v1/canonical_m33_poses_narrow.json",
+    "models/IPA2Tract-Lite/ref_dynamic_m33_bank.json": ".cache/custom-models/m33_v1/ref_dynamic_m33_bank.json",
     "models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json": ".cache/custom-models/batch2_v4/canonical_ipa_poses_narrow.json",
     "models/IPA2Tract-Lite/tract2area_proxy.onnx": ".cache/custom-models/m33_v1/tract2area_m33_fp16s.onnx",
     "models/Tract2Vox-Lite/tract2vox_lite.onnx": ".cache/custom-models/m33_v1/tract2vox_m33_24k_fp16s.onnx",
@@ -386,7 +388,7 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
         if not re.fullmatch(r"[A-Za-z0-9_-]+", tag):
             raise RuntimeError(f"Invalid reference recording id: {tag}")
         for relative in (f"{tag}.json", f"voqs/{tag}.json", f"textgrids/{tag}.TextGrid",
-                         f"trill-demos/{tag}.json", f"trill-demos/{tag}.mp3"):
+                         f"trill-demos/{tag}.json", f"trill-demos/{tag}.mp3", f"trill-demos/{tag}-recon.mp3"):
             if (ROOT / library / relative).is_file():
                 stage_file(stage, f"{library}/{relative}")
     for entry in json_file(ROOT / library / "trill-demos/index.json"):

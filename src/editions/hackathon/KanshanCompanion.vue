@@ -1,9 +1,12 @@
 <script setup lang="ts">
 import { publicAssetUrl } from '@/utils/asset-url';
 import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import IconSvg from '@/components/common/IconSvg.vue';
 import ModelConnection from '@/components/ai/ModelConnection.vue';
 import { renderMarkdown } from '@/components/ai/markdown-render';
 import { renderChatMath } from './explore-math';
+import { enhanceChatRichHtml } from './zhihu-content';
+import type { ZhihuPreferences } from './zhihu-author-preferences';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { KANSHAN_ASSETS, KANSHAN_QUIPS } from './cases';
 import * as session from './session';
@@ -16,6 +19,7 @@ import {
 
 const props = defineProps<{
   getExploreSnapshot: () => KanshanExploreSnapshot;
+  getPreferences?: () => ZhihuPreferences;
   recordings?: boolean;
   phonationDemo?: boolean;
 }>();
@@ -23,33 +27,36 @@ const props = defineProps<{
 const emit = defineEmits<{
   openConnection: [];
   quickAction: [action: 'demo' | 'compare' | 'auditionAb' | 'reset'];
+  auditionIpa: [ipa: string, label: string];
+  openZhihuUrl: [url: string];
 }>();
 
 const wb = useWorkbenchStore();
-const configured = computed(
-  () =>
-    Boolean(
-      wb.aiToolsApiKey.value.trim() &&
-        wb.aiToolsBaseUrl.value.trim() &&
-        wb.aiToolsModel.value.trim(),
-    ),
+const configured = computed(() =>
+  Boolean(wb.aiToolsApiKey.value.trim() && wb.aiToolsBaseUrl.value.trim() && wb.aiToolsModel.value.trim()),
 );
 
 const configOpen = ref(false);
+const heroCompact = ref(false);
+const attachZhidaContext = ref(true);
+
 type Channel = 'kanshan' | 'zhida';
 const channel = ref<Channel>('kanshan');
 const isZhida = computed(() => channel.value === 'zhida');
-const channelName = computed(() => isZhida.value ? '知乎直答' : '刘看山');
+const channelName = computed(() => (isZhida.value ? '知乎直答' : '刘看山'));
 const hasSecret = computed(() => Boolean(session.accessSecret.value.trim()));
 const drafts = ref<Record<Channel, string>>({ kanshan: '', zhida: '' });
 const histories = ref<Record<Channel, KanshanUiMessage[]>>({ kanshan: [], zhida: [] });
 const messages = computed(() => histories.value[channel.value]);
 const askInput = computed({
   get: () => drafts.value[channel.value],
-  set: (value: string) => { drafts.value[channel.value] = value; },
+  set: (value: string) => {
+    drafts.value[channel.value] = value;
+  },
 });
 const chatBusy = ref(false);
 const chatStage = ref('');
+const toolSteps = ref<string[]>([]);
 const feedRef = ref<HTMLDivElement | null>(null);
 const imgFallback = ref(false);
 const bouncing = ref(false);
@@ -62,12 +69,20 @@ const starterPrompts = [
   '查查本地项目知识库里 VTL 2.4 与 Tract2Vox-Lite 是怎么协同工作的',
 ];
 
+const zhidaStarterPrompts = [
+  '结合当前探索主题，讲讲语音学和声学上的核心区别',
+  '这个发音现象在汉语方言或外语教学中有哪些常见误区？',
+  '推荐几篇适合入门阅读的发声生理或声学共振峰延伸思路',
+];
+
 const MOOD_CYCLE: KanshanMood[] = ['idle', 'greet', 'sway', 'computer', 'dribble', 'sleepy'];
 let quipIdx = 0;
 
-const assetInfo = computed(
-  () => KANSHAN_ASSETS[session.exploreKanshanMood.value] ?? KANSHAN_ASSETS.idle,
-);
+const assetInfo = computed(() => KANSHAN_ASSETS[session.exploreKanshanMood.value] ?? KANSHAN_ASSETS.idle);
+
+function renderAssistantHtml(markdown: string): string {
+  return enhanceChatRichHtml(renderChatMath(renderMarkdown(markdown)));
+}
 
 function onClickAvatar(): void {
   const curIdx = MOOD_CYCLE.indexOf(session.exploreKanshanMood.value);
@@ -96,6 +111,7 @@ function abortChat(): void {
   activeAbort = null;
   chatBusy.value = false;
   chatStage.value = '';
+  toolSteps.value = [];
   session.exploreKanshanMood.value = 'idle';
 }
 
@@ -108,6 +124,7 @@ function stopChat(): void {
 function clearConversation(): void {
   abortChat();
   histories.value[channel.value] = [];
+  heroCompact.value = false;
 }
 
 function switchChannel(next: Channel): void {
@@ -123,8 +140,23 @@ function openModelConfig(): void {
   configOpen.value = true;
 }
 
+function buildZhidaContextPrefix(): string {
+  const snap = props.getExploreSnapshot();
+  const parts: string[] = [];
+  if (snap.wordLabel || snap.ipaLabel) {
+    parts.push(`当前探索词条：${snap.wordLabel} ${snap.ipaLabel}${snap.mode !== 'single' && snap.compareLabelB ? ` vs ${snap.compareLabelB}` : ''}`);
+  }
+  if (snap.activeZhihuTitle) {
+    parts.push(`当前阅读知乎：《${snap.activeZhihuTitle}》`);
+  }
+  if (snap.activeZhihuExcerpt) {
+    parts.push(`摘录：${snap.activeZhihuExcerpt.slice(0, 360)}`);
+  }
+  return parts.length ? `【参考背景】\n${parts.join('\n')}\n\n【问题】\n` : '';
+}
+
 async function askZhida(history: KanshanUiMessage[], question: string, signal: AbortSignal) {
-  const turns = [];
+  const turns: Array<{ role: 'user' | 'assistant'; content: string }> = [];
   for (let i = 1; i < history.length; i++) {
     const previous = history[i - 1];
     const answer = history[i];
@@ -132,10 +164,11 @@ async function askZhida(history: KanshanUiMessage[], question: string, signal: A
       turns.push({ role: 'user', content: previous.text }, { role: 'assistant', content: answer.text });
     }
   }
+  const enriched = attachZhidaContext.value ? buildZhidaContextPrefix() + question : question;
   const response = await fetch(publicAssetUrl('/api/zhihu/zhida'), {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', ...session.getZhihuHeaders() },
-    body: JSON.stringify({ messages: [...turns, { role: 'user', content: question }] }),
+    body: JSON.stringify({ messages: [...turns, { role: 'user', content: enriched }] }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(95000)]),
   });
   const data = await response.json();
@@ -159,6 +192,9 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   }
 
   configOpen.value = false;
+  if (!isZhida.value && messages.value.length === 0) {
+    heroCompact.value = true;
+  }
   const priorHistory = [...messages.value];
   messages.value.push({
     id: `u_${msgSeq++}`,
@@ -169,6 +205,7 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   const ctrl = new AbortController();
   activeAbort = ctrl;
   chatBusy.value = true;
+  toolSteps.value = [];
   chatStage.value = channelName.value + '正在回答…';
   session.exploreKanshanMood.value = 'computer';
   void scrollFeedToBottom();
@@ -177,18 +214,24 @@ async function sendQuestion(overrideText?: string): Promise<void> {
     const { reply, sources, continuation } = isZhida.value
       ? await askZhida(priorHistory, q, ctrl.signal)
       : await runKanshanChatTurn({
-      history: priorHistory,
-      userText: q,
-      apiKey: wb.aiToolsApiKey.value.trim(),
-      baseUrl: wb.aiToolsBaseUrl.value.trim(),
-      model: wb.aiToolsModel.value.trim(),
-      getSnapshot: props.getExploreSnapshot,
-      getZhihuHeaders: () => session.getZhihuHeaders(),
-      onStatus: (stage) => {
-        if (!ctrl.signal.aborted) chatStage.value = stage;
-      },
-      signal: ctrl.signal,
-    });
+          history: priorHistory,
+          userText: q,
+          apiKey: wb.aiToolsApiKey.value.trim(),
+          baseUrl: wb.aiToolsBaseUrl.value.trim(),
+          model: wb.aiToolsModel.value.trim(),
+          getSnapshot: props.getExploreSnapshot,
+          getZhihuHeaders: () => session.getZhihuHeaders(),
+          getPreferences: props.getPreferences,
+          onStatus: (stage) => {
+            if (!ctrl.signal.aborted) chatStage.value = stage;
+          },
+          onToolStep: (step) => {
+            if (!ctrl.signal.aborted && !toolSteps.value.includes(step)) {
+              toolSteps.value = [...toolSteps.value, step];
+            }
+          },
+          signal: ctrl.signal,
+        });
     if (ctrl.signal.aborted) return;
     messages.value.push({
       id: `a_${msgSeq++}`,
@@ -213,8 +256,47 @@ async function sendQuestion(overrideText?: string): Promise<void> {
       activeAbort = null;
       chatBusy.value = false;
       chatStage.value = '';
+      toolSteps.value = [];
     }
     await scrollFeedToBottom();
+  }
+}
+
+function copyMessage(text: string): void {
+  void navigator.clipboard?.writeText(text).then(
+    () => wb.pushToast('已复制回答内容', 'info', 1600),
+    () => wb.pushToast('复制失败，请手动选中复制', 'warning', 1800),
+  );
+}
+
+function retryFromMessage(index: number): void {
+  if (chatBusy.value) return;
+  const list = histories.value[channel.value];
+  // Find the preceding user prompt for this assistant/error message
+  let userIdx = -1;
+  for (let i = index - 1; i >= 0; i--) {
+    if (list[i].role === 'user') {
+      userIdx = i;
+      break;
+    }
+  }
+  if (userIdx === -1) return;
+  const prompt = list[userIdx].text;
+  histories.value[channel.value] = list.slice(0, userIdx);
+  void sendQuestion(prompt);
+}
+
+function onFeedClick(event: MouseEvent): void {
+  const target = event.target instanceof Element ? event.target : null;
+  if (!target) return;
+  const ipaBtn = target.closest<HTMLButtonElement>('button.chat-ipa-chip[data-ipa]');
+  if (ipaBtn?.dataset.ipa) {
+    emit('auditionIpa', ipaBtn.dataset.ipa, ipaBtn.textContent || `[${ipaBtn.dataset.ipa}]`);
+    return;
+  }
+  const openBtn = target.closest<HTMLButtonElement>('button.chat-open-zhihu[data-zhihu-url]');
+  if (openBtn?.dataset.zhihuUrl) {
+    emit('openZhihuUrl', openBtn.dataset.zhihuUrl);
   }
 }
 
@@ -224,6 +306,12 @@ function onInputKeydown(ev: KeyboardEvent): void {
     ev.preventDefault();
     void sendQuestion();
   }
+}
+
+function ask(prompt: string): void {
+  if (!prompt.trim()) return;
+  if (isZhida.value) switchChannel('kanshan');
+  void sendQuestion(prompt);
 }
 
 watch(configured, (ok) => {
@@ -241,15 +329,19 @@ watch(session.accessSecret, () => {
   histories.value.zhida = [];
 });
 
-defineExpose({ openModelConfig });
+defineExpose({ openModelConfig, ask });
 </script>
 
 <template>
   <section class="kanshan-dock">
     <div class="kanshan-chat-bar">
       <div class="seg control-seg sm" role="group" aria-label="对话助手">
-        <button type="button" :class="{ active: !isZhida }" :aria-pressed="!isZhida" @click="switchChannel('kanshan')">刘看山</button>
-        <button type="button" :class="{ active: isZhida }" :aria-pressed="isZhida" @click="switchChannel('zhida')">知乎直答</button>
+        <button type="button" :class="{ active: !isZhida }" :aria-pressed="!isZhida" @click="switchChannel('kanshan')">
+          刘看山
+        </button>
+        <button type="button" :class="{ active: isZhida }" :aria-pressed="isZhida" @click="switchChannel('zhida')">
+          知乎直答
+        </button>
       </div>
       <div class="chat-bar-right">
         <button
@@ -262,7 +354,7 @@ defineExpose({ openModelConfig });
           清空对话
         </button>
         <button v-if="isZhida" type="button" class="btn sm" @click="emit('openConnection')">
-          {{ hasSecret ? '已配个人凭据' : '连接配置' }}
+          {{ hasSecret ? '已配凭据' : '连接配置' }}
         </button>
         <button
           v-else
@@ -282,13 +374,14 @@ defineExpose({ openModelConfig });
     </div>
 
     <!-- Scrollable Inline Conversation Feed -->
-    <div ref="feedRef" class="kanshan-chat-feed selectable">
-      <div v-if="!isZhida" class="kanshan-hero-bar">
-        <div class="kanshan-stage">
+    <div ref="feedRef" class="kanshan-chat-feed selectable" @click="onFeedClick">
+      <!-- Liu Kanshan Hero Bar (collapsible into compact strip once chatting) -->
+      <div v-if="!isZhida" class="kanshan-hero-bar" :class="{ 'is-compact': heroCompact }">
+        <div class="kanshan-stage" :class="{ 'is-compact': heroCompact }">
           <div class="kanshan-halo" aria-hidden="true" />
           <button
             type="button"
-            class="kanshan-gif-btn"
+            class="kanshan-avatar-trigger"
             :class="{ bouncing }"
             title="点击切换刘看山动态神态"
             @click="onClickAvatar"
@@ -299,47 +392,74 @@ defineExpose({ openModelConfig });
               alt="刘看山智能伴读"
               @error="imgFallback = true"
             />
-            <svg v-else viewBox="0 0 64 64" width="62" height="62" aria-label="刘看山">
-              <circle cx="32" cy="36" r="18" fill="var(--panel)" stroke="var(--border)" stroke-width="2" />
-              <polygon points="18,22 23,10 29,21" fill="var(--panel)" stroke="var(--border)" stroke-width="1.5" />
-              <polygon points="46,22 41,10 35,21" fill="var(--panel)" stroke="var(--border)" stroke-width="1.5" />
-              <circle cx="25" cy="33" r="2.3" fill="var(--text)" />
-              <circle cx="39" cy="33" r="2.3" fill="var(--text)" />
-              <ellipse cx="32" cy="39" rx="4" ry="2.6" fill="var(--accent)" />
-            </svg>
+            <IconSvg v-else name="compass" :size="heroCompact ? 24 : 36" />
           </button>
-          <div class="kanshan-ground" />
+          <div v-if="!heroCompact" class="kanshan-ground" />
         </div>
-  
+
         <div class="kanshan-meta-col">
           <div class="kanshan-head-row">
             <strong class="kanshan-name">刘看山伴读</strong>
             <span class="kanshan-status-pill">{{ assetInfo.tag }}</span>
             <span class="readonly-pill" title="可检索知乎 CLI 与本地知识库/源码，只读不改工程文件">只读检索</span>
+            <button
+              type="button"
+              class="btn xs icon-only hero-toggle"
+              :title="heroCompact ? '展开立绘与快捷操作' : '收起立绘栏，增大对话区'"
+              :aria-label="heroCompact ? '展开立绘与快捷操作' : '收起立绘栏'"
+              @click="heroCompact = !heroCompact"
+            >
+              <IconSvg :name="heroCompact ? 'chevron-down' : 'chevron-up'" :size="10" />
+            </button>
           </div>
-  
-          <p class="kanshan-tip">{{ session.exploreKanshanText.value }}</p>
-  
-          <div class="kanshan-actions">
-            <button v-if="!phonationDemo && !recordings" type="button" class="btn sm" @click="emit('quickAction', 'demo')">过渡演示</button>
-            <button type="button" class="btn sm" @click="emit('quickAction', 'compare')">{{ recordings ? '重叠对照' : '双音对照' }}</button>
-            <button type="button" class="btn sm" @click="emit('quickAction', 'auditionAb')">{{ recordings ? '同步试听' : '顺序试听' }}</button>
+
+          <p v-if="!heroCompact" class="kanshan-tip">{{ session.exploreKanshanText.value }}</p>
+
+          <div v-if="!heroCompact" class="kanshan-actions">
+            <button
+              v-if="!phonationDemo && !recordings"
+              type="button"
+              class="btn sm"
+              @click="emit('quickAction', 'demo')"
+            >
+              过渡演示
+            </button>
+            <button type="button" class="btn sm" @click="emit('quickAction', 'compare')">
+              {{ recordings ? '重叠对照' : '双音对照' }}
+            </button>
+            <button type="button" class="btn sm" @click="emit('quickAction', 'auditionAb')">
+              {{ recordings ? '交替试听' : '顺序试听' }}
+            </button>
             <button type="button" class="btn sm" @click="emit('quickAction', 'reset')">复位</button>
           </div>
         </div>
       </div>
-  
-        <template v-if="messages.length === 0">
+
+      <!-- Zhida Context Attachment Bar -->
+      <div v-if="isZhida" class="zhida-ctx-bar">
+        <label class="zhida-ctx-toggle">
+          <input v-model="attachZhidaContext" type="checkbox" />
+          <span>提问时附带当前探索主题与阅读摘录</span>
+        </label>
+      </div>
+
+      <template v-if="messages.length === 0">
         <div class="kanshan-empty-guide">
           <p class="muted">
-            {{ isZhida ? (hasSecret ? '使用个人知乎直答额度提问。' : '在连接配置中填写个人 Access Secret 后即可提问。') : '可以问当前发音，也可以查询知乎讨论和项目资料。' }}
+            {{
+              isZhida
+                ? hasSecret
+                  ? '使用个人知乎直答额度提问，回答中的 [IPA] 和知乎链接可直接联动左中两栏。'
+                  : '在连接配置中应用个人 Access Secret 后即可使用知乎直答。'
+                : '可以问当前发音，也可以查询知乎讨论和项目资料；回答中的 [IPA] 与知乎链接可直接联动。'
+            }}
           </p>
-          <div v-if="!isZhida" class="starter-list">
+          <div class="starter-list">
             <button
-              v-for="sp in starterPrompts"
+              v-for="sp in isZhida ? zhidaStarterPrompts : starterPrompts"
               :key="sp"
               type="button"
-              class="starter-btn"
+              class="btn sm starter-choice"
               @click="sendQuestion(sp)"
             >
               {{ sp }}
@@ -350,38 +470,62 @@ defineExpose({ openModelConfig });
 
       <template v-else>
         <div
-          v-for="msg in messages"
+          v-for="(msg, idx) in messages"
           :key="msg.id"
           class="chat-msg"
           :class="[msg.role === 'user' ? 'is-user' : 'is-kanshan', { 'is-error': msg.error }]"
         >
           <div v-if="msg.role === 'assistant'" class="msg-author-row">
             <span class="msg-author-badge">{{ channelName }}</span>
-            <span
-              v-for="src in msg.sources ?? []"
-              :key="src"
-              class="msg-source-chip"
-            >
+            <span v-for="src in msg.sources ?? []" :key="src" class="msg-source-chip">
               {{ src }}
             </span>
+            <div class="msg-actions">
+              <button
+                v-if="!msg.error"
+                type="button"
+                class="btn xs icon-only"
+                title="复制 Markdown"
+                aria-label="复制回答"
+                @click="copyMessage(msg.text)"
+              >
+                <IconSvg name="copy" :size="10" />
+              </button>
+              <button
+                v-if="idx === messages.length - 1 || msg.error"
+                type="button"
+                class="btn xs icon-only"
+                :disabled="chatBusy"
+                title="重新生成"
+                aria-label="重新生成"
+                @click="retryFromMessage(idx)"
+              >
+                <IconSvg name="refresh" :size="10" />
+              </button>
+            </div>
           </div>
           <div
             v-if="msg.role === 'assistant'"
             class="msg-markdown"
-            v-html="renderChatMath(renderMarkdown(msg.text))"
+            v-html="renderAssistantHtml(msg.text)"
           />
           <div v-else class="msg-user-text">{{ msg.text }}</div>
         </div>
       </template>
 
-      <div v-if="chatBusy" class="chat-busy-row" role="status">
-        <span class="busy-dot" />
-        <span class="muted">{{ chatStage || '刘看山正在思考…' }}</span>
-        <button type="button" class="btn sm" style="margin-left: auto" @click="stopChat">停止</button>
+      <div v-if="chatBusy" class="chat-busy-block" role="status">
+        <div class="chat-busy-row">
+          <span class="busy-dot" />
+          <span class="muted">{{ chatStage || channelName + '正在思考…' }}</span>
+          <button type="button" class="btn sm" style="margin-left: auto" @click="stopChat">停止</button>
+        </div>
+        <div v-if="toolSteps.length" class="tool-step-list">
+          <span v-for="step in toolSteps" :key="step" class="msg-source-chip">{{ step }}</span>
+        </div>
       </div>
     </div>
 
-    <!-- Direct Inline Composer (Never opens global right-hand AiDrawer) -->
+    <!-- Direct Inline Composer -->
     <div class="kanshan-composer">
       <textarea
         v-model="askInput"
@@ -389,9 +533,11 @@ defineExpose({ openModelConfig });
         rows="2"
         class="inp kanshan-textarea"
         :placeholder="
-          isZhida ? '向知乎直答提问…' : configured
-            ? '向刘看山提问（回车发送，Shift+回车换行；可查知乎与本地知识库）…'
-            : '先点击上方「配置 API」，即可在此与刘看山直接对话…'
+          isZhida
+            ? '向知乎直答提问（回车发送，Shift+回车换行）…'
+            : configured
+              ? '向刘看山提问（回车发送，Shift+回车换行；可查知乎与本地知识库）…'
+              : '先点击上方「配置 API」，即可在此与刘看山直接对话…'
         "
         @keydown="onInputKeydown"
       />
@@ -421,24 +567,28 @@ defineExpose({ openModelConfig });
 .kanshan-hero-bar {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 10px;
+  gap: 10px;
+  padding: 7px 9px;
   border-radius: var(--r-panel);
   background: color-mix(in srgb, var(--selected) 44%, var(--panel));
-  border: var(--border-w, 1px) solid var(--panel-border);
+  border: var(--border-w) solid var(--panel-border);
   flex: none;
 }
 
-/* Enlarged Liu Kanshan stage with generous breathing room around the character */
+.kanshan-hero-bar.is-compact {
+  padding: 4px 8px;
+  gap: 8px;
+}
+
 .kanshan-stage {
   position: relative;
-  width: 92px;
-  height: 92px;
-  padding: 10px;
+  width: 82px;
+  height: 82px;
+  padding: 8px;
   flex: none;
   display: grid;
   place-items: center;
-  border-radius: 16px;
+  border-radius: var(--r-panel);
   background: radial-gradient(
     circle at 50% 48%,
     color-mix(in srgb, var(--panel) 84%, var(--accent) 16%) 0%,
@@ -447,9 +597,16 @@ defineExpose({ openModelConfig });
   border: 1px solid color-mix(in srgb, var(--panel-border) 72%, transparent);
 }
 
+.kanshan-stage.is-compact {
+  width: 34px;
+  height: 34px;
+  padding: 2px;
+  border-radius: var(--r-ctrl);
+}
+
 .kanshan-halo {
   position: absolute;
-  inset: 8px;
+  inset: 6px;
   border-radius: 50%;
   background: radial-gradient(
     circle,
@@ -461,40 +618,40 @@ defineExpose({ openModelConfig });
 
 .kanshan-ground {
   position: absolute;
-  bottom: 7px;
+  bottom: 6px;
   left: 50%;
   transform: translateX(-50%);
-  width: 52px;
-  height: 8px;
+  width: 48px;
+  height: 7px;
   border-radius: 50%;
   background: radial-gradient(
     ellipse at center,
-    color-mix(in srgb, var(--accent) 26%, rgba(0, 0, 0, 0.24)) 0%,
+    color-mix(in srgb, var(--shadow-ink) 24%, var(--accent) 26%) 0%,
     transparent 72%
   );
   pointer-events: none;
 }
 
-.kanshan-gif-btn {
+.kanshan-avatar-trigger {
   position: relative;
-  width: 72px;
-  height: 72px;
+  width: 100%;
+  height: 100%;
   flex: none;
   border: 0;
-  padding: 2px;
+  padding: 0;
   background: transparent;
   cursor: pointer;
-  transition: transform 0.18s var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
+  transition: transform var(--dur-fast) var(--ease-out-expo);
   display: grid;
   place-items: center;
 }
 
-.kanshan-gif-btn:hover {
+.kanshan-avatar-trigger:hover {
   transform: translateY(-2px) scale(1.05);
 }
 
-.kanshan-gif-btn.bouncing {
-  animation: kanshanBounce 0.48s cubic-bezier(0.22, 1.25, 0.36, 1);
+.kanshan-avatar-trigger.bouncing {
+  animation: kanshanBounce 0.48s var(--ease-out-expo);
 }
 
 @keyframes kanshanBounce {
@@ -512,12 +669,12 @@ defineExpose({ openModelConfig });
   }
 }
 
-.kanshan-gif-btn img {
-  width: 68px;
-  height: 68px;
+.kanshan-avatar-trigger img {
+  width: 100%;
+  height: 100%;
   object-fit: contain;
   display: block;
-  filter: drop-shadow(0 4px 10px rgba(8, 18, 40, 0.18));
+  filter: drop-shadow(0 4px 10px color-mix(in srgb, var(--shadow-ink) 18%, transparent));
 }
 
 .kanshan-meta-col {
@@ -533,6 +690,10 @@ defineExpose({ openModelConfig });
   align-items: center;
   flex-wrap: wrap;
   gap: 5px;
+}
+
+.hero-toggle {
+  margin-left: auto;
 }
 
 .kanshan-name {
@@ -585,6 +746,23 @@ defineExpose({ openModelConfig });
   display: flex;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.zhida-ctx-bar {
+  flex: none;
+  padding: 4px 8px;
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--selected) 36%, var(--panel));
+  border: 1px solid var(--panel-border);
+}
+
+.zhida-ctx-toggle {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.8125rem;
+  color: var(--muted);
+  cursor: pointer;
 }
 
 .kanshan-chat-bar {
@@ -642,27 +820,17 @@ defineExpose({ openModelConfig });
 
 .starter-list {
   display: grid;
-  grid-auto-rows: 1fr;
   gap: 5px;
 }
 
-.starter-btn {
+.starter-choice {
+  height: auto;
   min-height: var(--control-height-sm);
+  justify-content: flex-start;
   text-align: left;
-  padding: 2px 8px;
-  border-radius: var(--r-ctrl);
-  border: 1px solid var(--panel-border);
-  background: var(--panel);
-  color: var(--text);
-  font-size: var(--control-font-size-sm);
-  line-height: 1.2;
-  cursor: pointer;
-}
-
-.starter-btn:hover {
-  border-color: var(--accent);
-  color: var(--accent);
-  background: var(--selected);
+  white-space: normal;
+  padding: 5px 8px;
+  line-height: 1.35;
 }
 
 .chat-msg {
@@ -677,7 +845,7 @@ defineExpose({ openModelConfig });
   align-self: flex-end;
   max-width: 88%;
   padding: 6px 9px;
-  border-radius: 10px 10px 2px 10px;
+  border-radius: var(--r-panel) var(--r-panel) 2px var(--r-panel);
   background: var(--accent);
   color: var(--on-accent);
 }
@@ -685,14 +853,14 @@ defineExpose({ openModelConfig });
 .chat-msg.is-kanshan {
   align-self: stretch;
   padding: 7px 9px;
-  border-radius: 10px 10px 10px 3px;
+  border-radius: var(--r-panel) var(--r-panel) var(--r-panel) 3px;
   background: var(--panel);
   border: 1px solid var(--panel-border);
   color: var(--text);
 }
 
 .chat-msg.is-error {
-  border-color: color-mix(in srgb, var(--danger, #d93025) 55%, var(--panel-border));
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--panel-border));
 }
 
 .msg-author-row {
@@ -700,6 +868,13 @@ defineExpose({ openModelConfig });
   align-items: center;
   flex-wrap: wrap;
   gap: 4px;
+}
+
+.msg-actions {
+  margin-left: auto;
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
 }
 
 .msg-author-badge {
@@ -721,6 +896,10 @@ defineExpose({ openModelConfig });
   white-space: nowrap;
 }
 
+.msg-markdown {
+  overflow-wrap: anywhere;
+}
+
 .msg-markdown :deep(p) {
   margin: 0 0 6px;
 }
@@ -734,7 +913,7 @@ defineExpose({ openModelConfig });
 }
 .msg-markdown :deep(code) {
   padding: 1px 4px;
-  border-radius: 4px;
+  border-radius: var(--r-ctrl);
   background: var(--selected);
   font-family: var(--font-mono);
   font-size: 0.82rem;
@@ -742,7 +921,7 @@ defineExpose({ openModelConfig });
 .msg-markdown :deep(pre) {
   margin: 4px 0;
   padding: 6px 8px;
-  border-radius: 6px;
+  border-radius: var(--r-ctrl);
   background: color-mix(in srgb, var(--app) 80%, transparent);
   overflow-x: auto;
 }
@@ -750,16 +929,65 @@ defineExpose({ openModelConfig });
   color: var(--accent);
   text-decoration: underline;
 }
-
-.msg-markdown { overflow-wrap: anywhere; }
-.msg-markdown :deep(.md-table-wrap) { overflow-x: auto; }
-.msg-markdown :deep(table) { border-collapse: collapse; font-size: 0.85em; }
-.msg-markdown :deep(th), .msg-markdown :deep(td) { padding: 3px 6px; border: 1px solid var(--panel-border); }
-.msg-markdown :deep(h1), .msg-markdown :deep(h2), .msg-markdown :deep(h3) { font-size: 1.06em; margin: 5px 0; }
+.msg-markdown :deep(.md-table-wrap) {
+  overflow-x: auto;
+}
+.msg-markdown :deep(table) {
+  border-collapse: collapse;
+  font-size: 0.85em;
+}
+.msg-markdown :deep(th),
+.msg-markdown :deep(td) {
+  padding: 3px 6px;
+  border: 1px solid var(--panel-border);
+}
+.msg-markdown :deep(h1),
+.msg-markdown :deep(h2),
+.msg-markdown :deep(h3) {
+  font-size: 1.06em;
+  margin: 5px 0;
+}
 .msg-markdown :deep(blockquote) {
   margin: 4px 0;
   padding-left: 8px;
   border-left: 2px solid var(--accent);
+}
+
+.msg-markdown :deep(.chat-ipa-chip) {
+  display: inline-flex;
+  align-items: center;
+  padding: 0 5px;
+  margin: 0 1px;
+  border-radius: var(--r-ctrl);
+  color: var(--accent);
+  font: inherit;
+  font-family: var(--font-ipa);
+  background: color-mix(in srgb, var(--selected) 72%, transparent);
+  border: 1px solid color-mix(in srgb, var(--accent) 30%, transparent);
+  cursor: pointer;
+}
+
+.msg-markdown :deep(.chat-ipa-chip:hover) {
+  background: var(--accent);
+  color: var(--on-accent);
+}
+
+.msg-markdown :deep(.chat-open-zhihu) {
+  display: inline-flex;
+  align-items: center;
+  margin-left: 4px;
+  padding: 0 5px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--teal) 38%, var(--panel-border));
+  background: color-mix(in srgb, var(--teal) 12%, var(--panel));
+  color: var(--teal);
+  font-size: 0.75rem;
+  cursor: pointer;
+}
+
+.msg-markdown :deep(.chat-open-zhihu:hover) {
+  background: var(--teal);
+  color: var(--on-accent);
 }
 
 .msg-user-text {
@@ -767,12 +995,27 @@ defineExpose({ openModelConfig });
   word-break: break-word;
 }
 
+.chat-busy-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 5px 7px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--panel) 84%, transparent);
+}
+
 .chat-busy-row {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
   font-size: 0.8125rem;
+}
+
+.tool-step-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
 }
 
 .busy-dot {

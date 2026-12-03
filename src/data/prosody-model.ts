@@ -19,10 +19,30 @@ export function setTextProsodyEnabled(enabled: boolean): void {
 type Frame = { ipa: string; duration_ms: number; f0_hz: number; role: string; syl_id: string };
 type Prediction = {
   ok: true;
+  ja_accent_native?: boolean;
   syllables: { id: string; text: string; tone: string; candidates: { ipa_display: string }[] }[];
   keyframes: Frame[];
   f0_knots: { t: number; hz: number }[];
 };
+
+export interface JapaneseProsodyMoraInput {
+  text: string;
+  ipa: string;
+  tone: string;
+  pause_ms?: number;
+  phrase_end?: boolean;
+  is_question?: boolean;
+}
+
+export interface IpaProsodySyllableInput {
+  text: string;
+  phones: string[];
+  tone?: string;
+  lang_hint?: 'zh' | 'en' | 'ja' | 'ipa';
+  pause_ms?: number;
+  phrase_end?: boolean;
+  is_question?: boolean;
+}
 
 /**
  * Extend Text2Prosody knots so the pin covers the whole clip [0, totalSmp),
@@ -66,11 +86,13 @@ export function buildSpeechProsodyClipData(
   speaker: string,
   rateScale = 1,
   baseF0Hz = 165,
+  poseSetId?: string,
 ): {
   syllableOrder: string[];
   syllables: Record<string, Syllable>;
   totalSmp: number;
   pitch: F0PinPoint[];
+  jaAccentNative?: boolean;
 } {
   const bySyllable = new Map<
     string,
@@ -117,7 +139,10 @@ export function buildSpeechProsodyClipData(
     const first = frames[0], last = frames.at(-1)!;
     const startSmp = msToSamples(first.startMs), endSmp = msToSamples(last.endMs);
     const ipa = frames.map(({ frame, release }) => release?.ipa.includes('ʰ') && !frame.ipa.includes('ʰ') ? `${frame.ipa}ʰ` : frame.ipa);
-    const segments = buildSegmentsForSyllable(modelSyl.id, ipa, startSmp, endSmp, speaker);
+    const frameDurationsMs = frames.map(t => Math.max(1, t.endMs - t.startMs));
+    const segments = buildSegmentsForSyllable(modelSyl.id, ipa, startSmp, endSmp, speaker, poseSetId, {
+      speechPhoneMs: frameDurationsMs,
+    });
     segments.forEach((seg, i) => {
       const timing = frames[i];
       seg.start_smp = msToSamples(timing.startMs);
@@ -135,7 +160,20 @@ export function buildSpeechProsodyClipData(
         };
         seg.elastic = false;
       } else if (seg.stop_timing && seg.stop_timing.closure_ms + seg.stop_timing.release_ms > segDurMs) {
-        throw new Error(`模型音段 [${seg.ipa}] 低于塞音闭塞和释放下限`);
+        if (segDurMs < 11) {
+          throw new Error(`模型音段 [${seg.ipa}] 低于塞音闭塞和释放下限`);
+        }
+        // Preserve rigid floor (closure >= 10 ms, release >= 1 ms) when neural timing predicts a short normal-role stop
+        const closureMs = Math.max(10, Math.min(seg.stop_timing.closure_ms, Math.floor(segDurMs * 0.72)));
+        const releaseMs = Math.max(1, Math.min(seg.stop_timing.release_ms, Math.floor(segDurMs - closureMs)));
+        const aspMs = Math.max(0, Math.min(seg.stop_timing.aspiration_ms, Math.floor(segDurMs - closureMs - releaseMs)));
+        seg.stop_timing = {
+          ...seg.stop_timing,
+          closure_ms: closureMs,
+          release_ms: releaseMs,
+          aspiration_ms: aspMs,
+          vot_ms: Math.min(seg.stop_timing.vot_ms, releaseMs + aspMs),
+        };
       }
     });
     const nucleus = Math.max(0, segments.findIndex(seg => seg.role === 'nucleus'));
@@ -154,48 +192,74 @@ export function buildSpeechProsodyClipData(
   const syllableOrder = Object.keys(syllables);
   if (!syllableOrder.length) throw new Error('文本未获得可用的模型音节');
   const totalSmp = msToSamples(curMs);
-  return { syllableOrder, syllables, totalSmp, pitch: holdProsodyPinEnds(pitch, totalSmp) };
+  return {
+    syllableOrder,
+    syllables,
+    totalSmp,
+    pitch: holdProsodyPinEnds(pitch, totalSmp),
+    jaAccentNative: data.ja_accent_native,
+  };
 }
 
 export async function predictSpeechProsody(
   text: string,
   speaker: string,
   rateScale = 1,
-  lang?: 'auto' | 'zh' | 'en',
+  lang?: 'auto' | 'zh' | 'en' | 'ja' | 'ipa',
   baseF0Hz?: number,
+  options?: {
+    speedScale?: number;
+    jaMoras?: JapaneseProsodyMoraInput[];
+    ipaSyllables?: IpaProsodySyllableInput[];
+    poseSetId?: string;
+  },
 ): Promise<{
   syllableOrder: string[];
   syllables: Record<string, Syllable>;
   totalSmp: number;
   pitch: F0PinPoint[];
+  jaAccentNative?: boolean;
 }> {
   const safeBaseF0 = typeof baseF0Hz === 'number' && Number.isFinite(baseF0Hz) && baseF0Hz > 0 ? baseF0Hz : undefined;
+  const safeSpeed = typeof options?.speedScale === 'number' && Number.isFinite(options.speedScale) && options.speedScale >= 0.5 && options.speedScale <= 2.0
+    ? options.speedScale
+    : undefined;
   if (__APP_STATIC_WEB__) {
     const { browserProsody } = await import('./browser-prosody');
-    const prediction = await browserProsody(text, lang, safeBaseF0);
-    return buildSpeechProsodyClipData(prediction, speaker, rateScale, safeBaseF0 ?? 165);
+    const prediction = await browserProsody(text, lang, safeBaseF0, {
+      speedScale: safeSpeed,
+      jaMoras: options?.jaMoras,
+      ipaSyllables: options?.ipaSyllables,
+    });
+    return buildSpeechProsodyClipData(prediction, speaker, rateScale, safeBaseF0 ?? 165, options?.poseSetId);
   }
   const response = await fetch('/api/models/text-prosody', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({
       text,
-      tone_sandhi: false,
+      tone_sandhi: true,
       ...(lang ? { lang } : {}),
       ...(safeBaseF0 !== undefined ? { base_f0: safeBaseF0 } : {}),
+      ...(safeSpeed !== undefined ? { speed_scale: safeSpeed } : {}),
+      ...(options?.jaMoras?.length ? { ja_moras: options.jaMoras } : {}),
+      ...(options?.ipaSyllables?.length ? { ipa_syllables: options.ipaSyllables } : {}),
     }),
     signal: AbortSignal.timeout(12000),
   });
   const data = await response.json() as Prediction | { ok: false; error?: { hint?: string }; hint?: string };
   if (!data.ok) throw new Error(data.error?.hint ?? data.hint ?? '韵律模型不可用');
-  return buildSpeechProsodyClipData(data, speaker, rateScale, safeBaseF0 ?? 165);
+  return buildSpeechProsodyClipData(data, speaker, rateScale, safeBaseF0 ?? 165, options?.poseSetId);
 }
 
 export interface MixedProsodyRowInput {
   word: string;
   language?: 'zh' | 'en' | 'ja' | 'ipa';
   ipaPhones?: readonly string[];
+  ipaTone?: string;
+  ipaTimingOnly?: boolean;
   sourceWord?: string;
+  explicitAnnotation?: string;
   syllableIndex?: number;
   syllableCount?: number;
   pause: number;
@@ -209,18 +273,20 @@ export interface MixedProsodyRun {
   startIndex: number;
   endIndex: number;
   text: string;
+  timingOnly?: boolean;
+  ipaSyllables?: IpaProsodySyllableInput[];
 }
 
 /**
- * Extract contiguous Mandarin/English or unmarked `[IPA]` runs from a mixed-language row
- * sequence so Text2Prosody-Lite (incl. `LANG_IPA=3`) can predict natural durations and
- * intonation while respecting VoQS scopes and explicit tone marks.
+ * Extract contiguous Mandarin/English, unmarked `[IPA]`, or timing-only toned `[IPA]` runs
+ * from a mixed-language row sequence so Text2Prosody-Lite (incl. `LANG_IPA=3`) can predict
+ * natural durations, micro-pauses, and intonation while preserving hand-marked Chao tones.
  */
 export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): MixedProsodyRun[] {
   const runs: MixedProsodyRun[] = [];
   let runStart = -1;
   let activeGroup: string | undefined;
-  let activeKind: 'text' | 'ipa' | undefined;
+  let activeKind: 'text' | 'ipa' | 'ipa-timing' | undefined;
 
   const flush = (endIndex: number) => {
     if (runStart < 0 || endIndex <= runStart) {
@@ -231,10 +297,11 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     }
     const kind = activeKind ?? 'text';
     const parts: string[] = [];
+    const ipaSyllables: IpaProsodySyllableInput[] = [];
     let prevLang: 'zh' | 'en' | 'ipa' | undefined;
     for (let i = runStart; i < endIndex; i++) {
       const row = rows[i];
-      if (kind === 'ipa') {
+      if (kind === 'ipa' || kind === 'ipa-timing') {
         const cleanPhones = (row.ipaPhones ?? [])
           .map((p) => p.replace(/[\[\]\s]+/gu, '').trim())
           .filter(Boolean);
@@ -244,6 +311,16 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
           }
           parts.push(`[${cleanPhones.join(' ')}]`);
           prevLang = 'ipa';
+          if (kind === 'ipa-timing') {
+            ipaSyllables.push({
+              text: row.word || cleanPhones.join(''),
+              phones: cleanPhones,
+              ...(row.ipaTone ? { tone: row.ipaTone } : {}),
+              lang_hint: 'ipa',
+              pause_ms: row.linkedToNext ? 0 : Math.max(0, row.pause),
+              phrase_end: Boolean(row.phraseEnd || (!row.linkedToNext && row.pause >= 180)),
+            });
+          }
         }
         // IPA space short-pause (175 ms, phraseEnd=false) keeps continuous prosody;
         // explicit comma (180 ms), dot (350 ms), or phraseEnd emits phrase punctuation.
@@ -262,7 +339,11 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
         i > runStart &&
         rows[i - 1]?.sourceWord === row.sourceWord;
       if (!isContinuationSyllable) {
-        const token = (row.sourceWord || row.word).trim();
+        const baseToken = (row.sourceWord || row.word).trim();
+        const token =
+          lang === 'zh' && row.explicitAnnotation && /^\p{Script=Han}$/u.test(baseToken)
+            ? `${baseToken}(${row.explicitAnnotation})`
+            : baseToken;
         if (token) {
           const prevPart = parts[parts.length - 1];
           const afterZhPunct = prevPart === '，' || prevPart === '。';
@@ -284,11 +365,15 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
       }
     }
     let text = parts.join('').replace(/\s+/gu, ' ').trim();
-    if (kind === 'ipa' && text && !/[.,!?。！？]$/u.test(text)) {
+    if ((kind === 'ipa' || kind === 'ipa-timing') && text && !/[.,!?。！？]$/u.test(text)) {
       text = `${text}.`;
     }
-    if (text && (kind === 'ipa' ? text.includes('[') : supportsProsodyText(text))) {
-      runs.push({ startIndex: runStart, endIndex, text });
+    if (text && (kind === 'ipa-timing' ? ipaSyllables.length > 0 : kind === 'ipa' ? text.includes('[') : supportsProsodyText(text))) {
+      runs.push(
+        kind === 'ipa-timing'
+          ? { startIndex: runStart, endIndex, text, timingOnly: true, ipaSyllables }
+          : { startIndex: runStart, endIndex, text },
+      );
     }
     runStart = -1;
     activeGroup = undefined;
@@ -303,7 +388,9 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
       flush(i);
       continue;
     }
-    const rowKind: 'text' | 'ipa' = isEligibleIpa ? 'ipa' : 'text';
+    const rowKind: 'text' | 'ipa' | 'ipa-timing' = isEligibleIpa
+      ? (row.ipaTimingOnly ? 'ipa-timing' : 'ipa')
+      : 'text';
     if (runStart >= 0 && (row.groupKey !== activeGroup || rowKind !== activeKind)) {
       flush(i);
     }
@@ -313,7 +400,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
       activeKind = rowKind;
     }
     const isLastInWord =
-      rowKind === 'ipa' ||
+      rowKind !== 'text' ||
       !row.sourceWord ||
       typeof row.syllableIndex !== 'number' ||
       typeof row.syllableCount !== 'number' ||
@@ -405,6 +492,7 @@ export function mapProsodyRunPitchToTimeline(
 
 export interface ProsodyDurationRowInput {
   sourceWord?: string;
+  explicitAnnotation?: string;
   syllableIndex?: number;
   syllableCount?: number;
 }
@@ -475,12 +563,126 @@ export function mapProsodyRunDurationsMs(
   return out;
 }
 
+/**
+ * Map per-phoneme natural durations (ms) from a `Text2Prosody-Lite` run onto `runRows`
+ * when a predicted syllable's phoneme count matches the row's phoneme list.
+ */
+export function mapProsodyRunPhoneDurationsMs(
+  runRows: readonly (ProsodyDurationRowInput & { phonemeCount: number })[],
+  predicted: {
+    syllableOrder: readonly string[];
+    syllables: Readonly<Record<string, Pick<Syllable, 'segments'>>>;
+  },
+): Array<number[] | undefined> | null {
+  if (!runRows.length || predicted.syllableOrder.length === 0) return null;
+  const predSyls = predicted.syllableOrder
+    .map((id) => predicted.syllables[id])
+    .filter((s): s is Pick<Syllable, 'segments'> => Boolean(s && s.segments?.length));
+  if (predSyls.length !== predicted.syllableOrder.length) return null;
+
+  const out: Array<number[] | undefined> = new Array(runRows.length).fill(undefined);
+  if (predSyls.length === runRows.length) {
+    for (let i = 0; i < runRows.length; i++) {
+      const segs = predSyls[i].segments;
+      if (segs.length === runRows[i].phonemeCount) {
+        out[i] = segs.map((seg) => Math.max(12, Math.round(samplesToMs(seg.end_smp - seg.start_smp))));
+      }
+    }
+    return out;
+  }
+
+  // Group multi-syllable words and slice predicted word segments sequentially when total phone counts match.
+  const groups: number[][] = [];
+  for (let i = 0; i < runRows.length; i++) {
+    const row = runRows[i];
+    const prev = i > 0 ? runRows[i - 1] : undefined;
+    const isContinuation =
+      Boolean(row.sourceWord) &&
+      typeof row.syllableIndex === 'number' &&
+      row.syllableIndex > 0 &&
+      prev?.sourceWord === row.sourceWord;
+    if (isContinuation && groups.length > 0) {
+      groups[groups.length - 1].push(i);
+    } else {
+      groups.push([i]);
+    }
+  }
+  if (groups.length !== predSyls.length) return null;
+
+  for (let g = 0; g < groups.length; g++) {
+    const indices = groups[g];
+    const segs = predSyls[g].segments;
+    const totalPhones = indices.reduce((sum, idx) => sum + runRows[idx].phonemeCount, 0);
+    if (segs.length !== totalPhones) continue;
+    let cursor = 0;
+    for (const idx of indices) {
+      const cnt = runRows[idx].phonemeCount;
+      out[idx] = segs
+        .slice(cursor, cursor + cnt)
+        .map((seg) => Math.max(12, Math.round(samplesToMs(seg.end_smp - seg.start_smp))));
+      cursor += cnt;
+    }
+  }
+  return out;
+}
+
+/**
+ * Extract predicted inter-syllable micro-pauses (ms) after each row in `runRows` from a
+ * `Text2Prosody-Lite` prediction (measuring silence gaps `nextSyl.start_smp - curSyl.end_smp`).
+ */
+export function mapProsodyRunTrailingPausesMs(
+  runRows: readonly ProsodyDurationRowInput[],
+  predicted: {
+    syllableOrder: readonly string[];
+    syllables: Readonly<Record<string, Pick<Syllable, 'start_smp' | 'end_smp'>>>;
+  },
+): number[] | null {
+  if (!runRows.length || predicted.syllableOrder.length === 0) return null;
+  const predSyls = predicted.syllableOrder
+    .map((id) => predicted.syllables[id])
+    .filter((s): s is Pick<Syllable, 'start_smp' | 'end_smp'> => Boolean(s && s.end_smp > s.start_smp));
+  if (predSyls.length !== predicted.syllableOrder.length) return null;
+
+  const out = new Array<number>(runRows.length).fill(0);
+  if (predSyls.length === runRows.length) {
+    for (let i = 0; i + 1 < predSyls.length; i++) {
+      const gapMs = Math.round(samplesToMs(Math.max(0, predSyls[i + 1].start_smp - predSyls[i].end_smp)));
+      out[i] = gapMs >= 25 ? gapMs : 0;
+    }
+    return out;
+  }
+
+  const groups: number[][] = [];
+  for (let i = 0; i < runRows.length; i++) {
+    const row = runRows[i];
+    const prev = i > 0 ? runRows[i - 1] : undefined;
+    const isContinuation =
+      Boolean(row.sourceWord) &&
+      typeof row.syllableIndex === 'number' &&
+      row.syllableIndex > 0 &&
+      prev?.sourceWord === row.sourceWord;
+    if (isContinuation && groups.length > 0) {
+      groups[groups.length - 1].push(i);
+    } else {
+      groups.push([i]);
+    }
+  }
+  if (groups.length !== predSyls.length) return null;
+  for (let g = 0; g + 1 < groups.length; g++) {
+    const gapMs = Math.round(samplesToMs(Math.max(0, predSyls[g + 1].start_smp - predSyls[g].end_smp)));
+    const lastIdx = groups[g][groups[g].length - 1];
+    out[lastIdx] = gapMs >= 25 ? gapMs : 0;
+  }
+  return out;
+}
+
 export async function buildJapaneseAccentClipData(
   text: string,
   speaker: string,
   rateScale = 1,
   baseF0 = 165,
   poseSetId?: string,
+  useNeuralProsody = textProsodyEnabled.value,
 ): Promise<{
   syllableOrder: string[];
   syllables: Record<string, Syllable>;
@@ -488,6 +690,7 @@ export async function buildJapaneseAccentClipData(
   pitch: F0PinPoint[];
   dictionaryHits: number;
   warnings: string[];
+  prosodySource: 'neural_ja' | 'hybrid_dur' | 'rule';
 }> {
   const plan = await analyzeJapaneseAccent(text);
   if (!plan.moras.length) throw new Error('日语声调词典未解析出可用音拍');
@@ -505,6 +708,61 @@ export async function buildJapaneseAccentClipData(
     throw err;
   }
   const safeBaseF0 = baseCheck.value;
+
+  // Prefer Text2Prosody neural durations & native Japanese pitch-accent contours when available.
+  if (useNeuralProsody) {
+    try {
+      const jaMoras: JapaneseProsodyMoraInput[] = plan.moras.map((mora) => {
+        const phones = splitIpaToPhonemes(mora.ipa);
+        return {
+          text: mora.text,
+          ipa: (phones.length ? phones : ['a']).join(' '),
+          tone: mora.tone,
+          pause_ms: mora.pauseMs,
+          phrase_end: Boolean(mora.phraseEnd),
+          is_question: Boolean(mora.isQuestion),
+        };
+      });
+      const predicted = await predictSpeechProsody(text, speaker, safeScale, 'ja', safeBaseF0, {
+        jaMoras,
+        poseSetId,
+      });
+      if (predicted.syllableOrder.length === plan.moras.length) {
+        const hybridPitch: F0PinPoint[] = [];
+        predicted.syllableOrder.forEach((sid, idx) => {
+          const syl = predicted.syllables[sid];
+          const mora = plan.moras[idx];
+          if (!syl || !mora) return;
+          syl.tone_levels = mora.tone;
+          if (!predicted.jaAccentNative) {
+            const f0Hz = Math.round(stToHz(mora.pitchSt, safeBaseF0) * 10) / 10;
+            if (isValidF0Hz(f0Hz)) {
+              const nuc = syl.segments[syl.nucleus_index] ?? syl.segments[0];
+              const midSmp = nuc ? Math.round((nuc.start_smp + nuc.end_smp) / 2) : Math.round((syl.start_smp + syl.end_smp) / 2);
+              hybridPitch.push({ t_smp: midSmp, f0_hz: f0Hz });
+              if (syl.targets[0]?.candidates?.default) {
+                syl.targets[0].candidates.default.b_end_st = hzToSt(f0Hz, safeBaseF0);
+              }
+            }
+          }
+        });
+        const usePitch = predicted.jaAccentNative && predicted.pitch.length >= 2
+          ? predicted.pitch
+          : holdProsodyPinEnds(hybridPitch, predicted.totalSmp);
+        return {
+          syllableOrder: predicted.syllableOrder,
+          syllables: predicted.syllables,
+          totalSmp: predicted.totalSmp,
+          pitch: usePitch,
+          dictionaryHits: plan.dictionaryHits,
+          warnings: plan.warnings,
+          prosodySource: predicted.jaAccentNative ? 'neural_ja' : 'hybrid_dur',
+        };
+      }
+    } catch {
+      /* Gracefully fall back to the dictionary rule contour when Text2Prosody is unloaded or offline. */
+    }
+  }
   const moraMs = Math.max(65, Math.round(145 * safeScale));
 
   const syllableOrder: string[] = [];
@@ -591,5 +849,6 @@ export async function buildJapaneseAccentClipData(
     pitch: holdProsodyPinEnds(pitch, totalSmp),
     dictionaryHits: plan.dictionaryHits,
     warnings: plan.warnings,
+    prosodySource: 'rule',
   };
 }

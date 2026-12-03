@@ -3,6 +3,7 @@ import type { NleClip } from './nle-timeline';
 import { studioAudioContext } from './studio-media';
 import { prepareScene, drawScene, MOVIE_WIDTH, MOVIE_HEIGHT, visualLimit } from './stage-scene';
 import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
+import type { StageExportRange } from './stage-mp4';
 
 export function movieFormat() {
   if (typeof MediaRecorder === 'undefined' || !HTMLCanvasElement.prototype.captureStream) return '';
@@ -10,17 +11,21 @@ export function movieFormat() {
 }
 
 export async function recordStageMovie(project: VcProject, clipId: string, clips: NleClip[], sound: StageAudioPart[],
-  signal: AbortSignal, progress: (fraction: number) => void) {
+  signal: AbortSignal, progress: (fraction: number) => void, range?: StageExportRange) {
   const format = movieFormat(), issue = visualLimit(project,clips);
   if (issue || !format) throw new Error(issue || '当前浏览器不支持 WebM 录制');
-  const end = Math.max(0,...clips.map(c => c.endSmp));
-  if (!end) throw new Error('时间线没有片段');
+  const fullEnd = Math.max(0,...clips.map(c => c.endSmp));
+  if (!fullEnd) throw new Error('时间线没有片段');
+  const rangeStart = Math.max(0, Math.min(fullEnd, Math.round(range?.startSmp ?? 0)));
+  const rangeEnd = Math.max(rangeStart, Math.min(fullEnd, Math.round(range?.endSmp ?? fullEnd)));
+  const spanSmp = rangeEnd - rangeStart;
+  if (spanSmp <= 0) throw new Error('所选导出区间时长无效');
   const context = studioAudioContext();
   await context.resume();
   const canvas = document.createElement('canvas'); canvas.width = MOVIE_WIDTH; canvas.height = MOVIE_HEIGHT;
   await prepareScene(project,clips);
   signal.throwIfAborted();
-  await drawScene(canvas,project,clipId,clips,0);
+  await drawScene(canvas,project,clipId,clips,rangeStart);
   const manualFrames = typeof CanvasCaptureMediaStreamTrack !== 'undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
   const stream = canvas.captureStream(manualFrames ? 0 : 30);
   const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
@@ -32,13 +37,28 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
   limiter.attack.value = 0.002;
   limiter.release.value = 0.06;
   limiter.connect(mix);
-  if (sound.length) stream.addTrack(mix.stream.getAudioTracks()[0]);
+  const scopedSound = sound.flatMap(part => {
+    const partEnd = part.startSmp + part.lengthSmp;
+    if (partEnd <= rangeStart || part.startSmp >= rangeEnd) return [];
+    const clippedStart = Math.max(rangeStart, part.startSmp);
+    const clippedEnd = Math.min(rangeEnd, partEnd);
+    const trimHead = clippedStart - part.startSmp;
+    const clippedLen = clippedEnd - clippedStart;
+    return clippedLen > 0 ? [{
+      ...part,
+      startSmp: clippedStart,
+      offsetSmp: part.offsetSmp + trimHead,
+      lengthSmp: clippedLen,
+      sourceStartSmp: (part.sourceStartSmp ?? 0) + trimHead,
+    }] : [];
+  });
+  if (scopedSound.length) stream.addTrack(mix.stream.getAudioTracks()[0]);
   const recorder = new MediaRecorder(stream,{ mimeType: format, videoBitsPerSecond: 8000000 });
   const silence = context.createConstantSource();
   silence.offset.value=0; silence.connect(mix);
   const chunks: Blob[] = [];
   let timer = 0;
-  const durationSec = end / SAMPLE_RATE_HZ;
+  const durationSec = spanSmp / SAMPLE_RATE_HZ;
   let cleanupListeners: (() => void) | undefined;
   try {
     return await new Promise<Blob>((resolve,reject) => {
@@ -69,7 +89,7 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
       recorder.start(500);
       silence.start();
       const origin = context.currentTime;
-      nodes.push(...scheduleStageAudio(context, limiter, sound, origin));
+      nodes.push(...scheduleStageAudio(context, limiter, scopedSound, origin, rangeStart));
       let firstTick = true;
       async function tick() {
         if (failed || signal.aborted) return;
@@ -80,7 +100,7 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
             firstTick = false;
             if (manualFrames) videoTrack.requestFrame();
           } else {
-            await drawScene(canvas,project,clipId,clips,Math.round(elapsed * SAMPLE_RATE_HZ));
+            await drawScene(canvas,project,clipId,clips,rangeStart + Math.round(elapsed * SAMPLE_RATE_HZ));
             if (failed) return;
             if (manualFrames) videoTrack.requestFrame();
           }

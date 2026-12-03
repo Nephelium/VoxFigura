@@ -137,7 +137,7 @@ function union(a: StageCaptionBounds | null, b: StageCaptionBounds): StageCaptio
 }
 
 export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCaptionToken[], style: SubtitleStyleConfig | undefined,
-  size: number, x = 0, y = 0, options: { gap?: number; weight?: number; shadow?: string; karaokeFill?: boolean } = {}): StageCaptionBounds | null {
+  size: number, x = 0, y = 0, options: { gap?: number; weight?: number; shadow?: string; karaokeFill?: boolean; strokeColor?: string; strokeWidth?: number } = {}): StageCaptionBounds | null {
   if (!tokens.length) return null;
   const family = (style?.font_family ?? '').replace(/["\\\n\r]/g, '').trim();
   const lyricFamily = `${family ? `"${family}",` : ''}"Segoe UI","Microsoft YaHei",sans-serif`;
@@ -187,7 +187,7 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
   let left = x - rawTotalWidth / 2;
   let bounds: StageCaptionBounds | null = null;
   const baseTransform = ctx.getTransform();
-  const draw = (text: string, fontCss: string, metrics: TextMetrics, px: number, baseline: number, angleDeg = 0) => {
+  const draw = (text: string, fontCss: string, metrics: TextMetrics, px: number, baseline: number, angleDeg = 0, allowStroke = true) => {
     if (!text.trim()) return;
     ctx.font = fontCss;
     let drawTransform = baseTransform;
@@ -195,6 +195,18 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
     let x1 = px + metrics.actualBoundingBoxRight;
     let y0 = baseline - metrics.actualBoundingBoxAscent;
     let y1 = baseline + metrics.actualBoundingBoxDescent;
+    const paintText = (tx: number, ty: number) => {
+      if (allowStroke && options.strokeColor && (options.strokeWidth ?? 0) > 0) {
+        ctx.save();
+        ctx.lineJoin = 'round';
+        ctx.miterLimit = 2;
+        ctx.strokeStyle = options.strokeColor;
+        ctx.lineWidth = options.strokeWidth!;
+        ctx.strokeText(text, tx, ty);
+        ctx.restore();
+      }
+      ctx.fillText(text, tx, ty);
+    };
     if (Math.abs(angleDeg) > 1e-4) {
       const cx = px + metrics.width * 0.5;
       const ascent = metrics.actualBoundingBoxAscent || size * 0.72;
@@ -203,7 +215,7 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
       ctx.save();
       ctx.translate(cx, cy);
       ctx.rotate((angleDeg * Math.PI) / 180);
-      ctx.fillText(text, px - cx, baseline - cy);
+      paintText(px - cx, baseline - cy);
       drawTransform = ctx.getTransform();
       ctx.restore();
       x0 -= cx;
@@ -211,7 +223,7 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
       y0 -= cy;
       y1 -= cy;
     } else {
-      ctx.fillText(text, px, baseline);
+      paintText(px, baseline);
     }
     const extents = [new DOMPoint(x0, y0), new DOMPoint(x1, y0), new DOMPoint(x0, y1), new DOMPoint(x1, y1)].map(p => p.matrixTransform(drawTransform));
     bounds = union(bounds, {
@@ -236,7 +248,7 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
       ctx.fillStyle = baseColor;
       let px = textStart;
       for (const glyph of row.glyphs) {
-        draw(glyph.text, glyph.settings, glyph.metrics, px, baselineY, glyph.angleDeg);
+        draw(glyph.text, glyph.settings, glyph.metrics, px, baselineY, glyph.angleDeg, false);
         px += glyph.metrics.width;
       }
       ctx.restore();

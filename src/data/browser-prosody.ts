@@ -1,5 +1,5 @@
 import ProsodyWorker from './browser-prosody.worker?worker';
-import type { ProsodyPredictionPayload } from './prosody-model';
+import type { IpaProsodySyllableInput, JapaneseProsodyMoraInput, ProsodyPredictionPayload } from './prosody-model';
 
 let worker: Worker | undefined;
 let sequence = 0;
@@ -13,7 +13,12 @@ function stop(instance: Worker, error: Error) {
   pending.clear();
 }
 
-export async function browserProsody(text: string, lang = 'auto', baseF0 = 165): Promise<ProsodyPredictionPayload> {
+export async function browserProsody(
+  text: string,
+  lang = 'auto',
+  baseF0 = 165,
+  options?: { speedScale?: number; jaMoras?: JapaneseProsodyMoraInput[]; ipaSyllables?: IpaProsodySyllableInput[] },
+): Promise<ProsodyPredictionPayload> {
   if (!worker) {
     const instance = new ProsodyWorker();
     worker = instance;
@@ -30,7 +35,15 @@ export async function browserProsody(text: string, lang = 'auto', baseF0 = 165):
   try {
     return await new Promise<ProsodyPredictionPayload>((resolve, reject) => {
       pending.set(id, { resolve, reject });
-      instance.postMessage({ id, text, lang, baseF0 });
+      instance.postMessage({
+        id,
+        text,
+        lang,
+        baseF0,
+        speedScale: options?.speedScale ?? 1.0,
+        jaMoras: options?.jaMoras,
+        ipaSyllables: options?.ipaSyllables,
+      });
     });
   } finally {
     clearTimeout(timeout);

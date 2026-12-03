@@ -19,12 +19,14 @@ export function sandhiSuggestions(rows:readonly ReadingRow[]){
       rows[left].language==='zh'&&rows[left+1].language==='zh';
   }
   function suggest(i:number,rule:SandhiRule,ending:string){
+    if(rows[i].explicitReading)return;
     result[i]={rule,ipa:rows[i].ipa.replace(/[˩˨˧˦˥]+$/u,ending)};
   }
   for(let i=0;i<rows.length;i++){
+    if(rows[i].explicitReading)continue;
     if(tones[i]===3){
       let last=i;
-      while(joined(last)&&tones[last+1]===3)last++;
+      while(joined(last)&&!rows[last+1].explicitReading&&tones[last+1]===3)last++;
       // Longer runs need prosodic grouping. Leave all of their citation forms available.
       if(last-i<2){
         if(last>i)suggest(i,'third_pair',contours[2]);
@@ -37,7 +39,7 @@ export function sandhiSuggestions(rows:readonly ReadingRow[]){
     if(previous===next)continue; // A一A and A不A have separate neutral-tone readings.
     if(word==='不'&&tones[i]===4&&tones[i+1]===4)suggest(i,'bu',contours[2]);
     if(word==='一'&&tones[i]===1&&previous!=='第'&&!digit.test(next)&&!/[〇零一二三四五六七八九十百千万亿萬億两兩0-9]/u.test(previous)&&
-        !/^[月日号號]$/u.test(next))
+        !/^[月日号號年]$/u.test(next))
       suggest(i,'yi',contours[tones[i+1]===4?2:4]);
   }
   return result;

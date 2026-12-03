@@ -639,15 +639,92 @@ def _lookup_zh_char_candidates(
     return cands
 
 
+_PINYIN_TONE_MARK_MAP: Dict[str, Tuple[str, int]] = {
+    "ā": ("a", 1), "á": ("a", 2), "ǎ": ("a", 3), "à": ("a", 4),
+    "ē": ("e", 1), "é": ("e", 2), "ě": ("e", 3), "è": ("e", 4),
+    "ī": ("i", 1), "í": ("i", 2), "ǐ": ("i", 3), "ì": ("i", 4),
+    "ō": ("o", 1), "ó": ("o", 2), "ǒ": ("o", 3), "ò": ("o", 4),
+    "ū": ("u", 1), "ú": ("u", 2), "ǔ": ("u", 3), "ù": ("u", 4),
+    "ǖ": ("ü", 1), "ǘ": ("ü", 2), "ǚ": ("ü", 3), "ǜ": ("ü", 4),
+}
+
+_ZH_DIGIT_CHARS = set("〇零一二三四五六七八九两兩0123456789")
+_ZH_NUM_PREV_CHARS = set("〇零一二三四五六七八九十百千万亿萬億两兩0123456789")
+_ZH_DATE_NEXT_CHARS = set("月日号號年")
+
+
+def _parse_zh_paren_override(raw_inner: str) -> Optional[Tuple[Optional[str], Optional[int]]]:
+    """Parse an inline Hanzi parenthetical reading/tone override such as `bu2`, `hang2`, `háng`, `2`, `0`, `5`.
+
+    Returns `(pinyin_base_or_None, tone_digit_or_None)` when valid, or `None` for ordinary text/English words.
+    """
+    s = (raw_inner or "").strip().lower()
+    if not s or len(s) > 10:
+        return None
+    # Pure tone digit override: `(1)` .. `(5)` or `(0)` (neutral tone)
+    if re.fullmatch(r"[0-5]", s):
+        return (None, int(s))
+    # Decode tone-marked vowels (e.g. `háng` -> `hang` + tone 2)
+    tone_from_mark: Optional[int] = None
+    chars: List[str] = []
+    for ch in s:
+        if ch in _PINYIN_TONE_MARK_MAP:
+            base_v, t_i = _PINYIN_TONE_MARK_MAP[ch]
+            if tone_from_mark is not None:
+                return None
+            tone_from_mark = t_i
+            chars.append(base_v)
+        else:
+            chars.append(ch)
+    cleaned = "".join(chars).replace("u:", "ü")
+    m = re.fullmatch(r"([a-züv]+)([0-5]?)", cleaned)
+    if not m:
+        return None
+    syl, t_str = m.group(1), m.group(2)
+    if tone_from_mark is not None and t_str:
+        return None
+    tone_num = int(t_str) if t_str else tone_from_mark
+    init_ipa, fin_ipas = mandarin_pinyin_to_narrow_ipa(syl)
+    if init_ipa is None and not fin_ipas:
+        return None
+    return (syl, tone_num)
+
+
+def _split_zh_span_with_overrides(text: str) -> Tuple[str, Dict[int, Tuple[Optional[str], Optional[int]]]]:
+    """Extract clean Hanzi string plus per-character inline parenthetical reading/tone overrides."""
+    chars: List[str] = []
+    overrides: Dict[int, Tuple[Optional[str], Optional[int]]] = {}
+    i = 0
+    n = len(text)
+    while i < n:
+        ch = text[i]
+        if _is_cjk_char(ch):
+            char_idx = len(chars)
+            chars.append(ch)
+            i += 1
+            if i < n and text[i] in ("(", "（"):
+                close = ")" if text[i] == "(" else "）"
+                j = text.find(close, i + 1)
+                if j > i + 1 and (j - i - 1) <= 10:
+                    parsed = _parse_zh_paren_override(text[i + 1 : j])
+                    if parsed is not None:
+                        overrides[char_idx] = parsed
+                        i = j + 1
+            continue
+        i += 1
+    return "".join(chars), overrides
+
+
 def _convert_zh_span(
     text: str,
     *,
     tone_sandhi: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Convert a contiguous Hanzi string using Standard Chinese (Beijing) readings + word-level polyphone disambiguation."""
+    """Convert a contiguous Hanzi string (with optional inline `(bu2)` / `（hang2）` overrides) + Mandarin tone sandhi."""
     bj_lex = _load_zh_beijing_lexicon()
     mfa_lex, max_w = _load_zh_lexicon()
-    n = len(text)
+    clean_text, explicit_overrides = _split_zh_span_with_overrides(text)
+    n = len(clean_text)
     syls: List[Dict[str, Any]] = []
     i = 0
 
@@ -657,7 +734,7 @@ def _convert_zh_span(
 
         # Greedy longest word match (len >= 2) ONLY to disambiguate polyphones (never overwrites clean Beijing IPA!)
         for wlen in range(min(max_w, n - i), 1, -1):
-            w = text[i : i + wlen]
+            w = clean_text[i : i + wlen]
             entries = mfa_lex.get(w)
             if not entries:
                 continue
@@ -709,7 +786,7 @@ def _convert_zh_span(
                 )
             i += len(matched_word)
         else:
-            ch = text[i]
+            ch = clean_text[i]
             cands = _lookup_zh_char_candidates(ch, mfa_lex, bj_lex)
             chosen = cands[0]
             syls.append(
@@ -727,21 +804,76 @@ def _convert_zh_span(
             )
             i += 1
 
-    # Apply Standard Mandarin tone sandhi
+    # Apply explicit user inline parenthetical overrides (highest priority, exempt from automatic sandhi!)
+    for idx_ov, (ov_syl, ov_tone) in explicit_overrides.items():
+        if idx_ov < 0 or idx_ov >= len(syls):
+            continue
+        cur = syls[idx_ov]
+        if ov_syl is not None:
+            use_tone = ov_tone
+            if use_tone is None:
+                # Match existing reading of this character with the requested syllable if available
+                norm_syl = ov_syl.replace("v", "ü")
+                for py_c, t_c in bj_lex.get(cur["text"], []):
+                    if py_c.replace("v", "ü") == norm_syl:
+                        use_tone = t_c
+                        break
+                if use_tone is None:
+                    use_tone = 1
+            cand = _pinyin_to_zh_candidate(f"{ov_syl}{use_tone}")
+            if cand is not None:
+                cur["phones"] = list(cand["phones"])
+                cur["tone"] = cand["tone"]
+                cur["base_tone"] = cand["tone"]
+                cur["ipa_display"] = cand["ipa_display"]
+                cur["tone_note"] = "指定"
+                cur["explicit_tone"] = True
+                cur["candidates"] = [cand] + [
+                    c for c in cur["candidates"]
+                    if (tuple(c["phones"]), c["tone"]) != (tuple(cand["phones"]), cand["tone"])
+                ]
+                cur["active_candidate"] = 0
+        elif ov_tone is not None:
+            t_code = _TONE_NUM_TO_CODE.get(str(ov_tone), "55")
+            cur["tone"] = t_code
+            cur["base_tone"] = t_code
+            cur["tone_note"] = "指定"
+            cur["explicit_tone"] = True
+
+    # Apply Standard Mandarin tone sandhi (strictly skipping user-pinned explicit overrides)
     if tone_sandhi and len(syls) >= 2:
-        # 1. '一' and '不' sandhi
-        for idx in range(len(syls) - 1):
+        # 1. '一' and '不' sandhi (with A一A / A不A neutral-tone & ordinal/digit/date exceptions)
+        for idx in range(len(syls)):
             cur = syls[idx]
-            nxt = syls[idx + 1]
+            if cur.get("explicit_tone"):
+                continue
+            prev_ch = syls[idx - 1]["text"] if idx > 0 else ""
+            nxt = syls[idx + 1] if idx + 1 < len(syls) else None
+            nxt_ch = nxt["text"] if nxt is not None else ""
+            if nxt is None:
+                continue
+            # A一A / A不A reduplication (e.g. 看一看, 行不行, 好不好) -> neutral tone
+            if prev_ch and prev_ch == nxt_ch and cur["text"] in ("一", "不"):
+                cur["tone"] = "0"
+                cur["tone_note"] = "轻声"
+                continue
+            nxt_tone = nxt["tone"] if nxt.get("explicit_tone") else nxt["base_tone"]
             if cur["text"] == "一" and cur["base_tone"] == "55":
-                if nxt["base_tone"] == "51":
+                if (
+                    prev_ch == "第"
+                    or prev_ch in _ZH_NUM_PREV_CHARS
+                    or nxt_ch in _ZH_DIGIT_CHARS
+                    or nxt_ch in _ZH_DATE_NEXT_CHARS
+                ):
+                    continue
+                if nxt_tone == "51":
                     cur["tone"] = "35"
                     cur["tone_note"] = "变调"
-                elif nxt["base_tone"] in ("55", "35", "214"):
+                elif nxt_tone in ("55", "35", "214"):
                     cur["tone"] = "51"
                     cur["tone_note"] = "变调"
             elif cur["text"] == "不" and cur["base_tone"] == "51":
-                if nxt["base_tone"] == "51":
+                if nxt_tone == "51":
                     cur["tone"] = "35"
                     cur["tone_note"] = "变调"
 
@@ -749,6 +881,8 @@ def _convert_zh_span(
         #    3 + 3 -> 35 + 214;  3 + non-3 -> 21 (half-third)
         for idx in range(len(syls) - 1):
             cur = syls[idx]
+            if cur.get("explicit_tone"):
+                continue
             nxt = syls[idx + 1]
             if cur["tone"] == "214":
                 if nxt["tone"] == "214":
@@ -2620,9 +2754,19 @@ def _timeline_chunks(raw_text: str, lang_mode: str) -> List[Tuple[str, str]]:
             i = j
             continue
         if _is_cjk_char(ch):
-            j = i + 1
-            while j < n and _is_cjk_char(raw_text[j]):
-                j += 1
+            j = i
+            while j < n:
+                if _is_cjk_char(raw_text[j]):
+                    j += 1
+                    # Keep valid inline Hanzi reading/tone annotations like `不（bu2）` or `行(hang2)` inside the CJK span
+                    if j < n and raw_text[j] in ("(", "（"):
+                        close = ")" if raw_text[j] == "(" else "）"
+                        k_end = raw_text.find(close, j + 1)
+                        if k_end > j + 1 and (k_end - j - 1) <= 10:
+                            if _parse_zh_paren_override(raw_text[j + 1 : k_end]) is not None:
+                                j = k_end + 1
+                    continue
+                break
             tokens.append(("cjk", raw_text[i:j], saw_space))
             saw_space = False
             i = j

@@ -320,7 +320,25 @@ def build_condition_from_segments(
             pf, matched = ipa_to_phon_features_32_checked(seg.ipa)
         else:
             pf, matched = ipa_to_phon_features_checked(seg.ipa)
-        phon[idxs, : min(p_dim, pf.shape[0])] = pf[None, : min(p_dim, pf.shape[0])]
+        # Dynamic 2-target 32D split for explicit non-syllabic diphthongs (e.g. aɪ̯, œʏ̯, əʊ̯):
+        # first 55% of segment frames use nucleus 32D, last 45% use offglide 32D.
+        split_done = False
+        if matched and idxs.size >= 2 and ("\u032f" in seg.ipa or "\u0311" in seg.ipa):
+            from .phonetics import _canonicalize_ipa_input, _IPA_DIACRITIC_RE
+            canon_d = _canonicalize_ipa_input(seg.ipa)
+            base_d = _IPA_DIACRITIC_RE.sub("", canon_d.replace("͡", "").replace("͜", ""))
+            if len(base_d) == 2:
+                fn_d = ipa_to_phon_features_32_checked if p_dim > PHON_FEAT_DIM else ipa_to_phon_features_checked
+                pf1, ok1 = fn_d(base_d[0])
+                pf2, ok2 = fn_d(base_d[1] + "\u032f")
+                if ok1 and ok2 and pf1[1] >= 0.5 and pf1[2] < 0.5 and pf2[1] >= 0.5 and pf2[2] < 0.5:
+                    cut = max(1, min(idxs.size - 1, int(round(idxs.size * 0.55))))
+                    w_d = min(p_dim, pf1.shape[0])
+                    phon[idxs[:cut], :w_d] = pf1[None, :w_d]
+                    phon[idxs[cut:], :w_d] = pf2[None, :w_d]
+                    split_done = True
+        if not split_done:
+            phon[idxs, : min(p_dim, pf.shape[0])] = pf[None, : min(p_dim, pf.shape[0])]
         if not matched:
             # Unknown / custom pose label -> cleanly drop into pure articulatory-pose mode (has_phon = 0.0)
             has_phon[idxs, 0] = 0.0

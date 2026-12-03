@@ -1,6 +1,9 @@
 export {
   mappingStandards,
   mandarinCharacters,
+  parseMandarinParenAnnotation,
+  stripMandarinParenAnnotations,
+  resolveMandarinPinyinOverride,
   standards,
   dataInventory,
   addToneMark,
@@ -28,6 +31,7 @@ export {
   type ConversionToken,
   type VariantOption,
   type MandarinIpaDraft,
+  type MandarinParenAnnotation,
 } from './state.ts';
 
 export {

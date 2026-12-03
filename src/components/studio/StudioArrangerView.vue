@@ -54,6 +54,7 @@ interface StoredVoiceDraft {
   primaryLang?: LyricsLanguage;
   secondaryLang?: LyricsLanguage | '';
   renderBreath?: boolean;
+  speakerReferenceId?: string;
 }
 
 interface StoredArrangerDraft {
@@ -148,8 +149,10 @@ import {
   audioBufferFile,
   sendWorkspaceAudio,
   takeWorkspaceAudio,
+  type AudioDestination,
   type WorkspaceAudio,
 } from '@/data/workspace-transfer';
+import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import { clipFromTextGrid } from '@/data/textgrid-alignment';
 import { savedDialects } from '@/data/dialect-user-library';
 import {
@@ -167,7 +170,11 @@ import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSyn
 import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
-import { speakerReferenceId } from '@/data/synthesis-speaker';
+import {
+  resolveSpeakerReferenceAudio,
+  speakerReferenceId,
+  speakerReferenceLabelById,
+} from '@/data/synthesis-speaker';
 import { voicePlaybackGain } from '@/data/voice-playback-gain';
 import { getFullPoseForIpa, splitIpaToPhonemes } from '@/components/research/research-utils';
 import CustomSelect from '@/components/common/CustomSelect.vue';
@@ -180,8 +187,13 @@ import AlignedPianoRoll, { type RollNote, type RollPhone, type SynthF0Point } fr
 import ArrangerFollowText from './ArrangerFollowText.vue';
 import {
   analyzeLyrics,
+  ARRANGER_CREAKY_MAX_HZ,
+  ARRANGER_FALSETTO_MIN_HZ,
+  ARRANGER_LARYNX_HEIGHT_RANGE,
   arrangementFromPitch,
   distributeScore,
+  hasCustomArrangerPhonation,
+  isArrangerPhonationAllowed,
   jianpuKeyLabel,
   lyricRowSpans,
   mandarinStandards,
@@ -195,12 +207,14 @@ import {
   scoreFromRows,
   scoreRowSpans,
   sourceArrangement,
+  type ArrangerPhonationMode,
 } from './arranger-edit';
 import {
   convertRowsToEvents,
   dynamicToVelocity,
   formatEventsAsNotation,
   parseScoreToEvents,
+  planTonicTransposition,
   replaceSyllableEventsFromCell,
   scaleInstrumentRegionsByFactor,
   scalePitchPinsByFactor,
@@ -945,6 +959,9 @@ function renameKey(event: KeyboardEvent, part: VoiceDraft) {
 const voicePopup = ref<HTMLElement>();
 const voicePopupAnchor = shallowRef<HTMLButtonElement>();
 const voicePopupPosition = ref({ left: '8px', top: '8px', arrow: '50%', above: true });
+const phonationPopup = ref<HTMLElement>();
+const phonationPopupAnchor = shallowRef<HTMLElement>();
+const phonationPopupPosition = ref({ left: '8px', top: '8px', arrow: '50%', above: false });
 const lyricsPanelWidth = ref(384);
 const ipaColumnWidth = ref(70);
 const roll = ref<InstanceType<typeof AlignedPianoRoll>>();
@@ -1204,9 +1221,9 @@ function mirrorPrimaryPartToProjectClip() {
         asset_id: targetClip.asset_id,
         annotation_controls: withArrangerPitchPins(
           {
-            phonation_anchor_order: [],
-            phonation_anchors: {},
             ...targetClip.annotation_controls,
+            phonation_anchor_order: controls?.phonation_anchor_order ?? [],
+            phonation_anchors: controls?.phonation_anchors ?? {},
             vibrato: controls?.vibrato,
             perturbation: controls?.perturbation,
           },
@@ -1538,6 +1555,14 @@ function onWindowPointerDown(e: PointerEvent) {
     voicePopupAnchor.value = undefined;
   }
   if (
+    phonationPopupAnchor.value
+    && !phonationPopup.value?.contains(targetEl)
+    && !targetEl.closest('.sung-word-span')
+    && !targetEl.closest('.editable-phone')
+  ) {
+    phonationPopupAnchor.value = undefined;
+  }
+  if (
     dictMenuOpen.value
     && !dictPopoverRef.value?.contains(targetEl)
     && !dictTriggerRef.value?.contains(targetEl)
@@ -1580,6 +1605,11 @@ function toggleSpaceTransport() {
 
 function onArrangerKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
+    if (phonationPopupAnchor.value) {
+      closePhonationPopup();
+      event.preventDefault();
+      return;
+    }
     if (voicePopupAnchor.value) {
       closeVoicePopup();
       event.preventDefault();
@@ -1985,10 +2015,11 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
     return;
   }
 
-  const readings = await analyzeLyrics(text, standard.value, voice.value?.speaker ?? 'JD2', false, {
+  const readings = await analyzeLyrics(text, standard.value, voice.value?.speaker ?? 'JD2', true, {
     primaryLang: part.primaryLang,
     secondaryLang: part.secondaryLang,
     singing: true,
+    bpm: bpm.value,
   });
   if (!alive || active.value !== part) return;
   const targetEvent = part.events.find((e) => e.id === eventId);
@@ -2012,6 +2043,7 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
         breath: primary?.breath,
         clClosure: primary?.clClosure,
         phoneBoundaries: undefined,
+        predictedPhoneMs: readings.length === 1 ? primary?.predictedPhoneMs : undefined,
       };
       const nextEvents = part.events.map((e) => (e.id === eventId ? { ...e, sourceLyric: updatedRow.char, sourcePhones: undefined } : e));
       rebuildFromEvents(nextEvents, [updatedRow]);
@@ -2024,6 +2056,7 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
         choices: primary?.choices?.length ? [...new Set([combinedIpa || primary.ipa, ...primary.choices])] : (combinedIpa ? [combinedIpa] : []),
         tone: primary?.tone,
         preferredSmp: primary?.preferredSmp,
+        predictedPhoneMs: readings.length === 1 ? primary?.predictedPhoneMs : undefined,
         score: '',
         restBefore: 0,
         language: primary?.language ?? part.primaryLang ?? 'zh',
@@ -2691,6 +2724,7 @@ async function applyLyrics(): Promise<boolean> {
       primaryLang: part.primaryLang,
       secondaryLang: part.secondaryLang,
       singing: true,
+      bpm: bpm.value,
     });
     if (id !== pronunciationRequest || part !== active.value || lyrics !== part.lyrics) return false;
     const oldVocal = part.rows.filter((row) => !row.instrumental);
@@ -2710,6 +2744,9 @@ async function applyLyrics(): Promise<boolean> {
               restBefore: prevRow.restBefore,
               vibratoCents: prevRow.vibratoCents,
               diminuendo: prevRow.diminuendo,
+              phonation: prevRow.phonation,
+              phonationBlend: prevRow.phonationBlend,
+              larynxHeightCm: prevRow.larynxHeightCm,
               marks: prevRow.marks,
               ipa: unchanged ? (prevRow.ipa || nextRow.ipa) : nextRow.ipa,
               tone: unchanged ? (prevRow.tone ?? nextRow.tone) : nextRow.tone,
@@ -2856,6 +2893,7 @@ async function applyScore() {
         primaryLang: currentPart.primaryLang,
         secondaryLang: currentPart.secondaryLang,
         singing: true,
+        bpm: bpm.value,
       });
       if (!alive || active.value !== currentPart) return;
       const bound = parseScoreToEvents(raw, readings, tonic.value, bpm.value, notation.value, leadingSmp, { instrumental: false });
@@ -2916,7 +2954,10 @@ async function applyScore() {
 }
 
 function selectRow(id: string, note: number, fromTable: boolean) {
-  if (id !== activeRowId.value || note !== activeNoteIndex.value) voicePopupAnchor.value = undefined;
+  if (id !== activeRowId.value || note !== activeNoteIndex.value) {
+    voicePopupAnchor.value = undefined;
+    phonationPopupAnchor.value = undefined;
+  }
   activeRowId.value = id;
   activeNoteIndex.value = note;
   if (fromTable) roll.value?.showRow(id);
@@ -2951,7 +2992,34 @@ function positionVoicePopup() {
   };
 }
 
+function positionPhonationPopup() {
+  const panel = rollPanel.value;
+  const anchor = phonationPopupAnchor.value;
+  const popup = phonationPopup.value;
+  const viewport = anchor?.closest('.piano-scroll');
+  if (!panel || !anchor || !popup || !viewport) return;
+  const rect = anchor.getBoundingClientRect();
+  const view = viewport.getBoundingClientRect();
+  if (!anchor.isConnected || rect.right <= view.left || rect.left >= view.right || rect.bottom <= view.top || rect.top >= view.bottom) {
+    phonationPopupAnchor.value = undefined;
+    return;
+  }
+  const bounds = panel.getBoundingClientRect();
+  const scale = bounds.width / Math.max(1, panel.offsetWidth);
+  const x = ((rect.left + rect.right) / 2 - bounds.left) / scale;
+  const below = (rect.bottom - bounds.top) / scale + 8;
+  const left = Math.max(8, Math.min(panel.clientWidth - popup.offsetWidth - 8, x - popup.offsetWidth / 2));
+  const top = Math.max(8, Math.min(panel.clientHeight - popup.offsetHeight - 8, below));
+  phonationPopupPosition.value = {
+    left: `${left}px`,
+    top: `${top}px`,
+    arrow: `${Math.max(14, Math.min(popup.offsetWidth - 14, x - left))}px`,
+    above: false,
+  };
+}
+
 function openVoicePopup(rowId: string, note: number, anchor: HTMLButtonElement) {
+  phonationPopupAnchor.value = undefined;
   selectRow(rowId, note, false);
   voicePopupAnchor.value = anchor;
   void nextTick(positionVoicePopup);
@@ -2960,10 +3028,149 @@ function openVoicePopup(rowId: string, note: number, anchor: HTMLButtonElement) 
 function closeVoicePopup() {
   voicePopupAnchor.value?.focus({ preventScroll: true });
   voicePopupAnchor.value = undefined;
+  phonationPopupAnchor.value = undefined;
+}
+
+function openPhonationPopup(rowId: string, anchor: HTMLElement) {
+  const row = active.value.rows.find((item) => item.id === rowId);
+  if (!row || row.instrumental || row.breath) return;
+  voicePopupAnchor.value = undefined;
+  if (activeRowId.value !== rowId) {
+    selectRow(rowId, 0, false);
+  }
+  phonationPopupAnchor.value = anchor;
+  void nextTick(positionPhonationPopup);
+}
+
+function closePhonationPopup() {
+  phonationPopupAnchor.value = undefined;
+}
+
+const ARRANGER_PHONATION_OPTIONS: ReadonlyArray<{
+  id: ArrangerPhonationMode;
+  label: string;
+  short: string;
+  voqs: string;
+}> = [
+  { id: 'modal', label: '常态', short: '', voqs: 'V' },
+  { id: 'breathy', label: '气声', short: '气', voqs: 'V̤' },
+  { id: 'voiceless', label: '清化', short: '清', voqs: 'V̥' },
+  { id: 'pressed', label: '紧声', short: '紧', voqs: 'V͈' },
+  { id: 'falsetto', label: '假声', short: '假', voqs: 'F' },
+  { id: 'creaky', label: '嘎裂', short: '裂', voqs: 'V̰' },
+];
+
+const LARYNX_PRESETS: ReadonlyArray<{ label: string; value: number }> = [
+  { label: '喉位偏低', value: -0.6 },
+  { label: '常态', value: 0 },
+  { label: '喉位偏高', value: 0.6 },
+];
+
+function rowPhonationBadge(row?: LyricRow): string | undefined {
+  if (!row || !hasCustomArrangerPhonation(row)) return undefined;
+  const partsBadge: string[] = [];
+  if (row.phonation && row.phonation !== 'modal') {
+    const opt = ARRANGER_PHONATION_OPTIONS.find((o) => o.id === row.phonation);
+    if (opt?.short) partsBadge.push(opt.short);
+  }
+  if (typeof row.larynxHeightCm === 'number' && Math.abs(row.larynxHeightCm) > 0.05) {
+    partsBadge.push(row.larynxHeightCm > 0 ? '喉↑' : '喉↓');
+  }
+  return partsBadge.length ? partsBadge.join('·') : undefined;
+}
+
+const activeRowMedianHz = computed<number | undefined>(() => {
+  const notes = selectedNotes.value;
+  if (!notes.length) return undefined;
+  const sorted = notes.map((n) => n.hz).sort((a, b) => a - b);
+  return sorted.length % 2
+    ? sorted[Math.floor(sorted.length / 2)]
+    : Math.sqrt(sorted[sorted.length / 2 - 1] * sorted[sorted.length / 2]);
+});
+
+const activeRowPhonationOutOfRange = computed<string | null>(() => {
+  const row = activeRow.value;
+  const hz = activeRowMedianHz.value;
+  if (!row?.phonation || row.phonation === 'modal') return null;
+  if (row.phonation === 'falsetto' && !isArrangerPhonationAllowed('falsetto', hz)) {
+    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 低于假声推荐音域（≥ ${ARRANGER_FALSETTO_MIN_HZ} Hz / B3），合成时将暂按常态发声`;
+  }
+  if (row.phonation === 'creaky' && !isArrangerPhonationAllowed('creaky', hz)) {
+    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 高于嘎裂推荐音域（≤ ${ARRANGER_CREAKY_MAX_HZ} Hz / B2），合成时将暂按常态发声`;
+  }
+  return null;
+});
+
+function phonationOptionDisabled(mode: ArrangerPhonationMode): boolean {
+  if (active.value.locked) return true;
+  return !isArrangerPhonationAllowed(mode, activeRowMedianHz.value);
+}
+
+function phonationOptionTitle(mode: ArrangerPhonationMode): string {
+  const hz = activeRowMedianHz.value;
+  const hzLabel = hz ? `当前 ${hz.toFixed(0)} Hz` : '当前尚无音符';
+  if (mode === 'falsetto' && !isArrangerPhonationAllowed('falsetto', hz)) {
+    return `假声仅适用于高音区（≥ ${ARRANGER_FALSETTO_MIN_HZ} Hz / B3，${hzLabel}）`;
+  }
+  if (mode === 'creaky' && !isArrangerPhonationAllowed('creaky', hz)) {
+    return `嘎裂仅适用于低音区（≤ ${ARRANGER_CREAKY_MAX_HZ} Hz / B2，${hzLabel}）`;
+  }
+  const opt = ARRANGER_PHONATION_OPTIONS.find((o) => o.id === mode);
+  return opt ? `设为${opt.label}（VoQS ${opt.voqs}）` : '';
+}
+
+function setRowPhonation(row: LyricRow, mode: ArrangerPhonationMode) {
+  if (active.value.locked) return;
+  if (!isArrangerPhonationAllowed(mode, activeRowMedianHz.value)) return;
+  editArranger('调整单字发声类型', () => {
+    row.phonation = mode === 'modal' ? undefined : mode;
+    if (mode !== 'modal' && row.phonationBlend === undefined) {
+      row.phonationBlend = 80;
+    }
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+}
+
+function setRowPhonationBlend(row: LyricRow, blend: number) {
+  if (active.value.locked) return;
+  const next = Math.max(0, Math.min(100, Math.round(blend)));
+  if ((row.phonationBlend ?? 80) === next) return;
+  editArranger('调整单字发声强度', () => {
+    row.phonationBlend = next;
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+}
+
+function setRowLarynxHeight(row: LyricRow, cm: number) {
+  if (active.value.locked) return;
+  const clamped = Math.max(ARRANGER_LARYNX_HEIGHT_RANGE.min, Math.min(ARRANGER_LARYNX_HEIGHT_RANGE.max, Number(cm.toFixed(1))));
+  const normalized = Math.abs(clamped) < 0.05 ? undefined : clamped;
+  if (row.larynxHeightCm === normalized) return;
+  editArranger('调整单字喉位高度', () => {
+    row.larynxHeightCm = normalized;
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+}
+
+function resetRowPhonation(row: LyricRow) {
+  if (active.value.locked || !hasCustomArrangerPhonation(row)) return;
+  editArranger('恢复单字常态发声', () => {
+    row.phonation = undefined;
+    row.phonationBlend = undefined;
+    row.larynxHeightCm = undefined;
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
 }
 
 watch([zoom, rowHeight, lyricsPanelWidth, activeId], () => {
-  void nextTick(positionVoicePopup);
+  void nextTick(() => {
+    positionVoicePopup();
+    positionPhonationPopup();
+  });
 });
 
 const pixelsPerBeat = computed(() => 84 * zoom.value);
@@ -3125,12 +3332,39 @@ const activeEffectiveSourceKind = computed<VocalSourceKind>(() =>
 
 function updateTonic(value: SongTonic) {
   if (value === tonic.value) return;
-  editArranger('调整主音', () => {
+  const plan = planTonicTransposition(parts.value, tonic.value, value);
+  if (!plan.ok) {
+    store.pushToast(plan.message, 'warning');
+    return;
+  }
+  const activeBefore = timing.value.notes;
+  const keepScoreDraft = isScoreDirty.value;
+  const committed = editArranger('调整主音', () => {
+    for (const part of parts.value) {
+      const update = plan.updates.get(part.id);
+      if (update) {
+        part.events = update.events;
+        part.pitchPins = update.pitchPins;
+      }
+      const formatted = formatEventsAsNotation(part.events, part.rows, value, bpm.value, notation.value, leadingSmp, part.beatMap);
+      part.scoreEditor = formatted.full;
+      part.appliedScoreEditor = formatted.full;
+    }
     tonic.value = value;
-    scoreDraft.value = null;
+    if (!keepScoreDraft) scoreDraft.value = null;
     stopInstrumentPreview();
+    stopVoicePreview();
     mirrorPrimaryPartToProjectClip();
   });
+  if (!committed) return;
+  if (plan.delta !== 0 && plan.updates.has(active.value.id) && activeBefore.length > 0) {
+    roll.value?.revealTransposedNotes(activeBefore, plan.delta);
+  } else if (activeBefore.length === 0) {
+    void nextTick(() => roll.value?.centerPitch());
+  }
+  if (voicePopupAnchor.value) {
+    void nextTick(positionVoicePopup);
+  }
 }
 
 function updateBpm(event: Event) {
@@ -3231,6 +3465,25 @@ function erasePitchStroke(startSmp: number, endSmp: number) {
   });
 }
 
+function effectivePartSpeakerRefId(part: VoiceDraft): string {
+  return part.speakerReferenceId ?? speakerReferenceId.value;
+}
+
+function setPartSpeakerRef(part: VoiceDraft, nextId: string) {
+  if (part.locked) return;
+  if (effectivePartSpeakerRefId(part) === nextId && part.speakerReferenceId === nextId) return;
+  editArranger('切换轨道说话人音色', () => {
+    part.speakerReferenceId = nextId;
+    stopVoicePreview();
+    stopMixPreview();
+  });
+  store.pushToast(
+    `已将轨道「${part.name}」的说话人音色切换为「${speakerReferenceLabelById(nextId)}」`,
+    'info',
+    2400,
+  );
+}
+
 function renderSignature(part = active.value) {
   const speaker = targetVoiceId.value;
   const useRecon = Boolean(part.reconstructedRef && part.useReconstructedPose !== false);
@@ -3256,7 +3509,7 @@ function renderSignature(part = active.value) {
     dictionaryPrefs.value,
     store.project.value.voices[speaker],
     voiceRenderMode.value,
-    voiceRenderMode.value === 'neural' ? speakerReferenceId.value : null,
+    voiceRenderMode.value === 'neural' ? effectivePartSpeakerRefId(part) : null,
     useRecon ? null : textPoseSource.value,
     ipaPoseSetRevision.value,
     synthesisGainMode.value,
@@ -3841,7 +4094,12 @@ let voicePlaybackAction: 'audition' | 'syllable' | undefined;
 const voiceRenderKey = (part: VoiceDraft) =>
   `${currentDraftKey.value}/${part.id}/${part.useReconstructedPose !== false && part.reconstructedRef ? 'recon' : 'ipa'}`;
 
-function voiceSynthesisOptions(part: VoiceDraft, clip: Clip, signal: AbortSignal) {
+function voiceSynthesisOptions(
+  part: VoiceDraft,
+  clip: Clip,
+  signal: AbortSignal,
+  speakerWavBase64?: string | null,
+) {
   const warpedRef = part.reconstructedRef && part.useReconstructedPose !== false
     ? warpReconstructedReference(part.reconstructedRef, clip)
     : undefined;
@@ -3852,6 +4110,7 @@ function voiceSynthesisOptions(part: VoiceDraft, clip: Clip, signal: AbortSignal
       phrase: clip,
       cacheWaveform: false,
       signal,
+      speakerWavBase64: voiceRenderMode.value === 'neural' ? (speakerWavBase64 ?? null) : null,
       ipaPoseSource: warpedRef ? undefined : textPoseSource.value,
       referenceTrack: warpedRef
         ? {
@@ -3924,7 +4183,11 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
     const clip = result.clip;
     await applyModelIpaPosesToArrangerClip(clip, part, controller.signal);
     if (!isCurrent()) return;
-    const { warpedRef, options } = voiceSynthesisOptions(part, clip, controller.signal);
+    const partSpeakerWav = voiceRenderMode.value === 'neural'
+      ? await resolveSpeakerReferenceAudio(effectivePartSpeakerRefId(part))
+      : null;
+    if (!isCurrent()) return;
+    const { warpedRef, options } = voiceSynthesisOptions(part, clip, controller.signal, partSpeakerWav);
     const synthesis = await synthesizeArrangement(store, clip, { ...options, returnControlTrack: true, streamPlay }, isCurrent);
     if (!synthesis) return;
     const frames = synthesis.frames ?? warpedRef?.frames ?? clip.syllable_order
@@ -4083,7 +4346,92 @@ function stopVoicePreview(all = false) {
   store.stopPlayback();
 }
 
-async function renderVoice(action: VoiceAction, source?: VocalSourceKind, seekSmp?: number) {
+const arrangerSendItems = computed<SendAudioMenuItem[]>(() => {
+  const noNotes = !timing.value.notes.length || Boolean(rendering.value);
+  const items: SendAudioMenuItem[] = [
+    {
+      id: 'studio',
+      label: '发送到剪辑（当前轨）',
+      icon: 'stage',
+      disabled: noNotes,
+      title: `将当前轨道「${active.value.name}」发送到剪辑`,
+    },
+  ];
+  if (parts.value.length > 1) {
+    items.push({
+      id: 'studio-all',
+      label: '发送全轨到剪辑',
+      icon: 'layers',
+      disabled: Boolean(rendering.value) || !sendableTracks.value.length,
+      title: `将已启用且就绪的 ${sendableTracks.value.length} 条轨道一起发送到剪辑`,
+    });
+  }
+  items.push(
+    {
+      id: 'annotation',
+      label: '发送到标注页',
+      icon: 'timeline',
+      dividerBefore: true,
+      disabled: noNotes,
+      title: '将当前轨道合成结果发送到标注页',
+    },
+    {
+      id: 'mixer',
+      label: '发送到发声调音台（单人调制）',
+      icon: 'sliders',
+      dividerBefore: true,
+      disabled: noNotes,
+      title: '将当前轨道音频送入发声调音台进行发声类型调制',
+    },
+    {
+      id: 'mixerA',
+      label: '发送到发声调音台 · 说话人 A',
+      icon: 'sliders',
+      badge: 'A',
+      disabled: noNotes,
+      title: '将当前轨道音频送入发声调音台双人器官混合的说话人 A 槽位',
+    },
+    {
+      id: 'mixerB',
+      label: '发送到发声调音台 · 说话人 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled: noNotes,
+      title: '将当前轨道音频送入发声调音台双人器官混合的说话人 B 槽位',
+    },
+    {
+      id: 'continuumA',
+      label: '发送到连续统端点 A',
+      icon: 'sliders',
+      badge: 'A',
+      dividerBefore: true,
+      disabled: noNotes,
+    },
+    {
+      id: 'continuumB',
+      label: '发送到连续统端点 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled: noNotes,
+    },
+  );
+  return items;
+});
+
+function onSelectArrangerSend(id: string) {
+  if (id === 'studio-all') {
+    void sendArrangementStems();
+    return;
+  }
+  void renderVoice('send', undefined, undefined, id as AudioDestination);
+}
+
+async function renderVoice(
+  action: VoiceAction,
+  source?: VocalSourceKind,
+  seekSmp?: number,
+  sendDestination: AudioDestination = 'studio',
+) {
   const transport = action === 'audition' || action === 'syllable';
   if (
     action === 'audition'
@@ -4144,12 +4492,12 @@ async function renderVoice(action: VoiceAction, source?: VocalSourceKind, seekSm
       if (context.state === 'suspended') void context.resume().catch(() => {});
       const rendered = hasVoice ? await getVoiceRender(part, timeline, renderVoiceId).job.task : undefined;
       if (!currentSend() || (hasVoice && !rendered)) return;
-      if (rendered && !targetOptions.value.some((option) => option.value === targetTrack)) {
+      if (sendDestination === 'studio' && rendered && !targetOptions.value.some((option) => option.value === targetTrack)) {
         store.pushToast('目标人声轨已变化，请重新选择', 'warning');
         return;
       }
       let accompaniment: NonNullable<WorkspaceAudio['arrangement']>['accompaniment'];
-      if (cues.length) {
+      if (cues.length && (sendDestination === 'studio' || !rendered)) {
         stageSendStatus.value = '正在生成伴奏…';
         const label = hasVoice ? `${part.name} · 伴奏` : part.name;
         const lastCueEnd = Math.max(...cues.map((cue) => cue.at + cue.duration));
@@ -4165,28 +4513,36 @@ async function renderVoice(action: VoiceAction, source?: VocalSourceKind, seekSm
         accompaniment = { audio, file: audioBufferFile(audio, label), label };
       }
       if (!rendered && !accompaniment) return;
-      stageSendStatus.value = '正在准备剪辑素材…';
+      stageSendStatus.value = sendDestination === 'studio' ? '正在准备剪辑素材…' : '正在发送音频…';
       await new Promise<void>((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve())));
       if (!currentSend()) return;
-      sendWorkspaceAudio('studio', {
+      const basePayload: WorkspaceAudio = {
         file: rendered ? audioBufferFile(rendered.audio, part.name) : accompaniment!.file,
         renderedAudio: rendered?.audio ?? accompaniment?.audio,
         label: part.name,
         clip: rendered?.clip,
         frames: rendered?.frames,
         m27RowsPa: rendered?.m27RowsPa,
+        alignmentText: part.appliedLyrics.trim() || undefined,
         sourceKind: rendered?.sourceKind,
-        stageAudioTrack: rendered ? targetTrack : 'a3',
-        arrangement: {
-          origin: { clipId: clipId.value, partId: part.id },
-          instrument: trackInst,
-          regions,
-          accompaniment: rendered ? accompaniment : undefined,
-        },
-        stageOrigin: rendered && stageOriginSnapshot?.projectId === currentProjectId && targetTrack === sourceTrack
-          ? stageOriginSnapshot
-          : undefined,
-      });
+      };
+      if (sendDestination === 'studio') {
+        sendWorkspaceAudio('studio', {
+          ...basePayload,
+          stageAudioTrack: rendered ? targetTrack : 'a3',
+          arrangement: {
+            origin: { clipId: clipId.value, partId: part.id },
+            instrument: trackInst,
+            regions,
+            accompaniment: rendered ? accompaniment : undefined,
+          },
+          stageOrigin: rendered && stageOriginSnapshot?.projectId === currentProjectId && targetTrack === sourceTrack
+            ? stageOriginSnapshot
+            : undefined,
+        });
+      } else {
+        sendWorkspaceAudio(sendDestination, basePayload);
+      }
       return;
     }
     if (action === 'syllable') {
@@ -4209,9 +4565,13 @@ async function renderVoice(action: VoiceAction, source?: VocalSourceKind, seekSm
         if (!syllable) return;
         const startSmp = syllable.start_smp;
         const endSmp = syllable.end_smp;
+        const partSpeakerWav = !full && voiceRenderMode.value === 'neural'
+          ? await resolveSpeakerReferenceAudio(effectivePartSpeakerRefId(part))
+          : null;
+        if (!isCurrent()) return;
         const audio = full
           ? cropVoicePreview(full.audio, startSmp - clip.start_smp, endSmp - clip.start_smp)
-          : await store.synthesizeRange({ ...voiceSynthesisOptions(part, clip, request.signal).options, startSmp, endSmp });
+          : await store.synthesizeRange({ ...voiceSynthesisOptions(part, clip, request.signal, partSpeakerWav).options, startSmp, endSmp });
         if (!audio || !isCurrent()) return;
         fadeVoicePreview(audio);
         cached = { signature, audio, startSmp };
@@ -4411,10 +4771,13 @@ onBeforeUnmount(() => {
           class="pose-source-select"
         />
         <SpeakerReferenceSelect
-          v-if="voiceRenderMode === 'neural'"
+          v-if="voiceRenderMode === 'neural' && isVocalTrack"
+          :model-value="effectivePartSpeakerRefId(active)"
+          :scope-label="`轨道「${active.name}」`"
           size="sm"
-          :disabled="Boolean(rendering)"
+          :disabled="Boolean(rendering) || active.locked"
           class="speaker-ref-select"
+          @update:model-value="setPartSpeakerRef(active, $event)"
         />
       </div>
 
@@ -4423,27 +4786,16 @@ onBeforeUnmount(() => {
           <span class="ctrl-prefix">送至</span>
           <CustomSelect v-model="target" :options="targetOptions" size="sm" class="target-select" aria-label="剪辑目标人声轨" />
         </span>
-        <button
-          type="button"
-          class="btn sm primary"
-          :disabled="Boolean(rendering) || !timing.notes.length"
-          :title="'将当前轨道「' + active.name + '」发送到剪辑'"
-          @click="renderVoice('send')"
-        >
-          <IconSvg name="send" :size="13" />
-          <span class="lbl-pri" aria-live="polite">{{ rendering === 'send' && stageSendStatus ? stageSendStatus : '送到剪辑' }}</span>
-        </button>
-        <button
-          v-if="parts.length > 1"
-          type="button"
-          class="btn sm"
-          :disabled="Boolean(rendering) || !sendableTracks.length"
-          :title="'将已启用且就绪的 ' + sendableTracks.length + ' 条轨道一起发送到剪辑'"
-          @click="sendArrangementStems"
-        >
-          <IconSvg name="layers" :size="13" />
-          <span class="lbl-sec">{{ rendering === 'send' && !stageSendStatus ? '发送全轨…' : '全轨送剪辑' }}</span>
-        </button>
+        <SendAudioMenu
+          :items="arrangerSendItems"
+          :disabled="Boolean(rendering) || (!timing.notes.length && !sendableTracks.length)"
+          :busy="rendering === 'send'"
+          :busy-label="stageSendStatus || '发送中…'"
+          size="sm"
+          align="right"
+          title="将当前编曲音频发送到剪辑、发声调音台或其他工作区"
+          @select="onSelectArrangerSend"
+        />
         <button type="button" class="btn sm" title="导出 MIDI / VSQX / SVP 乐谱、人声、混音音频或 TextGrid" @click="openArrangerExport">
           <IconSvg name="download" :size="13" />
           <span class="lbl-sec">导出</span>
@@ -4525,7 +4877,9 @@ onBeforeUnmount(() => {
                       <i class="part-kind-dot" :style="{ background: row.color }" aria-hidden="true" />
                       <span class="part-label">{{ row.label }}</span>
                     </span>
-                    <span class="part-facts">{{ row.count }} 音<span v-if="row.duration"> · {{ row.duration }}</span> · {{ row.type }}</span>
+                    <span class="part-facts">
+                      {{ row.count }} 音<span v-if="row.duration"> · {{ row.duration }}</span> · {{ row.type }}<span v-if="voiceRenderMode === 'neural' && row.part.trackKind !== 'instrument'"> · {{ speakerReferenceLabelById(effectivePartSpeakerRefId(row.part)) }}</span>
+                    </span>
                   </button>
                   <div class="track-flags">
                     <button
@@ -4580,6 +4934,18 @@ onBeforeUnmount(() => {
                 unit="%"
                 @update:model-value="previewSlider('track-gain-' + active.id, $event)"
                 @change="commitSlider('track-gain-' + active.id, $event, (v) => editArranger('调整轨道音量', () => { active.gain = v / 100; }))"
+              />
+            </div>
+
+            <div v-if="voiceRenderMode === 'neural' && isVocalTrack" class="track-speaker-row">
+              <span class="track-speaker-label">当前轨音色</span>
+              <SpeakerReferenceSelect
+                :model-value="effectivePartSpeakerRefId(active)"
+                :scope-label="`轨道「${active.name}」`"
+                size="xs"
+                :disabled="Boolean(rendering) || active.locked"
+                class="track-speaker-select"
+                @update:model-value="setPartSpeakerRef(active, $event)"
               />
             </div>
           </section>
@@ -4870,7 +5236,7 @@ onBeforeUnmount(() => {
         class="roll-panel panel"
         data-tour="arranger-roll"
         @keydown.delete="deleteRangeKey"
-        @scroll.capture="positionVoicePopup"
+        @scroll.capture="positionVoicePopup(); positionPhonationPopup()"
       >
         <!-- Single-Row Roll Tool & Notation Strip -->
         <div ref="rollToolbarRef" class="roll-edit-toolbar" data-tour="arranger-roll-tools" :inert="!parts.length">
@@ -4901,7 +5267,7 @@ onBeforeUnmount(() => {
                 @update:model-value="updateNotation"
               />
             </label>
-            <label class="inline-control" title="设置全曲主音调号（C2–G3）">
+            <label class="inline-control" title="设置全曲主音调号（C2–G3），切换后全曲音符与手绘基频同步移调">
               <span class="ctrl-prefix">主音</span>
               <CustomSelect
                 :model-value="tonic"
@@ -5234,7 +5600,17 @@ onBeforeUnmount(() => {
           :cursor-smp="cursorSmp"
           :selected-range="selectedRange"
           :grid-beats="timing.gridBeats"
-          :lyric-times="phonePlan?.syllable_order.map((id) => ({ id, text: phonePlan!.syllables[id].text, start: phonePlan!.syllables[id].start_smp, end: phonePlan!.syllables[id].end_smp }))"
+          :lyric-times="phonePlan?.syllable_order.map((id, idx) => {
+            const row = compiledVocalRows[idx];
+            return {
+              id,
+              rowId: row && !row.breath ? row.id : undefined,
+              text: phonePlan!.syllables[id].text,
+              start: phonePlan!.syllables[id].start_smp,
+              end: phonePlan!.syllables[id].end_smp,
+              phonationBadge: rowPhonationBadge(row),
+            };
+          })"
           :phones="rollPhones"
           @assign-lyrics="assignSelectedLyrics"
           @create-notes="createNotes"
@@ -5245,6 +5621,7 @@ onBeforeUnmount(() => {
           @preview-pitch="ringKey"
           @pitch="editPitch"
           @voice-controls="openVoicePopup"
+          @phonation-controls="openPhonationPopup"
           @transpose="transposeRange"
           @duration="resizeNote"
           @draw-pitch="applyPitchStroke"
@@ -5386,6 +5763,104 @@ onBeforeUnmount(() => {
             </template>
             <div v-else-if="inspectedNote" class="voice-popup-actions">
               <button type="button" class="btn xs danger" @click="deleteEvent(inspectedNote.id)">删除此音符</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- Top Syllable / Phoneme Phonation Micro-Tuning Popover -->
+        <section
+          v-if="phonationPopupAnchor && activeRow && !activeRow.instrumental && !activeRow.breath"
+          ref="phonationPopup"
+          class="voice-popup phonation-popup"
+          role="region"
+          aria-label="单字发声类型微调"
+          :style="{ left: phonationPopupPosition.left, top: phonationPopupPosition.top, '--voice-popup-arrow': phonationPopupPosition.arrow }"
+        >
+          <header class="voice-popup-header">
+            <div class="voice-popup-word">
+              <b>{{ activeRow.char }}</b>
+              <span class="ipa muted" translate="no">[{{ activeRow.ipa }}]</span>
+              <span v-if="activeRowMedianHz" class="mono muted">{{ activeRowMedianHz.toFixed(1) }} Hz</span>
+            </div>
+            <button type="button" class="btn xs icon-only" aria-label="关闭发声微调面板" title="关闭（Esc）" @click="closePhonationPopup">
+              <IconSvg name="close" :size="13" />
+            </button>
+          </header>
+          <div class="voice-popup-body" :inert="active.locked">
+            <div class="phonation-section-label">发声类型</div>
+            <div class="phonation-mode-grid" role="group" aria-label="单字发声类型">
+              <button
+                v-for="opt in ARRANGER_PHONATION_OPTIONS"
+                :key="opt.id"
+                type="button"
+                class="btn xs"
+                :class="{ active: (activeRow.phonation ?? 'modal') === opt.id }"
+                :disabled="phonationOptionDisabled(opt.id)"
+                :title="phonationOptionTitle(opt.id)"
+                @click="setRowPhonation(activeRow, opt.id)"
+              >
+                <span>{{ opt.label }}</span>
+              </button>
+            </div>
+            <p v-if="activeRowPhonationOutOfRange" class="phonation-range-warn">{{ activeRowPhonationOutOfRange }}</p>
+            <p v-else class="phonation-range-hint muted">
+              假声需 ≥ {{ ARRANGER_FALSETTO_MIN_HZ }} Hz（B3）· 嘎裂需 ≤ {{ ARRANGER_CREAKY_MAX_HZ }} Hz（B2）
+            </p>
+
+            <div v-if="activeRow.phonation && activeRow.phonation !== 'modal'" class="expression-fields">
+              <CompactSlider
+                label="发声强度"
+                :model-value="Math.round(sliderVal('phb-' + activeRow.id, activeRow.phonationBlend ?? 80))"
+                :min="10"
+                :max="100"
+                :step="5"
+                :decimals="0"
+                :default-value="80"
+                unit="%"
+                @update:model-value="previewSlider('phb-' + activeRow.id, $event)"
+                @change="commitSlider('phb-' + activeRow.id, $event, (v) => setRowPhonationBlend(activeRow!, v))"
+              />
+            </div>
+
+            <div class="phonation-section-label">喉位高度</div>
+            <div class="seg control-seg phonation-larynx-seg" role="group" aria-label="喉位快捷档位">
+              <button
+                v-for="preset in LARYNX_PRESETS"
+                :key="preset.label"
+                type="button"
+                :class="{ active: Math.abs((activeRow.larynxHeightCm ?? 0) - preset.value) < 0.15 }"
+                @click="setRowLarynxHeight(activeRow, preset.value)"
+              >{{ preset.label }}</button>
+            </div>
+            <div class="expression-fields">
+              <CompactSlider
+                label="喉位偏移"
+                :model-value="sliderVal('lh-' + activeRow.id, activeRow.larynxHeightCm ?? 0)"
+                :min="ARRANGER_LARYNX_HEIGHT_RANGE.min"
+                :max="ARRANGER_LARYNX_HEIGHT_RANGE.max"
+                :step="0.1"
+                :decimals="1"
+                :default-value="0"
+                unit="cm"
+                @update:model-value="previewSlider('lh-' + activeRow.id, $event)"
+                @change="commitSlider('lh-' + activeRow.id, $event, (v) => setRowLarynxHeight(activeRow!, v))"
+              />
+            </div>
+
+            <div class="voice-popup-actions">
+              <button
+                type="button"
+                class="btn xs primary"
+                :disabled="!canPreviewSyllable"
+                title="试听此字（Shift+Space）"
+                @click="renderVoice('syllable')"
+              >试听此字</button>
+              <button
+                v-if="hasCustomArrangerPhonation(activeRow)"
+                type="button"
+                class="btn xs"
+                @click="resetRowPhonation(activeRow)"
+              >恢复常态</button>
             </div>
           </div>
         </section>
@@ -6098,6 +6573,22 @@ onBeforeUnmount(() => {
 .track-gain-row {
   padding: 2px 2px 0;
 }
+.track-speaker-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 2px 2px 0;
+}
+.track-speaker-label {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  white-space: nowrap;
+}
+.track-speaker-select {
+  flex: 1;
+  min-width: 0;
+}
 .ref-audio-player {
   width: 100%;
   flex: none;
@@ -6507,6 +6998,35 @@ onBeforeUnmount(() => {
   padding: 8px 10px 10px;
   display: grid;
   gap: 6px;
+}
+.phonation-popup {
+  width: min(338px, calc(100% - 16px));
+}
+.phonation-section-label {
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  color: var(--muted);
+}
+.phonation-mode-grid {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.phonation-mode-grid .btn {
+  justify-content: center;
+}
+.phonation-range-hint,
+.phonation-range-warn {
+  margin: 0;
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+}
+.phonation-range-warn {
+  color: var(--warning);
+}
+.phonation-larynx-seg {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }
 .voice-popup-actions {
   display: flex;

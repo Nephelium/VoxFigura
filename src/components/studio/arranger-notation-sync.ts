@@ -1,14 +1,16 @@
 import {
   DEFAULT_SCORE_NOTATION,
   SAMPLE_RATE_HZ,
+  TONIC_MIDI,
   formatSingleNoteInNotation,
   formatSyllableInner,
+  isValidF0Hz,
   wrapSyllableGroup,
   type F0PinSegment,
   type ScoreNotationId,
   type SongTonic,
 } from '@vocalcut/core';
-import { formatRestToken, type LyricRow } from './arranger-edit';
+import { formatRestToken, MAX_MIDI, MIN_MIDI, midiHz, type LyricRow } from './arranger-edit';
 import { createArrangerClock, timelineOfScore, type ScoreMark } from './arranger-score';
 import { gridBeat, gridSample, type BeatChange, type EventNote, type MeterChange } from './midi-score';
 import type { InstrumentRegion } from './arranger-audio';
@@ -368,6 +370,106 @@ export function scaleInstrumentRegionsByFactor(
     const startSmp = scale(r.startSmp);
     return { ...r, startSmp, endSmp: Math.max(startSmp + 1, scale(r.endSmp)) };
   });
+}
+
+export function transposePitchPinsBySemitones(
+  pins: readonly F0PinSegment[] | undefined,
+  semitones: number,
+): { ok: true; pins: F0PinSegment[] | undefined } | { ok: false } {
+  if (!pins?.length) return { ok: true, pins: pins ? [] : undefined };
+  const ratio = 2 ** (semitones / 12);
+  const next: F0PinSegment[] = [];
+  for (const pin of pins) {
+    const points = pin.points.map((pt) => ({ t_smp: pt.t_smp, f0_hz: pt.f0_hz * ratio }));
+    if (points.some((pt) => !isValidF0Hz(pt.f0_hz))) {
+      return { ok: false };
+    }
+    next.push({ ...pin, points });
+  }
+  return { ok: true, pins: next };
+}
+
+export interface TonicTransposablePart {
+  id: string;
+  name: string;
+  locked?: boolean;
+  midiSource?: { channel: number; program: number };
+  events: readonly EventNote[];
+  pitchPins?: readonly F0PinSegment[];
+}
+
+export interface TonicTransposedPartUpdate {
+  events: EventNote[];
+  pitchPins: F0PinSegment[] | undefined;
+}
+
+export type TonicTranspositionPlan =
+  | {
+    ok: true;
+    delta: number;
+    updates: Map<string, TonicTransposedPartUpdate>;
+  }
+  | {
+    ok: false;
+    reason: 'locked' | 'out_of_range' | 'invalid_f0';
+    message: string;
+  };
+
+/**
+ * Validate and plan whole-arrangement movable-do transposition when changing `1 = fromTonic` to `1 = toTonic`.
+ * Skips GM percussion tracks (`channel === 10`), rejects locked tracks or MIDI 0..127 / F0 overflow without clamping,
+ * and returns fresh immutable arrays so the caller can commit cleanly inside one undo checkpoint.
+ */
+export function planTonicTransposition(
+  parts: readonly TonicTransposablePart[],
+  fromTonic: SongTonic,
+  toTonic: SongTonic,
+): TonicTranspositionPlan {
+  const delta = TONIC_MIDI[toTonic] - TONIC_MIDI[fromTonic];
+  if (delta === 0) {
+    return { ok: true, delta: 0, updates: new Map() };
+  }
+
+  const pitchedParts = parts.filter((p) => p.midiSource?.channel !== 10);
+  const lockedPart = pitchedParts.find((p) => p.locked && (p.events.length > 0 || (p.pitchPins?.length ?? 0) > 0));
+  if (lockedPart) {
+    return {
+      ok: false,
+      reason: 'locked',
+      message: `轨道「${lockedPart.name}」已锁定，解锁后才可调整全曲主音`,
+    };
+  }
+
+  const signedDelta = `${delta > 0 ? '+' : ''}${delta}`;
+  const updates = new Map<string, TonicTransposedPartUpdate>();
+  for (const part of pitchedParts) {
+    const transposedEvents: EventNote[] = [];
+    for (const ev of part.events) {
+      const nextMidi = ev.midi + delta;
+      if (nextMidi < MIN_MIDI || nextMidi > MAX_MIDI || !isValidF0Hz(midiHz(nextMidi))) {
+        return {
+          ok: false,
+          reason: 'out_of_range',
+          message: `轨道「${part.name}」移调至 1 = ${toTonic}（${signedDelta} 半音）后超出 MIDI ${MIN_MIDI}–${MAX_MIDI} 范围`,
+        };
+      }
+      transposedEvents.push({ ...ev, midi: nextMidi });
+    }
+    const pinsRes = transposePitchPinsBySemitones(part.pitchPins, delta);
+    if (!pinsRes.ok) {
+      return {
+        ok: false,
+        reason: 'invalid_f0',
+        message: `轨道「${part.name}」移调至 1 = ${toTonic}（${signedDelta} 半音）后手绘基频变为无效值`,
+      };
+    }
+    updates.set(part.id, {
+      events: transposedEvents,
+      pitchPins: pinsRes.pins,
+    });
+  }
+
+  return { ok: true, delta, updates };
 }
 
 /** Update a single syllable's notes inside a unified EventNote[] array while preserving adjacent timing cleanly. */

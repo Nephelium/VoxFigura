@@ -21,7 +21,16 @@ export const pendingPianoPitch = shallowRef<AnnotationPitch | null>(null);
 export const arrangerStageTarget = ref<StageAudioTrack | null>(null);
 export const arrangerStageOrigin = ref<WorkspaceAudio['stageOrigin'] | null>(null);
 
-export type AudioDestination = 'studio' | 'arranger' | 'annotation' | 'continuumA' | 'continuumB' | 'm27Align' | 'mixer';
+export type AudioDestination =
+  | 'studio'
+  | 'arranger'
+  | 'annotation'
+  | 'continuumA'
+  | 'continuumB'
+  | 'm27Align'
+  | 'mixer'
+  | 'mixerA'
+  | 'mixerB';
 
 export interface WorkspaceAudio {
   file: File;
@@ -51,9 +60,11 @@ export interface WorkspaceAudio {
 }
 
 const pending = new Map<AudioDestination, WorkspaceAudio>();
+export const workspaceTransferVersion = ref(0);
 
 export function sendWorkspaceAudio(target: AudioDestination, data: WorkspaceAudio) {
   pending.set(target, { ...data, clip: data.clip ? JSON.parse(JSON.stringify(data.clip)) : undefined });
+  workspaceTransferVersion.value++;
   const store = useWorkbenchStore();
   if (target === 'studio') {
     store.studioTab.value = 'stage';
@@ -64,7 +75,7 @@ export function sendWorkspaceAudio(target: AudioDestination, data: WorkspaceAudi
   } else if (target === 'm27Align') {
     store.researchTab.value = 'm27';
     store.setWorkspace('research');
-  } else if (target === 'mixer') {
+  } else if (target === 'mixer' || target === 'mixerA' || target === 'mixerB') {
     store.researchTab.value = 'mixer';
     store.setWorkspace('research');
   } else {

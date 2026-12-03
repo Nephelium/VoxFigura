@@ -75,6 +75,14 @@ describe('sentence-compiler sentence splitting & per-language classification', (
     expect(classifySentenceLanguage('今天 Hello World')).toBe('zh_en');
     expect(classifySentenceLanguage('今日はいい天気ですね')).toBe('ja');
     expect(classifySentenceLanguage('bitch, speech, switch')).toBe('en');
+
+    // Bare IPA with tight syllable dot before non-ASCII IPA letters or stress stays in ONE sentence
+    for (const bareIpa of ['pʰa.ɕi', 'ˈnɔ.ˈməl', 'a.ə', 'pʰa.tɕʰa.tʂʰa']) {
+      const split = splitTextIntoSentences(bareIpa);
+      expect(split, bareIpa).toHaveLength(1);
+      expect(split[0]?.text, bareIpa).toBe(bareIpa);
+      expect(split[0]?.language, bareIpa).toBe('rule');
+    }
   });
 
   it('splits internal sentence boundaries inside extractMixedProsodyRuns on long pauses', () => {
