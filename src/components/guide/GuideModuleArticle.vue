@@ -1067,7 +1067,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <rect x="24" y="36" width="232" height="58" rx="6" class="dg-node accent" />
             <text x="140" y="53" class="dg-title">离线输入 · 降噪 · 原文转写对齐</text>
             <text x="140" y="69" class="dg-sub">拖入/麦克风/编辑录音/参考音 · DPDFNet</text>
-            <text x="140" y="84" class="dg-sub">SenseVoice · Vox2Tract-Lite 联合对齐/TextGrid</text>
+            <text x="140" y="84" class="dg-sub">SenseVoice · Vox2Align-Lite v2 / TextGrid</text>
 
             <rect x="24" y="101" width="232" height="46" rx="6" class="dg-node" />
             <text x="140" y="118" class="dg-title">目标音色 + 声道反演与重合成</text>
@@ -1324,7 +1324,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <text x="502" y="190" class="dg-title">两层底栏：精确节点编辑 + 声学调制参数</text>
             <text x="502" y="206" class="dg-sub">节点层：#n 时间(s) / 权重(%) 数值输入 + 节点药丸快速切换</text>
             <text x="502" y="221" class="dg-sub">声学层：软门控 · 高斯平滑 · 嘎裂脉冲不规则 · 双音调 f₂/f₁ · F0 联动</text>
-            <text x="502" y="235" class="dg-sub">双人时间对齐：DTW / Vox2Tract 联合对齐 / 外置 Vox2Align / TextGrid</text>
+            <text x="502" y="235" class="dg-sub">双人时间对齐：DTW / Vox2Align-Lite v2 / TextGrid</text>
 
             <!-- Right Column: Audition, Acoustics & Handoff -->
             <rect x="724" y="10" width="224" height="244" rx="8" class="dg-group" />
@@ -1384,7 +1384,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
               <span class="ipa-leg-cell is-muted mono">界</span>
               <div>
                 <strong>青色竖虚线：音素/音节对齐边界</strong>
-                <p>默认通过 Vox2Tract-Lite 内置联合对齐（或外置 Vox2Align-Lite v2 / TextGrid）显示在画布顶部，拖拽自动吸附（Alt 取消）。</p>
+                <p>默认通过 Vox2Align-Lite v2（252 词表严式窄标对齐，亦支持 TextGrid 或自训换模）显示在画布顶部，拖拽自动吸附（Alt 取消）。</p>
               </div>
             </div>
           </div>
@@ -1424,7 +1424,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <text x="146" y="192" class="dg-sub">自动检测锁定与变化轴冲突 · clip 有效时长</text>
 
             <rect x="24" y="204" width="244" height="34" rx="6" class="dg-node primary" />
-            <text x="146" y="220" class="dg-title">VTL 2.4 (48k) / Tract2Vox-Lite (16k)</text>
+            <text x="146" y="220" class="dg-title">VTL 2.4 (48k) / Tract2Vox-Lite (24k→48k)</text>
             <text x="146" y="233" class="dg-sub">神经统一参考声纹 · 仅导出参数 JSON</text>
 
             <!-- Center Kernel & Main Grid -->

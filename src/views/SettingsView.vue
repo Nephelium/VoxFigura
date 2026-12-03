@@ -1832,7 +1832,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <IconSvg name="download" :size="14" />
                 <strong>当前未连接本地引擎（网页展示模式）</strong>
-                <span class="muted">完整语音合成、声道反演与 8 项本地 ONNX 模型推理请下载离线桌面应用。</span>
+                <span class="muted">完整语音合成、声道反演与 9 项本地 ONNX 模型推理请下载离线桌面应用。</span>
               </div>
               <a
                 :href="`${APP_REPO_URL}/releases`"
@@ -2000,7 +2000,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div class="setting-row">
                 <div>
                   <div class="setting-k">VocalTractLab 2.4 &amp; VoxFigura Core</div>
-                  <div class="setting-desc">三维声道构音物理模型、65 截面面积函数与 8 项核心本地纯 ONNX 声道—声码器模型群</div>
+                  <div class="setting-desc">三维声道构音物理模型、65 截面面积函数与 9 项核心本地纯 ONNX 声道与声码器模型群</div>
                 </div>
                 <span class="mono">GPL-3.0</span>
               </div>

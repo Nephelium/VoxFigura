@@ -2,7 +2,7 @@
   "schema": "tt3_official_models_manifest_v1",
   "project": "VoxFigura · IPA · Glottis · Vocal Tract",
   "model_suite": "VoxFigura Core 1.0.0 (M33)",
-  "generated_at": "2026-12-04 00:08:00",
+  "generated_at": "2026-12-04 04:12:00",
   "models_count": 9,
   "core_family": {
     "Vox2Tract": "声道反演：16 kHz 语音 → 50 Hz 33 维 M33 声道与发声动力学轨迹及 65 管截面积（听声见腔）",
@@ -48,17 +48,17 @@
     },
     {
       "official_name": "Tract2Vox-Lite",
-      "zh_name": "24 kHz 宽带物理双流声道声码器 · M33 V3.1-Gated-HNM",
-      "tagline": "以腔发声（24 kHz 物理门控谐波/噪声双流 Conformer-Glottis-Vocos，全发声态与 12 类颤音）",
+      "zh_name": "24 kHz 宽带纯净物理双流声道声码器 · M33 V3.2-Clean-HNM",
+      "tagline": "以腔发声（24 kHz 物理门控谐波/噪声双流 Conformer-Glottis-Vocos，低噪纯净全发声态、强阻音爆破与 12 类颤音）",
       "family": "Tract2Vox",
       "tier": "Lite",
       "status": "verified",
-      "variant": "m33_24k_v3_1_fp16s_onnx",
+      "variant": "m33_24k_v3_2_clean_fp16s_onnx",
       "file": "models/Tract2Vox-Lite/tract2vox_lite.onnx",
       "params": 22750000,
       "size_bytes": 45679896,
       "size_mb": 43.56,
-      "sha256": "7872f32cc1237b48693f10073b348bda3a2a60cd66ed4a06bbad8d315e0ad94e"
+      "sha256": "77b45b7c660d19680e2f8cba01345bcdda79fe3aeccdd7f33c77a53650394df5"
     },
     {
       "official_name": "Vox2Spk-Lite",

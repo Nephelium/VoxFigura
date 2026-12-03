@@ -322,7 +322,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
             });
           }
         }
-        // IPA space short-pause (175 ms, phraseEnd=false) keeps continuous prosody;
+        // IPA space short-pause (110 ms, phraseEnd=false) keeps continuous prosody;
         // explicit comma (180 ms), dot (350 ms), or phraseEnd emits phrase punctuation.
         if (i + 1 < endIndex && !row.linkedToNext && (row.phraseEnd || row.pause >= 180)) {
           parts.push(row.pause >= 300 ? '. ' : ', ');

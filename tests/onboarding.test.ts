@@ -176,6 +176,17 @@ describe('onboarding spotlight tour definitions', () => {
     expect(cardSteps.find((s) => s.id === 'card-inspector-style')?.action?.id).toBe('card-demo-toggle-header');
     const cardTourText = JSON.stringify(BASE_TOUR_DEFINITIONS.card);
     expect(cardTourText).not.toMatch(/知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b/i);
+
+    const homeEngineStep = BASE_TOUR_DEFINITIONS.home.steps.find((s) => s.id === 'home-engine');
+    expect(homeEngineStep?.body).toContain('端侧 9 模技术报告');
+    expect(mainDemoStep?.body).toContain('110 ms');
+    expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-align')?.body).toContain('252 词表');
+    expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-run')?.body).toContain('33 维 M33');
+    expect(BASE_TOUR_DEFINITIONS.mixer.steps.find((s) => s.id === 'mixer-presets')?.body).toContain('14 维 M33');
+    expect(BASE_TOUR_DEFINITIONS.continuum.steps.find((s) => s.id === 'continuum-synth')?.body).toContain('24 kHz V3.2-Clean-HNM');
+
+    const allToursText = JSON.stringify({ ...BASE_TOUR_DEFINITIONS, explore: EXPLORE_TOUR_DEFINITION });
+    expect(allToursText).not.toMatch(/端侧\s*8\s*模|37\.44\s*M|77\.61\s*MiB|内置中英联合对齐/);
   });
 });
 

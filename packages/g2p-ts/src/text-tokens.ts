@@ -48,7 +48,7 @@ export function looksLikeBareIpaToken(token: string): boolean {
  * Split the interior of `[...]` (or a bare IPA run) into per-syllable `[...]` tokens and pause marks:
  *  - Whitespace separates syllables (`[jɜu¹¹ jɜt⁴⁵]` -> `['[jɜu¹¹]', '[jɜt⁴⁵]']`). When
  *    `preserveSpacePause` is true (used by `reviewText`), real inter-syllable whitespace emits
- *    `IPA_SPACE_PAUSE_TOKEN` (175 ms short pause, half of `.` long pause, without `phraseEnd`).
+ *    `IPA_SPACE_PAUSE_TOKEN` (110 ms short pause, without `phraseEnd`, preserving coarticulation).
  *  - Punctuation (`,`, `;`, `?`, `!`, middle dot `·`, sentence-final/standalone `.`) becomes a pause token.
  *  - Word-internal tight `.` (e.g. `ˈfəʊ.nɪ.tɪks`) splits adjacent syllables with zero pause.
  *  - Linking arc `‿` attaches to the preceding syllable so zero-gap linking is preserved.

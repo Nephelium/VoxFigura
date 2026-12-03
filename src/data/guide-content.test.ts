@@ -230,8 +230,8 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(LOCAL_MODEL_SPECS).toHaveLength(LOCAL_MODEL_TOTALS.count);
     expect(LOCAL_MODEL_TOTALS.count).toBe(9);
     const paramSum = LOCAL_MODEL_SPECS.reduce((acc, m) => acc + m.paramsM, 0);
-    expect(paramSum.toFixed(2)).toBe('79.86');
-    expect(LOCAL_MODEL_TOTALS.totalParamsText).toBe('79.86 M');
+    expect(paramSum.toFixed(2)).toBe('80.27');
+    expect(LOCAL_MODEL_TOTALS.totalParamsText).toBe('80.27 M');
 
     const validCategories = new Set([
       '本地物理合成',
@@ -297,5 +297,41 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(detectAudioMimeType(wavHeader)).toBe('audio/wav');
     expect(detectAudioMimeType(mp3Id3)).toBe('audio/mpeg');
     expect(detectAudioMimeType(mp3Sync)).toBe('audio/mpeg');
+  });
+
+  it('documents VoxFigura Core 1.0.0 M33 9-model suite, 110 ms IPA space pauses, and 14-dim Voice Morph', () => {
+    const appendixModel = GUIDE_SHARED_APPENDICES.find((s) => s.id === 'guideModelPlug')!;
+    const appendixText = JSON.stringify(appendixModel);
+    expect(appendixText).toContain('9 项核心纯 ONNX');
+    expect(appendixText).toContain('80.27 M');
+    expect(appendixText).toContain('159.33 MiB');
+    expect(appendixText).toContain('8.33 ms');
+    expect(appendixText).not.toMatch(/37\.44 M|77\.61 MiB|8 项核心/);
+
+    const ipaVoqsText = JSON.stringify(GUIDE_SHARED_APPENDICES.find((s) => s.id === 'guideIpaVoqs'));
+    expect(ipaVoqsText).toContain('110 ms');
+    expect(ipaVoqsText).toContain('Text2Prosody-Lite v3');
+    expect(ipaVoqsText).toContain('IPA2Tract-Lite v4');
+
+    const m27Text = JSON.stringify(getGuideModuleById('m27'));
+    expect(m27Text).toContain('33 维 M33');
+    expect(m27Text).toContain('252 词表');
+    expect(m27Text).toContain('24 kHz V3.2-Clean-HNM');
+    expect(m27Text).not.toContain('内置中英联合对齐');
+
+    const mixerText = JSON.stringify(getGuideModuleById('mixer'));
+    expect(mixerText).toContain('14 维 M33');
+    expect(mixerText).toContain('24 kHz V3.2-Clean-HNM');
+    expect(mixerText).toContain('Vox2Spk-v3');
+    expect(mixerText).toContain('-24 至 +24 st');
+
+    const allGuideSerialized = JSON.stringify({
+      GUIDE_SYSTEM_OVERVIEW,
+      GUIDE_SHARED_APPENDICES,
+      ALL_GUIDE_MODULES,
+    });
+    expect(allGuideSerialized).not.toMatch(/\b(Stage\s*4|Stage\s*5|KF2Tract)\b/i);
+    expect(allGuideSerialized).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
+    expect(allGuideSerialized).not.toMatch(/8\s*模|8\s*项核心|37\.44\s*M|77\.61\s*MiB/);
   });
 });
