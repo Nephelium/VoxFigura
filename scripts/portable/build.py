@@ -350,7 +350,7 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
     for name in server_files(edition):
         stage_file(stage, name)
     if edition == "hackathon":
-        for name in ("zhihu-author-identity", "zhihu-keyword-preferences"):
+        for name in ("zhihu-author-identity", "zhihu-keyword-preferences", "zhihu-keyword-pool"):
             stage_file(stage, f"src/editions/hackathon/{name}.mjs")
         stage_file(stage, "README.md")
     for name in ENGINE_FILES:
