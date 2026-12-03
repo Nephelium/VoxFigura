@@ -531,6 +531,27 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         ratio32 = float(spec32[hi].sum() / (spec32[lo].sum() + 1e-12))
         self.assertLess(ratio32, ratio31 * 0.55)
 
+    def test_decode_guided_alignment_252_vocab_no_name_error(self) -> None:
+        src_pkg = str(ENGINE / "model_bundle" / "src")
+        if src_pkg not in sys.path:
+            sys.path.insert(0, src_pkg)
+        from onnx_guided_alignment import decode_guided_alignment
+
+        t_frames, vocab_sz = 40, 252
+        flp = np.full((t_frames, vocab_sz), -5.0, dtype=np.float32)
+        clp = np.full((t_frames, vocab_sz), -5.0, dtype=np.float32)
+        bnd = np.zeros((t_frames, 2), dtype=np.float32)
+        sp = np.ones((t_frames,), dtype=np.float32)
+        wav = np.ones((t_frames * 320,), dtype=np.float32) * 0.1
+        for text, lang in (("算", "zh"), ("swan", "en")):
+            mode, err, phones, syls, _en_w, _sc = decode_guided_alignment(
+                wav, text, lang, flp, clp, bnd, sp, strict=True,
+            )
+            self.assertEqual(mode, "guided")
+            self.assertIsNone(err)
+            self.assertGreater(len(phones), 0)
+            self.assertGreater(len(syls), 0)
+
 
 if __name__ == "__main__":
     unittest.main()

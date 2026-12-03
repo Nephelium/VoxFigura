@@ -470,7 +470,7 @@ def decode_guided_alignment(
                 s_s, e_s, _, sc = spans[cur_idx]
                 cur_idx += 1
                 is_v = ipa_s in ALIGN_V2_VOWEL_SET
-                if not is_v and vocab_size > len(ALIGN_VOCAB_V2):
+                if not is_v and vocab_sz > len(ALIGN_VOCAB_V2):
                     from kf_ipa_synth.phonetics import ipa_to_phon_features_32_checked
                     fv, ok_v = ipa_to_phon_features_32_checked(ipa_s)
                     is_v = bool(ok_v and float(fv[1]) >= 0.5)
