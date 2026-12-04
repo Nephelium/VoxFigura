@@ -14,6 +14,15 @@ async function startWorkbench() {
     if (await reloadForBrowserSynthesis()) return;
   }
   createApp(App).mount('#app');
+  if (typeof window !== 'undefined' && window.location?.hostname === 'nephelium.github.io') {
+    void fetch('https://www.phonetictoolbox.com/voxfigura/stats/gh-view', {
+      method: 'POST',
+      mode: 'cors',
+      credentials: 'omit',
+      cache: 'no-store',
+      keepalive: true,
+    }).catch(() => {});
+  }
   if (__APP_STATIC_WEB__) {
     window.setTimeout(() => {
       void import('./data/browser-synthesis-warmup').then(module => module.warmBrowserSynthesisOnEntry()).catch(() => {});
