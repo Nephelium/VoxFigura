@@ -382,22 +382,24 @@ watch(
           data-tour="nav-rail"
           aria-label="工作台导航"
         >
-          <button
-            v-for="item in WORKBENCH_NAV_ITEMS"
-            :key="item.id"
-            type="button"
-            class="act-btn"
-            :class="{ active: isWorkbenchNavActive(store, item) }"
-            :aria-current="isWorkbenchNavActive(store, item) ? 'page' : undefined"
-            :title="item.title"
-            @click="selectWorkbenchNav(store, item)"
-          >
-            <NavArtwork :item="item.artwork" toolbar />
-            <span v-if="item.sidebarLines" class="act-label">
-              <span v-for="(line, idx) in item.sidebarLines" :key="idx">{{ line }}</span>
-            </span>
-            <span v-else class="act-label">{{ item.shortLabel ?? item.label }}</span>
-          </button>
+          <div class="actbar-nav">
+            <button
+              v-for="item in WORKBENCH_NAV_ITEMS"
+              :key="item.id"
+              type="button"
+              class="act-btn"
+              :class="{ active: isWorkbenchNavActive(store, item) }"
+              :aria-current="isWorkbenchNavActive(store, item) ? 'page' : undefined"
+              :title="item.title"
+              @click="selectWorkbenchNav(store, item)"
+            >
+              <NavArtwork :item="item.artwork" toolbar />
+              <span v-if="item.sidebarLines" class="act-label">
+                <span v-for="(line, idx) in item.sidebarLines" :key="idx">{{ line }}</span>
+              </span>
+              <span v-else class="act-label">{{ item.shortLabel ?? item.label }}</span>
+            </button>
+          </div>
           <div class="actbar-footer">
             <a
               class="act-github-link"
@@ -594,13 +596,22 @@ watch(
 }
 
 .actbar-footer {
-  margin-top: auto;
+  margin-top: 0;
+  padding: 6px 0 8px;
+  border-top: 1px solid color-mix(in srgb, var(--panel-border) 65%, transparent);
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   width: 100%;
   flex: none;
+}
+
+@container actbar (max-height: 600px) {
+  .actbar-footer {
+    padding: 3px 0 4px;
+    gap: 1px;
+  }
 }
 
 .actbar-footer .act-dock-toggle {

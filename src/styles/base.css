@@ -769,6 +769,7 @@ body.hide-splitters .gutter-h::after {
 }
 
 .actbar {
+  container: actbar / size;
   width: 70px;
   flex: none;
   background: color-mix(in srgb, var(--panel) 54%, transparent);
@@ -777,8 +778,8 @@ body.hide-splitters .gutter-h::after {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 6px 4px;
-  gap: 2px;
+  padding: 0 4px;
+  gap: 0;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;
@@ -788,10 +789,21 @@ body.hide-splitters .gutter-h::after {
   display: none;
 }
 
+.actbar-nav {
+  width: 100%;
+  flex: 1 0 auto;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 0 8px;
+  gap: 6px;
+}
+
 .act-btn {
   position: relative;
   width: 60px;
-  padding: 4px 3px;
+  padding: 6px 3px;
   border: 1px solid transparent;
   border-radius: var(--r-ctrl);
   background: transparent;
@@ -800,10 +812,10 @@ body.hide-splitters .gutter-h::after {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 2px;
+  gap: 3px;
   flex: none;
   font-size: 0.816667rem;
-  line-height: 1.14;
+  line-height: 1.16;
   text-align: center;
   transition: border-color 0.12s, transform 0.08s;
 }
@@ -838,12 +850,66 @@ body.hide-splitters .gutter-h::after {
   content: "";
   position: absolute;
   left: -4px;
-  top: 6px;
-  bottom: 6px;
+  top: 7px;
+  bottom: 7px;
   width: 3.5px;
   border-radius: 3px;
   background: var(--accent);
   box-shadow: 0 0 8px color-mix(in srgb, var(--accent) 55%, transparent);
+}
+
+@container actbar (min-height: 920px) {
+  .actbar-nav {
+    padding: 14px 0 12px;
+    gap: 8px;
+  }
+
+  .act-btn {
+    padding: 8px 3px;
+    gap: 4px;
+  }
+}
+
+@container actbar (max-height: 700px) {
+  .actbar-nav {
+    padding: 6px 0 4px;
+    gap: 3px;
+  }
+
+  .act-btn {
+    padding: 4px 3px;
+    gap: 2px;
+    line-height: 1.13;
+  }
+
+  .act-btn.active::before {
+    top: 5px;
+    bottom: 5px;
+  }
+}
+
+@container actbar (max-height: 600px) {
+  .actbar-nav {
+    padding: 4px 0 3px;
+    gap: 1px;
+  }
+
+  .act-btn {
+    padding: 2px 3px;
+    gap: 1px;
+    font-size: 0.77rem;
+    line-height: 1.08;
+  }
+
+  .actbar-nav .act-btn .nav-art {
+    width: 20px;
+    height: 20px;
+  }
+
+  .act-btn.active::before {
+    top: 4px;
+    bottom: 4px;
+  }
 }
 
 .act-dock-toggle {

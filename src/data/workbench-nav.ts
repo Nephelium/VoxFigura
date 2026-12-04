@@ -63,6 +63,7 @@ const BASE_WORKBENCH_NAV_TAIL: readonly WorkbenchNavItem[] = [
     workspace: 'research',
     researchTab: 'dialect',
     label: '发音字典管理',
+    sidebarLines: ['发音字典', '管理'],
     artwork: 'dialect',
     title: '方言调型手绘与三类非递归连读变调工作室',
   },
