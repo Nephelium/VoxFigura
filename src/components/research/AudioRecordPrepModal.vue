@@ -3,27 +3,35 @@ import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue
 import {
   SAMPLE_RATE_HZ,
   parseTextGrid,
+  stringifyTextGrid,
   type ComputeDevice,
   type TextGridDocument,
 } from '@vocalcut/core';
 import { alignRecording } from './recording-alignment';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { isDeepSeekApiBase } from '@/data/deepseek';
 import { denoiseFile } from '@/data/denoise';
+import { readTextGridFile } from '@/data/textgrid-alignment';
 import { applyPeakAudioGain, synthesisGainMode } from '@/data/voice-renderer';
 import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { studioAudioContext } from '@/components/studio/studio-media';
 import { detectLeadingTrailingSilence } from './audio-cut';
 import {
   cloneTextGrid,
+  createEqualTextGrid,
   cropTextGridKeepRange,
   exciseAudioBlobRange,
   exciseTextGridRange,
   extractIntervalTiers,
+  mergeIntervalWithNextInTier,
+  moveBoundaryInTier,
   sliceAudioBlobKeepRange,
+  splitIntervalInTier,
+  updateIntervalLabelInTier,
 } from './mixer-prep-utils';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { encodeMonoWavBase64 } from './research-utils';
+import { downloadTextFile, encodeMonoWavBase64 } from './research-utils';
 import { cleanTextGridWordLabels } from './m27-session';
 import { MixerSpectrogramCache } from './mixer-spectrogram';
 import {
@@ -35,6 +43,9 @@ import {
   zoomViewportAround,
 } from './paper-waveform';
 import ReconstructionMicControl from './ReconstructionMicControl.vue';
+import ReconstructionTranscriptionActions from './ReconstructionTranscriptionActions.vue';
+import { useLocalAsrSetup } from './reconstruction-asr-setup';
+import { requestTranscription } from './reconstruction-transcription';
 import { useReconstructionMicMonitor } from './reconstruction-mic-monitor';
 
 export interface AudioRecordPrepResult {
@@ -43,7 +54,7 @@ export interface AudioRecordPrepResult {
   denoised: boolean;
   label: string;
   text: string;
-  lang: 'auto' | 'zh' | 'en';
+  lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
   grid: TextGridDocument | null;
   audioChanged: boolean;
 }
@@ -65,7 +76,7 @@ const props = withDefaults(
     initialOriginalFile?: File | null;
     initialLabel?: string;
     initialText?: string;
-    initialLang?: 'auto' | 'zh' | 'en';
+    initialLang?: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
     initialGrid?: TextGridDocument | null;
     device: ComputeDevice;
     showLabelField?: boolean;
@@ -97,9 +108,11 @@ const emit = defineEmits<{
 const store = useWorkbenchStore();
 const specCache = new MixerSpectrogramCache();
 const langOptions = [
-  { value: 'auto', label: '自动识别' },
+  { value: 'auto', label: '自动识别语种' },
   { value: 'zh', label: '普通话' },
   { value: 'en', label: '英语' },
+  { value: 'ja', label: '日语' },
+  { value: 'ko', label: '韩语' },
 ] as const;
 
 const currentFile = shallowRef<File | null>(null);
@@ -119,9 +132,30 @@ let specSeq = 0;
 let specRangeTimer = 0;
 const labelText = ref('');
 const transcriptText = ref('');
-const alignLang = ref<'auto' | 'zh' | 'en'>('auto');
+const alignLang = ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto');
 const currentGrid = shallowRef<TextGridDocument | null>(null);
 const undoStack = shallowRef<EditSnapshot[]>([]);
+const activeTierIndex = ref(0);
+const selectedIntervalIdx = ref<number | null>(null);
+const tierTrackEl = ref<HTMLElement | null>(null);
+const gridFileInput = ref<HTMLInputElement | null>(null);
+let draggingBoundaryIdx: number | null = null;
+const dragBoundaryReadout = ref('');
+const transcribing = ref(false);
+const transcribingMode = ref<'local' | 'cloud' | null>(null);
+let asrAbort: AbortController | null = null;
+
+const deepSeekAsrKey = computed(() =>
+  store.deepSeekAsrEnabled.value && isDeepSeekApiBase(store.aiToolsBaseUrl.value)
+    ? store.aiToolsApiKey.value
+    : '',
+);
+const localAsr = useLocalAsrSetup(
+  computed(() => props.open && Boolean(currentFile.value)),
+  store.localWhisperModel,
+  store.setLocalWhisperModel,
+);
+const { status: localAsrStatus, message: localAsrMessage, pendingModel: localAsrPending } = localAsr;
 
 const viewport = computed(() =>
   clampWaveViewport(durationSec.value || 0.001, viewZoom.value, viewStartSec.value),
@@ -164,10 +198,23 @@ const hasSelection = computed(
   () => selStart.value !== null && selEnd.value !== null && selEnd.value - selStart.value >= 0.015,
 );
 
-const busy = computed(() => Boolean(busyAction.value || acquiringMic.value || recording.value));
+const busy = computed(() => Boolean(busyAction.value || transcribing.value || acquiringMic.value || recording.value));
+
+const currentTiers = computed(() => extractIntervalTiers(currentGrid.value));
+const currentTier = computed(() => currentTiers.value[activeTierIndex.value] ?? currentTiers.value[0] ?? null);
+const currentIntervals = computed(() => currentTier.value?.intervals ?? []);
+const selectedInterval = computed(() => {
+  const idx = selectedIntervalIdx.value;
+  if (idx === null) return null;
+  return currentIntervals.value[idx] ?? null;
+});
+
+watch(currentTiers, (tiers) => {
+  if (activeTierIndex.value >= tiers.length) activeTierIndex.value = 0;
+});
 
 const phoneIntervals = computed(() => {
-  const tiers = extractIntervalTiers(currentGrid.value);
+  const tiers = currentTiers.value;
   if (!tiers.length) return [];
   const phoneTier = tiers.find((t) => /phone|phoneme|segment|\bseg\b|ipa|音素|音标/i.test(t.name)) ?? tiers[0];
   return phoneTier.intervals.filter((iv) => iv.xmax > iv.xmin);
@@ -572,17 +619,14 @@ function clearSelection(): void {
   drawWave();
 }
 
-async function togglePlay(useSelection: boolean): Promise<void> {
-  if (playing.value) {
-    stopPlayback();
-    return;
-  }
+async function playRange(startSec: number, endSec?: number): Promise<void> {
   const buf = decodedBuf.value;
   if (!buf) return;
+  stopPlayback();
   const ctx = studioAudioContext();
   await ctx.resume();
-  const start = useSelection && hasSelection.value && selStart.value !== null ? selStart.value : 0;
-  const end = useSelection && hasSelection.value && selEnd.value !== null ? selEnd.value : buf.duration;
+  const start = Math.max(0, Math.min(buf.duration - 0.01, startSec));
+  const end = Math.max(start + 0.02, Math.min(buf.duration, endSec ?? buf.duration));
   const span = Math.max(0.02, end - start);
 
   const src = ctx.createBufferSource();
@@ -614,6 +658,18 @@ async function togglePlay(useSelection: boolean): Promise<void> {
     if (cur < playStopOffset) playRaf = requestAnimationFrame(tick);
   };
   playRaf = requestAnimationFrame(tick);
+}
+
+async function togglePlay(useSelection: boolean): Promise<void> {
+  if (playing.value) {
+    stopPlayback();
+    return;
+  }
+  const buf = decodedBuf.value;
+  if (!buf) return;
+  const start = useSelection && hasSelection.value && selStart.value !== null ? selStart.value : 0;
+  const end = useSelection && hasSelection.value && selEnd.value !== null ? selEnd.value : buf.duration;
+  await playRange(start, end);
 }
 
 async function keepSelectedRange(): Promise<void> {
@@ -739,21 +795,63 @@ async function toggleDenoise(): Promise<void> {
   }
 }
 
+async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local'): Promise<void> {
+  const file = currentFile.value;
+  if (!file || busy.value) return;
+  const key = mode === 'cloud' ? deepSeekAsrKey.value : '';
+  asrAbort?.abort();
+  const req = new AbortController();
+  asrAbort = req;
+  transcribing.value = true;
+  transcribingMode.value = mode;
+  setStatus(mode === 'cloud' ? '正在通过 DeepSeek API 识别当前音频文本…' : '正在使用本地 SenseVoice-Small 识别当前音频文本…');
+  try {
+    const result = await requestTranscription(file, alignLang.value, req.signal, {
+      mode,
+      deepSeekKey: key,
+      model: store.localWhisperModel.value,
+    });
+    if (asrAbort !== req) return;
+    transcriptText.value = result.text;
+    setStatus(
+      mode === 'cloud'
+        ? 'DeepSeek API 已转写文本，可校对后点击「按原文对齐」'
+        : 'SenseVoice-Small 已转写文本，可校对后点击「按原文对齐」',
+    );
+  } catch (err) {
+    if (asrAbort === req) {
+      setStatus('自动识别未完成：' + (err instanceof Error ? err.message : String(err)), 'warn');
+      if (mode === 'local') void localAsr.refresh();
+    }
+  } finally {
+    if (asrAbort === req) {
+      asrAbort = null;
+      transcribing.value = false;
+      transcribingMode.value = null;
+    }
+  }
+}
+
+function openDeepSeekConfig(): void {
+  store.aiDrawerOpen.value = true;
+  window.dispatchEvent(new CustomEvent('vocalcut:ai-config'));
+}
+
 async function runAutoAlign(): Promise<void> {
   const file = currentFile.value;
   const text = transcriptText.value.trim();
-  if (!file || !text || busy.value) return;
+  if (!file || busy.value) return;
   stopPlayback();
   alignAbort?.abort();
   alignAbort = new AbortController();
   busyAction.value = 'align';
-  setStatus('正在按原文对齐音素边界…');
+  setStatus(text ? '正在按原文对齐音素边界…' : '正在自动识别音素并生成对齐边界…');
   try {
     const alignment = await alignRecording(file, {
       filename: file.name,
       text,
       lang: alignLang.value,
-      alignment_mode: 'guided',
+      alignment_mode: text ? 'guided' : 'blind',
       compute_device: props.device,
       signal: alignAbort.signal,
     });
@@ -761,15 +859,120 @@ async function runAutoAlign(): Promise<void> {
     const parsed = parseTextGrid(alignment.textgrid);
     if (!parsed.ok) throw new Error('未能解析对齐返回的 TextGrid。');
     currentGrid.value = cleanTextGridWordLabels(parsed.value);
+    activeTierIndex.value = 0;
+    selectedIntervalIdx.value = null;
     const phones = phoneIntervals.value.filter((iv) => iv.text && !/^(sil|sp|spn|<sil>)$/i.test(iv.text));
     const source = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model;
-    setStatus(`已用 ${source} 对齐 ${phones.length} 个音素区间。`);
+    setStatus(
+      text
+        ? `已用 ${source} 按原文对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`
+        : `已用 ${source} 自动识别并对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`,
+    );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
     setStatus(err instanceof Error ? err.message : String(err), 'warn');
   } finally {
     busyAction.value = null;
   }
+}
+
+function createManualSegments(): void {
+  if (!currentFile.value || durationSec.value <= 0) return;
+  const raw = transcriptText.value.trim();
+  const tokens = raw
+    ? /[\u4e00-\u9fff\u3040-\u30ff\uac00-\ud7a3]/.test(raw) && !/\s/.test(raw)
+      ? Array.from(raw.replace(/[，。！？、；：,.!?;:]/g, '')).filter(Boolean)
+      : raw.split(/\s+/).filter(Boolean)
+    : ['音节1', '音节2', '音节3', '音节4'];
+  currentGrid.value = createEqualTextGrid(durationSec.value, tokens, 'words');
+  activeTierIndex.value = 0;
+  selectedIntervalIdx.value = 0;
+  setStatus(`已按 ${tokens.length} 个区间生成手调标注层，可拖动边界线微调。`);
+}
+
+async function importGridFile(ev: Event): Promise<void> {
+  const input = ev.target as HTMLInputElement;
+  const file = input.files?.[0];
+  input.value = '';
+  if (!file) return;
+  try {
+    const grid = await readTextGridFile(file);
+    currentGrid.value = grid;
+    activeTierIndex.value = 0;
+    selectedIntervalIdx.value = null;
+    setStatus(`已导入 TextGrid：${file.name}`);
+  } catch (err) {
+    setStatus(err instanceof Error ? err.message : 'TextGrid 读取失败', 'warn');
+  }
+}
+
+function exportCurrentGrid(): void {
+  const grid = currentGrid.value;
+  if (!grid) return;
+  const base = (currentFile.value?.name || 'recording').replace(/\.[^.]+$/, '');
+  downloadTextFile(`${base}.TextGrid`, stringifyTextGrid(grid), 'text/plain;charset=utf-8');
+}
+
+function selectInterval(idx: number): void {
+  selectedIntervalIdx.value = idx;
+  const iv = currentIntervals.value[idx];
+  if (iv && iv.xmax - iv.xmin >= 0.015) {
+    selStart.value = iv.xmin;
+    selEnd.value = iv.xmax;
+    drawWave();
+  }
+}
+
+function onLabelEdit(value: string): void {
+  const tier = currentTier.value;
+  const idx = selectedIntervalIdx.value;
+  if (!currentGrid.value || !tier || idx === null) return;
+  currentGrid.value = updateIntervalLabelInTier(currentGrid.value, tier.index, idx, value);
+}
+
+function splitSelectedInterval(): void {
+  const tier = currentTier.value;
+  const idx = selectedIntervalIdx.value;
+  if (!currentGrid.value || !tier || idx === null) return;
+  currentGrid.value = splitIntervalInTier(currentGrid.value, tier.index, idx);
+}
+
+function mergeSelectedInterval(): void {
+  const tier = currentTier.value;
+  const idx = selectedIntervalIdx.value;
+  if (!currentGrid.value || !tier || idx === null) return;
+  currentGrid.value = mergeIntervalWithNextInTier(currentGrid.value, tier.index, idx);
+}
+
+function startBoundaryDrag(boundaryIdx: number, ev: PointerEvent): void {
+  if (ev.button !== 0 || !ev.isPrimary) return;
+  ev.preventDefault();
+  ev.stopPropagation();
+  draggingBoundaryIdx = boundaryIdx;
+  const el = ev.currentTarget as HTMLElement;
+  el.setPointerCapture?.(ev.pointerId);
+  window.addEventListener('pointermove', onBoundaryPointerMove);
+  window.addEventListener('pointerup', onBoundaryPointerUp);
+  window.addEventListener('pointercancel', onBoundaryPointerUp);
+}
+
+function onBoundaryPointerMove(ev: PointerEvent): void {
+  if (draggingBoundaryIdx === null || !tierTrackEl.value || !currentGrid.value || !currentTier.value) return;
+  const rect = tierTrackEl.value.getBoundingClientRect();
+  const vp = viewport.value;
+  const norm = Math.max(0, Math.min(1, (ev.clientX - rect.left) / Math.max(40, rect.width)));
+  const sec = vp.startSec + norm * vp.spanSec;
+  currentGrid.value = moveBoundaryInTier(currentGrid.value, currentTier.value.index, draggingBoundaryIdx, sec);
+  const updated = extractIntervalTiers(currentGrid.value)[activeTierIndex.value]?.intervals[draggingBoundaryIdx];
+  dragBoundaryReadout.value = updated ? `${updated.xmin.toFixed(3)} s` : `${sec.toFixed(3)} s`;
+}
+
+function onBoundaryPointerUp(): void {
+  draggingBoundaryIdx = null;
+  dragBoundaryReadout.value = '';
+  window.removeEventListener('pointermove', onBoundaryPointerMove);
+  window.removeEventListener('pointerup', onBoundaryPointerUp);
+  window.removeEventListener('pointercancel', onBoundaryPointerUp);
 }
 
 async function toggleModalReRecord(): Promise<void> {
@@ -866,6 +1069,8 @@ function handleConfirm(): void {
 
 function handleClose(): void {
   alignAbort?.abort();
+  asrAbort?.abort();
+  onBoundaryPointerUp();
   stopPlayback();
   stopMicCapture();
   emit('close');
@@ -950,6 +1155,8 @@ watch(
     }
     if (!opened) {
       alignAbort?.abort();
+      asrAbort?.abort();
+      onBoundaryPointerUp();
       stopPlayback();
       stopMicCapture();
       return;
@@ -957,6 +1164,8 @@ watch(
     undoStack.value = [];
     selStart.value = null;
     selEnd.value = null;
+    activeTierIndex.value = 0;
+    selectedIntervalIdx.value = null;
     audioChanged.value = false;
     labelText.value = props.initialLabel || props.initialFile?.name || '';
     transcriptText.value = props.initialText || '';
@@ -988,6 +1197,8 @@ onBeforeUnmount(() => {
   window.clearTimeout(specRangeTimer);
   specCache.destroy();
   alignAbort?.abort();
+  asrAbort?.abort();
+  onBoundaryPointerUp();
   stopPlayback();
   stopMicCapture();
 });
@@ -995,367 +1206,383 @@ onBeforeUnmount(() => {
 
 <template>
   <div v-if="open" class="export-modal-mask" role="dialog" aria-modal="true" :aria-label="title" @click.self="handleClose">
-    <div class="export-modal-card arp-card">
-      <header class="p-head">
+    <section class="panel export-modal-card arp-card">
+      <header class="p-head arp-head">
         <div class="arp-head-left">
-          <IconSvg name="mic" :size="14" />
-          <span>{{ title }}</span>
+          <IconSvg name="sliders" :size="15" />
+          <strong>{{ title }}</strong>
           <span v-if="durationSec > 0" class="tree-tag mono">
             {{ durationSec.toFixed(2) }} s<template v-if="sampleRateHz"> · {{ Math.round(sampleRateHz / 1000) }} kHz</template>
           </span>
         </div>
         <button type="button" class="btn xs icon-only" aria-label="关闭弹窗" @click="handleClose">
-          <IconSvg name="close" :size="12" />
+          <IconSvg name="close" :size="13" />
         </button>
       </header>
 
-      <div class="arp-body">
-        <p v-if="hint" class="arp-hint muted">{{ hint }}</p>
+      <div class="p-body arp-body">
         <p v-if="longSingleSyllableTip" class="arp-warn">
-          当前片段较长（{{ durationSec.toFixed(2) }} s）；若用于单音节声道连续统，建议拖选目标音节点击「仅保留选区」（也可直接保留多音节短语）。
+          当前片段较长（{{ durationSec.toFixed(2) }} s）；若用于单音节声道连续统，建议拖选目标音节点击「保留选区」（也可直接保留多音节短语）。
         </p>
 
-        <!-- Interactive Waveform / Spectrogram + X-Axis Zoom + Selection + Aligned Phone Strip -->
-        <div class="arp-wave-box sci-plane">
-          <div class="arp-wave-head">
-            <div class="seg control-seg xs" role="group" aria-label="波形与语谱图切换">
-              <button type="button" :class="{ active: bgMode === 'waveform' }" @click="bgMode = 'waveform'">波形图</button>
-              <button type="button" :class="{ active: bgMode === 'spectrogram' }" @click="bgMode = 'spectrogram'">语谱图</button>
+        <!-- 1. Precision Waveform / Spectrogram Trimming Deck (Unified with MixerPrepModal) -->
+        <div class="arp-section">
+          <div class="arp-toolbar">
+            <div class="arp-toolbar-left">
+              <span class="arp-file mono" :title="currentFile?.name || '录音.wav'">
+                {{ currentFile?.name || '录音.wav' }} · {{ durationSec.toFixed(2) }} s
+              </span>
+              <span v-if="hasSelection && selStart !== null && selEnd !== null" class="tree-tag mono">
+                选区 {{ selStart.toFixed(2) }}–{{ selEnd.toFixed(2) }} s ({{ (selEnd - selStart).toFixed(2) }} s)
+              </span>
+              <span v-else class="arp-hint-inline">在波形上拖拽以精确框选区间</span>
             </div>
-            <div class="arp-zoom-controls" role="group" aria-label="时间轴缩放">
-              <span class="mono muted arp-zoom-range">{{ viewport.startSec.toFixed(2) }}–{{ viewport.endSec.toFixed(2) }} s</span>
-              <button
-                type="button"
-                class="btn xs icon-only"
-                title="缩小 X 轴"
-                aria-label="缩小 X 轴"
-                :disabled="viewport.zoom <= WAVE_MIN_ZOOM || durationSec <= 0"
-                @click="setZoomAt(1 / 1.4)"
-              >
-                <IconSvg name="minus" :size="11" />
-              </button>
-              <button
-                type="button"
-                class="btn xs arp-zoom-readout mono"
-                title="点击复位为 1× 全局视图"
-                :disabled="viewport.zoom <= WAVE_MIN_ZOOM"
-                @click="resetZoom"
-              >
-                {{ viewport.zoom < 1.05 ? '1×' : `${viewport.zoom.toFixed(1)}×` }}
-              </button>
-              <button
-                type="button"
-                class="btn xs icon-only"
-                title="放大 X 轴"
-                aria-label="放大 X 轴"
-                :disabled="viewport.zoom >= WAVE_MAX_ZOOM || durationSec <= 0"
-                @click="setZoomAt(1.4)"
-              >
-                <IconSvg name="plus" :size="11" />
-              </button>
-            </div>
-          </div>
-          <canvas
-            ref="waveCanvas"
-            class="arp-wave-canvas"
-            @pointerdown="onWavePointerDown"
-            @pointermove="onWavePointerMove"
-            @pointerup="onWavePointerUp"
-            @pointercancel="onWavePointerUp"
-            @wheel.prevent="onWaveWheel"
-            @dblclick="clearSelection"
-          />
-          <div v-if="viewport.zoom > 1.01 && maxViewStartSec > 0" class="arp-pan-row">
-            <input
-              type="range"
-              class="arp-pan-slider"
-              aria-label="水平平移时间窗口"
-              :min="0"
-              :max="maxViewStartSec"
-              :step="Math.max(0.001, maxViewStartSec / 400)"
-              :value="viewport.startSec"
-              @input="onPanSliderInput"
-            />
-          </div>
-          <div v-if="phoneIntervals.length && durationSec > 0" class="arp-tier-strip" aria-label="对齐音素预览">
-            <template v-for="(iv, idx) in phoneIntervals" :key="idx">
-              <div
-                v-if="iv.xmax > viewport.startSec && iv.xmin < viewport.endSec"
-                class="arp-tier-cell mono"
-                :style="{
-                  left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%`,
-                  width: `${((iv.xmax - iv.xmin) / Math.max(0.001, viewport.spanSec)) * 100}%`,
-                }"
-                :title="`${iv.text || 'sil'} (${iv.xmin.toFixed(2)}–${iv.xmax.toFixed(2)} s)`"
-              >
-                <span class="ipa notranslate" translate="no">{{ iv.text || '·' }}</span>
+
+            <div class="arp-toolbar-right">
+              <div class="seg control-seg xs" role="group" aria-label="波形与语谱图切换">
+                <button type="button" :class="{ active: bgMode === 'waveform' }" @click="bgMode = 'waveform'">波形图</button>
+                <button type="button" :class="{ active: bgMode === 'spectrogram' }" @click="bgMode = 'spectrogram'">语谱图</button>
               </div>
-            </template>
+              <div class="arp-zoom-controls" role="group" aria-label="时间轴缩放">
+                <button
+                  type="button"
+                  class="btn xs icon-only"
+                  title="缩小 X 轴"
+                  aria-label="缩小 X 轴"
+                  :disabled="viewport.zoom <= WAVE_MIN_ZOOM || durationSec <= 0"
+                  @click="setZoomAt(1 / 1.4)"
+                >
+                  <IconSvg name="minus" :size="11" />
+                </button>
+                <button
+                  type="button"
+                  class="btn xs arp-zoom-readout mono"
+                  title="点击复位为 1× 全局视图"
+                  :disabled="viewport.zoom <= WAVE_MIN_ZOOM"
+                  @click="resetZoom"
+                >
+                  {{ viewport.zoom < 1.05 ? '1×' : `${viewport.zoom.toFixed(1)}×` }}
+                </button>
+                <button
+                  type="button"
+                  class="btn xs icon-only"
+                  title="放大 X 轴"
+                  aria-label="放大 X 轴"
+                  :disabled="viewport.zoom >= WAVE_MAX_ZOOM || durationSec <= 0"
+                  @click="setZoomAt(1.4)"
+                >
+                  <IconSvg name="plus" :size="11" />
+                </button>
+              </div>
+              <button type="button" class="btn xs" title="播放整段 / 停止 (Space)" :disabled="!currentFile || busy" @click="togglePlay(false)">
+                <IconSvg :name="playing ? 'stop' : 'play'" :size="11" />
+                <span>{{ playing ? '停止' : '播放全段' }}</span>
+              </button>
+              <button type="button" class="btn xs" title="试听当前选区" :disabled="!hasSelection || busy" @click="togglePlay(true)">
+                <IconSvg name="volume" :size="11" />
+                <span>试听选区</span>
+              </button>
+              <button type="button" class="btn xs primary" title="只保留选区 (Ctrl+K)" :disabled="!hasSelection || busy" @click="keepSelectedRange">
+                <IconSvg name="trim" :size="11" />
+                <span>保留选区</span>
+              </button>
+              <button type="button" class="btn xs" title="剪切删除当前框选区间 (Ctrl+X)" :disabled="!hasSelection || busy" @click="exciseSelectedRange">
+                <IconSvg name="scissors" :size="11" />
+                <span>剪切选区 (Ctrl+X)</span>
+              </button>
+              <button type="button" class="btn xs" title="自动裁去首尾静音" :disabled="!currentFile || busy" @click="trimSilenceAuto">
+                <IconSvg name="trim" :size="11" />
+                <span>去首尾静音</span>
+              </button>
+              <button type="button" class="btn xs" :class="{ active: isDenoised }" :disabled="!currentFile || busy" @click="toggleDenoise">
+                <IconSvg name="sparkles" :size="11" />
+                <span>{{ busyAction === 'denoise' ? '降噪中…' : isDenoised ? '恢复原音' : '降噪' }}</span>
+              </button>
+              <button type="button" class="btn xs" title="撤销上一步编辑 (Ctrl+Z)" :disabled="!undoStack.length || busy" @click="undoLastEdit">
+                <IconSvg name="undo" :size="11" />
+                <span>撤销</span>
+              </button>
+              <ReconstructionMicControl
+                v-if="allowReRecord"
+                size="xs"
+                idle-label="重新录制"
+                active-label="停止重录"
+                :acquiring="acquiringMic"
+                :recording="recording"
+                :elapsed="micElapsed"
+                :bars="micBars"
+                :quiet="micQuiet"
+                :disabled="Boolean(busyAction || transcribing)"
+                @toggle="toggleModalReRecord"
+              />
+            </div>
           </div>
-          <div class="arp-wave-foot mono muted">
-            <span>{{ viewport.startSec.toFixed(2) }} s</span>
-            <span v-if="hasSelection && selStart !== null && selEnd !== null" class="arp-sel-tag">
-              已选 {{ selStart.toFixed(2) }}–{{ selEnd.toFixed(2) }} s（{{ Math.round((selEnd - selStart) * 1000) }} ms）
-            </span>
-            <span v-else>拖拽框选 · 滚轮缩放 X 轴 · Shift+滚轮平移 · 双击取消选区</span>
-            <span>{{ viewport.endSec.toFixed(2) }} s</span>
+
+          <div class="arp-wave-box sci-plane">
+            <canvas
+              ref="waveCanvas"
+              class="arp-wave-canvas"
+              @pointerdown="onWavePointerDown"
+              @pointermove="onWavePointerMove"
+              @pointerup="onWavePointerUp"
+              @pointercancel="onWavePointerUp"
+              @wheel.prevent="onWaveWheel"
+              @dblclick="clearSelection"
+            />
+            <div v-if="viewport.zoom > 1.01 && maxViewStartSec > 0" class="arp-pan-row">
+              <input
+                type="range"
+                class="arp-pan-slider"
+                aria-label="水平平移时间窗口"
+                :min="0"
+                :max="maxViewStartSec"
+                :step="Math.max(0.001, maxViewStartSec / 400)"
+                :value="viewport.startSec"
+                @input="onPanSliderInput"
+              />
+            </div>
+            <div class="arp-wave-foot mono muted">
+              <span>{{ viewport.startSec.toFixed(2) }} s</span>
+              <span>{{ (viewport.startSec + viewport.spanSec * 0.25).toFixed(2) }} s</span>
+              <span>{{ (viewport.startSec + viewport.spanSec * 0.5).toFixed(2) }} s</span>
+              <span>{{ (viewport.startSec + viewport.spanSec * 0.75).toFixed(2) }} s</span>
+              <span>{{ viewport.endSec.toFixed(2) }} s</span>
+            </div>
+          </div>
+
+          <!-- 2. Time-Locked Interactive Annotation Tier (Unified with MixerPrepModal) -->
+          <div v-if="showAlignment" class="arp-tier-wrap">
+            <div class="arp-tier-head">
+              <div class="arp-tier-tabs">
+                <strong>标注层微调</strong>
+                <div v-if="currentTiers.length > 1" class="seg">
+                  <button
+                    v-for="(tier, idx) in currentTiers"
+                    :key="tier.name + idx"
+                    type="button"
+                    :class="{ active: activeTierIndex === idx }"
+                    @click="activeTierIndex = idx; selectedIntervalIdx = null"
+                  >
+                    {{ tier.label }}
+                  </button>
+                </div>
+                <span v-if="dragBoundaryReadout" class="tree-tag mono">边界 {{ dragBoundaryReadout }}</span>
+              </div>
+              <div class="arp-tier-actions">
+                <button type="button" class="btn xs" :disabled="busy || !currentFile" @click="createManualSegments">
+                  新建手调分段
+                </button>
+                <input ref="gridFileInput" type="file" accept=".TextGrid,.txt" hidden @change="importGridFile" />
+                <button type="button" class="btn xs" :disabled="busy" @click="gridFileInput?.click()">
+                  <IconSvg name="upload" :size="11" />
+                  <span>导入 TextGrid</span>
+                </button>
+                <button type="button" class="btn xs" :disabled="!currentGrid" @click="exportCurrentGrid">
+                  <IconSvg name="download" :size="11" />
+                  <span>导出</span>
+                </button>
+              </div>
+            </div>
+
+            <div v-if="currentIntervals.length" ref="tierTrackEl" class="arp-tier-track">
+              <template v-for="(iv, idx) in currentIntervals" :key="`${idx}-${iv.xmin.toFixed(4)}`">
+                <button
+                  v-if="iv.xmax > viewport.startSec && iv.xmin < viewport.endSec"
+                  type="button"
+                  class="arp-iv"
+                  :class="{ selected: selectedIntervalIdx === idx, empty: !iv.text || iv.text === 'sil' || iv.text === 'sp' }"
+                  :style="{
+                    left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%`,
+                    width: `${((iv.xmax - iv.xmin) / Math.max(0.001, viewport.spanSec)) * 100}%`,
+                  }"
+                  :title="`${iv.text || '(静音/空)'} · ${iv.xmin.toFixed(3)}–${iv.xmax.toFixed(3)} s`"
+                  @click="selectInterval(idx)"
+                >
+                  <span class="arp-iv-txt">{{ iv.text || '·' }}</span>
+                </button>
+                <div
+                  v-if="idx > 0 && iv.xmin > viewport.startSec && iv.xmin < viewport.endSec"
+                  class="arp-bound"
+                  :style="{ left: `${((iv.xmin - viewport.startSec) / Math.max(0.001, viewport.spanSec)) * 100}%` }"
+                  title="左右拖动微调边界"
+                  @pointerdown="startBoundaryDrag(idx, $event)"
+                />
+              </template>
+            </div>
+            <div v-else class="arp-tier-empty">
+              <span>尚未生成标注区间：可直接点击下方「自动音素识别对齐」，或输入/自动转文字后点击「按原文对齐」，亦可「新建手调分段」。</span>
+            </div>
+
+            <div v-if="selectedInterval && selectedIntervalIdx !== null" class="arp-iv-editor">
+              <span class="mono muted">
+                #{{ selectedIntervalIdx + 1 }} ({{ selectedInterval.xmin.toFixed(2) }}–{{ selectedInterval.xmax.toFixed(2) }} s ·
+                {{ Math.round((selectedInterval.xmax - selectedInterval.xmin) * 1000) }} ms)
+              </span>
+              <input
+                type="text"
+                class="inp arp-iv-inp"
+                :value="selectedInterval.text"
+                placeholder="输入文字或音素标签…"
+                aria-label="当前标注段标签"
+                @input="onLabelEdit(($event.target as HTMLInputElement).value)"
+              />
+              <button type="button" class="btn xs" @click="playRange(selectedInterval.xmin, selectedInterval.xmax)">
+                试听此段
+              </button>
+              <button type="button" class="btn xs" @click="splitSelectedInterval">拆分</button>
+              <button
+                type="button"
+                class="btn xs"
+                :disabled="selectedIntervalIdx >= currentIntervals.length - 1"
+                @click="mergeSelectedInterval"
+              >
+                向右合并
+              </button>
+              <button type="button" class="btn xs" @click="onLabelEdit('')">清空标签</button>
+            </div>
           </div>
         </div>
 
-        <!-- Playback & Audio Edit Controls -->
-        <div class="arp-toolbar">
-          <div class="arp-tool-group">
-            <button type="button" class="btn xs primary" title="试听整段 / 停止 (Space)" :disabled="!currentFile || busy" @click="togglePlay(false)">
-              <IconSvg :name="playing ? 'stop' : 'play'" :size="11" />
-              <span>{{ playing ? '停止' : '试听整段' }}</span>
-            </button>
-            <button type="button" class="btn xs" title="试听当前选区 (Space)" :disabled="!hasSelection || busy" @click="togglePlay(true)">
-              <IconSvg name="play" :size="11" />
-              <span>试听选区</span>
-            </button>
-          </div>
-
-          <div class="arp-tool-group">
-            <button type="button" class="btn xs" title="仅保留选区 (Ctrl+K / Ctrl+Shift+X)" :disabled="!hasSelection || busy" @click="keepSelectedRange">
-              <IconSvg name="trim" :size="11" />
-              <span>仅保留选区</span>
-            </button>
-            <button type="button" class="btn xs" title="剪切 / 删除选区 (Ctrl+X / Delete)" :disabled="!hasSelection || busy" @click="exciseSelectedRange">
-              <IconSvg name="scissors" :size="11" />
-              <span>删除选区</span>
-            </button>
-            <button type="button" class="btn xs" :disabled="!currentFile || busy" @click="trimSilenceAuto">
-              <IconSvg name="trim" :size="11" />
-              <span>去首尾静音</span>
-            </button>
-            <button type="button" class="btn xs" :class="{ active: isDenoised }" :disabled="!currentFile || busy" @click="toggleDenoise">
-              <IconSvg name="sparkles" :size="11" />
-              <span>{{ busyAction === 'denoise' ? '降噪中…' : isDenoised ? '恢复原音' : '降噪' }}</span>
-            </button>
-            <button type="button" class="btn xs" title="撤销上一步编辑 (Ctrl+Z)" :disabled="!undoStack.length || busy" @click="undoLastEdit">
-              <IconSvg name="undo" :size="11" />
-              <span>撤销</span>
-            </button>
-          </div>
-        </div>
-
-        <div v-if="allowReRecord" class="arp-rerecord-row">
-          <ReconstructionMicControl
-            size="xs"
-            idle-label="重新录制"
-            active-label="停止重录"
-            :acquiring="acquiringMic"
-            :recording="recording"
-            :elapsed="micElapsed"
-            :bars="micBars"
-            :quiet="micQuiet"
-            :disabled="Boolean(busyAction)"
-            @toggle="toggleModalReRecord"
-          />
-        </div>
-
-        <!-- Optional Label + Transcript & Guided Phoneme Alignment -->
-        <div v-if="showLabelField || showAlignment" class="arp-meta-box">
-          <label v-if="showLabelField" class="arp-field">
-            <span>端点名称</span>
+        <!-- Optional Endpoint Name (Continuum) -->
+        <div v-if="showLabelField" class="arp-label-card">
+          <label class="arp-label-inline">
+            <strong>端点名称</strong>
             <input
               v-model="labelText"
               type="text"
-              class="inp"
+              class="inp arp-text-inp"
               placeholder="例如：算 [swan] / 端点 A"
               :disabled="busy"
             />
           </label>
+        </div>
 
-          <div v-if="showAlignment" class="arp-field">
-            <div class="arp-field-head">
-              <span>{{ recommendSingleSyllable ? '录音原文（推荐单音节，支持多音节）' : '录音原文（用于音素边界对齐）' }}</span>
-              <span v-if="phoneIntervals.length" class="tree-tag mono">已对齐 {{ phoneIntervals.length }} 段</span>
-            </div>
-            <div class="arp-align-row">
-              <CustomSelect
-                v-model="alignLang"
-                size="sm"
-                class="arp-lang-sel"
-                aria-label="原文对齐语言"
-                :disabled="busy"
-                :options="langOptions"
-              />
-              <input
-                v-model="transcriptText"
-                type="text"
-                class="inp arp-text-inp"
-                :placeholder="recommendSingleSyllable ? '填写单音节或词句，如：算 / swan / 巴' : '输入录音实际文本，如：今天天气真好'"
-                :disabled="busy"
-                @keydown.enter.prevent="runAutoAlign"
+        <!-- 3. Automatic Speech Recognition & Forced / Blind Alignment Panel (Unified with MixerPrepModal) -->
+        <div v-if="showAlignment" class="arp-align-card">
+          <div class="arp-align-head">
+            <strong>自动识别文本与音素对齐</strong>
+            <div class="arp-asr-tools">
+              <ReconstructionTranscriptionActions
+                :cloud="!!deepSeekAsrKey"
+                :blocked="busy"
+                :transcribing="transcribing"
+                :transcribing-mode="transcribingMode"
+                :install="localAsrStatus"
+                :install-message="localAsrMessage"
+                :pending-model="localAsrPending"
+                @transcribe="runTranscribeCurrent"
+                @choose="localAsr.choose"
+                @remove="localAsr.remove"
+                @refresh="localAsr.refresh"
               />
               <button
                 type="button"
-                class="btn sm"
-                :disabled="!currentFile || !transcriptText.trim() || busy"
-                @click="runAutoAlign"
+                class="arp-link"
+                title="在右上角 AI 助手面板配置 DeepSeek API 后可在线转写"
+                @click="openDeepSeekConfig"
               >
-                <IconSvg name="timeline" :size="12" />
-                <span>{{ busyAction === 'align' ? '对齐中…' : '自动音素对齐' }}</span>
+                {{ deepSeekAsrKey ? '已启用 DeepSeek' : '配置 DeepSeek' }}
               </button>
             </div>
           </div>
-        </div>
 
-        <p v-if="statusText" class="arp-status" :class="{ warn: statusKind === 'warn' }" role="status">
-          {{ statusText }}
-        </p>
+          <div class="arp-align-row">
+            <input
+              v-model="transcriptText"
+              type="text"
+              class="inp arp-text-inp"
+              :placeholder="recommendSingleSyllable ? '填写单音节或词句（留空也可直接自动音素识别对齐）…' : '手写文本或点击「本地自动转文字」（留空也可直接点击右侧自动音素识别对齐）…'"
+              :disabled="busy"
+              @keydown.enter.prevent="runAutoAlign"
+            />
+            <CustomSelect
+              v-model="alignLang"
+              size="sm"
+              class="arp-lang-sel"
+              aria-label="对齐语种"
+              :disabled="busy"
+              :options="langOptions"
+            />
+            <button
+              type="button"
+              class="btn sm"
+              :disabled="!currentFile || busy"
+              :title="transcriptText.trim() ? '按当前原文执行引导音素对齐' : '无原文时直接运行模型自动音素识别对齐'"
+              @click="runAutoAlign"
+            >
+              <span>{{ busyAction === 'align' ? '对齐中…' : transcriptText.trim() ? '按原文对齐' : '自动音素识别对齐' }}</span>
+            </button>
+          </div>
+        </div>
       </div>
 
       <footer class="arp-foot">
-        <span class="muted mono">Space 试听 · Ctrl+X 剪切选区 · Ctrl+K 仅保留 · Ctrl+Z 撤销 · Ctrl+Enter 确认</span>
+        <div class="arp-status-foot" :class="{ warn: statusKind === 'warn' }" role="status">
+          {{ statusText || hint || '提示：在波形图框选区间后可按 Ctrl+X 剪切（Ctrl+Z 撤销），Space 试听，Ctrl+Enter 确认。' }}
+        </div>
         <div class="arp-foot-btns">
-          <button type="button" class="btn sm" @click="handleClose">取消</button>
+          <button type="button" class="btn sm" :disabled="busy" @click="handleClose">取消</button>
           <button type="button" class="btn sm primary" title="确认使用 (Ctrl+Enter)" :disabled="!currentFile || busy" @click="handleConfirm">
             <IconSvg name="check" :size="12" />
             <span>{{ confirmLabel }}</span>
           </button>
         </div>
       </footer>
-    </div>
+    </section>
   </div>
 </template>
 
 <style scoped>
 .arp-card {
-  width: min(720px, 96vw);
-  max-height: 90vh;
+  width: min(1020px, calc(100vw - 32px));
+  max-height: calc(100vh - 36px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
+  box-shadow: var(--popover-shadow);
+}
+
+.arp-head {
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 8px 12px;
 }
 
 .arp-head-left {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  gap: 8px;
   min-width: 0;
 }
 
 .arp-body {
+  flex: 1;
+  min-height: 0;
   padding: 12px 14px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  overflow: auto;
-}
-
-.arp-hint {
-  margin: 0;
-  font-size: 0.916667rem;
-  line-height: 1.5;
+  gap: 11px;
+  overflow-y: auto;
 }
 
 .arp-warn {
   margin: 0;
-  padding: 6px 9px;
+  padding: 6px 10px;
   border-radius: var(--r-ctrl);
-  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--border));
+  border: 1px solid color-mix(in srgb, var(--warning) 45%, var(--panel-border));
   background: color-mix(in srgb, var(--warning) 10%, var(--panel));
   color: var(--warning);
-  font-size: 0.875rem;
+  font-size: 0.84rem;
   line-height: 1.45;
 }
 
-.arp-wave-box {
+.arp-section {
   display: flex;
   flex-direction: column;
-  border: 1px solid var(--border);
-  border-radius: var(--r-ctrl);
-  overflow: hidden;
-}
-
-.arp-wave-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
   gap: 8px;
-  padding: 5px 8px;
-  border-bottom: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 86%, var(--app));
-  flex-wrap: wrap;
-}
-
-.arp-zoom-controls {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
-}
-
-.arp-zoom-range {
-  font-size: 0.791667rem;
-  margin-right: 4px;
-}
-
-.arp-zoom-readout {
-  min-width: 44px;
-  justify-content: center;
-}
-
-.arp-wave-canvas {
-  width: 100%;
-  height: 124px;
-  display: block;
-  cursor: crosshair;
-  touch-action: none;
-}
-
-.arp-pan-row {
-  display: flex;
-  align-items: center;
-  padding: 2px 8px;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--app) 64%, var(--panel));
-}
-
-.arp-pan-slider {
-  width: 100%;
-  height: 14px;
-  accent-color: var(--accent);
-  cursor: pointer;
-}
-
-.arp-tier-strip {
-  position: relative;
-  height: 24px;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--app) 68%, var(--panel));
-  overflow: hidden;
-}
-
-.arp-tier-cell {
-  position: absolute;
-  top: 0;
-  bottom: 0;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border-right: 1px solid var(--border);
-  font-size: 0.791667rem;
-  color: var(--text);
-  overflow: hidden;
-  padding: 0 2px;
-}
-
-.arp-wave-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 4px 8px;
-  font-size: 0.791667rem;
-  border-top: 1px solid var(--border);
-  background: color-mix(in srgb, var(--panel) 84%, var(--app));
-}
-
-.arp-sel-tag {
-  color: var(--accent);
-  font-weight: 600;
 }
 
 .arp-toolbar {
@@ -1366,80 +1593,288 @@ onBeforeUnmount(() => {
   flex-wrap: wrap;
 }
 
-.arp-tool-group {
-  display: inline-flex;
+.arp-toolbar-left,
+.arp-toolbar-right {
+  display: flex;
   align-items: center;
-  gap: 5px;
+  gap: 6px;
   flex-wrap: wrap;
 }
 
-.arp-rerecord-row {
-  padding-top: 2px;
+.arp-file {
+  font-size: 0.84rem;
+  font-weight: 600;
+  color: var(--text);
 }
 
-.arp-meta-box {
-  display: grid;
-  gap: 9px;
-  padding: 9px 10px;
-  border: 1px solid var(--border);
+.arp-hint-inline {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+.arp-zoom-controls {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+}
+
+.arp-zoom-readout {
+  min-width: 38px;
+  justify-content: center;
+}
+
+.arp-wave-box {
+  display: flex;
+  flex-direction: column;
+  border: var(--border-w, 1px) solid var(--panel-border);
   border-radius: var(--r-ctrl);
-  background: color-mix(in srgb, var(--panel) 82%, var(--app));
+  overflow: hidden;
 }
 
-.arp-field {
-  display: grid;
-  gap: 5px;
-  font-size: 0.916667rem;
+.arp-wave-canvas {
+  width: 100%;
+  height: 150px;
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
 }
 
-.arp-field-head {
+.arp-pan-row {
+  display: flex;
+  align-items: center;
+  padding: 2px 8px;
+  border-top: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--app) 64%, var(--panel));
+}
+
+.arp-pan-slider {
+  width: 100%;
+  height: 14px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.arp-wave-foot {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  padding: 3px 10px;
+  font-size: 0.78rem;
+  border-top: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--panel) 84%, var(--app));
+}
+
+.arp-tier-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 9px 10px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w, 1px) solid var(--panel-border);
+  background: color-mix(in srgb, var(--sidebar) 40%, var(--panel));
+}
+
+.arp-tier-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.arp-tier-tabs,
+.arp-tier-actions {
+  display: flex;
+  align-items: center;
   gap: 6px;
+  flex-wrap: wrap;
+}
+
+.arp-tier-track {
+  position: relative;
+  height: 36px;
+  margin: 0 12px;
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--panel) 82%, var(--sidebar));
+  border: 1px solid var(--border);
+  overflow: hidden;
+  user-select: none;
+}
+
+.arp-iv {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border: 0;
+  border-right: 1px solid color-mix(in srgb, var(--border) 75%, transparent);
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+  color: var(--text);
+  font-size: 0.82rem;
+  font-weight: 600;
+  padding: 0 3px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.arp-iv.empty {
+  background: transparent;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.arp-iv.selected {
+  background: color-mix(in srgb, var(--accent) 26%, transparent);
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+
+.arp-iv-txt {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.arp-bound {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 9px;
+  margin-left: -4.5px;
+  cursor: col-resize;
+  z-index: var(--z-base);
+}
+
+.arp-bound::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  bottom: 3px;
+  left: 4px;
+  width: 2px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 55%, transparent);
+  transition: background var(--dur-fast);
+}
+
+.arp-bound:hover::after {
+  background: var(--warning);
+}
+
+.arp-tier-empty {
+  padding: 10px 8px;
+  font-size: 0.82rem;
+  color: var(--muted);
+  text-align: center;
+}
+
+.arp-iv-editor {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 0.82rem;
+}
+
+.arp-iv-inp {
+  width: 150px;
+  height: 24px;
+  padding: 2px 7px;
+  font-size: 0.84rem;
+}
+
+.arp-label-card,
+.arp-align-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 9px 10px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w, 1px) solid var(--panel-border);
+  background: color-mix(in srgb, var(--sidebar) 36%, var(--panel));
+}
+
+.arp-label-inline {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 0.86rem;
+}
+
+.arp-align-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  font-size: 0.86rem;
+}
+
+.arp-asr-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.arp-link {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font-size: 0.8rem;
+  cursor: pointer;
+  padding: 0;
+}
+
+.arp-link:hover {
+  text-decoration: underline;
 }
 
 .arp-align-row {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   flex-wrap: wrap;
 }
 
 .arp-lang-sel {
-  width: 112px;
+  width: 122px;
   flex: none;
 }
 
 .arp-text-inp {
   flex: 1;
-  min-width: 160px;
-}
-
-.arp-status {
-  margin: 0;
-  font-size: 0.875rem;
-  color: var(--teal);
-}
-
-.arp-status.warn {
-  color: var(--warning);
+  min-width: 220px;
 }
 
 .arp-foot {
-  padding: 9px 14px;
-  border-top: 1px solid var(--border);
+  flex: none;
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  font-size: 0.875rem;
+  gap: 12px;
+  padding: 9px 14px;
+  border-top: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--sidebar) 45%, var(--panel));
+}
+
+.arp-status-foot {
+  flex: 1;
+  min-width: 0;
+  font-size: 0.82rem;
+  color: var(--muted);
+}
+
+.arp-status-foot.warn {
+  color: var(--warning);
 }
 
 .arp-foot-btns {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 8px;
+  flex: none;
 }
 </style>

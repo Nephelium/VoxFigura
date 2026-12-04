@@ -3,7 +3,8 @@ import { nextTick, ref } from 'vue';
 import IconSvg from './IconSvg.vue';
 import SpeakerReferenceSelect from './SpeakerReferenceSelect.vue';
 import {
-  renameSpeakerReference, speakerReferenceAudio, speakerReferenceBusy, speakerReferenceName, uploadSpeakerReference,
+  isBuiltinSpeakerReferenceId, renameSpeakerReference, speakerReferenceAudio, speakerReferenceBusy,
+  speakerReferenceId, speakerReferenceName, uploadSpeakerReference,
 } from '@/data/synthesis-speaker';
 import { useWorkbenchStore } from '@/stores/workbench';
 
@@ -58,7 +59,7 @@ async function saveName() {
         <IconSvg name="upload" :size="13" />{{ uploading ? '正在处理 WAV…' : '上传 WAV 提取声纹' }}
       </button>
       <button
-        v-if="speakerReferenceAudio"
+        v-if="speakerReferenceAudio && !isBuiltinSpeakerReferenceId(speakerReferenceId)"
         type="button"
         class="btn sm icon-only"
         :disabled="speakerReferenceBusy"

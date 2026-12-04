@@ -96,6 +96,10 @@ export {
   mixedSpeechTokens,
   splitIpaSpanTokens,
   looksLikeBareIpaToken,
+  parseLanguageBracketTag,
+  extractLastLanguageBracketTag,
+  type BracketLanguageTag,
+  type ProsodyLangHint,
 } from './text-tokens.ts';
 
 export {

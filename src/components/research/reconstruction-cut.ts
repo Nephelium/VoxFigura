@@ -15,6 +15,9 @@ export interface ReconstructionCutMedia {
   original: Blob | null;
   grid: TextGridDocument | null;
   rows: number[][];
+  m33Rows?: number[][];
+  m33F0?: number[];
+  m33Voiced?: number[];
   anim: M27TrajectoryAnim | null;
   outputs: { neural: Blob | null; physical: Blob | null };
 }
@@ -100,12 +103,31 @@ export async function prepareReconstructionCut(
     (result, [start, end]) => exciseM27TrajectoryRange(result.rows, result.anim, start, end),
     { rows: media.rows, anim: media.anim },
   );
+  const exciseSeries = <T,>(arr: readonly T[] | undefined): T[] | undefined => {
+    if (!arr || !arr.length) return undefined;
+    return seconds.reduce<T[]>((acc, [start, end]) => {
+      const c0 = Math.max(0, start);
+      const c1 = Math.max(c0, end);
+      if (c1 - c0 <= 1e-6) return [...acc];
+      const kept = acc.filter((_, idx) => {
+        const t = (idx + 0.5) / 50;
+        return t < c0 || t >= c1;
+      });
+      return kept.length > 0 ? kept : [acc[0]];
+    }, [...arr]);
+  };
+  const m33Rows = exciseSeries(media.m33Rows)?.map((r) => [...r]);
+  const m33F0 = exciseSeries(media.m33F0);
+  const m33Voiced = exciseSeries(media.m33Voiced);
 
   return {
     source,
     original,
     grid,
     ...trajectory,
+    m33Rows,
+    m33F0,
+    m33Voiced,
     outputs: {
       physical: physical && audioBufferFile(physical, '物理重合成'),
       neural: neural && audioBufferFile(neural, '神经重合成'),

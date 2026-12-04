@@ -4,6 +4,8 @@ import {
   combineIpaDiacritic,
   normalizedPhone,
   phoneTraits,
+  poseLookupIpa,
+  resolveVoicingCounterpart,
   splitPhoneNotation,
   usesTrialReferenceTrajectory,
   writtenToneLevels,
@@ -358,5 +360,41 @@ describe('JD2 conditioned posture', () => {
       expect(creaky.value.glottis_frames[10][0]).toBeLessThanOrEqual(0.005);
       expect(creaky.value.glottis_frames[10][3]).toBeGreaterThanOrEqual(2.2);
     }
+  });
+
+  it('resolves voicing diacritic on voiceless consonants and devoicing diacritic on voiced obstruents symmetrically', () => {
+    expect(resolveVoicingCounterpart('t̬')).toBe('d');
+    expect(resolveVoicingCounterpart('s̬')).toBe('z');
+    expect(resolveVoicingCounterpart('p̬')).toBe('b');
+    expect(resolveVoicingCounterpart('k̬')).toBe('ɡ');
+    expect(resolveVoicingCounterpart('t͡ʃ̬')).toBe('d͡ʒ');
+    expect(resolveVoicingCounterpart('t̪̬')).toBe('d̪');
+    expect(resolveVoicingCounterpart('tˬ')).toBe('d');
+
+    expect(resolveVoicingCounterpart('d̥')).toBe('t');
+    expect(resolveVoicingCounterpart('z̥')).toBe('s');
+    expect(resolveVoicingCounterpart('b̥')).toBe('p');
+    expect(resolveVoicingCounterpart('ɡ̥')).toBe('k');
+    expect(resolveVoicingCounterpart('d͡ʒ̥')).toBe('t͡ʃ');
+
+    // Voicing only modifies voiceless consonants; devoicing preserves sonorants/vowels and ignores voiceless consonants
+    expect(resolveVoicingCounterpart('d̬')).toBe('d');
+    expect(resolveVoicingCounterpart('a̬')).toBe('a');
+    expect(resolveVoicingCounterpart('t̥')).toBe('t');
+    expect(resolveVoicingCounterpart('ŋ̊')).toBe('ŋ̊');
+    expect(resolveVoicingCounterpart('l̥')).toBe('l̥');
+    expect(poseLookupIpa('m̥')).toBe('m');
+    expect(poseLookupIpa('t̬')).toBe('d');
+
+    // PTB preset resolution maps t̬ -> d and d̥ -> t (non-fallback) while keeping written symbol spelling
+    const tvPose = resolvePtbIpaPose('t̬', 'JD2');
+    const dPose = resolvePtbIpaPose('d', 'JD2');
+    expect(tvPose.isFallback).toBe(false);
+    expect(tvPose.params19).toEqual(dPose.params19);
+
+    const dfPose = resolvePtbIpaPose('d̥', 'JD2');
+    const tPose = resolvePtbIpaPose('t', 'JD2');
+    expect(dfPose.isFallback).toBe(false);
+    expect(dfPose.params19).toEqual(tPose.params19);
   });
 });

@@ -202,7 +202,9 @@ def m27_dpa_to_m33_phys(
     # NOT G2019 double-pulsing `DP`! Never copy modal/pressed PS into DP or V3 will fry modal speech.
     is_active = pr_pa > 30.0
     is_voiced = ((ra > 0.12) & is_active) if voiced_override is None else (np.asarray(voiced_override, dtype=np.float32).reshape(-1)[:T] > 0.5)
-    is_whisper = is_active & (~is_voiced) & ((ca > 0.04) | (xb > 0.08) | (ra <= 0.12))
+    # Require genuine glottal opening (CA/XB) for whisper turbulence so voiceless obstruents
+    # and voiced/unvoiced transition frames do not suffer sharp 0 -> 0.58 asp_g clicks.
+    is_whisper = is_active & (~is_voiced) & ((ca > 0.04) | (xb > 0.08))
     is_creaky_m27 = is_voiced & ((f0_hz < 80.0) | ((shim >= 35.0) & (fl >= 45.0)))
     is_breathy_m27 = is_voiced & (~is_creaky_m27) & (ca >= 0.06) & (ps_raw < 0.0)
 
@@ -241,19 +243,26 @@ def m27_dpa_to_m33_phys(
     skew = np.where(is_creaky_m27, np.maximum(skew, 0.28), skew)
     skew = np.clip(skew, -0.5, 0.5)
 
-    # ASP_G & ASP_TILT: breathy glottal chink vs whisper turbulence
+    # ASP_G & ASP_TILT: breathy glottal chink vs whisper turbulence (smoothed across 3 frames to prevent step clicks)
     asp_g = np.clip((ca - 0.035) * 3.8 + np.maximum(0.0, xb - 0.07) * 2.2, 0.0, 0.85)
     asp_g = np.where(is_breathy_m27, np.clip(np.maximum(asp_g, 0.42), 0.0, 0.85), asp_g)
     asp_g = np.where(is_whisper, np.clip(0.58 + np.maximum(0.0, ca) * 1.6, 0.50, 0.95), asp_g)
-    asp_g = np.where(is_active, asp_g, np.float32(0.0))
-    asp_tilt = np.where(is_whisper, np.float32(0.22), np.where(asp_g > 0.15, np.float32(-0.15), np.float32(0.0)))
+    asp_g = np.where(is_active, asp_g, np.float32(0.0)).astype(np.float32)
+    if T >= 3:
+        asp_pad = np.pad(asp_g, (1, 1), mode="edge")
+        asp_g = (0.2 * asp_pad[:-2] + 0.6 * asp_pad[1:-1] + 0.2 * asp_pad[2:]).astype(np.float32)
+    asp_tilt = np.where(is_whisper, np.float32(-0.10), np.where(asp_g > 0.15, np.float32(-0.15), np.float32(0.0)))
 
     out[:, 28] = skew
     out[:, 29] = reg
     out[:, 30] = asp_g
     out[:, 31] = asp_tilt
     out = np.clip(out, M33_MIN, M33_MAX).astype(np.float32)
-    voiced_f = is_voiced.astype(np.float32)
+    if voiced_override is None:
+        # Soft voicing ramp on RA avoids binary 0/1 frame-boundary transients in Glottis-NSF
+        voiced_f = np.where(is_active, np.clip((ra - np.float32(0.06)) / np.float32(0.14), 0.0, 1.0), np.float32(0.0)).astype(np.float32)
+    else:
+        voiced_f = np.clip(np.asarray(voiced_override, dtype=np.float32).reshape(-1)[:T], 0.0, 1.0)
     if squeeze:
         return out[0], f0_hz[0:1], voiced_f[0:1]
     return out, f0_hz, voiced_f
@@ -1052,8 +1061,10 @@ def resolve_m33_model_paths() -> Dict[str, Optional[Path]]:
         M33_CKPT_ROOT / "vox2tract_m33_student" / "vox2tract_m33_lite_fp16s.onnx",
     ))
     vocoder = _first_existing((
-        voc_slot if (voc_slot and find_vocoder_nsf_sidecar(voc_slot) is not None and ("m33" in voc_slot.name.lower() or voc_slot.stat().st_size > 35_000_000)) else None,
+        voc_slot if (voc_slot and find_vocoder_nsf_sidecar(voc_slot) is not None and ("m33" in voc_slot.name.lower() or voc_slot.stat().st_size > 25_000_000)) else None,
         M33_V1_ROOT / "tract2vox_m33_24k_fp16s.onnx",
+        M33_CKPT_ROOT / "tract2vox_m33_24k_hybrid_v5" / "tract2vox_m33_24k_fp16s.onnx",
+        M33_CKPT_ROOT / "tract2vox_m33_24k_m27hifigan_v6" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CKPT_ROOT / "tract2vox_m33_24k_v3_2_clean_hnm" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CKPT_ROOT / "tract2vox_m33_24k_v3_1_hnm" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CKPT_ROOT / "tract2vox_m33_24k_v2_clean" / "tract2vox_m33_24k_fp16s.onnx",
@@ -1132,9 +1143,26 @@ def is_vox2tract_m33_session(sess: Any) -> bool:
     return "acoustic_165" in names and "pitch_4" in names
 
 
+def is_tract2vox_m33_v6_td_fir_session(sess: Any) -> bool:
+    in_names = {i.name for i in sess.get_inputs()}
+    out_names = {o.name for o in sess.get_outputs()}
+    return (
+        "m33_norm" in in_names
+        and "exc_har" in in_names
+        and "n_wb" not in in_names
+        and "wav_har_24k" in out_names
+        and "noise_log_mag" in out_names
+    )
+
+
+def is_tract2vox_m33_hifigan_session(sess: Any) -> bool:
+    names = {i.name for i in sess.get_inputs()}
+    return "m33_norm" in names and "exc_har" in names and "n_wb" in names
+
+
 def is_tract2vox_m33_session(sess: Any) -> bool:
     names = {i.name for i in sess.get_inputs()}
-    return "m33_norm" in names and "exc_log_mag" in names
+    return "m33_norm" in names and ("exc_log_mag" in names or "exc_har" in names)
 
 
 def is_tract2area_m33_session(sess: Any) -> bool:
@@ -1192,6 +1220,211 @@ def run_vox2tract_m33_session(
     return m33_norm, m33_phys, f0_hz, voiced, ac_full, pc_full
 
 
+def _minphase_unit_phase_2d(log_mag_2d: np.ndarray, n_fft: int = N_FFT_24K) -> np.ndarray:
+    """Compute causal minimum-phase unit complex factor `exp(j * phi_min)` from `(n_fft//2+1, F_t)` log magnitude."""
+    cep = np.fft.irfft(log_mag_2d, n=n_fft, axis=0)
+    w = np.zeros(n_fft, dtype=np.float32)
+    w[0] = 1.0
+    w[1 : n_fft // 2] = 2.0
+    w[n_fft // 2] = 1.0
+    spec_min = np.fft.rfft(cep * w[:, None], n=n_fft, axis=0)
+    phi = spec_min.imag.astype(np.float32)
+    return (np.cos(phi) + 1j * np.sin(phi)).astype(np.complex64)
+
+
+def _smooth_tract_env_2d(log_mag_2d: np.ndarray, lifter: int = 24, n_fft: int = N_FFT_24K) -> np.ndarray:
+    """Cepstrally smooth harmonic log-magnitude spectrum to obtain the underlying vocal-tract formant envelope."""
+    cep = np.fft.irfft(log_mag_2d, n=n_fft, axis=0)
+    cep[lifter : n_fft - lifter + 1, :] = 0.0
+    return np.fft.rfft(cep, n=n_fft, axis=0).real.astype(np.float32)
+
+
+def td_minphase_fir_noise_filter_np(
+    noise_log_mag: np.ndarray,
+    n_wb: np.ndarray,
+    *,
+    hop: int = HOP_STFT_24K,
+    n_fft: int = N_FFT_24K,
+    fir_len: int = 384,
+    tail: int = 48,
+) -> np.ndarray:
+    """Exact pure-NumPy 1:1 causal minimum-phase overlap-save FIR noise filter for V5/V6 production inference."""
+    lm_t = np.clip(np.asarray(noise_log_mag, dtype=np.float32), -11.5, 2.5).T  # (N_fr+1, 513)
+    n_f = np.asarray(n_wb, dtype=np.float32).reshape(-1)
+    N_fr = lm_t.shape[0] - 1
+    L = N_fr * hop
+    if N_fr <= 0 or L <= 0:
+        return np.zeros(0, dtype=np.float32)
+
+    mp_w = np.zeros(n_fft, dtype=np.float32)
+    mp_w[0] = 1.0
+    mp_w[1 : n_fft // 2] = 2.0
+    mp_w[n_fft // 2] = 1.0
+    taper = np.ones(fir_len, dtype=np.float32)
+    taper[-tail:] = (0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, tail, dtype=np.float32)))).astype(np.float32)
+    fade = (0.5 * (1.0 - np.cos(np.linspace(0.0, math.pi, hop, dtype=np.float32)))).astype(np.float32)
+
+    ceps = np.fft.irfft(lm_t, n=n_fft, axis=-1).astype(np.float32)
+    spec_min = np.fft.rfft(ceps * mp_w[None, :], n=n_fft, axis=-1)
+    H_min = np.exp(np.clip(spec_min.real, -12.0, 3.0) + 1j * spec_min.imag)
+    h_full = np.fft.irfft(H_min, n=n_fft, axis=-1).astype(np.float32)
+    h_fir = h_full[:, :fir_len] * taper[None, :]
+    H_spec = np.fft.rfft(h_fir, n=n_fft, axis=-1)
+
+    pad_right = n_fft - hop - fir_len
+    n_pad = np.pad(n_f[:L], (fir_len, pad_right), mode="constant")
+    n_blk = np.lib.stride_tricks.sliding_window_view(n_pad, window_shape=n_fft)[::hop][:N_fr]
+    N_spec = np.fft.rfft(n_blk, n=n_fft, axis=-1)
+
+    y_left = np.fft.irfft(N_spec * H_spec[:-1], n=n_fft, axis=-1)[:, fir_len : fir_len + hop]
+    y_right = np.fft.irfft(N_spec * H_spec[1:], n=n_fft, axis=-1)[:, fir_len : fir_len + hop]
+    y_blk = y_left * (1.0 - fade[None, :]) + y_right * fade[None, :]
+    return np.ascontiguousarray(y_blk.reshape(L), dtype=np.float32)
+
+
+def synthesize_glottis_nsf_v4_24k_np(
+    m33_norm: np.ndarray,
+    f0_hz: np.ndarray,
+    voiced: np.ndarray,
+    *,
+    nsf_params: Optional[Dict[str, Any]] = None,
+    seed: int = 20261203,
+    jit_rand_100hz: Optional[np.ndarray] = None,
+    shim_rand_table: Optional[np.ndarray] = None,
+    w_noise: Optional[np.ndarray] = None,
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Exact pure-NumPy 1:1 replica of `GlottisNSF24kV4`/`GlottisNSF24kV5` returning `(exc_har, n_wb)` @ 24 kHz."""
+    m = np.asarray(m33_norm, dtype=np.float32)
+    f0 = np.asarray(f0_hz, dtype=np.float32).reshape(-1)
+    v = np.asarray(voiced, dtype=np.float32).reshape(-1)
+    T = m.shape[0]
+    L = T * HOP_24K
+    if T == 0:
+        z = np.zeros(0, dtype=np.float32)
+        return z, z
+
+    cfg = nsf_params or {}
+    w_imp_decay = float(cfg.get("w_imp_decay", 0.085))
+    jit_fl = float(cfg.get("jit_fl", 0.018))
+    jit_dp = float(cfg.get("jit_dp", 0.036 if (cfg.get("v5_td_fir_hnm") or cfg.get("v6_m27_hifigan_td_fir")) else 0.038))
+    jit_rescue = float(cfg.get("jit_rescue", 0.048 if (cfg.get("v5_td_fir_hnm") or cfg.get("v6_m27_hifigan_td_fir")) else 0.050))
+    jit_cap = float(cfg.get("jit_cap", 0.090 if (cfg.get("v5_td_fir_hnm") or cfg.get("v6_m27_hifigan_td_fir")) else 0.095))
+
+    pr_01 = np.clip((m[:, M33_INDEX["PR"]] + 1.0) * 0.5, 0.0, 1.0)
+    ra_raw = np.clip(m[:, M33_INDEX["RA"]], -1.0, 1.0)
+    fl_01 = np.clip((m[:, M33_INDEX["FL"]] + 1.0) * 0.5, 0.0, 1.0)
+    dp_01 = np.clip((m[:, M33_INDEX["DP"]] + 1.0) * 0.5, 0.0, 1.0)
+    skew_m11 = np.clip(m[:, M33_INDEX["SKEW"]], -1.0, 1.0)
+    reg_01 = np.clip((m[:, M33_INDEX["REG"]] + 1.0) * 0.5, 0.0, 1.0)
+    asp_01 = np.clip((m[:, M33_INDEX["ASP_G"]] + 1.0) * 0.5, 0.0, 1.0)
+    shim_01 = np.clip((m[:, M33_INDEX["SHIM"]] + 1.0) * 0.5, 0.0, 1.0)
+
+    v_in = np.clip(v, 0.0, 1.0)
+    creak_rescue = (
+        np.clip((dp_01 - 0.10) / 0.16, 0.0, 1.0)
+        * np.clip((ra_raw - 0.10) / 0.18, 0.0, 1.0)
+        * (pr_01 > 0.08).astype(np.float32)
+    )
+    v_eff = np.maximum(v_in, creak_rescue)
+    ra_drive = np.clip((ra_raw + 0.25) / 1.25, 0.0, 1.0)
+    v_gate = np.clip(v_eff * ra_drive * (pr_01 > 0.02).astype(np.float32), 0.0, 1.0)
+
+    f0_filled = _fill_unvoiced_f0_smooth_np(f0, v)
+    f0_fry_cap = np.clip(np.float32(58.0) - np.float32(20.0) * dp_01, 32.0, 62.0)
+    is_rescued_only = (v_in < 0.5) & (creak_rescue > 0.05) & (f0_filled > 95.0)
+    f0_safe = np.where(is_rescued_only, f0_fry_cap, f0_filled).astype(np.float32)
+
+    f0_up = _upsample_linear_align_false(f0_safe, L)
+    v_up = _upsample_linear_align_false(v_gate, L)
+    pr_up = _upsample_linear_align_false(pr_01, L)
+    fl_up = _upsample_linear_align_false(fl_01, L)
+    dp_up = _upsample_linear_align_false(dp_01, L)
+    skew_up = _upsample_linear_align_false(skew_m11, L)
+    reg_up = _upsample_linear_align_false(reg_01, L)
+    asp_up = _upsample_linear_align_false(asp_01, L)
+    shim_up = _upsample_linear_align_false(shim_01, L)
+    rescue_up = _upsample_linear_align_false(creak_rescue, L)
+
+    rng = np.random.default_rng(seed)
+    if jit_rand_100hz is None:
+        jit_rand_100hz = rng.standard_normal(T * 2).astype(np.float32)
+    else:
+        jit_rand_100hz = np.asarray(jit_rand_100hz, dtype=np.float32).reshape(-1)
+    jit_up = np.clip(_upsample_linear_align_false(jit_rand_100hz, L), -2.0, 2.0)
+    jit_depth = np.clip(
+        jit_fl * np.clip(fl_up - 0.25, 0.0, 0.75) + jit_dp * dp_up + jit_rescue * rescue_up,
+        0.0,
+        jit_cap,
+    )
+    f0_jit = np.clip(f0_up * (1.0 + jit_depth * jit_up), F0_WIDE_MIN, F0_WIDE_MAX).astype(np.float32)
+
+    step_cycles = f0_jit.astype(np.float64) / float(SR_24K)
+    cum_cycles = np.cumsum(step_cycles)
+    frac_cycles = np.remainder(cum_cycles, 1.0).astype(np.float32)
+
+    n_harm = 64
+    taper = np.ones(n_harm, dtype=np.float32)
+    k0 = n_harm - 12
+    taper[k0:] = (0.5 * (1.0 + np.cos(np.linspace(0.0, math.pi, n_harm - k0, dtype=np.float32)))).astype(np.float32)
+    ks = np.arange(1, n_harm + 1, dtype=np.float32)
+    w_modal = np.power(ks, -0.85)
+    w_modal = (w_modal / w_modal.sum()).astype(np.float32)
+    w_imp = np.exp(-np.float32(w_imp_decay) * (ks - 1.0))
+    w_imp = (w_imp / w_imp.sum()).astype(np.float32)
+
+    tilt_slope = np.clip(0.042 + 0.080 * reg_up + 0.085 * asp_up - 0.028 * skew_up, 0.015, 0.24)
+    modal_harm = np.zeros(L, dtype=np.float32)
+    imp_harm = np.zeros(L, dtype=np.float32)
+    two_pi = np.float32(2.0 * math.pi)
+    nyq_hi = np.float32(0.48 * SR_24K)
+    nyq_bw = np.float32(0.04 * SR_24K)
+    base_phase = two_pi * frac_cycles
+    for k_idx in range(n_harm):
+        k_val = np.float32(k_idx + 1)
+        freqs = f0_jit * k_val
+        nyq_mask = np.clip((nyq_hi - freqs) / nyq_bw, 0.0, 1.0)
+        if not np.any(nyq_mask):
+            break
+        tp = taper[k_idx]
+        if tp == 0.0:
+            continue
+        tilt_w = np.exp(-tilt_slope * np.float32(k_idx)) * tp
+        phase_k = base_phase * k_val
+        modal_harm += (np.sin(phase_k) * nyq_mask * tilt_w * w_modal[k_idx]).astype(np.float32)
+        imp_harm += (np.cos(phase_k) * nyq_mask * tp * w_imp[k_idx]).astype(np.float32)
+
+    creak_amt = np.clip(
+        dp_up * np.float32(1.15)
+        + (np.clip(np.float32(78.0) - f0_jit, 0.0, 58.0) / np.float32(58.0)) * np.float32(0.85)
+        + rescue_up * np.float32(0.70),
+        0.0,
+        1.0,
+    )
+    exc_core = (np.float32(1.0) - creak_amt) * modal_harm + creak_amt * (imp_harm * np.float32(1.25))
+
+    p_half = (two_pi * np.remainder(cum_cycles * 0.5, 1.0).astype(np.float32)).astype(np.float32)
+    p_third = (two_pi * np.remainder(cum_cycles / 3.0, 1.0).astype(np.float32)).astype(np.float32)
+    odd_even_mod = 1.0 - 0.80 * dp_up * (0.5 * (1.0 - np.cos(p_half)))
+    hi_f0_gate = np.clip(f0_jit - np.float32(160.0), 0.0, 140.0) / np.float32(140.0)
+    tri_mod = 1.0 - 0.40 * dp_up * hi_f0_gate * (0.5 * (1.0 - np.cos(p_third)))
+    sub_wave = (0.75 * np.sin(p_half) + 0.25 * np.sin(p_third)) * (0.14 * dp_up)
+
+    cycle_idx = np.remainder(np.floor(cum_cycles).astype(np.int64), 4096)
+    if shim_rand_table is None:
+        rand_table = (rng.random(4096, dtype=np.float32) * 2.0 - 1.0).astype(np.float32)
+    else:
+        rand_table = np.asarray(shim_rand_table, dtype=np.float32).reshape(-1)
+    shim_mod = np.clip(1.0 + 0.36 * shim_up * rand_table[cycle_idx], 0.35, 1.65)
+
+    exc_har = (exc_core * odd_even_mod * tri_mod * shim_mod + sub_wave) * v_up * (0.3 + 0.7 * pr_up)
+    exc_har = np.ascontiguousarray(np.clip(exc_har, -1.5, 1.5), dtype=np.float32)
+    if w_noise is None:
+        n_wb = np.ascontiguousarray(rng.standard_normal(L).astype(np.float32), dtype=np.float32)
+    else:
+        n_wb = np.ascontiguousarray(np.asarray(w_noise, dtype=np.float32).reshape(-1)[:L], dtype=np.float32)
+    return exc_har, n_wb
+
+
 def synthesize_tract2vox_m33_24k_session(
     sess: Any,
     nsf_params: Dict[str, Any],
@@ -1201,8 +1434,12 @@ def synthesize_tract2vox_m33_24k_session(
     spk_emb: np.ndarray,
     *,
     seed: int = 20261203,
+    jit_rand_100hz: Optional[np.ndarray] = None,
+    shim_rand_table: Optional[np.ndarray] = None,
+    w_noise: Optional[np.ndarray] = None,
+    apply_silence_gate: bool = True,
 ) -> np.ndarray:
-    """Run M33 24 kHz Vocoder ONNX session + V3.1/V2 GlottisNSF24k + 100 Hz iSTFT -> `(T*480,)` float32."""
+    """Run M33 24 kHz Vocoder ONNX session (V6 M27-HiFiGAN+TD-FIR, V5 Conformer-Hybrid+TD-FIR, V4, or V3/V2 Vocos)."""
     m = np.asarray(m33_norm, dtype=np.float32)
     if m.ndim == 3:
         m = m[0]
@@ -1224,60 +1461,218 @@ def synthesize_tract2vox_m33_24k_session(
     if spk_norm > 1e-6:
         spk_vec = spk_vec / spk_norm
 
-    sess_out_names = {o.name for o in sess.get_outputs()}
-    has_noise_head = "noise_log_mag" in sess_out_names
-    if bool(nsf_params.get("v3_phonation_nsf", False)) and not has_noise_head:
-        raise ValueError("Tract2Vox-M33-24k NSF 侧车声明为 V3 双流，但当前 ONNX 权重缺少 noise_log_mag 输出头")
-    is_v3 = has_noise_head
+    fir_len = int(nsf_params.get("fir_len", 384))
+    fir_tail = int(nsf_params.get("fir_tail", 48))
 
-    if is_v3:
-        exc_wav, exc_noi = synthesize_glottis_nsf_v3_24k_np(m, f0, v, nsf_params=nsf_params, seed=seed)
-        noi_spec = _stft_100hz_center(exc_noi, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
-        noi_mag = np.sqrt(noi_spec.real * noi_spec.real + noi_spec.imag * noi_spec.imag + np.float32(1e-7))
-        noi_u_cos = (noi_spec.real / noi_mag).astype(np.float32)
-        noi_u_sin = (noi_spec.imag / noi_mag).astype(np.float32)
-    else:
-        exc_wav = synthesize_glottis_nsf_24k_np(m, f0, v, nsf_params, seed=seed)
-        noi_u_cos = noi_u_sin = None
+    if is_tract2vox_m33_v6_td_fir_session(sess):
+        # Route B (V6): Faithful 24 kHz M27-Style NSF-HiFiGAN Harmonic + Pure Time-Domain Causal MinPhase-FIR Noise
+        exc_har, n_wb = synthesize_glottis_nsf_v4_24k_np(
+            m, f0, v, nsf_params=nsf_params, seed=seed,
+            jit_rand_100hz=jit_rand_100hz, shim_rand_table=shim_rand_table, w_noise=w_noise,
+        )
+        feed_v6 = {
+            "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
+            "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
+            "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
+            "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
+            "exc_har": np.ascontiguousarray(exc_har[None, :], dtype=np.float32),
+        }
+        wav_har_out, noise_log_mag = sess.run(["wav_har_24k", "noise_log_mag"], feed_v6)
+        wav_har = np.asarray(wav_har_out[0], dtype=np.float32).reshape(-1)[:L]
+        wav_noi = td_minphase_fir_noise_filter_np(
+            noise_log_mag[0], n_wb, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail
+        )
+        wav_24k = wav_har + wav_noi
+    elif is_tract2vox_m33_hifigan_session(sess):
+        exc_har, n_wb = synthesize_glottis_nsf_v4_24k_np(
+            m, f0, v, nsf_params=nsf_params, seed=seed,
+            jit_rand_100hz=jit_rand_100hz, shim_rand_table=shim_rand_table, w_noise=w_noise,
+        )
+        feed_hifi = {
+            "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
+            "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
+            "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
+            "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
+            "exc_har": np.ascontiguousarray(exc_har[None, None, :], dtype=np.float32),
+            "n_wb": np.ascontiguousarray(n_wb[None, None, :], dtype=np.float32),
+        }
+        wav_24k = np.asarray(sess.run(["wav_24k"], feed_hifi)[0][0], dtype=np.float32).reshape(-1)[:L]
+    elif bool(nsf_params.get("v5_td_fir_hnm", False)):
+        # Route A (V5): Conformer-Hybrid-HNM-24k — Complex-Vocos Harmonic + Pure Time-Domain Causal MinPhase-FIR Noise
+        exc_wav, n_wb = synthesize_glottis_nsf_v4_24k_np(
+            m, f0, v, nsf_params=nsf_params, seed=seed,
+            jit_rand_100hz=jit_rand_100hz, shim_rand_table=shim_rand_table, w_noise=w_noise,
+        )
+        exc_spec = _stft_100hz_center(exc_wav, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
+        exc_mag = np.sqrt(exc_spec.real * exc_spec.real + exc_spec.imag * exc_spec.imag + np.float32(1e-7))
+        exc_log_mag = np.log(np.maximum(exc_mag, np.float32(1e-5))).astype(np.float32)
+        exc_u_cos = (exc_spec.real / exc_mag).astype(np.float32)
+        exc_u_sin = (exc_spec.imag / exc_mag).astype(np.float32)
 
-    exc_spec = _stft_100hz_center(exc_wav, n_fft=N_FFT_24K, hop=HOP_STFT_24K)  # (513, 2T+1)
-    exc_mag = np.sqrt(exc_spec.real * exc_spec.real + exc_spec.imag * exc_spec.imag + np.float32(1e-7))
-    exc_log_mag = np.log(np.maximum(exc_mag, np.float32(1e-5))).astype(np.float32)
-    exc_u_cos = (exc_spec.real / exc_mag).astype(np.float32)
-    exc_u_sin = (exc_spec.imag / exc_mag).astype(np.float32)
-
-    feed = {
-        "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
-        "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
-        "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
-        "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
-        "exc_log_mag": np.ascontiguousarray(exc_log_mag[None, :, :], dtype=np.float32),
-    }
-    if is_v3:
+        feed_v5 = {
+            "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
+            "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
+            "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
+            "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
+            "exc_log_mag": np.ascontiguousarray(exc_log_mag[None, :, :], dtype=np.float32),
+        }
         log_mag, d_u_cos, d_u_sin, f_cos, f_sin, noise_log_mag = sess.run(
             ["log_mag", "delta_cos", "delta_sin", "free_cos", "free_sin", "noise_log_mag"],
-            feed,
+            feed_v5,
         )
+        mag = np.exp(log_mag[0].astype(np.float32))
+        rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
+        rot_sin = exc_u_sin * d_u_cos[0] + exc_u_cos * d_u_sin[0]
+        out_cos = rot_cos + f_cos[0]
+        out_sin = rot_sin + f_sin[0]
+        out_norm = np.sqrt(out_cos * out_cos + out_sin * out_sin + np.float32(1e-7))
+        spec_har = (mag * (out_cos / out_norm) + 1j * mag * (out_sin / out_norm)).astype(np.complex64)
+        wav_har = _istft_100hz_center(spec_har, length=L, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
+        wav_noi = td_minphase_fir_noise_filter_np(
+            noise_log_mag[0], n_wb, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail
+        )
+        wav_24k = wav_har + wav_noi
     else:
-        log_mag, d_u_cos, d_u_sin, f_cos, f_sin = sess.run(
-            ["log_mag", "delta_cos", "delta_sin", "free_cos", "free_sin"],
-            feed,
-        )
-        noise_log_mag = None
-    mag = np.exp(log_mag[0])
-    rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
-    rot_sin = exc_u_sin * d_u_cos[0] + exc_u_cos * d_u_sin[0]
-    out_cos = rot_cos + f_cos[0]
-    out_sin = rot_sin + f_sin[0]
-    out_norm = np.sqrt(out_cos * out_cos + out_sin * out_sin + np.float32(1e-7))
-    real = mag * (out_cos / out_norm)
-    imag = mag * (out_sin / out_norm)
-    if is_v3 and noise_log_mag is not None and noi_u_cos is not None and noi_u_sin is not None:
-        n_mag = np.exp(noise_log_mag[0])
-        real = real + n_mag * noi_u_cos
-        imag = imag + n_mag * noi_u_sin
-    spec_out = (real + 1j * imag).astype(np.complex64)
-    wav_24k = _istft_100hz_center(spec_out, length=L, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
+        sess_out_names = {o.name for o in sess.get_outputs()}
+        has_noise_head = "noise_log_mag" in sess_out_names
+        if bool(nsf_params.get("v3_phonation_nsf", False)) and not has_noise_head:
+            raise ValueError("Tract2Vox-M33-24k NSF 侧车声明为 V3 双流，但当前 ONNX 权重缺少 noise_log_mag 输出头")
+        is_v3 = has_noise_head
+
+        if is_v3:
+            exc_wav, exc_noi = synthesize_glottis_nsf_v3_24k_np(m, f0, v, nsf_params=nsf_params, seed=seed)
+            noi_spec = _stft_100hz_center(exc_noi, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
+            noi_cg = (noi_spec * np.float32(4.0 / math.sqrt(0.375 * N_FFT_24K))).astype(np.complex64)
+        else:
+            exc_wav = synthesize_glottis_nsf_24k_np(m, f0, v, nsf_params, seed=seed)
+            noi_cg = None
+
+        exc_spec = _stft_100hz_center(exc_wav, n_fft=N_FFT_24K, hop=HOP_STFT_24K)  # (513, 2T+1)
+        exc_mag = np.sqrt(exc_spec.real * exc_spec.real + exc_spec.imag * exc_spec.imag + np.float32(1e-7))
+        exc_log_mag = np.log(np.maximum(exc_mag, np.float32(1e-5))).astype(np.float32)
+        exc_u_cos = (exc_spec.real / exc_mag).astype(np.float32)
+        exc_u_sin = (exc_spec.imag / exc_mag).astype(np.float32)
+
+        feed = {
+            "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
+            "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
+            "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
+            "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
+            "exc_log_mag": np.ascontiguousarray(exc_log_mag[None, :, :], dtype=np.float32),
+        }
+        if is_v3:
+            log_mag, d_u_cos, d_u_sin, f_cos, f_sin, noise_log_mag = sess.run(
+                ["log_mag", "delta_cos", "delta_sin", "free_cos", "free_sin", "noise_log_mag"],
+                feed,
+            )
+        else:
+            log_mag, d_u_cos, d_u_sin, f_cos, f_sin = sess.run(
+                ["log_mag", "delta_cos", "delta_sin", "free_cos", "free_sin"],
+                feed,
+            )
+            noise_log_mag = None
+
+        lm = log_mag[0].astype(np.float32, copy=True)
+        nlm = noise_log_mag[0].astype(np.float32, copy=True) if (is_v3 and noise_log_mag is not None) else None
+
+        if is_v3 and nlm is not None:
+            F_t = lm.shape[1]
+            freqs = np.fft.rfftfreq(N_FFT_24K, 1.0 / float(SR_24K)).astype(np.float32)
+            t_idx = np.clip(np.round(np.linspace(0, T - 1, F_t)).astype(np.int64), 0, T - 1)
+            ra_100 = m[t_idx, M33_INDEX["RA"]]
+            asp_100 = (m[t_idx, M33_INDEX["ASP_G"]] + np.float32(1.0)) * np.float32(0.5)
+            aspt_100 = m[t_idx, M33_INDEX["ASP_TILT"]]
+            dp_100 = (m[t_idx, M33_INDEX["DP"]] + np.float32(1.0)) * np.float32(0.5)
+            xb_100 = (m[t_idx, M33_INDEX["XB"]] + np.float32(1.0)) * np.float32(0.5) * np.float32(0.35) - np.float32(0.05)
+            v_100 = v[t_idx]
+            f0_100 = f0[t_idx]
+
+            breathy_deg = (
+                np.clip((asp_100 - np.float32(0.08)) / np.float32(0.40), 0.0, 1.0)
+                * np.clip((np.float32(0.72) - ra_100) / np.float32(0.55), 0.0, 1.0)
+                * np.clip((v_100 - np.float32(0.10)) / np.float32(0.20), 0.0, 1.0)
+            )
+            if np.any(breathy_deg > 1e-3):
+                f_hi = np.clip((freqs - np.float32(900.0)) / np.float32(3100.0), 0.0, 2.2)[:, None]
+                tract_env = _smooth_tract_env_2d(lm, lifter=24, n_fft=N_FFT_24K)
+                lm = lm - breathy_deg[None, :] * (np.float32(1.90) * f_hi + np.float32(0.55))
+                asp_band = (
+                    -np.float32(0.95) * np.clip((np.float32(550.0) - freqs[:, None]) / np.float32(450.0), 0.0, 1.0)
+                    - (np.float32(1.10) - np.float32(0.30) * aspt_100[None, :])
+                    * np.clip((freqs[:, None] - np.float32(3000.0)) / np.float32(3000.0), 0.0, 2.5)
+                )
+                asp_gain = np.float32(-0.52) + np.float32(0.32) * np.clip((np.float32(0.30) - ra_100) / np.float32(0.25), 0.0, 1.0)
+                tract_noi_lm = tract_env + asp_band + asp_gain[None, :]
+                nlm = np.log(np.exp(nlm) + breathy_deg[None, :] * np.exp(tract_noi_lm) + np.float32(1e-8)).astype(np.float32)
+
+            unv_deg = (
+                np.clip((np.float32(0.08) - ra_100) / np.float32(0.12), 0.0, 1.0)
+                * np.clip((np.float32(0.25) - v_100) / np.float32(0.25), 0.0, 1.0)
+            )
+            if np.any(unv_deg > 1e-3):
+                open_deg = np.clip((xb_100 - np.float32(0.11)) / np.float32(0.08), 0.0, 1.0)
+                f_roll = np.clip((freqs - np.float32(3000.0)) / np.float32(3500.0), 0.0, 2.5)[:, None]
+                unv_tilt = -unv_deg[None, :] * (
+                    (np.float32(0.55) + np.float32(0.85) * open_deg[None, :] - np.float32(0.30) * aspt_100[None, :]) * f_roll
+                )
+                nlm = nlm + unv_tilt
+
+            creak_deg = (
+                np.clip(
+                    np.maximum(
+                        (dp_100 - np.float32(0.22)) / np.float32(0.40),
+                        np.clip((np.float32(72.0) - f0_100) / np.float32(35.0), 0.0, 1.0)
+                        * (dp_100 > np.float32(0.12)).astype(np.float32),
+                    ),
+                    0.0,
+                    1.0,
+                )
+                * np.clip((v_100 - np.float32(0.10)) / np.float32(0.20), 0.0, 1.0)
+            )
+            if np.any(creak_deg > 1e-3):
+                f_cr = np.clip((freqs - np.float32(1800.0)) / np.float32(2600.0), 0.0, 2.5)[:, None]
+                lm = lm - creak_deg[None, :] * (np.float32(1.25) * f_cr)
+
+        mag = np.exp(lm)
+        rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
+        rot_sin = exc_u_sin * d_u_cos[0] + exc_u_cos * d_u_sin[0]
+        out_cos = rot_cos + f_cos[0]
+        out_sin = rot_sin + f_sin[0]
+        out_norm = np.sqrt(out_cos * out_cos + out_sin * out_sin + np.float32(1e-7))
+        real = mag * (out_cos / out_norm)
+        imag = mag * (out_sin / out_norm)
+        if is_v3 and nlm is not None and noi_cg is not None:
+            n_mag = np.exp(nlm)
+            mp_phase = _minphase_unit_phase_2d(nlm, n_fft=N_FFT_24K)
+            n_spec = n_mag * mp_phase * noi_cg
+            real = real + n_spec.real
+            imag = imag + n_spec.imag
+        spec_out = (real + 1j * imag).astype(np.complex64)
+        wav_24k = _istft_100hz_center(spec_out, length=L, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
+    # Physical silence gate: eliminate residual vocoder hiss (-35 dB) inside true silence gaps
+    # (PR <= 5 Pa and voiced < 0.5) while keeping 10 ms raised-cosine margins so stop bursts stay crisp.
+    pr_pa_50 = (m[:, M33_INDEX["PR"]] + np.float32(1.0)) * np.float32(0.5) * np.float32(M33_MAX[M33_INDEX["PR"]] - M33_MIN[M33_INDEX["PR"]]) + np.float32(M33_MIN[M33_INDEX["PR"]])
+    active_50 = (pr_pa_50 > np.float32(5.0)) | (v > np.float32(0.5))
+    if apply_silence_gate and (not np.all(active_50)):
+        gate_24k = np.repeat(active_50.astype(np.float32), HOP_24K)[:L]
+        # Dilate active region by 6 ms (144 samples) on both sides so burst onsets/decays are never clipped,
+        # then smooth with a 10 ms (240 samples) Hann-like moving average.
+        pad_dil = 144
+        if pad_dil > 0 and L > 0:
+            # Fast 1D max-filter via cumulative sum over binary mask
+            cs = np.concatenate(([0.0], np.cumsum(gate_24k, dtype=np.float64)))
+            idx = np.arange(L)
+            lo = np.maximum(0, idx - pad_dil)
+            hi = np.minimum(L, idx + pad_dil + 1)
+            gate_24k = ((cs[hi] - cs[lo]) > 0.5).astype(np.float32)
+        win_len = 240  # 10 ms @ 24 kHz
+        if L >= win_len:
+            k = np.hanning(win_len).astype(np.float32)
+            k_sum = float(k.sum())
+            if k_sum > 0:
+                k /= k_sum
+            gate_24k = np.convolve(np.pad(gate_24k, (win_len // 2, win_len - 1 - win_len // 2), mode="edge"), k, mode="valid")[:L]
+        wav_24k = wav_24k * gate_24k
     return np.ascontiguousarray(np.clip(wav_24k, -1.0, 1.0), dtype=np.float32)
 
 
@@ -1451,7 +1846,17 @@ def load_ref_dynamic_m33_bank(onnx_path: Optional[Path] = None) -> Optional[Dict
         return cached
 
 
-_M33_COLLISION_FORCE_REF_DYN = frozenset({"ʜ", "ⱱ̟"})
+# Rare/corpus-scarce IPA consonants that exist in the 252 vocab (or collide with broad symbols)
+# yet have too few tokens in natural 98h corpora; inject their verified 33D human dynamic templates
+# from `ref_dynamic_m33_bank.json` so articulator geometry (e.g. `ɬ` lateral frication) never collapses.
+_M33_COLLISION_FORCE_REF_DYN = frozenset({
+    "ʜ", "ⱱ̟",
+    "ɬ", "ɮ", "tɬ", "tɬʰ", "dɮ",
+    "ʎ", "ʟ", "ɭ",
+    "q", "qʰ", "ɢ", "c", "cʰ", "ɟ", "kx", "kxʰ",
+    "ɸ", "β", "β̞", "χ", "ʁ", "ħ", "ʕ", "ʡ",
+    "ʙ", "ʀ", "m̥", "ŋ̊",
+})
 _PHONATION_DIACRITICS_NFD = frozenset({"\u0324", "\u0330", "\u0325", "\u030a", "\u032c", "\u0348", "ʱ"})
 
 
@@ -1648,6 +2053,12 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
     if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊)
         out[25] = 0.0
         out[30] = max(float(out[30]), 0.28)
+    if _active("\u032c"):  # voiced (̬)
+        out[20] = max(float(out[20]), 780.0)
+        out[25] = max(float(out[25]), 0.90)
+        out[21] = min(float(out[21]), 0.042)
+        out[22] = min(float(out[22]), 0.042)
+        out[23] = min(float(out[23]), 0.025)
     if _active("\u031a"):  # unreleased (̚)
         out[20] = min(float(out[20]), 320.0)
         out[30] = 0.0
@@ -1670,7 +2081,11 @@ def lookup_canonical_m33_pose_norm(
     import re
     import unicodedata
 
-    s_raw = (symbol or "").strip()
+    from onnx_inference import ensure_pure_numpy_imports
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.phonetics import ipa_to_phon_features_32, resolve_voicing_counterpart, strip_ipa_diacritics
+
+    s_raw = resolve_voicing_counterpart((symbol or "").strip())
     if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
         return bank["sil_pose"].copy()
     s_nfc = unicodedata.normalize("NFC", s_raw)
@@ -1695,10 +2110,6 @@ def lookup_canonical_m33_pose_norm(
     aliased = _M33_LOOKUP_ALIASES.get(s_clean)
     if aliased and aliased in poses:
         return poses[aliased].copy()
-
-    from onnx_inference import ensure_pure_numpy_imports
-    ensure_pure_numpy_imports()
-    from kf_ipa_synth.phonetics import ipa_to_phon_features_32, strip_ipa_diacritics
 
     # Strip diacritics to locate base pose, then apply full 33D physical diacritic rules!
     base = strip_ipa_diacritics(s_clean)

@@ -14,20 +14,7 @@ export interface WorkbenchNavItem {
   title: string;
 }
 
-export const WORKBENCH_NAV_ITEMS: readonly WorkbenchNavItem[] = [
-  ...(exploreLabel
-    ? [
-        {
-          id: 'explore',
-          workspace: 'explore' as const,
-          label: exploreLabel,
-          artwork: 'assistant',
-          title: exploreLabel,
-        },
-      ]
-    : [
-        { id: 'home', workspace: 'home' as const, label: '首页', artwork: 'home', title: '首页' },
-      ]),
+const BASE_WORKBENCH_NAV_TAIL: readonly WorkbenchNavItem[] = [
   {
     id: 'main',
     workspace: 'research',
@@ -96,6 +83,26 @@ export const WORKBENCH_NAV_ITEMS: readonly WorkbenchNavItem[] = [
     title: '多轨剪辑与节目监看',
   },
 ];
+
+export function buildWorkbenchNavItems(communityExploreLabel: string): readonly WorkbenchNavItem[] {
+  return [
+    { id: 'home', workspace: 'home' as const, label: '首页', artwork: 'home', title: '首页' },
+    ...(communityExploreLabel
+      ? [
+          {
+            id: 'explore',
+            workspace: 'explore' as const,
+            label: communityExploreLabel,
+            artwork: 'assistant',
+            title: communityExploreLabel,
+          },
+        ]
+      : []),
+    ...BASE_WORKBENCH_NAV_TAIL,
+  ];
+}
+
+export const WORKBENCH_NAV_ITEMS: readonly WorkbenchNavItem[] = buildWorkbenchNavItems(exploreLabel);
 
 export function isWorkbenchNavActive(store: WorkbenchStore, item: WorkbenchNavItem): boolean {
   if (store.activeOverlay.value !== 'none') return false;

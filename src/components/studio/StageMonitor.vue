@@ -143,8 +143,8 @@ defineExpose({
           <canvas
             ref="sceneCanvas"
             class="stage-v0-media stage-scene-canvas"
-            :width="1280"
-            :height="720"
+            :width="transportRunning ? 960 : 1280"
+            :height="transportRunning ? 540 : 720"
             aria-label="序列合成画面"
           />
 

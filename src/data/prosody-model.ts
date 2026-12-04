@@ -38,10 +38,11 @@ export interface IpaProsodySyllableInput {
   text: string;
   phones: string[];
   tone?: string;
-  lang_hint?: 'zh' | 'en' | 'ja' | 'ipa';
+  lang_hint?: 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa';
   pause_ms?: number;
   phrase_end?: boolean;
   is_question?: boolean;
+  explicit_tone?: boolean;
 }
 
 /**
@@ -205,7 +206,7 @@ export async function predictSpeechProsody(
   text: string,
   speaker: string,
   rateScale = 1,
-  lang?: 'auto' | 'zh' | 'en' | 'ja' | 'ipa',
+  lang?: 'auto' | 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa',
   baseF0Hz?: number,
   options?: {
     speedScale?: number;
@@ -257,7 +258,14 @@ export interface MixedProsodyRowInput {
   language?: 'zh' | 'en' | 'ja' | 'ipa';
   ipaPhones?: readonly string[];
   ipaTone?: string;
+  /** Tone / stress conditioning string for text rows (`zh` Chao digits, `en` '1'|'2'|'0', `ja` 'L'|'H'|'H↘'). */
+  prosodyTone?: string;
+  /** True when the syllable's tone was explicitly annotated by the user (skips automatic sandhi). */
+  explicitTone?: boolean;
   ipaTimingOnly?: boolean;
+  /** Explicit language prosody hint from a preceding `【中文】`/`【英语】`/etc. bracket tag. */
+  prosodyLangHint?: 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa';
+  endsWithQuestion?: boolean;
   sourceWord?: string;
   explicitAnnotation?: string;
   syllableIndex?: number;
@@ -298,39 +306,70 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     const kind = activeKind ?? 'text';
     const parts: string[] = [];
     const ipaSyllables: IpaProsodySyllableInput[] = [];
-    let prevLang: 'zh' | 'en' | 'ipa' | undefined;
+    let allTextRowsHavePhones = kind === 'text';
+    let hasExplicitLangHint = false;
+    let prevLang: 'zh' | 'en' | 'ja' | 'ipa' | undefined;
     for (let i = runStart; i < endIndex; i++) {
       const row = rows[i];
       if (kind === 'ipa' || kind === 'ipa-timing') {
         const cleanPhones = (row.ipaPhones ?? [])
           .map((p) => p.replace(/[\[\]\s]+/gu, '').trim())
           .filter(Boolean);
+        const hint = row.prosodyLangHint ?? 'ipa';
+        if (hint !== 'ipa') hasExplicitLangHint = true;
         if (cleanPhones.length > 0) {
           if (parts.length > 0 && !parts[parts.length - 1].endsWith(' ')) {
             parts.push(' ');
           }
           parts.push(`[${cleanPhones.join(' ')}]`);
           prevLang = 'ipa';
-          if (kind === 'ipa-timing') {
-            ipaSyllables.push({
-              text: row.word || cleanPhones.join(''),
-              phones: cleanPhones,
-              ...(row.ipaTone ? { tone: row.ipaTone } : {}),
-              lang_hint: 'ipa',
-              pause_ms: row.linkedToNext ? 0 : Math.max(0, row.pause),
-              phrase_end: Boolean(row.phraseEnd || (!row.linkedToNext && row.pause >= 180)),
-            });
-          }
+          ipaSyllables.push({
+            text: row.word || cleanPhones.join(''),
+            phones: cleanPhones,
+            ...(row.ipaTone ? { tone: row.ipaTone } : {}),
+            lang_hint: hint,
+            pause_ms: row.linkedToNext ? 0 : Math.max(0, row.pause),
+            phrase_end: Boolean(row.phraseEnd || (!row.linkedToNext && row.pause >= 180)),
+            ...(row.endsWithQuestion ? { is_question: true } : {}),
+          });
         }
         // IPA space short-pause (110 ms, phraseEnd=false) keeps continuous prosody;
         // explicit comma (180 ms), dot (350 ms), or phraseEnd emits phrase punctuation.
         if (i + 1 < endIndex && !row.linkedToNext && (row.phraseEnd || row.pause >= 180)) {
-          parts.push(row.pause >= 300 ? '. ' : ', ');
+          parts.push(row.endsWithQuestion ? '? ' : row.pause >= 300 ? '. ' : ', ');
           prevLang = undefined;
         }
         continue;
       }
-      const lang = row.language === 'en' ? 'en' : 'zh';
+      const lang: 'zh' | 'en' | 'ja' = row.language === 'en' ? 'en' : row.language === 'ja' ? 'ja' : 'zh';
+      const cleanPhones = (row.ipaPhones ?? [])
+        .map((p) => p.replace(/[\[\]\s]+/gu, '').trim())
+        .filter(Boolean);
+      if (cleanPhones.length > 0) {
+        const isLastInWordForPause =
+          !row.sourceWord ||
+          typeof row.syllableIndex !== 'number' ||
+          typeof row.syllableCount !== 'number' ||
+          row.syllableIndex + 1 >= row.syllableCount;
+        const effectivePause = row.linkedToNext ? 0 : Math.max(0, row.pause);
+        const effectivePhraseEnd = Boolean(
+          isLastInWordForPause && (row.phraseEnd || (!row.linkedToNext && row.pause >= 160)),
+        );
+        const hint = row.prosodyLangHint ?? lang;
+        const toneStr = row.prosodyTone ?? row.ipaTone;
+        ipaSyllables.push({
+          text: row.word || cleanPhones.join(''),
+          phones: cleanPhones,
+          ...(toneStr ? { tone: toneStr } : {}),
+          lang_hint: hint,
+          pause_ms: effectivePause,
+          phrase_end: effectivePhraseEnd,
+          ...(row.endsWithQuestion ? { is_question: true } : {}),
+          ...(row.explicitTone ? { explicit_tone: true } : {}),
+        });
+      } else {
+        allTextRowsHavePhones = false;
+      }
       // Multi-syllable English words share `sourceWord`; emit the full spelling once.
       const isContinuationSyllable =
         Boolean(row.sourceWord) &&
@@ -360,7 +399,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
         typeof row.syllableCount !== 'number' ||
         row.syllableIndex + 1 >= row.syllableCount;
       if (isLastInWord && i + 1 < endIndex && !row.linkedToNext && (row.phraseEnd || row.pause >= 160)) {
-        parts.push(row.pause >= 300 ? (lang === 'en' ? '. ' : '。') : (lang === 'en' ? ', ' : '，'));
+        parts.push(row.endsWithQuestion ? (lang === 'en' ? '? ' : '？') : row.pause >= 300 ? (lang === 'en' ? '. ' : '。') : (lang === 'en' ? ', ' : '，'));
         prevLang = undefined;
       }
     }
@@ -368,11 +407,16 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     if ((kind === 'ipa' || kind === 'ipa-timing') && text && !/[.,!?。！？]$/u.test(text)) {
       text = `${text}.`;
     }
-    if (text && (kind === 'ipa-timing' ? ipaSyllables.length > 0 : kind === 'ipa' ? text.includes('[') : supportsProsodyText(text))) {
+    const useStructuredTextPayload = kind === 'text' && allTextRowsHavePhones && ipaSyllables.length === (endIndex - runStart);
+    const useIpaSyllablesPayload =
+      ipaSyllables.length > 0 && (kind === 'ipa-timing' || hasExplicitLangHint || useStructuredTextPayload);
+    if (text && (useIpaSyllablesPayload ? ipaSyllables.length > 0 : kind === 'ipa' ? text.includes('[') : supportsProsodyText(text))) {
       runs.push(
         kind === 'ipa-timing'
           ? { startIndex: runStart, endIndex, text, timingOnly: true, ipaSyllables }
-          : { startIndex: runStart, endIndex, text },
+          : useIpaSyllablesPayload
+            ? { startIndex: runStart, endIndex, text, ipaSyllables }
+            : { startIndex: runStart, endIndex, text },
       );
     }
     runStart = -1;
@@ -383,7 +427,9 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
     const isEligibleIpa = row.eligible && row.language === 'ipa' && Boolean(row.ipaPhones?.length);
-    const isEligibleText = row.eligible && (row.language === 'zh' || row.language === 'en');
+    const isEligibleText =
+      row.eligible &&
+      (row.language === 'zh' || row.language === 'en' || (row.language === 'ja' && Boolean(row.ipaPhones?.length)));
     if (!isEligibleText && !isEligibleIpa) {
       flush(i);
       continue;
@@ -391,12 +437,13 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     const rowKind: 'text' | 'ipa' | 'ipa-timing' = isEligibleIpa
       ? (row.ipaTimingOnly ? 'ipa-timing' : 'ipa')
       : 'text';
-    if (runStart >= 0 && (row.groupKey !== activeGroup || rowKind !== activeKind)) {
+    const effectiveGroup = `${row.groupKey ?? ''}|${isEligibleIpa ? (row.prosodyLangHint ?? 'ipa') : ''}`;
+    if (runStart >= 0 && (effectiveGroup !== activeGroup || rowKind !== activeKind)) {
       flush(i);
     }
     if (runStart < 0) {
       runStart = i;
-      activeGroup = row.groupKey;
+      activeGroup = effectiveGroup;
       activeKind = rowKind;
     }
     const isLastInWord =
@@ -426,6 +473,7 @@ export function mapProsodyRunPitchToTimeline(
     pitch: readonly F0PinPoint[];
   },
   targetSyllables: readonly Pick<Syllable, 'start_smp' | 'end_smp'>[],
+  runRows?: readonly ProsodyDurationRowInput[],
 ): F0PinPoint[] {
   if (!predicted.pitch.length || !predicted.syllableOrder.length || !targetSyllables.length) {
     return [];
@@ -448,8 +496,34 @@ export function mapProsodyRunPitchToTimeline(
       timeWarp.push({ orig: predSyls[i].end_smp, next: targetSyllables[i].end_smp });
     }
   } else {
-    timeWarp.push({ orig: predStart, next: targetStart });
-    timeWarp.push({ orig: predEnd, next: targetEnd });
+    let groupedMatched = false;
+    if (runRows && runRows.length === targetSyllables.length) {
+      const groups: number[][] = [];
+      for (let i = 0; i < runRows.length; i++) {
+        const row = runRows[i];
+        const prev = i > 0 ? runRows[i - 1] : undefined;
+        const isCont =
+          Boolean(row.sourceWord) &&
+          typeof row.syllableIndex === 'number' &&
+          row.syllableIndex > 0 &&
+          prev?.sourceWord === row.sourceWord;
+        if (isCont && groups.length > 0) groups[groups.length - 1].push(i);
+        else groups.push([i]);
+      }
+      if (groups.length === predSyls.length) {
+        for (let g = 0; g < groups.length; g++) {
+          const firstIdx = groups[g][0];
+          const lastIdx = groups[g][groups[g].length - 1];
+          timeWarp.push({ orig: predSyls[g].start_smp, next: targetSyllables[firstIdx].start_smp });
+          timeWarp.push({ orig: predSyls[g].end_smp, next: targetSyllables[lastIdx].end_smp });
+        }
+        groupedMatched = true;
+      }
+    }
+    if (!groupedMatched) {
+      timeWarp.push({ orig: predStart, next: targetStart });
+      timeWarp.push({ orig: predEnd, next: targetEnd });
+    }
   }
 
   // Deduplicate/ensure strictly non-decreasing `orig` knots for piecewise linear mapping.

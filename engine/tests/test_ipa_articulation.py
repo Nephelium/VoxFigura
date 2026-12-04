@@ -46,6 +46,8 @@ class IpaArticulationTest(unittest.TestCase):
         np.testing.assert_array_equal(model_anchored["tract_frames"], baseline["tract_frames"])
 
     def test_lateral_endings_survive_both_control_rates(self):
+        from onnx_inference import active_ipa2tract_cond_dim
+
         recorded = {entry["symbol"]: entry["params"] for entry in poses()}
         lateral = np.array(recorded["l"])
         vowel = np.array(recorded["a"])
@@ -64,17 +66,38 @@ class IpaArticulationTest(unittest.TestCase):
             "tract_frames": targets.tolist(), "articulation_spans": spans,
             "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0, 0.4, 0, 0]] * 60,
         }
-        for mode in ("physical", "neural"):
-            with self.subTest(mode=mode):
-                rendered, rows_50, _ = apply_annotation_trajectory({**payload, "synth_mode": mode})
+        # Physical VTL mode and explicit custom-pose neural mode both preserve the planned lateral hold/release.
+        for mode, pose_source in (("physical", None), ("neural", "custom")):
+            with self.subTest(mode=mode, pose_source=pose_source):
+                req = {**payload, "synth_mode": mode}
+                if pose_source:
+                    req["pose_source"] = pose_source
+                rendered, rows_50, _ = apply_annotation_trajectory(req)
                 dense = np.asarray(rendered["tract_frames"])
                 np.testing.assert_allclose(dense[:40, [11, 18]], targets[:40, [11, 18]], atol=1e-6)
                 centers = np.arange(2, 40, 4)
                 np.testing.assert_allclose(rows_50[:len(centers), [11, 16]], targets[centers][:, [11, 18]], atol=1e-6)
                 self.assertTrue(np.all(np.asarray(rendered["pressure_pa"])[5:40] > 0))
                 ordinary_spans = [{key: value for key, value in span.items() if key != "lateral_ending"} for span in spans]
-                ordinary, _, _ = apply_annotation_trajectory({**payload, "synth_mode": mode, "articulation_spans": ordinary_spans})
+                ordinary_req = {**req, "articulation_spans": ordinary_spans}
+                ordinary, _, _ = apply_annotation_trajectory(ordinary_req)
                 np.testing.assert_array_equal(dense[40:], ordinary["tract_frames"][40:])
+
+        # M33 neural model-default mode keeps IPA2Tract-Lite's in-manifold /l/ instead of clobbering with VTL JD2 poses.
+        if active_ipa2tract_cond_dim() in (104, 108):
+            rendered_m33, rows_50_m33, _ = apply_annotation_trajectory({
+                **payload, "synth_mode": "neural", "pose_source": "model",
+            })
+            ordinary_spans = [{key: value for key, value in span.items() if key != "lateral_ending"} for span in spans]
+            ordinary_m33, ordinary_50_m33, _ = apply_annotation_trajectory({
+                **payload, "synth_mode": "neural", "pose_source": "model", "articulation_spans": ordinary_spans,
+            })
+            np.testing.assert_allclose(rows_50_m33, ordinary_50_m33, atol=1e-6)
+            self.assertFalse(np.allclose(rows_50_m33[:5, [11, 16]], targets[np.arange(2, 20, 4)][:, [11, 18]], atol=0.1))
+            # default_poses returns M33 canonical /l/ when M33 is active (not out-of-manifold VTL TTY=+0.74/TS3=-0.74)
+            m33_l = default_poses({"phones": [{"ipa": "l", "closure": False}]})["poses"][0]
+            self.assertLess(m33_l[11], 0.3)
+            self.assertGreater(m33_l[18], -0.4)
 
     def test_reference_selection_distinguishes_onset_and_intervocalic_affricates(self):
         requests = [
@@ -348,5 +371,42 @@ class IpaArticulationTest(unittest.TestCase):
         ipa_err = float(np.linalg.norm(mixed_tr[74, primary] - desired))
         ipa_base_err = float(np.linalg.norm(base_tr[74, primary] - desired))
         self.assertLess(ipa_err, 0.4 * ipa_base_err)
+
+    def test_voicing_and_devoicing_diacritics_map_to_counterparts_and_respect_validity(self):
+        from kf_ipa_synth.phonetics import ipa_to_phon_features_32_checked, resolve_voicing_counterpart, validate_ipa_diacritics
+        from onnx_inference import active_ipa2tract_cond_dim
+
+        self.assertEqual(resolve_voicing_counterpart("t\u032c"), "d")
+        self.assertEqual(resolve_voicing_counterpart("s\u032c"), "z")
+        self.assertEqual(resolve_voicing_counterpart("h\u032c"), "ɦ")
+        self.assertEqual(resolve_voicing_counterpart("d\u0325"), "t")
+        self.assertEqual(resolve_voicing_counterpart("z\u0325"), "s")
+        self.assertEqual(resolve_voicing_counterpart("ɡ\u0325"), "k")
+        # Voicing on voiced/vowel/glottal stop is ignored; devoicing on sonorants/vowels is kept
+        self.assertEqual(resolve_voicing_counterpart("d\u032c"), "d")
+        self.assertEqual(resolve_voicing_counterpart("a\u032c"), "a")
+        self.assertEqual(resolve_voicing_counterpart("t\u0325"), "t")
+        self.assertEqual(resolve_voicing_counterpart("ŋ\u030a"), "ŋ\u030a")
+        self.assertEqual(resolve_voicing_counterpart("l\u0325"), "l\u0325")
+        self.assertIn("\u032c", validate_ipa_diacritics("a\u032c")["ignored_diacritics"])
+        self.assertIn("\u0325", validate_ipa_diacritics("t\u0325")["ignored_diacritics"])
+
+        f_tv, ok_tv = ipa_to_phon_features_32_checked("t\u032c")
+        f_d, ok_d = ipa_to_phon_features_32_checked("d")
+        self.assertTrue(ok_tv and ok_d)
+        np.testing.assert_allclose(f_tv, f_d, atol=1e-6)
+
+        for cl in (False, True):
+            p_tv = default_poses({"phones": [{"ipa": "t\u032c", "closure": cl}]})["poses"][0]
+            p_d = default_poses({"phones": [{"ipa": "d", "closure": cl}]})["poses"][0]
+            np.testing.assert_allclose(p_tv, p_d, atol=1e-6)
+            p_df = default_poses({"phones": [{"ipa": "d\u0325", "closure": cl}]})["poses"][0]
+            p_t = default_poses({"phones": [{"ipa": "t", "closure": cl}]})["poses"][0]
+            np.testing.assert_allclose(p_df, p_t, atol=1e-6)
+
+        if active_ipa2tract_cond_dim() in (104, 108):
+            m33_l = default_poses({"phones": [{"ipa": "l\u0325", "closure": False}]})["poses"][0]
+            self.assertEqual(len(m33_l), 19)
+
 
 

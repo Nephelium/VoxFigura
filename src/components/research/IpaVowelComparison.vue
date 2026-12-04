@@ -6,17 +6,30 @@ import { ipaReferenceUrl } from '@/data/ipa-reference-library';
 import { measureRecordingSilence, type RecordingSilence } from '@/data/recording-silence.js';
 import {
   VOWEL_GAUSSIAN_STOPS,
+  adaptVowelPointForSpeaker,
+  computeAdaptedVowelViewport,
+  computeCollectionLobanovStats,
+  fetchSpeakerVowelSpace,
   formatVowelChartLabel,
   interpolateVowelTrackAt,
   isRoundedVowelSymbol,
   loadVowelMeasurements,
+  lobanovNormalizeFormants,
   measureSavedVowelPoses,
   measureVowelFormantTrack,
   vowelSymbolKey,
+  type LobanovAxisStats,
   type RecordedVowelFormants,
+  type SpeakerVowelSpace,
+  type VowelAdaptationMode,
   type VowelReferenceMode,
   type VowelTrackFrame,
 } from '@/data/ipa-vowel-measurements';
+import {
+  speakerReferenceAudio,
+  speakerReferenceId,
+  speakerReferenceName,
+} from '@/data/synthesis-speaker';
 import { vowelAxisFraction, vowelAxisTicks, type VowelCoordinateScale } from './ptb-physics-charts';
 import '@/styles/acoustic-charts.css';
 
@@ -46,6 +59,7 @@ interface VowelViewport {
 
 // T-20: Tightened acoustic domain F2: 2450..450 Hz (L->R), F1: 180..860 Hz (T->B)
 const DEFAULT_VIEW: VowelViewport = { f2Hi: 2450, f2Lo: 450, f1Lo: 180, f1Hi: 860 };
+const DEFAULT_Z_VIEW = { z2Hi: 2.4, z2Lo: -2.4, z1Lo: -2.2, z1Hi: 2.2 } as const;
 const PLOT = { left: 42, right: 392, top: 12, bottom: 182 } as const;
 const PLOT_W = PLOT.right - PLOT.left;
 const PLOT_H = PLOT.bottom - PLOT.top;
@@ -55,21 +69,61 @@ const VIEW_LIMITS = {
 } as const;
 
 const view = ref<VowelViewport>({ ...DEFAULT_VIEW });
+const zView = ref<{ z2Hi: number; z2Lo: number; z1Lo: number; z1Hi: number }>({ ...DEFAULT_Z_VIEW });
 const coordinateScale = ref<VowelCoordinateScale>('logarithmic');
 const scaleOptions: ReadonlyArray<SelectOption<VowelCoordinateScale>> = [
   { value: 'logarithmic', label: '对数' },
   { value: 'linear', label: '线性' },
 ];
-const isCustomView = computed(
-  () =>
-    Math.abs(view.value.f2Hi - DEFAULT_VIEW.f2Hi) > 1 ||
-    Math.abs(view.value.f2Lo - DEFAULT_VIEW.f2Lo) > 1 ||
-    Math.abs(view.value.f1Lo - DEFAULT_VIEW.f1Lo) > 1 ||
-    Math.abs(view.value.f1Hi - DEFAULT_VIEW.f1Hi) > 1,
+const adaptationMode = ref<VowelAdaptationMode>('raw');
+const adaptationPinnedByUser = ref(false);
+const adaptationOptions: ReadonlyArray<SelectOption<VowelAdaptationMode>> = [
+  { value: 'raw', label: '原始参考' },
+  { value: 'speaker', label: '声纹适配' },
+  { value: 'lobanov', label: 'Lobanov Z' },
+];
+const speakerSpace = shallowRef<SpeakerVowelSpace | null>(null);
+const speakerSpaceLoading = ref(false);
+const speakerSpaceError = ref('');
+
+function onAdaptationModeChange(next: VowelAdaptationMode) {
+  adaptationPinnedByUser.value = true;
+  adaptationMode.value = next;
+}
+
+const isLobanov = computed(() => adaptationMode.value === 'lobanov');
+const isSpeakerAdapted = computed(() => adaptationMode.value === 'speaker' && speakerSpace.value !== null);
+
+const baseHzView = computed<VowelViewport>(() =>
+  isSpeakerAdapted.value && adaptedRecordedRecords.value.length >= 3
+    ? computeAdaptedVowelViewport(adaptedRecordedRecords.value)
+    : DEFAULT_VIEW,
 );
 
+const isCustomView = computed(() => {
+  if (isLobanov.value) {
+    return (
+      Math.abs(zView.value.z2Hi - DEFAULT_Z_VIEW.z2Hi) > 0.05 ||
+      Math.abs(zView.value.z2Lo - DEFAULT_Z_VIEW.z2Lo) > 0.05 ||
+      Math.abs(zView.value.z1Lo - DEFAULT_Z_VIEW.z1Lo) > 0.05 ||
+      Math.abs(zView.value.z1Hi - DEFAULT_Z_VIEW.z1Hi) > 0.05
+    );
+  }
+  const base = baseHzView.value;
+  return (
+    Math.abs(view.value.f2Hi - base.f2Hi) > 1 ||
+    Math.abs(view.value.f2Lo - base.f2Lo) > 1 ||
+    Math.abs(view.value.f1Lo - base.f1Lo) > 1 ||
+    Math.abs(view.value.f1Hi - base.f1Hi) > 1
+  );
+});
+
 function resetViewport() {
-  view.value = { ...DEFAULT_VIEW };
+  if (isLobanov.value) {
+    zView.value = { ...DEFAULT_Z_VIEW };
+  } else {
+    view.value = { ...baseHzView.value };
+  }
 }
 
 const root = ref<HTMLElement>();
@@ -109,9 +163,95 @@ const trackFps = ref(50);
 const retry = ref(0);
 const hoveredId = ref<string | null>(null);
 
-const references = computed(() =>
-  mode.value === 'recorded' ? recordedRecords.value : transferRecords.value,
+const adaptedRecordedRecords = computed<RecordedVowelFormants[]>(() =>
+  isSpeakerAdapted.value
+    ? recordedRecords.value.map((r) => adaptVowelPointForSpeaker(r, speakerSpace.value))
+    : recordedRecords.value,
 );
+const adaptedTransferRecords = computed<RecordedVowelFormants[]>(() =>
+  isSpeakerAdapted.value
+    ? transferRecords.value.map((r) => adaptVowelPointForSpeaker(r, speakerSpace.value))
+    : transferRecords.value,
+);
+
+const lobanovStats = computed<LobanovAxisStats>(() => {
+  if (speakerSpace.value?.lobanov_ref && mode.value === 'recorded') {
+    return computeCollectionLobanovStats(recordedRecords.value.length >= 4 ? recordedRecords.value : []);
+  }
+  const src = mode.value === 'recorded' ? recordedRecords.value : transferRecords.value;
+  return computeCollectionLobanovStats(src);
+});
+
+const references = computed(() =>
+  mode.value === 'recorded' ? adaptedRecordedRecords.value : adaptedTransferRecords.value,
+);
+
+// Auto-switch to speaker-adaptive mode when the user picks a custom speaker voice (unless manually pinned)
+watch(
+  speakerReferenceId,
+  (id) => {
+    if (!adaptationPinnedByUser.value) {
+      adaptationMode.value = id !== 'default' ? 'speaker' : 'raw';
+    }
+  },
+  { immediate: true },
+);
+
+// Calibrate active speaker's acoustic vowel space whenever speaker or adaptation mode changes
+watch(
+  [speakerReferenceId, speakerReferenceAudio, adaptationMode, visible],
+  async ([spkId, wavB64, adapt, show], _, cleanup) => {
+    if (!show || adapt === 'raw') {
+      speakerSpaceLoading.value = false;
+      speakerSpaceError.value = '';
+      if (adapt === 'raw') view.value = { ...DEFAULT_VIEW };
+      return;
+    }
+    if (adapt === 'lobanov') {
+      speakerSpaceLoading.value = false;
+      speakerSpaceError.value = '';
+      return;
+    }
+    const controller = new AbortController();
+    let active = true;
+    cleanup(() => {
+      active = false;
+      controller.abort();
+    });
+    speakerSpaceLoading.value = true;
+    speakerSpaceError.value = '';
+    try {
+      const space = await fetchSpeakerVowelSpace(spkId, wavB64, controller.signal);
+      if (!active || controller.signal.aborted) return;
+      speakerSpace.value = space;
+      // Smoothly fit viewport to the speaker's actual acoustic range
+      if (recordedRecords.value.length >= 3) {
+        const adapted = recordedRecords.value.map((r) => adaptVowelPointForSpeaker(r, space));
+        view.value = computeAdaptedVowelViewport(adapted);
+      }
+    } catch {
+      if (!active || controller.signal.aborted) return;
+      speakerSpace.value = null;
+      speakerSpaceError.value = '声纹标定暂不可用';
+    } finally {
+      if (active) speakerSpaceLoading.value = false;
+    }
+  },
+  { immediate: true },
+);
+
+const speakerAdaptationBadge = computed(() => {
+  if (isLobanov.value) return 'Lobanov Z 归一化';
+  if (adaptationMode.value === 'speaker') {
+    if (speakerSpaceLoading.value) return '声纹标定中…';
+    if (speakerSpaceError.value) return speakerSpaceError.value;
+    if (speakerSpace.value) {
+      const avg = 0.5 * (speakerSpace.value.scale_ratio.f1 + speakerSpace.value.scale_ratio.f2);
+      return `${speakerReferenceName.value} · ×${avg.toFixed(2)}`;
+    }
+  }
+  return '';
+});
 
 const selected = computed(
   () =>
@@ -131,10 +271,10 @@ interface VowelPairRow {
 
 const pairedRows = computed<VowelPairRow[]>(() => {
   const byId = new Map<string, VowelPairRow>();
-  for (const r of recordedRecords.value) {
+  for (const r of adaptedRecordedRecords.value) {
     byId.set(r.id, { id: r.id, symbol: r.symbol, rec: r });
   }
-  for (const t of transferRecords.value) {
+  for (const t of adaptedTransferRecords.value) {
     const existing =
       byId.get(t.id) ??
       [...byId.values()].find((item) => vowelSymbolKey(item.symbol) === vowelSymbolKey(t.symbol));
@@ -193,9 +333,11 @@ const dynamicLive = computed<LivePoint | null>(() => {
   return { symbol: props.symbol, ...pt };
 });
 
-const displayedLive = computed<LivePoint | null>(() =>
-  props.dynamicActive ? (dynamicLive.value ?? live.value) : live.value,
-);
+const displayedLive = computed<LivePoint | null>(() => {
+  const rawPt = props.dynamicActive ? (dynamicLive.value ?? live.value) : live.value;
+  if (!rawPt) return null;
+  return isSpeakerAdapted.value ? adaptVowelPointForSpeaker(rawPt, speakerSpace.value) : rawPt;
+});
 
 const liveReadout = computed(() => {
   if (props.dynamicActive && dynamicLive.value) {
@@ -336,12 +478,32 @@ watch(
 
 const xFraction = computed(() => vowelAxisFraction({ min: view.value.f2Lo, max: view.value.f2Hi }, coordinateScale.value));
 const yFraction = computed(() => vowelAxisFraction({ min: view.value.f1Lo, max: view.value.f1Hi }, coordinateScale.value));
-const x = (f2: number) => PLOT.left + PLOT_W * (1 - xFraction.value(f2));
-const y = (f1: number) => PLOT.top + PLOT_H * yFraction.value(f1);
+const xFromZ = (z2: number) =>
+  PLOT.left + PLOT_W * ((zView.value.z2Hi - z2) / Math.max(0.2, zView.value.z2Hi - zView.value.z2Lo));
+const yFromZ = (z1: number) =>
+  PLOT.top + PLOT_H * ((z1 - zView.value.z1Lo) / Math.max(0.2, zView.value.z1Hi - zView.value.z1Lo));
+const x = (f2: number) => {
+  if (isLobanov.value) {
+    const z2 = (f2 - lobanovStats.value.mu_f2) / Math.max(60, lobanovStats.value.sd_f2);
+    return xFromZ(z2);
+  }
+  return PLOT.left + PLOT_W * (1 - xFraction.value(f2));
+};
+const y = (f1: number) => {
+  if (isLobanov.value) {
+    const z1 = (f1 - lobanovStats.value.mu_f1) / Math.max(20, lobanovStats.value.sd_f1);
+    return yFromZ(z1);
+  }
+  return PLOT.top + PLOT_H * yFraction.value(f1);
+};
 const plotDescription = computed(() => {
+  if (isLobanov.value) {
+    return `元音共振峰，Lobanov Z-score 声纹归一化坐标，横轴 Z2 从 ${zView.value.z2Hi.toFixed(1)} 到 ${zView.value.z2Lo.toFixed(1)}，纵轴 Z1 从 ${zView.value.z1Lo.toFixed(1)} 到 ${zView.value.z1Hi.toFixed(1)}`;
+  }
   const { f2Hi, f2Lo, f1Lo, f1Hi } = view.value;
   const scale = coordinateScale.value === 'logarithmic' ? '对数' : '线性';
-  return `元音共振峰，${scale}坐标，横轴 F2 从 ${Math.round(f2Hi)} 到 ${Math.round(f2Lo)} Hz，纵轴 F1 从 ${Math.round(f1Lo)} 到 ${Math.round(f1Hi)} Hz`;
+  const prefix = isSpeakerAdapted.value ? `声纹适配（${speakerReferenceName.value}），` : '';
+  return `元音共振峰，${prefix}${scale}坐标，横轴 F2 从 ${Math.round(f2Hi)} 到 ${Math.round(f2Lo)} Hz，纵轴 F1 从 ${Math.round(f1Lo)} 到 ${Math.round(f1Hi)} Hz`;
 });
 
 function niceStep(span: number, targetCount: number) {
@@ -351,6 +513,17 @@ function niceStep(span: number, targetCount: number) {
 }
 
 const xTicks = computed(() => {
+  if (isLobanov.value) {
+    const out: number[] = [];
+    const step = zView.value.z2Hi - zView.value.z2Lo > 3.2 ? 1.0 : 0.5;
+    const start = Math.ceil(zView.value.z2Lo / step) * step;
+    for (let z = start; z <= zView.value.z2Hi + 1e-6; z += step) {
+      const val = Math.round(z * 10) / 10;
+      const px = xFromZ(val);
+      if (px >= PLOT.left + 8 && px <= PLOT.right - 8) out.push(val);
+    }
+    return out.reverse();
+  }
   const { f2Hi, f2Lo } = view.value;
   return vowelAxisTicks(
     { min: f2Lo, max: f2Hi, step: niceStep(f2Hi - f2Lo, 4.5) }, coordinateScale.value, PLOT_W, 38,
@@ -358,12 +531,27 @@ const xTicks = computed(() => {
 });
 
 const yTicks = computed(() => {
+  if (isLobanov.value) {
+    const out: number[] = [];
+    const step = zView.value.z1Hi - zView.value.z1Lo > 3.2 ? 1.0 : 0.5;
+    const start = Math.ceil(zView.value.z1Lo / step) * step;
+    for (let z = start; z <= zView.value.z1Hi + 1e-6; z += step) {
+      const val = Math.round(z * 10) / 10;
+      const py = yFromZ(val);
+      if (py >= PLOT.top + 4 && py <= PLOT.bottom - 4) out.push(val);
+    }
+    return out;
+  }
   const { f1Lo, f1Hi } = view.value;
-  const step = !isCustomView.value ? 200 : niceStep(f1Hi - f1Lo, 3.8);
+  const step = !isCustomView.value && !isSpeakerAdapted.value ? 200 : niceStep(f1Hi - f1Lo, 3.8);
   return vowelAxisTicks(
     { min: f1Lo, max: f1Hi, step }, coordinateScale.value, PLOT_H, 22,
   ).filter(hz => y(hz) >= PLOT.top + 4 && y(hz) <= PLOT.bottom - 4);
 });
+
+const xTickPos = (val: number) => (isLobanov.value ? xFromZ(val) : x(val));
+const yTickPos = (val: number) => (isLobanov.value ? yFromZ(val) : y(val));
+const formatTick = (val: number) => (isLobanov.value ? (val > 0 ? `+${val.toFixed(1)}` : val.toFixed(1)) : String(Math.round(val)));
 
 function plotPosition(event: MouseEvent) {
   const matrix = svgEl.value?.getScreenCTM();
@@ -393,6 +581,7 @@ let panState: {
   plotStart: DOMPoint;
   moved: boolean;
   orig: typeof view.value;
+  origZ: typeof zView.value;
 } | null = null;
 
 function onPointerDown(e: PointerEvent) {
@@ -406,6 +595,7 @@ function onPointerDown(e: PointerEvent) {
     plotStart,
     moved: false,
     orig: { ...view.value },
+    origZ: { ...zView.value },
   };
 }
 
@@ -420,7 +610,17 @@ function onPointerMove(e: PointerEvent) {
   }
   const point = plotPosition(e);
   if (!point) return;
-  const { orig, plotStart } = panState;
+  const { orig, origZ, plotStart } = panState;
+  if (isLobanov.value) {
+    const spanX = origZ.z2Hi - origZ.z2Lo;
+    const spanY = origZ.z1Hi - origZ.z1Lo;
+    const dz2 = ((point.x - plotStart.x) / PLOT_W) * spanX;
+    const dz1 = ((plotStart.y - point.y) / PLOT_H) * spanY;
+    const nextZ2Lo = Math.max(-4.5, Math.min(4.5 - spanX, origZ.z2Lo + dz2));
+    const nextZ1Lo = Math.max(-4.5, Math.min(4.5 - spanY, origZ.z1Lo + dz1));
+    zView.value = { z2Lo: nextZ2Lo, z2Hi: nextZ2Lo + spanX, z1Lo: nextZ1Lo, z1Hi: nextZ1Lo + spanY };
+    return;
+  }
   const [f2Lo, f2Hi] = moveFrequencyRange('f2', orig.f2Lo, orig.f2Hi, (point.x - plotStart.x) / PLOT_W);
   const [f1Lo, f1Hi] = moveFrequencyRange('f1', orig.f1Lo, orig.f1Hi, (plotStart.y - point.y) / PLOT_H);
   view.value = { f2Lo, f2Hi, f1Lo, f1Hi };
@@ -437,6 +637,17 @@ function onWheel(e: WheelEvent) {
   const uX = Math.max(0, Math.min(1, (PLOT.right - point.x) / PLOT_W));
   const uY = Math.max(0, Math.min(1, (point.y - PLOT.top) / PLOT_H));
   const factor = e.deltaY > 0 ? 1.15 : 1 / 1.15;
+  if (isLobanov.value) {
+    const cur = zView.value;
+    const spanX = cur.z2Hi - cur.z2Lo;
+    const spanY = cur.z1Hi - cur.z1Lo;
+    const nextSpanX = Math.max(1.2, Math.min(8.0, spanX * factor));
+    const nextSpanY = Math.max(1.2, Math.min(8.0, spanY * factor));
+    const z2Lo = Math.max(-4.5, Math.min(4.5 - nextSpanX, cur.z2Lo + (spanX - nextSpanX) * uX));
+    const z1Lo = Math.max(-4.5, Math.min(4.5 - nextSpanY, cur.z1Lo + (spanY - nextSpanY) * uY));
+    zView.value = { z2Lo, z2Hi: z2Lo + nextSpanX, z1Lo, z1Hi: z1Lo + nextSpanY };
+    return;
+  }
   const cur = view.value;
   const [f2Lo, f2Hi] = moveFrequencyRange('f2', cur.f2Lo, cur.f2Hi, 0, factor, uX);
   const [f1Lo, f1Hi] = moveFrequencyRange('f1', cur.f1Lo, cur.f1Hi, 0, factor, uY);
@@ -451,6 +662,10 @@ function fmtSigned(delta?: number) {
 function formatF123(pt?: { f1: number; f2: number; f3?: number; nasal?: boolean } | null, modeled = false) {
   if (!pt) return '—';
   const p = modeled && pt.nasal ? 'P' : 'F';
+  if (isLobanov.value) {
+    const z = lobanovNormalizeFormants(pt, lobanovStats.value);
+    return `Z1 ${z.z1 >= 0 ? '+' : ''}${z.z1.toFixed(2)} · Z2 ${z.z2 >= 0 ? '+' : ''}${z.z2.toFixed(2)} (${p}1 ${Math.round(pt.f1)} · ${p}2 ${Math.round(pt.f2)} Hz)`;
+  }
   const f3Part = pt.f3 != null && Number.isFinite(pt.f3) ? ` · ${p}3 ${Math.round(pt.f3)}` : '';
   return `${p}1 ${Math.round(pt.f1)} · ${p}2 ${Math.round(pt.f2)}${f3Part} Hz`;
 }
@@ -490,11 +705,12 @@ const dynamicTrailPath = computed(() => {
   let d = '';
   let penDown = false;
   for (let i = 0; i < trackFrames.value.length; i++) {
-    const pt = trackFrames.value[i];
-    if (!pt || !Number.isFinite(pt.f1) || !Number.isFinite(pt.f2)) {
+    const rawPt = trackFrames.value[i];
+    if (!rawPt || !Number.isFinite(rawPt.f1) || !Number.isFinite(rawPt.f2)) {
       penDown = false;
       continue;
     }
+    const pt = isSpeakerAdapted.value ? adaptVowelPointForSpeaker(rawPt, speakerSpace.value) : rawPt;
     const px = x(pt.f2).toFixed(1);
     const py = y(pt.f1).toFixed(1);
     d += `${penDown ? 'L' : 'M'}${px} ${py}`;
@@ -541,6 +757,22 @@ const hoveredTooltip = computed(() => {
           </button>
         </div>
         <CustomSelect
+          class="vowel-adapt-select"
+          size="sm"
+          aria-label="声纹元音空间归一化模式"
+          title="切换固定参考 Hz、当前声纹自适应偏移 Hz 或 Lobanov Z-score 归一化"
+          :min-menu-width="104"
+          :model-value="adaptationMode"
+          :options="adaptationOptions"
+          @update:model-value="(v) => onAdaptationModeChange(v as VowelAdaptationMode)"
+        />
+        <span
+          v-if="speakerAdaptationBadge"
+          class="metric-chip vowel-adapt-chip"
+          :title="isLobanov ? 'Lobanov (1971) 跨声纹 Z-score 归一化' : '已按当前合成声纹四个角元音 [i, æ, ɑ, u] 实测平移缩放'"
+        >{{ speakerAdaptationBadge }}</span>
+        <CustomSelect
+          v-if="!isLobanov"
           class="vowel-axis-select"
           size="sm"
           aria-label="元音图坐标刻度"
@@ -628,16 +860,16 @@ const hoveredTooltip = computed(() => {
         />
 
         <g class="ticks mono">
-          <g v-for="hz in xTicks" :key="'x' + hz">
-            <path :d="`M${x(hz)} ${PLOT.top}V${PLOT.bottom}`" />
-            <text :x="x(hz)" :y="PLOT.bottom + 11" text-anchor="middle">{{ Math.round(hz) }}</text>
+          <g v-for="val in xTicks" :key="'x' + val">
+            <path :d="`M${xTickPos(val)} ${PLOT.top}V${PLOT.bottom}`" />
+            <text :x="xTickPos(val)" :y="PLOT.bottom + 11" text-anchor="middle">{{ formatTick(val) }}</text>
           </g>
-          <g v-for="hz in yTicks" :key="'y' + hz">
-            <path :d="`M${PLOT.left} ${y(hz)}H${PLOT.right}`" />
-            <text :x="PLOT.left - 5" :y="y(hz) + 3" text-anchor="end">{{ Math.round(hz) }}</text>
+          <g v-for="val in yTicks" :key="'y' + val">
+            <path :d="`M${PLOT.left} ${yTickPos(val)}H${PLOT.right}`" />
+            <text :x="PLOT.left - 5" :y="yTickPos(val) + 3" text-anchor="end">{{ formatTick(val) }}</text>
           </g>
-          <text x="5" y="10">F1 (Hz)</text>
-          <text :x="(PLOT.left + PLOT.right) / 2" y="201" text-anchor="middle">F2 (Hz · 前 → 后)</text>
+          <text x="5" y="10">{{ isLobanov ? 'Z1 (高→低)' : 'F1 (Hz)' }}</text>
+          <text :x="(PLOT.left + PLOT.right) / 2" y="201" text-anchor="middle">{{ isLobanov ? 'Lobanov Z2 (前 → 后)' : (isSpeakerAdapted ? 'F2 (声纹适配 Hz · 前 → 后)' : 'F2 (Hz · 前 → 后)') }}</text>
         </g>
 
         <g clip-path="url(#ipa-vowel-plot-clip)">
@@ -1147,5 +1379,14 @@ const hoveredTooltip = computed(() => {
 
 .live-readout {
   color: var(--accent);
+}
+
+.vowel-adapt-select {
+  min-width: 84px;
+}
+
+.vowel-adapt-chip {
+  font-size: 0.78rem;
+  white-space: nowrap;
 }
 </style>

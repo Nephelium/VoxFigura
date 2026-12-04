@@ -34,6 +34,7 @@ from .phonetics import (
     apply_diacritics_to_phys27,
     default_organ_mask,
     is_ipa_voiced,
+    resolve_voicing_counterpart,
     strip_ipa_diacritics,
     validate_ipa_diacritics,
 )
@@ -107,6 +108,7 @@ class PoseBank:
             self.fallback_poses["sil"] = m27_to_kf26(normalize_m27(m27_sil)).astype(np.float32)
 
     def raw_lookup_kf26(self, ipa_sym: str, is_closure: bool = False) -> np.ndarray:
+        ipa_sym = resolve_voicing_counterpart(ipa_sym)
         if ipa_sym == "sil":
             return self.poses.get("sil", self.fallback_poses["sil"]).copy()
         if is_closure and ipa_sym in self.closure_poses:

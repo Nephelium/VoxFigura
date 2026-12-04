@@ -104,7 +104,8 @@ import { clipFromTextGrid, readTextGridFile } from '@/data/textgrid-alignment';
 import { synthesisGainMode, voiceRenderLabels, type VoiceRenderMode } from '@/data/voice-renderer';
 import { sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
 import { useWorkbenchStore } from '@/stores/workbench';
-import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from '@/data/onboarding-samples';
+import { fetchOnboardingAudioFile, fetchOnboardingTextGrid, ONBOARDING_AUDIO_SLOTS, type OnboardingAudioSlot } from '@/data/onboarding-samples';
+import { cleanTextGridWordLabels } from './m27-session';
 import { M27CurveEditor } from '@/vendor/m27-voice-morph/curve-editor.js';
 import MixerAlignPanel from './MixerAlignPanel.vue';
 import MixerAudioInput from './MixerAudioInput.vue';
@@ -1413,6 +1414,34 @@ function cycleCompareDual() {
   void players[nextIdx].ref!.playAt(t);
 }
 
+async function applyOnboardingDemoTextGrid(
+  target: 'preset' | 'a' | 'b',
+  slot: OnboardingAudioSlot,
+  signal?: AbortSignal,
+): Promise<boolean> {
+  if (!slot.textGridUrl) return false;
+  const raw = await fetchOnboardingTextGrid(slot.textGridUrl, signal);
+  if (!raw || signal?.aborted) return false;
+  try {
+    const grid = cleanTextGridWordLabels(parseTextGridContent(raw));
+    if (target === 'preset') {
+      presetGrid.value = grid;
+    } else {
+      grids.value = {
+        ...grids.value,
+        [target]: { name: `预置标注 · ${target.toUpperCase()}`, grid },
+      };
+      if (grids.value.a && grids.value.b) {
+        align.value = 'transcript';
+        gridError.value = '';
+      }
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
 async function loadDemoSample(target: 'preset' | 'a' | 'b') {
   if (demoBusy.value || working.value || busyInput.value) return;
   demoBusy.value = true;
@@ -1438,7 +1467,10 @@ async function loadDemoSample(target: 'preset' | 'a' | 'b') {
       else if (target === 'a') dualTranscript.value = slot.transcript;
       else dualTranscriptB.value = slot.transcript;
     }
-    statusNote.value = `已载入示例音频：${slot.label}`;
+    const annotated = await applyOnboardingDemoTextGrid(target, slot, controller.signal);
+    statusNote.value = annotated
+      ? `已载入示例音频与预置标注：${slot.label}`
+      : `已载入示例音频：${slot.label}`;
   } finally {
     demoBusy.value = false;
   }
@@ -1689,7 +1721,8 @@ async function handleMixerTourAction(e: Event): Promise<void> {
     }
     await presetInputRef.value?.loadExternalBlob(res.file, slot.label);
     if (slot.transcript.trim()) presetTranscript.value = slot.transcript;
-    store.pushToast(`已载入「${slot.label}」到发声调音台`, 'success', 2600);
+    await applyOnboardingDemoTextGrid('preset', slot, signal);
+    store.pushToast(`已载入「${slot.label}」与预置标注到发声调音台`, 'success', 2600);
     detail?.done?.(true);
     return;
   }
@@ -1713,12 +1746,14 @@ async function handleMixerTourAction(e: Event): Promise<void> {
   if (resA.ok) {
     await dualAInputRef.value?.loadExternalBlob(resA.file, slotA.label);
     if (slotA.transcript.trim()) dualTranscript.value = slotA.transcript;
+    await applyOnboardingDemoTextGrid('a', slotA, signal);
   }
   if (resB.ok) {
     await dualBInputRef.value?.loadExternalBlob(resB.file, slotB.label);
     if (slotB.transcript.trim()) dualTranscriptB.value = slotB.transcript;
+    await applyOnboardingDemoTextGrid('b', slotB, signal);
   }
-  store.pushToast('已载入双人案例音频，可开启器官混合通道并拖动强度曲线', 'success', 2800);
+  store.pushToast('已载入双人案例音频与「春江潮水连海平，海上明月共潮生」预置标注', 'success', 2800);
   detail?.done?.(true);
 }
 

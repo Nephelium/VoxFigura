@@ -39,10 +39,10 @@ export interface StageCaptionFxConfig {
 }
 export const DEFAULT_SUBTITLE_CAPTION_FX: Readonly<StageCaptionFxConfig> = {
   karaokeFill: false,
-  strokeEnabled: false,
-  strokeColor: '#0b1020',
+  strokeEnabled: true,
+  strokeColor: '#090d16',
   shadowEnabled: true,
-  customColors: false,
+  customColors: true,
 };
 export interface SceneOptions {
   overlay?: boolean;
@@ -54,9 +54,9 @@ export interface SceneOptions {
   onTractBounds?: (bounds: StageCaptionBounds[]) => void;
 }
 export const DEFAULT_TRANSFORMS: Record<ActorId, Transform> = {
-  v1: { x: 46, y: 46, scale: 1, opacity: 1 },
+  v1: { x: 25, y: 50, scale: 1.35, opacity: 1 },
   v2: { x: 82, y: 72, scale: .92, opacity: 1 },
-  v3: { x: 50, y: 88, scale: 1, opacity: 1 },
+  v3: { x: 57, y: 69, scale: 1, opacity: 1 },
 };
 export function sourceTime(c: NleClip, t: number) { return t - c.startSmp + c.sourceStartSmp; }
 export function activeClip(clips: readonly NleClip[], track: StageTargetId, t: number) {
@@ -104,12 +104,12 @@ export function readSubtitleCaptionFx(layer: VisualLayer | undefined): StageCapt
   try {
     const parsed = JSON.parse(raw) as Partial<StageCaptionFxConfig>;
     return {
-      karaokeFill: Boolean(parsed.karaokeFill),
-      strokeEnabled: Boolean(parsed.strokeEnabled),
+      karaokeFill: typeof parsed.karaokeFill === 'boolean' ? parsed.karaokeFill : DEFAULT_SUBTITLE_CAPTION_FX.karaokeFill,
+      strokeEnabled: typeof parsed.strokeEnabled === 'boolean' ? parsed.strokeEnabled : DEFAULT_SUBTITLE_CAPTION_FX.strokeEnabled,
       strokeColor: typeof parsed.strokeColor === 'string' && /^#[0-9a-fA-F]{6}$/.test(parsed.strokeColor)
         ? parsed.strokeColor : DEFAULT_SUBTITLE_CAPTION_FX.strokeColor,
       shadowEnabled: parsed.shadowEnabled !== false,
-      customColors: Boolean(parsed.customColors),
+      customColors: typeof parsed.customColors === 'boolean' ? parsed.customColors : DEFAULT_SUBTITLE_CAPTION_FX.customColors,
     };
   } catch {
     return { ...DEFAULT_SUBTITLE_CAPTION_FX };
@@ -117,8 +117,11 @@ export function readSubtitleCaptionFx(layer: VisualLayer | undefined): StageCapt
 }
 
 export function subtitleCaptionFxKeys(cfg: StageCaptionFxConfig): VisualLayerKeyframe[] {
-  const isDefault = !cfg.karaokeFill && !cfg.strokeEnabled && cfg.shadowEnabled && !cfg.customColors
-    && cfg.strokeColor === DEFAULT_SUBTITLE_CAPTION_FX.strokeColor;
+  const isDefault = cfg.karaokeFill === DEFAULT_SUBTITLE_CAPTION_FX.karaokeFill
+    && cfg.strokeEnabled === DEFAULT_SUBTITLE_CAPTION_FX.strokeEnabled
+    && cfg.shadowEnabled === DEFAULT_SUBTITLE_CAPTION_FX.shadowEnabled
+    && cfg.customColors === DEFAULT_SUBTITLE_CAPTION_FX.customColors
+    && cfg.strokeColor.toLowerCase() === DEFAULT_SUBTITLE_CAPTION_FX.strokeColor.toLowerCase();
   return isDefault ? [] : [{ t_smp: 0, frame: JSON.stringify(cfg) }];
 }
 
@@ -128,6 +131,11 @@ export function readSubtitleKaraokeFill(layer: VisualLayer | undefined): boolean
 
 const images = new Map<string, Promise<HTMLImageElement>>();
 const videos = new Map<string, Promise<HTMLVideoElement>>();
+let fontsReadyResolved = false;
+function ensureStageFontsReady(): Promise<unknown> | void {
+  if (fontsReadyResolved || typeof document === 'undefined' || !document.fonts?.ready) return;
+  return document.fonts.ready.then(() => { fontsReadyResolved = true; });
+}
 onSessionMediaUrlReleased(url => {
   images.delete(url);
   const pendingVideo = videos.get(url);
@@ -376,7 +384,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       img: await spriteImage(entry.url),
     }))) : [],
     resolveOfflineVideo(),
-    document.fonts.ready,
+    ensureStageFontsReady(),
   ]);
   if (!isCurrent()) return;
   const ctx = canvas.getContext('2d');

@@ -32,28 +32,31 @@ const emit = defineEmits<{
 }>();
 
 const wb = useWorkbenchStore();
-const configured = computed(() =>
+const llmConfigured = computed(() =>
   Boolean(wb.aiToolsApiKey.value.trim() && wb.aiToolsBaseUrl.value.trim() && wb.aiToolsModel.value.trim()),
 );
 
 const configOpen = ref(false);
+const configMode = ref<'llm' | 'zhida'>('llm');
+const preferredBackend = ref<'llm' | 'zhida'>('llm');
 const heroCompact = ref(false);
 const attachZhidaContext = ref(true);
 
-type Channel = 'kanshan' | 'zhida';
-const channel = ref<Channel>('kanshan');
-const isZhida = computed(() => channel.value === 'zhida');
-const channelName = computed(() => (isZhida.value ? '知乎直答' : '刘看山'));
 const hasSecret = computed(() => Boolean(session.accessSecret.value.trim()));
-const drafts = ref<Record<Channel, string>>({ kanshan: '', zhida: '' });
-const histories = ref<Record<Channel, KanshanUiMessage[]>>({ kanshan: [], zhida: [] });
-const messages = computed(() => histories.value[channel.value]);
-const askInput = computed({
-  get: () => drafts.value[channel.value],
-  set: (value: string) => {
-    drafts.value[channel.value] = value;
-  },
+const effectiveBackend = computed<'llm' | 'zhida'>(() => {
+  if (preferredBackend.value === 'zhida' && hasSecret.value) return 'zhida';
+  if (preferredBackend.value === 'llm' && llmConfigured.value) return 'llm';
+  if (hasSecret.value) return 'zhida';
+  return 'llm';
 });
+const isZhidaActive = computed(() => effectiveBackend.value === 'zhida');
+const configured = computed(() => llmConfigured.value || hasSecret.value);
+
+const zhidaSecretDraft = ref(session.accessSecret.value);
+const zhidaConfigError = ref('');
+
+const askInput = ref('');
+const messages = ref<KanshanUiMessage[]>([]);
 const chatBusy = ref(false);
 const chatStage = ref('');
 const toolSteps = ref<string[]>([]);
@@ -123,21 +126,58 @@ function stopChat(): void {
 
 function clearConversation(): void {
   abortChat();
-  histories.value[channel.value] = [];
+  messages.value = [];
   heroCompact.value = false;
 }
 
-function switchChannel(next: Channel): void {
-  if (channel.value === next) return;
-  if (chatBusy.value) stopChat();
-  configOpen.value = false;
-  channel.value = next;
-  void scrollFeedToBottom();
+function toggleConfigPopover(): void {
+  if (!configOpen.value) {
+    zhidaSecretDraft.value = session.accessSecret.value;
+    zhidaConfigError.value = '';
+    configMode.value = effectiveBackend.value;
+  }
+  configOpen.value = !configOpen.value;
 }
 
 function openModelConfig(): void {
-  switchChannel('kanshan');
+  zhidaSecretDraft.value = session.accessSecret.value;
+  zhidaConfigError.value = '';
+  configMode.value = effectiveBackend.value;
   configOpen.value = true;
+}
+
+function openZhidaConfig(): void {
+  zhidaSecretDraft.value = session.accessSecret.value;
+  zhidaConfigError.value = '';
+  configMode.value = 'zhida';
+}
+
+function onLlmSaved(): void {
+  preferredBackend.value = 'llm';
+  configOpen.value = false;
+}
+
+function saveZhidaSecret(): void {
+  const clean = zhidaSecretDraft.value.trim();
+  if (!clean) {
+    zhidaConfigError.value = '请填写知乎开放平台 Access Secret。';
+    return;
+  }
+  zhidaConfigError.value = '';
+  session.accessSecret.value = clean;
+  preferredBackend.value = 'zhida';
+  configOpen.value = false;
+  wb.pushToast('已配置知乎开放平台 Access Secret，刘看山将通过知乎直答回复', 'success');
+}
+
+function clearZhidaSecret(): void {
+  zhidaSecretDraft.value = '';
+  zhidaConfigError.value = '';
+  session.accessSecret.value = '';
+  if (preferredBackend.value === 'zhida' && llmConfigured.value) {
+    preferredBackend.value = 'llm';
+  }
+  wb.pushToast('已清除当前会话的知乎 Access Secret', 'info');
 }
 
 function buildZhidaContextPrefix(): string {
@@ -173,26 +213,23 @@ async function askZhida(history: KanshanUiMessage[], question: string, signal: A
   });
   const data = await response.json();
   if (!response.ok || typeof data.reply !== 'string') throw new Error(data.hint || '知乎直答未返回回答。');
-  return { reply: data.reply as string, sources: undefined, continuation: undefined };
+  return { reply: data.reply as string, sources: ['知乎直答'], continuation: undefined };
 }
 
 async function sendQuestion(overrideText?: string): Promise<void> {
   const q = (overrideText ?? askInput.value).trim();
   if (!q || chatBusy.value) return;
 
-  if (isZhida.value && !hasSecret.value) {
-    emit('openConnection');
-    return;
-  }
-  if (!isZhida.value && !configured.value) {
-    configOpen.value = true;
+  if (!configured.value) {
+    openModelConfig();
     if (!overrideText) askInput.value = q;
-    wb.pushToast('请先在此配置模型 API Key，即可直接与刘看山对话', 'info', 2600);
+    wb.pushToast('请先在此配置模型 API Key 或知乎 Access Secret，即可与刘看山对话', 'info', 2600);
     return;
   }
 
+  const useZhida = isZhidaActive.value;
   configOpen.value = false;
-  if (!isZhida.value && messages.value.length === 0) {
+  if (messages.value.length === 0) {
     heroCompact.value = true;
   }
   const priorHistory = [...messages.value];
@@ -206,12 +243,12 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   activeAbort = ctrl;
   chatBusy.value = true;
   toolSteps.value = [];
-  chatStage.value = channelName.value + '正在回答…';
+  chatStage.value = useZhida ? '刘看山正在通过知乎直答回答…' : '刘看山正在回答…';
   session.exploreKanshanMood.value = 'computer';
   void scrollFeedToBottom();
 
   try {
-    const { reply, sources, continuation } = isZhida.value
+    const { reply, sources, continuation } = useZhida
       ? await askZhida(priorHistory, q, ctrl.signal)
       : await runKanshanChatTurn({
           history: priorHistory,
@@ -243,7 +280,7 @@ async function sendQuestion(overrideText?: string): Promise<void> {
     session.exploreKanshanMood.value = 'greet';
   } catch (err) {
     if (ctrl.signal.aborted) return;
-    const errMsg = err instanceof Error ? err.message : channelName.value + '请求失败，请检查连接。';
+    const errMsg = err instanceof Error ? err.message : '刘看山请求失败，请检查连接。';
     messages.value.push({
       id: `e_${msgSeq++}`,
       role: 'assistant',
@@ -271,7 +308,7 @@ function copyMessage(text: string): void {
 
 function retryFromMessage(index: number): void {
   if (chatBusy.value) return;
-  const list = histories.value[channel.value];
+  const list = messages.value;
   // Find the preceding user prompt for this assistant/error message
   let userIdx = -1;
   for (let i = index - 1; i >= 0; i--) {
@@ -282,7 +319,7 @@ function retryFromMessage(index: number): void {
   }
   if (userIdx === -1) return;
   const prompt = list[userIdx].text;
-  histories.value[channel.value] = list.slice(0, userIdx);
+  messages.value = list.slice(0, userIdx);
   void sendQuestion(prompt);
 }
 
@@ -310,7 +347,6 @@ function onInputKeydown(ev: KeyboardEvent): void {
 
 function ask(prompt: string): void {
   if (!prompt.trim()) return;
-  if (isZhida.value) switchChannel('kanshan');
   void sendQuestion(prompt);
 }
 
@@ -324,9 +360,9 @@ onBeforeUnmount(() => {
   activeAbort?.abort();
 });
 
-watch(session.accessSecret, () => {
-  if (isZhida.value && chatBusy.value) abortChat();
-  histories.value.zhida = [];
+watch(session.accessSecret, (next) => {
+  zhidaSecretDraft.value = next;
+  if (isZhidaActive.value && chatBusy.value) abortChat();
 });
 
 defineExpose({ openModelConfig, ask });
@@ -335,13 +371,9 @@ defineExpose({ openModelConfig, ask });
 <template>
   <section class="kanshan-dock">
     <div class="kanshan-chat-bar">
-      <div class="seg control-seg sm" role="group" aria-label="对话助手">
-        <button type="button" :class="{ active: !isZhida }" :aria-pressed="!isZhida" @click="switchChannel('kanshan')">
-          刘看山
-        </button>
-        <button type="button" :class="{ active: isZhida }" :aria-pressed="isZhida" @click="switchChannel('zhida')">
-          知乎直答
-        </button>
+      <div class="kanshan-bar-heading">
+        <strong>刘看山</strong>
+        <span v-if="isZhidaActive" class="kanshan-mode-tag">知乎直答</span>
       </div>
       <div class="chat-bar-right">
         <button
@@ -353,30 +385,63 @@ defineExpose({ openModelConfig, ask });
         >
           清空对话
         </button>
-        <button v-if="isZhida" type="button" class="btn sm" @click="emit('openConnection')">
-          {{ hasSecret ? '已配凭据' : '连接配置' }}
-        </button>
         <button
-          v-else
           type="button"
           class="btn sm"
           :class="{ active: configOpen }"
-          @click="configOpen = !configOpen"
+          @click="toggleConfigPopover"
         >
           <i :class="configured ? 'dot-ok' : 'dot-warn'" style="margin-right: 4px" />
-          <span>{{ configured ? '已连模型' : '配置 API' }}</span>
+          <span>{{ isZhidaActive ? '已连知乎直答' : llmConfigured ? '已连模型' : '配置 API' }}</span>
         </button>
       </div>
     </div>
 
     <div v-if="configOpen" class="kanshan-config-pop">
-      <ModelConnection @saved="configOpen = false" />
+      <ModelConnection
+        :external-mode="configMode === 'zhida'"
+        @choose-preset="configMode = 'llm'"
+        @saved="onLlmSaved"
+      >
+        <template #before-custom>
+          <button
+            type="button"
+            :class="{ active: configMode === 'zhida' }"
+            @click="openZhidaConfig"
+          >
+            知乎直答
+          </button>
+        </template>
+        <template #external-panel>
+          <form class="zhida-config-form" @submit.prevent="saveZhidaSecret">
+            <label>
+              <span>知乎开放平台 Access Secret</span>
+              <input
+                v-model="zhidaSecretDraft"
+                class="inp mono"
+                type="password"
+                autocomplete="off"
+                spellcheck="false"
+                placeholder="填写知乎开放平台个人 Access Secret"
+              />
+            </label>
+            <p class="muted zhida-config-note">
+              填写个人 Access Secret 后，刘看山即可直接使用「知乎直答」接口回答（凭据同步用于左侧知乎检索与正文授权，仅留存当前会话内存）。
+            </p>
+            <p v-if="zhidaConfigError" class="zhida-config-error" role="alert">{{ zhidaConfigError }}</p>
+            <div class="zhida-config-actions">
+              <button class="btn primary sm" type="submit">保存并启用</button>
+              <button v-if="hasSecret" class="btn sm" type="button" @click="clearZhidaSecret">清除凭据</button>
+            </div>
+          </form>
+        </template>
+      </ModelConnection>
     </div>
 
     <!-- Scrollable Inline Conversation Feed -->
     <div ref="feedRef" class="kanshan-chat-feed selectable" @click="onFeedClick">
       <!-- Liu Kanshan Hero Bar (collapsible into compact strip once chatting) -->
-      <div v-if="!isZhida" class="kanshan-hero-bar" :class="{ 'is-compact': heroCompact }">
+      <div class="kanshan-hero-bar" :class="{ 'is-compact': heroCompact }">
         <div class="kanshan-stage" :class="{ 'is-compact': heroCompact }">
           <div class="kanshan-halo" aria-hidden="true" />
           <button
@@ -436,7 +501,7 @@ defineExpose({ openModelConfig, ask });
       </div>
 
       <!-- Zhida Context Attachment Bar -->
-      <div v-if="isZhida" class="zhida-ctx-bar">
+      <div v-if="isZhidaActive" class="zhida-ctx-bar">
         <label class="zhida-ctx-toggle">
           <input v-model="attachZhidaContext" type="checkbox" />
           <span>提问时附带当前探索主题与阅读摘录</span>
@@ -447,16 +512,14 @@ defineExpose({ openModelConfig, ask });
         <div class="kanshan-empty-guide">
           <p class="muted">
             {{
-              isZhida
-                ? hasSecret
-                  ? '使用个人知乎直答额度提问，回答中的 [IPA] 和知乎链接可直接联动左中两栏。'
-                  : '在连接配置中应用个人 Access Secret 后即可使用知乎直答。'
+              isZhidaActive
+                ? '刘看山当前使用个人知乎直答额度回答，回复中的 [IPA] 和知乎链接可直接联动左中两栏。'
                 : '可以问当前发音，也可以查询知乎讨论和项目资料；回答中的 [IPA] 与知乎链接可直接联动。'
             }}
           </p>
           <div class="starter-list">
             <button
-              v-for="sp in isZhida ? zhidaStarterPrompts : starterPrompts"
+              v-for="sp in isZhidaActive ? zhidaStarterPrompts : starterPrompts"
               :key="sp"
               type="button"
               class="btn sm starter-choice"
@@ -476,7 +539,7 @@ defineExpose({ openModelConfig, ask });
           :class="[msg.role === 'user' ? 'is-user' : 'is-kanshan', { 'is-error': msg.error }]"
         >
           <div v-if="msg.role === 'assistant'" class="msg-author-row">
-            <span class="msg-author-badge">{{ channelName }}</span>
+            <span class="msg-author-badge">刘看山</span>
             <span v-for="src in msg.sources ?? []" :key="src" class="msg-source-chip">
               {{ src }}
             </span>
@@ -516,7 +579,7 @@ defineExpose({ openModelConfig, ask });
       <div v-if="chatBusy" class="chat-busy-block" role="status">
         <div class="chat-busy-row">
           <span class="busy-dot" />
-          <span class="muted">{{ chatStage || channelName + '正在思考…' }}</span>
+          <span class="muted">{{ chatStage || '刘看山正在思考…' }}</span>
           <button type="button" class="btn sm" style="margin-left: auto" @click="stopChat">停止</button>
         </div>
         <div v-if="toolSteps.length" class="tool-step-list">
@@ -529,15 +592,15 @@ defineExpose({ openModelConfig, ask });
     <div class="kanshan-composer">
       <textarea
         v-model="askInput"
-        :aria-label="'向' + channelName + '提问'"
+        aria-label="向刘看山提问"
         rows="2"
         class="inp kanshan-textarea"
         :placeholder="
-          isZhida
-            ? '向知乎直答提问（回车发送，Shift+回车换行）…'
-            : configured
+          isZhidaActive
+            ? '向刘看山提问（当前使用知乎直答；回车发送，Shift+回车换行）…'
+            : llmConfigured
               ? '向刘看山提问（回车发送，Shift+回车换行；可查知乎与本地知识库）…'
-              : '先点击上方「配置 API」，即可在此与刘看山直接对话…'
+              : '先点击上方「配置 API」（支持 OpenAI / DeepSeek / 知乎直答），即可在此与刘看山直接对话…'
         "
         @keydown="onInputKeydown"
       />
@@ -772,6 +835,62 @@ defineExpose({ openModelConfig, ask });
   flex-wrap: wrap;
   gap: 6px;
   flex: none;
+}
+
+.kanshan-bar-heading {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.916667rem;
+  color: var(--text);
+}
+
+.kanshan-mode-tag {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--selected) 52%, var(--panel));
+  color: var(--accent);
+}
+
+.zhida-config-form {
+  display: grid;
+  gap: 10px;
+  width: 100%;
+  color: var(--text);
+}
+
+.zhida-config-form label {
+  display: grid;
+  gap: 5px;
+  font-weight: 600;
+  font-size: 0.916667rem;
+}
+
+.zhida-config-form input {
+  width: 100%;
+  min-width: 0;
+  height: 32px;
+  font-weight: 400;
+}
+
+.zhida-config-note {
+  margin: 0;
+  font-size: 0.85rem;
+  line-height: 1.5;
+}
+
+.zhida-config-error {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--danger);
+}
+
+.zhida-config-actions {
+  display: flex;
+  gap: 8px;
 }
 
 .chat-bar-right {

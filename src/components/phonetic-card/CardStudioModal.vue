@@ -27,12 +27,9 @@ import {
 import { samplePair } from './samples';
 import * as session from './session';
 import CardModuleGallery from './card/CardModuleGallery.vue';
-import CardLayoutTreeMap from './card/CardLayoutTreeMap.vue';
 import {
-  CARD_MODULES,
   CARD_MODULE_MAP,
   adaptTreeToAspect,
-  assignModuleToLeaf,
   buildAutoLayoutTree,
   cloneLayoutTree,
   detectDropZone,
@@ -49,7 +46,6 @@ import {
   resizeSplitAtGutter,
   setGridRowColCount,
   setGridRowCount,
-  setSplitChildRatio,
   splitLeafInTree,
   stripEmptyLeaves,
   type CardDockZone,
@@ -339,11 +335,6 @@ const activeLeafContext = computed(() => {
 
 const activeLeafId = computed(() => activeLeafContext.value?.leafId ?? null);
 
-const slotModuleOptions: SelectOption<string>[] = [
-  { value: '', label: '留白空槽（导出时保留留白）' },
-  ...CARD_MODULES.map((m) => ({ value: m.id, label: `${m.shortTitle} · ${m.sourcePage}` })),
-];
-
 const subPaneDirOptions: ReadonlyArray<{ id: SubPaneDirection; label: string }> = [
   { id: 'auto', label: '自动适配' },
   { id: 'row', label: '横向排列' },
@@ -367,15 +358,6 @@ function onChangeRowCols(rowIndex: number, cols: number): void {
   userCustomizedModules.value = true;
   pendingAspectReflow.value = false;
   layoutTree.value = setGridRowColCount(layoutTree.value, rowIndex, cols);
-}
-
-function onChangeActiveSplitRatio(dir: 'row' | 'col', pct: number): void {
-  const ctx = activeLeafContext.value;
-  const targetSplit = dir === 'row' ? ctx?.rowSplit : ctx?.colSplit;
-  if (!targetSplit) return;
-  pushHistoryDebounced('调整分栏占比');
-  userCustomizedModules.value = true;
-  layoutTree.value = setSplitChildRatio(layoutTree.value, targetSplit.splitId, targetSplit.childIndex, pct / 100);
 }
 
 function onSplitActiveLeaf(dir: 'row' | 'col'): void {
@@ -407,16 +389,6 @@ function onStripAllEmptySlots(): void {
   pushHistorySnapshot('清除全部留白空槽');
   userCustomizedModules.value = true;
   layoutTree.value = stripEmptyLeaves(layoutTree.value);
-}
-
-function onAssignSelectedCellModule(rawMod: string): void {
-  const leafId = activeLeafId.value;
-  if (!leafId) return;
-  pushHistorySnapshot('更换槽位模块');
-  userCustomizedModules.value = true;
-  const nextMod = rawMod ? (rawMod as CardModuleId) : null;
-  layoutTree.value = assignModuleToLeaf(layoutTree.value, leafId, nextMod);
-  selectedModuleId.value = nextMod;
 }
 
 function toggleModule(id: CardModuleId): void {
@@ -481,9 +453,9 @@ function matchCurrentWorkspaceModules(): void {
   syncDurationToSource();
 }
 
-// 3. Card Design, Header Default-Off Auto-Fill & Mascot Options
+// 3. Card Design, Header Default-On Auto-Fill & Mascot Options
 const titleOverride = ref('');
-const mascotEnabled = ref(false);
+const mascotEnabled = ref(Boolean(stickers?.items.length));
 const mascotStickerId = ref(stickers?.items[0]?.id ?? '');
 const mascotUseAnimated = ref(true);
 
@@ -522,7 +494,7 @@ const design = reactive<CardDesignOptions>({
     pressure: true,
     waveform: false,
   },
-  showHeader: false,
+  showHeader: true,
   showTechFootnote: true,
   titleScale: 1,
   textScale: 1,
@@ -584,9 +556,6 @@ function computeSuggestedTitle(): string {
 function onToggleShowHeader(checked: boolean): void {
   pushHistorySnapshot(checked ? '开启顶部标题栏' : '关闭顶部标题栏');
   design.showHeader = checked;
-  if (checked && !titleOverride.value.trim()) {
-    titleOverride.value = computeSuggestedTitle();
-  }
 }
 
 function fillSuggestedTitle(): void {
@@ -663,9 +632,6 @@ function loadUserCardPreset(): void {
     if (typeof saved.font === 'string') design.font = saved.font as CardFontId;
     if (typeof saved.showHeader === 'boolean') {
       design.showHeader = saved.showHeader;
-      if (saved.showHeader && !titleOverride.value.trim()) {
-        titleOverride.value = computeSuggestedTitle();
-      }
     }
     if (typeof saved.showTechFootnote === 'boolean') design.showTechFootnote = saved.showTechFootnote;
     if (typeof saved.titleScale === 'number') design.titleScale = saved.titleScale;
@@ -1321,6 +1287,7 @@ async function renderCardFrameToCanvas(
   const metricsB = compare ? (dyn.metricsOverrideB ?? parseMetricsFromSnapshot(stateB, dyn.paramsB)) : null;
 
   const explicitTitle = titleOverride.value.trim();
+  const resolvedTitle = explicitTitle || (design.showHeader ? computeSuggestedTitle() : '');
   const isExploreSource = resolvedPlaybackId.value === 'explore';
   const ipaHeader = compare
     ? [session.exploreIpaLabel.value, session.exploreCompareIpaB.value].filter(Boolean).join('  /  ')
@@ -1350,7 +1317,7 @@ async function renderCardFrameToCanvas(
     hideEmptyPlaceholders: isFinalExport,
     design,
     compare,
-    title: explicitTitle,
+    title: resolvedTitle,
     ipaHeader,
     activeSymbol: dyn.activeSymbol,
     vowelSymbolA: dyn.vowelSymbolA,
@@ -2032,7 +1999,7 @@ function onCardTourAction(ev: Event): void {
     const nextState = !design.showHeader;
     onToggleShowHeader(nextState);
     wb.pushToast(
-      nextState ? '已勾选顶部标题栏并自动带出当前词条，随时可按 Ctrl+Z 还原。' : '已收起顶部标题栏。',
+      nextState ? '已开启顶部标题栏，留空时自动显示当前内容文字。' : '已收起顶部标题栏。',
       'info',
     );
     void nextTick(() => {
@@ -2162,11 +2129,7 @@ watch(
 watch(
   () => session.exploreActiveCaseId.value,
   () => {
-    if (design.showHeader) {
-      titleOverride.value = computeSuggestedTitle();
-    } else {
-      titleOverride.value = '';
-    }
+    titleOverride.value = '';
   },
 );
 
@@ -2707,16 +2670,6 @@ onBeforeUnmount(() => {
                     </span>
                   </legend>
 
-                  <!-- 1:1 Interactive Nested Tree Miniature Map -->
-                  <div v-if="layoutTree" class="tree-map-frame">
-                    <CardLayoutTreeMap
-                      :node="layoutTree"
-                      :selected-leaf-id="activeLeafId"
-                      @select="selectGridCell"
-                    />
-                  </div>
-                  <div v-else class="tree-map-empty muted">画布为空，点击下方行数或从左侧点选模块添加</div>
-
                   <!-- Quick Row Count / Equalize -->
                   <div class="grid-top-bar">
                     <span class="muted">规整行数</span>
@@ -2760,83 +2713,8 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                   <small v-else-if="isNestedTree" class="muted hint-line">
-                    当前为嵌套分栏，可在上方结构图点选任意槽位直接拆分或调节宽高占比，无需拍平。
+                    当前为嵌套分栏，可直接在画布内拖拽分栏边线调节宽高占比，或点上方「均分」恢复规整网格。
                   </small>
-
-                  <!-- Active Slot Nested-Safe Inspector -->
-                  <div v-if="activeLeafContext" class="grid-selected-editor">
-                    <div class="sel-head-row">
-                      <strong>
-                        {{
-                          activeLeafContext.moduleId
-                            ? CARD_MODULE_MAP.get(activeLeafContext.moduleId)?.shortTitle
-                            : '留白空槽'
-                        }}
-                      </strong>
-                      <div class="sel-split-actions">
-                        <button
-                          type="button"
-                          class="btn xs"
-                          title="将当前槽位左右一分为二，右侧新增留白空槽"
-                          @click="onSplitActiveLeaf('row')"
-                        >
-                          左右拆格
-                        </button>
-                        <button
-                          type="button"
-                          class="btn xs"
-                          title="将当前槽位上下一分为二，下方新增留白空槽"
-                          @click="onSplitActiveLeaf('col')"
-                        >
-                          上下拆格
-                        </button>
-                        <button
-                          type="button"
-                          class="btn xs icon-only"
-                          title="移除当前槽位"
-                          aria-label="移除当前槽位"
-                          @click="onRemoveLeafSlot(activeLeafContext.leafId)"
-                        >
-                          <IconSvg name="trash" :size="11" />
-                        </button>
-                      </div>
-                    </div>
-
-                    <label>
-                      <span>槽位展示模块</span>
-                      <CustomSelect
-                        size="xs"
-                        :model-value="activeLeafContext.moduleId ?? ''"
-                        :options="slotModuleOptions"
-                        @update:model-value="(v) => onAssignSelectedCellModule(String(v))"
-                      />
-                    </label>
-
-                    <CompactSlider
-                      v-if="activeLeafContext.rowSplit && activeLeafContext.rowSplit.siblingCount >= 2"
-                      label="所在水平分栏宽占比"
-                      :model-value="Math.round(activeLeafContext.rowSplit.ratio * 100)"
-                      :min="12"
-                      :max="88"
-                      :step="1"
-                      :decimals="0"
-                      unit="%"
-                      :default-value="Math.round(100 / activeLeafContext.rowSplit.siblingCount)"
-                      @update:model-value="(v) => onChangeActiveSplitRatio('row', v)"
-                    />
-                    <CompactSlider
-                      v-if="activeLeafContext.colSplit && activeLeafContext.colSplit.siblingCount >= 2"
-                      label="所在垂直分栏高占比"
-                      :model-value="Math.round(activeLeafContext.colSplit.ratio * 100)"
-                      :min="12"
-                      :max="88"
-                      :step="1"
-                      :decimals="0"
-                      unit="%"
-                      :default-value="Math.round(100 / activeLeafContext.colSplit.siblingCount)"
-                      @update:model-value="(v) => onChangeActiveSplitRatio('col', v)"
-                    />
-                  </div>
                 </fieldset>
 
                 <fieldset>
@@ -2912,7 +2790,7 @@ onBeforeUnmount(() => {
                       type="checkbox"
                       @change="onToggleShowHeader(($event.target as HTMLInputElement).checked)"
                     />
-                    <span>显示顶部标题栏（勾选自动带入当前词条）</span>
+                    <span>显示顶部标题栏（留空自动显示当前内容文字）</span>
                   </label>
                   <template v-if="design.showHeader">
                     <div class="title-input-row">
@@ -2920,7 +2798,7 @@ onBeforeUnmount(() => {
                         v-model="titleOverride"
                         class="inp"
                         maxlength="84"
-                        placeholder="输入卡片主标题"
+                        placeholder="留空自动显示合成/输入文字，或输入自定义标题"
                       />
                       <button
                         type="button"
@@ -2940,7 +2818,6 @@ onBeforeUnmount(() => {
                       :decimals="0"
                       unit="%"
                       :default-value="100"
-                      :disabled="!titleOverride.trim()"
                       @update:model-value="(v) => { pushHistoryDebounced('调整标题字号'); design.titleScale = Number((v / 100).toFixed(2)); }"
                     />
                   </template>
@@ -3886,22 +3763,6 @@ onBeforeUnmount(() => {
   line-height: 1.4;
 }
 
-.tree-map-frame {
-  height: 122px;
-  padding: 6px;
-  border-radius: var(--r-ctrl);
-  border: var(--border-w, 1px) solid var(--panel-border);
-  background: color-mix(in srgb, var(--app) 68%, var(--panel));
-}
-
-.tree-map-empty {
-  padding: 18px 10px;
-  text-align: center;
-  border-radius: var(--r-ctrl);
-  border: 1px dashed var(--panel-border);
-  font-size: 0.8rem;
-}
-
 .grid-top-bar {
   display: flex;
   align-items: center;
@@ -3941,30 +3802,6 @@ onBeforeUnmount(() => {
 .grid-col-pills {
   display: inline-flex;
   gap: 3px;
-}
-
-.grid-selected-editor {
-  padding: 8px 9px;
-  border-radius: var(--r-ctrl);
-  border: 1px solid color-mix(in srgb, var(--accent) 42%, var(--panel-border));
-  background: color-mix(in srgb, var(--selected) 34%, var(--panel));
-  display: grid;
-  gap: 7px;
-}
-
-.sel-head-row {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-  font-size: 0.8125rem;
-  color: var(--accent);
-}
-
-.sel-split-actions {
-  display: inline-flex;
-  align-items: center;
-  gap: 4px;
 }
 
 .swatch-preview-strip {

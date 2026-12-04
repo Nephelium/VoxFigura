@@ -56,6 +56,7 @@ dist/
 dist-public/
 dist-public-engine/
 dist-hackathon/
+dist-hackathon-web/
 dist-friends/
 build/
 src-tauri/target/

@@ -30,6 +30,7 @@ interface StoredVoiceDraft {
   midiLyrics?: { sample: number; text: string }[];
   muted?: boolean;
   solo?: boolean;
+  hidden?: boolean;
   gain?: number;
   locked?: boolean;
   lyrics: string;
@@ -170,10 +171,12 @@ import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSyn
 import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
+import { localModelsRevision } from '@/data/local-models';
 import {
   resolveSpeakerReferenceAudio,
   speakerReferenceId,
   speakerReferenceLabelById,
+  speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
 import { voicePlaybackGain } from '@/data/voice-playback-gain';
 import { getFullPoseForIpa, splitIpaToPhonemes } from '@/components/research/research-utils';
@@ -778,6 +781,7 @@ function selectInstrument(value: string | number) {
   editArranger('设置本轨音色', () => {
     active.value.interludeInstrument = next;
     active.value.midiProgram = instrumentPrograms[next];
+    active.value.instrumentRegions = undefined;
     instrument.value = next;
   });
 }
@@ -790,7 +794,7 @@ const pitchTool = ref<PitchTool>('notes');
 const pencil = ref(false);
 const lyricPencil = ref(false);
 const rangeLyrics = ref(false);
-const verticalPencil = ref(false);
+const verticalPencil = ref(true);
 const verticalInstrumentPencil = ref(true);
 const pencilChangesPitch = computed({
   get: () => (lyricPencil.value ? verticalPencil.value : verticalInstrumentPencil.value),
@@ -1396,6 +1400,8 @@ function serializeDraftForProject(draft: StoredArrangerDraft): Record<string, un
 
 const UNLOCKED_OPERATIONS = new Set([
   '切换轨道锁定',
+  '切换轨道显隐',
+  '复制轨道',
   '启用或静音轨道',
   '切换轨道独奏',
   '调整轨道音量',
@@ -1743,10 +1749,11 @@ const trackRows = computed(() => parts.value.map((part, index) => {
   const source = part.midiSource;
   const program = part.midiProgram ?? source?.program ?? instrumentPrograms[part.interludeInstrument ?? 'piano'];
   const timbre = instruments.find((option) => option.value === (part.interludeInstrument ?? instrument.value))?.label ?? '钢琴';
-  const sung = timeline.notes.length
+  const isPureVocal = inferTrackKind(part) === 'vocal' && !part.instrumentRegions?.length;
+  const sung = isPureVocal || (timeline.notes.length
     ? timeline.notes.some((note) => !note.instrumental)
-    : inferTrackKind(part) === 'vocal';
-  const instrumental = timeline.notes.some((note) => note.instrumental);
+    : inferTrackKind(part) === 'vocal');
+  const instrumental = !isPureVocal && timeline.notes.some((note) => note.instrumental);
   const channel = source ? `通道 ${source.channel}` : '自动通道';
   const gm = `${gmProgramNames[program]} #${program + 1}`;
   const type = sung ? (instrumental ? `人声 + ${timbre}` : '人声') : source?.channel === 10 ? '鼓轨' : timbre;
@@ -1758,7 +1765,7 @@ const trackRows = computed(() => parts.value.map((part, index) => {
 const activeColor = computed(() => trackColor(Math.max(0, parts.value.findIndex((p) => p.id === activeId.value))));
 
 const ghostNotes = computed(() => parts.value.flatMap((part, index) => {
-  if (part === active.value || ((!allTracks.value || rangeLyrics.value) && part !== referencePart.value)) return [];
+  if (part === active.value || part.hidden || ((!allTracks.value || rangeLyrics.value) && part !== referencePart.value)) return [];
   return trackTimelines.value.get(part.id)!.notes.map((n) => ({ ...n, overlayTrack: part.id, overlayColor: trackColor(index) }));
 }));
 
@@ -1766,13 +1773,30 @@ const referenceOptions = computed(() => [
   { value: '', label: '无（用本轨）' },
   ...parts.value.filter((p) => p !== active.value).map((p) => ({ value: p.id, label: p.midiTrackName || p.name })),
 ]);
-const divisionOptions = [4, 8, 12, 16, 24, 32].map((value) => ({
+const divisionOptions = [4, 8, 12, 16, 24, 32, 48, 64, 128, 0].map((value) => ({
   value,
-  label: value === 12 ? '1/8 三连音' : value === 24 ? '1/16 三连音' : `1/${value}`,
+  label: value === 0
+    ? '自由'
+    : value === 12
+      ? '1/8 三连音'
+      : value === 24
+        ? '1/16 三连音'
+        : value === 48
+          ? '1/32 三连音'
+          : `1/${value}`,
 }));
 const visibleEndSmp = computed(() => ghostNotes.value.reduce((end, n) => Math.max(end, n.endSmp), timing.value.endSmp));
 const referenceBeats = computed(() => referencePart.value?.beatMap);
-const pencilBeatMap = computed(() => active.value.beatMap ?? (!timing.value.notes.length ? referenceBeats.value : undefined));
+const sharedBeatSource = computed(() => {
+  if (active.value.beatMap?.length) return active.value;
+  if (referencePart.value?.beatMap?.length) return referencePart.value;
+  return parts.value.find((p) => p !== active.value && p.beatMap?.length);
+});
+const pencilBeatMap = computed(() => sharedBeatSource.value?.beatMap);
+const activeMeters = computed(() => {
+  if (active.value.beatMap?.length || active.value.events.length) return active.value.meters;
+  return sharedBeatSource.value?.meters ?? active.value.meters;
+});
 const fitTranspose = ref(0);
 
 const unboundLyrics = computed(() => active.value.rows.filter((r) => !r.instrumental && !active.value.events.some((n) => n.lyricId === r.id)));
@@ -2191,7 +2215,13 @@ function addInstrumentPart() {
   editArranger('新建乐器轨', () => {
     let idx = 1;
     while (parts.value.some((p) => p.name === `乐器轨 ${idx}`)) idx++;
-    const part = newEventPart(`乐器轨 ${idx}`, 'instrument');
+    const inheritedBeatMap = pencilBeatMap.value?.map((b) => ({ ...b }));
+    const inheritedMeters = activeMeters.value?.map((m) => ({ ...m }));
+    const part: VoiceDraft = {
+      ...newEventPart(`乐器轨 ${idx}`, 'instrument'),
+      ...(inheritedBeatMap?.length ? { beatMap: inheritedBeatMap } : {}),
+      ...(inheritedMeters?.length ? { meters: inheritedMeters } : {}),
+    };
     parts.value.push(part);
     selectPart(part);
     lyricsOpen.value = false;
@@ -2203,14 +2233,51 @@ function addVocalPart() {
   editArranger('新建人声轨', () => {
     let idx = 1;
     while (parts.value.some((p) => p.id === `part-${idx}` || p.name === `人声轨 ${idx}`)) idx++;
+    const inheritedBeatMap = pencilBeatMap.value?.map((b) => ({ ...b }));
+    const inheritedMeters = activeMeters.value?.map((m) => ({ ...m }));
     const part: VoiceDraft = {
       ...newEventPart(`人声轨 ${idx}`, 'vocal'),
       id: `part-${idx}`,
+      ...(inheritedBeatMap?.length ? { beatMap: inheritedBeatMap } : {}),
+      ...(inheritedMeters?.length ? { meters: inheritedMeters } : {}),
     };
     parts.value.push(part);
     selectPart(part);
     lyricsOpen.value = true;
+    pencil.value = false;
+    lyricPencil.value = false;
   });
+  store.pushToast('已新建人声轨：请先在左侧输入并点击「解析歌词」，再在钢琴卷帘画音符', 'info', 3600);
+  void nextTick(() => {
+    const el = document.getElementById('arranger-lyrics');
+    if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.focus();
+  });
+}
+
+function duplicatePart(source: VoiceDraft) {
+  let duplicated: VoiceDraft | null = null;
+  editArranger('复制轨道', () => {
+    const baseName = (source.midiTrackName || source.name || '轨道').replace(/\s*\(副本(?:\s*\d+)?\)\s*$/u, '');
+    let copyName = `${baseName} (副本)`;
+    let suffix = 2;
+    while (parts.value.some((p) => (p.midiTrackName || p.name) === copyName)) {
+      copyName = `${baseName} (副本 ${suffix++})`;
+    }
+    const copy = cloneVoiceDraft(source);
+    copy.id = crypto.randomUUID();
+    copy.name = copyName;
+    if (copy.midiTrackName) copy.midiTrackName = copyName;
+    copy.solo = false;
+    copy.locked = false;
+    const insertAt = Math.max(0, parts.value.indexOf(source) + 1);
+    parts.value.splice(insertAt, 0, copy);
+    duplicated = copy;
+    selectPart(copy);
+    mirrorPrimaryPartToProjectClip();
+  });
+  if (duplicated) {
+    store.pushToast(`已复制轨道「${(duplicated as VoiceDraft).name}」`, 'success', 2200);
+  }
 }
 
 let scoreImportRequest = 0;
@@ -2264,7 +2331,8 @@ async function confirmSinging() {
     if (!alive) return;
     const formatLabel = result.format === 'svp' ? 'SVP' : 'VSQX';
     editArranger(`导入 ${formatLabel} 歌声工程`, () => {
-      if (parts.value.every(isEmptyPart) && result.bpm >= 40 && result.bpm <= 240) bpm.value = result.bpm;
+      const noScoredNotes = parts.value.every((p) => p.events.length === 0);
+      if (noScoredNotes && result.bpm >= 40 && result.bpm <= 240) bpm.value = result.bpm;
       const imported = result.parts.map((p) => {
         const base: VoiceDraft = {
           ...newEventPart(p.name, 'vocal'),
@@ -2280,6 +2348,14 @@ async function confirmSinging() {
         base.appliedScoreEditor = fmt.full;
         return base;
       });
+      if (noScoredNotes && imported[0]?.beatMap?.length) {
+        const sharedMap = imported[0].beatMap;
+        const sharedMeters = imported[0].meters;
+        for (const p of parts.value) {
+          p.beatMap = sharedMap.map((b) => ({ ...b }));
+          if (sharedMeters?.length) p.meters = sharedMeters.map((m) => ({ ...m }));
+        }
+      }
       parts.value.push(...imported);
       selectPart(imported.find((p) => p.events.length) ?? imported[0]);
       lyricsOpen.value = true;
@@ -2304,10 +2380,16 @@ function confirmMidi() {
   const result = pendingMidi.value;
   if (!result || !importIndexes.value.length) return;
   editArranger('导入 MIDI 轨道', () => {
-    const empty = parts.value.every(isEmptyPart);
-    if (empty && result.bpm >= 40 && result.bpm <= 240) bpm.value = result.bpm;
+    const noScoredNotes = parts.value.every((p) => p.events.length === 0);
+    if (noScoredNotes && result.bpm >= 40 && result.bpm <= 240) bpm.value = Math.round(result.bpm);
+    const shiftedBeatMap = result.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
+    if (noScoredNotes) {
+      for (const p of parts.value) {
+        p.beatMap = shiftedBeatMap.map((b) => ({ ...b }));
+        p.meters = result.meters.map((m) => ({ ...m }));
+      }
+    }
     const imported = result.parts.filter((_, i) => importIndexes.value.includes(i)).map((source) => {
-      const shiftedBeatMap = result.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
       const shiftedEvents = source.notes.map((n) => ({ ...n, startSmp: n.startSmp + leadingSmp, endSmp: n.endSmp + leadingSmp }));
       const part: VoiceDraft = {
         ...newEventPart(source.name, 'instrument'),
@@ -2317,8 +2399,8 @@ function confirmMidi() {
         midiSource: { channel: source.channel, program: source.program },
         muted: source.channel === 10,
         interludeInstrument: source.instrument,
-        meters: result.meters,
-        beatMap: shiftedBeatMap,
+        meters: result.meters.map((m) => ({ ...m })),
+        beatMap: shiftedBeatMap.map((b) => ({ ...b })),
         events: shiftedEvents,
       };
       const fmt = formatEventsAsNotation(part.events, part.rows, tonic.value, bpm.value, notation.value, leadingSmp, part.beatMap);
@@ -2374,7 +2456,22 @@ function validLyricPosition(row: LyricRow, spans: readonly NoteSpan[], events: r
 
 function createNotes(spans: NoteSpan[]) {
   if (active.value.locked || !spans.length) return;
-  const bindLyric = lyricPencil.value && Boolean(nextLyric.value);
+  if (isVocalTrack.value) {
+    if (!active.value.rows.length || isLyricsDirty.value) {
+      lyricsOpen.value = true;
+      store.pushToast('人声轨请先在左侧输入歌词并点击「解析歌词」，再画音符', 'warning', 3200);
+      void nextTick(() => {
+        const el = document.getElementById('arranger-lyrics');
+        if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.focus();
+      });
+      return;
+    }
+    if (!nextLyric.value) {
+      store.pushToast('当前人声轨歌词已全部定音，请先在左侧补充歌词并解析', 'warning', 3000);
+      return;
+    }
+  }
+  const bindLyric = (isVocalTrack.value || lyricPencil.value) && Boolean(nextLyric.value);
   const row = bindLyric ? nextLyric.value : undefined;
   const existing = active.value.events;
   if (!acceptNotes(spans, existing, bindLyric)) return;
@@ -2384,7 +2481,7 @@ function createNotes(spans: NoteSpan[]) {
   editArranger(bindLyric ? '逐字画旋律' : '画音符', () => {
     if (!existing.length && map) {
       active.value.beatMap = map.map((b) => ({ ...b }));
-      active.value.meters = referencePart.value?.meters?.map((m) => ({ ...m })) ?? active.value.meters;
+      active.value.meters = sharedBeatSource.value?.meters?.map((m) => ({ ...m })) ?? active.value.meters;
     }
     active.value.events = [...existing, ...notes];
     scoreDraft.value = null;
@@ -2525,10 +2622,16 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
       const midiResult = readMidiParts(new Uint8Array(await resp.arrayBuffer()));
       if (!alive || request !== pronunciationRequest || active.value !== original) return;
       editArranger('载入示例', () => {
-        const empty = parts.value.every(isEmptyPart);
-        if (empty && midiResult.bpm >= 40 && midiResult.bpm <= 240) bpm.value = midiResult.bpm;
+        const noScoredNotes = parts.value.every((p) => p.events.length === 0);
+        if (noScoredNotes && midiResult.bpm >= 40 && midiResult.bpm <= 240) bpm.value = Math.round(midiResult.bpm);
+        const shiftedBeatMap = midiResult.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
+        if (noScoredNotes) {
+          for (const p of parts.value) {
+            p.beatMap = shiftedBeatMap.map((b) => ({ ...b }));
+            p.meters = midiResult.meters.map((m) => ({ ...m }));
+          }
+        }
         const imported = midiResult.parts.map((source) => {
-          const shiftedBeatMap = midiResult.beatMap.map((t) => ({ ...t, sample: t.sample + leadingSmp }));
           const shiftedEvents = source.notes.map((n) => ({ ...n, startSmp: n.startSmp + leadingSmp, endSmp: n.endSmp + leadingSmp }));
           const part: VoiceDraft = {
             ...newEventPart(source.name, 'instrument'),
@@ -2539,8 +2642,8 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
             midiSource: { channel: source.channel, program: source.program },
             muted: source.channel === 10,
             interludeInstrument: source.instrument,
-            meters: midiResult.meters,
-            beatMap: shiftedBeatMap,
+            meters: midiResult.meters.map((m) => ({ ...m })),
+            beatMap: shiftedBeatMap.map((b) => ({ ...b })),
             events: shiftedEvents,
           };
           const fmt = formatEventsAsNotation(part.events, part.rows, tonic.value, bpm.value, notation.value, leadingSmp, part.beatMap);
@@ -2568,7 +2671,7 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
       : [];
     if (!alive || request !== pronunciationRequest || active.value !== original || standard.value !== exampleStandard) return;
 
-    const useExampleSettings = parts.value.every(isEmptyPart);
+    const useExampleSettings = parts.value.every((p) => p.events.length === 0);
     const nextTonic = useExampleSettings ? song.tonic : tonic.value;
     const nextBpm = useExampleSettings ? song.bpm : bpm.value;
 
@@ -2597,6 +2700,14 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
           const fresh = newEventPart(song.title, 'vocal');
           parts.value.push(fresh);
           selectPart(fresh);
+        }
+        if (useExampleSettings) {
+          for (const existingPart of parts.value) {
+            if (existingPart.events.length === 0) {
+              existingPart.beatMap = beatMap.map((b) => ({ ...b }));
+              existingPart.meters = midiResult!.meters.map((m) => ({ ...m }));
+            }
+          }
         }
         const part = active.value;
         tonic.value = nextTonic;
@@ -2896,7 +3007,10 @@ async function applyScore() {
         bpm: bpm.value,
       });
       if (!alive || active.value !== currentPart) return;
-      const bound = parseScoreToEvents(raw, readings, tonic.value, bpm.value, notation.value, leadingSmp, { instrumental: false });
+      const bound = parseScoreToEvents(raw, readings, tonic.value, bpm.value, notation.value, leadingSmp, {
+        instrumental: false,
+        beatMap: currentPart.beatMap ?? pencilBeatMap.value,
+      });
       if (!bound.ok) {
         store.pushToast(bound.message, 'warning');
         return;
@@ -2931,7 +3045,7 @@ async function applyScore() {
     bpm.value,
     notation.value,
     leadingSmp,
-    { instrumental: instrumentalMode },
+    { instrumental: instrumentalMode, beatMap: currentPart.beatMap ?? pencilBeatMap.value },
   );
   if (!parsed.ok) {
     store.pushToast(parsed.message, 'warning');
@@ -3469,11 +3583,34 @@ function effectivePartSpeakerRefId(part: VoiceDraft): string {
   return part.speakerReferenceId ?? speakerReferenceId.value;
 }
 
+function invalidatePartVoiceCache(part: VoiceDraft) {
+  const key = voiceRenderKey(part);
+  const prev = voiceJobs.get(key);
+  if (prev) {
+    prev.controller.abort();
+    voiceJobs.delete(key);
+  }
+  for (const k of [...syllableAudio.keys()]) {
+    if (k.startsWith(`${key}/`)) syllableAudio.delete(k);
+  }
+  if (active.value === part) renderedVoice.value = undefined;
+}
+
+watch(localModelsRevision, () => {
+  stopVoicePreview(true);
+  stopMixPreview();
+  for (const job of voiceJobs.values()) job.controller.abort();
+  voiceJobs.clear();
+  syllableAudio.clear();
+  renderedVoice.value = undefined;
+});
+
 function setPartSpeakerRef(part: VoiceDraft, nextId: string) {
   if (part.locked) return;
   if (effectivePartSpeakerRefId(part) === nextId && part.speakerReferenceId === nextId) return;
   editArranger('切换轨道说话人音色', () => {
     part.speakerReferenceId = nextId;
+    invalidatePartVoiceCache(part);
     stopVoicePreview();
     stopMixPreview();
   });
@@ -3510,6 +3647,8 @@ function renderSignature(part = active.value) {
     store.project.value.voices[speaker],
     voiceRenderMode.value,
     voiceRenderMode.value === 'neural' ? effectivePartSpeakerRefId(part) : null,
+    voiceRenderMode.value === 'neural' ? speakerReferenceRevision.value : 0,
+    localModelsRevision.value,
     useRecon ? null : textPoseSource.value,
     ipaPoseSetRevision.value,
     synthesisGainMode.value,
@@ -3697,7 +3836,9 @@ const instrumentPlaying = ref(false);
 const instrumentPreparing = ref(false);
 const stageSendStatus = ref('');
 const mixState = ref<'rendering' | 'starting' | 'playing'>();
+const mixMode = ref<'all' | 'vocals'>('all');
 const mixEndSmp = ref(0);
+const hasEnabledVocalTracks = computed(() => parts.value.some((part) => includedInMix(part) && voiceRowsFor(part).length > 0));
 const pressedMidi = ref<number | null>(null);
 const playheadSmp = ref<number | null>(null);
 let cancelInstrument: (() => void) | undefined;
@@ -3960,7 +4101,7 @@ function setPlaybackCursor(sample: number) {
 function seekPlayback(sample: number) {
   setPlaybackCursor(sample);
   if (mixState.value === 'rendering') mixStartSmp = cursorSmp.value;
-  else if (mixState.value) void previewMix(cursorSmp.value);
+  else if (mixState.value) void previewMix(cursorSmp.value, mixMode.value);
   else if (instrumentPlaying.value) {
     const range = selectedRange.value;
     const withinRange = range && cursorSmp.value >= range.startSmp && cursorSmp.value < range.endSmp;
@@ -4031,26 +4172,91 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
     stopInstrumentPreview();
     if (samePreview && seekSmp === undefined) return;
   }
-  const issue = compilationIssue(false);
-  if (issue) {
-    store.pushToast(issue, 'warning');
-    return;
-  }
   const range = selectionOnly ? selectedRange.value : undefined;
   if (selectionOnly && !range) return;
-  const startSmp = seekSmp ?? range?.startSmp ?? cursorSmp.value;
-  const endSmp = Math.min(range?.endSmp ?? timing.value.endSmp, timing.value.endSmp);
-  const sourceNotes = timing.value.notes.filter((note) => note.endSmp > startSmp && note.startSmp < endSmp);
-  if (!sourceNotes.length) {
-    store.pushToast(selectionOnly ? '选段内没有音符' : '播放起点之后没有音符，请点击标尺重新定位', 'warning');
-    return;
+
+  let startSmp = 0;
+  let endSmp = 0;
+  let cues: InstrumentCue[] = [];
+  let chosenVoice: Instrument = trackInstrument.value;
+
+  if (selectionOnly && range) {
+    const issue = compilationIssue(false);
+    if (issue) {
+      store.pushToast(issue, 'warning');
+      return;
+    }
+    startSmp = seekSmp ?? range.startSmp;
+    endSmp = Math.min(range.endSmp, timing.value.endSmp);
+    const sourceNotes = timing.value.notes.filter((note) => note.endSmp > startSmp && note.startSmp < endSmp);
+    if (!sourceNotes.length) {
+      store.pushToast('选段内没有音符', 'warning');
+      return;
+    }
+    chosenVoice = rangeInstrument.value;
+    cues = arrangementInstrumentCues(sourceNotes, { startSmp, endSmp }, chosenVoice, undefined);
+  } else {
+    const enabledTracks = parts.value.filter(includedInMix).map((part) => {
+      const timeline = part === active.value ? timing.value : timingForPart(part);
+      return {
+        part,
+        timeline,
+        timbre: part.interludeInstrument ?? instrument.value,
+        gain: Math.max(0, Math.min(2, part.gain ?? 1)),
+      };
+    });
+    if (!enabledTracks.length) {
+      store.pushToast(hasSoloTrack.value ? '当前独奏轨道没有可试听音符' : '没有启用的非空轨道', 'warning');
+      return;
+    }
+    endSmp = Math.max(...enabledTracks.map((t) => t.timeline.endSmp));
+    startSmp = Math.min(seekSmp ?? cursorSmp.value, Math.max(0, endSmp - 1));
+    const wholeRange = { startSmp: 0, endSmp };
+    const startSec = startSmp / SAMPLE_RATE_HZ;
+
+    const explicitTracks = enabledTracks.map((t) => ({
+      ...t,
+      cues: arrangementInstrumentCues(
+        t.timeline.notes,
+        wholeRange,
+        t.timbre,
+        arrangementInstrumentRegions(t.timeline.notes, t.part.interludeInstrument, t.part.instrumentRegions),
+        false,
+      ),
+    })).filter((t) => t.cues.length > 0);
+
+    const targetTracks = explicitTracks.length
+      ? explicitTracks
+      : enabledTracks.map((t) => ({
+        ...t,
+        cues: arrangementInstrumentCues(
+          t.timeline.notes,
+          wholeRange,
+          t.timbre,
+          arrangementInstrumentRegions(t.timeline.notes, t.part.interludeInstrument, t.part.instrumentRegions),
+          true,
+        ),
+      })).filter((t) => t.cues.length > 0);
+
+    const gainScale = 1 / Math.sqrt(Math.max(1, targetTracks.length));
+    cues = targetTracks.flatMap(({ part, gain, cues: trackCues }) => trackCues.flatMap((cue): InstrumentCue[] => {
+      const end = cue.at + cue.duration;
+      if (end <= startSec) return [];
+      const at = Math.max(cue.at, startSec);
+      return [{ ...cue, at: at - startSec, duration: end - at, volume: cue.volume * gainScale * gain, lane: part.id }];
+    }));
+    if (!cues.length) {
+      store.pushToast('播放起点之后没有可播放的乐器音符，请点击标尺重新定位', 'warning');
+      return;
+    }
+    chosenVoice = targetTracks[0]?.timbre ?? trackInstrument.value;
   }
+
   stopVoicePreview();
   const gen = ++instrumentGeneration;
   instrumentPlaying.value = true;
   instrumentPreparing.value = true;
   playingInstrumentRange = selectionOnly;
-  const chosenVoice = selectionOnly ? rangeInstrument.value : trackInstrument.value;
   const reportFailure = () => {
     if (gen !== instrumentGeneration) return;
     stopInstrumentPreview();
@@ -4060,12 +4266,6 @@ async function previewInstrument(selectionOnly = false, seekSmp?: number) {
     const audio = studioAudioContext();
     if (audio.state !== 'running') await audio.resume();
     if (gen !== instrumentGeneration) return;
-    const cues = arrangementInstrumentCues(
-      sourceNotes,
-      { startSmp, endSmp },
-      chosenVoice,
-      selectionOnly ? undefined : instrumentRegions.value,
-    );
     const cancel = await playInstrumentTimeline(
       audio,
       chosenVoice,
@@ -4221,19 +4421,26 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
   return { job, startsStream: Boolean(streamPlay) };
 }
 
-async function previewMix(seekSmp?: number) {
+async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all') {
   const wasActive = Boolean(mixState.value);
+  const sameMode = mixMode.value === mode;
   if (wasActive) stopMixPreview();
-  if (wasActive && seekSmp === undefined) return;
+  if (wasActive && sameMode && seekSmp === undefined) return;
   if (rendering.value === 'send') return;
-  const tracks = parts.value.filter(includedInMix).map((part) => ({
+  const allIncluded = parts.value.filter(includedInMix).map((part) => ({
     part,
     timeline: part === active.value ? timing.value : timingForPart(part),
     voice: voiceRowsFor(part).length > 0,
     gain: Math.max(0, Math.min(2, part.gain ?? 1)),
   }));
+  const tracks = mode === 'vocals' ? allIncluded.filter((t) => t.voice) : allIncluded;
   if (!tracks.length) {
-    store.pushToast('没有启用的非空轨道，请先输入简谱或画音符', 'warning');
+    store.pushToast(
+      mode === 'vocals'
+        ? (hasSoloTrack.value ? '当前独奏轨道不含人声' : '没有启用的非空人声轨，请先解析歌词并画音符')
+        : '没有启用的非空轨道，请先输入简谱或画音符',
+      'warning',
+    );
     return;
   }
   for (const track of tracks) {
@@ -4247,24 +4454,27 @@ async function previewMix(seekSmp?: number) {
   stopVoicePreview();
   const request = new AbortController();
   mixRequest = request;
+  mixMode.value = mode;
   const isCurrent = () => alive && mixRequest === request && !request.signal.aborted;
   mixEndSmp.value = Math.max(...tracks.map((track) => track.timeline.endSmp));
   mixStartSmp = Math.min(seekSmp ?? cursorSmp.value, Math.max(0, mixEndSmp.value - 1));
   mixState.value = 'rendering';
   const wholeRange = { startSmp: 0, endSmp: mixEndSmp.value };
 
-  // Never secretly double pure vocal tracks with hidden piano; only play explicit instrumental notes & regions
-  const instrumentTracks = tracks.map(({ part, timeline, gain }) => ({
-    part,
-    gain,
-    cues: arrangementInstrumentCues(
-      timeline.notes,
-      wholeRange,
-      part.interludeInstrument ?? instrument.value,
-      arrangementInstrumentRegions(timeline.notes, part.interludeInstrument, part.instrumentRegions),
-      false,
-    ),
-  })).filter((track) => track.cues.length > 0);
+  // Never secretly double pure vocal tracks with hidden piano; in vocals-only mode skip instruments completely
+  const instrumentTracks = mode === 'vocals'
+    ? []
+    : tracks.map(({ part, timeline, gain }) => ({
+      part,
+      gain,
+      cues: arrangementInstrumentCues(
+        timeline.notes,
+        wholeRange,
+        part.interludeInstrument ?? instrument.value,
+        arrangementInstrumentRegions(timeline.notes, part.interludeInstrument, part.instrumentRegions),
+        false,
+      ),
+    })).filter((track) => track.cues.length > 0);
 
   const voiceId = targetVoiceId.value;
   try {
@@ -4424,6 +4634,32 @@ function onSelectArrangerSend(id: string) {
     return;
   }
   void renderVoice('send', undefined, undefined, id as AudioDestination);
+}
+
+async function previewAllVocals(seekSmp?: number) {
+  if (mixState.value && mixMode.value === 'vocals' && seekSmp === undefined) {
+    stopMixPreview();
+    return;
+  }
+  if (
+    seekSmp === undefined
+    && voicePlaybackSource.value === 'ipa-synth'
+    && (store.isPlaying.value || rendering.value === 'audition' || rendering.value === 'syllable')
+  ) {
+    if (voicePlaybackAction === 'audition' && store.isPlaying.value) setPlaybackCursor(store.playheadSmp.value);
+    stopVoicePreview();
+    return;
+  }
+  const vocalParts = parts.value.filter((part) => includedInMix(part) && voiceRowsFor(part).length > 0);
+  if (!vocalParts.length) {
+    store.pushToast(hasSoloTrack.value ? '当前独奏轨道不含人声' : '没有启用的非空人声轨', 'warning');
+    return;
+  }
+  if (vocalParts.length === 1 && vocalParts[0] === active.value) {
+    await renderVoice('audition', 'ipa-synth', seekSmp);
+    return;
+  }
+  await previewMix(seekSmp, 'vocals');
 }
 
 async function renderVoice(
@@ -4695,22 +4931,30 @@ onBeforeUnmount(() => {
           type="button"
           class="btn sm primary"
           :disabled="rendering === 'send'"
-          title="从标尺位置合奏试听已启用轨道（Space 播放/暂停）"
-          @click="previewMix()"
+          title="从标尺位置合奏试听全部已启用轨道（若开启轨道独奏 S 则仅播独奏轨；Space 播放/暂停）"
+          @click="previewMix(undefined, 'all')"
         >
-          <IconSvg :name="mixState ? 'stop' : 'play'" :size="13" />
-          <span class="lbl-pri">{{ mixState === 'playing' ? '停止合奏' : mixState ? '准备合奏…' : '合奏试听' }}</span>
+          <IconSvg :name="mixState && mixMode === 'all' ? 'stop' : 'play'" :size="13" />
+          <span class="lbl-pri">{{ mixState && mixMode === 'all' ? (mixState === 'playing' ? '停止合奏' : '准备合奏…') : '合奏试听' }}</span>
         </button>
         <button
           type="button"
           class="btn sm"
-          :class="{ active: voicePlaybackSource === 'ipa-synth' }"
-          :disabled="rendering === 'send' || !vocalRows.length"
-          title="仅合成试听当前人声轨（自动切换时中英日文本歌词走模型默认构型，[IPA] 走当前 IPA 构型，不叠加伴奏）"
-          @click="renderVoice('audition', 'ipa-synth')"
+          :class="{ active: voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && mixMode === 'vocals') }"
+          :disabled="rendering === 'send' || !hasEnabledVocalTracks"
+          title="试听全部已启用人声轨（若开启轨道独奏 S 则仅播独奏轨，不叠加乐器伴奏）"
+          @click="previewAllVocals()"
         >
-          <IconSvg :name="voicePlaybackSource === 'ipa-synth' ? 'stop' : 'volume'" :size="13" />
-          <span class="lbl-mid">{{ voicePlaybackSource === 'ipa-synth' ? (store.isPlaying.value ? '停止人声' : '合成中…') : '人声试听' }}</span>
+          <IconSvg :name="voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && mixMode === 'vocals') ? 'stop' : 'volume'" :size="13" />
+          <span class="lbl-mid">
+            {{
+              voicePlaybackSource === 'ipa-synth'
+                ? (store.isPlaying.value ? '停止人声' : '合成中…')
+                : mixState && mixMode === 'vocals'
+                  ? (mixState === 'playing' ? '停止人声' : '合成中…')
+                  : '人声试听'
+            }}
+          </span>
         </button>
         <button
           v-if="active.reconstructedRef"
@@ -4728,7 +4972,7 @@ onBeforeUnmount(() => {
           type="button"
           class="btn sm"
           :class="{ active: instrumentPlaying && !playingInstrumentRange }"
-          :title="'用 ' + instrumentLabel + ' 试听当前轨道'"
+          title="试听全部已启用乐器轨（若开启轨道独奏 S 则仅播独奏轨）"
           @click="previewInstrument()"
         >
           <IconSvg :name="instrumentPlaying && !playingInstrumentRange ? 'stop' : 'piano'" :size="13" />
@@ -4852,7 +5096,7 @@ onBeforeUnmount(() => {
                 v-for="row in trackRows"
                 :key="row.part.id"
                 class="track-row"
-                :class="{ active: row.part === active, muted: row.part.muted, soloed: row.part.solo }"
+                :class="{ active: row.part === active, muted: row.part.muted, soloed: row.part.solo, 'hidden-track': row.part.hidden }"
                 role="listitem"
               >
                 <input
@@ -4884,6 +5128,17 @@ onBeforeUnmount(() => {
                   <div class="track-flags">
                     <button
                       type="button"
+                      class="btn xs icon-only"
+                      :class="{ active: row.part.hidden }"
+                      :aria-pressed="Boolean(row.part.hidden)"
+                      :title="row.part.hidden ? '在卷帘中显示此轨' : '在卷帘中隐藏此轨（避免遮挡重叠音符）'"
+                      :aria-label="row.part.hidden ? '显示此轨' : '隐藏此轨'"
+                      @click.stop="editArranger('切换轨道显隐', () => { row.part.hidden = !row.part.hidden; })"
+                    >
+                      <IconSvg :name="row.part.hidden ? 'eye-off' : 'eye'" :size="11" />
+                    </button>
+                    <button
+                      type="button"
                       class="btn xs track-flag"
                       :class="{ danger: row.part.muted }"
                       :aria-pressed="Boolean(row.part.muted)"
@@ -4906,6 +5161,15 @@ onBeforeUnmount(() => {
                       title="锁定编辑"
                       @click.stop="editArranger('切换轨道锁定', () => { row.part.locked = !row.part.locked; })"
                     >锁</button>
+                    <button
+                      type="button"
+                      class="btn xs icon-only"
+                      title="复制此轨道（含歌词、音符与音色设置）"
+                      aria-label="复制此轨道"
+                      @click.stop="duplicatePart(row.part)"
+                    >
+                      <IconSvg name="copy" :size="11" />
+                    </button>
                     <button
                       v-if="parts.length > 1"
                       type="button"
@@ -5478,6 +5742,14 @@ onBeforeUnmount(() => {
             :disabled="active.locked"
             @click="toggleLyricPencil"
           >逐字画旋律</button>
+          <label
+            v-if="lyricPencil"
+            class="check-inline"
+            title="开启后按住鼠标上下拖动可随时变音高，关闭则锁定单音高画水平长音"
+          >
+            <input v-model="pencilChangesPitch" type="checkbox" />
+            <span>纵向换音</span>
+          </label>
           <button
             v-if="trackRows.some((r) => r.count > 0)"
             type="button"
@@ -5558,11 +5830,16 @@ onBeforeUnmount(() => {
           <button type="button" class="btn xs" @click="midiInput?.click()">导入 MIDI / VSQX / SVP</button>
         </div>
 
+        <!-- Vocal-first workflow reminder when active vocal track has no parsed lyrics yet -->
+        <div v-if="!isTotallyEmpty && isVocalTrack && !active.rows.length && !active.events.length" class="starter-banner">
+          <span>人声轨请先在左侧输入歌词并点击「解析歌词」，再在钢琴卷帘画音符或输入简谱（纯人声轨不会自动附带钢琴声）。</span>
+        </div>
+
         <AlignedPianoRoll
           ref="roll"
           :pencil="(pencil || lyricPencil) && !active.locked"
           :range-lyrics="rangeLyrics && !active.locked"
-          :selection-notes="referenceTimeline?.notes ?? timing.notes"
+          :selection-notes="referenceTimeline?.notes ?? (active.hidden ? [] : timing.notes)"
           :vertical-pencil="pencilChangesPitch"
           :style="{ '--note-color': activeColor }"
           :vocal-range="lyricPencil || (isVocalTrack && !timing.notes.some((n) => n.instrumental))"
@@ -5571,11 +5848,11 @@ onBeforeUnmount(() => {
           :locked="active.locked"
           :division="gridDivision"
           :beat-map="pencilBeatMap"
-          :meters="active.meters"
+          :meters="activeMeters"
           :origin-smp="leadingSmp"
           :pitch-reference="activeReferencePoints"
           :reference-origin="active.referenceF0Points?.length ? -leadingSmp : (initialSourceClip?.start_smp ?? 0) - leadingSmp"
-          :synth-f0-points="synthF0Overlay.points"
+          :synth-f0-points="active.hidden ? [] : synthF0Overlay.points"
           :synth-f0-kind="synthF0Overlay.kind"
           :show-synth-f0="showF0Overlay"
           :pitch-tool="pitchTool"
@@ -5584,8 +5861,8 @@ onBeforeUnmount(() => {
           :notation="notation"
           v-model:row-height="rowHeight"
           v-model:key-label-mode="keyLabelMode"
-          :notes="timing.notes"
-          :rests="timing.rests"
+          :notes="active.hidden ? [] : timing.notes"
+          :rests="active.hidden ? [] : timing.rests"
           :active-row="activeRowId"
           :active-note="activeNoteIndex"
           :px-per-beat="pixelsPerBeat"
@@ -5600,7 +5877,7 @@ onBeforeUnmount(() => {
           :cursor-smp="cursorSmp"
           :selected-range="selectedRange"
           :grid-beats="timing.gridBeats"
-          :lyric-times="phonePlan?.syllable_order.map((id, idx) => {
+          :lyric-times="active.hidden ? [] : phonePlan?.syllable_order.map((id, idx) => {
             const row = compiledVocalRows[idx];
             return {
               id,
@@ -5611,7 +5888,7 @@ onBeforeUnmount(() => {
               phonationBadge: rowPhonationBadge(row),
             };
           })"
-          :phones="rollPhones"
+          :phones="active.hidden ? [] : rollPhones"
           @assign-lyrics="assignSelectedLyrics"
           @create-notes="createNotes"
           @change-event="changeEvent"
@@ -5917,7 +6194,7 @@ onBeforeUnmount(() => {
                 label="横缩"
                 :model-value="Math.round(zoom * 100)"
                 :min="30"
-                :max="600"
+                :max="1200"
                 :step="5"
                 :decimals="0"
                 :default-value="125"
@@ -6506,6 +6783,9 @@ onBeforeUnmount(() => {
 }
 .track-row.muted {
   opacity: 0.65;
+}
+.track-row.hidden-track .track-select-area {
+  opacity: 0.52;
 }
 .track-select-area {
   display: flex;

@@ -330,7 +330,8 @@ const recordingLoading = ref(false);
 const recordingQueued = ref(false);
 const recordingRetry = ref(0);
 const recordingLoudness = computed(() => synthesisGainMode.value === 'peak');
-const canReconstructReference = computed(() => Boolean(activeReference.value?.animation && !excludedPose.value));
+const hasReferenceTrajectory = computed(() => Boolean(activeReference.value?.animation && !excludedPose.value));
+const canReconstructReference = computed(() => Boolean(activeReference.value?.animation && !excludedPose.value && !activeReference.value?.synthesized_trill));
 const canReconstructVoqs = computed(() => Boolean(activeReference.value?.voqs && activeReference.value.has_glottis));
 const editTrack = computed(() => {
   const row = referenceTrack.value;
@@ -712,7 +713,7 @@ function playRecordingSource(source: 'audio' | 'reconstruction' | 'revision') {
 }
 
 function showRecordingMotion() {
-  if (!recordingDemo.value && canReconstructReference.value && selectedEntry.value?.system !== 'voqs') {
+  if (!recordingDemo.value && hasReferenceTrajectory.value && selectedEntry.value?.system !== 'voqs') {
     referenceMode.value = 'motion';
   }
 }
@@ -1088,11 +1089,11 @@ async function playReference(item: IpaReference, context: 'single' | 'medial' | 
   await startRecording();
 }
 
-watch([activeReference, canReconstructReference], ([reference, canReconstruct], _, onCleanup) => {
+watch([activeReference, hasReferenceTrajectory], ([reference, hasTraj], _, onCleanup) => {
   const request = ++animationRequest;
   referenceTrack.value = null;
   referenceStatus.value = '';
-  if (!canReconstruct || !reference?.exists) return;
+  if (!hasTraj || !reference?.exists) return;
   const timer = window.setTimeout(async () => {
     try {
       const data = await fetchIpaReferenceTrajectory(reference);
@@ -1456,7 +1457,7 @@ async function playRendered(id:string, resource:'reconstruction' | 'audio') {
     const demo = trillDemos.value.find(item => item.id === id);
     if (!demo) return;
     recordingDemo.value = { id, title: demo.label };
-    referenceMode.value = canReconstructReference.value ? 'static' : 'preset';
+    referenceMode.value = hasReferenceTrajectory.value ? 'static' : 'preset';
   }
   referenceEnd = Infinity;
   setRecordingTime(0);
@@ -2719,7 +2720,7 @@ onBeforeUnmount(() => {
           :time="referenceTime"
           :playing="recordingPlaying || recordingQueued"
           :status="recordingStatus || (!recordingDemo && referenceStatus ? referenceStatus : (referencesLoadFailed && !recordingSource ? '实录索引暂未载入，请确认本地引擎就绪后点击右侧重试' : ''))"
-          :has-trajectory="!recordingDemo && canReconstructReference"
+          :has-trajectory="!recordingDemo && hasReferenceTrajectory"
           :can-reconstruct="canReconstructReference"
           :source="recordingDemo ? 'demo' : recordingType"
           :can-revision="Boolean(revisionUrl)"
@@ -2813,7 +2814,7 @@ onBeforeUnmount(() => {
             <button type="button" class="btn xs" :disabled="!activeReference.exists" @click="playReference(activeReference)">
               <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : '原录音' }}
             </button>
-            <button v-if="activeReference.animation && !excludedPose" type="button" class="btn xs" @click="playRendered(activeReference.id,'reconstruction')">声道重建录音</button>
+            <button v-if="canReconstructReference" type="button" class="btn xs" @click="playRendered(activeReference.id,'reconstruction')">声道重建录音</button>
             <span class="muted reference-name" :title="activeReference.file" translate="no">{{ activeReference.title }}</span>
             <button v-if="canLinkVowelRecording" type="button" class="btn xs" :disabled="linkedVowelId === activeReference.id"
               @click="linkVowelRecording">

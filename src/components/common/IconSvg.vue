@@ -245,6 +245,10 @@ const pxSize = computed(() => `${props.size}px`);
       <path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z" />
       <circle cx="12" cy="12" r="3" />
     </template>
+    <template v-else-if="name === 'eye-off'">
+      <path d="M17.94 17.94A10.94 10.94 0 0 1 12 19c-7 0-11-7-11-7a21.8 21.8 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 7 11 7a21.8 21.8 0 0 1-3.16 4.19" />
+      <path d="M14.12 14.12a3 3 0 1 1-4.24-4.24M1 1l22 22" />
+    </template>
     <template v-else-if="name === 'cube'">
       <path d="M12 2l9 5v10l-9 5-9-5V7l9-5z" />
       <path d="M12 22V12M21 7l-9 5-9-5" />

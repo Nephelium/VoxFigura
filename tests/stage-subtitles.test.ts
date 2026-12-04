@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { createInitialProject } from '@/stores/workbench';
 import type { Syllable } from '@vocalcut/core';
 import { readTimeline, stageLayer, stageVisualLaneCount, timelineKeys } from '@/components/studio/nle-timeline';
-import { stageLyricTokens, subtitleSizeFactor } from '@/components/studio/stage-caption';
+import { stageLyricTokens, subtitleJitterColor, subtitleSizeFactor, SUBTITLE_MAX_FONT_PX } from '@/components/studio/stage-caption';
 import { stageSubtitleRows } from '@/components/modals/stage-subtitles';
 
 describe('stage subtitle export', () => {
@@ -87,5 +87,23 @@ describe('stage subtitle export', () => {
     ]) };
     expect(stageVisualLaneCount(project, 'v3')).toBe(2);
     expect(readTimeline(project, project.clip_order[0]).map(clip => clip.visualLane ?? 0)).toEqual([0, 1]);
+  });
+
+  it('supports deterministic palette & gradient color jitter and bumped 480 px font ceiling', () => {
+    expect(SUBTITLE_MAX_FONT_PX).toBe(480);
+    const project = createInitialProject();
+    expect(stageLayer(project, 'v3')?.style?.font_size_px).toBe(240);
+    expect(stageLayer(project, 'v3')?.style?.reveal_mode).toBe('single_char');
+
+    const paletteCfg = { enabled: true, mode: 'palette' as const, palette_id: 'custom', colors: ['#ff0000', '#00ff00', '#0000ff'], seed: 7 };
+    const picked = Array.from({ length: 12 }, (_, i) => subtitleJitterColor(paletteCfg, `clip/s-${i}/0`));
+    expect(picked.every(c => c && paletteCfg.colors.includes(c))).toBe(true);
+    expect(new Set(picked).size).toBeGreaterThan(1);
+    expect(subtitleJitterColor(paletteCfg, 'clip/s-0/0')).toBe(picked[0]);
+
+    const gradCfg = { enabled: true, mode: 'gradient' as const, palette_id: 'custom', colors: ['#000000', '#ffffff'], seed: 7 };
+    const grads = Array.from({ length: 10 }, (_, i) => subtitleJitterColor(gradCfg, `clip/g-${i}/0`));
+    expect(grads.every(c => typeof c === 'string' && /^#[0-9a-f]{6}$/.test(c))).toBe(true);
+    expect(grads.some(c => c !== '#000000' && c !== '#ffffff')).toBe(true);
   });
 });

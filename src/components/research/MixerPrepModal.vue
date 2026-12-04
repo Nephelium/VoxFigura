@@ -1,14 +1,16 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, ref, shallowRef, watch } from 'vue';
-import { parseTextGrid, stringifyTextGrid, type TextGridDocument } from '@vocalcut/core';
+import { parseTextGrid, SAMPLE_RATE_HZ, stringifyTextGrid, type TextGridDocument } from '@vocalcut/core';
 import { alignRecording } from './recording-alignment';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
+import { denoiseFile } from '@/data/denoise';
 import { isDeepSeekApiBase } from '@/data/deepseek';
 import { readTextGridFile } from '@/data/textgrid-alignment';
 import { synthesisGainMode } from '@/data/voice-renderer';
 import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { detectLeadingTrailingSilence } from './audio-cut';
 import ReconstructionTranscriptionActions from './ReconstructionTranscriptionActions.vue';
 import { useLocalAsrSetup } from './reconstruction-asr-setup';
 import { requestTranscription } from './reconstruction-transcription';
@@ -87,11 +89,13 @@ const specCache = new MixerSpectrogramCache();
 
 const activeSlot = ref<PrepSlotId>('a');
 const bgMode = ref<'waveform' | 'spectrogram'>('waveform');
-const lang = ref<'auto' | 'zh' | 'en'>('auto');
+const lang = ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto');
 const langOptions = [
   { value: 'auto', label: '自动识别语种' },
   { value: 'zh', label: '普通话' },
   { value: 'en', label: '英语' },
+  { value: 'ja', label: '日语' },
+  { value: 'ko', label: '韩语' },
 ];
 
 const drafts = ref<Record<PrepSlotId, PrepSlotDraft>>({
@@ -120,6 +124,7 @@ const activePcmPeak = ref(1);
 const transcribing = ref(false);
 const aligning = ref(false);
 const editingAudio = ref(false);
+const denoisingAudio = ref(false);
 const statusText = ref('');
 const statusFailed = ref(false);
 
@@ -186,7 +191,7 @@ const localAsr = useLocalAsrSetup(
 );
 const { status: localAsrStatus, message: localAsrMessage, pendingModel: localAsrPending } = localAsr;
 
-const busy = computed(() => transcribing.value || aligning.value || editingAudio.value);
+const busy = computed(() => transcribing.value || aligning.value || editingAudio.value || denoisingAudio.value);
 
 const dualMatchInfo = computed(() => {
   if (props.mode !== 'dual') return null;
@@ -829,6 +834,68 @@ async function applyAudioEdit(kind: 'keep' | 'cut') {
   }
 }
 
+async function trimSilenceCurrent() {
+  const slot = currentDraft.value;
+  if (!slot.file || busy.value) return;
+  stopPlayback();
+  editingAudio.value = true;
+  statusFailed.value = false;
+  try {
+    const decoded = await decodeBlob(slot.file);
+    const bounds = detectLeadingTrailingSilence({ audioBuffer: decoded, grid: slot.grid });
+    if (!bounds) {
+      statusText.value = '首尾静音已足够干净，无需裁剪';
+      return;
+    }
+    const startSec = bounds.keepStartSmp / SAMPLE_RATE_HZ;
+    const endSec = bounds.keepEndSmp / SAMPLE_RATE_HZ;
+    const sliced = await sliceAudioBlobKeepRange(slot.file, startSec, endSec, slot.name);
+    const nextGrid = slot.grid ? cropTextGridKeepRange(slot.grid, startSec, endSec) : null;
+    pushUndoSnapshot(slot);
+    const measured = await computePeaks(sliced.file);
+    slot.file = sliced.file;
+    slot.duration = measured.duration;
+    slot.peaks = measured.peaks;
+    slot.grid = nextGrid;
+    slot.audioChanged = true;
+    selStart.value = null;
+    selEnd.value = null;
+    selectedIntervalIdx.value = null;
+    statusText.value = `已裁去首部 ${bounds.leadRemovedMs} ms、尾部 ${bounds.trailRemovedMs} ms 静音（剩余 ${measured.duration.toFixed(2)} s）`;
+    void refreshSpectrogram();
+  } catch (err) {
+    statusFailed.value = true;
+    statusText.value = err instanceof Error ? err.message : '去首尾静音失败';
+  } finally {
+    editingAudio.value = false;
+  }
+}
+
+async function denoiseCurrentAudio() {
+  const slot = currentDraft.value;
+  if (!slot.file || busy.value) return;
+  stopPlayback();
+  denoisingAudio.value = true;
+  statusFailed.value = false;
+  statusText.value = '正在使用本地降噪模型处理当前音频…';
+  try {
+    const cleaned = await denoiseFile(slot.file, slot.name || '音频.wav');
+    pushUndoSnapshot(slot);
+    const measured = await computePeaks(cleaned);
+    slot.file = cleaned;
+    slot.duration = measured.duration;
+    slot.peaks = measured.peaks;
+    slot.audioChanged = true;
+    statusText.value = '已完成音频降噪，可试听对比或按 Ctrl+Z 撤销';
+    void refreshSpectrogram();
+  } catch (err) {
+    statusFailed.value = true;
+    statusText.value = err instanceof Error ? err.message : '音频降噪失败';
+  } finally {
+    denoisingAudio.value = false;
+  }
+}
+
 async function undoAudioEdit() {
   const slot = currentDraft.value;
   const prev = slot.undoStack[slot.undoStack.length - 1];
@@ -913,32 +980,35 @@ async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local') {
 async function alignSingleSlot(slotId: PrepSlotId, textOverride?: string) {
   const slot = drafts.value[slotId];
   const text = (textOverride ?? slot.transcript).trim();
-  if (!slot.file || !text) throw new Error('请先输入参考文本或点击自动识别');
+  if (!slot.file) throw new Error('当前轨道尚未载入音频');
   const computeDevice = props.device === 'cuda' ? 'cuda' : 'wasm-cpu';
   const alignment = await alignRecording(slot.file, {
     filename: slot.name || `${slotId}.wav`,
     text,
     lang: lang.value,
-    alignment_mode: 'guided',
+    alignment_mode: text ? 'guided' : 'blind',
     compute_device: computeDevice,
   });
   slot.grid = parseGuidedAlignment(alignment.textgrid);
-  slot.transcript = text;
+  if (text) slot.transcript = text;
 }
 
 async function runAlignCurrent() {
-  if (busy.value || !currentDraft.value.file || !currentDraft.value.transcript.trim()) return;
+  if (busy.value || !currentDraft.value.file) return;
+  const hasText = Boolean(currentDraft.value.transcript.trim());
   aligning.value = true;
   statusFailed.value = false;
-  statusText.value = '正在按原文生成音节与音素边界…';
+  statusText.value = hasText ? '正在按原文生成音节与音素边界…' : '正在自动识别音素并生成边界…';
   try {
     await alignSingleSlot(activeSlot.value);
     activeTierIndex.value = 0;
     selectedIntervalIdx.value = null;
-    statusText.value = '已完成原文对齐，可直接拖动下方边界线或双击标签微调';
+    statusText.value = hasText
+      ? '已完成原文对齐，可直接拖动下方边界线或双击标签微调'
+      : '已完成自动音素识别对齐，可直接拖动下方边界线或微调标签';
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '原文对齐失败';
+    statusText.value = err instanceof Error ? err.message : '音素对齐失败';
   } finally {
     aligning.value = false;
   }
@@ -947,19 +1017,21 @@ async function runAlignCurrent() {
 async function runAlignBothDual() {
   if (props.mode !== 'dual' || busy.value) return;
   const text = currentDraft.value.transcript.trim() || drafts.value.a.transcript.trim() || drafts.value.b.transcript.trim();
-  if (!drafts.value.a.file || !drafts.value.b.file || !text) return;
+  if (!drafts.value.a.file || !drafts.value.b.file) return;
   aligning.value = true;
   statusFailed.value = false;
-  statusText.value = '正在同步对齐说话人 A 与说话人 B…';
+  statusText.value = text ? '正在同步按原文对齐说话人 A 与说话人 B…' : '正在同步自动识别音素并对齐说话人 A 与 B…';
   try {
     await alignSingleSlot('a', text);
     await alignSingleSlot('b', text);
     activeTierIndex.value = 0;
     selectedIntervalIdx.value = null;
-    statusText.value = '已完成 A / B 双轨原文对齐，可逐轨检查并拖动边界微调后保存';
+    statusText.value = text
+      ? '已完成 A / B 双轨原文对齐，可逐轨检查并拖动边界微调后保存'
+      : '已完成 A / B 双轨自动音素识别对齐，可逐轨微调后保存';
   } catch (err) {
     statusFailed.value = true;
-    statusText.value = err instanceof Error ? err.message : '双轨原文对齐失败';
+    statusText.value = err instanceof Error ? err.message : '双轨对齐失败';
   } finally {
     aligning.value = false;
   }
@@ -1286,8 +1358,28 @@ onBeforeUnmount(() => {
                   <button
                     type="button"
                     class="btn xs"
+                    :disabled="!hasAudio || busy"
+                    title="自动裁去首尾多余静音"
+                    @click="trimSilenceCurrent"
+                  >
+                    <IconSvg name="trim" :size="11" />
+                    <span>去首尾静音</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xs"
+                    :disabled="!hasAudio || busy"
+                    title="使用本地 DPDFNet 对当前音频降噪（可按 Ctrl+Z 撤销）"
+                    @click="denoiseCurrentAudio"
+                  >
+                    <IconSvg name="sparkles" :size="11" />
+                    <span>{{ denoisingAudio ? '降噪中…' : '降噪' }}</span>
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xs"
                     :disabled="!currentDraft.undoStack.length || busy"
-                    title="撤销上一步裁剪（快捷键 Ctrl+Z）"
+                    title="撤销上一步音频编辑（快捷键 Ctrl+Z）"
                     @click="undoAudioEdit"
                   >
                     <IconSvg name="undo" :size="11" />
@@ -1390,7 +1482,7 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
                 <div v-else class="mx-prep-tier-empty">
-                  <span>尚未生成标注区间：可在下方输入或自动识别文本后点击「按原文对齐」，或点击「新建手调分段」手动标注。</span>
+                  <span>尚未生成标注区间：可直接点击下方「自动音素识别对齐」，或输入/自动转文字后点击「按原文对齐」，亦可「新建手调分段」。</span>
                 </div>
 
                 <!-- Selected Interval Quick Editor -->
@@ -1428,10 +1520,10 @@ onBeforeUnmount(() => {
               </div>
             </div>
 
-            <!-- 3. Automatic Speech Recognition & Forced Alignment Panel -->
+            <!-- 3. Automatic Speech Recognition & Forced / Blind Alignment Panel -->
             <div class="mx-prep-align-card">
               <div class="mx-prep-align-head">
-                <strong>自动识别文本与按原文对齐</strong>
+                <strong>自动识别文本与音素对齐</strong>
                 <div class="mx-prep-asr-tools">
                   <ReconstructionTranscriptionActions
                     :cloud="!!deepSeekAsrKey"
@@ -1463,7 +1555,7 @@ onBeforeUnmount(() => {
                   type="text"
                   class="inp mx-prep-transcript-inp"
                   :disabled="busy"
-                  placeholder="手写文本或点击「自动识别文本」（如：我们可以轮流开车）…"
+                  placeholder="手写文本或点击「本地自动转文字」（留空也可直接点击右侧自动音素识别对齐）…"
                 />
                 <CustomSelect
                   v-model="lang"
@@ -1476,17 +1568,18 @@ onBeforeUnmount(() => {
                 <button
                   type="button"
                   class="btn sm"
-                  :disabled="busy || !currentDraft.transcript.trim()"
+                  :disabled="busy || !currentDraft.file"
+                  :title="currentDraft.transcript.trim() ? '按当前原文执行引导音素对齐' : '无原文时直接运行模型自动音素识别对齐'"
                   @click="runAlignCurrent"
                 >
-                  {{ aligning ? '对齐中…' : '对齐当前轨' }}
+                  {{ aligning ? '对齐中…' : currentDraft.transcript.trim() ? '按原文对齐' : '自动音素识别对齐' }}
                 </button>
                 <button
                   v-if="mode === 'dual'"
                   type="button"
                   class="btn sm primary"
-                  :disabled="busy || !drafts.a.file || !drafts.b.file || !(currentDraft.transcript.trim() || drafts.a.transcript.trim() || drafts.b.transcript.trim())"
-                  title="用同一句原文对齐说话人 A 与说话人 B"
+                  :disabled="busy || !drafts.a.file || !drafts.b.file"
+                  title="同步对齐说话人 A 与说话人 B（填原文按原文对齐，留空则自动识别音素）"
                   @click="runAlignBothDual"
                 >
                   {{ aligning ? '同步对齐中…' : '一键同步对齐 A & B' }}

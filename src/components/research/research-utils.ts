@@ -1,5 +1,5 @@
 import { triggerDownload } from '@/components/modals/download';
-import { nasalPoseIpa, normalizedPhone, splitPhoneNotation, stripDottedCirclePlaceholders, phoneTraits, writtenToneLevels } from '@/data/ipa-segments';
+import { normalizedPhone, poseLookupIpa, splitPhoneNotation, stripDottedCirclePlaceholders, phoneTraits, writtenToneLevels } from '@/data/ipa-segments';
 import { speechPhoneDurations, speechStopTiming } from '@/data/speech-timing';
 import { ref } from 'vue';
 import {
@@ -492,7 +492,7 @@ export function buildSegmentsForSyllable(
     const role: SegmentAnchor['role'] =
       sym === 'sil' ? 'rest' : idx < nucIdx ? 'onset' : idx === nucIdx ? 'nucleus' : 'coda';
     const voiced = sym === 'sil' ? false : traits[idx].voiced;
-    const full = getFullPoseForIpa(sym === 'sil' ? 'ə' : nasalPoseIpa(sym), undefined, speaker, setId);
+    const full = getFullPoseForIpa(sym === 'sil' ? 'ə' : poseLookupIpa(sym), undefined, speaker, setId);
     const savedPose = options?.segmentPoses?.[idx];
     const params19 =
       savedPose && Array.isArray(savedPose.params19) && savedPose.params19.length === 19
@@ -557,7 +557,7 @@ export function replaceSegmentIpa(segment: SegmentAnchor, symbol: string, speake
       stop_timing: undefined,
     };
   }
-  const poseIpa = nasalPoseIpa(cleanSymbol);
+  const poseIpa = poseLookupIpa(cleanSymbol);
   const { params19, extras } = getFullPoseForIpa(poseIpa, poseIpa === cleanSymbol ? entryId : undefined, speaker);
   const traits = phoneTraits(cleanSymbol);
   const { stop, voiced, aspirated, unreleased } = traits;

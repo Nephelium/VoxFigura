@@ -18,6 +18,7 @@ import {
   type SubtitleStyleConfig,
   type SubtitleJitterConfig,
   type SubtitleAngleJitterConfig,
+  type SubtitleColorJitterConfig,
   type VcProject,
   type PhonationAnchor,
   type SegmentAnchor,
@@ -118,6 +119,7 @@ import type { TransferChoice, VoiceTransferResult } from './voice-transfer';
 import { disposeStageTract3D } from './stage-tract-3d';
 import {
   DEFAULT_STAGE_TRACT_VIEW,
+  STAGE_MONITOR_FPS,
   TRACT_3D_ANGLE_OPTIONS,
   TRACT_STYLE_OPTIONS,
   readStageTractViewConfig,
@@ -126,7 +128,9 @@ import {
 } from './stage-tract-renderer';
 import {
   DEFAULT_SUBTITLE_ANGLE_JITTER,
+  DEFAULT_SUBTITLE_COLOR_JITTER,
   DEFAULT_SUBTITLE_JITTER,
+  SUBTITLE_COLOR_JITTER_PALETTES,
   SUBTITLE_MAX_ANGLE_JITTER_DEG,
   SUBTITLE_MAX_FONT_PX,
   SUBTITLE_MAX_JITTER_PCT,
@@ -137,6 +141,7 @@ import {
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import { synthesisGainMode, voiceRenderLabels, voiceRenderMode } from '@/data/voice-renderer';
+import { textPoseSource } from '@/data/ipa-pose-source';
 import SplitPane from '@/components/common/SplitPane.vue';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -292,16 +297,20 @@ const v3Sub = ref<ActorTransform & {
 }>({
   ...DEFAULT_ACTOR_TRANSFORM.v3,
   visible: true,
-  reveal: 'char_by_char',
-  fontSizePx: 34,
+  reveal: 'single_char',
+  fontSizePx: 240,
   showIpa: true,
   tiltDeg: 0,
-  textColor: SUBTITLE_COLOR_PRESETS[0].textColor,
-  highlightColor: SUBTITLE_COLOR_PRESETS[0].highlightColor,
+  textColor: SUBTITLE_COLOR_PRESETS[1].textColor,
+  highlightColor: SUBTITLE_COLOR_PRESETS[1].highlightColor,
 });
 
 const subtitleJitter = ref<SubtitleJitterConfig>({ ...DEFAULT_SUBTITLE_JITTER });
 const subtitleAngleJitter = ref<SubtitleAngleJitterConfig>({ ...DEFAULT_SUBTITLE_ANGLE_JITTER });
+const subtitleColorJitter = ref<SubtitleColorJitterConfig>({
+  ...DEFAULT_SUBTITLE_COLOR_JITTER,
+  colors: [...DEFAULT_SUBTITLE_COLOR_JITTER.colors],
+});
 const tractRenderStyle = computed(() => stageLayer(store.project.value, 'v1')?.tract_render_style ?? 'natural');
 const tractViewConfig = ref<StageTractViewConfig>({ ...DEFAULT_STAGE_TRACT_VIEW });
 
@@ -477,13 +486,21 @@ function hydrateLayersFromProject(): void {
     const subStyle = subtitle.style;
     subtitleJitter.value = { ...DEFAULT_SUBTITLE_JITTER, ...subStyle?.size_jitter };
     subtitleAngleJitter.value = { ...DEFAULT_SUBTITLE_ANGLE_JITTER, ...subStyle?.angle_jitter };
+    const cj = subStyle?.color_jitter;
+    subtitleColorJitter.value = {
+      ...DEFAULT_SUBTITLE_COLOR_JITTER,
+      ...cj,
+      colors: Array.isArray(cj?.colors) && cj.colors.length >= 2
+        ? [...cj.colors]
+        : [...DEFAULT_SUBTITLE_COLOR_JITTER.colors],
+    };
     if (subStyle) {
       v3Sub.value.reveal = subStyle.reveal_mode;
       v3Sub.value.showIpa = subStyle.show_ipa;
       v3Sub.value.fontSizePx = subStyle.font_size_px;
       v3Sub.value.tiltDeg = subStyle.tilt_deg;
-      v3Sub.value.textColor = subStyle.text_color ?? SUBTITLE_COLOR_PRESETS[0].textColor;
-      v3Sub.value.highlightColor = subStyle.highlight_color ?? SUBTITLE_COLOR_PRESETS[0].highlightColor;
+      v3Sub.value.textColor = subStyle.text_color ?? SUBTITLE_COLOR_PRESETS[1].textColor;
+      v3Sub.value.highlightColor = subStyle.highlight_color ?? SUBTITLE_COLOR_PRESETS[1].highlightColor;
     }
   }
   syncAllActorTransformsFromPlayhead();
@@ -857,6 +874,71 @@ function commitSubtitleAngleJitter(): void {
     return;
   }
   commitSubtitleStyle({ angle_jitter: jitter });
+}
+
+function commitSubtitleColorJitter(): void {
+  const jitter: SubtitleColorJitterConfig = {
+    enabled: Boolean(subtitleColorJitter.value.enabled),
+    mode: subtitleColorJitter.value.mode === 'gradient' ? 'gradient' : 'palette',
+    palette_id: subtitleColorJitter.value.palette_id || SUBTITLE_COLOR_JITTER_PALETTES[0].id,
+    colors: [...subtitleColorJitter.value.colors],
+    seed: Number(subtitleColorJitter.value.seed),
+  };
+  if (!Number.isSafeInteger(jitter.seed) || jitter.colors.length < 2 || jitter.colors.length > 8
+      || !jitter.colors.every(c => /^#[0-9a-fA-F]{6}$/.test(c))) {
+    store.pushToast('颜色抖动需 2–8 个有效色值，且随机种子须为整数。', 'warning');
+    const saved = stageLayer(store.project.value, 'v3')?.style?.color_jitter;
+    subtitleColorJitter.value = {
+      ...DEFAULT_SUBTITLE_COLOR_JITTER,
+      ...saved,
+      colors: Array.isArray(saved?.colors) && saved.colors.length >= 2
+        ? [...saved.colors]
+        : [...DEFAULT_SUBTITLE_COLOR_JITTER.colors],
+    };
+    return;
+  }
+  commitSubtitleStyle({ color_jitter: jitter });
+}
+
+function selectSubtitleColorJitterPalette(paletteId: string): void {
+  const preset = SUBTITLE_COLOR_JITTER_PALETTES.find(item => item.id === paletteId);
+  if (!preset) return;
+  subtitleColorJitter.value = {
+    ...subtitleColorJitter.value,
+    enabled: true,
+    palette_id: preset.id,
+    colors: preset.id === 'custom' && subtitleColorJitter.value.colors.length >= 2
+      ? subtitleColorJitter.value.colors.slice(0, 3)
+      : [...preset.colors],
+  };
+  commitSubtitleColorJitter();
+}
+
+function setSubtitleColorJitterMode(mode: 'palette' | 'gradient'): void {
+  subtitleColorJitter.value = { ...subtitleColorJitter.value, mode };
+  commitSubtitleColorJitter();
+}
+
+function updateSubtitleColorJitterStop(index: number, hex: string): void {
+  if (!/^#[0-9a-fA-F]{6}$/.test(hex)) return;
+  const nextColors = [...subtitleColorJitter.value.colors];
+  nextColors[index] = hex;
+  subtitleColorJitter.value = {
+    ...subtitleColorJitter.value,
+    palette_id: 'custom',
+    colors: nextColors,
+  };
+  commitSubtitleColorJitter();
+}
+
+function jitterPalettePreviewStyle(colors: readonly string[], mode: 'palette' | 'gradient'): Record<string, string> {
+  if (colors.length < 2) return {};
+  if (mode === 'gradient') {
+    return { backgroundImage: `linear-gradient(90deg, ${colors.join(', ')})` };
+  }
+  const step = 100 / colors.length;
+  const stops = colors.map((c, i) => `${c} ${(i * step).toFixed(1)}% ${((i + 1) * step).toFixed(1)}%`);
+  return { backgroundImage: `linear-gradient(90deg, ${stops.join(', ')})` };
 }
 
 function commitBackground(): void {
@@ -2187,7 +2269,7 @@ let stageRendering = false;
 let stageDrawRaf = 0;
 const monitorFrameSmp = computed(() => {
   const sample = store.playheadSmp.value;
-  const interval = SAMPLE_RATE_HZ / 30;
+  const interval = SAMPLE_RATE_HZ / STAGE_MONITOR_FPS;
   return transportRunning.value ? Math.floor(sample / interval) * interval : sample;
 });
 
@@ -2923,11 +3005,42 @@ const isAuditioningA1 = ref(false);
 async function auditionSelectedPhonemeLocal(): Promise<void> {
   stopTransport();
   const entry = selectedA1Entry.value;
+  const clip = activeProjectClip.value;
   const speaker = selectedTrackSpeaker.value;
+  const padSmp = msToSamples(200);
+
+  if (clip && entry && clip.end_smp > clip.start_smp) {
+    const startSmp = Math.max(clip.start_smp, entry.seg.start_smp - padSmp);
+    const endSmp = Math.min(clip.end_smp, entry.seg.end_smp + padSmp);
+    if (endSmp > startSmp) {
+      const durationMs = Math.round(samplesToMs(endSmp - startSmp));
+      isAuditioningA1.value = true;
+      try {
+        const buf = await store.synthesizeRange({
+          annotation: true,
+          phrase: clip.id === store.activeClipId.value ? undefined : clip,
+          clipId: clip.id,
+          speaker,
+          startSmp,
+          endSmp,
+          mode: voiceRenderMode.value,
+          ipaPoseSource: textPoseSource.value,
+          cacheWaveform: false,
+        });
+        if (buf) {
+          await store.playAudioBuffer(buf, { voiceAutoGain: synthesisGainMode.value === 'peak' });
+          store.pushToast(`正在试听 ${speaker} · /${entry.seg.ipa}/ ±200 ms 语流局部窗口 (${durationMs} ms)`, 'info', 2000);
+        }
+      } finally {
+        isAuditioningA1.value = false;
+      }
+      return;
+    }
+  }
+
   const centerSmp = entry
     ? Math.round((entry.seg.start_smp + entry.seg.end_smp) / 2)
     : (activeA1LocalSmp.value ?? store.playheadSmp.value);
-  const padSmp = msToSamples(200);
   const startSmp = Math.max(0, centerSmp - padSmp);
   const endSmp = centerSmp + padSmp;
   const durationMs = Math.max(400, Math.round(samplesToMs(endSmp - startSmp)));
@@ -2954,9 +3067,10 @@ async function auditionSelectedPhonemeLocal(): Promise<void> {
       tractParams: tractPose,
       glottis,
       f0Hz: a1F0DisplayHz.value,
+      cacheWaveform: false,
     });
     if (buf) {
-      await store.playAudioBuffer(buf);
+      await store.playAudioBuffer(buf, { voiceAutoGain: synthesisGainMode.value === 'peak' });
       const lbl = entry ? `/${entry.seg.ipa}/` : formatTimecode(centerSmp);
       store.pushToast(`正在试听 ${speaker} · ${lbl} ±200 ms 局部窗口 (${durationMs} ms)`, 'info', 2000);
     }
@@ -4980,7 +5094,7 @@ onBeforeUnmount(() => {
                   size="sm"
                   @update:model-value="value => commitSubtitleStyle({ reveal_mode: value as SubtitleStyleConfig['reveal_mode'] })"
                 />
-                <CompactSlider v-model="v3Sub.fontSizePx" label="字幕字号" :min="14" :max="SUBTITLE_MAX_FONT_PX" :step="1" :decimals="0" :default-value="34" unit="px" @change="value => commitSubtitleStyle({ font_size_px: value })" />
+                <CompactSlider v-model="v3Sub.fontSizePx" label="字幕字号" :min="14" :max="SUBTITLE_MAX_FONT_PX" :step="1" :decimals="0" :default-value="240" unit="px" @change="value => commitSubtitleStyle({ font_size_px: value })" />
                 <CompactSlider v-model="v3Sub.tiltDeg" label="字幕倾角" :min="-12" :max="12" :step="0.5" :decimals="1" :default-value="0" unit="°" @change="value => commitSubtitleStyle({ tilt_deg: value })" />
 
                 <!-- Subtitle Color Presets & Adaptive Contrast -->
@@ -5069,6 +5183,55 @@ onBeforeUnmount(() => {
                     <label>上限 (°)<input v-model.number="subtitleAngleJitter.max_deg" class="inp mono" type="number" :min="SUBTITLE_MIN_ANGLE_JITTER_DEG"
                       :max="SUBTITLE_MAX_ANGLE_JITTER_DEG" step="1" @change="commitSubtitleAngleJitter" /></label>
                     <label>随机种子<input v-model.number="subtitleAngleJitter.seed" class="inp mono" type="number" step="1" @change="commitSubtitleAngleJitter" /></label>
+                  </div>
+                </div>
+                <div class="stage-jitter" aria-label="字幕颜色抖动">
+                  <label><input v-model="subtitleColorJitter.enabled" type="checkbox" @change="commitSubtitleColorJitter" /> 随机抖动每字颜色</label>
+                  <div class="stage-color-jitter-body" v-if="subtitleColorJitter.enabled">
+                    <div class="seg control-seg" role="group" aria-label="颜色抖动采样模式">
+                      <button
+                        type="button"
+                        :class="{ active: subtitleColorJitter.mode === 'palette' }"
+                        :aria-pressed="subtitleColorJitter.mode === 'palette'"
+                        @click="setSubtitleColorJitterMode('palette')"
+                      >色盘随机</button>
+                      <button
+                        type="button"
+                        :class="{ active: subtitleColorJitter.mode === 'gradient' }"
+                        :aria-pressed="subtitleColorJitter.mode === 'gradient'"
+                        @click="setSubtitleColorJitterMode('gradient')"
+                      >色带连续</button>
+                    </div>
+                    <div class="ss-jitter-palettes">
+                      <button
+                        v-for="pal in SUBTITLE_COLOR_JITTER_PALETTES"
+                        :key="pal.id"
+                        type="button"
+                        class="btn xs ss-jitter-pal-opt"
+                        :class="{ active: subtitleColorJitter.palette_id === pal.id }"
+                        @click="selectSubtitleColorJitterPalette(pal.id)"
+                      >
+                        <span
+                          class="ss-jitter-swatch"
+                          :style="jitterPalettePreviewStyle(pal.id === 'custom' && subtitleColorJitter.palette_id === 'custom' ? subtitleColorJitter.colors : pal.colors, subtitleColorJitter.mode)"
+                        />
+                        <span>{{ pal.label }}</span>
+                      </button>
+                    </div>
+                    <div v-if="subtitleColorJitter.palette_id === 'custom'" class="ss-color-row">
+                      <label v-for="(hex, idx) in subtitleColorJitter.colors.slice(0, 4)" :key="idx" class="ss-color-chip">
+                        <span>色标 {{ idx + 1 }}</span>
+                        <input
+                          type="color"
+                          :aria-label="`自定义抖动色标 ${idx + 1}`"
+                          :value="hex"
+                          @input="e => updateSubtitleColorJitterStop(idx, (e.target as HTMLInputElement).value)"
+                        />
+                      </label>
+                    </div>
+                    <div class="stage-jitter-seed-row">
+                      <label>随机种子<input v-model.number="subtitleColorJitter.seed" class="inp mono" type="number" step="1" @change="commitSubtitleColorJitter" /></label>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -5239,20 +5402,20 @@ onBeforeUnmount(() => {
                   </div>
                 </div>
                 <div class="stage-style-field">
-                  <span>人头模型（同语音合成）</span>
-                  <div class="seg control-seg" role="group" aria-label="V1 人头模型">
-                    <button
-                      type="button"
-                      :class="{ active: tractViewConfig.headMode === 'head' }"
-                      :aria-pressed="tractViewConfig.headMode === 'head'"
-                      @click="commitTractViewConfig({ headMode: 'head' }, '启用语音合成同款人头模型')"
-                    >语音合成人头</button>
+                  <span>声道取景</span>
+                  <div class="seg control-seg" role="group" aria-label="V1 声道取景">
                     <button
                       type="button"
                       :class="{ active: tractViewConfig.headMode === 'none' }"
                       :aria-pressed="tractViewConfig.headMode === 'none'"
-                      @click="commitTractViewConfig({ headMode: 'none' }, '切换为纯声道无头模')"
-                    >纯声道</button>
+                      @click="commitTractViewConfig({ headMode: 'none' }, '切换为半张脸声道')"
+                    >半张脸声道</button>
+                    <button
+                      type="button"
+                      :class="{ active: tractViewConfig.headMode === 'head' }"
+                      :aria-pressed="tractViewConfig.headMode === 'head'"
+                      @click="commitTractViewConfig({ headMode: 'head' }, '切换为完整头模')"
+                    >完整头模</button>
                   </div>
                 </div>
                 <template v-if="tractViewConfig.dimension === '3d'">
@@ -5843,6 +6006,11 @@ onBeforeUnmount(() => {
 .stage-jitter-values { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 5px; }
 .stage-jitter-values label { display: grid; gap: 3px; min-width: 0; font-size: 0.916667rem; }
 .stage-jitter-values input { min-width: 0; box-sizing: border-box; width: 100%; }
+.stage-color-jitter-body { display: grid; gap: 6px; }
+.ss-jitter-palettes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; }
+.ss-jitter-pal-opt { display: flex; align-items: center; gap: 6px; justify-content: flex-start; min-width: 0; }
+.ss-jitter-swatch { flex: none; width: 28px; height: 10px; border-radius: var(--r-pill); border: 1px solid var(--border); }
+.stage-jitter-seed-row label { display: grid; gap: 3px; font-size: 0.916667rem; max-width: 112px; }
 
 /* PR-Level Non-Linear Multi-Track Timeline */
 .ss-nle-panel {

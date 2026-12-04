@@ -250,3 +250,148 @@ export function measureVowelFormantTrack(
   }
   return req;
 }
+
+export type VowelAdaptationMode = 'raw' | 'speaker' | 'lobanov';
+
+export interface LogAffineAxis {
+  ref_mean: number;
+  spk_mean: number;
+  slope: number;
+}
+
+export interface LobanovAxisStats {
+  mu_f1: number;
+  sd_f1: number;
+  mu_f2: number;
+  sd_f2: number;
+}
+
+export interface SpeakerVowelSpace {
+  ok: true;
+  speaker_hash: string;
+  is_default_speaker: boolean;
+  median_f0_hz: number;
+  anchors: Record<string, { f1: number; f2: number; f3: number }>;
+  baseline_anchors: Record<string, { f1: number; f2: number; f3: number }>;
+  scale_ratio: { f1: number; f2: number };
+  log_affine: { f1: LogAffineAxis; f2: LogAffineAxis };
+  lobanov_spk: LobanovAxisStats;
+  lobanov_ref: LobanovAxisStats;
+  cached?: boolean;
+}
+
+const speakerSpaceCache = new Map<string, Promise<SpeakerVowelSpace>>();
+
+export function fetchSpeakerVowelSpace(
+  speakerId: string,
+  speakerWavBase64?: string | null,
+  signal?: AbortSignal,
+): Promise<SpeakerVowelSpace> {
+  const key = `${speakerId}:${speakerWavBase64 ? speakerWavBase64.length : 0}:${speakerWavBase64 ? speakerWavBase64.slice(0, 24) : 'default'}`;
+  const existing = speakerSpaceCache.get(key);
+  if (existing) return existing;
+  const req = (async () => {
+    const response = await fetch('/api/models/speaker-vowel-space', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(15000)]) : AbortSignal.timeout(15000),
+      body: JSON.stringify(
+        speakerWavBase64 ? { speaker_wav_base64: speakerWavBase64 } : {},
+      ),
+    });
+    if (!response.ok) throw new Error('声纹元音空间标定暂不可用');
+    const data = (await response.json()) as Partial<SpeakerVowelSpace>;
+    if (!data.ok || !data.log_affine || !data.lobanov_spk || !data.lobanov_ref) {
+      throw new Error('声纹元音空间返回格式无效');
+    }
+    return data as SpeakerVowelSpace;
+  })().catch((err) => {
+    speakerSpaceCache.delete(key);
+    throw err;
+  });
+  speakerSpaceCache.set(key, req);
+  if (speakerSpaceCache.size > 24) {
+    const firstKey = speakerSpaceCache.keys().next().value;
+    if (firstKey !== undefined) speakerSpaceCache.delete(firstKey);
+  }
+  return req;
+}
+
+function applyLogAffine(hz: number, axis: LogAffineAxis, minHz: number, maxHz: number): number {
+  const safe = Math.max(minHz, hz);
+  const out = Math.exp(axis.spk_mean + axis.slope * (Math.log(safe) - axis.ref_mean));
+  return Math.max(minHz, Math.min(maxHz, Math.round(out * 10) / 10));
+}
+
+/** Adapt a reference vowel point (Hz) to the active neural speaker's acoustic vowel space via log-affine mapping. */
+export function adaptVowelPointForSpeaker<T extends { f1: number; f2: number; f3?: number }>(
+  pt: T,
+  space: SpeakerVowelSpace | null | undefined,
+): T {
+  if (!space) return pt;
+  const f1 = applyLogAffine(pt.f1, space.log_affine.f1, 100, 1250);
+  const f2 = Math.max(f1 + 90, applyLogAffine(pt.f2, space.log_affine.f2, 300, 3550));
+  const avgScale = 0.5 * (space.scale_ratio.f1 + space.scale_ratio.f2);
+  const f3 =
+    pt.f3 != null && Number.isFinite(pt.f3)
+      ? Math.max(f2 + 150, Math.min(5500, Math.round(pt.f3 * avgScale * 10) / 10))
+      : pt.f3;
+  return { ...pt, f1, f2, ...(f3 !== undefined ? { f3 } : {}) };
+}
+
+/** Lobanov (1971) Z-score normalization: `(F_i - mu_i) / sd_i`. */
+export function lobanovNormalizeFormants(
+  pt: { f1: number; f2: number },
+  stats: LobanovAxisStats,
+): { z1: number; z2: number } {
+  return {
+    z1: (pt.f1 - stats.mu_f1) / Math.max(20, stats.sd_f1),
+    z2: (pt.f2 - stats.mu_f2) / Math.max(60, stats.sd_f2),
+  };
+}
+
+/** Compute Lobanov (mu, sd) directly from a vowel record collection (fallback when speaker space is absent). */
+export function computeCollectionLobanovStats(
+  records: readonly { f1: number; f2: number }[],
+): LobanovAxisStats {
+  if (!records.length) {
+    return { mu_f1: 500, sd_f1: 165, mu_f2: 1480, sd_f2: 490 };
+  }
+  const f1s = records.map((r) => r.f1);
+  const f2s = records.map((r) => r.f2);
+  const mu_f1 = f1s.reduce((a, b) => a + b, 0) / f1s.length;
+  const mu_f2 = f2s.reduce((a, b) => a + b, 0) / f2s.length;
+  const sd_f1 = Math.max(
+    25,
+    Math.sqrt(f1s.reduce((a, b) => a + (b - mu_f1) ** 2, 0) / f1s.length),
+  );
+  const sd_f2 = Math.max(
+    80,
+    Math.sqrt(f2s.reduce((a, b) => a + (b - mu_f2) ** 2, 0) / f2s.length),
+  );
+  return { mu_f1, sd_f1, mu_f2, sd_f2 };
+}
+
+/** Compute an automatic Hz viewport framing all adapted reference points cleanly with ~12% breathing room. */
+export function computeAdaptedVowelViewport(
+  records: readonly { f1: number; f2: number }[],
+): { f2Hi: number; f2Lo: number; f1Lo: number; f1Hi: number } {
+  if (records.length < 3) {
+    return { f2Hi: 2450, f2Lo: 450, f1Lo: 180, f1Hi: 860 };
+  }
+  let minF1 = Infinity, maxF1 = -Infinity, minF2 = Infinity, maxF2 = -Infinity;
+  for (const r of records) {
+    if (r.f1 < minF1) minF1 = r.f1;
+    if (r.f1 > maxF1) maxF1 = r.f1;
+    if (r.f2 < minF2) minF2 = r.f2;
+    if (r.f2 > maxF2) maxF2 = r.f2;
+  }
+  const pad1 = Math.max(45, (maxF1 - minF1) * 0.14);
+  const pad2 = Math.max(120, (maxF2 - minF2) * 0.12);
+  return {
+    f1Lo: Math.max(100, Math.floor((minF1 - pad1) / 20) * 20),
+    f1Hi: Math.min(1200, Math.ceil((maxF1 + pad1) / 20) * 20),
+    f2Lo: Math.max(300, Math.floor((minF2 - pad2) / 50) * 50),
+    f2Hi: Math.min(3500, Math.ceil((maxF2 + pad2) / 50) * 50),
+  };
+}

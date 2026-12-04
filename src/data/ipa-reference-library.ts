@@ -13,6 +13,7 @@ export interface IpaReference {
   has_glottis?: boolean;
   voqs?: boolean;
   voqs_symbol?: string;
+  synthesized_trill?: boolean;
   phones: { start_s: number; end_s: number; label: string }[];
   issue: string;
   verified?: boolean;

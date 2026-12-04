@@ -21,14 +21,14 @@ export interface NotationSyncOutput {
   inlineFull: string;
 }
 
-const MIN_REST_BEATS = 0.0625;
+const MIN_REST_BEATS = 0.03125;
 
 function roundBeatsForDisplay(beats: number): number {
-  const sixteenth = Math.round(beats * 16) / 16;
-  if (Math.abs(beats - sixteenth) < 0.015 && sixteenth > 0) return sixteenth;
-  const third = Math.round(beats * 12) / 12;
-  if (Math.abs(beats - third) < 0.015 && third > 0) return Number(third.toFixed(3));
-  return Math.max(0.0625, Number(beats.toFixed(3)));
+  const thirtySecond = Math.round(beats * 32) / 32;
+  if (Math.abs(beats - thirtySecond) < 0.004 && thirtySecond > 0) return thirtySecond;
+  const tuplet24 = Math.round(beats * 24) / 24;
+  if (Math.abs(beats - tuplet24) < 0.004 && tuplet24 > 0) return Number(tuplet24.toFixed(4));
+  return Math.max(MIN_REST_BEATS, Number(beats.toFixed(4)));
 }
 
 function velocityToDynamic(velocity: number): number {
@@ -189,7 +189,7 @@ export function parseScoreToEvents(
   bpm: number,
   notation: ScoreNotationId,
   leadingSmp: number,
-  options?: { instrumental?: boolean },
+  options?: { instrumental?: boolean; beatMap?: readonly BeatChange[] },
 ): {
   ok: true;
   events: EventNote[];
@@ -215,15 +215,20 @@ export function parseScoreToEvents(
     }
   }
 
+  const useExternalBeatMap = !viewed.gridBeats && Boolean(options?.beatMap?.length);
+  const externalMap = useExternalBeatMap ? options!.beatMap! : undefined;
+
   const events: EventNote[] = [];
   const rowMarks = new Map<string, ScoreMark[]>();
   for (const note of viewed.notes) {
     const row = !note.instrumental && note.rowIdx >= 0 ? vocalRows[note.rowIdx] : undefined;
+    const startSmp = externalMap ? gridSample(note.startBeat, externalMap) : note.startSmp;
+    const rawEndSmp = externalMap ? gridSample(note.startBeat + note.beats, externalMap) : note.endSmp;
     events.push({
       id: crypto.randomUUID(),
       midi: note.midi,
-      startSmp: note.startSmp,
-      endSmp: Math.max(note.startSmp + 1, note.endSmp),
+      startSmp,
+      endSmp: Math.max(startSmp + 1, rawEndSmp),
       velocity: dynamicToVelocity(note.dynamic),
       lyricId: row?.id,
     });
@@ -235,7 +240,7 @@ export function parseScoreToEvents(
       sample,
       samplesPerBeat: viewed.gridBeats![beat + 1] - sample,
     }))
-    : undefined;
+    : externalMap?.map((b) => ({ ...b }));
 
   return {
     ok: true,

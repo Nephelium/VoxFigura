@@ -72,6 +72,7 @@ class ProsodyBridge:
                     "pause_ms": float(raw_pause),
                     "phrase_end": bool(item.get("phrase_end", False)),
                     "is_question": bool(item.get("is_question", False)),
+                    "explicit_tone": bool(item.get("explicit_tone", False)),
                 })
 
         text = payload.get("text")
@@ -83,8 +84,8 @@ class ProsodyBridge:
             raise ValueError("韵律预测支持 1–1200 字符的文本")
 
         lang = str(payload.get("lang") or ("ja" if ja_moras else ("ipa" if ipa_syllables else "auto")))
-        if lang not in ("auto", "zh", "en", "ja", "ipa"):
-            raise ValueError("Text2Prosody-Lite 语言支持 auto / zh / en / ja / ipa")
+        if lang not in ("auto", "zh", "en", "ja", "ko", "ar", "fa", "ipa"):
+            raise ValueError("Text2Prosody-Lite 语言支持 auto / zh / en / ja / ko / ar / fa / ipa")
 
         def _num_opt(name: str, default: float, lo: float, hi: float) -> float:
             raw = payload.get(name, default)
@@ -166,7 +167,13 @@ class ProsodyBridge:
             "f0_floor_hz": f0_min_hz,
             "f0_adjusted_count": adjusted_count,
             "syllables": [
-                {"id": syl["id"], "text": syl["text"], "tone": syl["tone"], "candidates": syl["candidates"]}
+                {
+                    "id": syl["id"],
+                    "text": syl["text"],
+                    **({"lang": syl["lang"]} if syl.get("lang") else {}),
+                    "tone": syl["tone"],
+                    "candidates": syl["candidates"],
+                }
                 for syl in syllables
             ],
             "keyframes": keyframes,

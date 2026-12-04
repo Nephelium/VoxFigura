@@ -21,7 +21,13 @@ const loadedAnnotationRecording = rememberFiles<{
 </script>
 
 <script setup lang="ts">
-import { annotationSource, collectEditedReferencePhoneIds, referenceForClip } from './annotation-reference-context';
+import {
+  annotationSource,
+  collectEditedReferencePhoneIds,
+  referenceForClip,
+  resolveEffectiveAnnotationSpeakerWav,
+  shouldUseAnnotationSourceSpeaker as shouldUseSourceSpeakerHelper,
+} from './annotation-reference-context';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
@@ -49,9 +55,10 @@ import {
 import {
   IPA_LONG_PAUSE_MS,
   IPA_SPACE_PAUSE_MS,
+  extractLastLanguageBracketTag,
   japaneseKanjiReadingsFor,
   loadCmu,
-  reviewText, japaneseReadingsFor, type KanaLexicon,
+  reviewText, japaneseReadingsFor, type BracketLanguageTag, type KanaLexicon,
   mappingStandards,
   type Lexicon,
   type MappingStandard,
@@ -85,7 +92,13 @@ import SplitPane from '@/components/common/SplitPane.vue';
 import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import SpeakerReferenceSelect from '@/components/common/SpeakerReferenceSelect.vue';
-import { DEFAULT_SPEAKER_REFERENCE_NAME, effectiveSpeakerBaseF0Hz, speakerReferenceId } from '@/data/synthesis-speaker';
+import { localModelsRevision } from '@/data/local-models';
+import {
+  DEFAULT_SPEAKER_REFERENCE_NAME,
+  effectiveSpeakerBaseF0Hz,
+  speakerReferenceId,
+  speakerReferenceRevision,
+} from '@/data/synthesis-speaker';
 import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from './annotation-audio';
 import { positionDictionaryPopover } from './dictionary-popover';
@@ -103,11 +116,12 @@ import {
   exciseAudioBufferRange,
   exciseClipAndControlsRange,
   exciseM27TrajectoryRange,
+  exciseSeries50Hz,
   exciseTextGridRange,
 } from './audio-cut';
 import { metricsFromVtlSnapshot, readRealPeaks } from '@/data/vtl-acoustic';
 import { changedAudioSpans, currentAnnotationControls, replaceRenderedSpans } from './annotation-return';
-import { audioBufferFile, pendingPianoPitch, arrangerSource, arrangerStageOrigin, arrangerStageTarget, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
+import { audioBufferFile, pendingPianoPitch, pendingSynthesisText, arrangerSource, arrangerStageOrigin, arrangerStageTarget, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
 import { denoiseFile } from '@/data/denoise';
 import { clipFromTextGrid, readTextGridFile } from '@/data/textgrid-alignment';
 import {
@@ -131,7 +145,7 @@ import {
   vowelSymbolKey,
   type VowelReferenceMode,
 } from '@/data/ipa-vowel-measurements';
-import { buildSyllableQtaTargets, combineIpaDiacritic, nasalPoseIpa, parseIpaSuprasegmentals, phoneTraits, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
+import { buildSyllableQtaTargets, combineIpaDiacritic, parseIpaSuprasegmentals, phoneTraits, poseLookupIpa, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { formatUserLexiconIpa } from '@/data/user-lexicon';
 import { copyTextToClipboard } from '@/components/common/clipboard';
 import { unmarkedIpaPitchMode } from './control-pitch';
@@ -634,18 +648,30 @@ interface AnnotationRender {
   provenance?: SynthesisInfo;
 }
 const displayedAnnotationRender = shallowRef<AnnotationRender>();
+const speakerRevAtSourceLoad = ref(-1);
+function setAnnotationSource(next: typeof annotationSource.value): void {
+  speakerRevAtSourceLoad.value = next ? speakerReferenceRevision.value : -1;
+  annotationSource.value = next ? { ...next, speakerRevAtLoad: speakerReferenceRevision.value } : null;
+}
+function shouldUseAnnotationSourceSpeaker(source: typeof annotationSource.value): boolean {
+  return shouldUseSourceSpeakerHelper(store.customSpeakerAudioBase64.value, source, speakerReferenceRevision.value);
+}
+function resolveEffectiveSpeakerWav(source: typeof annotationSource.value): string | undefined {
+  return resolveEffectiveAnnotationSpeakerWav(store.customSpeakerAudioBase64.value, source, speakerReferenceRevision.value);
+}
 const annotationRenderKey = computed(() => {
   const project = store.project.value, clip = activeClip.value;
   const source = annotationSource.value?.projectId === project.id && annotationSource.value.baseline.id === clip?.id
     ? annotationSource.value
     : null;
   const spkTag = store.customSpeakerAudioBase64.value
-    ? `custom:${speakerReferenceId.value}:${effectiveSpeakerBaseF0Hz.value}`
-    : source?.speakerWavBase64
-      ? `input:${source.speakerWavBase64.slice(0, 24)}`
-      : 'default';
+    ? `custom:${speakerReferenceId.value}:${effectiveSpeakerBaseF0Hz.value}:${speakerReferenceRevision.value}`
+    : shouldUseAnnotationSourceSpeaker(source)
+      ? `input:${source!.speakerWavBase64!.slice(0, 24)}`
+      : `default:${speakerReferenceRevision.value}`;
   return JSON.stringify([project.id, project.revision, clip?.id, clip?.start_smp, clip?.end_smp,
-    store.annotationResetVersion.value, annotationRenderMode.value, synthesisGainMode.value, unmarkedIpaPitchMode.value,
+    store.annotationResetVersion.value, localModelsRevision.value,
+    annotationRenderMode.value, synthesisGainMode.value, unmarkedIpaPitchMode.value,
     source ? null : textPoseSource.value,
     source ? null : ipaPoseSetRevision.value,
     annotationRenderMode.value === 'neural' ? `${store.computeDevice.value}:${spkTag}` : 'cpu']);
@@ -918,7 +944,7 @@ async function applyModelIpaPoses(clip: Clip, stillCurrent: () => boolean): Prom
       throw new Error('模型默认构型适用于 JD2。其他解剖请选择当前 IPA 构型。');
     const phones = new Map<string, { ipa: string; closure: boolean }>();
     const keys = segments.map(segment => {
-      const phone = { ipa: nasalPoseIpa(segment.ipa), closure: Boolean(segment.stop_timing) };
+      const phone = { ipa: poseLookupIpa(segment.ipa), closure: Boolean(segment.stop_timing) };
       const key = JSON.stringify(phone);
       phones.set(key, phone);
       return key;
@@ -1106,8 +1132,10 @@ async function compileG2pToTrack(): Promise<void> {
       let resolvedLang: SentenceLanguage = sentence.language;
 
       const isMandarinOrEn = sentence.language === 'zh' || sentence.language === 'en' || sentence.language === 'zh_en';
+      // Route mixed ZH+EN sentences directly to compileRuleSentence so structured per-syllable
+      // `ipaSyllables` carry exact language IDs (`zh`/`en`) without raw-text segmentation mismatches.
       const allowNeuralProsody =
-        isMandarinOrEn &&
+        (sentence.language === 'zh' || sentence.language === 'en') &&
         textProsodyEnabled.value &&
         !sentenceHasUserOverrideConflict(sentence.text, activeZhStd, personalMap, activeKana);
 
@@ -1560,7 +1588,7 @@ function completeTextCompile(clip: Clip, message: string): void {
   const first = clip.syllable_order[0];
   if (!first) return;
   store.clearAnnotationAudio();
-  annotationSource.value = null;
+  setAnnotationSource(null);
   store.playheadSmp.value = 0;
   store.selectedSyllableId.value = first;
   const segment = clip.syllables[first]?.segments[0];
@@ -1594,6 +1622,7 @@ async function compileRuleSentence(
 ): Promise<CompiledSentenceData | null> {
   const voqsParsed = parseVoqsScopedText(sentenceText);
   const scopedRows: Array<{ row: ReadingRow; voqsState: ActiveVoqsState | null }> = [];
+  let activeBracketLang: BracketLanguageTag | null = null;
   for (const chunk of voqsReadingChunks(voqsParsed)) {
     if (!chunk.text.trim()) {
       if (!chunk.syntheticSpace && scopedRows.length > 0) {
@@ -1615,8 +1644,17 @@ async function compileRuleSentence(
       cmuLexicon.value,
       opts.personalMap,
       opts.activeKana,
-      { continuesSentence: chunk.continuesSentence, primaryLang: chunkJaKanji?.size ? 'ja' : undefined, jaKanji: chunkJaKanji },
+      {
+        continuesSentence: chunk.continuesSentence,
+        primaryLang: chunkJaKanji?.size ? 'ja' : undefined,
+        jaKanji: chunkJaKanji,
+        initialLanguageTag: activeBracketLang,
+      },
     );
+    const chunkLastTag = extractLastLanguageBracketTag(chunk.text);
+    if (chunkLastTag !== null) {
+      activeBracketLang = chunkLastTag === 'auto' ? null : chunkLastTag;
+    }
     const valid = chunkRows.filter((r) => r.word.trim().length > 0);
     if (valid.length === 0) {
       if (/[,，、：:;；.·!?。！？…|‖]/u.test(chunk.text) && scopedRows.length > 0) {
@@ -1625,6 +1663,7 @@ async function compileRuleSentence(
           const pMs = /[.·!?。！？…‖]/u.test(chunk.text) ? IPA_LONG_PAUSE_MS : 180;
           prev.pause = Math.max(prev.pause, pMs);
           prev.phraseEnd = true;
+          if (/[?？]/u.test(chunk.text)) prev.endsWithQuestion = true;
         }
       }
       continue;
@@ -1654,15 +1693,38 @@ async function compileRuleSentence(
     state: ActiveVoqsState | null;
   }> = [];
 
-  const speechRows = scopedRows.map(({ row, voqsState }, idx) => {
+  const speechRows: Array<{
+    idx: number;
+    row: ReadingRow;
+    voqsState: ActiveVoqsState | null;
+    userEntry: ReturnType<typeof lookupUserLexiconReading>;
+    supraseg: ReturnType<typeof parseIpaSuprasegmentals>;
+    phonemes: string[];
+    gapMs: number;
+  }> = [];
+  for (const { row, voqsState } of scopedRows) {
     const userEntry = lookupUserLexiconReading(row, opts.activeZhStd);
-    const rawIpa = userEntry?.ipaJoined || row.ipa || 'ə';
+    const rawIpa = userEntry?.ipaJoined || row.ipa || '';
     const isUnstressedEn = row.language === 'en' && !/[ˈˌ]/u.test(rawIpa);
     const supraseg = parseIpaSuprasegmentals(rawIpa, { isUnstressedEnglish: isUnstressedEn });
     const phonemes = userEntry?.ipaPhones?.length ? [...userEntry.ipaPhones] : splitIpaToPhonemes(rawIpa);
     const gapMs = row.linkedToNext || supraseg.linkedAfter ? 0 : Math.min(350, row.pause);
-    return { idx, row, voqsState, userEntry, supraseg, phonemes: phonemes.length ? phonemes : ['ə'], gapMs };
-  });
+    if (phonemes.length === 0) {
+      // Never synthesize stray punctuation/stress marks as phantom `[ə]`; fold any trailing pause onto previous syllable.
+      const prev = speechRows.at(-1);
+      if (prev && gapMs > 0) {
+        prev.gapMs = Math.max(prev.gapMs, gapMs);
+        prev.row.pause = Math.max(prev.row.pause, row.pause);
+        if (row.phraseEnd) prev.row.phraseEnd = true;
+        if (row.endsWithQuestion) prev.row.endsWithQuestion = true;
+      }
+      continue;
+    }
+    speechRows.push({ idx: speechRows.length, row, voqsState, userEntry, supraseg, phonemes, gapMs });
+  }
+  if (speechRows.length === 0) {
+    return null;
+  }
 
   const phoneDurationsList = speechRows.map(({ phonemes, gapMs }, idx) => {
     const left = speechRows[idx - 1];
@@ -1696,17 +1758,26 @@ async function compileRuleSentence(
     const runs = extractMixedProsodyRuns(
       speechRows.map(({ row, voqsState, userEntry, supraseg, phonemes }) => {
         const hasExplicitToneMark =
-          supraseg.effectiveTone !== undefined ||
+          (row.language === 'ipa' && supraseg.effectiveTone !== undefined) ||
           userEntry?.toneLevels !== undefined ||
           /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word);
-        const canPredict = !phonemes.some(usesTrialReferenceTrajectory) && phonemes.length > 0;
+        const canPredict = phonemes.length > 0;
         const isTonedIpaTimingOnly = row.language === 'ipa' && hasExplicitToneMark && canPredict;
+        const lang = speechLangOf(row.language);
+        const prosodyTone =
+          lang === 'en'
+            ? String(supraseg.stress)
+            : (supraseg.effectiveTone ?? userEntry?.toneLevels);
         return {
           word: row.word,
-          language: speechLangOf(row.language),
-          ipaPhones: row.language === 'ipa' ? phonemes : undefined,
+          language: lang,
+          ipaPhones: canPredict ? phonemes : undefined,
           ipaTone: isTonedIpaTimingOnly ? (supraseg.effectiveTone ?? userEntry?.toneLevels) : undefined,
+          prosodyTone,
+          explicitTone: Boolean(row.explicitAnnotation || userEntry?.toneLevels !== undefined),
           ipaTimingOnly: isTonedIpaTimingOnly || undefined,
+          prosodyLangHint: row.prosodyLangHint,
+          endsWithQuestion: row.endsWithQuestion,
           sourceWord: row.sourceWord,
           explicitAnnotation: row.explicitAnnotation,
           syllableIndex: row.syllableIndex,
@@ -1715,7 +1786,7 @@ async function compileRuleSentence(
           phraseEnd: row.phraseEnd,
           linkedToNext: row.linkedToNext,
           eligible:
-            ((row.language === 'zh' || row.language === 'en' || row.language === 'ipa') &&
+            ((lang === 'zh' || lang === 'en' || lang === 'ja' || lang === 'ipa') &&
               !hasExplicitToneMark &&
               canPredict) ||
             isTonedIpaTimingOnly,
@@ -1727,7 +1798,12 @@ async function compileRuleSentence(
       const settled = await Promise.allSettled(
         runs.map((run) => {
           if (run.ipaSyllables?.length) {
-            return predictSpeechProsody(run.text, opts.speaker, opts.rateScale, 'ipa', undefined, {
+            const uniqueHints = new Set(
+              run.ipaSyllables.map((s) => s.lang_hint).filter((h): h is 'zh' | 'en' | 'ja' | 'ipa' => Boolean(h)),
+            );
+            const reqLang: 'auto' | 'zh' | 'en' | 'ja' | 'ipa' =
+              uniqueHints.size === 1 ? [...uniqueHints][0] : 'auto';
+            return predictSpeechProsody(run.text, opts.speaker, opts.rateScale, reqLang, undefined, {
               ipaSyllables: run.ipaSyllables,
             });
           }
@@ -1792,12 +1868,20 @@ async function compileRuleSentence(
     cumulativeStepOffsetSt += supraseg.stepOffsetSt;
     const phoneDurations = predictedPhoneMsByRow.get(idx) ?? phoneDurationsList[idx];
     const predictedMs = predictedDurMsByRow.get(idx);
-    const floorMs = phonemes.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 12 : 15), 0);
+    const isStandaloneStop =
+      phonemes.length === 1 && (phoneTraits(phonemes[0]).stop || phoneTraits(phonemes[0]).affricate);
+    const standaloneStopMinMs = isStandaloneStop
+      ? Math.round((phonemes[0].includes('ʰ') ? 135 : 105) * opts.rateScale)
+      : 0;
+    const floorMs = Math.max(
+      standaloneStopMinMs,
+      phonemes.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 12 : 15), 0),
+    );
     const durMs = userEntry?.preferredDurationMs
       ? Math.max(55, Math.round(userEntry.preferredDurationMs * opts.rateScale))
       : predictedMs !== undefined
         ? Math.max(floorMs, predictedMs)
-        : naturalDurationWeightsMs[idx];
+        : Math.max(floorMs, naturalDurationWeightsMs[idx]);
     const durSmp = msToSamples(durMs);
     const startSmp = curSmp;
     const endSmp = curSmp + durSmp;
@@ -1891,17 +1975,28 @@ async function compileRuleSentence(
   const voqsAnchors = buildPhonationAnchorsFromVoqsSyllables(voqsSyllableItems);
   const f0Pins: Array<{ id: string; points: F0PinPoint[] }> = [];
   let appliedMixedProsodyRuns = 0;
+  let neuralPitchCoveredRows = 0;
   mixedProsodyByRun.forEach(({ run, prediction }, runIdx) => {
     const targetSyls = syllableOrder
       .slice(run.startIndex, run.endIndex)
       .map((id) => syllables[id])
       .filter((s): s is Syllable => Boolean(s));
-    const points = mapProsodyRunPitchToTimeline(prediction, targetSyls);
+    const runRows = speechRows.slice(run.startIndex, run.endIndex).map((s) => s.row);
+    const points = mapProsodyRunPitchToTimeline(prediction, targetSyls, runRows);
     if (points.length >= 2) {
       f0Pins.push({ id: `prosody-${opts.clipId}-run-${runIdx + 1}`, points });
       appliedMixedProsodyRuns++;
+      neuralPitchCoveredRows += run.endIndex - run.startIndex;
     }
   });
+
+  const uniqueSpeechLangs = new Set(speechRows.map((s) => speechLangOf(s.row.language)).filter(Boolean));
+  const fullNeuralBadge =
+    appliedMixedProsodyRuns > 0 && voqsAnchors.length === 0 && neuralPitchCoveredRows >= speechRows.length
+      ? uniqueSpeechLangs.size > 1
+        ? `Text2Prosody-Lite 多语韵律 · ${syllableOrder.length} 个音节`
+        : `Text2Prosody-Lite · ${syllableOrder.length} 个音节`
+      : '';
 
   return {
     syllableOrder,
@@ -1909,7 +2004,7 @@ async function compileRuleSentence(
     totalSmp: curSmp,
     f0Pins,
     voqsAnchors,
-    badge: '',
+    badge: fullNeuralBadge,
     appliedMixedProsodyRuns,
     skippedVoqsSymbols: voqsParsed.skippedSymbols,
   };
@@ -2246,7 +2341,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
       if (!res.ok) return;
       annotationPlaybackIntent++;
       loadedAnnotationRecording.value = null;
-      annotationSource.value = null;
+      setAnnotationSource(null);
       followImportedTract.value = false;
       playheadScrubActive.value = false;
       annotationPlaybackSource.value = 'synthesis';
@@ -2287,7 +2382,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
       annotationPlaybackIntent++;
       store.editedAnnotationAudio.value = null;
       store.annotationTractFrames.value = [];
-      annotationSource.value = null;
+      setAnnotationSource(null);
       followImportedTract.value = false;
       playheadScrubActive.value = false;
       store.playheadSmp.value = 0;
@@ -2569,13 +2664,26 @@ async function runInlineReconstructAndAlign(opts: {
     if (applied.ok) {
       store.annotationTractFrames.value = frames;
       followImportedTract.value = true;
-      annotationSource.value = {
+      const hasValidM33 =
+        Array.isArray(data.m33_50hz_phys) &&
+        data.m33_50hz_phys.length === rows.length &&
+        data.m33_50hz_phys.every((r) => Array.isArray(r) && r.length === 33 && r.every(Number.isFinite));
+      setAnnotationSource({
         projectId: store.project.value.id,
         baseline: JSON.parse(JSON.stringify(enrichedClip)),
         controls: JSON.stringify(currentAnnotationControls(store.project.value)),
         rows,
+        m33Rows: hasValidM33 ? data.m33_50hz_phys : undefined,
+        m33F0:
+          hasValidM33 && Array.isArray(data.m33_f0_hz) && data.m33_f0_hz.length === rows.length
+            ? data.m33_f0_hz
+            : undefined,
+        m33Voiced:
+          hasValidM33 && Array.isArray(data.m33_voiced) && data.m33_voiced.length === rows.length
+            ? data.m33_voiced
+            : undefined,
         speakerWavBase64: wavB64,
-      };
+      });
       showRecordingVersion(rec.denoised);
       store.selectedSyllableId.value = enrichedClip.syllable_order[0] ?? '';
       const firstSeg = enrichedClip.syllables[store.selectedSyllableId.value]?.segments[0];
@@ -3115,7 +3223,7 @@ function resetSelectedPhonemePose(): void {
   }
   const segIndex = entry.syl.segments.findIndex((s) => s.id === entry.seg.id);
   if (segIndex < 0) return;
-  const full = getFullPoseForIpa(nasalPoseIpa(entry.seg.ipa), undefined, speakerModel.value);
+  const full = getFullPoseForIpa(poseLookupIpa(entry.seg.ipa), undefined, speakerModel.value);
   const edited = JSON.parse(JSON.stringify(clip)) as typeof clip;
   const targetSyl = edited.syllables[entry.syl.id];
   if (targetSyl) {
@@ -3926,11 +4034,13 @@ const annotationAudioLabel = computed(() => {
   const speakerBadge =
     renderMode === 'neural' && store.customSpeakerAudioBase64.value
       ? store.customSpeakerName.value
-      : renderMode === 'neural' && returnSource.value?.speakerWavBase64
+      : renderMode === 'neural' && shouldUseAnnotationSourceSpeaker(returnSource.value)
         ? '沿用原录音音色'
-        : result?.voiceProfile === 'jingjing-lecture'
-          ? DEFAULT_SPEAKER_REFERENCE_NAME
-          : '';
+        : result?.voiceProfile === 'default-female'
+          ? '默认女声'
+          : result?.voiceProfile === 'default-male' || result?.voiceProfile === 'jingjing-lecture'
+            ? DEFAULT_SPEAKER_REFERENCE_NAME
+            : '';
   const references = [...new Set(result?.recordedArticulation?.map(span =>
     '[' + span.ipa + '] ' + (span.reference_position === 'intervocalic' ? '元音间' : span.reference_position === 'onset' ? '起首' : '单音')))];
   return [result?.sourceBadge ?? annotationSynthesisLabel.value, hardware,
@@ -4006,7 +4116,7 @@ async function renderCurrentAnnotation(streamPlay?: PlayAudioOptions): Promise<A
   const job = (async () => {
     const source = returnSource.value;
 
-    const effectiveSpkWav = store.customSpeakerAudioBase64.value ?? source?.speakerWavBase64 ?? undefined;
+    const effectiveSpkWav = resolveEffectiveSpeakerWav(source);
     const buffer = await synthesizeClipBySentences(
       store,
       clip,
@@ -4254,7 +4364,7 @@ async function playTimelineSelection(range: { startSmp?: number; endSmp?: number
 
   const source = returnSource.value;
 
-  const effectiveSpkWav = store.customSpeakerAudioBase64.value ?? source?.speakerWavBase64 ?? undefined;
+  const effectiveSpkWav = resolveEffectiveSpeakerWav(source);
   const buf = await synthesizeClipBySentences(
     store,
     clip,
@@ -4317,7 +4427,7 @@ function applyCutAuxSnapshot(snap: CutAuxSnapshot): void {
   annotationPlaybackIntent++;
   store.stopPlayback();
   loadedAnnotationRecording.value = snap.recording;
-  annotationSource.value = snap.source;
+  setAnnotationSource(snap.source);
   store.annotationTractFrames.value = snap.tractFrames;
   store.editedAnnotationAudio.value = snap.editedAudio;
   annotationPlaybackSource.value = snap.playbackSource;
@@ -4383,11 +4493,21 @@ function performExciseSmpRange(cutStartSmp: number, cutEndSmp: number, label: st
   let nextSource = annotationSource.value;
   if (nextSource && nextSource.projectId === store.project.value.id && nextSource.baseline.id === clip.id) {
     const { rows: slicedRows } = exciseM27TrajectoryRange(nextSource.rows ?? [], null, cutStartSec, cutEndSec);
+    const slicedM33 = nextSource.m33Rows?.length
+      ? exciseSeries50Hz(nextSource.m33Rows, cutStartSec, cutEndSec).map((r) => [...r])
+      : undefined;
+    const slicedM33F0 = nextSource.m33F0?.length ? exciseSeries50Hz(nextSource.m33F0, cutStartSec, cutEndSec) : undefined;
+    const slicedM33Voiced = nextSource.m33Voiced?.length
+      ? exciseSeries50Hz(nextSource.m33Voiced, cutStartSec, cutEndSec)
+      : undefined;
     nextSource = {
       ...nextSource,
       baseline: JSON.parse(JSON.stringify(excised.nextClip)),
       controls: JSON.stringify(currentAnnotationControls(excised.nextProject)),
       rows: slicedRows.length ? slicedRows : nextSource.rows,
+      m33Rows: slicedM33?.length ? slicedM33 : nextSource.m33Rows,
+      m33F0: slicedM33F0?.length ? slicedM33F0 : nextSource.m33F0,
+      m33Voiced: slicedM33Voiced?.length ? slicedM33Voiced : nextSource.m33Voiced,
     };
   }
 
@@ -4457,6 +4577,9 @@ function onTimelineTrimSilence(): void {
   let workingActiveAudio = store.annotationAudioBuffer.value;
   let workingGrid = loadedAnnotationRecording.value?.uploadedTextGrid ?? null;
   let workingRows = annotationSource.value?.rows ?? [];
+  let workingM33Rows = annotationSource.value?.m33Rows ?? [];
+  let workingM33F0 = annotationSource.value?.m33F0 ?? [];
+  let workingM33Voiced = annotationSource.value?.m33Voiced ?? [];
 
   if (bounds.trailRemovedMs > 0 && clip) {
     const trailStartSec = bounds.keepEndSmp / SAMPLE_RATE_HZ;
@@ -4475,6 +4598,15 @@ function onTimelineTrimSilence(): void {
     if (workingRows.length) {
       workingRows = exciseM27TrajectoryRange(workingRows, null, trailStartSec, trailEndSec).rows;
     }
+    if (workingM33Rows.length) {
+      workingM33Rows = exciseSeries50Hz(workingM33Rows, trailStartSec, trailEndSec).map((r) => [...r]);
+    }
+    if (workingM33F0.length) {
+      workingM33F0 = exciseSeries50Hz(workingM33F0, trailStartSec, trailEndSec);
+    }
+    if (workingM33Voiced.length) {
+      workingM33Voiced = exciseSeries50Hz(workingM33Voiced, trailStartSec, trailEndSec);
+    }
   }
 
   if (bounds.leadRemovedMs > 0 && clip) {
@@ -4492,6 +4624,15 @@ function onTimelineTrimSilence(): void {
     if (workingGrid) workingGrid = exciseTextGridRange(workingGrid, 0, leadEndSec);
     if (workingRows.length) {
       workingRows = exciseM27TrajectoryRange(workingRows, null, 0, leadEndSec).rows;
+    }
+    if (workingM33Rows.length) {
+      workingM33Rows = exciseSeries50Hz(workingM33Rows, 0, leadEndSec).map((r) => [...r]);
+    }
+    if (workingM33F0.length) {
+      workingM33F0 = exciseSeries50Hz(workingM33F0, 0, leadEndSec);
+    }
+    if (workingM33Voiced.length) {
+      workingM33Voiced = exciseSeries50Hz(workingM33Voiced, 0, leadEndSec);
     }
   }
 
@@ -4522,6 +4663,9 @@ function onTimelineTrimSilence(): void {
       baseline: JSON.parse(JSON.stringify(finalClip)),
       controls: JSON.stringify(currentAnnotationControls(workingProject)),
       rows: workingRows.length ? workingRows : nextSource.rows,
+      m33Rows: workingM33Rows.length ? workingM33Rows : nextSource.m33Rows,
+      m33F0: workingM33F0.length ? workingM33F0 : nextSource.m33F0,
+      m33Voiced: workingM33Voiced.length ? workingM33Voiced : nextSource.m33Voiced,
     };
   }
 
@@ -4684,6 +4828,9 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       textGrid: textGridForTarget,
       alignmentText: alignmentTextForTarget,
       m27RowsPa: synthesis?.m27RowsPa ?? (preserveRecording ? source?.rows : undefined),
+      m33Rows: !synthesis && preserveRecording ? source?.m33Rows : undefined,
+      m33F0: !synthesis && preserveRecording ? source?.m33F0 : undefined,
+      m33Voiced: !synthesis && preserveRecording ? source?.m33Voiced : undefined,
       sourceKind: chosenSynthesis ? 'ipa-synth' : 'audio-reconstruct',
       stageOrigin: target === 'studio' ? source?.origin : undefined,
       stageAudioTrack: target === 'studio' ? source?.target : undefined,
@@ -4768,12 +4915,15 @@ async function receiveAnnotationAudio(): Promise<void> {
         resolvedSpkB64 = undefined;
       }
     }
-    annotationSource.value = {
+    setAnnotationSource({
       projectId: store.project.value.id, baseline: JSON.parse(JSON.stringify(next)),
       controls: JSON.stringify(currentAnnotationControls(store.project.value)),
       origin: incoming.stageOrigin, target: incoming.stageAudioTrack, rows: incoming.m27RowsPa,
+      m33Rows: incoming.m33Rows,
+      m33F0: incoming.m33F0,
+      m33Voiced: incoming.m33Voiced,
       speakerWavBase64: resolvedSpkB64,
-    };
+    });
     store.clearAnnotationAudio();
     store.annotationTractFrames.value = track;
     loadedAnnotationRecording.value = {
@@ -4851,6 +5001,30 @@ async function handleMainTourAction(e: Event): Promise<void> {
   }
 }
 
+async function consumePendingSynthesisText(): Promise<void> {
+  const incoming = pendingSynthesisText.value;
+  if (!incoming || !incoming.text.trim()) return;
+  pendingSynthesisText.value = null;
+  if (store.isPlaying.value) store.stopPlayback();
+  if (selectedDictionary.value) {
+    g2pStandard.value = dictionaryPrefs.value.zhStandard;
+  }
+  g2pText.value = incoming.text;
+  annotationPlaybackSource.value = 'synthesis';
+  await nextTick();
+  runG2pReview();
+  if (incoming.autoCompile !== false) {
+    await compileG2pToTrack();
+    if (!mainTourUnmounted) {
+      store.playheadSmp.value = activeClip.value?.start_smp ?? 0;
+    }
+  }
+}
+
+watch(pendingSynthesisText, (val) => {
+  if (val) void consumePendingSynthesisText();
+});
+
 onMounted(() => {
   mainTourUnmounted = false;
   document.addEventListener('pointerdown', onGlobalPopoverDown, true);
@@ -4859,6 +5033,7 @@ onMounted(() => {
   window.addEventListener('vocalcut:tour-action', handleMainTourAction);
   void loadCorpusDirectory('restore');
   void receiveAnnotationAudio();
+  void consumePendingSynthesisText();
   void loadCmu()
     .then((lex) => {
       cmuLexicon.value = lex;

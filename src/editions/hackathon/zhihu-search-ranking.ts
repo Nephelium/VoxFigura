@@ -11,8 +11,8 @@ import { hasBlockedKeyword } from './zhihu-keyword-preferences.mjs';
 
 export type SearchJitterMap = ReadonlyMap<string, number>;
 
-const DEFAULT_REGULAR_SPREAD = 4.6;
-const DEFAULT_PREFERRED_SPREAD = 1.8;
+const DEFAULT_REGULAR_SPREAD = 5.4;
+const DEFAULT_PREFERRED_SPREAD = 3.2;
 
 function matchesEntry(
   entry: ZhihuAuthorIdentity,
@@ -22,6 +22,34 @@ function matchesEntry(
   if (hasZhihuAuthorIdentity(entry)) return matchZhihuAuthor(entry, author, ambiguousAvatars);
   const key = authorNameKey(entry.name);
   return Boolean(key && key === authorNameKey(author.name));
+}
+
+function partitionZhihuHits(
+  hits: readonly ZhihuHit[],
+  preferences: ZhihuPreferences,
+): { preferred: ZhihuHit[]; regular: ZhihuHit[] } {
+  const authors = hits.map(hitAuthor);
+  const ambiguous = ambiguousAuthorAvatars(authors);
+  const preferred: ZhihuHit[] = [];
+  const regular: ZhihuHit[] = [];
+
+  for (let i = 0; i < hits.length; i++) {
+    const hit = hits[i];
+    const author = authors[i];
+    if (
+      hasBlockedKeyword(hit.title, preferences.keywords.blocked) ||
+      hasBlockedKeyword(hit.fullSummary ?? hit.summary, preferences.keywords.blocked)
+    ) {
+      continue;
+    }
+    const matches = (entry: ZhihuAuthorIdentity) => matchesEntry(entry, author, ambiguous);
+    if (preferences.blocked.some(matches)) continue;
+    if (preferences.preferred.some(matches)) preferred.push(hit);
+    else regular.push(hit);
+  }
+
+  preferred.sort((a, b) => (b.voteupCount ?? -1) - (a.voteupCount ?? -1));
+  return { preferred, regular };
 }
 
 function jitterSort<T extends { id: string }>(
@@ -44,9 +72,10 @@ function jitterSort<T extends { id: string }>(
  * organic variety while keeping relevance/votes dominant and UI renders stable.
  */
 export function createSearchJitterMap(
-  hits: readonly Pick<ZhihuHit, 'id'>[],
+  hits: readonly (Pick<ZhihuHit, 'id'> & Partial<ZhihuHit>)[],
   options?: {
     previousIds?: readonly string[];
+    preferences?: ZhihuPreferences;
     rng?: () => number;
   },
 ): Map<string, number> {
@@ -54,26 +83,42 @@ export function createSearchJitterMap(
   const build = () => {
     const map = new Map<string, number>();
     for (const hit of hits) {
-      // Mild triangular-ish spread centered near 0 keeps top hits near the top
-      // while allowing neighboring hits to trade positions naturally.
-      const unit = (rng() + rng() - 1) * 0.5;
-      map.set(hit.id, unit);
+      map.set(hit.id, rng() - 0.5);
     }
     return map;
   };
 
+  const rankIds = (map: Map<string, number>): string[] => {
+    if (options?.preferences) {
+      return rankAndDiversifyZhihuHits(hits as ZhihuHit[], options.preferences, map).map((h) => h.id);
+    }
+    return jitterSort(hits, map, DEFAULT_REGULAR_SPREAD).map((h) => h.id);
+  };
+
   let map = build();
   const prev = options?.previousIds;
-  if (hits.length >= 2 && prev && prev.length === hits.length) {
-    const ordered = jitterSort(hits, map, DEFAULT_REGULAR_SPREAD).map((h) => h.id);
-    if (ordered.every((id, idx) => id === prev[idx])) {
+  const sameAsPrev = (ids: string[]) =>
+    Boolean(prev && ids.length === prev.length && ids.every((id, idx) => id === prev[idx]));
+
+  if (hits.length >= 2 && prev?.length) {
+    let ordered = rankIds(map);
+    for (let attempt = 0; attempt < 4 && sameAsPrev(ordered); attempt++) {
       map = build();
-      const secondTry = jitterSort(hits, map, DEFAULT_REGULAR_SPREAD).map((h) => h.id);
-      if (secondTry.every((id, idx) => id === prev[idx])) {
-        // Guarantee at least one visible neighbor swap on explicit re-search / re-shuffle
-        const swapIdx = Math.min(hits.length - 2, Math.floor(rng() * Math.min(3, hits.length - 1)));
-        map.set(hits[swapIdx].id, 0.45);
-        map.set(hits[swapIdx + 1].id, -0.45);
+      ordered = rankIds(map);
+    }
+    if (sameAsPrev(ordered)) {
+      // Guarantee at least one visible neighbor swap inside a surviving bucket
+      const buckets: Array<{ items: readonly Pick<ZhihuHit, 'id'>[] }> = options?.preferences
+        ? (() => {
+            const { preferred, regular } = partitionZhihuHits(hits as ZhihuHit[], options.preferences);
+            return [{ items: regular }, { items: preferred }];
+          })()
+        : [{ items: hits }];
+      const target = buckets.find((b) => b.items.length >= 2)?.items;
+      if (target && target.length >= 2) {
+        const swapIdx = Math.floor(rng() * Math.min(3, target.length - 1));
+        map.set(target[swapIdx].id, 0.5);
+        map.set(target[swapIdx + 1].id, -0.5);
       }
     }
   }
@@ -89,27 +134,7 @@ export function rankAndDiversifyZhihuHits(
   preferences: ZhihuPreferences,
   jitterMap?: SearchJitterMap | null,
 ): ZhihuHit[] {
-  const authors = hits.map(hitAuthor);
-  const ambiguous = ambiguousAuthorAvatars(authors);
-  const preferred: ZhihuHit[] = [];
-  const regular: ZhihuHit[] = [];
-
-  for (let i = 0; i < hits.length; i++) {
-    const hit = hits[i];
-    const author = authors[i];
-    if (
-      hasBlockedKeyword(hit.title, preferences.keywords.blocked) ||
-      hasBlockedKeyword(hit.fullSummary ?? hit.summary, preferences.keywords.blocked)
-    ) {
-      continue;
-    }
-    const matches = (entry: ZhihuAuthorIdentity) => matchesEntry(entry, author, ambiguous);
-    if (preferences.blocked.some(matches)) continue;
-    if (preferences.preferred.some(matches)) preferred.push(hit);
-    else regular.push(hit);
-  }
-
-  preferred.sort((a, b) => (b.voteupCount ?? -1) - (a.voteupCount ?? -1));
+  const { preferred, regular } = partitionZhihuHits(hits, preferences);
   if (!jitterMap || jitterMap.size === 0) {
     return [...preferred, ...regular];
   }

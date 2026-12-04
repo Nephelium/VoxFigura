@@ -9,13 +9,13 @@ import {
   FULL_CORPUS_INVENTORY,
   FULL_MODEL_ZOO,
   IPA32_FEATURE_SPECS,
-  LOCAL_MODEL_SPECS,
-  LOCAL_MODEL_TOTALS,
   M33_PARAMETER_SPECS,
   MODEL_ARCHITECTURE_LAYERS,
   MODEL_TRAINING_REPORT_META,
-  ONNX_SLOT_CONTRACTS,
   RETRAINING_RECIPES,
+  SELF_TRAINED_MODEL_SPECS,
+  SELF_TRAINED_MODEL_TOTALS,
+  SELF_TRAINED_ONNX_CONTRACTS,
   TRAINING_CURVES,
   buildTrainingReportMarkdown,
   type CorpusRow,
@@ -37,7 +37,7 @@ const lossCurveId = ref<string>(TRAINING_CURVES.lossCurves[0].id);
 const copiedId = ref<string | null>(null);
 
 const NAV_ITEMS = [
-  { id: 'repOverview', icon: 'cpu', label: '1. Core 1.0.0 9 模型体系' },
+  { id: 'repOverview', icon: 'cpu', label: '1. Core 1.0.0 7 模型体系' },
   { id: 'repSpace', icon: 'sliders', label: '2. 33D M33 与 32D IPA' },
   { id: 'repArch', icon: 'stage', label: '3. 7 模神经网络架构' },
   { id: 'repDatasets', icon: 'folder-open', label: '4. 语料与物理数据清单' },
@@ -171,9 +171,9 @@ function baseLegend(t: ChartThemeTokens) {
   };
 }
 
-/** Chart 1: 9 Local ONNX Models — Params, Disk Size & CPU Latency */
+/** Chart 1: 7 Self-Trained Live Web ONNX Models — Params, Disk Size & ORT CPU Latency */
 function buildOnnxBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
-  const names = LOCAL_MODEL_SPECS.map((m) => m.name);
+  const names = SELF_TRAINED_MODEL_SPECS.map((m) => m.name);
   return {
     tooltip: { ...baseTooltip(t), trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: baseLegend(t),
@@ -195,7 +195,7 @@ function buildOnnxBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
       },
       {
         type: 'value',
-        name: 'CPU 延迟 (ms)',
+        name: 'ORT CPU 延迟 (ms)',
         nameGap: 14,
         nameTextStyle: { color: t.muted, fontSize: 11, align: 'right', padding: [0, -18, 0, 0] },
         axisLabel: { color: t.muted, fontSize: 11 },
@@ -206,16 +206,16 @@ function buildOnnxBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
       {
         name: '磁盘体积 (MiB)',
         type: 'bar',
-        barMaxWidth: 20,
+        barMaxWidth: 22,
         itemStyle: { color: t.series[0], borderRadius: [4, 4, 0, 0] },
-        data: LOCAL_MODEL_SPECS.map((m) => m.sizeMb),
+        data: SELF_TRAINED_MODEL_SPECS.map((m) => m.sizeMb),
       },
       {
         name: '参数量 (M)',
         type: 'bar',
-        barMaxWidth: 20,
+        barMaxWidth: 22,
         itemStyle: { color: t.series[1], borderRadius: [4, 4, 0, 0] },
-        data: LOCAL_MODEL_SPECS.map((m) => m.paramsM),
+        data: SELF_TRAINED_MODEL_SPECS.map((m) => m.paramsM),
       },
       {
         name: 'ORT CPU 耗时 (ms)',
@@ -226,7 +226,7 @@ function buildOnnxBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
         symbolSize: 7,
         lineStyle: { width: 2.4, color: t.series[2] },
         itemStyle: { color: t.series[2] },
-        data: LOCAL_MODEL_SPECS.map((m) => m.cpuLatencyMs),
+        data: SELF_TRAINED_MODEL_SPECS.map((m) => m.cpuLatencyMs),
       },
     ],
   };
@@ -448,27 +448,24 @@ function buildProsody7LangChart(t: ChartThemeTokens): EChartsCoreOption {
   };
 }
 
-/** Chart 6: Tract2Vox V3.2-Clean-HNM 6–12 kHz N/H & 212-IPA Comparison */
+/** Chart 6: Tract2Vox V5-Hybrid-TD-FIR (16k) vs Legacy V3.3 Head-to-Head */
 function buildVocoderCompareChart(t: ChartThemeTokens): EChartsCoreOption {
-  const v32 = TRAINING_CURVES.vocoderV32CleanMetrics;
-  const ipa = TRAINING_CURVES.ipa212Comparison;
+  const rows = TRAINING_CURVES.vocoderHead2Head;
   return {
     tooltip: { ...baseTooltip(t), trigger: 'axis', axisPointer: { type: 'shadow' } },
     legend: baseLegend(t),
-    grid: { left: 54, right: 24, top: 72, bottom: 54 },
+    grid: { left: 54, right: 24, top: 72, bottom: 58 },
     xAxis: {
       type: 'category',
-      data: [
-        'Creaky 6–12k N/H ↓',
-        'Falsetto 6–12k N/H ↓',
-        ...ipa.map((r) => r.metric),
-      ],
-      axisLabel: { color: t.muted, fontSize: 10, rotate: 14, interval: 0 },
+      data: rows.map((r) => r.metric),
+      axisLabel: { color: t.muted, fontSize: 10, rotate: 18, interval: 0 },
       axisLine: { lineStyle: { color: t.border } },
     },
     yAxis: {
       type: 'value',
-      name: '实测指标数值',
+      name: 'STOI / SpkCos ↑',
+      min: 0.2,
+      max: 1.0,
       nameGap: 14,
       nameTextStyle: { color: t.muted, fontSize: 11, align: 'left', padding: [0, 0, 0, -24] },
       axisLabel: { color: t.muted, fontSize: 11 },
@@ -476,20 +473,20 @@ function buildVocoderCompareChart(t: ChartThemeTokens): EChartsCoreOption {
     },
     series: [
       {
-        name: '旧基线 (M27 / 去噪前 V3.1)',
+        name: '上代生产 legacy_v3 (V3.3)',
         type: 'bar',
-        barMaxWidth: 22,
+        barMaxWidth: 20,
         itemStyle: { color: t.series[2], borderRadius: [4, 4, 0, 0] },
-        label: { show: true, position: 'top', distance: 4, color: t.muted, fontSize: 9.5 },
-        data: [v32.creakyNhBefore, v32.falsettoNhBefore, ...ipa.map((r) => r.m27)],
+        label: { show: true, position: 'top', distance: 4, color: t.muted, fontSize: 9.2 },
+        data: rows.map((r) => r.legacy),
       },
       {
-        name: 'M33 24 kHz (V3.2-Clean-HNM)',
+        name: 'V5-Hybrid-TD-FIR (16k)',
         type: 'bar',
-        barMaxWidth: 22,
+        barMaxWidth: 20,
         itemStyle: { color: t.series[0], borderRadius: [4, 4, 0, 0] },
-        label: { show: true, position: 'top', distance: 4, color: t.text, fontSize: 9.5 },
-        data: [v32.creakyNhAfter, v32.falsettoNhAfter, ...ipa.map((r) => r.m33)],
+        label: { show: true, position: 'top', distance: 4, color: t.text, fontSize: 9.2 },
+        data: rows.map((r) => r.v5),
       },
     ],
   };
@@ -590,7 +587,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
     <!-- Main Report Body -->
     <section ref="reportScrollRef" class="set-content" @scroll="onReportScroll">
       <div class="set-full-pane rep-pane">
-        <!-- Chapter 1: Core 1.0.0 9-Model Overview -->
+        <!-- Chapter 1: Core 1.0.0 7 Self-Trained Live Models Overview -->
         <div id="repOverview" class="panel">
           <div class="p-head">
             <span>{{ APP_BRAND_NAME }} · 模型训练与技术报告</span>
@@ -602,9 +599,9 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               <p class="muted rep-p">{{ MODEL_TRAINING_REPORT_META.updatedNote }}</p>
               <div class="rep-kpi-grid">
                 <div class="rep-kpi-box">
-                  <span class="muted">全套端侧纯 ONNX 矩阵</span>
-                  <strong class="mono">{{ LOCAL_MODEL_TOTALS.count }} 模 · {{ LOCAL_MODEL_TOTALS.totalSizeText }}</strong>
-                  <span class="muted">{{ LOCAL_MODEL_TOTALS.totalParamsText }} 参数 · 零 PyTorch 运行时</span>
+                  <span class="muted">网页端上线自研纯 ONNX</span>
+                  <strong class="mono">{{ SELF_TRAINED_MODEL_TOTALS.count }} 模 · {{ SELF_TRAINED_MODEL_TOTALS.totalSizeText }}</strong>
+                  <span class="muted">{{ SELF_TRAINED_MODEL_TOTALS.totalParamsText }} 参数 · 全量 FP16s 零 PyTorch</span>
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">实录与物理合成分片规模</span>
@@ -617,9 +614,9 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                   <span class="muted">20D R21 声道 + 13D G2019 声源 + 252 词表</span>
                 </div>
                 <div class="rep-kpi-box">
-                  <span class="muted">24 kHz V3.2-Clean-HNM 门禁</span>
-                  <strong class="mono">6–12k N/H 0.00 / 0.01</strong>
-                  <span class="muted">塞音爆破 -2.5 dB (+17.4 dB) · val Mel24 0.4953</span>
+                  <span class="muted">24 kHz V5-Hybrid-TD-FIR 门禁</span>
+                  <strong class="mono">val Mel24 0.5108 · L24 0.9086</strong>
+                  <span class="muted">纯时域 FIR 零 STFT 水声 · E2E corr 0.999999</span>
                 </div>
               </div>
             </div>
@@ -627,29 +624,29 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
             <!-- M33 Dual-Path Pipeline Topology SVG -->
             <div class="rep-svg-box">
               <div class="param-sec-title">
-                <span>VoxFigura Core 1.0.0 全链路拓扑（9 项纯 ONNX 矩阵）</span>
+                <span>VoxFigura Core 1.0.0 全链路拓扑（网页端上线自研 7 模矩阵）</span>
                 <span class="mono muted">50 Hz 33D M33 Physical Bridge → 24 kHz / 48 kHz</span>
               </div>
-              <svg class="rep-flow-svg" viewBox="0 0 980 230" role="img" aria-label="VoxFigura Core 1.0.0 9 模型全链路拓扑图">
+              <svg class="rep-flow-svg" viewBox="0 0 980 230" role="img" aria-label="VoxFigura Core 1.0.0 自研 7 模型全链路拓扑图">
                 <defs>
                   <marker id="repArrM33" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
                     <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="currentColor" />
                   </marker>
                 </defs>
-                <!-- Left: Frontends & Text -->
+                <!-- Left: Input Signals & Features -->
                 <rect x="12" y="14" width="194" height="86" rx="8" class="svg-node" />
-                <text x="109" y="38" class="svg-title">链路 A · 音频前端预处理</text>
-                <text x="109" y="56" class="svg-sub">DPDFNet (2.58M · 48k 降噪)</text>
-                <text x="109" y="72" class="svg-sub">SwiftF0 (0.03M · 50 Hz 锁相)</text>
-                <text x="109" y="88" class="svg-sub">WideF0 LP 外延 (20–1200 Hz)</text>
+                <text x="109" y="38" class="svg-title">链路 A · 音频输入与声学前端</text>
+                <text x="109" y="56" class="svg-sub">16 kHz 单声道语音（可选前端降噪）</text>
+                <text x="109" y="72" class="svg-sub">165D 声学 + 4D WideF0 (20–1200 Hz)</text>
+                <text x="109" y="88" class="svg-sub">80-Mel CMN 跨态声纹特征</text>
 
                 <rect x="12" y="122" width="194" height="90" rx="8" class="svg-node" />
                 <text x="109" y="146" class="svg-title">链路 B · 多语与窄标文本</text>
                 <text x="109" y="164" class="svg-sub">中 / 英 / 日 / 韩 / 阿 / 波斯 / [IPA]</text>
                 <text x="109" y="180" class="svg-sub">32 维窄标特征 + 4 维塞音相位</text>
-                <text x="109" y="196" class="svg-sub">252 词表闭塞/送气/颤音库</text>
+                <text x="109" y="196" class="svg-sub">252 词表闭塞/送气/颤音构型库</text>
 
-                <!-- Mid-Left: 5 Neural Core Modules -->
+                <!-- Mid-Left: 5 Self-Trained Analysis & Planning Models -->
                 <rect x="246" y="12" width="234" height="36" rx="8" class="svg-node primary" />
                 <text x="363" y="29" class="svg-title">Vox2Tract-Lite (12.04M)</text>
                 <text x="363" y="42" class="svg-sub">8L Conformer → 33D + 65 管截面积</text>
@@ -659,7 +656,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <text x="363" y="84" class="svg-sub">10L Conformer → 252 词表对齐 / 盲测</text>
 
                 <rect x="246" y="96" width="234" height="34" rx="8" class="svg-node accent" />
-                <text x="363" y="112" class="svg-title">Vox2Spk-Lite v3 (4.59M)</text>
+                <text x="363" y="112" class="svg-title">Vox2Spk-Lite v3 (4.60M)</text>
                 <text x="363" y="125" class="svg-sub">ECAPA-TDNN → 512D 跨态解耦声纹</text>
 
                 <rect x="246" y="138" width="234" height="36" rx="8" class="svg-node" />
@@ -676,14 +673,14 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <text x="612" y="94" class="svg-sub">20D R21 声道 (含 TRX/TRY/LH)</text>
                 <text x="612" y="112" class="svg-sub">13D G2019 (DP/SKEW/REG/SHIM)</text>
                 <text x="612" y="130" class="svg-sub">外置宽域 F0 (20–1200 Hz)</text>
-                <text x="612" y="152" class="svg-sub">3D 声道编辑 / 器官移植 / 连续统</text>
-                <text x="612" y="168" class="svg-sub">14D VoQS 发声调音台</text>
+                <text x="612" y="152" class="svg-sub">工作台 / 声道重建 / 编曲工作台</text>
+                <text x="612" y="168" class="svg-sub">发声调音台 14D VoQS 连续控制</text>
 
                 <!-- Right: Renderers -->
                 <rect x="744" y="24" width="224" height="78" rx="8" class="svg-node primary" />
-                <text x="856" y="48" class="svg-title">Tract2Vox-Lite (22.75M)</text>
-                <text x="856" y="66" class="svg-sub">V3.2-Clean-HNM 物理双流声码器</text>
-                <text x="856" y="84" class="svg-sub">100 Hz 复数 Vocos → 24k 直出 / 48k</text>
+                <text x="856" y="48" class="svg-title">Tract2Vox-Lite V5 (22.75M)</text>
+                <text x="856" y="66" class="svg-sub">Conformer 复数 Vocos + 纯时域 FIR</text>
+                <text x="856" y="84" class="svg-sub">24 kHz 直出 / 48 kHz 工程重采样</text>
 
                 <rect x="744" y="122" width="224" height="68" rx="8" class="svg-node subtle" />
                 <text x="856" y="148" class="svg-title">VocalTractLab 2.4 原生 R21</text>
@@ -706,9 +703,9 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
             </div>
 
             <TechChart
-              title="图 1 · VoxFigura Core 1.0.0 9 项端侧纯 ONNX 体积、参数量与 CPU 延迟"
-              subtitle="9 项 ONNX 模型合计 80.27 M 参数、159.33 MiB（DPDFNet 为 48 kHz 单帧 1.33 ms 流式耗时，其余为 3.0 s / 40 音素标准测速）"
-              badge="9 ONNX · 159.33 MiB"
+              title="图 1 · 网页端上线自研 7 项纯 ONNX 模型体积、参数量与 CPU 延迟"
+              subtitle="7 项自研 ONNX 模型合计 77.67 M 参数、149.20 MiB（均取线上 .cache/custom-models/m33_v1 实测，Tract2Vox V5 纯 ORT 38.66 ms / 全链 E2E 110.78 ms）"
+              badge="7 自研 ONNX · 149.20 MiB"
               :height="315"
               :option-builder="buildOnnxBudgetChart"
               :caption="MODEL_TRAINING_REPORT_META.cpuBenchmarkProtocol"
@@ -716,8 +713,8 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
 
             <div class="rep-table-card selectable">
               <div class="param-sec-title">
-                <span>M33 · 24 kHz 全系模型总览表（9 项随包核心 ONNX + 1 项离线教师模型）</span>
-                <span class="mono muted">manifest.json · Pure ONNX Runtime</span>
+                <span>M33 · 24 kHz 网页端上线自研 7 模总览表（对应 .cache/local-model-registry.json 实装槽位）</span>
+                <span class="mono muted">m33_v1 · Pure ONNX Runtime (FP16s)</span>
               </div>
               <div class="rep-table-scroll">
                 <table class="mini-tbl rep-tbl">
@@ -729,6 +726,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                       <th>参数量</th>
                       <th>导出体积</th>
                       <th>训练周期</th>
+                      <th>网页端实际使用模块</th>
                       <th>实测核心指标</th>
                     </tr>
                   </thead>
@@ -740,6 +738,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                       <td class="mono">{{ m.params }}</td>
                       <td class="mono">{{ m.weightSize }}</td>
                       <td class="mono">{{ m.schedule }}</td>
+                      <td>{{ m.webUsage }}</td>
                       <td class="muted">{{ m.metrics }}</td>
                     </tr>
                   </tbody>
@@ -1042,7 +1041,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <TechChart
                   title="图 5 · Text2Prosody-Lite v3 (36k) 7 语种时长与 F0 实测"
                   subtitle="148,622 训 / 18,260 验，val_score=2.8494，日语东京 HTS 重音命中 100.0%"
-                  badge="6.37M · CPU 9.03 ms"
+                  badge="6.37M · ORT 7.30 ms"
                   :height="325"
                   :option-builder="buildProsody7LangChart"
                   caption="日语时长 MAE 17.84 ms (r=0.8866)、中文 22.31 ms (r=0.7653)；阿拉伯语与波斯语长音对比相关性分别达 0.6838 与 0.6922。"
@@ -1058,15 +1057,15 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               </div>
             </div>
 
-            <!-- V3.2-Clean-HNM + 212 IPA & USC EMA -->
+            <!-- V5-Hybrid-TD-FIR Head-to-Head + USC EMA -->
             <div class="rep-chart-grid-2">
               <TechChart
-                title="图 6 · Tract2Vox V3.2-Clean-HNM 6–12 kHz 高频去噪与 212 条 IPA 对照"
-                subtitle="彻底消除 6–12 kHz 高频白噪（creaky/falsetto N/H 4.81/8.05 → 0.00/0.01），塞音爆破相对强度 -2.5 dB (+17.4 dB)"
-                badge="V3.2 · val Mel24=0.4953"
+                title="图 6 · Tract2Vox V5-Hybrid-TD-FIR (16k) vs 上代生产 V3.3 实测对照"
+                subtitle="耳语 SNR 18.6→21.5 dB (+2.9 dB) · 女/男/英 LSD 降 1.32/2.41/3.29 dB · 跨声 VC 大涨 +0.186/+0.126"
+                badge="V5 · val Mel24=0.5108"
                 :height="355"
                 :option-builder="buildVocoderCompareChart"
-                caption="在 212 条配对音标实测中，M33 24 kHz 管线将 24k Mel 误差自 1.1278 降至 0.5413，6–12 kHz 频差自 27.51 降至 9.94 dB，声纹相似度升至 0.9360。"
+                caption="数据来自 head2head_routeA_vs_legacy.json：V5 纯时域因果最小相位 FIR 消除 STFT 水声金属感，9 条真人 VoQS 闭环重合成 STOI 均值升至 0.4791，英语 8–12 kHz 空气感提升 +7.3 dB。"
               />
               <TechChart
                 title="图 7 · USC-TIMIT 8 通道真人电磁发音仪盲测相关系数"
@@ -1114,17 +1113,17 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
         <!-- Chapter 6: ONNX Slot Contracts, Retraining Recipes & Swap Guide -->
         <div id="repEngine" class="panel">
           <div class="p-head">
-            <span>6. ONNX 槽位契约、训练命令与自定义换模指南</span>
-            <span class="tree-tag mono">9 Bundled Pure-ONNX Slots</span>
+            <span>6. 自研 7 项 ONNX 槽位契约、训练命令与自定义换模指南</span>
+            <span class="tree-tag mono">7 Self-Trained Pure-ONNX Slots</span>
           </div>
           <div class="p-body rep-body">
             <div class="settings-grid-2 selectable">
               <div class="editorial-card rep-card">
-                <strong>9 项 M33 槽位装载机制与自定义换模</strong>
+                <strong>自研 7 项 M33 槽位装载机制与自定义换模</strong>
                 <ul class="rep-ul">
-                  <li><strong>全量 9 模开箱即用</strong>：<code class="mono">manifest.json</code> 默认装配全部 9 项 M33 纯 ONNX 模型，随附 <code class="mono">canonical_m33_poses_narrow.json</code>、252 词表及 <code class="mono">nsf_params.json</code>。</li>
+                  <li><strong>网页端实装与挂载路径</strong>：当前网页后端通过 <code class="mono">.cache/local-model-registry.json</code> 统一挂载 <code class="mono">.cache/custom-models/m33_v1/</code> 下全部 7 项 M33 FP16s ONNX 模型，配套 <code class="mono">canonical_m33_poses_narrow.json</code>（252 词表）、<code class="mono">vox2align_m33_vocab.json</code> 与 V5 侧车 <code class="mono">tract2vox_m33_24k_nsf_params.json</code>。</li>
                   <li><strong>支持微调与方言热插拔</strong>：针对特定方言、语种或声线自训导出兼容 ONNX 后，可在「设置 → 声学引擎与模型」直接单槽替换或扫盘挂载（本机路径上限 256 MiB，网页上传上限 64 MiB）。</li>
-                  <li><strong>状态持久化</strong>：外置挂载映射记录在 <code class="mono">.cache/local-model-registry.json</code>，支持随时一键恢复默认随包 M33 权重。</li>
+                  <li><strong>实时与跨页协同</strong>：V5 声码器同步直驱工作台合成、发声调音台 14D VoQS 变声、编曲工作台与声道重建重合成；外置覆盖支持随时一键恢复默认。</li>
                 </ul>
                 <div style="margin-top: 6px">
                   <button type="button" class="btn primary sm" @click="store.openOverlay('settings', 'engine')">
@@ -1136,9 +1135,9 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               <div class="editorial-card rep-card">
                 <strong>自训 M33 导出兼容 ONNX 的 4 条硬规范</strong>
                 <ul class="rep-ul">
-                  <li><strong>图内纯静态确定性算子</strong>：导出前移除 <code class="mono">weight_norm</code>；<code class="mono">Tract2Vox-Lite</code> 由纯 NumPy/DSP 算好 24 kHz <code class="mono">exc_log_mag</code> 喂入，不在 ONNX 图内写 STFT 或随机采样。</li>
+                  <li><strong>图内纯静态确定性算子</strong>：导出前移除 <code class="mono">weight_norm</code>；<code class="mono">Tract2Vox-Lite V5</code> 由纯 NumPy 在图外执行 24 kHz <code class="mono">GlottisNSF24kV5</code>、100 Hz iSTFT 与因果最小相位 TD-FIR 滤波，不在 ONNX 图内写 STFT 或随机采样。</li>
                   <li><strong>动态轴命名与形状精确对齐</strong>：保持动态 <code class="mono">batch</code>、<code class="mono">frames</code>、<code class="mono">phones</code> 与 <code class="mono">stft_frames (2T+1)</code>，各张量名及尾维须严格符合下表契约。</li>
-                  <li><strong>FP16s 混合存储标准</strong>：大矩阵权重转 FP16 常量加前置 Cast 节点（I/O 与归一化保持 FP32），实测与 PyTorch 数值偏差普遍低于 <code class="mono">1e-3</code>。</li>
+                  <li><strong>FP16s 混合存储标准</strong>：大矩阵权重转 FP16 常量加前置 Cast 节点（I/O 与归一化保持 FP32），V5 实测端到端波形 MAE 仅 <code class="mono">6.1e-5</code>（corr <code class="mono">0.999999</code>）。</li>
                   <li><strong>安全平滑降级</strong>：卸载 <code class="mono">Text2Prosody</code> 退回规则韵律，卸载 <code class="mono">IPA2Tract</code> 退回 Xu Yi qTA 解析基线，卸载 <code class="mono">Tract2Vox</code> 保留 VTL 2.4 物理发声。</li>
                 </ul>
               </div>
@@ -1147,7 +1146,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
             <!-- Slot Contracts Table -->
             <div class="rep-table-card selectable">
               <div class="param-sec-title">
-                <span>9 项 ONNX 槽位输入输出精确张量契约</span>
+                <span>网页端自研 7 项 ONNX 槽位输入输出精确张量契约</span>
                 <span class="mono muted">engine/model_registry_runtime.py · M33 Contract</span>
               </div>
               <div class="rep-table-scroll">
@@ -1158,11 +1157,11 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                       <th>输入张量契约</th>
                       <th>输出张量契约</th>
                       <th>目录匹配关键词</th>
-                      <th>降级与向后兼容说明</th>
+                      <th>运行时协同与降级说明</th>
                     </tr>
                   </thead>
                   <tbody>
-                    <tr v-for="c in ONNX_SLOT_CONTRACTS" :key="c.slug">
+                    <tr v-for="c in SELF_TRAINED_ONNX_CONTRACTS" :key="c.slug">
                       <td class="mono"><strong>{{ c.name }}</strong></td>
                       <td class="mono">{{ c.inputs }}</td>
                       <td class="mono">{{ c.outputs }}</td>

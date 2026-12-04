@@ -1,8 +1,37 @@
-import type { Clip, SubtitleAngleJitterConfig, SubtitleJitterConfig, SubtitleStyleConfig, Syllable } from '@vocalcut/core';
+import type {
+  Clip,
+  SubtitleAngleJitterConfig,
+  SubtitleColorJitterConfig,
+  SubtitleJitterConfig,
+  SubtitleStyleConfig,
+  Syllable,
+} from '@vocalcut/core';
 
-export const DEFAULT_SUBTITLE_JITTER: Readonly<SubtitleJitterConfig> = { enabled: false, min_pct: 80, max_pct: 120, seed: 1 };
+export interface SubtitleColorJitterPalette {
+  id: string;
+  label: string;
+  colors: readonly string[];
+}
+
+export const SUBTITLE_COLOR_JITTER_PALETTES: ReadonlyArray<SubtitleColorJitterPalette> = [
+  { id: 'aurora-mint', label: '青岚极光', colors: ['#5eead4', '#38bdf8', '#818cf8', '#f472b6', '#fde047'] },
+  { id: 'sunset-coral', label: '落日珊瑚', colors: ['#fb7185', '#fb923c', '#fbbf24', '#fef08a', '#f472b6'] },
+  { id: 'porcelain-ink', label: '青花釉彩', colors: ['#f8fafc', '#bae6fd', '#60a5fa', '#2dd4bf', '#c4b5fd'] },
+  { id: 'cyber-neon', label: '赛博霓虹', colors: ['#22d3ee', '#a855f7', '#ec4899', '#facc15', '#4ade80'] },
+  { id: 'warm-amber', label: '琥珀暖金', colors: ['#fffbeb', '#fde68a', '#fbbf24', '#f97316', '#fca5a5'] },
+  { id: 'custom', label: '自定义色带', colors: ['#5eead4', '#f472b6'] },
+];
+
+export const DEFAULT_SUBTITLE_JITTER: Readonly<SubtitleJitterConfig> = { enabled: true, min_pct: 80, max_pct: 120, seed: 1 };
 export const DEFAULT_SUBTITLE_ANGLE_JITTER: Readonly<SubtitleAngleJitterConfig> = { enabled: false, min_deg: -10, max_deg: 10, seed: 1 };
-export const SUBTITLE_MAX_FONT_PX = 240;
+export const DEFAULT_SUBTITLE_COLOR_JITTER: Readonly<SubtitleColorJitterConfig> = {
+  enabled: false,
+  mode: 'palette',
+  palette_id: SUBTITLE_COLOR_JITTER_PALETTES[0].id,
+  colors: [...SUBTITLE_COLOR_JITTER_PALETTES[0].colors],
+  seed: 1,
+};
+export const SUBTITLE_MAX_FONT_PX = 480;
 export const SUBTITLE_MIN_JITTER_PCT = 20;
 export const SUBTITLE_MAX_JITTER_PCT = 300;
 export const SUBTITLE_MIN_ANGLE_JITTER_DEG = -90;
@@ -131,6 +160,48 @@ export function subtitleAngleDeg(jitter: SubtitleAngleJitterConfig | undefined, 
   return jitter.min_deg + ratio * (jitter.max_deg - jitter.min_deg);
 }
 
+function parseHexRgb(hex: string): [number, number, number] | null {
+  const clean = hex.trim();
+  if (!/^#[0-9a-fA-F]{6}$/.test(clean)) return null;
+  return [
+    parseInt(clean.slice(1, 3), 16),
+    parseInt(clean.slice(3, 5), 16),
+    parseInt(clean.slice(5, 7), 16),
+  ];
+}
+
+function rgbToHex(r: number, g: number, b: number): string {
+  const clamp = (v: number) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0');
+  return `#${clamp(r)}${clamp(g)}${clamp(b)}`;
+}
+
+export function subtitleJitterColor(jitter: SubtitleColorJitterConfig | undefined, key: string): string | undefined {
+  if (!jitter?.enabled || !Number.isSafeInteger(jitter.seed)) return undefined;
+  const preset = SUBTITLE_COLOR_JITTER_PALETTES.find(item => item.id === jitter.palette_id);
+  const rawColors = Array.isArray(jitter.colors) && jitter.colors.length >= 2
+    ? jitter.colors
+    : (preset?.colors ?? SUBTITLE_COLOR_JITTER_PALETTES[0].colors);
+  const stops = rawColors
+    .map(c => ({ hex: c.trim(), rgb: parseHexRgb(c) }))
+    .filter((entry): entry is { hex: string; rgb: [number, number, number] } => entry.rgb !== null);
+  if (!stops.length) return undefined;
+  if (stops.length === 1) return stops[0].hex;
+  let hash = 0x811c9dc5;
+  for (const char of `color/${jitter.seed}/${key}`) hash = Math.imul(hash ^ char.codePointAt(0)!, 0x01000193);
+  hash = Math.imul(hash ^ (hash >>> 16), 0x85ebca6b);
+  hash = Math.imul(hash ^ (hash >>> 13), 0xc2b2ae35);
+  const ratio = ((hash ^ (hash >>> 16)) >>> 0) / 0x100000000;
+  if (jitter.mode === 'gradient') {
+    const pos = ratio * (stops.length - 1);
+    const idx = Math.min(stops.length - 2, Math.floor(pos));
+    const frac = pos - idx;
+    const a = stops[idx].rgb;
+    const b = stops[idx + 1].rgb;
+    return rgbToHex(a[0] + (b[0] - a[0]) * frac, a[1] + (b[1] - a[1]) * frac, a[2] + (b[2] - a[2]) * frac);
+  }
+  return stops[Math.min(stops.length - 1, Math.floor(ratio * stops.length))].hex;
+}
+
 function union(a: StageCaptionBounds | null, b: StageCaptionBounds): StageCaptionBounds {
   if (!a) return b;
   return { left: Math.min(a.left, b.left), top: Math.min(a.top, b.top), right: Math.max(a.right, b.right), bottom: Math.max(a.bottom, b.bottom) };
@@ -149,15 +220,16 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
   ctx.textAlign = 'left';
   ctx.textBaseline = 'alphabetic';
   if (options.shadow) { ctx.shadowColor = options.shadow; ctx.shadowBlur = 9; }
-  const splitGlyphs = Boolean(style?.size_jitter?.enabled || style?.angle_jitter?.enabled);
+  const splitGlyphs = Boolean(style?.size_jitter?.enabled || style?.angle_jitter?.enabled || style?.color_jitter?.enabled);
   const rows = tokens.map(token => {
     const units = splitGlyphs ? captionGraphemes(token.text) : [token.text];
     const glyphs = units.map((text, index) => {
       const scale = subtitleSizeFactor(style?.size_jitter, `${token.key}/${index}`);
       const angleDeg = subtitleAngleDeg(style?.angle_jitter, `${token.key}/${index}`);
+      const color = subtitleJitterColor(style?.color_jitter, `${token.key}/${index}`);
       const settings = font(size * scale);
       ctx.font = settings;
-      return { text, scale, angleDeg, settings, metrics: ctx.measureText(text) };
+      return { text, scale, angleDeg, color, settings, metrics: ctx.measureText(text) };
     });
     const textWidth = glyphs.reduce((sum, glyph) => sum + glyph.metrics.width, 0);
     const ipa = ipaVisible ? token.ipa ?? '' : '';
@@ -259,9 +331,10 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
         const padX = row.maxAbsAngleDeg > 0 ? Math.max(6, size * 0.32) : 4;
         ctx.rect(textStart - padX, baselineY - size * 1.8, (row.textWidth + padX * 2) * prog, size * 2.6);
         ctx.clip();
-        ctx.fillStyle = prog < 0.995 ? highlightColor : baseColor;
+        const activeFill = prog < 0.995 ? highlightColor : baseColor;
         let fillPx = textStart;
         for (const glyph of row.glyphs) {
+          ctx.fillStyle = glyph.color ?? activeFill;
           draw(glyph.text, glyph.settings, glyph.metrics, fillPx, baselineY, glyph.angleDeg);
           fillPx += glyph.metrics.width;
         }
@@ -270,25 +343,26 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
         // Subtle sweeping underline under active token
         if (prog < 0.995) {
           ctx.save();
-          ctx.fillStyle = highlightColor;
+          ctx.fillStyle = row.glyphs[0]?.color ?? highlightColor;
           ctx.globalAlpha *= 0.85;
           ctx.fillRect(textStart, baselineY + size * 0.14, row.textWidth * prog, Math.max(2, size * 0.08));
           ctx.restore();
         }
       }
       if (row.ipa && prog > 0.005) {
-        ctx.fillStyle = prog < 0.995 ? highlightColor : baseColor;
+        ctx.fillStyle = row.glyphs[0]?.color ?? (prog < 0.995 ? highlightColor : baseColor);
         const ipaLeft = row.multiCharWord ? left : left + (row.width - row.ipaMetrics.width) / 2;
         draw(row.ipa, row.ipaFont, row.ipaMetrics, ipaLeft, y + ipaOffsetY);
       }
     } else if (row.token.visible !== false) {
-      ctx.fillStyle = row.token.color;
       let px = left + (row.width - row.textWidth) / 2;
       for (const glyph of row.glyphs) {
+        ctx.fillStyle = glyph.color ?? row.token.color;
         draw(glyph.text, glyph.settings, glyph.metrics, px, y + size * (ipaVisible ? -.08 : .33), glyph.angleDeg);
         px += glyph.metrics.width;
       }
       if (row.ipa) {
+        ctx.fillStyle = row.glyphs[0]?.color ?? row.token.color;
         const ipaLeft = row.multiCharWord ? left : left + (row.width - row.ipaMetrics.width) / 2;
         draw(row.ipa, row.ipaFont, row.ipaMetrics, ipaLeft, y + ipaOffsetY);
       }

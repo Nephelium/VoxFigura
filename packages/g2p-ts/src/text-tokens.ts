@@ -11,6 +11,51 @@ export const IPA_LONG_PAUSE_MS = 350;
 export const IPA_SPACE_PAUSE_TOKEN = '\u2420';
 export const startsIpa=(word:string)=>word.startsWith('[')||word.startsWith('［');
 
+export type ProsodyLangHint = 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa';
+export type BracketLanguageTag = ProsodyLangHint | 'yue' | 'es' | 'auto';
+
+const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
+  '中文': 'zh', '普通话': 'zh', '汉语': 'zh', '国语': 'zh', '华语': 'zh', '官话': 'zh',
+  'zh': 'zh', 'zh-cn': 'zh', 'cmn': 'zh', 'mandarin': 'zh', 'chinese': 'zh',
+  '英语': 'en', '英文': 'en', '美语': 'en', '英式英语': 'en', '美式英语': 'en',
+  'en': 'en', 'en-us': 'en', 'en-gb': 'en', 'english': 'en',
+  '日语': 'ja', '日文': 'ja', '日本语': 'ja',
+  'ja': 'ja', 'jp': 'ja', 'japanese': 'ja',
+  '韩语': 'ko', '韩文': 'ko', '朝鲜语': 'ko',
+  'ko': 'ko', 'kr': 'ko', 'korean': 'ko',
+  '阿拉伯语': 'ar', '阿语': 'ar', '阿文': 'ar',
+  'ar': 'ar', 'arabic': 'ar',
+  '波斯语': 'fa', '波斯文': 'fa',
+  'fa': 'fa', 'persian': 'fa', 'farsi': 'fa',
+  '粤语': 'yue', '广东话': 'yue', '广府话': 'yue', '白话': 'yue',
+  'yue': 'yue', 'cantonese': 'yue',
+  '西班牙语': 'es', '西语': 'es', '西文': 'es',
+  'es': 'es', 'spanish': 'es',
+  'ipa': 'ipa', '音标': 'ipa', '国际音标': 'ipa', '宽式': 'ipa', '窄式': 'ipa',
+  '自动': 'auto', '默认': 'auto', 'auto': 'auto', 'default': 'auto',
+};
+
+/**
+ * Parse a Chinese lenticular-bracket language/prosody directive such as `【中文】`, `【英语】`,
+ * `【日语】`, `【韩语】`, `【阿拉伯语】`, `【波斯语】`, `【粤语】`, `【西语】`, `【IPA】`, `【自动】`.
+ * Returns `null` when the token is not a recognized language directive.
+ */
+export function parseLanguageBracketTag(token: string): BracketLanguageTag | null {
+  const m = /^【([^【】]{1,24})】$/u.exec((token || '').trim());
+  if (!m) return null;
+  const key = m[1].trim().toLowerCase().replace(/\s+/gu, '');
+  return BRACKET_LANG_ALIASES[key] ?? null;
+}
+
+/** Leading prosodic/stress marks that belong to the following IPA syllable (never standalone `[ə]`). */
+const LEADING_IPA_SUPRA_RE = /^[ˈˌꜛꜜ↑↓↗↘]+$/u;
+/** Strip all suprasegmental/boundary/punctuation marks to check if any real phonetic segment remains. */
+const NON_SEGMENT_MARKS_RE = /[\s\p{P}\p{S}ˈˌːˑ‿ꜛꜜ↑↓↗↘˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\u25cc]+/gu;
+
+function hasPhoneticSegmentBase(syl: string): boolean {
+  return syl.replace(NON_SEGMENT_MARKS_RE, '').length > 0;
+}
+
 /**
  * Split a contiguous IPA syllable run right after a trailing tone contour cluster
  * (Chao bars `˥˦˧˨˩`, left-stem sandhi bars `꜒-꜖`, superscript tone digits `⁰-⁹`,
@@ -41,7 +86,18 @@ const PAREN_TONE_BAR_RE = /\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸�
 export function looksLikeBareIpaToken(token: string): boolean {
   if (!token || pauseMark.test(token)) return false;
   if (/^\d+$/u.test(token)) return false;
+  if (!hasPhoneticSegmentBase(token)) return false;
   return BARE_IPA_MARKER_RE.test(token) || PAREN_TONE_BAR_RE.test(token);
+}
+
+/** Return the last recognized `【...】` language directive inside a text chunk, if any. */
+export function extractLastLanguageBracketTag(text: string): BracketLanguageTag | null {
+  let last: BracketLanguageTag | null = null;
+  for (const m of text.matchAll(/【[^【】]{1,24}】/gu)) {
+    const tag = parseLanguageBracketTag(m[0]);
+    if (tag !== null) last = tag;
+  }
+  return last;
 }
 
 /**
@@ -73,6 +129,7 @@ export function splitIpaSpanTokens(
     ) ?? [];
 
   let pendingSpace = false;
+  let pendingPrefix = '';
 
   for (let piece of pieces) {
     if (/^\s+$/u.test(piece)) {
@@ -81,7 +138,12 @@ export function splitIpaSpanTokens(
     }
     if (pauseMark.test(piece)) {
       pendingSpace = false;
+      pendingPrefix = '';
       out.push(piece);
+      continue;
+    }
+    if (LEADING_IPA_SUPRA_RE.test(piece)) {
+      pendingPrefix += piece;
       continue;
     }
     const orphanDiacritic = /^(?:\u25cc)?([\p{M}ʰʱʷʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒]+)$/u.exec(piece);
@@ -93,7 +155,7 @@ export function splitIpaSpanTokens(
       }
       continue;
     }
-    if (piece === '\u25cc') {
+    if (piece === '\u25cc' || !hasPhoneticSegmentBase(piece)) {
       pendingSpace = false;
       continue;
     }
@@ -105,6 +167,7 @@ export function splitIpaSpanTokens(
       trailingSentenceDot = trailMatch[2];
     } else if (/^\.+$/u.test(piece)) {
       pendingSpace = false;
+      pendingPrefix = '';
       out.push('.');
       continue;
     }
@@ -133,7 +196,23 @@ export function splitIpaSpanTokens(
       // then split adjacent tone-marked syllables (e.g. `kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩`, zero pause).
       const dotSyllables = wordChunk.split('.').map((s) => s.trim()).filter(Boolean);
       for (const dotSyl of dotSyllables) {
-        for (const syl of splitByToneContours(dotSyl)) {
+        if (LEADING_IPA_SUPRA_RE.test(dotSyl)) {
+          pendingPrefix += dotSyl;
+          continue;
+        }
+        if (!hasPhoneticSegmentBase(dotSyl)) {
+          continue;
+        }
+        for (const rawSyl of splitByToneContours(dotSyl)) {
+          if (LEADING_IPA_SUPRA_RE.test(rawSyl)) {
+            pendingPrefix += rawSyl;
+            continue;
+          }
+          if (!hasPhoneticSegmentBase(rawSyl) && !/^\d+$/u.test(rawSyl)) {
+            continue;
+          }
+          const syl = pendingPrefix ? `${pendingPrefix}${rawSyl}` : rawSyl;
+          pendingPrefix = '';
           // Plain ASCII digits standing alone remain plain digit tokens (read as numbers, not IPA)
           if (/^\d+$/u.test(syl)) {
             out.push(syl);
@@ -165,7 +244,7 @@ export function tokens(
 ): string[] {
   const preserveSpacePause = Boolean(options?.preserveSpacePause);
   const rawRe =
-    /\p{Script=Han}(?:\([^()]{1,10}\)|（[^（）]{1,10}）)?|\d+|[^\s\p{Script=Han},，、：:;；!?。！？…|‖\[\]［］"“”‘’《》「」]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?|\r?\n|[^\s]/gu;
+    /【[^【】]{1,24}】|\p{Script=Han}(?:\([^()]{1,10}\)|（[^（）]{1,10}）)?|\d+|[^\s\p{Script=Han},，、：:;；!?。！？…|‖\[\]［］【】()（）/／\\"“”‘’《》「」『』〈〉]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?|\r?\n|[^\s]/gu;
   const rawMatches: Array<{ run: string; hadSpaceBefore: boolean }> = [];
   let prevEnd = 0;
   for (const m of text.matchAll(rawRe)) {
@@ -210,6 +289,16 @@ export function tokens(
 
   const out: string[] = [];
   for (const { run, hadSpaceBefore } of normalizedRuns) {
+    if (/^【[^【】]{1,24}】$/u.test(run)) {
+      if (parseLanguageBracketTag(run) !== null) {
+        out.push(run);
+      } else {
+        // Non-directive lenticular brackets `【...】`: strip brackets and tokenize interior cleanly (no `[ə]`)
+        const inner = run.slice(1, -1).trim();
+        if (inner) out.push(...tokens(inner, options));
+      }
+      continue;
+    }
     if (
       /^\p{Script=Han}$/u.test(run) ||
       /^\p{Script=Han}\([^()]+\)$/u.test(run) ||

@@ -100,7 +100,7 @@
     },
     "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_lite.onnx": {
       "bytes": 45679896,
-      "sha256": "77b45b7c660d19680e2f8cba01345bcdda79fe3aeccdd7f33c77a53650394df5"
+      "sha256": "94d6ca6409b49402cc5118fb3857c7c4851a57a29b1aa203e116f71a3938784f"
     },
     "engine/model_bundle/models/Vox2Spk-Lite/vox2spk_lite.onnx": {
       "bytes": 9215812,
@@ -133,8 +133,8 @@
       "sha256": "eca3be86e9c16d4cda552f7755b5231472c901eaddc0d05828317565022151fb"
     },
     "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json": {
-      "bytes": 361,
-      "sha256": "bd2cbc81dded1621b786ba287182115a75c4be7483698139f4c0a6cfa1a8c5b1"
+      "bytes": 362,
+      "sha256": "1df7694b1c748643ea19c723e1eb799f5cb7e09a0837558034e86ce0904f2723"
     },
     "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json": {
       "bytes": 106681,

@@ -24,9 +24,15 @@ import { computeDialectSandhiCases, detectAudioMimeType } from './guide-demo-run
 import {
   ENGINE_LOADING_ENDPOINTS,
   FULL_CORPUS_INVENTORY,
+  FULL_MODEL_ZOO,
   LOCAL_MODEL_SPECS,
   LOCAL_MODEL_TOTALS,
+  MODEL_ARCHITECTURE_LAYERS,
   ONNX_SLOT_CONTRACTS,
+  SELF_TRAINED_MODEL_SPECS,
+  SELF_TRAINED_MODEL_TOTALS,
+  SELF_TRAINED_ONNX_CONTRACTS,
+  buildTrainingReportMarkdown,
 } from './model-training-report';
 
 describe('Modular Guide & Technical Report Integrity', () => {
@@ -254,10 +260,24 @@ describe('Modular Guide & Technical Report Integrity', () => {
 
     const mountBinary = ENGINE_LOADING_ENDPOINTS.find((e) => e.path === '/api/models/local/mount-binary');
     expect(mountBinary?.payload).toContain('64 MiB');
+
+    expect(SELF_TRAINED_MODEL_SPECS).toHaveLength(7);
+    expect(SELF_TRAINED_MODEL_TOTALS.count).toBe(7);
+    expect(SELF_TRAINED_MODEL_TOTALS.totalParamsText).toBe('77.67 M');
+    expect(SELF_TRAINED_MODEL_TOTALS.totalSizeText).toBe('149.20 MiB');
+    expect(FULL_MODEL_ZOO).toHaveLength(7);
+    expect(MODEL_ARCHITECTURE_LAYERS).toHaveLength(7);
+    expect(SELF_TRAINED_ONNX_CONTRACTS).toHaveLength(7);
+    for (const name of [...SELF_TRAINED_MODEL_SPECS.map((m) => m.name), ...SELF_TRAINED_ONNX_CONTRACTS.map((c) => c.name)]) {
+      expect(['DPDFNet', 'SwiftF0']).not.toContain(name);
+    }
+    const reportMd = buildTrainingReportMarkdown();
+    expect(reportMd).toContain('V5-Hybrid-TD-FIR');
+    expect(reportMd).not.toMatch(/\| DPDFNet \||\| SwiftF0 \||R2-Trill Teacher|M27StyleHiFiGAN24k/);
   });
 
   it('computes real production-pipeline manual charts and dialect sandhi cases without synthetic shortcuts', () => {
-    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v4');
+    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v5');
 
     // 1. Real [pʰa˥˥] compilation via buildAnnotationSynthesis (~236 ms @ 200 Hz >= 45 frames)
     const phys = computeMainSynthesisPhysicsData();
@@ -304,7 +324,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
     const appendixText = JSON.stringify(appendixModel);
     expect(appendixText).toContain('9 项核心纯 ONNX');
     expect(appendixText).toContain('80.27 M');
-    expect(appendixText).toContain('159.33 MiB');
+    expect(appendixText).toContain('159.34 MiB');
     expect(appendixText).toContain('8.33 ms');
     expect(appendixText).not.toMatch(/37\.44 M|77\.61 MiB|8 项核心/);
 
@@ -316,12 +336,12 @@ describe('Modular Guide & Technical Report Integrity', () => {
     const m27Text = JSON.stringify(getGuideModuleById('m27'));
     expect(m27Text).toContain('33 维 M33');
     expect(m27Text).toContain('252 词表');
-    expect(m27Text).toContain('24 kHz V3.2-Clean-HNM');
+    expect(m27Text).toContain('24 kHz V5-Hybrid-TD-FIR');
     expect(m27Text).not.toContain('内置中英联合对齐');
 
     const mixerText = JSON.stringify(getGuideModuleById('mixer'));
     expect(mixerText).toContain('14 维 M33');
-    expect(mixerText).toContain('24 kHz V3.2-Clean-HNM');
+    expect(mixerText).toContain('24 kHz V5-Hybrid-TD-FIR');
     expect(mixerText).toContain('Vox2Spk-v3');
     expect(mixerText).toContain('-24 至 +24 st');
 
@@ -332,6 +352,6 @@ describe('Modular Guide & Technical Report Integrity', () => {
     });
     expect(allGuideSerialized).not.toMatch(/\b(Stage\s*4|Stage\s*5|KF2Tract)\b/i);
     expect(allGuideSerialized).not.toMatch(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/u);
-    expect(allGuideSerialized).not.toMatch(/8\s*模|8\s*项核心|37\.44\s*M|77\.61\s*MiB/);
+    expect(allGuideSerialized).not.toMatch(/8\s*模|8\s*项核心|37\.44\s*M|77\.61\s*MiB|80\.24\s*M|159\.26\s*MiB|全部\s*27\s*维|声道\s*17\s*维|声门\s*10\s*维|V3\.2-Clean-HNM|V3\.1-Gated-HNM|182\s*词表/);
   });
 });

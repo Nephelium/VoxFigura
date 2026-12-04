@@ -69,13 +69,16 @@ export const m27Session = {
   sourceTextGrid: shallowRef<TextGridDocument | null>(null),
   sourceTextGridName: ref(''),
   alignmentText: ref(''),
-  alignmentLang: ref<'auto' | 'zh' | 'en'>('auto'),
+  alignmentLang: ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto'),
   alignmentMessage: ref(''),
 
   historyId: ref(''),
   historyStatus: ref(''),
 
   rows: shallowRef<number[][]>([]),
+  m33Rows: shallowRef<number[][]>([]),
+  m33F0: shallowRef<number[]>([]),
+  m33Voiced: shallowRef<number[]>([]),
   anim: shallowRef<M27TrajectoryAnim | null>(null),
   currentDevice: ref(''),
   outputs: shallowRef<{ neural: Blob | null; physical: Blob | null }>({ neural: null, physical: null }),
@@ -190,6 +193,9 @@ export function clearM27Outputs(): void {
   m27Session.outputs.value = { neural: null, physical: null };
   m27Session.anim.value = null;
   m27Session.rows.value = [];
+  m27Session.m33Rows.value = [];
+  m27Session.m33F0.value = [];
+  m27Session.m33Voiced.value = [];
   m27Session.currentDevice.value = '';
 }
 

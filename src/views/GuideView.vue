@@ -248,7 +248,7 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="panel guide-hero">
           <div class="p-head">
             <span>{{ APP_BRAND_NAME }} · 系统整合使用说明与交互案例手册</span>
-            <span class="mono muted guide-hero-meta">零截图纯矢量图示 · 真实生产管线演算 · IndexedDB 持久化缓存</span>
+            <span class="mono muted guide-hero-meta">纯矢量图示 · 真实管线演算 · IndexedDB 持久化缓存</span>
           </div>
           <div class="p-body" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
             <div class="guide-callout note">
@@ -256,7 +256,7 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
               <div>
                 <strong>全工作台说明书导读</strong>
                 <p>
-                  本手册整合了{{ APP_BRAND_NAME }}全部功能模块的使用说明（也可在各工作区顶栏点击「使用说明」单独呼出对应章节，并随时重播该页首次进入操作指引）。语音合成、国际音标表 Plus、声道动态重建、发声调音台、声道连续统、发音字典与发音卡工坊以实验语音学及学术制图视角为主；声乐编曲与多轨剪辑以音乐制作及音视频创作为视角编写。手册内全部原理曲线与交互演示均由真实生产管线与内置实录语料、参考录音库及示例乐谱现场演算，不使用合成假数据敷衍演示，计算结果自动存入浏览器缓存供随时复看。
+                  本手册整合了{{ APP_BRAND_NAME }}全部功能模块的使用说明（也可在各工作区顶栏点击「使用说明」单独呼出对应章节，并随时重播该页首次进入操作指引）。语音合成、国际音标表 Plus、声道动态重建、发声调音台、声道连续统、发音字典与发音卡工坊以实验语音学及学术制图视角为主；声乐编曲与多轨剪辑以音乐制作及音视频创作为视角编写。手册内全部原理曲线与交互演示均由内置管线结合实录语料、参考录音库及示例乐谱现场演算，计算结果自动存入浏览器缓存供随时复看。
                 </p>
               </div>
             </div>
@@ -311,7 +311,7 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
 
                 <rect x="14" y="102" width="176" height="60" rx="8" class="g-node accent" />
                 <text x="102" y="126" class="g-title">实录录音 / 音频导入</text>
-                <text x="102" y="145" class="g-sub">声道重建 · 27 维 · 实时 3D</text>
+                <text x="102" y="145" class="g-sub">声道重建 · 33 维 · 实时 3D</text>
 
                 <rect x="242" y="16" width="190" height="60" rx="8" class="g-node" />
                 <text x="337" y="40" class="g-title">国际音标表 Plus &amp; 字典</text>

@@ -777,7 +777,7 @@ onBeforeUnmount(() => {
 .workspace-tabs-scroll {
   display: flex;
   align-items: center;
-  gap: 2px;
+  gap: 1px;
   flex: 1 1 auto;
   min-width: 0;
   height: 100%;
@@ -799,8 +799,8 @@ onBeforeUnmount(() => {
   content: "";
   position: absolute;
   bottom: 0;
-  left: 8px;
-  right: 8px;
+  left: 5px;
+  right: 5px;
   height: 2px;
   border-radius: 2px 2px 0 0;
   background: var(--accent);
@@ -817,10 +817,10 @@ onBeforeUnmount(() => {
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  gap: 5px;
+  gap: 4px;
   height: 28px;
-  padding: 0 8px;
-  margin-left: 4px;
+  padding: 0 6px;
+  margin-left: 2px;
   border-radius: var(--r-ctrl);
   color: var(--muted);
   text-decoration: none;
@@ -862,7 +862,7 @@ onBeforeUnmount(() => {
   height: 28px;
   width: 28px;
   padding: 0;
-  margin-left: 4px;
+  margin-left: 2px;
   justify-content: center;
   border-radius: var(--r-ctrl);
   opacity: 0.78;

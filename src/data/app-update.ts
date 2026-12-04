@@ -218,15 +218,15 @@ function pickGithubAssetUrl(
 
   if (edition === 'friends') {
     return findBy((n) => n.includes('friends') || n.includes('群友'))
-      || findBy((n) => !n.includes('hackathon') && !n.includes('参赛'));
+      || findBy((n) => !n.includes('hackathon') && !n.includes('参赛') && !n.includes('社区'));
   }
   if (edition === 'hackathon') {
-    return findBy((n) => n.includes('hackathon') || n.includes('参赛'))
+    return findBy((n) => n.includes('hackathon') || n.includes('知乎社区') || n.includes('社区') || n.includes('参赛'))
       || findBy((n) => n.includes('public') || n.includes('公开'))
       || findBy((n) => !n.includes('friends') && !n.includes('群友'));
   }
   return findBy((n) => n.includes('public') || n.includes('公开'))
-    || findBy((n) => !n.includes('friends') && !n.includes('群友') && !n.includes('hackathon') && !n.includes('参赛'));
+    || findBy((n) => !n.includes('friends') && !n.includes('群友') && !n.includes('hackathon') && !n.includes('参赛') && !n.includes('社区'));
 }
 
 function convertGithubReleaseToManifest(release: GithubReleasePayload): UpdateManifest | null {

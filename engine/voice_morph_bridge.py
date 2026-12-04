@@ -1077,7 +1077,7 @@ class VoiceMorphBridge:
             track, voiced = clip.m27_norm, clip.f0_voiced
         else:
             raise ValueError(f"{name}片段缺少音频或声道轨迹")
-        return track, clip.spk_emb if clip else None, voiced
+        return track, clip.spk_emb if clip else None, voiced, clip
 
     def _voqs_source(self, take_id, target):
         ensure_pure_numpy_imports()
@@ -1118,14 +1118,15 @@ class VoiceMorphBridge:
             rhythm = bool(data.get("rhythm"))
             if not rhythm and not any(k["v"] > 0 for knots in curves.values() for k in knots):
                 raise ValueError("请至少启用一项迁移")
-            a, emb_a, voiced_a = self._operand(data.get("target"), "目标")
+            a, emb_a, voiced_a, clip_a = self._operand(data.get("target"), "目标")
             voqs = data.get("voqs_source_id")
+            clip_b = None
             if voqs:
                 if rhythm or set(curves) - {"glottis", "f0_pr"}:
                     raise ValueError("VoQS 来源支持声门和基频气压两项属性")
                 b, emb_b, voiced_b = self._voqs_source(voqs, a), emb_a, voiced_a
             else:
-                b, emb_b, voiced_b = self._operand(data.get("source"), "来源")
+                b, emb_b, voiced_b, clip_b = self._operand(data.get("source"), "来源")
             if any(k["v"] > 0 for k in curves.get("speaker", [])) and (emb_a is None or emb_b is None):
                 raise ValueError("音色过渡需要来源和目标的参考音频。轨迹可迁移节奏、声道和声门。")
             anchors = [{"t_a": 0, "t_b": 0}] if voqs else data.get("anchors") or []
@@ -1135,6 +1136,108 @@ class VoiceMorphBridge:
                 raise ValueError("对齐锚点时间无效")
             if any(right["t_a"] <= left["t_a"] or right["t_b"] <= left["t_b"] for left, right in zip(anchors, anchors[1:])):
                 raise ValueError("对齐锚点须分别在两条轨迹上递增")
+
+            # Native 33D M33 24 kHz path when target (and non-VoQS source) carry native M33 inversions
+            can_use_m33_transfer = (
+                self._use_m33()
+                and clip_a is not None
+                and clip_a.m33_norm is not None
+                and clip_a.m33_phys is not None
+                and clip_a.f0_hz_m33 is not None
+                and clip_a.voiced_m33 is not None
+                and clip_a.spk_emb_v3 is not None
+                and (
+                    bool(voqs)
+                    or (
+                        clip_b is not None
+                        and clip_b.m33_norm is not None
+                        and clip_b.f0_hz_m33 is not None
+                        and clip_b.voiced_m33 is not None
+                        and clip_b.spk_emb_v3 is not None
+                    )
+                )
+            )
+            if can_use_m33_transfer:
+                from m33_onnx_runtime import m27_dpa_to_m33_phys, normalize_m33
+                from m33_voice_morph import _interp_trajectory_by_map
+
+                assert clip_a is not None and clip_a.m33_norm is not None and clip_a.m33_phys is not None
+                assert clip_a.f0_hz_m33 is not None and clip_a.voiced_m33 is not None and clip_a.spk_emb_v3 is not None
+                a_m33_norm = clip_a.m33_norm
+                f0_a_m33 = clip_a.f0_hz_m33
+                v_a_m33 = clip_a.voiced_m33
+                if voqs:
+                    from m27_voice_morph.morpher import denormalize_m27_norm
+
+                    b_m27_dpa = denormalize_m27_norm(b)
+                    voqs_m33_phys, voqs_f0, voqs_v = m27_dpa_to_m33_phys(b_m27_dpa)
+                    b_m33_phys = clip_a.m33_phys.copy()
+                    b_m33_phys[:, 20:33] = voqs_m33_phys[: len(b_m33_phys), 20:33]
+                    b_m33_norm = normalize_m33(b_m33_phys)
+                    f0_b_m33 = voqs_f0[: len(b_m33_phys)]
+                    v_b_m33 = voqs_v[: len(b_m33_phys)]
+                    spk_b_v3 = clip_a.spk_emb_v3
+                else:
+                    assert clip_b is not None and clip_b.m33_norm is not None and clip_b.f0_hz_m33 is not None
+                    assert clip_b.voiced_m33 is not None and clip_b.spk_emb_v3 is not None
+                    b_m33_norm = clip_b.m33_norm
+                    f0_b_m33 = clip_b.f0_hz_m33
+                    v_b_m33 = clip_b.voiced_m33
+                    spk_b_v3 = clip_b.spk_emb_v3
+
+                target_map_m33 = np.arange(len(a_m33_norm), dtype=np.float64)
+                if rhythm:
+                    swapped = [{"t_a": k["t_b"], "t_b": k["t_a"]} for k in anchors]
+                    if swapped:
+                        _, target_map_m33, _ = align_m27_anchors(b_m33_norm[:, :17], a_m33_norm[:, :17], swapped)
+                    else:
+                        _, target_map_m33, _ = align_m27_dtw(b_m33_norm[:, :17], a_m33_norm[:, :17])
+                    orig_len = len(a_m33_norm)
+                    a_m33_norm = _interp_trajectory_by_map(a_m33_norm, target_map_m33)
+                    f0_a_m33 = np.interp(target_map_m33, np.arange(orig_len, dtype=np.float64), f0_a_m33.astype(np.float64)).astype(np.float32)
+                    v_a_m33 = np.interp(target_map_m33, np.arange(orig_len, dtype=np.float64), v_a_m33.astype(np.float64)).astype(np.float32)
+
+                m33_out = apply_m33_dual_speaker_morph(
+                    a_m33_norm,
+                    f0_a_m33,
+                    v_a_m33,
+                    b_m33_norm,
+                    f0_b_m33,
+                    v_b_m33,
+                    spk_emb_a=clip_a.spk_emb_v3,
+                    spk_emb_b=spk_b_v3,
+                    group_curves=curves,
+                    delta_groups=[],
+                    anchors_sec=[{"t_a": 0, "t_b": 0}] if rhythm else anchors,
+                    enable_voicing_gate=bool(data.get("voicing_gate", True)),
+                )
+                spk_w = m33_out["applied_curves"].get("speaker")
+                wav, rate = self._synthesize_m33_neural_onnx(
+                    m33_out["m33_norm"],
+                    m33_out["f0_hz"],
+                    m33_out["voiced"],
+                    clip_a.spk_emb_v3,
+                    "cpu",
+                    spk_emb_b=spk_b_v3 if spk_w is not None else None,
+                    spk_mix_curve_50hz=spk_w,
+                )
+                wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(wav, data.get("audio_gain", "peak")), rate)
+                m27_phys_out = self._m33_phys_to_legacy_m27_phys(m33_out["m33_phys"], m33_out["f0_hz"])
+                m27_phys_out[:, 18] /= 10.0
+                return {
+                    "ok": True,
+                    "audio_base64": b64encode(wav_bytes).decode("ascii"),
+                    "rate_hz": rate,
+                    "label": SYNTHESIZERS_M33["neural"],
+                    "rows_pa": m27_phys_out.round(4).tolist(),
+                    "m33_50hz_phys": m33_out["m33_phys"].round(4).tolist(),
+                    "m33_f0_hz": m33_out["f0_hz"].round(3).tolist(),
+                    "m33_voiced": m33_out["voiced"].round(4).tolist(),
+                    "target_frame_map": target_map_m33.round(4).tolist(),
+                    "align_mode": "voqs" if voqs else "textgrid" if anchors else "dtw",
+                    "applied_curves": {group: samples.tolist() for group, samples in m33_out["applied_curves"].items()},
+                }
+
             mode = "anchors" if anchors else "dtw"
             target_map = np.arange(len(a))
             if rhythm:

@@ -47,7 +47,7 @@ export interface M27TrajectoryAnim {
   frames: M27AnimFrame[];
 }
 
-export type M27AlignmentLanguage = 'auto' | 'zh' | 'en';
+export type M27AlignmentLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko';
 
 export interface M27AlignedPhone {
   ipa: string;
@@ -58,7 +58,7 @@ export interface M27AlignedPhone {
   conf: number;
   is_sil: boolean;
   is_vowel: boolean;
-  lang: 'zh' | 'en';
+  lang: 'zh' | 'en' | 'ja' | 'ko' | 'auto' | 'ipa';
 }
 
 export interface M27AlignedSyllable {
@@ -69,15 +69,15 @@ export interface M27AlignedSyllable {
   end_s: number;
   dur_ms: number;
   is_sil: boolean;
-  lang: 'zh' | 'en';
+  lang: 'zh' | 'en' | 'ja' | 'ko' | 'auto' | 'ipa';
   phones: M27AlignedPhone[];
 }
 
 export interface M27Alignment {
   textgrid: string;
-  mode: 'guided';
+  mode: 'guided' | 'blind';
   model: 'Vox2Align-Lite v2' | 'Vox2Tract-Lite';
-  model_version: 'v2' | 'joint-v3' | 'joint-v4';
+  model_version: 'v2' | 'joint-v3' | 'joint-v4' | 'm33';
   model_step?: number | null;
   phones: M27AlignedPhone[];
   syllables: M27AlignedSyllable[];
@@ -89,7 +89,7 @@ export interface M27AlignRequest {
   text: string;
   filename?: string;
   lang?: M27AlignmentLanguage;
-  alignment_mode?: 'guided';
+  alignment_mode?: 'guided' | 'blind';
   compute_device?: ComputeDevice;
 }
 
@@ -98,6 +98,8 @@ export interface M27AlignResponse {
   alignment: M27Alignment;
   device_effective: 'cuda' | 'cpu';
 }
+
+export type BuiltInSpeakerProfile = 'default-male' | 'default-female' | 'jingjing-lecture';
 
 export interface M27ReconstructResponse {
   ok: true;
@@ -109,10 +111,15 @@ export interface M27ReconstructResponse {
   m27_names: string[];
   /** 50 Hz trajectory in physical units with PR converted to Pa (`0..1600 Pa`) */
   m27_50hz_pa: number[][];
+  /** Native 50 Hz 33-dim M33 trajectory in physical units (20 tract + 13 source) */
+  m33_names?: string[];
+  m33_50hz_phys?: number[][];
+  m33_f0_hz?: number[];
+  m33_voiced?: number[];
   tract_glottis_anim: M27TrajectoryAnim;
   vtl_48k_wav_base64?: string;
   neural_16k_wav_base64?: string;
-  voice_profile?: 'jingjing-lecture';
+  voice_profile?: BuiltInSpeakerProfile;
   cos24?: number;
   cos6?: number;
   glottis_summary: string;
@@ -128,10 +135,16 @@ export interface M27ReconstructResponse {
 export interface M27ResynthesizeRequest {
   /** 50 Hz m27 frames with pressure in Pa (`col 18`) */
   m27_50hz_pa: number[][];
+  /** Optional native 33-dim M33 trajectory for lossless neural resynthesis */
+  m33_50hz_phys?: number[][];
+  m33_f0_hz?: number[];
+  m33_voiced?: number[];
+  /** Shift voiced F0 proportionally to match target speaker's natural median F0 */
+  match_speaker_f0?: boolean;
   synth_mode: 'vtl' | 'neural' | 'both';
   speaker_ref_wav_base64?: string;
   speaker_ref_filename?: string;
-  speaker_profile?: 'jingjing-lecture';
+  speaker_profile?: BuiltInSpeakerProfile;
   compute_device?: ComputeDevice;
   tube_hz?: 50 | 100 | 200;
   audio_gain?: SynthesisGainMode;
@@ -143,7 +156,7 @@ export interface M27ResynthesizeResponse {
   device_effective: 'cuda' | 'cpu';
   vtl_48k_wav_base64?: string;
   neural_16k_wav_base64?: string;
-  voice_profile?: 'jingjing-lecture';
+  voice_profile?: BuiltInSpeakerProfile;
   tract_glottis_anim?: M27TrajectoryAnim;
   source_badge: '物理管段通道 (VTL 2.4)' | '神经声码器渲染 (Tract2Vox-Lite HiFiGAN)' | '物理 + 神经双通道对比';
 }
@@ -206,10 +219,11 @@ export class M27Adapter {
     filename?: string;
     text?: string;
     lang?: M27AlignmentLanguage;
-    alignment_mode?: 'guided' | 'none';
+    alignment_mode?: 'guided' | 'blind' | 'none';
     speaker_ref_wav_base64?: string;
     speaker_ref_filename?: string;
-    speaker_profile?: 'jingjing-lecture';
+    speaker_profile?: BuiltInSpeakerProfile;
+    match_speaker_f0?: boolean;
     synth_mode?: 'auto' | 'vtl' | 'neural' | 'both' | 'animation';
     audio_gain?: SynthesisGainMode;
     compute_device?: ComputeDevice;
@@ -232,6 +246,7 @@ export class M27Adapter {
           speaker_ref_wav_base64: params.speaker_ref_wav_base64,
           speaker_ref_filename: params.speaker_ref_filename,
           speaker_profile: params.speaker_profile,
+          ...(params.match_speaker_f0 !== undefined ? { match_speaker_f0: params.match_speaker_f0 } : {}),
           synth_mode: params.synth_mode ?? 'both',
           audio_gain: params.audio_gain,
           device: torchDev,
@@ -261,7 +276,8 @@ export class M27Adapter {
         signal: buildRequestSignal(params.signal, 120_000),
         body: JSON.stringify({
           wav_base64: params.wav_base64, filename: params.filename,
-          text: params.text, lang: params.lang, device, alignment_mode: 'guided',
+          text: params.text, lang: params.lang, device,
+          alignment_mode: params.alignment_mode ?? (params.text.trim() ? 'guided' : 'blind'),
         }),
       });
       const data = (await res.json()) as M27AlignResponse | { ok: false; error?: Partial<CoreErrorDetail> };
@@ -285,6 +301,10 @@ export class M27Adapter {
         signal: buildRequestSignal(req.signal, 120_000),
         body: JSON.stringify({
           m27_50hz_pa: req.m27_50hz_pa,
+          ...(req.m33_50hz_phys?.length ? { m33_50hz_phys: req.m33_50hz_phys } : {}),
+          ...(req.m33_f0_hz?.length ? { m33_f0_hz: req.m33_f0_hz } : {}),
+          ...(req.m33_voiced?.length ? { m33_voiced: req.m33_voiced } : {}),
+          ...(req.match_speaker_f0 !== undefined ? { match_speaker_f0: req.match_speaker_f0 } : {}),
           synth_mode: req.synth_mode,
           audio_gain: req.audio_gain,
           speaker_ref_wav_base64: req.speaker_ref_wav_base64,

@@ -12,8 +12,36 @@ export const annotationSource = shallowRef<{
   origin?: import('@/data/workspace-transfer').WorkspaceAudio['stageOrigin'];
   target?: import('@/data/workspace-transfer').WorkspaceAudio['stageAudioTrack'];
   rows?: number[][];
+  m33Rows?: number[][];
+  m33F0?: number[];
+  m33Voiced?: number[];
   speakerWavBase64?: string;
+  speakerRevAtLoad?: number;
 } | null>(null);
+
+export function shouldUseAnnotationSourceSpeaker(
+  customSpeakerWav: string | null | undefined,
+  source: typeof annotationSource.value,
+  currentSpeakerRev: number,
+): boolean {
+  return Boolean(
+    !customSpeakerWav &&
+      source?.speakerWavBase64 &&
+      (source.speakerRevAtLoad === undefined || currentSpeakerRev === source.speakerRevAtLoad),
+  );
+}
+
+export function resolveEffectiveAnnotationSpeakerWav(
+  customSpeakerWav: string | null | undefined,
+  source: typeof annotationSource.value,
+  currentSpeakerRev: number,
+): string | undefined {
+  if (customSpeakerWav) return customSpeakerWav;
+  if (shouldUseAnnotationSourceSpeaker(customSpeakerWav, source, currentSpeakerRev)) {
+    return source?.speakerWavBase64 ?? undefined;
+  }
+  return undefined;
+}
 
 export function collectEditedReferencePhoneIds(clip: Clip, baseline?: Clip): string[] {
   if (!baseline) return [];
@@ -48,9 +76,16 @@ export function collectEditedReferencePhoneIds(clip: Clip, baseline?: Clip): str
 export function referenceForClip(project: VcProject, clip: Clip, frames: readonly AnnotationTractFrame[]): AnnotationControlReference | undefined {
   const source = annotationSource.value;
   if (source?.projectId !== project.id || source.baseline.id !== clip.id) return;
-  return { frames, m27RowsPa: source.rows, sourceClip: source.baseline,
+  return {
+    frames,
+    m27RowsPa: source.rows,
+    m33Rows: source.m33Rows,
+    m33F0: source.m33F0,
+    m33Voiced: source.m33Voiced,
+    sourceClip: source.baseline,
     durationSmp: source.baseline.end_smp - source.baseline.start_smp,
-    editedPhoneIds: collectEditedReferencePhoneIds(clip, source.baseline) };
+    editedPhoneIds: collectEditedReferencePhoneIds(clip, source.baseline),
+  };
 }
 
 export function renderSpeakerF0(mode = voiceRenderMode.value): number | undefined {

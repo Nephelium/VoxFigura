@@ -1718,7 +1718,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
             <div class="editorial-card spk-ref-card">
               <div>
                 <div class="setting-k">神经合成参考音色</div>
-                <div class="setting-desc">上传 2–15 秒清晰单人 WAV，经 Vox2Spk-Lite 提取声纹后用于 Tract2Vox-Lite 神经合成。默认声纹来自《PhoneticToolbox 教程【16 音系归纳篇】》。</div>
+                <div class="setting-desc">内置「默认男声」与「默认女声」两套参考音色；也可上传 2–15 秒清晰单人 WAV，经 Vox2Spk-Lite 提取声纹后用于 Tract2Vox-Lite 神经合成。</div>
               </div>
               <SpeakerReferenceControls />
             </div>

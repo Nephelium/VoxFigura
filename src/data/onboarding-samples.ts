@@ -14,6 +14,7 @@ export interface OnboardingAudioSlot {
   label: string;
   filename: string;
   relativeUrl: string;
+  textGridUrl?: string;
   transcript: string;
   lang: 'zh' | 'en';
 }
@@ -24,6 +25,7 @@ export const ONBOARDING_AUDIO_SLOTS: Record<OnboardingSampleSlotId, OnboardingAu
     label: '春江花月夜 · 原声 A',
     filename: 'demo_zh_spkA.mp3',
     relativeUrl: 'onboarding/demo_zh_spkA.mp3',
+    textGridUrl: 'onboarding/demo_zh_spkA.TextGrid',
     transcript: '春江潮水连海平，海上明月共潮生。',
     lang: 'zh',
   },
@@ -32,6 +34,7 @@ export const ONBOARDING_AUDIO_SLOTS: Record<OnboardingSampleSlotId, OnboardingAu
     label: '春江花月夜 · 女声 B',
     filename: 'demo_zh_spkB.mp3',
     relativeUrl: 'onboarding/demo_zh_spkB.mp3',
+    textGridUrl: 'onboarding/demo_zh_spkB.TextGrid',
     transcript: '春江潮水连海平，海上明月共潮生。',
     lang: 'zh',
   },
@@ -140,6 +143,34 @@ export async function fetchOnboardingAudioFile(
       return { ok: false, reason: 'aborted' };
     }
     return { ok: false, reason: 'network' };
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
+export async function fetchOnboardingTextGrid(
+  relativeUrl?: string,
+  signal?: AbortSignal,
+): Promise<string | null> {
+  if (!relativeUrl) return null;
+  const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
+  const url = `${base}${relativeUrl.replace(/^\/+/, '')}`;
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 8000);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) return null;
+    const contentType = resp.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('text/html')) return null;
+    const text = await resp.text();
+    const trimmed = text.trimStart();
+    if (!trimmed.startsWith('File type') && !trimmed.includes('ooTextFile')) return null;
+    return text;
+  } catch {
+    return null;
   } finally {
     globalThis.clearTimeout(timeoutId);
     signal?.removeEventListener('abort', onParentAbort);

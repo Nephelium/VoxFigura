@@ -474,6 +474,59 @@ def apply_speech_mask_to_m27(
     return arr, gate
 
 
+def _rescue_low_energy_speech_prob(
+    wav_16k: np.ndarray,
+    sp_p: np.ndarray,
+    *,
+    raw_pr_pa: Optional[np.ndarray] = None,
+    voiced_mask: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Rescue low-energy non-modal speech (creaky / breathy / whisper) from modal-biased silence gating.
+
+    `Vox2Align-Lite v2` was trained predominantly on modal speech, so quiet creaky/breathy tails
+    (12-20 dB below preceding modal speech) can receive `sp_p ~ 0`, wiping PR -> 0 Pa and RA -> 0.
+    True silence has negligible RMS and stays gated to 0.
+    """
+    p = np.asarray(sp_p, dtype=np.float32).reshape(-1).copy()
+    n_f = len(p)
+    if n_f == 0:
+        return p
+    n_samp = n_f * ofr.HOP_SAMPLES_16K
+    w = np.asarray(wav_16k, dtype=np.float32).reshape(-1)
+    if len(w) < n_samp:
+        w = np.pad(w, (0, n_samp - len(w)), mode="constant")
+    frames = w[:n_samp].reshape(n_f, ofr.HOP_SAMPLES_16K)
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + np.float32(1e-12)).astype(np.float32)
+    rms_p95 = float(np.percentile(rms, 95)) if n_f >= 5 else float(np.max(rms))
+    if rms_p95 <= 1e-4:
+        return p
+
+    # Estimate background noise floor from quietest 15% frames, guarding against digital silence
+    rms_floor = float(np.percentile(rms, 15)) if n_f >= 10 else 0.0
+    lo_thr = max(1.2e-3, rms_floor * 2.2, rms_p95 * 0.020)
+    hi_thr = max(lo_thr * 2.2, rms_p95 * 0.055)
+    energy_soft = np.clip((rms - lo_thr) / max(hi_thr - lo_thr, 1e-5), 0.0, 1.0).astype(np.float32)
+
+    # Dilate by +-2 frames (40 ms) so individual low-F0 creak pulse gaps (25-40 ms) stay continuous
+    if n_f >= 5:
+        padded = np.pad(energy_soft, (2, 2), mode="edge")
+        win5 = np.lib.stride_tricks.sliding_window_view(padded, 5)
+        energy_bridged = np.max(win5, axis=1).astype(np.float32)
+    else:
+        energy_bridged = energy_soft
+
+    evidence = np.zeros(n_f, dtype=np.float32)
+    if raw_pr_pa is not None and len(raw_pr_pa) >= n_f:
+        pr = np.asarray(raw_pr_pa[:n_f], dtype=np.float32)
+        evidence = np.maximum(evidence, np.clip((pr - 140.0) / 260.0, 0.0, 1.0))
+    if voiced_mask is not None and len(voiced_mask) >= n_f:
+        vm = np.asarray(voiced_mask[:n_f], dtype=np.float32)
+        evidence = np.maximum(evidence, np.clip(vm, 0.0, 1.0))
+
+    rescue = (0.94 * energy_bridged * evidence).astype(np.float32)
+    return np.maximum(p, rescue).astype(np.float32)
+
+
 def _quiet_pause_speech_mask(wav_16k: np.ndarray) -> np.ndarray:
     """Find sustained low-energy pauses at 50 Hz when phone alignment is disabled."""
     frames = wav_16k.reshape(-1, ofr.HOP_SAMPLES_16K)
@@ -873,6 +926,7 @@ def analyze_waveform_onnx(
     ensure_pure_numpy_imports()
     from kf_ipa_synth.m27_contract import denormalize_m27, normalize_f0_m27
     from m33_onnx_runtime import (
+        M33_INDEX,
         REST_M33_PHYS,
         compute_m33_pitch_cues_np,
         extract_m33_acoustic_165_np,
@@ -913,7 +967,7 @@ def analyze_waveform_onnx(
     v2_sess = None
     v2_is_m33 = False
     if need_align and not use_joint_align:
-        if (alignment_mode == "guided" and not joint_align) or LOCAL_MODEL_MANAGER.is_enabled("Vox2Align-Lite v2"):
+        if (alignment_mode in ("guided", "blind") and not joint_align) or LOCAL_MODEL_MANAGER.is_enabled("Vox2Align-Lite v2"):
             v2_sess, _ = LOCAL_MODEL_MANAGER.require_session("Vox2Align-Lite v2", device=device)
             v2_is_m33 = is_vox2align_m33_session(v2_sess)
 
@@ -1080,13 +1134,25 @@ def analyze_waveform_onnx(
         lang_p = np.zeros((n_f, 3), dtype=np.float32)
     t_al = time.perf_counter()
 
-    m27_masked, smooth_gate = apply_speech_mask_to_m27(m27_raw, sp_p)
+    raw_pr_pa = (
+        m33_phys_raw[:, M33_INDEX["PR"]]
+        if m33_phys_raw is not None
+        else (m27_raw[:, 18] / np.float32(10.0))
+    )
+    sp_p_eff = _rescue_low_energy_speech_prob(
+        w,
+        sp_p,
+        raw_pr_pa=raw_pr_pa,
+        voiced_mask=vm_f0.astype(np.float32),
+    )
+
+    m27_masked, smooth_gate = apply_speech_mask_to_m27(m27_raw, sp_p_eff)
     m33_phys_masked: Optional[np.ndarray] = None
     if m33_phys_raw is not None:
         g_col = smooth_gate[: len(m33_phys_raw), None]
         m33_phys_masked = (g_col * m33_phys_raw + (1.0 - g_col) * REST_M33_PHYS[None, :]).astype(np.float32)
 
-    sil_idx = sp_p < 0.35
+    sil_idx = sp_p_eff < 0.35
     if int(np.sum(sil_idx)) >= 3:
         tongue_cols = [8, 9, 10, 11]
         raw_sil_jitter = float(np.mean(np.std(m27_raw[sil_idx][:, tongue_cols], axis=0)))
@@ -1106,13 +1172,41 @@ def analyze_waveform_onnx(
 
     if mode == "guided":
         mode, alignment_error, phones, syllables, english_word_spans, align_score = decode_guided_alignment(
-            w, text_clean, lang, frame_lp, ctc_lp, bnd_p, sp_p, strict=alignment_mode == "guided",
+            w, text_clean, lang, frame_lp, ctc_lp, bnd_p, sp_p_eff, strict=alignment_mode == "guided",
         )
+        # Protect any guided-aligned non-silence phone whose waveform carries audible energy
+        # (e.g. very soft creaky/breathy/whispered syllables at the end of an utterance).
+        if phones:
+            frames_w = w[: n_f * ofr.HOP_SAMPLES_16K].reshape(n_f, ofr.HOP_SAMPLES_16K)
+            rms_w = np.sqrt(np.mean(frames_w * frames_w, axis=1) + np.float32(1e-12))
+            rms_p95_w = float(np.percentile(rms_w, 95)) if n_f >= 5 else float(np.max(rms_w))
+            min_aud_rms = max(8e-4, rms_p95_w * 0.012)
+            lifted = False
+            sp_guided = sp_p_eff.copy()
+            for ph in phones:
+                if ph.get("is_sil"):
+                    continue
+                i0 = max(0, int(round(float(ph["start_s"]) * 50.0)))
+                i1 = min(n_f, int(round(float(ph["end_s"]) * 50.0)))
+                if i1 <= i0:
+                    continue
+                seg_rms = rms_w[i0:i1]
+                if float(np.max(seg_rms)) >= min_aud_rms:
+                    aud_mask = seg_rms >= (min_aud_rms * 0.5)
+                    if np.any(aud_mask):
+                        sp_guided[i0:i1] = np.where(aud_mask, np.maximum(sp_guided[i0:i1], np.float32(0.92)), sp_guided[i0:i1])
+                        lifted = True
+            if lifted:
+                sp_p_eff = sp_guided
+                m27_masked, smooth_gate = apply_speech_mask_to_m27(m27_raw, sp_p_eff)
+                if m33_phys_raw is not None:
+                    g_col = smooth_gate[: len(m33_phys_raw), None]
+                    m33_phys_masked = (g_col * m33_phys_raw + (1.0 - g_col) * REST_M33_PHYS[None, :]).astype(np.float32)
     if mode == "blind":
         islands: List[Tuple[int, int]] = []
         in_isl, i0, sil_run = False, 0, 0
         for t in range(n_f):
-            if sp_p[t] >= 0.38:
+            if sp_p_eff[t] >= 0.38:
                 if not in_isl:
                     i0 = max(0, t - 1)
                     in_isl = True
@@ -1130,7 +1224,7 @@ def analyze_waveform_onnx(
                 continue
             if v2_is_m33 and m33_align_vocab is not None:
                 isl_syls, isl_phs = _blind_decode_m33_narrow_island(
-                    frame_lp[ia:ib], bnd_p[ia:ib], sp_p[ia:ib], lang_p[ia:ib],
+                    frame_lp[ia:ib], bnd_p[ia:ib], sp_p_eff[ia:ib], lang_p[ia:ib],
                     m33_align_vocab["vocab"], m33_align_vocab["lang_names"], t_offset=ia,
                 )
                 syllables.extend(isl_syls)
@@ -1141,7 +1235,7 @@ def analyze_waveform_onnx(
                     frame_lp[ia:ib],
                     ctc_lp[ia:ib],
                     bnd_p[ia:ib, 0],
-                    sp_p[ia:ib],
+                    sp_p_eff[ia:ib],
                     tone_p,
                     ia=ia,
                     ib=ib,
@@ -1152,15 +1246,15 @@ def analyze_waveform_onnx(
                     syllables.extend(zh_syls)
                     phones.extend(zh_phs)
             else:
-                en_syls, en_phs = _blind_decode_en_island(frame_lp[ia:ib], bnd_p[ia:ib], sp_p[ia:ib], tone_p[ia:ib], t_offset=ia)
+                en_syls, en_phs = _blind_decode_en_island(frame_lp[ia:ib], bnd_p[ia:ib], sp_p_eff[ia:ib], tone_p[ia:ib], t_offset=ia)
                 syllables.extend(en_syls)
                 phones.extend(en_phs)
 
     sp_spans: List[Tuple[float, float, str]] = []
-    in_sp = bool(sp_p[0] >= 0.42)
+    in_sp = bool(sp_p_eff[0] >= 0.42)
     s0 = 0
     for fi in range(1, n_f):
-        cur_sp = bool(sp_p[fi] >= 0.42)
+        cur_sp = bool(sp_p_eff[fi] >= 0.42)
         if cur_sp != in_sp:
             sp_spans.append((s0 * 0.02, fi * 0.02, "speech" if in_sp else "sil"))
             s0 = fi

@@ -36,15 +36,17 @@ _CHAO_CHAR_TO_DIGIT = str.maketrans({
 
 def _map_ipa_tone_to_id(tone: str, lang_hint: str, max_tone_id: int) -> int:
     raw = (tone or "").strip().translate(_CHAO_CHAR_TO_DIGIT)
+    low = raw.lower()
+    if lang_hint == "en":
+        if "ˈ" in raw or "'" in raw or "1" in low or "主" in raw or "primary" in low:
+            return _STRESS_EN_1 if _STRESS_EN_1 <= max_tone_id else _TONE_NONE
+        if "ˌ" in raw or "2" in low or "次" in raw or "secondary" in low:
+            return _STRESS_EN_2 if _STRESS_EN_2 <= max_tone_id else _TONE_NONE
+        return _STRESS_EN_0 if _STRESS_EN_0 <= max_tone_id else _TONE_NONE
+    if lang_hint == "ja":
+        return _map_ja_tone_to_id(tone) if max_tone_id >= _TONE_JA_FALL else _TONE_NONE
     digits = "".join(ch for ch in raw if ch in "012345")
     if not digits:
-        low = raw.lower()
-        if lang_hint == "en":
-            if "1" in low or "主" in raw:
-                return _STRESS_EN_1 if _STRESS_EN_1 <= max_tone_id else _TONE_NONE
-            if "2" in low or "次" in raw:
-                return _STRESS_EN_2 if _STRESS_EN_2 <= max_tone_id else _TONE_NONE
-            return _STRESS_EN_0 if _STRESS_EN_0 <= max_tone_id else _TONE_NONE
         return _TONE_NONE
     if digits in ("0", "00"):
         return _TONE_ZH_5
@@ -242,8 +244,8 @@ def prosody_inference_steps(
         n_syls = len(ipa_syllables)
         punct_by_syl = [_PUNCT_NONE] * max(1, n_syls)
         utt_punct = _PUNCT_PERIOD
+        resolved_items: List[Dict[str, Any]] = []
         for idx, item in enumerate(ipa_syllables):
-            sid = f"ipa_{idx + 1:02d}"
             s_text = str(item.get("text") or "")
             raw_phones = item.get("phones") or []
             phones = [str(p or "").strip() for p in raw_phones if str(p or "").strip()] or ["ə"]
@@ -255,25 +257,61 @@ def prosody_inference_steps(
             tid = _map_ipa_tone_to_id(s_tone, lang_hint, max_tone_id)
             if tid > max_tone_id:
                 tid = _TONE_NONE
-            # When explicit Chao 5-level tones are present on generic IPA, condition duration/pause
-            # with tone_stress_id (ZH tone 1..5 / general H/M/L) while keeping language-neutral LANG_IPA
-            # unless the caller explicitly passed lang_hint='zh'/'en'/'ja'.
-            syls.append({
-                "id": sid,
-                "text": s_text or "".join(phones),
-                "lang": _LANG_ID_TO_STR.get(hint_lid, "ipa"),
-                "tone": s_tone,
-                "candidates": [{"ipa_display": " ".join(phones)}],
-            })
             pause_ms = float(item.get("pause_ms") or 0.0)
             is_q = bool(item.get("is_question", False))
+            phrase_end = bool(item.get("phrase_end", False))
             if is_q:
                 punct_by_syl[idx] = _PUNCT_QUESTION
             elif pause_ms >= 300.0:
                 punct_by_syl[idx] = _PUNCT_PERIOD
-            elif pause_ms >= 120.0 or bool(item.get("phrase_end", False)):
+            elif pause_ms >= 120.0 or phrase_end:
                 punct_by_syl[idx] = _PUNCT_COMMA
-            for ph in phones:
+            resolved_items.append({
+                "text": s_text,
+                "phones": phones,
+                "tone": s_tone,
+                "lang_hint": lang_hint,
+                "hint_lid": hint_lid,
+                "tid": tid,
+                "explicit_tone": bool(item.get("explicit_tone", False)),
+                "has_break": punct_by_syl[idx] != _PUNCT_NONE,
+            })
+
+        # Apply standard Mandarin sandhi across adjacent ZH syllables in mixed/structured runs
+        if tone_sandhi:
+            for idx in range(n_syls - 1):
+                cur_it = resolved_items[idx]
+                nxt_it = resolved_items[idx + 1]
+                if cur_it["has_break"] or cur_it["explicit_tone"]:
+                    continue
+                if cur_it["hint_lid"] != _LANG_ZH or nxt_it["hint_lid"] != _LANG_ZH:
+                    continue
+                if cur_it["tid"] == _TONE_ZH_3 and nxt_it["tid"] == _TONE_ZH_3:
+                    cur_it["tid"] = _TONE_ZH_2
+                elif cur_it["text"] == "不" and cur_it["tid"] == _TONE_ZH_4 and nxt_it["tid"] == _TONE_ZH_4:
+                    cur_it["tid"] = _TONE_ZH_2
+                elif cur_it["text"] == "一" and cur_it["tid"] == _TONE_ZH_1:
+                    if nxt_it["tid"] == _TONE_ZH_4:
+                        cur_it["tid"] = _TONE_ZH_2
+                    elif nxt_it["tid"] in (_TONE_ZH_1, _TONE_ZH_2, _TONE_ZH_3):
+                        cur_it["tid"] = _TONE_ZH_4
+
+        for idx, it in enumerate(resolved_items):
+            sid = f"ipa_{idx + 1:02d}"
+            s_text = it["text"]
+            phones = it["phones"]
+            hint_lid = it["hint_lid"]
+            tid = it["tid"]
+            syls.append({
+                "id": sid,
+                "text": s_text or "".join(phones),
+                "lang": _LANG_ID_TO_STR.get(hint_lid, "ipa"),
+                "tone": it["tone"],
+                "candidates": [{"ipa_display": " ".join(phones)}],
+            })
+            pi = 0
+            while pi < len(phones):
+                ph = phones[pi]
                 kf_idx = len(kfs_rule)
                 kfs_rule.append({
                     "ipa": ph,
@@ -283,15 +321,33 @@ def prosody_inference_steps(
                     "role": "normal",
                     "syl_id": sid,
                 })
+                member_idxs = [kf_idx]
+                model_ipa = ph
+                if hint_lid == _LANG_ZH and (pi + 1) < len(phones):
+                    n_ph = phones[pi + 1]
+                    if (ph, n_ph) in _ZH_DIPHTHONG_MERGE:
+                        kf_idx2 = len(kfs_rule)
+                        kfs_rule.append({
+                            "ipa": n_ph,
+                            "duration_ms": 80,
+                            "f0_hz": round(float(base_f0), 1),
+                            "phonation": "auto",
+                            "role": "normal",
+                            "syl_id": sid,
+                        })
+                        member_idxs.append(kf_idx2)
+                        model_ipa = _ZH_DIPHTHONG_MERGE[(ph, n_ph)]
+                        pi += 1
                 logical_phones.append({
-                    "ipa": ph,
-                    "member_idxs": [kf_idx],
+                    "ipa": model_ipa,
+                    "member_idxs": member_idxs,
                     "syl_idx": idx,
                     "lang_id": hint_lid,
                     "tone_id": tid,
-                    "is_vowel": any(ch in _VOWEL_CHARS for ch in ph) or ("\u0329" in ph) or ("\u030d" in ph),
-                    "syl_text": s_text or ph,
+                    "is_vowel": any(ch in _VOWEL_CHARS for ch in model_ipa) or ("\u0329" in model_ipa) or ("\u030d" in model_ipa),
+                    "syl_text": s_text or model_ipa,
                 })
+                pi += 1
         if n_syls > 0:
             if punct_by_syl[-1] == _PUNCT_NONE:
                 if "?" in (text or "") or "？" in (text or ""):
@@ -341,10 +397,14 @@ def prosody_inference_steps(
                 tid = _ZH_TONE_TO_ID.get(str(s_obj.get("tone", "55")), _TONE_ZH_1)
             elif lid == _LANG_EN:
                 t_str = str(s_obj.get("tone", ""))
-                if "主" in t_str or "1" in t_str or float(kf.get("f0_hz", base_f0)) > base_f0 * 1.05:
+                if "ˈ" in t_str or "主" in t_str or "1" in t_str:
                     tid = _STRESS_EN_1
-                elif "次" in t_str or "2" in t_str:
+                elif "ˌ" in t_str or "次" in t_str or "2" in t_str:
                     tid = _STRESS_EN_2
+                elif "弱" in t_str or "0" in t_str:
+                    tid = _STRESS_EN_0
+                elif float(kf.get("f0_hz", base_f0)) > base_f0 * 1.05:
+                    tid = _STRESS_EN_1
                 else:
                     tid = _STRESS_EN_0
             elif lid == _LANG_JA and ja_accent_native:

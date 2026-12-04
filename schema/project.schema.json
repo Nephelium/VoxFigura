@@ -524,13 +524,30 @@
         "seed": { "type": "integer" }
       }
     },
+    "SubtitleColorJitterConfig": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled", "mode", "palette_id", "colors", "seed"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "mode": { "type": "string", "enum": ["palette", "gradient"] },
+        "palette_id": { "type": "string", "minLength": 1 },
+        "colors": {
+          "type": "array",
+          "items": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" },
+          "minItems": 2,
+          "maxItems": 8
+        },
+        "seed": { "type": "integer" }
+      }
+    },
     "SubtitleStyleConfig": {
       "type": "object",
       "additionalProperties": false,
       "required": ["font_family", "font_size_px", "tilt_deg", "reveal_mode", "text_color", "highlight_color", "show_ipa", "show_translation", "safe_margin_px"],
       "properties": {
         "font_family": { "type": "string" },
-        "font_size_px": { "type": "number", "minimum": 8, "maximum": 240 },
+        "font_size_px": { "type": "number", "minimum": 8, "maximum": 480 },
         "tilt_deg": { "type": "number" },
         "reveal_mode": { "type": "string", "enum": ["line", "word", "char_by_char", "single_char"] },
         "text_color": { "type": "string" },
@@ -544,7 +561,8 @@
           "maxItems": 2
         },
         "size_jitter": { "$ref": "#/$defs/SubtitleJitterConfig" },
-        "angle_jitter": { "$ref": "#/$defs/SubtitleAngleJitterConfig" }
+        "angle_jitter": { "$ref": "#/$defs/SubtitleAngleJitterConfig" },
+        "color_jitter": { "$ref": "#/$defs/SubtitleColorJitterConfig" }
       }
     },
     "VisualLayer": {

@@ -297,6 +297,25 @@ export function exciseTextGridRange(
 }
 
 /**
+ * Excise `[cutStartSec, cutEndSec)` from any 50 Hz frame-indexed array (e.g. `m33Rows`, `m33F0`, `m33Voiced`).
+ */
+export function exciseSeries50Hz<T>(
+  items: readonly T[],
+  cutStartSec: number,
+  cutEndSec: number,
+): T[] {
+  if (!items.length) return [];
+  const c0 = Math.max(0, cutStartSec);
+  const c1 = Math.max(c0, cutEndSec);
+  if (c1 - c0 <= 1e-6) return [...items];
+  const kept = items.filter((_, idx) => {
+    const t = (idx + 0.5) / 50;
+    return t < c0 || t >= c1;
+  });
+  return kept.length > 0 ? kept : [items[0]];
+}
+
+/**
  * Excise `[cutStartSec, cutEndSec)` from 50 Hz `m27RowsPa` and `M27TrajectoryAnim`.
  */
 export function exciseM27TrajectoryRange(

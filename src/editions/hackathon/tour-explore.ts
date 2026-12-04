@@ -18,8 +18,8 @@ export const EXPLORE_TOUR_DEFINITION: TourDefinition = {
     {
       id: 'explore-cases',
       selector: '[data-tour="explore-cases"]',
-      title: '知乎检索、热榜随机排序与划词标音',
-      body: '左栏支持关键词/链接搜索、知乎热榜、精选专题与「随机」，每次检索自动柔和打散排序（可点「换一换」刷新）。划选标准国际音标松手即转为按钮试听，划选普通文本或非标准记号保留复制并可手动标音；左键点击正文音标试听音 A，右键音标或点「选音 B 对比」即可快速同屏对照。',
+      title: '知乎检索、随机主题与划词标音',
+      body: '左栏支持关键词/链接搜索与「随机」，每次检索自动柔和打散排序（可点「换一换」刷新）。划选标准国际音标松手即转为按钮试听，划选普通文本或非标准记号保留复制并可手动标音；左键点击正文音标试听音 A，右键音标或点「选音 B 对比」即可快速同屏对照。',
       tip: '连接配置支持一键校验个人 Access Secret 并展示接口剩余额度，凭据仅留存当前会话。',
       placement: 'right',
       padding: 10,
@@ -36,8 +36,8 @@ export const EXPLORE_TOUR_DEFINITION: TourDefinition = {
     {
       id: 'explore-right',
       selector: '[data-tour="explore-right"]',
-      title: '可折叠发音卡工坊与刘看山 / 知乎直答伴读',
-      body: '右栏上方发音卡缩略图支持一键折叠释放对话空间；下方刘看山与知乎直答可读取当前声道和知乎摘要，回复中的 [IPA] 和知乎链接一点即可反向驱动声道或在左栏打开阅读。',
+      title: '可折叠发音卡工坊与刘看山伴读',
+      body: '右栏上方发音卡缩略图支持一键折叠释放对话空间；下方刘看山（可在「配置 API」选择 OpenAI / DeepSeek / 知乎直答 / 自定义）可读取当前声道和知乎摘要，回复中的 [IPA] 和知乎链接一点即可反向驱动声道或在左栏打开阅读。',
       placement: 'left',
       padding: 10,
     },

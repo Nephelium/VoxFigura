@@ -16,15 +16,22 @@ import {
   IPA_SPACE_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
   IPA_SPACE_PAUSE_TOKEN,
+  parseLanguageBracketTag,
+  type BracketLanguageTag,
+  type ProsodyLangHint,
 } from './text-tokens.ts';
 export {
   speechTokens,
   mixedSpeechTokens,
   splitIpaSpanTokens,
   looksLikeBareIpaToken,
+  parseLanguageBracketTag,
+  extractLastLanguageBracketTag,
   IPA_SPACE_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
   IPA_SPACE_PAUSE_TOKEN,
+  type BracketLanguageTag,
+  type ProsodyLangHint,
 } from './text-tokens.ts';
 import {reviewKana,type KanaLexicon} from './kana-readings.ts';
 import {reviewRomajiWord,romajiToHiragana} from './romaji-readings.ts';
@@ -43,6 +50,10 @@ export type Lexicon=Map<string,string[]>;
 export interface ReadingRow {
   word:string;ipa:string;choices:string[];pause:number;leadingPause?:number;
   language?:'zh'|'en'|'ja'|'yue'|'es'|'ipa';phraseEnd?:boolean;
+  /** Explicit prosody language hint set by a preceding `【中文】`/`【英语】`/etc. bracket directive. */
+  prosodyLangHint?: ProsodyLangHint;
+  /** True when the phrase following this row ends with `?` or `？`. */
+  endsWithQuestion?: boolean;
   sourceWord?:string;
   syllableIndex?:number;
   syllableCount?:number;
@@ -63,6 +74,8 @@ export interface ReviewTextOptions {
   primaryLang?: LyricsLanguage;
   /** Optional track language 2 (at most 2 languages per track). */
   secondaryLang?: LyricsLanguage | '';
+  /** Initial language/prosody directive carried over from an earlier chunk (e.g. across VoQS braces). */
+  initialLanguageTag?: BracketLanguageTag | null;
   /** Pre-segmented Japanese Kanji -> Kana map from `japaneseKanjiReadingsFor()`. */
   jaKanji?: ReadonlyMap<string, readonly JapaneseKanjiSegment[]>;
   /** Offline Cantonese Jyutping character & polyphone lexicon from `loadCantoneseDictionary()`. */
@@ -418,16 +431,41 @@ export function reviewText(
 ):ReadingRow[]{
   const splitEn = options?.splitEnglishSyllables !== false;
   const singing = Boolean(options?.singing);
-  const primaryLang = options?.primaryLang;
+  const basePrimaryLang = options?.primaryLang;
   const secondaryLang = options?.secondaryLang || undefined;
   const jaKanji = options?.jaKanji;
-  const prefersJaHanzi = primaryLang === 'ja' || (secondaryLang === 'ja' && primaryLang !== 'zh' && primaryLang !== 'yue');
-  const prefersYueHanzi = primaryLang === 'yue' || (secondaryLang === 'yue' && primaryLang !== 'zh');
+  let activeLangTag: BracketLanguageTag | null =
+    options?.initialLanguageTag && options.initialLanguageTag !== 'auto'
+      ? options.initialLanguageTag
+      : null;
 
-  const latinPriority: LyricsLanguage[] = [];
-  if (primaryLang && primaryLang !== 'zh') latinPriority.push(primaryLang);
-  if (secondaryLang && secondaryLang !== 'zh' && !latinPriority.includes(secondaryLang)) latinPriority.push(secondaryLang);
-  const explicitLatinMode = latinPriority.length > 0;
+  const activeProsodyHint = (): ProsodyLangHint | undefined => {
+    if (!activeLangTag || activeLangTag === 'auto') return undefined;
+    if (activeLangTag === 'yue') return 'zh';
+    if (activeLangTag === 'es') return 'ipa';
+    return activeLangTag;
+  };
+  const effectivePrimaryLang = (): LyricsLanguage | undefined => {
+    if (activeLangTag === 'zh' || activeLangTag === 'en' || activeLangTag === 'ja' || activeLangTag === 'yue' || activeLangTag === 'es') {
+      return activeLangTag;
+    }
+    return basePrimaryLang;
+  };
+  const prefersJaHanzi = () => {
+    const p = effectivePrimaryLang();
+    return p === 'ja' || (secondaryLang === 'ja' && p !== 'zh' && p !== 'yue');
+  };
+  const prefersYueHanzi = () => {
+    const p = effectivePrimaryLang();
+    return p === 'yue' || (secondaryLang === 'yue' && p !== 'zh');
+  };
+  const activeLatinPriority = (): LyricsLanguage[] => {
+    const p = effectivePrimaryLang();
+    const list: LyricsLanguage[] = [];
+    if (p && p !== 'zh') list.push(p);
+    if (secondaryLang && secondaryLang !== 'zh' && !list.includes(secondaryLang)) list.push(secondaryLang);
+    return list;
+  };
 
   const rows:ReadingRow[]=[];
   let leadingPause=0;
@@ -476,6 +514,11 @@ export function reviewText(
 
   for(let i=0;i<words.length;i++){
     const word=words[i];
+    const bracketTag = parseLanguageBracketTag(word);
+    if (bracketTag !== null) {
+      activeLangTag = bracketTag === 'auto' ? null : bracketTag;
+      continue;
+    }
     if (word === IPA_SPACE_PAUSE_TOKEN) {
       const previous = rows.at(-1);
       if (previous && !previous.linkedToNext) {
@@ -488,11 +531,20 @@ export function reviewText(
       const linkedToNext = inner.endsWith('‿');
       if (linkedToNext) inner = inner.slice(0, -1).trim();
       if (!inner) continue;
-      rows.push({word:`[${inner}]`,ipa:inner,choices:[inner],pause:0,language:'ipa',linkedToNext});
+      const hint = activeProsodyHint();
+      rows.push({
+        word:`[${inner}]`,
+        ipa:inner,
+        choices:[inner],
+        pause:0,
+        language:'ipa',
+        linkedToNext,
+        ...(hint ? { prosodyLangHint: hint } : {}),
+      });
       continue;
     }
     // Contiguous Japanese Kanji+Kana run resolved offline via `ja-accent-v1` when Japanese is selected.
-    if (prefersJaHanzi && jaKanji?.size && (/^\p{Script=Han}$/u.test(word) || word === '々' || isKanaRun(word))) {
+    if (prefersJaHanzi() && jaKanji?.size && (/^\p{Script=Han}$/u.test(word) || word === '々' || isKanaRun(word))) {
       let j = i;
       while (j < words.length && (/^\p{Script=Han}$/u.test(words[j]) || words[j] === '々' || isKanaRun(words[j]))) j++;
       const joined = words.slice(i, j).join('');
@@ -536,7 +588,11 @@ export function reviewText(
     if(pauseMark.test(word)){
       const previous=rows.at(-1);
       const duration=longPause.test(word)?IPA_LONG_PAUSE_MS:180;
-      if(previous && !previous.linkedToNext){previous.pause=Math.max(previous.pause,duration);previous.phraseEnd=true;}
+      if(previous && !previous.linkedToNext){
+        previous.pause=Math.max(previous.pause,duration);
+        previous.phraseEnd=true;
+        if (/[?？]/u.test(word)) previous.endsWithQuestion = true;
+      }
       else if(!previous) leadingPause=Math.max(leadingPause,duration);
       continue;
     }
@@ -577,7 +633,14 @@ export function reviewText(
       }
       i+=entry.parts.length-1;continue;
     }
-    if(/^['’"“”‘’()（）《》「」\-—]$/u.test(word))continue;
+    if (word === '/' || word === '／') {
+      const previous = rows.at(-1);
+      if (previous && !previous.linkedToNext) {
+        previous.pause = Math.max(previous.pause, IPA_SPACE_PAUSE_MS);
+      }
+      continue;
+    }
+    if (/^[\p{P}\p{S}ˈˌːˑ‿ꜛꜜ↑↓↗↘]+$/u.test(word)) continue;
     const hanExplicitMatch = /^(\p{Script=Han})\(([^()]{1,10})\)$/u.exec(word);
     if (hanExplicitMatch) {
       const [, hanChar, rawAnn] = hanExplicitMatch;
@@ -597,7 +660,7 @@ export function reviewText(
       continue;
     }
     if(/^\p{Script=Han}$/u.test(word)){
-      if (prefersYueHanzi) {
+      if (prefersYueHanzi()) {
         if (options?.yueLexicon) {
           let j = i;
           while (j < words.length && /^\p{Script=Han}$/u.test(words[j])) j++;
@@ -634,7 +697,8 @@ export function reviewText(
       row(word,token.kind==='mapped'?[token.value,...variantsFor(token,standard).map(v=>v.value)]:[],'zh');continue;
     }
     if(/\p{Script=Latin}/u.test(word)){
-      if (explicitLatinMode) {
+      const latinPriority = activeLatinPriority();
+      if (latinPriority.length > 0) {
         let handled = false;
         for (const lang of latinPriority) {
           if (lang === 'ja') {

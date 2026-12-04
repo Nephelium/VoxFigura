@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import {
   WORKBENCH_NAV_ITEMS,
+  buildWorkbenchNavItems,
   isWorkbenchNavActive,
   selectWorkbenchNav,
 } from '../src/data/workbench-nav';
@@ -24,6 +25,24 @@ describe('unified workbench navigation', () => {
       '剪辑',
     ]);
     expect(clipItem?.artwork).toBe('studio');
+  });
+
+  it('keeps home before explore in the Zhihu community edition', () => {
+    const communityNav = buildWorkbenchNavItems('知乎探索');
+    expect(communityNav.map((item) => item.id)).toEqual([
+      'home',
+      'explore',
+      'main',
+      'ipa',
+      'm27',
+      'mixer',
+      'continuum',
+      'dialect',
+      'arranger',
+      'stage',
+    ]);
+    expect(communityNav[0]?.label).toBe('首页');
+    expect(communityNav[1]?.label).toBe('知乎探索');
   });
 
   it('switches workspace tabs and overlay cleanly while preserving underlying store state', () => {

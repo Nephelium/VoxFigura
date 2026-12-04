@@ -89,11 +89,13 @@ def recorded_stop_poses(symbol, zone, predict_area):
     """Return a low-area frame and a later burst-adjacent frame if they form a credible pair."""
     if zone is None:
         return None
-    windows = _stop_windows(_phone_key(symbol))
+    from kf_ipa_synth.phonetics import resolve_voicing_counterpart, strip_ipa_diacritics
+
+    eff_symbol = resolve_voicing_counterpart(symbol)
+    windows = _stop_windows(_phone_key(eff_symbol))
     if not windows:
-        from kf_ipa_synth.phonetics import strip_ipa_diacritics
-        base = strip_ipa_diacritics(symbol)
-        if base and base != symbol:
+        base = strip_ipa_diacritics(eff_symbol)
+        if base and base != eff_symbol:
             windows = _stop_windows(_phone_key(base))
     if not windows:
         return None

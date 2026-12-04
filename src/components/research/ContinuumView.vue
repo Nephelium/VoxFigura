@@ -22,12 +22,15 @@ import {
   needsContinuumAnalysis,
   originalEndpointAudio,
   peakContinuumWav,
+  presetAudioCache,
   received,
   referenceFramesFromM27,
   representativeContinuumPose,
   resolveContinuumFramePitch,
   resolveContinuumSource,
   sourceControls,
+  sourceHasSubClipWindow,
+  sourceM33Controls,
   sourceTrajectory,
   timeWarp,
   validPose,
@@ -117,10 +120,12 @@ for (const side of ['A', 'B'] as const) {
 }
 
 interface PresetEndpointDef {
-  id: string;
+  id: 'suan' | 'swan';
   label: string;
   ipa: string;
+  fallbackVowelIpa: string;
   f0Hz: number;
+  sample: (typeof CONTINUUM_REAL_PAIR_SAMPLES)['sideA'] | (typeof CONTINUUM_REAL_PAIR_SAMPLES)['sideB'];
 }
 
 interface PresetEndpoint extends PresetEndpointDef {
@@ -129,21 +134,31 @@ interface PresetEndpoint extends PresetEndpointDef {
 }
 
 const PRESET_ENDPOINT_DEFS: readonly PresetEndpointDef[] = [
-  { id: 'suan', label: '普通话“算”的韵腹 [a]', ipa: 'a', f0Hz: 175 },
-  { id: 'swan', label: '英语“swan”的元音 [ɒ]', ipa: 'ɒ', f0Hz: 140 },
-  { id: 'i_high', label: '前高元音 [i]', ipa: 'i', f0Hz: 210 },
-  { id: 'u_back', label: '后高圆唇 [u]', ipa: 'u', f0Hz: 165 },
-  { id: 's_alv', label: '平舌擦音 [s]', ipa: 's', f0Hz: 180 },
-  { id: 'sh_ret', label: '翘舌卷舌 [ʂ]', ipa: 'ʂ', f0Hz: 180 },
-  { id: 'nasal_a', label: '鼻化元音 [ã]', ipa: 'ã', f0Hz: 160 },
-  { id: 'canton_t', label: '粤语不除阻 [t̚]', ipa: 't̚', f0Hz: 215 },
+  {
+    id: 'suan',
+    label: '普通话「算」[swan⁵¹]',
+    ipa: 'swan⁵¹',
+    fallbackVowelIpa: 'a',
+    f0Hz: 175,
+    sample: CONTINUUM_REAL_PAIR_SAMPLES.sideA,
+  },
+  {
+    id: 'swan',
+    label: '英语「swan」[swɒn]',
+    ipa: 'swɒn',
+    fallbackVowelIpa: 'ɒ',
+    f0Hz: 140,
+    sample: CONTINUUM_REAL_PAIR_SAMPLES.sideB,
+  },
 ];
+
+const VALID_PRESET_IDS = new Set<string>(PRESET_ENDPOINT_DEFS.map((p) => p.id));
 
 const presetEndpoints = computed<PresetEndpoint[]>(() => {
   void ptbPresetsVersion.value;
   const spk = activeSpeaker.value;
   return PRESET_ENDPOINT_DEFS.map((def) => {
-    const full = getFullPoseForIpa(def.ipa, undefined, spk);
+    const full = getFullPoseForIpa(def.fallbackVowelIpa, undefined, spk);
     return {
       ...def,
       pose: full.params,
@@ -184,11 +199,11 @@ const axisOptions: ReadonlyArray<SelectOption<AxisKind>> = [
 const TRACT_PARAM_KEYS = new Set<string>(VTL_PARAM_META.map((m) => m.key));
 
 const srcA = ref<EndpointSource>(endpointSelections.A);
-const presetA = ref(continuumPersisted.presetA);
+const presetA = ref(VALID_PRESET_IDS.has(continuumPersisted.presetA) ? continuumPersisted.presetA : 'suan');
 const phonemeA = ref(continuumPersisted.phonemeA);
 
 const srcB = ref<EndpointSource>(endpointSelections.B);
-const presetB = ref(continuumPersisted.presetB);
+const presetB = ref(VALID_PRESET_IDS.has(continuumPersisted.presetB) ? continuumPersisted.presetB : 'swan');
 const phonemeB = ref(continuumPersisted.phonemeB);
 
 watch([srcA, srcB], ([a, b]) => {
@@ -196,8 +211,35 @@ watch([srcA, srcB], ([a, b]) => {
   endpointSelections.B = b;
 });
 
-const audioA = computed(() => (srcA.value === 'audio' ? received.A : null));
-const audioB = computed(() => (srcB.value === 'audio' ? received.B : null));
+const audioA = computed(() =>
+  srcA.value === 'audio'
+    ? received.A
+    : srcA.value === 'preset'
+      ? (presetAudioCache[presetA.value] ?? null)
+      : null,
+);
+const audioB = computed(() =>
+  srcB.value === 'audio'
+    ? received.B
+    : srcB.value === 'preset'
+      ? (presetAudioCache[presetB.value] ?? null)
+      : null,
+);
+const userAudioA = computed(() => (srcA.value === 'audio' ? received.A : null));
+const userAudioB = computed(() => (srcB.value === 'audio' ? received.B : null));
+
+async function preloadPresetSyllableSamples(signal?: AbortSignal): Promise<void> {
+  await Promise.all(
+    PRESET_ENDPOINT_DEFS.map(async (def) => {
+      if (presetAudioCache[def.id]) return;
+      const res = await fetchOnboardingAudioFile(def.sample.relativeUrl, def.sample.filename, signal);
+      if (!mounted || signal?.aborted || !res.ok) return;
+      if (!presetAudioCache[def.id]) {
+        presetAudioCache[def.id] = { file: res.file, label: def.label };
+      }
+    }),
+  );
+}
 const cleaningSide = ref<'A' | 'B' | null>(null);
 
 // Endpoint microphone recording + post-record prep modal (shared workflow with M27ReconstructView)
@@ -214,7 +256,7 @@ interface EndpointPrepDraft {
   originalFile: File;
   label: string;
   text: string;
-  lang: 'auto' | 'zh' | 'en';
+  lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
   grid: import('@vocalcut/core').TextGridDocument | null;
   fromExisting: boolean;
 }
@@ -277,7 +319,7 @@ async function toggleEndpointRecord(side: 'A' | 'B'): Promise<void> {
       let ctx: AudioContext | undefined;
       try {
         const blob = new Blob(chunks, { type: mic.mimeType });
-        ctx = new AudioContext({ sampleRate: 16000 });
+        ctx = new AudioContext({ sampleRate: SAMPLE_RATE_HZ });
         const decoded = await ctx.decodeAudioData(await blob.arrayBuffer());
         if (synthesisGainMode.value === 'peak') applyPeakAudioGain(decoded);
         const bytes = Uint8Array.from(
@@ -355,7 +397,16 @@ async function confirmEndpointPrep(result: AudioRecordPrepResult): Promise<void>
     alignmentText: result.text || undefined,
     textGrid: result.grid ?? (keepTrack ? existing?.textGrid : undefined),
     clip: nextClip,
-    ...(keepTrack && existing ? { m27RowsPa: existing.m27RowsPa, frames: existing.frames, sourceKind: existing.sourceKind } : {}),
+    ...(keepTrack && existing
+      ? {
+          m27RowsPa: existing.m27RowsPa,
+          m33Rows: existing.m33Rows,
+          m33F0: existing.m33F0,
+          m33Voiced: existing.m33Voiced,
+          frames: existing.frames,
+          sourceKind: existing.sourceKind,
+        }
+      : {}),
   };
   if (result.denoised && result.originalFile !== result.file) {
     originalEndpointAudio.set(result.file, {
@@ -875,12 +926,14 @@ function resolveEndpoint(
     };
   }
   const found = presetEndpoints.value.find((p) => p.id === presetId) ?? presetEndpoints.value[0];
+  const cachedAudio = presetAudioCache[found.id];
+  const rep = cachedAudio ? representativeContinuumPose(cachedAudio) : null;
   return {
     label: found.label,
     ipa: found.ipa,
-    params: { ...found.pose },
+    params: rep ? tractArray19ToRecord(rep.params) : { ...found.pose },
     extras: cloneTractExtras(found.extras),
-    f0Hz: found.f0Hz,
+    f0Hz: rep?.f0Hz ?? found.f0Hz,
     ready: true,
   };
 }
@@ -888,8 +941,8 @@ function resolveEndpoint(
 const endpointA = computed(() => resolveEndpoint(srcA.value, presetA.value, phonemeA.value, 'A'));
 const endpointB = computed(() => resolveEndpoint(srcB.value, presetB.value, phonemeB.value, 'B'));
 const endpointPanels = [
-  { side: 'A', source: srcA, preset: presetA, phoneme: phonemeA, pose: endpointA, audio: audioA, imported: m27ImportedEndpointA },
-  { side: 'B', source: srcB, preset: presetB, phoneme: phonemeB, pose: endpointB, audio: audioB, imported: m27ImportedEndpointB },
+  { side: 'A', source: srcA, preset: presetA, phoneme: phonemeA, pose: endpointA, audio: userAudioA, imported: m27ImportedEndpointA },
+  { side: 'B', source: srcB, preset: presetB, phoneme: phonemeB, pose: endpointB, audio: userAudioB, imported: m27ImportedEndpointB },
 ] as const;
 const audioInputs: Record<'A' | 'B', HTMLInputElement | null> = { A: null, B: null };
 
@@ -1311,7 +1364,14 @@ async function fetchBatchHdContours(): Promise<void> {
         })),
       );
       if (signal.aborted || seq !== batchReqSeq) return;
-      for (const { side, source, updated } of repaired) if (received[side] === source) received[side] = updated;
+      for (const { side, source, updated } of repaired) {
+        if (received[side] === source) {
+          received[side] = updated;
+        } else {
+          const presetKey = side === 'A' ? presetA.value : presetB.value;
+          if (presetAudioCache[presetKey] === source) presetAudioCache[presetKey] = updated;
+        }
+      }
       return;
     }
     const cells = matrixCells.value;
@@ -1600,14 +1660,195 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
     if (synth === 'neural') {
       const spkChoice = resolveUniformSpeakerRef(a, b, speakerRefMode.value);
       const speakerRef = spkChoice.file;
-      const rowsData = poses.flatMap((pose, i) =>
-        i % 2 ? [] : [[...pose.slice(0, 14), ...pose.slice(16), controls[i].f0, controls[i].pressure, ...controls[i].glottis]],
-      );
+      let rowsData: number[][];
+      let m33RowsData: number[][] | undefined;
+      let m33F0Data: number[] | undefined;
+      let m33VoicedData: number[] | undefined;
+
+      const hasAnyM33 = Boolean(resolvedA?.m33Rows?.length || resolvedB?.m33Rows?.length);
+      if (hasAnyM33) {
+        let n50 = Math.max(2, frameCount / 2);
+        if (
+          alpha <= 1e-6 &&
+          cell.durationS === null &&
+          resolvedA?.m33Rows?.length &&
+          !sourceHasSubClipWindow(resolvedA, wholeA) &&
+          Math.abs(n50 - resolvedA.m33Rows.length) <= 1
+        ) {
+          n50 = resolvedA.m33Rows.length;
+        } else if (
+          alpha >= 1 - 1e-6 &&
+          cell.durationS === null &&
+          resolvedB?.m33Rows?.length &&
+          !sourceHasSubClipWindow(resolvedB, wholeB) &&
+          Math.abs(n50 - resolvedB.m33Rows.length) <= 1
+        ) {
+          n50 = resolvedB.m33Rows.length;
+        }
+        const m33ToTract19 = (m: readonly number[]): number[] => [
+          m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9],
+          m[10], m[11], m[12], m[13], m[17], m[18], m[14], m[15], m[16],
+        ];
+        const staticToM33 = (pose19: number[], f0Hz: number, prPa: number, gl8: number[]) => ({
+          m33: [
+            pose19[0], pose19[1], pose19[2], pose19[3], pose19[4], pose19[5], pose19[6], pose19[7],
+            pose19[8], pose19[9], pose19[10], pose19[11], pose19[12], pose19[13],
+            pose19[16], pose19[17], pose19[18], pose19[14], pose19[15], 0,
+            prPa, gl8[0], gl8[1], gl8[2], gl8[3], gl8[4], gl8[6], gl8[5], 0.15, 0.15, 0, 0, gl8[7],
+          ],
+          f0Hz,
+          voiced: prPa > 5 && gl8[4] > 0.12 ? 1 : 0,
+        });
+        const hasTractLocksOrAxis =
+          lockLips.value ||
+          lockTongueBody.value ||
+          lockTongueTip.value ||
+          lockVelum.value ||
+          lockJaw.value ||
+          axes.value.some((ax) => TRACT_PARAM_KEYS.has(ax.kind));
+        const f0AxisOverride = axisValue('f0', cell.alphaA, cell.alphaB);
+
+        const nextRows27: number[][] = [];
+        const nextM33: number[][] = [];
+        const nextM33F0: number[] = [];
+        const nextM33Voiced: number[] = [];
+        let m33Valid = true;
+        for (let k = 0; k < n50; k++) {
+          const uCenter = (k + 0.5) / n50;
+          const [atA, atB] = warp(uCenter);
+          const leftM33 =
+            sourceM33Controls(resolvedA, wholeA, atA) ??
+            (!resolvedA ? staticToM33(interpolatePose(p, atA), leftEndpoint.f0Hz, gl.pr_pa, baseGlottis) : undefined);
+          const rightM33 =
+            sourceM33Controls(resolvedB, wholeB, atB) ??
+            (!resolvedB ? staticToM33(interpolatePose(q, atB), rightEndpoint.f0Hz, gl.pr_pa, baseGlottis) : undefined);
+          if (!leftM33 || !rightM33) {
+            m33Valid = false;
+            break;
+          }
+          const row33 =
+            alpha <= 1e-6
+              ? [...leftM33.m33]
+              : alpha >= 1 - 1e-6
+                ? [...rightM33.m33]
+                : leftM33.m33.map((v, d) => mix(v, rightM33.m33[d], alpha));
+          if (hasTractLocksOrAxis) {
+            const left19Rec = tractArray19ToRecord(m33ToTract19(leftM33.m33));
+            const blend19Rec = tractArray19ToRecord(m33ToTract19(row33));
+            const adj19 = tractRecordToArray19(
+              applyParameterAxes(applyLocks(left19Rec, blend19Rec), cell.alphaA, cell.alphaB),
+            );
+            for (let d = 0; d < 14; d++) row33[d] = adj19[d];
+            row33[14] = adj19[16];
+            row33[15] = adj19[17];
+            row33[16] = adj19[18];
+            row33[17] = adj19[14];
+            row33[18] = adj19[15];
+          }
+          if (phonation !== null) {
+            row33[20] = cell.pressurePa ?? gl.pr_pa;
+            row33[21] = gl.xb_cm;
+            row33[22] = gl.xt_cm;
+            row33[23] = gl.ca_cm2;
+            row33[24] = gl.lag_rad;
+            row33[25] = gl.ra;
+            row33[26] = gl.fl;
+            row33[27] = gl.ps;
+            row33[32] = gl.shim;
+          } else if (cell.pressurePa !== null) {
+            row33[20] = cell.pressurePa;
+          }
+
+          let frameF0: number;
+          if (f0AxisOverride !== null) {
+            const f0Res = resolveContinuumFramePitch({
+              leftF0Hz: leftM33.f0Hz,
+              rightF0Hz: rightM33.f0Hz,
+              leftEndpointF0Hz: leftEndpoint.f0Hz,
+              rightEndpointF0Hz: rightEndpoint.f0Hz,
+              alpha,
+              axisOverrideHz: f0AxisOverride,
+              frameIndex: k,
+            });
+            if (!f0Res.ok) {
+              store.pushToast(f0Res.error.hint, 'warning', 4500);
+              throw new Error(f0Res.error.hint);
+            }
+            frameF0 = f0Res.value;
+          } else if (alpha <= 1e-6) {
+            frameF0 = leftM33.f0Hz;
+          } else if (alpha >= 1 - 1e-6) {
+            frameF0 = rightM33.f0Hz;
+          } else if (leftM33.voiced > 0.5 && rightM33.voiced > 0.5 && leftM33.f0Hz > 10 && rightM33.f0Hz > 10) {
+            frameF0 = Math.exp(mix(Math.log(leftM33.f0Hz), Math.log(rightM33.f0Hz), alpha));
+          } else if (leftM33.voiced > 0.5 && leftM33.f0Hz > 10 && (rightM33.voiced <= 0.5 || alpha < 0.5)) {
+            frameF0 = leftM33.f0Hz;
+          } else if (rightM33.voiced > 0.5 && rightM33.f0Hz > 10) {
+            frameF0 = rightM33.f0Hz;
+          } else {
+            frameF0 = mix(leftM33.f0Hz, rightM33.f0Hz, alpha);
+          }
+          const f0Validated = resolveContinuumFramePitch({
+            leftF0Hz: frameF0,
+            rightF0Hz: frameF0,
+            leftEndpointF0Hz: leftEndpoint.f0Hz,
+            rightEndpointF0Hz: rightEndpoint.f0Hz,
+            alpha: 0,
+            axisOverrideHz: null,
+            frameIndex: k,
+          });
+          if (!f0Validated.ok) {
+            store.pushToast(f0Validated.error.hint, 'warning', 4500);
+            throw new Error(f0Validated.error.hint);
+          }
+          frameF0 = f0Validated.value;
+          const frameVoiced =
+            row33[20] <= 1.0
+              ? 0
+              : phonation !== null
+                ? (row33[25] > 0.12 ? 1 : 0)
+                : Math.max(0, Math.min(1, mix(leftM33.voiced, rightM33.voiced, alpha)));
+
+          nextM33.push(row33);
+          nextM33F0.push(frameF0);
+          nextM33Voiced.push(frameVoiced);
+          nextRows27.push([
+            row33[0], row33[1], row33[2], row33[3], row33[4], row33[5], row33[6], row33[7],
+            row33[8], row33[9], row33[10], row33[11], row33[12], row33[13], row33[14], row33[15], row33[16],
+            frameF0,
+            row33[20],
+            row33[21], row33[22], row33[23], row33[24], row33[25], row33[27], row33[26], row33[32],
+          ]);
+        }
+        if (m33Valid && nextM33.length === n50) {
+          rowsData = nextRows27;
+          m33RowsData = nextM33;
+          m33F0Data = nextM33F0;
+          m33VoicedData = nextM33Voiced;
+        } else {
+          rowsData = poses.flatMap((pose, i) =>
+            i % 2 ? [] : [[...pose.slice(0, 14), ...pose.slice(16), controls[i].f0, controls[i].pressure, ...controls[i].glottis]],
+          );
+        }
+      } else {
+        rowsData = poses.flatMap((pose, i) =>
+          i % 2 ? [] : [[...pose.slice(0, 14), ...pose.slice(16), controls[i].f0, controls[i].pressure, ...controls[i].glottis]],
+        );
+      }
+
       const result = await new M27Adapter().resynthesize({
         m27_50hz_pa: rowsData,
+        ...(m33RowsData
+          ? {
+              m33_50hz_phys: m33RowsData,
+              m33_f0_hz: m33F0Data,
+              m33_voiced: m33VoicedData,
+            }
+          : {}),
         synth_mode: 'neural',
         compute_device: store.computeDevice.value,
         audio_gain: 'original',
+        match_speaker_f0: false,
         speaker_ref_wav_base64: speakerRef ? await blobToBase64(speakerRef) : undefined,
         speaker_ref_filename: speakerRef?.name,
         signal,
@@ -1633,6 +1874,10 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
         duration: length,
         trajectory,
         clip: buildOutputAnnotation(selectedAlignment, alpha, Math.round(length * SAMPLE_RATE_HZ), trajectory),
+        m27RowsPa: rowsData,
+        m33Rows: m33RowsData,
+        m33F0: m33F0Data,
+        m33Voiced: m33VoicedData,
       };
     }
     const synthRes = await defaultVtlTransport.requestSynthesizeRaw(
@@ -1758,6 +2003,7 @@ function handleKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   void preloadPtbIpaPresets(activeSpeaker.value);
+  void preloadPresetSyllableSamples();
   if (endpointsReady.value && !axisError.value) void fetchBatchHdContours();
   window.addEventListener('vocalcut:tour-action', handleContinuumTourAction);
   window.addEventListener('keydown', handleKeydown);
@@ -1825,7 +2071,17 @@ async function cellAction(cell: GridCellView, dest: 'play' | 'wav' | 'video' | C
         }
       }
       if (dest !== 'play' && dest !== 'wav' && dest !== 'video') {
-        sendWorkspaceAudio(dest, { file: wav, label: `连续统 ${cell.key}`, clip: result.clip, frames: result.trajectory });
+        sendWorkspaceAudio(dest, {
+          file: wav,
+          label: `连续统 ${cell.key}`,
+          clip: result.clip,
+          frames: result.trajectory,
+          m27RowsPa: result.m27RowsPa,
+          m33Rows: result.m33Rows,
+          m33F0: result.m33F0,
+          m33Voiced: result.m33Voiced,
+          sourceKind: 'audio-reconstruct',
+        });
         return;
       }
       const targetName = dest === 'wav' ? cell.filename : cell.filename.replace(/\.wav$/i, '.webm');

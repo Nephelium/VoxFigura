@@ -60,6 +60,8 @@ export interface FolderMountResponse {
 }
 
 export const liveLocalModels = ref<LiveLocalModelInfo[]>([]);
+export const localModelsRevision = ref(0);
+let lastModelsSignature = '';
 export const localModelsSummary = ref<{
   online: boolean;
   loadedCount: number;
@@ -106,6 +108,13 @@ function applyModelsPayload(data: LocalModelsResponse): LocalModelsResponse {
   if (prosody) {
     setTextProsodyEnabled(Boolean(prosody.loaded));
   }
+  const sig = models
+    .map((m) => `${m.name}:${m.loaded ? 1 : 0}:${m.source}:${m.file}:${m.file_bytes}:${m.external_path ?? ''}`)
+    .join('|');
+  if (lastModelsSignature && sig !== lastModelsSignature) {
+    localModelsRevision.value += 1;
+  }
+  lastModelsSignature = sig;
   return data;
 }
 
@@ -148,6 +157,7 @@ export async function loadLocalModel(name: string, device: 'cpu' | 'cuda' = 'cpu
   if (!res.ok) throw new Error(await parseJsonError(res, `装载 ${name} 失败`));
   const data = (await res.json()) as { model: LiveLocalModelInfo; models_state?: LocalModelsResponse };
   if (data.models_state) applyModelsPayload(data.models_state);
+  localModelsRevision.value += 1;
   return data.model;
 }
 
@@ -160,6 +170,7 @@ export async function unloadLocalModel(name: string): Promise<LiveLocalModelInfo
   if (!res.ok) throw new Error(await parseJsonError(res, `卸载 ${name} 失败`));
   const data = (await res.json()) as { model: LiveLocalModelInfo; models_state?: LocalModelsResponse };
   if (data.models_state) applyModelsPayload(data.models_state);
+  localModelsRevision.value += 1;
   return data.model;
 }
 
@@ -170,7 +181,9 @@ export async function loadAllLocalModels(device: 'cpu' | 'cuda' = 'cpu'): Promis
     body: JSON.stringify({ all: true, device }),
   });
   if (!res.ok) throw new Error(await parseJsonError(res, '批量装载模型失败'));
-  return applyModelsPayload((await res.json()) as LocalModelsResponse);
+  const out = applyModelsPayload((await res.json()) as LocalModelsResponse);
+  localModelsRevision.value += 1;
+  return out;
 }
 
 export async function unloadAllLocalModels(): Promise<LocalModelsResponse> {
@@ -180,7 +193,9 @@ export async function unloadAllLocalModels(): Promise<LocalModelsResponse> {
     body: JSON.stringify({ all: true }),
   });
   if (!res.ok) throw new Error(await parseJsonError(res, '批量卸载模型失败'));
-  return applyModelsPayload((await res.json()) as LocalModelsResponse);
+  const out = applyModelsPayload((await res.json()) as LocalModelsResponse);
+  localModelsRevision.value += 1;
+  return out;
 }
 
 export async function mountExternalOnnxBinary(
@@ -197,6 +212,7 @@ export async function mountExternalOnnxBinary(
   if (!res.ok) throw new Error(await parseJsonError(res, `装载外置模型 ${file.name} 失败`));
   const data = (await res.json()) as { model: LiveLocalModelInfo; models_state?: LocalModelsResponse };
   if (data.models_state) applyModelsPayload(data.models_state);
+  localModelsRevision.value += 1;
   return data.model;
 }
 
@@ -209,6 +225,7 @@ export async function mountExternalFolderPath(folderPath: string): Promise<Folde
   if (!res.ok) throw new Error(await parseJsonError(res, '扫描外部模型目录失败'));
   const data = (await res.json()) as FolderMountResponse;
   if (data.models_state) applyModelsPayload(data.models_state);
+  localModelsRevision.value += 1;
   return data;
 }
 
@@ -221,6 +238,7 @@ export async function resetLocalModel(name: string): Promise<LiveLocalModelInfo>
   if (!res.ok) throw new Error(await parseJsonError(res, `恢复 ${name} 内置默认失败`));
   const data = (await res.json()) as { model: LiveLocalModelInfo; models_state?: LocalModelsResponse };
   if (data.models_state) applyModelsPayload(data.models_state);
+  localModelsRevision.value += 1;
   return data.model;
 }
 
@@ -231,5 +249,7 @@ export async function resetAllLocalModels(): Promise<LocalModelsResponse> {
     body: JSON.stringify({ all: true }),
   });
   if (!res.ok) throw new Error(await parseJsonError(res, '恢复内置模型失败'));
-  return applyModelsPayload((await res.json()) as LocalModelsResponse);
+  const out = applyModelsPayload((await res.json()) as LocalModelsResponse);
+  localModelsRevision.value += 1;
+  return out;
 }

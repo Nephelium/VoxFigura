@@ -30,6 +30,14 @@ import CompactSlider from '@/components/common/CompactSlider.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { extractSegmentExtras } from './research-utils';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
+import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
+import { textPoseSource } from '@/data/ipa-pose-source';
+import { speakerReferenceRevision } from '@/data/synthesis-speaker';
+import {
+  annotationSource,
+  referenceForClip,
+  resolveEffectiveAnnotationSpeakerWav,
+} from './annotation-reference-context';
 
 const props = defineProps<{
   open: boolean;
@@ -178,12 +186,14 @@ function onTractDragEnd(delta: TractDelta): void {
     tongue_shape: [...localExtras.value.tongue_shape],
     lip_shape: [...localExtras.value.lip_shape],
   });
-  // Clear stale override pose entries on this segment so updated segment.params stays authoritative.
-  if (targetSyl.overrides?.poses?.length) {
-    targetSyl.overrides.poses = targetSyl.overrides.poses.filter(
-      (pose) => pose.seg_index !== segIdx && pose.seg_id !== props.segment!.id,
-    );
-  }
+  // Record explicit pose override so both 'auto' and 'model' pose modes honor hand-edited keyframes in connected speech.
+  const priorPoses = (targetSyl.overrides?.poses ?? []).filter(
+    (pose) => pose.seg_index !== segIdx && pose.seg_id !== props.segment!.id,
+  );
+  targetSyl.overrides = {
+    ...(targetSyl.overrides ?? { poses: [], pressure: [], f0_resid: [], glottis: [] }),
+    poses: [...priorPoses, { seg_index: segIdx, seg_id: props.segment.id, delta: { ...delta } }],
+  };
   const posture: WorkbenchCommand = {
     type: 'artic.set_pose',
     payload: {
@@ -298,27 +308,75 @@ function commitF0(hz: number): void {
   }
 }
 
+let auditionSeq = 0;
+
 async function auditionLocal200ms(): Promise<void> {
-  if (!props.segment) return;
+  if (!props.segment || !props.syllable) return;
   const f0Chk = assertValidF0Hz('f0_hz', f0TargetHz.value);
   if (!f0Chk.ok) {
     retimeWarning.value = f0Chk.error.hint;
     store.pushToast(f0Chk.error.hint, 'danger', 3600);
     return;
   }
+  const seq = ++auditionSeq;
   const segId = props.segment.id;
+  const clip = store.project.value.clips[store.activeClipId.value];
+  const liveSyl = clip?.syllables[props.syllable.id];
+  const liveSeg = liveSyl?.segments.find((s) => s.id === segId) ?? props.segment;
+
+  store.stopPlayback();
+
+  if (clip && liveSeg && clip.end_smp > clip.start_smp) {
+    const padSmp = msToSamples(200);
+    const startSmp = Math.max(clip.start_smp, liveSeg.start_smp - padSmp);
+    const endSmp = Math.min(clip.end_smp, liveSeg.end_smp + padSmp);
+    if (endSmp > startSmp) {
+      const source =
+        annotationSource.value?.projectId === store.project.value.id &&
+        annotationSource.value.baseline.id === clip.id
+          ? annotationSource.value
+          : null;
+      const effectiveSpkWav = resolveEffectiveAnnotationSpeakerWav(
+        store.customSpeakerAudioBase64.value,
+        source,
+        speakerReferenceRevision.value,
+      );
+      const buf = await store.synthesizeRange({
+        annotation: true,
+        clipId: clip.id,
+        startSmp,
+        endSmp,
+        mode: voiceRenderMode.value,
+        ipaPoseSource: textPoseSource.value,
+        referenceTrack: referenceForClip(store.project.value, clip, store.annotationTractFrames.value),
+        speakerWavBase64: effectiveSpkWav,
+        cacheWaveform: false,
+      });
+      if (buf && props.open && props.segment?.id === segId && seq === auditionSeq) {
+        await store.playAudioBuffer(buf, {
+          playheadStartSmp: startSmp,
+          voiceAutoGain: synthesisGainMode.value === 'peak',
+        });
+      }
+      return;
+    }
+  }
+
   const segMs = samplesToMs(props.segment.end_smp - props.segment.start_smp);
   const totalMs = Math.min(1200, Math.max(420, Math.round(segMs + 400)));
   const buf = await store.synthesizeRange({
     tractParams: localParams.value,
     tractExtras: localExtras.value,
     speaker: activeVoice.value?.speaker,
+    mode: voiceRenderMode.value,
     f0Hz: f0Chk.value,
     durationMs: totalMs,
     cacheWaveform: false,
   });
-  if (buf && props.open && props.segment?.id === segId) {
-    await store.playAudioBuffer(buf);
+  if (buf && props.open && props.segment?.id === segId && seq === auditionSeq) {
+    await store.playAudioBuffer(buf, {
+      voiceAutoGain: synthesisGainMode.value === 'peak',
+    });
   }
 }
 
@@ -424,6 +482,7 @@ watch(
         <button
           type="button"
           class="btn xs primary"
+          title="合成并试听当前音素及其前后 ±200 ms 语流（含已修改构型）"
           :disabled="store.isSynthesizing.value"
           @click="auditionLocal200ms"
         >

@@ -15,6 +15,7 @@ import { strToU8, zipSync } from 'fflate';
 import type { TractViewBox } from '@/vendor/m27-tract-studio/tract-renderer.js';
 
 export const received = shallowReactive<Record<'A' | 'B', WorkspaceAudio | null>>({ A: null, B: null });
+export const presetAudioCache = shallowReactive<Record<string, WorkspaceAudio | null>>({ suan: null, swan: null });
 export const originalEndpointAudio = new WeakMap<File, WorkspaceAudio>();
 export type ContinuumEndpointSource = 'preset' | 'phoneme' | 'm27' | 'audio';
 export type ContinuumAxisKind = 'mix' | 'f0' | 'phonation' | 'duration' | 'pressure' | TractParamName;
@@ -66,10 +67,10 @@ export interface ContinuumPersistedState {
 }
 
 export const continuumPersisted: ContinuumPersistedState = {
-  presetA: 'i_high',
-  phonemeA: 'i',
-  presetB: 'u_back',
-  phonemeB: 'u',
+  presetA: 'suan',
+  phonemeA: 'a',
+  presetB: 'swan',
+  phonemeB: 'ɒ',
   horizontal: 'mix',
   vertical: 'f0',
   dualAxis: false,
@@ -241,6 +242,7 @@ export function representativeContinuumPose(source: WorkspaceAudio): { params: n
 
 const adapter = new M27Adapter();
 const analyses = new WeakMap<File, Promise<WorkspaceAudio>>();
+const m33AnalysisAttempted = new WeakSet<File>();
 
 export function hasLegacyContinuumTrack(source: WorkspaceAudio | null): boolean {
   // Older reconstructions emitted negative TS1/TS2 during rest and at speech boundaries.
@@ -250,7 +252,14 @@ export function hasLegacyContinuumTrack(source: WorkspaceAudio | null): boolean 
 }
 
 export function needsContinuumAnalysis(source: WorkspaceAudio): boolean {
-  return hasLegacyContinuumTrack(source) || !sourceTrajectory(source).length;
+  const missingM33 = Boolean(
+    source.file
+      && source.sourceKind !== 'ipa-synth'
+      && !m33AnalysisAttempted.has(source.file)
+      && (!source.m33Rows?.length
+        || (source.m27RowsPa?.length ? source.m33Rows.length !== source.m27RowsPa.length : false)),
+  );
+  return hasLegacyContinuumTrack(source) || !sourceTrajectory(source).length || missingM33;
 }
 
 export function resolveContinuumSource(
@@ -276,14 +285,33 @@ export function resolveContinuumSource(
       });
       if (signal?.aborted) throw new DOMException('已取消端点分析', 'AbortError');
       if (!response.ok) throw new Error(response.error.hint);
-      const { alignment, m27_50hz_pa: rows } = response.value;
+      const { alignment, m27_50hz_pa: rows, m33_50hz_phys, m33_f0_hz, m33_voiced } = response.value;
       if (hasLegacyContinuumTrack({ ...source, m27RowsPa: rows, frames: undefined })) {
         throw new Error('端点重建仍返回越界的 TS1/TS2。请重启本项目的本地语音引擎后重试。');
       }
+      m33AnalysisAttempted.add(source.file);
+      const hasValidM33 =
+        Array.isArray(m33_50hz_phys) &&
+        m33_50hz_phys.length === rows.length &&
+        m33_50hz_phys.every((r) => Array.isArray(r) && r.length === 33 && r.every(Number.isFinite));
+      const m33Rows = hasValidM33 ? m33_50hz_phys : undefined;
+      const m33F0 =
+        hasValidM33 && Array.isArray(m33_f0_hz) && m33_f0_hz.length === rows.length ? m33_f0_hz : undefined;
+      const m33Voiced =
+        hasValidM33 && Array.isArray(m33_voiced) && m33_voiced.length === rows.length ? m33_voiced : undefined;
       const parsed = alignment?.textgrid ? parseTextGrid(alignment.textgrid) : null;
       const textGrid = source.textGrid ?? (parsed?.ok ? parsed.value : undefined);
       const clip = source.clip ?? clipFromTextGrid(textGrid ?? null, Math.round((await endpointDuration(source)) * SAMPLE_RATE_HZ), crypto.randomUUID());
-      return { ...source, clip, textGrid, m27RowsPa: rows, frames: outputPoses(rows) };
+      return {
+        ...source,
+        clip,
+        textGrid,
+        m27RowsPa: rows,
+        m33Rows,
+        m33F0,
+        m33Voiced,
+        frames: outputPoses(rows),
+      };
     })().catch(error => { analyses.delete(source.file); throw error; });
     analyses.set(source.file, result);
   }
@@ -313,6 +341,72 @@ export function sourceControls(source: WorkspaceAudio | null, wholeSeconds: numb
   const lo = Math.floor(index);
   const hi = Math.min(rows.length - 1, lo + 1);
   return rows[lo].map((value, column) => value + (rows[hi][column] - value) * (index - lo));
+}
+
+export interface ContinuumM33Frame {
+  m33: number[];
+  f0Hz: number;
+  voiced: number;
+}
+
+export function sourceHasSubClipWindow(source: WorkspaceAudio | null, wholeSeconds: number): boolean {
+  const clip = source?.clip;
+  if (!clip || clip.start_smp < 0 || clip.end_smp <= clip.start_smp) return false;
+  const wholeSmp = wholeSeconds * SAMPLE_RATE_HZ;
+  if (clip.end_smp > wholeSmp + 960) return false;
+  return clip.start_smp > 480 || Math.abs(wholeSmp - clip.end_smp) > 960;
+}
+
+export function sourceM33Controls(
+  source: WorkspaceAudio | null,
+  wholeSeconds: number,
+  u: number,
+): ContinuumM33Frame | undefined {
+  const rows = source?.m33Rows;
+  if (!rows?.length) return undefined;
+  const clip = source?.clip;
+  const clock = sourceHasSubClipWindow(source, wholeSeconds) && clip
+    ? ((clip.start_smp + u * (clip.end_smp - clip.start_smp)) / SAMPLE_RATE_HZ) * 50 - 0.5
+    : u * rows.length - 0.5;
+  const clamped = Math.max(0, Math.min(rows.length - 1, clock));
+  const lo = Math.floor(clamped);
+  const hi = Math.min(rows.length - 1, lo + 1);
+  const f = clamped - lo;
+  const rLo = rows[lo];
+  const rHi = rows[hi];
+  if (rLo?.length !== 33 || rHi?.length !== 33) return undefined;
+  const m33 =
+    f <= 1e-6
+      ? [...rLo]
+      : f >= 1 - 1e-6
+        ? [...rHi]
+        : rLo.map((v, col) => v + (rHi[col] - v) * f);
+
+  const f0Arr = source?.m33F0;
+  const vArr = source?.m33Voiced;
+  const vLo = vArr?.[lo] ?? (rLo[20] > 5 && rLo[25] > 0.12 ? 1 : 0);
+  const vHi = vArr?.[hi] ?? (rHi[20] > 5 && rHi[25] > 0.12 ? 1 : 0);
+  const voiced = Math.max(0, Math.min(1, vLo + (vHi - vLo) * f));
+
+  let f0Hz = source?.m27RowsPa?.[lo]?.[17] ?? 130;
+  if (f0Arr && f0Arr.length === rows.length) {
+    const aF0 = f0Arr[lo];
+    const bF0 = f0Arr[hi];
+    if (f <= 1e-6 && Number.isFinite(aF0) && aF0 > 0) {
+      f0Hz = aF0;
+    } else if (f >= 1 - 1e-6 && Number.isFinite(bF0) && bF0 > 0) {
+      f0Hz = bF0;
+    } else if (vLo > 0.5 && vHi > 0.5 && aF0 > 10 && bF0 > 10) {
+      f0Hz = Math.exp(Math.log(aF0) * (1 - f) + Math.log(bF0) * f);
+    } else if (vLo > 0.5 && aF0 > 10 && (vHi <= 0.5 || f < 0.5)) {
+      f0Hz = aF0;
+    } else if (vHi > 0.5 && bF0 > 10) {
+      f0Hz = bF0;
+    } else if (Number.isFinite(aF0) && aF0 > 0 && Number.isFinite(bF0) && bF0 > 0) {
+      f0Hz = aF0 + (bF0 - aF0) * f;
+    }
+  }
+  return { m33, f0Hz, voiced };
 }
 
 export function referenceFramesFromM27(animation: M27TrajectoryAnim, trajectory: Trajectory): PaintableTractFrame[] {
@@ -493,6 +587,10 @@ export interface RenderedCell {
   trajectory: Trajectory;
   duration: number;
   clip?: Clip;
+  m27RowsPa?: number[][];
+  m33Rows?: number[][];
+  m33F0?: number[];
+  m33Voiced?: number[];
 }
 export async function cellMovie(
   cell: RenderedCell,

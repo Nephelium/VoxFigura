@@ -18,13 +18,13 @@
 .work-brand small { font-weight:440; font-size:inherit; }
 .brand-file { font-size:0.916667rem; color:var(--muted); border-left:1px solid var(--border); padding-left:12px; margin-left:3px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
 .brand-glyph { width:29px; height:29px; display:block; flex:none; object-fit:contain; border-radius:6px; }
-.workspace-tabs { height:100%; gap:2px; justify-self:center; max-width:100%; overflow-x:auto; scrollbar-width:none; }
+.workspace-tabs { height:100%; gap:1px; justify-self:center; max-width:100%; overflow-x:auto; scrollbar-width:none; }
 .workspace-tabs::-webkit-scrollbar { display:none; }
 .workspace-tabs button, .header-tools button { border:0; background:transparent; color:var(--muted); cursor:pointer; font:inherit; }
-.workspace-tabs button { height:100%; gap:5px; padding:0 9px; position:relative; font-size:0.958333rem; white-space:nowrap; flex:none; }
+.workspace-tabs button { height:100%; gap:4px; padding:0 6px; position:relative; font-size:0.958333rem; white-space:nowrap; flex:none; }
 .workspace-tabs button .nav-art { width:22px; height:22px; }
 .workspace-tabs button[aria-current] { color:var(--accent); font-weight:700; }
-.workspace-tabs button[aria-current]::after { content:""; position:absolute; bottom:0; left:8px; right:8px; height:2px; background:var(--accent); }
+.workspace-tabs button[aria-current]::after { content:""; position:absolute; bottom:0; left:5px; right:5px; height:2px; background:var(--accent); }
 @container desktop (max-width: 1779px) {
   .work-header.has-top-nav { grid-template-columns: auto minmax(0,1fr) auto; }
 }
@@ -32,7 +32,7 @@
   .work-header.has-top-nav .brand-file { display:none; }
 }
 @container desktop (max-width: 1400px) {
-  .workspace-tabs button { padding:0 7px; gap:4px; font-size:0.916667rem; }
+  .workspace-tabs button { padding:0 5px; gap:3px; font-size:0.916667rem; }
   .workspace-tabs button .nav-art { width:20px; height:20px; }
 }
 .header-tools { --header-action-size:28px; justify-self:end; position:relative; gap:2px; }

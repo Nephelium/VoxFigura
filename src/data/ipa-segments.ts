@@ -187,6 +187,8 @@ const equivalents: Record<string, string> = {
   'ɝ': 'ɜ˞',
   'ɫ': 'l̴',
   '̊': '̥',
+  '˚': '̥',
+  'ˬ': '̬',
   '̍': '̩',
   '̑': '̯',
   '˔': '̝',
@@ -231,7 +233,7 @@ export function phoneTraits(raw: string) {
   const voiced =
     hasVoicelessMark && !hasVoicedMark
       ? false
-      : hasVoicedMark && !hasVoicelessMark
+      : hasVoicedMark && !hasVoicelessMark && first !== 'ʔ'
         ? true
         : baseVoiced;
 
@@ -393,6 +395,56 @@ export function combineIpaDiacritic(baseIpa: string, markRaw: string): string {
 export function nasalPoseIpa(ipa: string): string {
   if (!nasals.includes(ipa[0] ?? '\0')) return ipa;
   return ipa.replace(/[̥̊]/gu, '');
+}
+
+const VOICELESS_TO_VOICED: Readonly<Record<string, string>> = {
+  p: 'b', t: 'd', ʈ: 'ɖ', ȶ: 'ȡ', c: 'ɟ', k: 'ɡ', q: 'ɢ',
+  ɸ: 'β', f: 'v', θ: 'ð', s: 'z', ʃ: 'ʒ', ʂ: 'ʐ', ɕ: 'ʑ',
+  ç: 'ʝ', x: 'ɣ', χ: 'ʁ', ħ: 'ʕ', ʜ: 'ʢ', h: 'ɦ', ɬ: 'ɮ', ʍ: 'w',
+};
+
+const VOICED_TO_VOICELESS: Readonly<Record<string, string>> = {
+  ...Object.fromEntries(Object.entries(VOICELESS_TO_VOICED).map(([k, v]) => [v, k])),
+  g: 'k',
+};
+
+/**
+ * Resolve IPA voicing (`◌̬`) on voiceless consonants to their voiced counterpart (e.g. `t̬` -> `d`)
+ * and devoicing (`◌̥`/`◌̊`) on voiced obstruents to their voiceless counterpart (e.g. `d̥` -> `t`).
+ * Invalid combinations (`◌̬` on voiced/vowel/ʔ, `◌̥` on voiceless consonant) strip the ineffective mark;
+ * devoiced sonorants/vowels (`m̥`, `ŋ̊`, `l̥`, `r̥`, `i̥`) are preserved for glottal devoicing rules.
+ */
+export function resolveVoicingCounterpart(raw: string): string {
+  const text = normalizedPhone(raw);
+  const hasVoiceless = text.includes('\u0325');
+  const hasVoiced = text.includes('\u032c');
+  if (hasVoiceless === hasVoiced) return raw;
+
+  const baseChars = Array.from(text.replace(/[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒͜͡ˈˌ\u25cc]/gu, ''));
+  if (!baseChars.length) return raw;
+
+  if (hasVoiced) {
+    if (
+      baseChars.every((ch) => ch !== 'ʔ' && voiceless.has(ch)) &&
+      baseChars.some((ch) => Object.hasOwn(VOICELESS_TO_VOICED, ch))
+    ) {
+      return Array.from(text, (ch) => (ch === '\u032c' ? '' : (VOICELESS_TO_VOICED[ch] ?? ch))).join('').normalize('NFC');
+    }
+    return text.replace(/\u032c/gu, '').normalize('NFC');
+  }
+
+  if (baseChars.every((ch) => Object.hasOwn(VOICED_TO_VOICELESS, ch))) {
+    return Array.from(text, (ch) => (ch === '\u0325' ? '' : (VOICED_TO_VOICELESS[ch] ?? ch))).join('').normalize('NFC');
+  }
+  if (baseChars.every((ch) => voiceless.has(ch))) {
+    return text.replace(/\u0325/gu, '').normalize('NFC');
+  }
+  return raw;
+}
+
+/** Canonical symbol used for pose and synthesis lookup while keeping written annotation spelling intact. */
+export function poseLookupIpa(ipa: string): string {
+  return nasalPoseIpa(resolveVoicingCounterpart(ipa));
 }
 
 const toneSigns: Record<string, string> = {

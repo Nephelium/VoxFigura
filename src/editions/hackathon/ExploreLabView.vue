@@ -24,6 +24,7 @@ import SplitPane from '@/components/common/SplitPane.vue';
 import VocalTractViewport from '@/components/common/VocalTractViewport.vue';
 import TransferFunctionChart from '@/components/explore/TransferFunctionChart.vue';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
+import { sendTextToSynthesis } from '@/data/workspace-transfer';
 import { normalizeSourceIpa } from './zhihu-content';
 import { voiceRenderLabels } from '@/data/voice-renderer';
 import { samplePair } from '@/components/phonetic-card/samples';
@@ -34,6 +35,7 @@ import ExploreExport from './ExploreExport.vue';
 import KanshanCompanion from './KanshanCompanion.vue';
 import {
   RECORDED_TAKE_META,
+  RECORDING_INITIAL_PREVIEW_SMP,
   RECORDING_LENGTH_SMP,
   useExploreAudio,
   type ExploreSide,
@@ -231,7 +233,7 @@ async function syncCompareStatesToStore(): Promise<void> {
   session.exploreComparePoseB.value = { ...poseB.value };
   session.exploreCompareExtrasA.value = cloneTractExtras(extrasA.value);
   session.exploreCompareExtrasB.value = cloneTractExtras(extrasB.value);
-  if (wb.engineStatus.value !== 'python-vtl' || showRecordings.value) return;
+  if ((wb.engineStatus.value !== 'python-vtl' && wb.engineStatus.value !== 'wasm-vtl') || showRecordings.value) return;
   const [stA, stB] = await Promise.all([
     fetchSingleCompareState(poseA.value, extrasA.value, signal),
     fetchSingleCompareState(poseB.value, extrasB.value, signal),
@@ -338,6 +340,7 @@ function recordingViewport(side: ExploreSide) {
   if (!track) {
     return {
       referenceSample: side === 'A' ? referenceSamples.value.a : referenceSamples.value.b,
+      referenceTimeSec: audio.recordingTimeSec(side),
       referenceOnly: true,
       interactive: false,
     };
@@ -409,7 +412,7 @@ function selectExploreCase(idx: number): void {
   session.exploreUsesSourcePose.value = false;
   activeCaseIndex.value = idx;
   const c = EXPLORE_CASES[idx] ?? EXPLORE_CASES[0];
-  audio.recordingPositionSmp.value = 0;
+  audio.resetRecordingPreview();
   overlayListenSide.value = 'A';
   if (c.id === 'swan' || c.id === 'creaky') {
     session.exploreMode.value = 'compare';
@@ -474,6 +477,7 @@ function pinContrast(): void {
   contrastIpa.value = sourceSound.value.ipa;
   session.exploreContrastAudio.value = session.exploreSourceAudio.value;
   audio.contrastAudioScale.value = audio.sourceAudioScale.value;
+  audio.contrastAudioCacheKey.value = audio.sourceAudioCacheKey.value;
   poseB.value = { ...poseA.value };
   extrasB.value = cloneTractExtras(extrasA.value);
   session.exploreCompareLabelB.value = '原文音 B';
@@ -646,10 +650,13 @@ function sendToResearchWorkbench(): void {
     void wb.requestVtlPose(activeParams, undefined, activeExtras);
   }
   if (sourceSound.value?.ipa) {
-    void navigator.clipboard?.writeText(`[${sourceSound.value.ipa}]`).catch(() => undefined);
-    wb.researchTab.value = 'main';
-    wb.setWorkspace('research');
-    wb.pushToast(`已带入科研工作台，音标 [${sourceSound.value.ipa}] 已复制到剪贴板`, 'info', 2800);
+    const targetIpa =
+      session.exploreMode.value === 'compare' && contrastIpa.value
+        ? `[${sourceSound.value.ipa}] [${contrastIpa.value}]`
+        : `[${sourceSound.value.ipa}]`;
+    void navigator.clipboard?.writeText(targetIpa).catch(() => undefined);
+    sendTextToSynthesis({ text: targetIpa, autoCompile: true, label: targetIpa });
+    wb.pushToast(`已将音标 ${targetIpa} 带入语音合成工作台`, 'success', 2800);
   } else {
     wb.researchTab.value = 'mixer';
     wb.setWorkspace('research');
@@ -732,7 +739,7 @@ async function onKanshanAction(action: 'demo' | 'compare' | 'auditionAb' | 'rese
 watch(
   () => [wb.engineStatus.value, session.exploreMode.value] as const,
   ([status]) => {
-    if (status === 'python-vtl' && !showRecordings.value) {
+    if ((status === 'python-vtl' || status === 'wasm-vtl') && !showRecordings.value) {
       void syncCompareStatesToStore();
     }
   },
@@ -819,7 +826,7 @@ onBeforeUnmount(() => {
               @update:model-value="selectExploreCase(Number($event))"
             />
             <CustomSelect
-              v-if="showRecordings"
+              v-if="showRecordings && audio.hasBundledRecordingTracks"
               class="hero-method"
               trigger-label="算法"
               aria-label="重建算法"
@@ -837,7 +844,7 @@ onBeforeUnmount(() => {
               {{
                 showPhonationDemo
                   ? 'VTL 2.4 · 固定 [a] 构型'
-                  : store.engineStatus.value === 'python-vtl'
+                  : store.engineStatus.value === 'python-vtl' || store.engineStatus.value === 'wasm-vtl'
                     ? 'VTL 2.4 实时物理求解'
                     : 'VTL 预渲染参考构形'
               }}
@@ -1176,13 +1183,16 @@ onBeforeUnmount(() => {
               </button>
 
               <CustomSelect
-                v-if="!showRecordings"
+                v-if="!showRecordings && !sourceSound"
                 v-model="audio.voicePreference.value"
                 class="island-voice-source"
                 size="sm"
                 aria-label="合成声源"
                 :options="voiceSourceOptions"
               />
+              <span v-else-if="!showRecordings && sourceSound" class="tree-tag">
+                {{ voiceRenderLabels.neural }}
+              </span>
 
               <template v-if="showPhonationDemo">
                 <button type="button" class="btn sm" @click="audio.auditionSide('A')">听常态 [a]</button>
@@ -1222,7 +1232,7 @@ onBeforeUnmount(() => {
               :step="1"
               :decimals="0"
               unit="%"
-              :default-value="0"
+              :default-value="Math.round((RECORDING_INITIAL_PREVIEW_SMP / RECORDING_LENGTH_SMP) * 100)"
               @update:model-value="(pct) => audio.seekRecording(Math.round((pct / 100) * RECORDING_LENGTH_SMP))"
             />
           </div>

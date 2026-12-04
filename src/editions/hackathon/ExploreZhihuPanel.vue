@@ -38,7 +38,7 @@ import {
   type ZhihuAuthorIdentity,
 } from './zhihu-author-identity.mjs';
 import { hasBlockedKeyword, readZhihuKeywords, splitZhihuEntries } from './zhihu-keyword-preferences.mjs';
-import { FEATURED_ZHIHU_DISCOVERY_TOPICS, ZHIHU_EXPLORE_KEYWORD_POOL } from './zhihu-keyword-pool.mjs';
+import { ZHIHU_EXPLORE_KEYWORD_POOL } from './zhihu-keyword-pool.mjs';
 import { createSearchJitterMap, rankAndDiversifyZhihuHits } from './zhihu-search-ranking';
 import * as session from './session';
 import { accessSecret } from './session';
@@ -88,37 +88,22 @@ const profileStatus = ref(new Map<string, 'loading' | 'unavailable'>());
 const profileRequests = new Map<string, Promise<ZhihuAuthorIdentity | undefined>>();
 let preferencesController: AbortController | null = null;
 
-// Recent searches (local persistence)
-const RECENT_STORAGE_KEY = 'vocalcut.explore.recent-searches.v1';
-function loadRecentSearches(): string[] {
-  try {
-    const raw = JSON.parse(localStorage.getItem(RECENT_STORAGE_KEY) ?? '[]');
-    return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === 'string' && v.trim().length > 0).slice(0, 6) : [];
-  } catch {
-    return [];
-  }
-}
-const recentSearches = ref<string[]>(loadRecentSearches());
-function recordRecentSearch(keyword: string): void {
-  const clean = keyword.trim();
-  if (!clean || /^https?:\/\//i.test(clean)) return;
-  const next = [clean, ...recentSearches.value.filter((k) => k !== clean)].slice(0, 6);
-  recentSearches.value = next;
-  try {
-    localStorage.setItem(RECENT_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    /* ignore storage quota */
-  }
+// Search list state with randomized ranking per search (remembered per query across switches)
+const lastSearchOrderByQuery = new Map<string, string[]>();
+const lastAnswerOrderByQuestion = new Map<string, string[]>();
+function rememberHitOrder(cache: Map<string, string[]>, key: string, ids: string[]): void {
+  if (!key || !ids.length) return;
+  if (cache.has(key)) cache.delete(key);
+  else if (cache.size >= 50) cache.delete(cache.keys().next().value!);
+  cache.set(key, ids);
 }
 
-// Search & Hot list state with mild randomized ranking per search
 const rawSearchHits = ref<ZhihuHit[]>([]);
 const searchJitterMap = ref<Map<string, number>>(new Map());
 const searchHits = computed(() =>
   rankAndDiversifyZhihuHits(rawSearchHits.value, preferences.value, searchJitterMap.value),
 );
 const searchStatus = ref('');
-const searchMode = ref<'search' | 'hot'>('search');
 const showSearchList = ref(false);
 const lastSearchKeyword = ref('');
 const dailySearch = ref(false);
@@ -143,8 +128,11 @@ let quotaAbort: AbortController | null = null;
 // Active reading state
 const activeLiveHit = ref<ZhihuHit | null>(null);
 const rawLiveAnswers = ref<ZhihuHit[]>([]);
+const answerJitterMap = ref<Map<string, number>>(new Map());
 const liveAnswerIndex = ref(0);
-const liveAnswers = computed(() => rankAndDiversifyZhihuHits(rawLiveAnswers.value, preferences.value));
+const liveAnswers = computed(() =>
+  rankAndDiversifyZhihuHits(rawLiveAnswers.value, preferences.value, answerJitterMap.value),
+);
 const selectedSource = computed(() => liveAnswers.value[liveAnswerIndex.value] ?? activeLiveHit.value);
 const selectedAuthor = computed(() => (selectedSource.value ? hitAuthor(selectedSource.value) : null));
 const authorCandidates = computed(() => [
@@ -266,7 +254,17 @@ function quickToggleAuthorPreference(group: keyof AuthorPreferences): void {
 function reshuffleSearchOrder(): void {
   if (rawSearchHits.value.length < 2) return;
   const prevIds = searchHits.value.map((h) => h.id);
-  searchJitterMap.value = createSearchJitterMap(rawSearchHits.value, { previousIds: prevIds });
+  searchJitterMap.value = createSearchJitterMap(rawSearchHits.value, {
+    previousIds: prevIds,
+    preferences: preferences.value,
+  });
+  if (lastSearchKeyword.value) {
+    rememberHitOrder(
+      lastSearchOrderByQuery,
+      lastSearchKeyword.value.normalize('NFKC').toLowerCase(),
+      searchHits.value.map((h) => h.id),
+    );
+  }
 }
 
 function closePreferences(): void {
@@ -589,6 +587,7 @@ function clearSourceSelection(): void {
   sourceSequence++;
   activeLiveHit.value = null;
   rawLiveAnswers.value = [];
+  answerJitterMap.value = new Map();
   liveAnswerIndex.value = 0;
   nextAnswerOffset.value = null;
   clearDetail();
@@ -613,12 +612,11 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
   const ctrl = new AbortController();
   searchAbort = ctrl;
 
-  const prevIds = lastSearchKeyword.value === q ? searchHits.value.map((h) => h.id) : undefined;
+  const queryKey = q.normalize('NFKC').toLowerCase();
+  const prevIds = lastSearchOrderByQuery.get(queryKey);
   searchQuery.value = daily ? '' : q;
   dailySearch.value = daily;
-  searchMode.value = 'search';
   searching.value = true;
-  if (!daily) recordRecentSearch(q);
   clearSourceSelection();
   showSearchList.value = true;
   const seq = ++sourceSequence;
@@ -639,7 +637,11 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
       : zhihuError(json.code);
     if (hits.length) {
       rawSearchHits.value = hits;
-      searchJitterMap.value = createSearchJitterMap(hits, { previousIds: prevIds });
+      searchJitterMap.value = createSearchJitterMap(hits, {
+        previousIds: prevIds,
+        preferences: preferences.value,
+      });
+      rememberHitOrder(lastSearchOrderByQuery, queryKey, searchHits.value.map((h) => h.id));
       if (daily && searchHits.value.length) {
         await pickSearchHit(searchHits.value.find((hit) => hit.summary && hit.type !== 'question') ?? searchHits.value[0]);
       }
@@ -663,7 +665,6 @@ async function runRandomQuestion(): Promise<void> {
   searching.value = true;
   clearSourceSelection();
   dailySearch.value = false;
-  searchMode.value = 'search';
   lastSearchKeyword.value = '';
   showSearchList.value = true;
   searchStatus.value = '正在随机检索知乎主题…';
@@ -679,9 +680,15 @@ async function runRandomQuestion(): Promise<void> {
     if (hits.length) {
       searchQuery.value = result.keyword ?? '';
       lastSearchKeyword.value = searchQuery.value;
-      if (searchQuery.value) recordRecentSearch(searchQuery.value);
+      const queryKey = searchQuery.value.normalize('NFKC').toLowerCase();
       rawSearchHits.value = hits;
-      searchJitterMap.value = createSearchJitterMap(hits);
+      searchJitterMap.value = createSearchJitterMap(hits, {
+        previousIds: queryKey ? lastSearchOrderByQuery.get(queryKey) : undefined,
+        preferences: preferences.value,
+      });
+      if (queryKey) {
+        rememberHitOrder(lastSearchOrderByQuery, queryKey, searchHits.value.map((h) => h.id));
+      }
       showSearchList.value = true;
     }
     searchStatus.value = hits.length
@@ -690,46 +697,6 @@ async function runRandomQuestion(): Promise<void> {
         ? zhihuError(result.code)
         : '本轮随机检索没有返回带原文链接的内容。';
     session.exploreKanshanText.value = searchStatus.value || `找到 ${searchHits.value.length} 条知乎讨论。`;
-  } catch {
-    if (seq === sourceSequence && !ctrl.signal.aborted) searchStatus.value = zhihuError(undefined);
-  } finally {
-    if (searchAbort === ctrl) {
-      searching.value = false;
-      searchAbort = null;
-    }
-  }
-}
-
-async function loadZhihuHot(): Promise<void> {
-  searchAbort?.abort();
-  const ctrl = new AbortController();
-  searchAbort = ctrl;
-
-  searching.value = true;
-  clearSourceSelection();
-  dailySearch.value = false;
-  searchMode.value = 'hot';
-  lastSearchKeyword.value = '知乎热榜';
-  showSearchList.value = true;
-  searchStatus.value = '正在读取知乎热榜…';
-  rawSearchHits.value = [];
-  const seq = ++sourceSequence;
-  session.exploreKanshanMood.value = 'computer';
-
-  try {
-    const result = await requestZhihu('/api/zhihu/hot', undefined, ctrl.signal);
-    if (seq !== sourceSequence || ctrl.signal.aborted) return;
-    const hits = readZhihuHits(result, 'hot');
-    if (hits.length) {
-      rawSearchHits.value = hits;
-      searchJitterMap.value = createSearchJitterMap(hits);
-    }
-    searchStatus.value = hits.length
-      ? ''
-      : result.code
-        ? zhihuError(result.code)
-        : '暂时未能获取知乎热榜条目。';
-    session.exploreKanshanText.value = searchStatus.value || `已读取 ${searchHits.value.length} 条知乎热榜。`;
   } catch {
     if (seq === sourceSequence && !ctrl.signal.aborted) searchStatus.value = zhihuError(undefined);
   } finally {
@@ -825,6 +792,17 @@ async function loadQuestionAnswers(offset = 0): Promise<void> {
     const novel = answers.filter((item) => !existing.has(item.id));
     const selectedId = selectedSource.value?.id;
     rawLiveAnswers.value = [...rawLiveAnswers.value, ...novel];
+    if (offset === 0) {
+      answerJitterMap.value = createSearchJitterMap(rawLiveAnswers.value, {
+        previousIds: lastAnswerOrderByQuestion.get(hit.id),
+        preferences: preferences.value,
+      });
+      rememberHitOrder(lastAnswerOrderByQuestion, hit.id, liveAnswers.value.map((answer) => answer.id));
+    } else if (novel.length) {
+      const nextMap = new Map(answerJitterMap.value);
+      for (const [id, val] of createSearchJitterMap(novel)) nextMap.set(id, val);
+      answerJitterMap.value = nextMap;
+    }
     liveAnswerIndex.value = Math.max(0, liveAnswers.value.findIndex((answer) => answer.id === selectedId));
     if (!liveAnswers.value.length) {
       sourceMessage.value = answers.length ? '没有符合当前个人偏好的回答。' : '当前页未返回带原文链接的回答摘要。';
@@ -1427,45 +1405,6 @@ defineExpose({
         </button>
       </div>
 
-      <!-- Discovery Strip: Hot List + Featured Phonetics Chips + Recent History -->
-      <div class="discovery-strip" aria-label="快捷发现与检索历史">
-        <button
-          type="button"
-          class="btn xs"
-          :class="{ active: searchMode === 'hot' && showSearchList }"
-          :disabled="searching"
-          @click="loadZhihuHot"
-        >
-          <IconSvg name="sparkles" :size="10" />
-          <span>热榜</span>
-        </button>
-        <button
-          v-for="topic in FEATURED_ZHIHU_DISCOVERY_TOPICS"
-          :key="'ft-' + topic"
-          type="button"
-          class="btn xs discovery-chip"
-          :disabled="searching"
-          @click="runZhihuSearch(topic)"
-        >
-          {{ topic }}
-        </button>
-        <template v-if="recentSearches.length">
-          <span class="discovery-sep" aria-hidden="true" />
-          <button
-            v-for="word in recentSearches.slice(0, 4)"
-            :key="'rc-' + word"
-            type="button"
-            class="btn xs discovery-chip is-recent"
-            :title="'重新搜索：' + word"
-            :disabled="searching"
-            @click="runZhihuSearch(word)"
-          >
-            <IconSvg name="clock" :size="9" />
-            <span>{{ word }}</span>
-          </button>
-        </template>
-      </div>
-
       <p v-if="searchStatus && !showSearchList" class="search-status muted" role="status">{{ searchStatus }}</p>
 
       <!-- Search / Hot List View -->
@@ -1792,7 +1731,7 @@ defineExpose({
           <div v-if="sourceMessage" class="muted ed-footnote" role="status">{{ sourceMessage }}</div>
         </template>
 
-        <p v-else class="muted search-status">输入发音关键词或知乎链接开始检索，也可点击上方热榜或专题标签。</p>
+        <p v-else class="muted search-status">输入发音关键词或知乎链接开始检索，也可点击上方「随机」探索主题。</p>
       </div>
     </div>
 
@@ -1961,36 +1900,6 @@ defineExpose({
 
 .search-action {
   flex: none;
-}
-
-.discovery-strip {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  flex: none;
-  overflow-x: auto;
-  scrollbar-width: none;
-  padding-bottom: 1px;
-}
-
-.discovery-strip::-webkit-scrollbar {
-  display: none;
-}
-
-.discovery-chip {
-  flex: none;
-}
-
-.discovery-chip.is-recent {
-  color: var(--muted);
-}
-
-.discovery-sep {
-  flex: none;
-  width: 1px;
-  height: 14px;
-  background: var(--panel-border);
-  margin: 0 2px;
 }
 
 .zhihu-preferences {

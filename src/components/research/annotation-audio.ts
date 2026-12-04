@@ -11,7 +11,7 @@ import {
 } from '@vocalcut/core';
 import { getProtectedIpaPose, getUserModifiedIpaPose, isUserModifiedIpaPose } from '@/data/ipa-pose-sets';
 import { getFullPoseForIpa } from './research-utils';
-import { nasalPoseIpa, phoneTraits, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
+import { nasalPoseIpa, phoneTraits, poseLookupIpa, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { segmentVoicingStartSmp } from '@/data/speech-timing';
 import { absolutePianoNotes, evaluateControlPitch, isArrangedNote } from './control-pitch';
 import { interpolateTrackFrame, stopPhaseBoundaries, type AnnotationTractFrame } from './annotation-edit';
@@ -37,6 +37,9 @@ export interface ReferenceWarpSegment {
 export interface AnnotationControlReference {
   frames?: readonly AnnotationTractFrame[];
   m27RowsPa?: readonly number[][];
+  m33Rows?: readonly number[][];
+  m33F0?: readonly number[];
+  m33Voiced?: readonly number[];
   editedPhoneIds?: readonly string[];
   durationSmp?: number;
   /** Optional baseline/source clip carrying original syllable/phone boundaries for piecewise time-warping (T-50) */
@@ -142,6 +145,60 @@ function interpolateM27(rows: readonly number[][], clock: number): number[] | un
   if (a?.length !== 27 || b?.length !== 27) return;
   const f = clamped - Math.floor(clamped);
   return a.map((value, index) => value + (b[index] - value) * f);
+}
+
+function interpolateM33Row(rows: readonly number[][], clock: number): number[] | undefined {
+  if (!rows.length) return undefined;
+  const clamped = Math.max(0, Math.min(rows.length - 1, clock));
+  const lo = Math.floor(clamped);
+  const hi = Math.min(rows.length - 1, Math.ceil(clamped));
+  const a = rows[lo];
+  const b = rows[hi];
+  if (a?.length !== 33 || b?.length !== 33) return undefined;
+  const f = clamped - lo;
+  if (f <= 1e-6) return [...a];
+  if (f >= 1 - 1e-6) return [...b];
+  return a.map((value, index) => value + (b[index] - value) * f);
+}
+
+function interpolateScalarSeries(series: readonly number[] | undefined, clock: number): number | undefined {
+  if (!series?.length) return undefined;
+  const clamped = Math.max(0, Math.min(series.length - 1, clock));
+  const lo = Math.floor(clamped);
+  const hi = Math.min(series.length - 1, Math.ceil(clamped));
+  const a = series[lo];
+  const b = series[hi];
+  if (!Number.isFinite(a) || !Number.isFinite(b)) return undefined;
+  const f = clamped - lo;
+  return a + (b - a) * f;
+}
+
+function interpolateLogF0Series(
+  f0Series: readonly number[] | undefined,
+  voicedSeries: readonly number[] | undefined,
+  clock: number,
+  fallbackHz: number,
+): number {
+  if (!f0Series?.length) return fallbackHz;
+  const clamped = Math.max(0, Math.min(f0Series.length - 1, clock));
+  const lo = Math.floor(clamped);
+  const hi = Math.min(f0Series.length - 1, Math.ceil(clamped));
+  const f = clamped - lo;
+  const a = f0Series[lo];
+  const b = f0Series[hi];
+  if (f <= 1e-6 && Number.isFinite(a) && a > 0) return a;
+  if (f >= 1 - 1e-6 && Number.isFinite(b) && b > 0) return b;
+  const va = voicedSeries ? (voicedSeries[lo] ?? 0) > 0.5 : a > 20;
+  const vb = voicedSeries ? (voicedSeries[hi] ?? 0) > 0.5 : b > 20;
+  if (va && vb && a > 10 && b > 10) {
+    return Math.exp(Math.log(a) * (1 - f) + Math.log(b) * f);
+  }
+  if (va && a > 10 && (!vb || f < 0.5)) return a;
+  if (vb && b > 10) return b;
+  if (Number.isFinite(a) && a > 0 && Number.isFinite(b) && b > 0) {
+    return a + (b - a) * f;
+  }
+  return fallbackHz;
 }
 
 /**
@@ -653,7 +710,8 @@ export function buildAnnotationSynthesis(
           poseSource === 'auto' &&
           !useReference &&
           (authoredPoseIds.has(phone.id) || poseProtected || liveUserModifiedPose !== undefined || isUserModifiedIpaPose(phone.ipa));
-        const phoneUsesModel = syllableUsesModel && !phoneUsesCustomInAuto;
+        const phoneUsesModel =
+          syllableUsesModel && !phoneUsesCustomInAuto && !explicitPoseOverrideIds.has(phone.id);
         const effectivePoseTarget19 =
           authoredPoseIds.has(phone.id)
             ? phone.params
@@ -691,7 +749,7 @@ export function buildAnnotationSynthesis(
               end_frame,
               start_sample,
               end_sample,
-              ipa: nasalPoseIpa(phone.ipa),
+              ipa: poseLookupIpa(phone.ipa),
               phase,
               voiced,
               locked,
@@ -838,11 +896,66 @@ export function buildAnnotationSynthesis(
         ? { release_smp: stopPhaseBoundaries(phone)!.releaseStart - startSmp } : {}),
     }];
   }) : [];
+  let referenceM33Payload:
+    | {
+        reference_m33_phys_50hz: number[][];
+        reference_m33_f0_hz: number[];
+        reference_m33_voiced: number[];
+      }
+    | undefined;
+  if (useReference && reference?.m33Rows?.length) {
+    const refM33 = reference.m33Rows;
+    const factor = Math.max(1, Math.round(stepHz / 50));
+    const total200 = payload.f0_hz.length;
+    const n50 = Math.ceil(total200 / factor);
+    const refM33Out: number[][] = [];
+    const refF0Out: number[] = [];
+    const refVoicedOut: number[] = [];
+    let allValid = n50 > 0;
+    for (let k = 0; k < n50; k++) {
+      const centerIdx = Math.min(total200 - 1, k * factor + Math.floor(factor / 2));
+      const sample = startSmp + centerIdx * stepSmp;
+      const position = mapReferencePosition(sample);
+      const clock = (position * referenceDuration) / (SAMPLE_RATE_HZ / 50) - 0.5;
+      const row33 = interpolateM33Row(refM33, clock);
+      if (!row33) {
+        allValid = false;
+        break;
+      }
+      if (payload.pressure_locks[centerIdx] || payload.pressure_pa[centerIdx] <= 0) {
+        row33[20] = payload.pressure_pa[centerIdx];
+      }
+      const frameF0 = authoredPitch
+        ? payload.f0_hz[centerIdx]
+        : interpolateLogF0Series(reference.m33F0, reference.m33Voiced, clock, payload.f0_hz[centerIdx]);
+      const rawVoiced = interpolateScalarSeries(reference.m33Voiced, clock);
+      const frameVoiced =
+        payload.pressure_pa[centerIdx] <= 0
+          ? 0
+          : rawVoiced !== undefined
+            ? Math.max(0, Math.min(1, rawVoiced))
+            : row33[20] > 5 && row33[25] > 0.12
+              ? 1
+              : 0;
+      refM33Out.push(row33);
+      refF0Out.push(frameF0);
+      refVoicedOut.push(frameVoiced);
+    }
+    if (allValid && refM33Out.length === n50) {
+      referenceM33Payload = {
+        reference_m33_phys_50hz: refM33Out,
+        reference_m33_f0_hz: refF0Out,
+        reference_m33_voiced: refVoicedOut,
+      };
+    }
+  }
+
   return {
     ok: true as const,
     value: canPredict
       ? {
           ...payload,
+          ...(referenceM33Payload ?? {}),
           predict_articulation: true,
           ...(canInpaintReference && inpaintSpans.length > 0
             ? { reference_inpaint: true, inpaint_spans: inpaintSpans }
@@ -853,6 +966,9 @@ export function buildAnnotationSynthesis(
           articulation_spans: articulationSpans,
           ...(referenceSpans.length ? { reference_spans: referenceSpans } : {}),
         }
-      : payload,
+      : {
+          ...payload,
+          ...(referenceM33Payload ?? {}),
+        },
   };
 }

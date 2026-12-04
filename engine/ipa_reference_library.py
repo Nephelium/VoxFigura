@@ -224,11 +224,9 @@ def load_resource(reference_id, resource, bridge=None, *, audio_gain="peak"):
     raw_entry = next((item for item in index() if item["id"] == reference_id), None)
     if is_trill_demo or (raw_entry is not None and not raw_entry.get("exists")):
         fb_wav, fb_track = _trill_fallback_paths(reference_id)
-        if resource in ("audio", "reconstruction") and fb_wav is not None:
-            if resource == "reconstruction":
-                recon_wav = trill_recon_path(reference_id)
-                if recon_wav is not None:
-                    return scale_wav_bytes(recon_wav, audio_gain=audio_gain), "audio/wav"
+        if resource == "reconstruction":
+            return None
+        if resource == "audio" and fb_wav is not None:
             return scale_wav_bytes(fb_wav, audio_gain=audio_gain), "audio/wav"
         if resource == "animation" and fb_track is not None:
             return fb_track.read_bytes(), "application/json; charset=utf-8"

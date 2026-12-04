@@ -812,8 +812,8 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
       <section v-if="module.diagramKey === 'main-architecture'" class="mod-diagram-stack selectable">
         <div class="mod-diagram-box">
           <div class="param-sec-title">
-            <span>新版语音合成界面空间分区与联动数据流（纯矢量示意）</span>
-            <span class="mono muted">3-Column Upper Deck + 100% Full-Width Timeline</span>
+            <span>语音合成界面空间分区与联动数据流（纯矢量示意）</span>
+            <span class="mono muted">3-Column Upper Deck + Full-Width Timeline</span>
           </div>
           <svg class="mod-arch-svg" viewBox="0 0 960 286" role="img" aria-label="语音合成界面三栏上半区与通栏多轨时间轴架构图">
             <defs>
@@ -829,7 +829,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
 
             <!-- Upper Deck: 3 Strictly Bottom-Aligned Columns -->
             <rect x="12" y="56" width="212" height="122" rx="8" class="dg-group" />
-            <text x="22" y="72" class="dg-group-lbl">左栏 · 全高音素替换 (200–360 px 自适应列)</text>
+            <text x="22" y="72" class="dg-group-lbl">左栏 · 快捷音素替换 (200–360 px 自适应列)</text>
             <rect x="22" y="80" width="192" height="88" rx="6" class="dg-node" />
             <text x="118" y="99" class="dg-title">元音 · 辅音 · 附加符号 · 收藏</text>
             <text x="118" y="116" class="dg-sub">单击替换选中音素 / 叠加附加符</text>
@@ -837,20 +837,20 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <text x="118" y="148" class="dg-sub">右上跳转 655 条目国际音标表 Plus</text>
 
             <rect x="234" y="56" width="332" height="122" rx="8" class="dg-group" />
-            <text x="244" y="72" class="dg-group-lbl">中栏 · 声道剖面 + 方案 A 19-D 侧栏 (约 44%)</text>
+            <text x="244" y="72" class="dg-group-lbl">中栏 · 声道剖面 + 19 维精调侧栏 (约 44%)</text>
             <rect x="244" y="80" width="190" height="88" rx="6" class="dg-node primary" />
             <text x="339" y="99" class="dg-title">2D / 3D 交互声道视口</text>
             <text x="339" y="116" class="dg-sub">拖拽舌体/舌尖/双唇/下颌/软腭</text>
             <text x="339" y="132" class="dg-sub">合成/录音轨迹跟随 · 标注/网格/头</text>
             <text x="339" y="148" class="dg-sub">[复位] 一键恢复当前音素标准构型</text>
             <rect x="440" y="80" width="116" height="88" rx="6" class="dg-node accent" />
-            <text x="498" y="102" class="dg-title">方案 A 侧栏</text>
+            <text x="498" y="102" class="dg-title">精调参数侧栏</text>
             <text x="498" y="119" class="dg-sub">点[精调参数]展开</text>
             <text x="498" y="135" class="dg-sub">核心 6 维 + 13 维</text>
             <text x="498" y="151" class="dg-sub">实时预览 · 撤销栈</text>
 
             <rect x="576" y="56" width="372" height="122" rx="8" class="dg-group" />
-            <text x="586" y="72" class="dg-group-lbl">右栏 · 四联声学分析（约 56% · 默认 2×2 全展开）</text>
+            <text x="586" y="72" class="dg-group-lbl">右栏 · 四联声学分析（约 56% · 2×2 四联卡片）</text>
             <rect x="586" y="80" width="172" height="41" rx="5" class="dg-node" />
             <text x="672" y="98" class="dg-title">A(x) 声道面积函数</text>
             <text x="672" y="113" class="dg-sub">拖拽扫描截面 · 双击追 Amin</text>
@@ -866,7 +866,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
 
             <!-- Lower Deck: 100% Full-Width Timeline -->
             <rect x="12" y="190" width="936" height="86" rx="8" class="dg-group" />
-            <text x="24" y="206" class="dg-group-lbl">下半区 · 100% 通栏编译条与 48,000 Hz 五层联动多轨时间轴（横向 SplitPane 调高 225–550 px）</text>
+            <text x="24" y="206" class="dg-group-lbl">下半区 · 通栏编译条与 48,000 Hz 五层联动多轨时间轴（横向 SplitPane 调高 225–550 px）</text>
             <rect x="22" y="213" width="916" height="25" rx="5" class="dg-node accent" />
             <text x="480" y="229" class="dg-sub">状态徽章 · [播放] · [原音|降噪|(编辑音频)|重合成] · [声道重建并对齐] · 中英日/IPA/VoQS 编译框 · [词典+存词典] · 构型 · 语速 · [编译入轨]</text>
             <rect x="22" y="243" width="916" height="26" rx="5" class="dg-node primary" />
@@ -912,7 +912,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
               <span class="m27-lane-badge tone-success mono">VoQS</span>
               <div>
                 <strong>发声类型锚点与 1×–6× 精编</strong>
-                <p>展开 9 轨可直接拖移或 Delete 删除；点击「放大发声类型」可在缩放画布上精编各实录 VoQS 与 10 维声门。</p>
+                <p>展开 9 轨可直接拖移或 Delete 删除；点击「放大发声类型」可在缩放画布上精编各实录 VoQS 与声门参数。</p>
               </div>
             </div>
             <div class="ipa-legend-item">
@@ -1051,7 +1051,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="mod-diagram-box">
           <div class="param-sec-title">
             <span>声道动态重建三栏分区与离线 / 实时双管线架构图（纯矢量示意）</span>
-            <span class="mono muted">M27 Dual-Mode Layout &amp; Pipeline</span>
+            <span class="mono muted">M33 Dual-Mode Layout &amp; Pipeline</span>
           </div>
           <svg class="mod-arch-svg" viewBox="0 0 960 272" role="img" aria-label="声道动态重建界面三栏分区与离线实时双管线架构图">
             <defs>
@@ -1091,13 +1091,13 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <text x="488" y="69" class="dg-sub">原音/神经/物理 · 0.5–1× · ±80/120/200ms · 赋音标 · 裁剪静音/Ctrl+X/Z</text>
 
             <rect x="306" y="90" width="364" height="84" rx="6" class="dg-node" />
-            <text x="488" y="108" class="dg-title">离线模式：0–8 kHz 语谱对齐 + 9 轨完整 27 维物理曲线</text>
+            <text x="488" y="108" class="dg-title">离线模式：0–8 kHz 语谱对齐 + 9 轨完整 33 维 M33 物理曲线</text>
             <text x="488" y="124" class="dg-sub">共享零点 1×–12× 光标缩放（≥3× 高清重绘）· 拖拽竖线 / ←→ 1 ms 精调</text>
-            <text x="488" y="140" class="dg-sub">声道 5 轨 17 维 (喉颌 / 唇腭 / TC·TB / 舌尖 / 舌侧 TS1–3)</text>
-            <text x="488" y="156" class="dg-sub">声门 4 轨 10 维 (F0 / PR / XB·XT·CA·LAG / RA·PS·FL·SHIM)</text>
+            <text x="488" y="140" class="dg-sub">声道 5 轨 20 维 (喉颌含LH / 唇腭 / TC·TB·TR / 舌尖 / 舌侧 TS1–3)</text>
+            <text x="488" y="156" class="dg-sub">声门 4 轨 13 维 (F0 / PR / XB·XT·CA·LAG·SKEW·REG / RA·FL·DP·ASP·SHIM)</text>
 
             <rect x="306" y="182" width="364" height="72" rx="6" class="dg-node primary" />
-            <text x="488" y="200" class="dg-title">实时模式：5s 9 轨 27 维示波 ↔ 实时三维透视人头 (Three.js)</text>
+            <text x="488" y="200" class="dg-title">实时模式：5s 9 轨 33 维示波 ↔ 实时三维透视人头 (Three.js)</text>
             <text x="488" y="216" class="dg-sub">MediaPipe 468 点本地驱动（姿态 / 表情 / 脸型微调 / 默认隐藏原画）</text>
             <text x="488" y="232" class="dg-sub">3/4 · 侧面 · 正面 · 聚焦声带 4 视角 · 半剖/全头透视 · 内部舌腭立体声带</text>
 
@@ -1129,15 +1129,15 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
 
         <div class="mod-diagram-box">
           <div class="param-sec-title">
-            <span>中栏 9 轨完整 27 维参数频道读图图例（50 Hz 真源直绘 · 复用语义 Token）</span>
-            <span class="mono muted">5 Tract Lanes (17D) + 4 Glottis Lanes (10D)</span>
+            <span>中栏 9 轨完整 33 维 M33 参数频道读图图例（50 Hz 真源直绘 · 复用语义 Token）</span>
+            <span class="mono muted">5 Tract Lanes (20D) + 4 Glottis Lanes (13D)</span>
           </div>
           <div class="ipa-legend-grid">
             <div class="ipa-legend-item">
               <span class="m27-lane-badge tone-teal mono">喉颌 %</span>
               <div>
-                <strong>HY · HX · JA · JX（4 维，物理范围归一化）</strong>
-                <p>喉高 (-6..-3.5 cm)、舌骨前后 (0..1)、颌角 (-7..0°) 与下颌前移 (-0.5..0 cm)，顶部同步报真实读数。</p>
+                <strong>HY · HX · JA · JX · LH（5 维，物理范围归一化）</strong>
+                <p>喉高 (-6..-3.5 cm)、舌骨前后 (0..1)、颌角 (-7..0°)、下颌前移 (-0.5..0 cm) 与喉头升降 LH (-1.0..+1.0 cm)。</p>
               </div>
             </div>
             <div class="ipa-legend-item">
@@ -1148,10 +1148,10 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
               </div>
             </div>
             <div class="ipa-legend-item">
-              <span class="m27-lane-badge tone-warn mono">TC/TB</span>
+              <span class="m27-lane-badge tone-warn mono">舌体/根</span>
               <div>
-                <strong>舌体与舌叶坐标（4 维，真实 -3.0 ~ +6.5 cm）</strong>
-                <p>TCX/TCY 实线刻画元音前后高低，TBX/TBY 虚线刻画硬腭与龈腭擦音/塞擦音成阻。</p>
+                <strong>舌体·舌叶·舌根坐标（6 维，真实 -6.0 ~ +6.5 cm）</strong>
+                <p>TCX/TCY 与 TBX/TBY 刻画元音高低前后及硬腭擦音，TRX/TRY 虚点线刻画咽腔舌根后缩与嗓音共鸣。</p>
               </div>
             </div>
             <div class="ipa-legend-item">
@@ -1172,7 +1172,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
               <span class="m27-lane-badge tone-warn mono">F0</span>
               <div>
                 <strong>基频轨（1 维，自适应宽音域 Hz）</strong>
-                <p>SwiftF0 实测与声门基频包络，直观对照汉语四声、英语语调及嘎裂低频段。</p>
+                <p>SwiftF0 + WideF0 实测与声门基频包络，直观对照汉语四声、英语语调及嘎裂低频段。</p>
               </div>
             </div>
             <div class="ipa-legend-item">
@@ -1185,15 +1185,15 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <div class="ipa-legend-item">
               <span class="m27-lane-badge tone-success mono">声门 %</span>
               <div>
-                <strong>XB · XT · CA · LAG（4 维，物理范围归一化）</strong>
-                <p>声带下/上缘位移 (cm)、后软骨裂隙面积 (cm²) 与黏膜波相位滞后 (0..π rad)。</p>
+                <strong>XB · XT · CA · LAG · SKEW · REG（6 维，物理范围归一化）</strong>
+                <p>声带下/上缘位移、后软骨裂隙 CA、黏膜波相位滞后 LAG、偏度 SKEW 与声区控制 REG。</p>
               </div>
             </div>
             <div class="ipa-legend-item">
               <span class="m27-lane-badge tone-danger mono">激励 %</span>
               <div>
-                <strong>RA · PS · FL · SHIM（4 维，物理范围归一化）</strong>
-                <p>周期振幅 RA、脉冲斜率 PS、声带抖动 FL (0..100%) 与嘎裂核心微扰 SHIM (0..100%)。</p>
+                <strong>RA · FL · DP · ASP_G · ASP_TILT · SHIM（6 维，物理范围归一化）</strong>
+                <p>周期振幅 RA、抖动 FL、倍周期 DP、送气声门噪声 ASP_G/TILT 与振幅微扰 SHIM。</p>
               </div>
             </div>
           </div>
@@ -1297,13 +1297,13 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <rect x="24" y="96" width="244" height="62" rx="6" class="dg-node" />
             <text x="146" y="114" class="dg-title">音频输入与可视化裁剪标注</text>
             <text x="146" y="130" class="dg-sub">拖放 / 上传 WAV·FLAC / 录音 / 示例</text>
-            <text x="146" y="144" class="dg-sub">Vox2Tract-Lite 反演 50 Hz 27 维 + 512 维声纹</text>
-            <text x="146" y="154" class="dg-sub">裁剪弹窗：保留/剪切 + SenseVoice + Vox2Tract</text>
+            <text x="146" y="144" class="dg-sub">Vox2Tract-Lite 反演 50 Hz 33 维 + 512 维声纹</text>
+            <text x="146" y="154" class="dg-sub">裁剪弹窗：保留/剪切 + SenseVoice + Vox2Align</text>
 
             <rect x="24" y="166" width="244" height="78" rx="6" class="dg-node primary" />
             <text x="146" y="184" class="dg-title">单人 VoQS 预设 / 双人 9 条器官轨</text>
             <text x="146" y="200" class="dg-sub">单人：13 项正式 + 3 项灰度试听 + 自定义提取</text>
-            <text x="146" y="214" class="dg-sub">悬停卡片查 9 维参数与 VoQS 实录参考曲线</text>
+            <text x="146" y="214" class="dg-sub">悬停卡片查 M33 14 维参数与 VoQS 实录参考曲线</text>
             <text x="146" y="228" class="dg-sub">双人：胶囊开关启停 · 舌颌/喉位默认相对偏移</text>
 
             <!-- Center Column: Curve Engine & Acoustic Guard -->
@@ -1618,7 +1618,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <rect x="246" y="80" width="404" height="68" rx="6" class="dg-node primary" />
             <text x="448" y="99" class="dg-title">离屏 VTL 2D/3D + 像素重映射语谱 + 递归分栏树</text>
             <text x="448" y="116" class="dg-sub">整卡拖动 &gt;5 px 五区吸附 · 柔和间隙调占比（双击均分）</text>
-            <text x="448" y="133" class="dg-sub">悬停右下角移除不挡标题 · 声道格滚轮缩放 · 所见即所得留白</text>
+            <text x="448" y="133" class="dg-sub">悬停右下角可移除卡片 · 声道格滚轮缩放 · 所见即所得留白</text>
             <rect x="246" y="154" width="404" height="40" rx="6" class="dg-node accent" />
             <text x="448" y="171" class="dg-title">底部自适应时间轴 · 7 路动态源自动匹配</text>
             <text x="448" y="186" class="dg-sub">PNG：高精度选帧定格 · MP4/GIF：起止裁剪 / 循环 / 实机样片预览</text>
@@ -1631,7 +1631,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <text x="809" y="110" class="dg-sub">6 比例 · 1:1 嵌套树拆格占比 · 本地方案</text>
             <rect x="680" y="121" width="258" height="36" rx="5" class="dg-node" />
             <text x="809" y="137" class="dg-title">② 样式与标题</text>
-            <text x="809" y="151" class="dg-sub">6 色板 · 8 风格 · 9 字体 · 默认关标题栏</text>
+            <text x="809" y="151" class="dg-sub">6 色板 · 8 风格 · 9 字体 · 标题栏显隐</text>
             <rect x="680" y="162" width="258" height="34" rx="5" class="dg-node" />
             <text x="809" y="177" class="dg-title">③ 模块细节</text>
             <text x="809" y="191" class="dg-sub">2D/3D · 合成 6 轨 · 连续统行列 · 参考云</text>
@@ -1645,7 +1645,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
             <rect x="486" y="214" width="462" height="60" rx="8" class="dg-node primary" />
             <text x="717" y="236" class="dg-title">出口 B · 本地代理分批编码 MP4 / GIF（FFmpeg）</text>
             <text x="717" y="253" class="dg-sub">/api/explore/card-job 分批帧流 + 48 kHz WAV → H.264+AAC / 调色板 GIF</text>
-            <text x="717" y="267" class="dg-sub">450 帧音画 1:1 护栏 · 样片免重编直接保存 · 进度条与随时取消</text>
+            <text x="717" y="267" class="dg-sub">450 帧音画 1:1 护栏 · 样片预览后直接保存 · 进度条与随时取消</text>
 
             <!-- Dataflow Arrows -->
             <path d="M 226 128 L 240 128" class="dg-arrow" marker-end="url(#cardGuideArr)" />
@@ -1659,7 +1659,7 @@ function buildCardExportBudgetChart(t: ChartThemeTokens): EChartsCoreOption {
         <!-- Reused Live CardLayoutTreeMap + Pure SVG 5-Zone Dock Diagram -->
         <div class="mod-diagram-box">
           <div class="param-sec-title">
-            <span>交互式嵌套分栏树示例（直接复用真实 CardLayoutTreeMap）与五区拖拽吸附热区</span>
+            <span>交互式嵌套分栏树示例与五区拖拽吸附热区</span>
             <span class="mono muted">Live Tree Reuse &amp; 24% / 52% Drop Zones</span>
           </div>
           <div class="card-guide-dual">

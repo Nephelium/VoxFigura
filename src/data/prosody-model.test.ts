@@ -345,4 +345,119 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
     expect(rowsEnParen.map((r) => r.word)).toEqual(['银', '行', 'world']);
     expect(rowsEnParen[2].language).toBe('en');
   });
+
+  it('keeps ballad singing consonants crisp and scales short-note onset/coda budgets to spanMs', () => {
+    // 1. Slow ballad (84 BPM) fallback priors must NOT stretch voiceless fricative `s` or nasal onset `n` to 150-165 ms
+    const sePoses = buildSegmentsForSyllable('s_se', ['s', 'ɤ'], 0, 34286, 'JD2');
+    const seTiming = resolveArrangerSegmentTiming({
+      poses: sePoses,
+      spanMs: 714,
+      bpm: 84,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'sɤ',
+    });
+    expect(seTiming.segments[0].preferred_ms).toBeLessThanOrEqual(108);
+    expect(seTiming.segments[0].preferred_ms).toBeGreaterThanOrEqual(48);
+
+    const niPoses = buildSegmentsForSyllable('s_ni', ['n', 'i'], 0, 34286, 'JD2');
+    const niTiming = resolveArrangerSegmentTiming({
+      poses: niPoses,
+      spanMs: 714,
+      bpm: 84,
+      breath: false,
+      anticipates: false,
+      leadMs: 60,
+      rowIpa: 'ni',
+    });
+    expect(niTiming.segments[0].preferred_ms).toBeLessThanOrEqual(82);
+
+    // 2. Compound fricative + glide onset (`皇 x w a ŋ`) keeps total pre-beat lead crisp (<= 125 ms)
+    const huangPoses = buildSegmentsForSyllable('s_huang', ['x', 'w', 'a', 'ŋ'], 0, 34286, 'JD2');
+    const huangTiming = resolveArrangerSegmentTiming({
+      poses: huangPoses,
+      spanMs: 714,
+      bpm: 84,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'xwaŋ',
+    });
+    const compoundOnsetSum = huangTiming.segments[0].preferred_ms + huangTiming.segments[1].preferred_ms;
+    expect(compoundOnsetSum).toBeLessThanOrEqual(125);
+    expect(huangTiming.segments[3].preferred_ms).toBeLessThanOrEqual(120);
+
+    // 3. Short note (160 ms) with consonant lead OFF compresses onset+coda so the vowel nucleus keeps room
+    const shortPoses = buildSegmentsForSyllable('s_short', ['x', 'a', 'n'], 0, 7680, 'JD2');
+    const shortTiming = resolveArrangerSegmentTiming({
+      poses: shortPoses,
+      spanMs: 160,
+      bpm: 120,
+      breath: false,
+      anticipates: false,
+      leadMs: 60,
+      rowIpa: 'xan',
+    });
+    expect(shortTiming.segments[0].preferred_ms + shortTiming.segments[2].preferred_ms).toBeLessThanOrEqual(90);
+    expect(shortTiming.lead_ms).toBeNull();
+  });
+
+  it('emits structured per-syllable ipaSyllables for mixed ZH+EN rows carrying narrow IPA phones and stress/tones', () => {
+    const rows: MixedProsodyRowInput[] = [
+      { word: '我', language: 'zh', ipaPhones: ['w', 'o'], prosodyTone: '214', pause: 0, eligible: true, groupKey: 'plain' },
+      { word: '去', language: 'zh', ipaPhones: ['tɕʰ', 'y'], prosodyTone: '51', pause: 0, eligible: true, groupKey: 'plain' },
+      {
+        word: 'Ap', language: 'en', ipaPhones: ['æ'], prosodyTone: '1',
+        sourceWord: 'Apple', syllableIndex: 0, syllableCount: 2, pause: 0, eligible: true, groupKey: 'plain',
+      },
+      {
+        word: 'ple', language: 'en', ipaPhones: ['p', 'ə', 'l'], prosodyTone: '0',
+        sourceWord: 'Apple', syllableIndex: 1, syllableCount: 2, pause: 0, eligible: true, groupKey: 'plain',
+      },
+      {
+        word: 'Store', language: 'en', ipaPhones: ['s', 't', 'ɔ', 'ɹ'], prosodyTone: '1',
+        sourceWord: 'Store', syllableIndex: 0, syllableCount: 1, pause: 350, phraseEnd: true, eligible: true, groupKey: 'plain',
+      },
+    ];
+    const runs = extractMixedProsodyRuns(rows);
+    expect(runs).toHaveLength(1);
+    expect(runs[0].startIndex).toBe(0);
+    expect(runs[0].endIndex).toBe(5);
+    expect(runs[0].ipaSyllables).toEqual([
+      { text: '我', phones: ['w', 'o'], tone: '214', lang_hint: 'zh', pause_ms: 0, phrase_end: false },
+      { text: '去', phones: ['tɕʰ', 'y'], tone: '51', lang_hint: 'zh', pause_ms: 0, phrase_end: false },
+      { text: 'Ap', phones: ['æ'], tone: '1', lang_hint: 'en', pause_ms: 0, phrase_end: false },
+      { text: 'ple', phones: ['p', 'ə', 'l'], tone: '0', lang_hint: 'en', pause_ms: 0, phrase_end: false },
+      { text: 'Store', phones: ['s', 't', 'ɔ', 'ɹ'], tone: '1', lang_hint: 'en', pause_ms: 350, phrase_end: true },
+    ]);
+
+    // Word-grouped pitch mapping still succeeds when a backend returns word-level syllables for multi-syllable EN words
+    const wordLevelPred = {
+      syllableOrder: ['s1', 's2', 's3', 's4'],
+      syllables: {
+        s1: { start_smp: 0, end_smp: 9600 },
+        s2: { start_smp: 9600, end_smp: 19200 },
+        s3: { start_smp: 19200, end_smp: 33600 }, // Apple (2 target syllables)
+        s4: { start_smp: 33600, end_smp: 48000 }, // Store
+      },
+      pitch: [
+        { t_smp: 0, f0_hz: 150 },
+        { t_smp: 14000, f0_hz: 195 },
+        { t_smp: 26000, f0_hz: 170 },
+        { t_smp: 42000, f0_hz: 140 },
+      ],
+    };
+    const targetSyls = [
+      { start_smp: 0, end_smp: 9600 },
+      { start_smp: 9600, end_smp: 19200 },
+      { start_smp: 19200, end_smp: 26400 },
+      { start_smp: 26400, end_smp: 33600 },
+      { start_smp: 33600, end_smp: 48000 },
+    ];
+    const mapped = mapProsodyRunPitchToTimeline(wordLevelPred, targetSyls, rows);
+    expect(mapped.length).toBeGreaterThanOrEqual(4);
+    expect(mapped[0].t_smp).toBe(0);
+    expect(mapped[mapped.length - 1].t_smp).toBe(48000);
+  });
 });

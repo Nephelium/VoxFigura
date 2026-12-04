@@ -233,19 +233,105 @@ def _viterbi_guided_align_v2(
     return out_spans, total_score / float(max(1, t_len))
 
 
+_SUPPORTED_ALIGN_CHAR_RE = re.compile(r"[A-Za-z\u4e00-\u9fff\u3040-\u30ff\u30fc\uac00-\ud7a3]")
+_KANA_RE = re.compile(r"[\u3040-\u30ff\u30fc]")
+_HANGUL_RUN_RE = re.compile(r"([\uac00-\ud7a3]+)")
+
+# Korean Hangul Unicode decomposition tables -> narrow IPA aligned with Vox2Align-M33 vocab
+_KO_INITIAL_IPA: Tuple[str, ...] = (
+    "k", "k͈", "n", "t", "t͈", "ɾ", "m", "p", "p͈", "s", "s͈", "", "tɕ", "tɕ͈", "tɕʰ", "kʰ", "tʰ", "pʰ", "h",
+)
+_KO_VOWEL_IPA: Tuple[Tuple[str, ...], ...] = (
+    ("a",), ("ɛ",), ("j", "a"), ("j", "ɛ"), ("ʌ",), ("e",), ("j", "ʌ"), ("j", "e"),
+    ("o",), ("w", "a"), ("w", "ɛ"), ("w", "e"), ("j", "o"), ("u",), ("w", "ʌ"), ("w", "e"),
+    ("w", "i"), ("j", "u"), ("ɯ",), ("ɰ", "i"), ("i",),
+)
+# Final (jongseong) coda neutralization -> (coda_ipa, resyllabified_onset_ipa_before_vowel)
+_KO_FINAL_IPA: Tuple[Tuple[str, str], ...] = (
+    ("", ""),          # 0 none
+    ("k̚", "ɡ"),       # 1 ㄱ
+    ("k̚", "k͈"),       # 2 ㄲ
+    ("k̚", "s"),       # 3 ㄳ
+    ("n", "n"),        # 4 ㄴ
+    ("n", "tɕ"),       # 5 ㄵ
+    ("n", "n"),        # 6 ㄶ
+    ("t̚", "d"),       # 7 ㄷ
+    ("l", "ɾ"),        # 8 ㄹ
+    ("k̚", "ɡ"),       # 9 ㄺ
+    ("m", "m"),        # 10 ㄻ
+    ("l", "b"),        # 11 ㄼ
+    ("l", "s"),        # 12 ㄽ
+    ("l", "tʰ"),       # 13 ㄾ
+    ("p̚", "pʰ"),      # 14 ㄿ
+    ("l", "ɾ"),        # 15 ㅀ
+    ("m", "m"),        # 16 ㅁ
+    ("p̚", "b"),       # 17 ㅂ
+    ("p̚", "s"),       # 18 ㅄ
+    ("t̚", "s"),       # 19 ㅅ
+    ("t̚", "s͈"),       # 20 ㅆ
+    ("ŋ", "ŋ"),        # 21 ㅇ
+    ("t̚", "dʑ"),      # 22 ㅈ
+    ("t̚", "tɕʰ"),     # 23 ㅊ
+    ("k̚", "kʰ"),      # 24 ㅋ
+    ("t̚", "tʰ"),      # 25 ㅌ
+    ("p̚", "pʰ"),      # 26 ㅍ
+    ("t̚", ""),        # 27 ㅎ
+)
+
+
+def _hangul_run_to_syllable_specs(text_run: str) -> List[Tuple[str, List[str]]]:
+    """Convert a contiguous Hangul string into per-syllable `(char, narrow_ipa_phones)` pairs."""
+    decomposed: List[Tuple[str, int, int, int]] = []
+    for ch in text_run:
+        code = ord(ch)
+        if 0xAC00 <= code <= 0xD7A3:
+            idx = code - 0xAC00
+            decomposed.append((ch, idx // 588, (idx % 588) // 28, idx % 28))
+    if not decomposed:
+        return []
+    out: List[Tuple[str, List[str]]] = []
+    carry_onset = ""
+    for i, (ch, l_idx, v_idx, t_idx) in enumerate(decomposed):
+        phones: List[str] = []
+        v_phones = list(_KO_VOWEL_IPA[v_idx])
+        is_palatal_v = bool(v_phones and v_phones[0] in ("i", "j"))
+        onset = carry_onset if (l_idx == 11 and carry_onset) else _KO_INITIAL_IPA[l_idx]
+        carry_onset = ""
+        # Intervocalic lenis voicing (approximate narrow Korean acoustics)
+        if i > 0 and l_idx in (0, 3, 7, 12) and decomposed[i - 1][3] in (0, 4, 8, 16, 21):
+            onset = {0: "ɡ", 3: "d", 7: "b", 12: "dʑ"}[l_idx]
+        if onset == "s" and is_palatal_v:
+            onset = "ɕ"
+        elif onset == "s͈" and is_palatal_v:
+            onset = "ɕ͈"
+        if onset:
+            phones.append(onset)
+        phones.extend(v_phones)
+        if t_idx > 0:
+            coda_ipa, liaison_onset = _KO_FINAL_IPA[t_idx]
+            next_is_vowel_init = (i + 1 < len(decomposed)) and (decomposed[i + 1][1] == 11)
+            if next_is_vowel_init and t_idx != 21 and liaison_onset:
+                # Liaison into next syllable (except ㅇ=ŋ which stays as coda)
+                carry_onset = liaison_onset
+            elif coda_ipa:
+                phones.append(coda_ipa)
+        out.append((ch, phones))
+    return out
+
+
 def _validate_guided_text(text: str) -> Optional[Dict[str, str]]:
     if not text:
-        return {"code": "text_required", "hint": "请提供与录音一致的普通话或英语原文"}
+        return {"code": "text_required", "hint": "请提供与录音一致的原文（支持普通话、英语、日语、韩语）"}
     if len(text) > 4000:
         return {"code": "text_too_long", "hint": "单次对齐最多输入 4000 个字符，请分段处理"}
     spoken = re.sub(r"(?<=[A-Za-z])[1-5](?!\w)", "", text)
     if any(ch.isdecimal() for ch in spoken):
-        return {"code": "unsupported_text", "hint": "请把数字按录音中的实际读法写成汉字或英语单词"}
-    if not re.search(r"[A-Za-z\u4e00-\u9fff]", spoken) or any(
-        not (ch.isspace() or unicodedata.category(ch).startswith("P") or re.fullmatch(r"[A-Za-z\u4e00-\u9fff]", ch))
+        return {"code": "unsupported_text", "hint": "请把数字按录音中的实际读法写成对应文字"}
+    if not _SUPPORTED_ALIGN_CHAR_RE.search(spoken) or any(
+        not (ch.isspace() or unicodedata.category(ch).startswith("P") or _SUPPORTED_ALIGN_CHAR_RE.fullmatch(ch))
         for ch in spoken
     ):
-        return {"code": "unsupported_text", "hint": "此模型支持普通话与英语原文，请检查输入文字"}
+        return {"code": "unsupported_text", "hint": "此模型支持普通话、英语、日语与韩语原文，请检查输入文字"}
     return None
 
 
@@ -337,75 +423,128 @@ def _text_to_v2_target_hierarchy(
         np_ipa = _normalize_en_ipa_v2(raw_p)
         return ALIGN_V2_IPA_TO_ID.get(np_ipa, V2_SIL_ID), np_ipa
 
-    tl = convert_text_to_timeline(text, lang=lang, base_f0=165.0, tone_sandhi=True)
-    kfs = tl.get("keyframes", [])
-    syl_by_id = {str(s["id"]): s for s in tl.get("syllables", [])}
-
     syl_groups: List[Dict[str, Any]] = []
-    cur_sid: Optional[str] = None
-    cur_ipas: List[str] = []
-    cur_meta: Dict[str, Any] = {}
 
-    def _flush() -> None:
-        if not cur_ipas and not cur_meta:
+    def _append_non_hangul_chunk(chunk_text: str) -> None:
+        chunk_clean = chunk_text.strip()
+        if not chunk_clean:
             return
-        s_lang = str(cur_meta.get("lang", lang)).lower()
-        lg = "zh" if s_lang.startswith("zh") else ("en" if s_lang.startswith("en") else "auto")
-        txt_lbl = str(cur_meta.get("text", "")).strip()
-        py_raw = str(cur_meta.get("pinyin", "")).strip()
-        if not py_raw and lg == "zh":
-            cands = cur_meta.get("candidates") or []
-            ac = int(cur_meta.get("active_candidate", 0) or 0)
-            if cands and 0 <= ac < len(cands):
-                lbl_c = str(cands[ac].get("label", "")).strip()
-                if lbl_c:
-                    py_raw = lbl_c.split()[0]
-        t_str = str(cur_meta.get("tone", ""))
-        norm_ipas: List[str] = []
-        pids: List[int] = []
-        py_display = ""
-        if lg == "zh" and py_raw:
-            base_py, parsed_t = normalize_mandarin_pinyin(py_raw)
-            t_num = _TONE_STR_TO_NUM.get(t_str, parsed_t)
-            unt_phs = pinyin_to_unt_phones(base_py, tone=t_num, char=txt_lbl[:1])
-            py_display = add_pinyin_tone_mark(base_py, t_num)
-            for p in unt_phs:
-                if m33_vocab_pack is not None:
-                    pid, disp_p = _map_narrow_phone_for_m33(p)
-                else:
-                    pid, disp_p = ALIGN_V2_IPA_TO_ID.get(p, V2_SIL_ID), p
-                if pid > V2_SIL_ID:
-                    pids.append(pid)
-                    norm_ipas.append(disp_p)
-        else:
-            for p in cur_ipas:
-                if m33_vocab_pack is not None:
-                    pid, disp_p = _map_narrow_phone_for_m33(p)
-                else:
-                    disp_p = _normalize_en_ipa_v2(p)
-                    pid = ALIGN_V2_IPA_TO_ID.get(disp_p, V2_SIL_ID)
-                if pid > V2_SIL_ID:
-                    pids.append(pid)
-                    norm_ipas.append(disp_p)
-        if pids:
-            syl_groups.append({
-                "text": txt_lbl or "".join(norm_ipas),
-                "pinyin": py_display, "lang": lg, "tone": t_str, "pids": pids, "ipas": norm_ipas,
-            })
+        chunk_lang = "ja" if (lang == "ja" or (lang == "auto" and _KANA_RE.search(chunk_clean))) else (
+            "auto" if lang == "ko" else lang
+        )
+        tl = convert_text_to_timeline(chunk_clean, lang=chunk_lang, base_f0=165.0, tone_sandhi=True)
+        kfs = tl.get("keyframes", [])
+        syl_by_id = {str(s["id"]): s for s in tl.get("syllables", [])}
 
-    for kf in kfs:
-        ipa = str(kf.get("ipa", ""))
-        role = str(kf.get("role", "normal"))
-        if ipa in ("sil", "") or role in ("silence", "closure"):
+        cur_sid: Optional[str] = None
+        cur_ipas: List[str] = []
+        cur_meta: Dict[str, Any] = {}
+
+        def _flush() -> None:
+            if not cur_ipas and not cur_meta:
+                return
+            s_lang = str(cur_meta.get("lang", chunk_lang)).lower()
+            if s_lang.startswith("zh"):
+                lg = "zh"
+            elif s_lang.startswith("en"):
+                lg = "en"
+            elif s_lang.startswith("ja"):
+                lg = "ja"
+            elif s_lang.startswith("ko"):
+                lg = "ko"
+            else:
+                lg = "ja" if chunk_lang == "ja" else "auto"
+            txt_lbl = str(cur_meta.get("text", "")).strip()
+            py_raw = str(cur_meta.get("pinyin", "")).strip()
+            if not py_raw and lg == "zh":
+                cands = cur_meta.get("candidates") or []
+                ac = int(cur_meta.get("active_candidate", 0) or 0)
+                if cands and 0 <= ac < len(cands):
+                    lbl_c = str(cands[ac].get("label", "")).strip()
+                    if lbl_c:
+                        py_raw = lbl_c.split()[0]
+            t_str = str(cur_meta.get("tone", ""))
+            norm_ipas: List[str] = []
+            pids: List[int] = []
+            py_display = ""
+            if lg == "zh" and py_raw:
+                base_py, parsed_t = normalize_mandarin_pinyin(py_raw)
+                t_num = _TONE_STR_TO_NUM.get(t_str, parsed_t)
+                unt_phs = pinyin_to_unt_phones(base_py, tone=t_num, char=txt_lbl[:1])
+                py_display = add_pinyin_tone_mark(base_py, t_num)
+                for p in unt_phs:
+                    if m33_vocab_pack is not None:
+                        pid, disp_p = _map_narrow_phone_for_m33(p)
+                    else:
+                        pid, disp_p = ALIGN_V2_IPA_TO_ID.get(p, V2_SIL_ID), p
+                    if pid > V2_SIL_ID:
+                        pids.append(pid)
+                        norm_ipas.append(disp_p)
+            else:
+                for p in cur_ipas:
+                    raw_p = p
+                    if lg == "ja":
+                        if raw_p == "r":
+                            raw_p = "ɾ"
+                        elif raw_p == "u" and m33_vocab_pack is not None:
+                            raw_p = "ɯ̈ᵝ"
+                        elif raw_p == "N" and m33_vocab_pack is not None:
+                            raw_p = "ɴ"
+                    if m33_vocab_pack is not None:
+                        pid, disp_p = _map_narrow_phone_for_m33(raw_p)
+                    else:
+                        disp_p = _normalize_en_ipa_v2(raw_p)
+                        pid = ALIGN_V2_IPA_TO_ID.get(disp_p, V2_SIL_ID)
+                    if pid > V2_SIL_ID:
+                        pids.append(pid)
+                        norm_ipas.append(disp_p)
+            if pids:
+                syl_groups.append({
+                    "text": txt_lbl or "".join(norm_ipas),
+                    "pinyin": py_display, "lang": lg, "tone": t_str, "pids": pids, "ipas": norm_ipas,
+                })
+
+        for kf in kfs:
+            ipa = str(kf.get("ipa", ""))
+            role = str(kf.get("role", "normal"))
+            if ipa in ("sil", "") or role in ("silence", "closure"):
+                continue
+            sid = str(kf.get("syl_id", ""))
+            if sid != cur_sid:
+                _flush()
+                cur_sid = sid
+                cur_ipas = []
+                cur_meta = syl_by_id.get(sid, {})
+            cur_ipas.append(ipa)
+        _flush()
+
+    for part in _HANGUL_RUN_RE.split(text):
+        if not part:
             continue
-        sid = str(kf.get("syl_id", ""))
-        if sid != cur_sid:
-            _flush()
-            cur_sid = sid
-            cur_ipas = []
-            cur_meta = syl_by_id.get(sid, {})
-        cur_ipas.append(ipa)
-    _flush()
+        if _HANGUL_RUN_RE.fullmatch(part):
+            for ch_txt, ko_phones in _hangul_run_to_syllable_specs(part):
+                pids: List[int] = []
+                norm_ipas: List[str] = []
+                for kp in ko_phones:
+                    if m33_vocab_pack is not None:
+                        pid, disp_p = _map_narrow_phone_for_m33(kp)
+                    else:
+                        disp_p = _normalize_en_ipa_v2(kp)
+                        pid = ALIGN_V2_IPA_TO_ID.get(disp_p, V2_SIL_ID)
+                    if pid > V2_SIL_ID:
+                        pids.append(pid)
+                        norm_ipas.append(disp_p)
+                if pids:
+                    syl_groups.append({
+                        "text": ch_txt,
+                        "pinyin": "",
+                        "lang": "ko",
+                        "tone": "",
+                        "pids": pids,
+                        "ipas": norm_ipas,
+                    })
+        else:
+            _append_non_hangul_chunk(part)
 
     flat_pids: List[int] = []
     opt_sil_after: List[bool] = []
@@ -441,10 +580,12 @@ def decode_guided_alignment(
         if strict:
             han = re.findall(r"[\u4e00-\u9fff]", text_clean)
             aligned_han = re.findall(r"[\u4e00-\u9fff]", "".join(g["text"] for g in syl_groups))
-            if not flat_pids or han != aligned_han or any(
-                g["lang"] not in ("zh", "en") or (lang != "auto" and g["lang"] != lang) for g in syl_groups
+            is_ja_context = lang == "ja" or bool(_KANA_RE.search(text_clean))
+            han_mismatch = (not is_ja_context) and (han != aligned_han)
+            if not flat_pids or han_mismatch or any(
+                g["lang"] not in ("zh", "en", "ja", "ko") or (lang != "auto" and g["lang"] != lang) for g in syl_groups
             ):
-                alignment_error = {"code": "unsupported_text", "hint": "原文无法转换为所选语言可用的普通话或英语音素"}
+                alignment_error = {"code": "unsupported_text", "hint": "原文无法转换为所选语言可用的音素（支持普通话、英语、日语、韩语）"}
             elif len(flat_pids) > n_f:
                 alignment_error = {"code": "text_too_long", "hint": "原文的音素数超过录音可用帧数，请核对原文或分段对齐"}
             elif float(np.max(np.abs(w))) < 1e-5 or np.count_nonzero(sp_p >= 0.42) < 2:

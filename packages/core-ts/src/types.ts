@@ -484,6 +484,13 @@ export interface VisualLayer {
 export type TractRenderStyle = 'natural' | 'ink' | 'oil' | 'watercolor' | 'pastel' | 'sketch';
 export interface SubtitleJitterConfig { enabled: boolean; min_pct: number; max_pct: number; seed: number }
 export interface SubtitleAngleJitterConfig { enabled: boolean; min_deg: number; max_deg: number; seed: number }
+export interface SubtitleColorJitterConfig {
+  enabled: boolean;
+  mode: 'palette' | 'gradient';
+  palette_id: string;
+  colors: string[];
+  seed: number;
+}
 
 export interface SubtitleStyleConfig {
   font_family: string;
@@ -497,6 +504,7 @@ export interface SubtitleStyleConfig {
   safe_margin_px: [number, number];
   size_jitter?: SubtitleJitterConfig;
   angle_jitter?: SubtitleAngleJitterConfig;
+  color_jitter?: SubtitleColorJitterConfig;
 }
 
 export interface ProjectSettings {

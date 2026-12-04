@@ -1,5 +1,7 @@
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import { PHONATION_M27_ANCHORS, SAMPLE_RATE_HZ } from '@vocalcut/core';
+import type { M27TrajectoryAnim } from '@vocalcut/model-adapters';
+import { publicAssetUrl } from '@/utils/asset-url';
 import {
   VTL_PARAM_META,
   cloneTractExtras,
@@ -17,14 +19,17 @@ import {
   tract2VoxControls,
 } from './held-voice';
 import type { ExploreCase, ExplorePose } from './cases';
-import { buildSourcePronunciationWithProsody, loadSourcePhoneRecording } from './source-pronunciation';
+import { buildSourcePronunciationWithProsody, formatSourceIpaForSynthesis } from './source-pronunciation';
 import { normalizeSourceIpa } from './zhihu-content';
 import { preloadPtbIpaPresets, resolvePtbIpaPose } from '@/data/ptb-ipa-presets';
 import { loadDefaultIpaPoses } from '@/data/ipa-pose-sets';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { phoneTraits } from '@/data/ipa-segments';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
-import { buildQuickIpaClip, canSynthesizeQuickIpa } from '@/components/research/quick-ipa';
+import { canSynthesizeQuickIpa } from '@/components/research/quick-ipa';
+import { localModelsRevision } from '@/data/local-models';
+import { speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import {
   MIN_NORMALIZE_PEAK,
   PEAK_AUDIO_TARGET,
@@ -37,15 +42,46 @@ import {
 import { textProsodyEnabled } from '@/data/prosody-model';
 import { trackFrameAt } from '@/components/research/annotation-edit';
 import * as session from './session';
-import suanAudio from './recordings/suan.mp3?url';
-import swanAudio from './recordings/swan.mp3?url';
-import modalAudio from './recordings/modal.mp3?url';
-import breathyAudio from './recordings/breathy.mp3?url';
+
+const recordingAudioModules = import.meta.glob('./recordings/*.mp3', {
+  eager: true,
+  query: '?url',
+  import: 'default',
+}) as Record<string, string>;
+
+export interface RecordingAcousticsFrame {
+  transfer_db?: number[];
+  resonances_hz?: number[];
+  antiformants?: number[];
+  nasal_coupled?: boolean;
+  nasal_port_area_cm2?: number;
+  oral_min_area_cm2?: number;
+  tube_areas?: number[];
+  tube_lengths?: number[];
+  [key: string]: unknown;
+}
+
+export interface RecordingTrack {
+  animation: M27TrajectoryAnim;
+  acoustics: {
+    frequency_hz: number[];
+    frames: RecordingAcousticsFrame[];
+  };
+}
+
+const recordingTrackLoaders = import.meta.glob<{ default: RecordingTrack }>('./recordings/*.json');
+const suanAudio = recordingAudioModules['./recordings/suan.mp3'] || publicAssetUrl('/prewarm/suan_mandarin.mp3');
+const swanAudio = recordingAudioModules['./recordings/swan.mp3'] || publicAssetUrl('/prewarm/swan_english.mp3');
+export const HAS_BUNDLED_RECORDING_TRACKS = Boolean(
+  recordingTrackLoaders['./recordings/suan.json'] && recordingTrackLoaders['./recordings/swan.json'],
+);
+export const HAS_PHYSICAL_RECORDING_TRACKS = Boolean(
+  recordingTrackLoaders['./recordings/suan-physical.json'] && recordingTrackLoaders['./recordings/swan-physical.json'],
+);
 
 export type ExploreSide = 'A' | 'B';
 export type RecordingMethod = 'neural' | 'physical';
 export type SourceSoundState = { ipa: string; phones: string[]; preview?: string };
-export type RecordingTrack = Pick<typeof import('./recordings/suan.json'), 'animation' | 'acoustics'>;
 
 export interface ExploreAudioDeps {
   wb: ReturnType<typeof useWorkbenchStore>;
@@ -68,6 +104,8 @@ export interface ExploreAudioDeps {
 
 export const RECORDING_LENGTH_SMP = 31200;
 export const RECORDING_DURATION_SEC = RECORDING_LENGTH_SMP / SAMPLE_RATE_HZ;
+// Land on the voiced nucleus contrast (算 [wa] vs swan [ɒ]) on load while full playback still starts at 0%
+export const RECORDING_INITIAL_PREVIEW_SMP = Math.round(0.41 * RECORDING_LENGTH_SMP);
 export const RECORDED_TAKE_META = {
   A: { url: suanAudio, title: '算', start_smp: 2160, end_smp: 30720 },
   B: { url: swanAudio, title: 'swan', start_smp: 8880, end_smp: 43200 },
@@ -102,8 +140,9 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   const animatedSide = ref<ExploreSide>('A');
   const animatedPose = shallowRef<ReturnType<typeof tractArray19ToRecord> | null>(null);
 
-  const recordingPositionSmp = ref(0);
+  const recordingPositionSmp = ref(RECORDING_INITIAL_PREVIEW_SMP);
   const recordingSlow = ref(false);
+  let hasUserScrubbedRecording = false;
   const recordingMethod = ref<RecordingMethod>('neural');
   const loadingRecordingTracks = ref(false);
   const neuralTracks = shallowRef<Record<ExploreSide, RecordingTrack> | null>(null);
@@ -111,6 +150,21 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
 
   const sourceAudioScale = ref(1);
   const contrastAudioScale = ref(1);
+  const sourceAudioCacheKey = ref('');
+  const contrastAudioCacheKey = ref('');
+
+  function buildSourceCacheKey(ipa: string, durationScale: number, speaker: string): string {
+    return JSON.stringify([
+      ipa,
+      durationScale,
+      speaker,
+      textPoseSource.value,
+      textProsodyEnabled.value,
+      synthesisGainMode.value,
+      speakerReferenceRevision.value,
+      localModelsRevision.value,
+    ]);
+  }
 
   let loopAudio: AudioContext | null = null;
   let liveVoice: { source: AudioBufferSourceNode; gain: GainNode } | null = null;
@@ -164,22 +218,17 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   async function ensureRecordingTracks(method: RecordingMethod = recordingMethod.value): Promise<void> {
     if (method === 'neural' && neuralTracks.value) return;
     if (method === 'physical' && physicalTracks.value) return;
+    const loaderA = recordingTrackLoaders[method === 'physical' ? './recordings/suan-physical.json' : './recordings/suan.json'];
+    const loaderB = recordingTrackLoaders[method === 'physical' ? './recordings/swan-physical.json' : './recordings/swan.json'];
+    if (!loaderA || !loaderB) return;
     const request = ++methodRequest;
     loadingRecordingTracks.value = true;
     try {
+      const [a, b] = await Promise.all([loaderA(), loaderB()]);
+      if (request !== methodRequest || disposed) return;
       if (method === 'physical') {
-        const [a, b] = await Promise.all([
-          import('./recordings/suan-physical.json'),
-          import('./recordings/swan-physical.json'),
-        ]);
-        if (request !== methodRequest || disposed) return;
         physicalTracks.value = { A: a.default, B: b.default };
       } else {
-        const [a, b] = await Promise.all([
-          import('./recordings/suan.json'),
-          import('./recordings/swan.json'),
-        ]);
-        if (request !== methodRequest || disposed) return;
         neuralTracks.value = { A: a.default, B: b.default };
       }
     } catch {
@@ -276,8 +325,14 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     wb.stopPlayback();
   }
 
+  function resetRecordingPreview(): void {
+    recordingPositionSmp.value = RECORDING_INITIAL_PREVIEW_SMP;
+    hasUserScrubbedRecording = false;
+  }
+
   function seekRecording(sample: number): void {
     if (recordedPlayback) stopPhonation();
+    hasUserScrubbedRecording = true;
     recordingPositionSmp.value = Math.max(0, Math.min(RECORDING_LENGTH_SMP, sample));
   }
 
@@ -308,10 +363,11 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     opts?: { restart?: boolean },
   ): Promise<boolean> {
     const startRatio =
-      opts?.restart || recordingPositionSmp.value >= RECORDING_LENGTH_SMP - 480
+      opts?.restart || !hasUserScrubbedRecording || recordingPositionSmp.value >= RECORDING_LENGTH_SMP - 480
         ? 0
         : recordingPositionSmp.value / RECORDING_LENGTH_SMP;
     stopPhonation();
+    hasUserScrubbedRecording = true;
     if (startRatio === 0) recordingPositionSmp.value = 0;
     const mySeq = soundSequence;
     phonation.value = 'once';
@@ -356,8 +412,12 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
               : Promise.resolve();
           await Promise.all([resume, ready, peakPromise]);
           signal.throwIfAborted();
+          const safeStartSec =
+            Number.isFinite(media.duration) && media.duration > 0.06
+              ? Math.min(startSec, Math.max(0, media.duration - 0.05))
+              : startSec;
           const seek = waitForRecording(media, 'seeked', signal);
-          media.currentTime = startSec;
+          media.currentTime = safeStartSec;
           media.playbackRate = (fullDurSec / RECORDING_DURATION_SEC) * rateFactor;
           await seek;
           const peak = recordedPeaks.get(side) ?? 0;
@@ -463,8 +523,15 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       return new Promise<boolean>((resolve) => {
         const node = audio.createBufferSource();
         const gain = audio.createGain();
+        let voiceBus: ReturnType<typeof createVoicePlaybackBus> | null = null;
         node.buffer = buffer;
-        node.connect(gain).connect(audio.destination);
+        if (synthesisGainMode.value === 'peak') {
+          voiceBus = createVoicePlaybackBus(audio);
+          voiceBus.input.gain.value = voicePlaybackGain(buffer);
+          node.connect(gain).connect(voiceBus.input);
+        } else {
+          node.connect(gain).connect(audio.destination);
+        }
         liveVoice = { source: node, gain };
         phonation.value = 'once';
         if (readout) voiceReadout.value = readout;
@@ -472,6 +539,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         node.onended = () => {
           gain.disconnect();
           node.disconnect();
+          voiceBus?.dispose();
           const completedNaturally = liveVoice?.source === node && seq === soundSequence;
           if (liveVoice?.source === node) {
             liveVoice = null;
@@ -490,33 +558,33 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     updatePose = false,
     side: ExploreSide | 'preview' = 'A',
   ): Promise<boolean> {
-    // Reuse cached side A buffer when speed and pose have not changed.
+    const voiceId = wb.activeVoiceId.value;
+    const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
+    const durationScale = sourceDurationScale.value;
+    const expectedKey = buildSourceCacheKey(sound.ipa, durationScale, speaker);
+    // Reuse cached side A buffer only when speed, speaker, timbre, pose source, prosody, and gain mode are unchanged.
     if (
       side === 'A' &&
       !updatePose &&
       session.exploreSourceAudio.value &&
-      sourceAudioScale.value === sourceDurationScale.value &&
+      sourceAudioCacheKey.value === expectedKey &&
       sourceSound.value?.ipa === sound.ipa
     ) {
       return await playCachedBuffer(
         session.exploreSourceAudio.value,
         'A',
-        voiceRenderLabels[voicePreference.value],
+        voiceRenderLabels.neural,
       );
     }
 
     stopPhonation();
-    const durationScale = sourceDurationScale.value;
     const controller = new AbortController();
     sourceAudioRequest = controller;
     const { signal } = controller;
     const seq = soundSequence;
     phonation.value = 'once';
     voiceReadout.value = '正在准备试听…';
-    const voiceId = wb.activeVoiceId.value;
-    const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
-    const f0Hz = wb.project.value.voices[voiceId]?.f0_ref_hz ?? wb.currentGlottisParams.value.f0_hz;
-    const phone = sound.phones.length === 1 ? sound.phones[0] : undefined;
+    const voiceRefF0 = wb.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
 
     try {
       const audio = (loopAudio ??= new AudioContext());
@@ -542,53 +610,40 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         }
       }
 
-      const take = phone ? await loadSourcePhoneRecording(phone, audio, signal).catch(() => undefined) : undefined;
+      // Zhihu Explore IPA symbols & transcriptions strictly share Speech Synthesis neural pipeline
+      // (Text2Prosody-Lite + IPA2Tract-Lite + Tract2Vox-Lite), padding single consonants as aCa.
+      if (!canSynthesizeQuickIpa(sound.ipa)) throw new Error(`暂无 [${sound.ipa}] 的可用合成配置。`);
+      await posesReady;
       signal.throwIfAborted();
-      let buffer = take?.buffer;
-      if (!buffer) {
-        if (!canSynthesizeQuickIpa(sound.ipa)) throw new Error(`暂无 [${sound.ipa}] 的可用实录。`);
-        await posesReady;
-        signal.throwIfAborted();
-        const phrase =
-          phone && !phoneTraits(phone).vowel
-            ? buildQuickIpaClip({ symbol: phone, category: 'consonant', nameZh: phone }, speaker, voiceId, durationScale)
-            : await buildSourcePronunciationWithProsody(sound.ipa, speaker, voiceId, f0Hz, durationScale, {
-                useNeuralProsody: textProsodyEnabled.value,
-                signal,
-              });
-        signal.throwIfAborted();
+      const synthIpa = formatSourceIpaForSynthesis(sound.ipa);
+      const phrase = await buildSourcePronunciationWithProsody(synthIpa, speaker, voiceId, voiceRefF0, durationScale, {
+        useNeuralProsody: textProsodyEnabled.value,
+        poseSource: textPoseSource.value,
+        signal,
+      });
+      signal.throwIfAborted();
 
-        buffer =
-          (await wb.synthesizeRange({
-            annotation: true,
-            phrase,
-            speaker,
-            f0Hz,
-            returnControlTrack: true,
-            mode: voicePreference.value,
-            ipaPoseSource: textPoseSource.value,
-            cacheWaveform: false,
-            signal,
-          })) ?? undefined;
-      }
+      const buffer =
+        (await wb.synthesizeRange({
+          annotation: true,
+          phrase,
+          speaker,
+          returnControlTrack: true,
+          mode: 'neural',
+          ipaPoseSource: textPoseSource.value,
+          cacheWaveform: false,
+          signal,
+        })) ?? undefined;
       signal.throwIfAborted();
       if (!buffer) throw new Error(`[${sound.ipa}] 未能生成试听音频。`);
 
-      let clip = buffer;
-      if (take) {
-        const first = Math.round(take.start * buffer.sampleRate);
-        const length = Math.min(buffer.length - first, Math.round((take.end - take.start) * buffer.sampleRate));
-        const cut = audio.createBuffer(buffer.numberOfChannels, length, buffer.sampleRate);
-        for (let c = 0; c < buffer.numberOfChannels; c++) {
-          cut.copyToChannel(buffer.getChannelData(c).subarray(first, first + length), c);
-        }
-        clip = cut;
-      }
+      const clip = buffer;
 
       if (side === 'B') {
         contrastIpa.value = sound.ipa;
         session.exploreContrastAudio.value = clip;
         contrastAudioScale.value = durationScale;
+        contrastAudioCacheKey.value = expectedKey;
         session.exploreCompareIpaB.value = '[' + sound.ipa + ']';
         session.exploreCompareLabelB.value = '原文音 B';
         if (previewPose) {
@@ -602,15 +657,23 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       } else if (side === 'A') {
         session.exploreSourceAudio.value = clip;
         sourceAudioScale.value = durationScale;
+        sourceAudioCacheKey.value = expectedKey;
       }
 
       const node = audio.createBufferSource();
       const gain = audio.createGain();
+      let voiceBus: ReturnType<typeof createVoicePlaybackBus> | null = null;
       node.buffer = buffer;
       animateSourceAudio(buffer, audio, node, side === 'B' ? 'B' : 'A');
-      node.connect(gain).connect(audio.destination);
+      if (synthesisGainMode.value === 'peak') {
+        voiceBus = createVoicePlaybackBus(audio);
+        voiceBus.input.gain.value = voicePlaybackGain(buffer);
+        node.connect(gain).connect(voiceBus.input);
+      } else {
+        node.connect(gain).connect(audio.destination);
+      }
       liveVoice = { source: node, gain };
-      voiceReadout.value = take ? '国际音标表 Plus 实录' : voiceRenderLabels[voicePreference.value];
+      voiceReadout.value = voiceRenderLabels.neural;
 
       return await new Promise<boolean>((resolve) => {
         node.onended = () => {
@@ -618,14 +681,14 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           if (liveVoice?.source === node) animatedPose.value = null;
           node.disconnect();
           gain.disconnect();
+          voiceBus?.dispose();
           if (liveVoice?.source === node) {
             liveVoice = null;
             phonation.value = null;
           }
           resolve(completedNaturally);
         };
-        if (take) node.start(0, take.start, take.end - take.start);
-        else node.start();
+        node.start();
       });
     } catch (error) {
       if (!signal.aborted) {
@@ -856,10 +919,10 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           cacheWaveform: false,
           signal: controller.signal,
           ...(mode === 'loop' ? { pitchAt: () => steadyF0 } : {}),
-          prewarmAudioUrl: exactRef && !showPhonationDemo.value ? '/prewarm/' + referenceSamples.value.a + '.mp3' : undefined,
+          prewarmAudioUrl: exactRef && !showPhonationDemo.value ? publicAssetUrl('/prewarm/' + referenceSamples.value.a + '.mp3') : undefined,
         });
         readout =
-          wb.engineStatus.value !== 'python-vtl'
+          wb.engineStatus.value !== 'python-vtl' && wb.engineStatus.value !== 'wasm-vtl'
             ? '预渲染稳态核循环'
             : settings.device === 'physical'
               ? voiceRenderLabels.physical
@@ -953,14 +1016,17 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       return await auditionSource(sourceSound.value);
     }
     if (side === 'B' && contrastIpa.value && session.exploreContrastAudio.value) {
-      if (contrastAudioScale.value !== sourceDurationScale.value) {
+      const voiceId = wb.activeVoiceId.value;
+      const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
+      const expectedBKey = buildSourceCacheKey(contrastIpa.value, sourceDurationScale.value, speaker);
+      if (contrastAudioCacheKey.value !== expectedBKey) {
         const ipa = contrastIpa.value;
         return await auditionSource({ ipa, phones: splitIpaToPhonemes(normalizeSourceIpa(ipa)) }, true, 'B');
       }
       return await playCachedBuffer(
         session.exploreContrastAudio.value,
         'B',
-        voiceRenderLabels[voicePreference.value],
+        voiceRenderLabels.neural,
       );
     }
     if (showRecordings.value) {
@@ -976,27 +1042,6 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     phonation.value = 'once';
     session.exploreKanshanMood.value = 'sway';
 
-    if (showPhonationDemo.value) {
-      try {
-        const audio = (loopAudio ??= new AudioContext());
-        await audio.resume();
-        const response = await fetch(side === 'A' ? modalAudio : breathyAudio, { signal: controller.signal });
-        if (!response.ok) throw new Error('试听资源不可用');
-        const decoded = await audio.decodeAudioData(await response.arrayBuffer());
-        if (seq !== soundSequence || controller.signal.aborted) return false;
-        voiceReadout.value = side === 'A' ? 'VTL 2.4 · 常态 [a]' : 'VTL 2.4 · 气声 [a̤]';
-        return await outputHeldAudio(decoded, 'once');
-      } catch {
-        if (!controller.signal.aborted && seq === soundSequence) {
-          phonation.value = null;
-          voiceReadout.value = '发声示例读取失败，请重试。';
-        }
-        return false;
-      } finally {
-        if (noteRequest === controller) noteRequest = null;
-      }
-    }
-
     try {
       const audio = (loopAudio ??= new AudioContext());
       await audio.resume();
@@ -1005,8 +1050,11 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       const pose = side === 'A' ? poseA.value : poseB.value;
       const extras = side === 'A' ? extrasA.value : extrasB.value;
       const rawCasePose = side === 'A' ? activeCase.value.poseA : activeCase.value.poseB;
-      const glottis = extractGlottisFromExplorePose(rawCasePose);
+      const glottis = showPhonationDemo.value
+        ? { ...(side === 'A' ? PHONATION_M27_ANCHORS.modal : PHONATION_M27_ANCHORS.breathy) }
+        : extractGlottisFromExplorePose(rawCasePose);
       const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
+      const sideTag = showPhonationDemo.value ? (side === 'A' ? '常态 [a]' : '气声 [a̤]') : `音 ${side}`;
 
       let buffer: AudioBuffer | null = null;
       let readout = '';
@@ -1020,7 +1068,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           const controls = tract2VoxControls(pose, glottis);
           const sound = await renderHeldVoice(audio, controls, 42, controller.signal, 10000);
           buffer = sound.buffer;
-          readout = `Tract2Vox-Lite · 音 ${side}`;
+          readout = `Tract2Vox-Lite · ${sideTag}`;
         } catch {
           if (controller.signal.aborted) return false;
         }
@@ -1035,9 +1083,9 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
           durationMs: 700,
           cacheWaveform: false,
           signal: controller.signal,
-          prewarmAudioUrl: '/prewarm/' + referenceSamples.value[side === 'A' ? 'a' : 'b'] + '.mp3',
+          prewarmAudioUrl: showPhonationDemo.value ? undefined : publicAssetUrl('/prewarm/' + referenceSamples.value[side === 'A' ? 'a' : 'b'] + '.mp3'),
         });
-        readout = `${voiceRenderLabels.physical} · 音 ${side}`;
+        readout = `${voiceRenderLabels.physical} · ${sideTag}`;
       }
       if (!buffer || seq !== soundSequence || controller.signal.aborted) {
         if (seq === soundSequence) phonation.value = null;
@@ -1133,13 +1181,17 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     recordingMethod,
     loadingRecordingTracks,
     recordingTracks,
+    hasBundledRecordingTracks: HAS_BUNDLED_RECORDING_TRACKS && HAS_PHYSICAL_RECORDING_TRACKS,
     sourceAudioScale,
     contrastAudioScale,
+    sourceAudioCacheKey,
+    contrastAudioCacheKey,
     recordingTimeSec,
     ensureRecordingTracks,
     setRecordingMethod,
     initRecordingPreference,
     stopPhonation,
+    resetRecordingPreview,
     seekRecording,
     auditionRecordings,
     auditionRecordingsAlternate,

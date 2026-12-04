@@ -13,9 +13,10 @@ export const exploreLabel = '知乎探索';
 export const ExploreWorkspace = defineAsyncComponent(() => import('./ExploreLabView.vue'));
 export const editionGuideModule = EXPLORE_GUIDE_MODULE;
 export const editionTourDefinition = EXPLORE_TOUR_DEFINITION;
-export const editionDisplayLabel = '知乎黑客松参赛版（含探索实验室与赛事素材）';
-export const editionIsolationNote = '同一套前端与内核代码通过构建时别名 @vocalcut/edition 输出开源版与知乎黑客松参赛版两个构建产物：开源版面向通用科研与发音卡导出，参赛版额外提供知乎探索首屏与刘看山互动展示，两版共享全部声学核心、发音卡工坊与本地引擎。';
-export const editionCorpusBoundary = '第三方公开语料不随仓再分发原音频；知乎与刘看山素材仅限参赛版展示，登记于 DISCLOSURE.md。';
+export const editionDisplayLabel = '知乎社区版（含知乎探索实验室与社区互动素材）';
+export const webNoticeSubtitle = '知乎社区网页版';
+export const editionIsolationNote = '同一套前端与内核代码通过构建时别名 @vocalcut/edition 输出开源标准版与知乎社区版两个构建产物：开源标准版面向通用科研与发音卡导出，知乎社区版在保留首页入口的同时额外提供知乎探索实验室与刘看山互动展示，两版共享全部声学核心、发音卡工坊与本地引擎。';
+export const editionCorpusBoundary = '第三方公开语料不随仓再分发原音频；知乎与刘看山素材仅限知乎社区版展示，登记于 DISCLOSURE.md。';
 export const cardOptions: CardOptions = {
   ...brandedCard,
   stickers: { name: '刘看山', items: KANSHAN_STICKER_CATALOG, resolveFrame: resolveKanshanStickerFrame },
@@ -25,7 +26,7 @@ export const editionReferences: MethodReference[] = [
     id: 'SRC-KATEX', title: 'KaTeX', modules: ['知乎探索'], importance: 72.5, acknowledgement_group: 'software',
     authors: 'KaTeX contributors', license: 'MIT', urls: { repository: 'https://github.com/KaTeX/KaTeX' },
     citation: 'KATEX CONTRIBUTORS. KaTeX[CP/OL]. https://github.com/KaTeX/KaTeX.',
-    reference_note: '参赛版用于知乎内容与刘看山对话中的公式排版。',
+    reference_note: '知乎社区版用于知乎内容与刘看山对话中的公式排版。',
   },
   {
     id: 'ASSET-ZHIHU-KANSHAN-S3',

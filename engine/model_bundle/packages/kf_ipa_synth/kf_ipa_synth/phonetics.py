@@ -284,6 +284,8 @@ _SPACING_DIACRITIC_EQUIV: Dict[str, str] = {
     "\u0351": "\u031c",  # Combining left half ring above -> less rounded
     "˘": "\u0306",    # Extra-short (spacing -> combining breve)
     "\u0311": "\u032f",  # Combining inverted breve above -> non-syllabic
+    "˚": "\u0325",     # Spacing ring above -> voiceless
+    "ˬ": "\u032c",     # Modifier letter voicing -> voiced
     "g": "ɡ",         # ASCII g -> IPA U+0261
 }
 
@@ -338,6 +340,64 @@ _UVULAR_BASES = {"q", "ɢ", "ɴ", "ʀ", "χ", "ʁ", "ʛ", "qχ", "ɢʁ"}
 _PHARYNGEAL_BASES = {"ħ", "ʕ", "ʜ", "ʢ", "ʡ", "ʡħ", "ʡʕ"}
 _GLOTTAL_BASES = {"h", "ɦ", "ʔ"}
 _VELAR_BASES = {"k", "ɡ", "g", "ŋ", "x", "ɣ", "ɰ", "ʟ", "ɠ", "w", "ʍ", "kx", "ɡɣ", "ɧ"}
+
+
+_VOICELESS_TO_VOICED: Dict[str, str] = {
+    "p": "b", "t": "d", "ʈ": "ɖ", "ȶ": "ȡ", "c": "ɟ", "k": "ɡ", "q": "ɢ",
+    "ɸ": "β", "f": "v", "θ": "ð", "s": "z", "ʃ": "ʒ", "ʂ": "ʐ", "ɕ": "ʑ",
+    "ç": "ʝ", "x": "ɣ", "χ": "ʁ", "ħ": "ʕ", "ʜ": "ʢ", "h": "ɦ", "ɬ": "ɮ", "ʍ": "w",
+}
+_VOICED_TO_VOICELESS: Dict[str, str] = {v: k for k, v in _VOICELESS_TO_VOICED.items()}
+_VOICED_TO_VOICELESS["g"] = "k"
+
+
+def resolve_voicing_counterpart(ipa_sym: str) -> str:
+    """Resolve ``◌̬`` on voiceless consonants to voiced counterparts (e.g. ``t̬`` -> ``d``)
+    and ``◌̥``/``◌̊`` on voiced obstruents to voiceless counterparts (e.g. ``d̥`` -> ``t``).
+
+    Invalid applications (``◌̬`` on voiced/vowel/``ʔ``, ``◌̥`` on voiceless consonant) strip the
+    ineffective diacritic; devoiced sonorants/vowels (``m̥``, ``ŋ̊``, ``l̥``, ``r̥``, ``i̥``) stay unchanged.
+    """
+    raw = (ipa_sym or "").strip()
+    if not raw:
+        return raw
+    s = _canonicalize_ipa_input(raw)
+    has_voiceless = ("\u0325" in s) or ("\u030a" in s)
+    has_voiced = "\u032c" in s
+    if has_voiceless == has_voiced:
+        return raw
+
+    base = _IPA_DIACRITIC_RE.sub("", s.replace("͡", "").replace("͜", ""))
+    if not base:
+        return raw
+
+    if has_voiced:
+        base_chars = list(base)
+        info = _classify_ipa_for_diacritics(base)
+        is_valid_voiceless_target = (
+            info["kind"] == "consonant"
+            and not bool(info["is_glottal_stop"])
+            and not bool(info["voiced"])
+            and "ʔ" not in base_chars
+            and all(ch in _VOICELESS_TO_VOICED or ch == "ʡ" for ch in base_chars)
+            and any(ch in _VOICELESS_TO_VOICED for ch in base_chars)
+        )
+        if is_valid_voiceless_target:
+            mapped = "".join("" if ch == "\u032c" else _VOICELESS_TO_VOICED.get(ch, ch) for ch in s)
+            return unicodedata.normalize("NFC", mapped)
+        return unicodedata.normalize("NFC", s.replace("\u032c", ""))
+
+    base_chars = list(base)
+    if all(ch in _VOICED_TO_VOICELESS for ch in base_chars):
+        mapped = "".join(
+            "" if ch in ("\u0325", "\u030a") else _VOICED_TO_VOICELESS.get(ch, ch)
+            for ch in s
+        )
+        return unicodedata.normalize("NFC", mapped)
+    info = _classify_ipa_for_diacritics(base)
+    if info["kind"] == "consonant" and not bool(info["voiced"]):
+        return unicodedata.normalize("NFC", s.replace("\u0325", "").replace("\u030a", ""))
+    return raw
 
 
 def strip_ipa_diacritics(sym: str) -> str:
@@ -498,7 +558,15 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
 
     has_voiceless = ("\u0325" in s) or ("\u030a" in s)
     has_voiced = "\u032c" in s
-    eff_voiced = False if (has_voiceless and not has_voiced) else (True if has_voiced else base_voiced)
+    eff_voiced = (
+        False
+        if (has_voiceless and not has_voiced)
+        else (
+            True
+            if (has_voiced and not has_voiceless and not is_glottal_stop and not base_voiced and kind == "consonant")
+            else base_voiced
+        )
+    )
 
     # --- A. Mutual-exclusion conflicts ---
     mutex_pairs = [
@@ -583,9 +651,13 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
         errors.append(f"[{s}] 非法组合：清音 [{base}] 无声带周期振动，不能叠加{bad}（除非先浊化）")
         ignored.update({"\u0324", "\u0330"})
 
-    if has_voiced and is_glottal_stop:
-        errors.append(f"[{s}] 非法组合：喉塞音 [ʔ] 声门完全闭合，不能加浊化(̬)")
-        ignored.add("\u032c")
+    if has_voiced:
+        if is_glottal_stop:
+            errors.append(f"[{s}] 非法组合：喉塞音 [ʔ] 声门完全闭合，不能加浊化(̬)")
+            ignored.add("\u032c")
+        elif kind != "consonant":
+            errors.append(f"[{s}] 非法组合：浊化(̬)仅适用于清辅音，不适用于 [{base}]")
+            ignored.add("\u032c")
 
     has_syllabic = ("\u0329" in s) or ("\u030d" in s)
     if has_syllabic:  # syllabic (̩ / ̍)
@@ -650,9 +722,11 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
         else:
             warnings.append(f"[{s}] 标写提示：卷舌化(˞)规范用于元音（如 ə˞/a˞），用于辅音 [{base}] 时将按舌尖后卷次调音近似")
     if has_voiceless and not base_voiced and not has_voiced:
-        warnings.append(f"[{s}] 冗余提示：[{base}] 本身已为清音")
-    if has_voiced and base_voiced and not has_voiceless:
-        warnings.append(f"[{s}] 冗余提示：[{base}] 本身已为浊音")
+        warnings.append(f"[{s}] 冗余提示：[{base}] 本身已为清音，清化(̥/̊)仅对浊音有效")
+        ignored.update({"\u0325", "\u030a"})
+    if has_voiced and base_voiced and kind == "consonant" and not has_voiceless:
+        warnings.append(f"[{s}] 冗余提示：[{base}] 本身已为浊辅音，浊化(̬)仅对清辅音有效")
+        ignored.add("\u032c")
     if has_voiceless and bool(info["is_sonorant"]) and kind == "consonant":
         warnings.append(f"[{s}] 声学提示：清化响音/清鼻音（如 m̥/n̥/l̥）当前以声门外展清化近似，精细气动摩擦特征建议后续单独录样标定")
     if (("ʼ" in s and "ʼ" not in ignored) or bool(info["is_non_pulmonic"])):
@@ -1404,7 +1478,14 @@ def _resolve_ipa_spec(sym: str) -> Optional[Dict[str, float]]:
     if exact is not None:
         return exact
 
-    # 2. Strip tie/length/stress marks and retry exact hit (catches d͡ʑ, p͡ɸ, ʡ͡ʕ verbatim!)
+    # 2. Resolve obstruent voicing/devoicing counterparts before fallback lookup
+    eff_s = resolve_voicing_counterpart(s)
+    if eff_s != s:
+        counterpart_spec = _resolve_ipa_spec(eff_s)
+        if counterpart_spec is not None:
+            return counterpart_spec
+
+    # 3. Strip tie/length/stress marks and retry exact hit (catches d͡ʑ, p͡ɸ, ʡ͡ʕ verbatim!)
     clean = s.replace("ː", "").replace("ˑ", "").replace("͡", "").replace("͜", "").replace("ˈ", "").replace("ˌ", "")
     hit_clean = _IPA_SPECS.get(clean)
     if hit_clean is not None:
@@ -1765,6 +1846,12 @@ def _resolve_ipa_spec_32(sym: str) -> Optional[Dict[str, float]]:
     exact = _lookup_base_spec_32(s)
     if exact is not None:
         return exact
+
+    eff_s = resolve_voicing_counterpart(s)
+    if eff_s != s:
+        counterpart_spec = _resolve_ipa_spec_32(eff_s)
+        if counterpart_spec is not None:
+            return counterpart_spec
 
     clean = s.replace("ː", "").replace("ˑ", "").replace("͡", "").replace("͜", "").replace("ˈ", "").replace("ˌ", "")
     hit_clean = _lookup_base_spec_32(clean)
@@ -2917,6 +3004,7 @@ __all__ = [
     "parse_praat_textgrid_tiers",
     "parse_timit_phn",
     "parse_usctimit_trans",
+    "resolve_voicing_counterpart",
     "strip_ipa_diacritics",
     "validate_ipa_diacritics",
 ]

@@ -3,8 +3,11 @@ import { computed, ref, useId } from 'vue';
 import { DEEPSEEK_API_BASE, isDeepSeekApiBase } from '@/data/deepseek';
 import { useWorkbenchStore } from '@/stores/workbench';
 
+const props = defineProps<{
+  externalMode?: boolean;
+}>();
 const store = useWorkbenchStore();
-const emit = defineEmits<{ saved: [] }>();
+const emit = defineEmits<{ saved: []; choosePreset: [url: string] }>();
 const base = ref(store.aiToolsBaseUrl.value);
 const model = ref(store.aiToolsModel.value);
 const key = ref(store.aiToolsApiKey.value);
@@ -20,6 +23,7 @@ const presets = [
 ];
 
 function choose(baseUrl: string) {
+  emit('choosePreset', baseUrl);
   if (base.value === baseUrl) return;
   base.value = baseUrl;
   key.value = '';
@@ -57,30 +61,50 @@ function forget() {
 </script>
 
 <template>
-  <form class="model-config" @submit.prevent="save">
+  <div class="model-config-wrap">
     <div class="config-presets seg" aria-label="模型服务商">
-      <button v-for="item in presets" :key="item.name" type="button" :class="{ active: item.url ? base === item.url : !presets.some(p => p.url && p.url === base) }" @click="choose(item.url)">{{ item.name }}</button>
+      <button
+        v-for="item in presets.slice(0, 2)"
+        :key="item.name"
+        type="button"
+        :class="{ active: !props.externalMode && base === item.url }"
+        @click="choose(item.url)"
+      >
+        {{ item.name }}
+      </button>
+      <slot name="before-custom" />
+      <button
+        type="button"
+        :class="{ active: !props.externalMode && !presets.some(p => p.url && p.url === base) }"
+        @click="choose(presets[2].url)"
+      >
+        {{ presets[2].name }}
+      </button>
     </div>
-    <label>服务地址 <input v-model="base" class="inp mono" type="url" autocomplete="off" required placeholder="https://…/v1" @input="key = ''" /></label>
-    <label>模型 ID <input v-model="model" class="inp mono" autocomplete="off" :required="!isDeepSeek" :placeholder="isDeepSeek ? deepSeekChatModel : '填写平台提供的模型 ID'" /></label>
-    <label>API Key <input v-model="key" class="inp mono" type="password" autocomplete="off" spellcheck="false" required placeholder="输入此服务的 API Key" /></label>
-    <label class="asr-option">
-      <input v-model="deepSeekAsr" type="checkbox" :disabled="!isDeepSeek" :aria-describedby="asrHelpId" />
-      用 DeepSeek 自动识别声道重建的参考文本
-    </label>
-    <p :id="asrHelpId">{{ isDeepSeek
-      ? '启用后，点击「自动识别文本」会将当前录音发送给 DeepSeek，按音频时长计费。'
-      : '选择 DeepSeek 并填写 API Key 即可启用云端语音识别。' }}</p>
-    <p>支持 Chat Completions 兼容接口。密钥仅保留在当前页面内存中，刷新后需要重新输入。</p>
-    <p v-if="error" class="config-error" role="alert">{{ error }}</p>
-    <div class="config-actions">
-      <button class="btn primary sm" type="submit">保存配置</button>
-      <button v-if="store.aiToolsApiKey.value" class="btn sm" type="button" @click="forget">清除密钥</button>
-    </div>
-  </form>
+    <slot v-if="props.externalMode" name="external-panel" />
+    <form v-else class="model-config" @submit.prevent="save">
+      <label>服务地址 <input v-model="base" class="inp mono" type="url" autocomplete="off" required placeholder="https://…/v1" @input="key = ''" /></label>
+      <label>模型 ID <input v-model="model" class="inp mono" autocomplete="off" :required="!isDeepSeek" :placeholder="isDeepSeek ? deepSeekChatModel : '填写平台提供的模型 ID'" /></label>
+      <label>API Key <input v-model="key" class="inp mono" type="password" autocomplete="off" spellcheck="false" required placeholder="输入此服务的 API Key" /></label>
+      <label class="asr-option">
+        <input v-model="deepSeekAsr" type="checkbox" :disabled="!isDeepSeek" :aria-describedby="asrHelpId" />
+        用 DeepSeek 自动识别声道重建的参考文本
+      </label>
+      <p :id="asrHelpId">{{ isDeepSeek
+        ? '启用后，点击「自动识别文本」会将当前录音发送给 DeepSeek，按音频时长计费。'
+        : '选择 DeepSeek 并填写 API Key 即可启用云端语音识别。' }}</p>
+      <p>支持 Chat Completions 兼容接口。密钥仅保留在当前页面内存中，刷新后需要重新输入。</p>
+      <p v-if="error" class="config-error" role="alert">{{ error }}</p>
+      <div class="config-actions">
+        <button class="btn primary sm" type="submit">保存配置</button>
+        <button v-if="store.aiToolsApiKey.value" class="btn sm" type="button" @click="forget">清除密钥</button>
+      </div>
+    </form>
+  </div>
 </template>
 <style scoped>
-.model-config { display:grid; gap:12px; width:100%; max-width:480px; color:var(--text); }
+.model-config-wrap { display:grid; gap:12px; width:100%; max-width:480px; color:var(--text); }
+.model-config { display:grid; gap:12px; width:100%; color:var(--text); }
 .config-presets { justify-self:start; }
 .model-config label { display:grid; gap:5px; font-weight:600; font-size:0.916667rem; }
 .model-config input { width:100%; min-width:0; height:32px; font-weight:400; }

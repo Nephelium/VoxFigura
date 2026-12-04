@@ -928,12 +928,13 @@ function buildMixerChart(t: ChartThemeTokens): EChartsCoreOption {
       axisLabel: { color: t.muted, fontSize: 12, interval: 0 },
     },
     yAxis: [
-      { type: 'value', name: 'RA / SHIM (%)', max: 110, nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12, formatter: '{value}%' }, splitLine: { lineStyle: { color: t.gridLine } } },
+      { type: 'value', name: 'RA / REG / ASP_G (%)', max: 110, nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12, formatter: '{value}%' }, splitLine: { lineStyle: { color: t.gridLine } } },
       { type: 'value', name: 'CA (cm²)', max: 0.18, nameTextStyle: { color: t.muted, fontSize: 12 }, axisLabel: { color: t.muted, fontSize: 12 }, splitLine: { show: false } },
     ],
     series: [
-      { name: '周期振幅 RA (%)', type: 'bar', barMaxWidth: 26, itemStyle: { color: t.series[1], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.raPct) },
-      { name: '振幅微扰 SHIM (%)', type: 'bar', barMaxWidth: 26, itemStyle: { color: t.series[6], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.shimPct) },
+      { name: '周期振幅 RA (%)', type: 'bar', barMaxWidth: 22, itemStyle: { color: t.series[1], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.raPct) },
+      { name: '声区 REG (%)', type: 'bar', barMaxWidth: 22, itemStyle: { color: t.series[3], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.regPct ?? 0) },
+      { name: '气声噪声 ASP_G (%)', type: 'bar', barMaxWidth: 22, itemStyle: { color: t.series[6], borderRadius: [4, 4, 0, 0] }, data: m.regimes.map((r) => r.aspGPct ?? 0) },
       { name: '后裂隙 CA (cm²)', type: 'line', yAxisIndex: 1, smooth: false, symbol: 'circle', symbolSize: 9, lineStyle: { width: 2.5, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: m.regimes.map((r) => r.caCm2) },
     ],
   };
@@ -1344,7 +1345,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           <TechChart
             title="反演恢复的 50 Hz 舌体前后 (TCX)、唇距 (LD) 与 F0 轨迹"
             subtitle="真实语料语音反演轨迹"
-            badge="50 Hz M27"
+            badge="50 Hz M33"
             :height="280"
             :option-builder="buildM27TrajectoryChart"
           />
@@ -1389,14 +1390,14 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           >
             <strong>{{ playingKey === r.presetId ? '播放中 · ' : '' }}{{ r.label }}</strong>
             <span class="mono demo-cell-meta">PR {{ r.prPa }} Pa · CA {{ r.caCm2 }} · RA {{ r.raPct }}%</span>
-            <span class="mono demo-cell-meta">F0 {{ r.f0ShiftSt >= 0 ? '+' : '' }}{{ r.f0ShiftSt }} st · {{ r.synthMs }} ms</span>
+            <span class="mono demo-cell-meta">{{ r.regPct !== undefined ? `REG ${r.regPct}% · ASP ${r.aspGPct ?? 0}% · ` : '' }}F0 {{ r.f0ShiftSt >= 0 ? '+' : '' }}{{ r.f0ShiftSt }} st · {{ r.synthMs }} ms</span>
             <span class="demo-cell-desc">{{ r.note }}</span>
           </button>
         </div>
         <TechChart
           :title="mixerChartTab === 'gate'
             ? '真实语音 50 Hz 带声软门控 (voiced_gate) 与实际生效调制权重 w_eff(t)'
-            : '代表 5 档发声类型预设 9 维声源参数对照（全部 14+2 档已激活）'"
+            : '代表 5 档发声类型预设 M33 14 维声源参数对照（全部 13+3 档已激活）'"
           :subtitle="mixerChartTab === 'gate'
             ? '由 /api/models/voice-morph 现场反演输出，清辅音与句内停顿处自动降权防失真'
             : '点击上方任意预设卡片即时试听同一真人诗句的时变调制成品'"

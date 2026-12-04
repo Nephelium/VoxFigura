@@ -116,6 +116,13 @@ class RealtimeM27Service:
         self._preset_cache_mtime_ns: Optional[int] = None
         self._preset_cache: Optional[Dict[str, Dict[str, Any]]] = None
 
+    def invalidate_model_caches(self) -> None:
+        """Clear cached realtime speaker embeddings after local model hot-swap."""
+        with self._lock:
+            self._spk_cache.clear()
+            self._spk_f0_cache.clear()
+            self._default_spk = None
+
     def _get_phonation_presets(self) -> Dict[str, Dict[str, Any]]:
         """Load built-in + custom VoQS phonation presets (mtime-cached, pure NumPy)."""
         ensure_pure_numpy_imports()

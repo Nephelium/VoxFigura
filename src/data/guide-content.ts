@@ -156,15 +156,15 @@ export const GUIDE_SYSTEM_OVERVIEW: GuideAppendixSection = {
   bullets: [
     {
       head: '两条科研与创作起点',
-      body: '可以从文本或国际音标出发（语音合成以顶栏直载与按需语料抽屉、全高音素替换板、2D/3D 声道剖面与方案 A 19 维精调侧栏、默认全展开四联声学分析及 100% 通栏多轨时间轴为核心，支持中英日/IPA/VoQS 编译、插入/删除/平移音素、F0 语调与平调切换及送编曲定音、个人词典、录音降噪与 Vox2Align-Lite v2 内联声道重建对齐 → 国际音标表 Plus 查阅 655 条目、派生构型方案并精修 308 项实录目标帧 → 发音字典管理维护三层词典、音节胶囊连编、双画布方言调型与非递归变调规则 → 连续统 / 编曲 / 剪辑），也可以从实录音频或乐谱出发（声道动态重建完成波形弹窗裁剪与降噪、本地/在线转写与 Vox2Align-Lite v2 严式窄标对齐、50 Hz 33 维 M33 物理声道反演与 9 轨参数巡检、无损同步剪切、16 kHz 实时滑窗试听、实时音色与发声预设热切换或三维透视人头重建 → 发声调音台以 M33 14 维声门源直调与 20 维声道分组混合执行单人时变 VoQS 调制、双人 9 轨器官/韵律/音色移植、24 kHz V3.2-Clean-HNM 直出及 12 项声学参数对比，或将真人轨迹及 MIDI / VSQX / SVP 与五种简谱导入编曲台改音高演唱与配词，再送入剪辑做声音迁移、按文字切分与成片导出）。',
+      body: '可以从文本或国际音标出发（语音合成以顶栏直载与按需语料抽屉、音素替换板、2D/3D 声道剖面与 19 维「精调参数」侧栏、四联声学分析及通栏多轨时间轴为核心，支持中英日/IPA/VoQS 编译、插入/删除/平移音素、F0 语调与平调切换及送编曲定音、个人词典、录音降噪与 Vox2Align-Lite v2 内联声道重建对齐 → 国际音标表 Plus 查阅 655 条目、派生构型方案并精修 308 项实录目标帧 → 发音字典管理维护三层词典、音节胶囊连编、双画布方言调型与非递归变调规则 → 连续统 / 编曲 / 剪辑），也可以从实录音频或乐谱出发（声道动态重建完成波形弹窗裁剪与降噪、本地/在线转写与 Vox2Align-Lite v2 严式窄标对齐、50 Hz 33 维 M33 物理声道反演与 9 轨参数巡检、无损同步剪切、16 kHz 实时滑窗试听、实时音色与发声预设热切换或三维透视人头重建 → 发声调音台以 M33 14 维声门源直调与 20 维声道分组混合执行单人时变 VoQS 调制、双人 9 轨器官/韵律/音色移植、24 kHz V5-Hybrid-TD-FIR 直出及 12 项声学参数对比，或将真人轨迹及 MIDI / VSQX / SVP 与五种简谱导入编曲台改音高演唱与配词，再送入剪辑做声音迁移、按文字切分与成片导出）。',
     },
     {
       head: '双通道声源、多记谱法与跨页发音卡制图协同',
-      body: '所有合成与重建页面均支持在 VTL 2.4 物理声管合成（48 kHz）与 Tract2Vox-Lite 神经声码器（M33 24 kHz V3.2-Clean-HNM 物理门控谐波/噪声双流声码器，支持 Vox2Spk-v3 跨发声态解耦 512 维声纹：标准离线合成与连续统导出重采样至 48 kHz 高保真输出，发声调音台 24 kHz 直出，声道动态重建实时滑窗流按 16 kHz 低延迟推送）间即时对听；编曲台内置 JE 谱及 4 种开源简谱 DSL，统一采用《...》单字包裹与带字内联写法，与 AI 助手 compile_score 工具无缝互通；任意页面产生的声道、声门、共振峰、语谱、重建、调音、连续统、方言、编曲与剪辑实时快照均可一键汇入发音卡排版与导出工坊，自由嵌套拼排导出高清图或音画卡片。',
+      body: '所有合成与重建页面均支持在 VTL 2.4 物理声管合成（48 kHz）与 Tract2Vox-Lite 神经声码器（M33 24 kHz V5-Hybrid-TD-FIR 混合时域声码器，支持 Vox2Spk-v3 跨发声态解耦 512 维声纹：标准离线合成与连续统导出重采样至 48 kHz 高保真输出，发声调音台 24 kHz 直出，声道动态重建实时滑窗流按 16 kHz 低延迟推送）间即时对听；编曲台内置 JE 谱及 4 种开源简谱 DSL，统一采用《...》单字包裹与带字内联写法，与 AI 助手 compile_score 工具无缝互通；任意页面产生的声道、声门、共振峰、语谱、重建、调音、连续统、方言、编曲与剪辑实时快照均可一键汇入发音卡排版与导出工坊，自由嵌套拼排导出高清图或音画卡片。',
     },
     {
-      head: '零大图负担、纯矢量图示与实时交互沙盒',
-      body: '本说明书完全摒弃高体积截图与静态图片，全部图示均以纯矢量 SVG、ECharts 参数曲线、结构蓝图代码框或复用真实渲染内核的交互沙盒呈现；本机实时演算与沙盒结果自动写入浏览器 IndexedDB 缓存，既保持安装包精巧，也可随时免重算复看。',
+      head: '纯矢量交互图示与实时演算沙盒',
+      body: '本说明书采用纯矢量图示、参数曲线、结构蓝图与复用真实渲染内核的交互沙盒呈现原理与操作；本机实时演算与沙盒结果自动写入浏览器 IndexedDB 缓存，随时可免重算复看。',
     },
   ],
 };
@@ -200,6 +200,7 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
         headers: ['语法类型', '合法输入示例', '解析与合成行为说明'],
         rows: [
           ['中英日混排 + 内联 IPA', '今天天气真好 [tɕin˥˥ tʰjɛn˥˥] hello 今日は', '中文走内置注音方案，英语查 CMUdict，日语走声调词典，方括号内直走 IPA 解析，均由 Text2Prosody-Lite v3（覆盖中/英/日/韩/阿/波斯及严式 IPA 含 is_long 长音对比）预测韵律'],
+          ['中文方括号语种韵律标签', '【中文】[tɕin tʰjɛn] 【英语】[ˈnɔ.məl] 【日语】[sa.ku.ɾa]', '支持【中文】【普通话】【英语】【日语】【韩语】【阿拉伯语】【波斯语】【粤语】【西语】【IPA】【自动】等，标签本身不发音，切换后续文本与音标的韵律语言模型（支持跨 VoQS 花括号延续）'],
           ['日语高低核手标 + 神经韵律', 'あ＼め / 橋(2) / 桜(0) / こころ(LHL)', '降核符（\\ ＼ ↘ ꜜ）、数字型 (0/1/2) 或逐拍高低串 (L/H/H↘) 覆盖词典定核，再由 Text2Prosody-Lite v3 原生东京音高重音预测自然音素时长与连续 F0'],
           ['五度调号 / 上标数字', '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩] 或 ma⁵⁵ ma²¹⁴', '按五度制音域折算为相对半音/Hz 基频目标曲线，支持半三声 ˨˩'],
           ['VoQS 单层标量度', '{1V̤ 轻度气声 1V̤} / {3V̰ 强嘎裂 3V̰}', '1 = 35% 混合，2 = 70%（省略数字默认），3 = 100% 完全切换至实录声门锚点'],
@@ -218,7 +219,7 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
     nav: '本地 ONNX 装载与换模',
     code: 'REF-02 · ONNX HOT-PLUG',
     title: '本地轻量化模型矩阵（VoxFigura Core 1.0.0 M33 · 9 项核心纯 ONNX）热插拔与外置换模',
-    lead: '本地默认启用 9 项核心纯 ONNX 模型（总计约 80.27 M 参数、159.33 MiB，零 PyTorch 运行时依赖）：Vox2Tract-Lite、Vox2Align-Lite v2、Tract2Vox-Lite、Vox2Spk-Lite、IPA2Tract-Lite、Text2Prosody-Lite、Tract2Area-Proxy、DPDFNet 与 SwiftF0。可在「设置 → 声学引擎与模型」页面实时控制装载、卸载、目录扫描与自定义权重热替换。',
+    lead: '本地默认启用 9 项核心纯 ONNX 模型（总计约 80.27 M 参数、159.34 MiB，零 PyTorch 运行时依赖）：Vox2Tract-Lite、Vox2Align-Lite v2、Tract2Vox-Lite、Vox2Spk-Lite、IPA2Tract-Lite、Text2Prosody-Lite、Tract2Area-Proxy、DPDFNet 与 SwiftF0。可在「设置 → 声学引擎与模型」页面实时控制装载、卸载、目录扫描与自定义权重热替换。',
     actionButton: { label: '直接打开「声学引擎与模型」矩阵', overlay: 'settings', settingsTab: 'engine' },
     bullets: [
       {
@@ -227,7 +228,7 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
       },
       {
         head: '9 项默认分工、单槽「换模」与方言对齐扩展',
-        body: 'Vox2Align-Lite v2（252 词表严式窄标多语种对齐 + 无文本盲测标音，TIMIT 边界 MAE 8.33 ms）现已作为默认启用的核心模块负责多语种强制对齐与静音门控；点击任意模型卡片上的「换模」按钮可上传自训方言或特定语种 .onnx 权重（网页上传上限 64 MiB；「从文件夹装载」支持本地路径或目录选择，最高支持 256 MiB）。',
+        body: 'Vox2Align-Lite v2（252 词表严式窄标多语种对齐 + 无文本盲测标音，TIMIT 边界 MAE 8.33 ms）负责多语种强制对齐与静音门控；点击任意模型卡片上的「换模」按钮可上传自训方言或特定语种 .onnx 权重（网页上传上限 64 MiB；「从文件夹装载」支持本地路径或目录选择，最高支持 256 MiB）。',
       },
       {
         head: '一键恢复内置与优雅降级',
@@ -254,7 +255,7 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
       },
       {
         head: '工程、乐谱、词典、音频、卡片、字幕与成片的导出格式',
-        body: '语音合成与编曲右上角「导出」支持 .vcproj 工程、多轨标准 .mid / VOCALOID .vsqx / Synthesizer V .svp（编曲）、合奏或分轨 WAV/MP3（48 kHz 高保真输出）、Praat .TextGrid、Praat .PitchTier，以及 50 Hz 时间序列、音段等分和单帧 CSV；编曲亦支持双向导入 .mid/.midi、.vsqx 与 .svp。声道动态重建支持导出校正后的 Praat .TextGrid、将播放头线性插值 19 维构型写入可编辑国际音标方案，以及将音频与 50 Hz 物理轨迹直传标注、调音台、编曲、剪辑与连续统。发声调音台支持 M33 24 kHz V3.2-Clean-HNM 神经直出无损 WAV（或物理 48 kHz WAV）、选区 12 项发声声学指标（H1*−H2* / CPP / HNR / 谱倾斜）UTF-8 CSV 与裁剪同步 Praat .TextGrid 导出。发音字典管理支持 CSV/TSV UTF-8 词表映射导入与个人字典 / 方言字典 JSON（vocalcut.dialect/1，含自定义 19 维构型套装）整包交换。国际音标表 Plus 支持单条与全库参考录音 ZIP 导出（含按人工 TextGrid 对齐的原录音 WAV、TextGrid、重建音 WAV、50 Hz 轨迹 JSON、manifest.json 与可选声带频闪 MP4）。声道连续统支持一键导出完整感知刺激包 ZIP（全部 WAV + manifest.json + UTF-8 BOM acoustic_table.csv）、0.22 s 间隔拼接序列 WAV、单格 WAV、跟随视口的 WebM 声道动画视频及纯参数 JSON。发音卡排版与导出工坊支持 360–3840 px 自定义与 6 档常用比例、递归嵌套分栏与所见即所得留白保留、浏览器端高清 PNG 下载与一键复制至剪贴板，以及通过本地代理分批编码导出 MP4（H.264 24/30 fps，偶像素对齐，可选 48 kHz AAC 同步音轨，450 帧/15 s 上限）和 GIF（12/15/20 fps 无声两遍调色板动图），且支持本机常用方案持久化与实机样片零重复保存。剪辑导出支持 MP4（H.264 30/60 fps）与 WebM 成片视频、48 kHz 序列总混音（WAV / FLAC / MP3 / M4A）、媒体库单音频多格式转码导出及多轨 SRT / ASS 双行歌词音标字幕。',
+        body: '语音合成与编曲右上角「导出」支持 .vcproj 工程、多轨标准 .mid / VOCALOID .vsqx / Synthesizer V .svp（编曲）、合奏或分轨 WAV/MP3（48 kHz 高保真输出）、Praat .TextGrid、Praat .PitchTier，以及 50 Hz 时间序列、音段等分和单帧 CSV；编曲亦支持双向导入 .mid/.midi、.vsqx 与 .svp。声道动态重建支持导出校正后的 Praat .TextGrid、将播放头线性插值 19 维构型写入可编辑国际音标方案，以及将音频与 50 Hz 物理轨迹直传标注、调音台、编曲、剪辑与连续统。发声调音台支持 M33 24 kHz V5-Hybrid-TD-FIR 神经直出无损 WAV（或物理 48 kHz WAV）、选区 12 项发声声学指标（H1*−H2* / CPP / HNR / 谱倾斜）UTF-8 CSV 与裁剪同步 Praat .TextGrid 导出。发音字典管理支持 CSV/TSV UTF-8 词表映射导入与个人字典 / 方言字典 JSON（vocalcut.dialect/1，含自定义 19 维构型套装）整包交换。国际音标表 Plus 支持单条与全库参考录音 ZIP 导出（含按人工 TextGrid 对齐的原录音 WAV、TextGrid、重建音 WAV、50 Hz 轨迹 JSON、manifest.json 与可选声带频闪 MP4）。声道连续统支持一键导出完整感知刺激包 ZIP（全部 WAV + manifest.json + UTF-8 BOM acoustic_table.csv）、0.22 s 间隔拼接序列 WAV、单格 WAV、跟随视口的 WebM 声道动画视频及纯参数 JSON。发音卡排版与导出工坊支持 360–3840 px 自定义与 6 档常用比例、递归嵌套分栏与所见即所得留白保留、浏览器端高清 PNG 下载与一键复制至剪贴板，以及通过本地代理分批编码导出 MP4（H.264 24/30 fps，偶像素对齐，可选 48 kHz AAC 同步音轨，450 帧/15 s 上限）和 GIF（12/15/20 fps 无声两遍调色板动图），且支持本机常用方案持久化与实机样片零重复保存。剪辑导出支持 MP4（H.264 30/60 fps）与 WebM 成片视频、48 kHz 序列总混音（WAV / FLAC / MP3 / M4A）、媒体库单音频多格式转码导出及多轨 SRT / ASS 双行歌词音标字幕。',
       },
     ],
   },

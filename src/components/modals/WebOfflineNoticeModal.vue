@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { APP_BRAND_NAME, APP_REPO_URL } from '@/data/app-branding';
+import { webNoticeSubtitle } from '@vocalcut/edition';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { startupBootCompleted } from '@/data/startup-splash';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -57,7 +58,7 @@ function dismiss(): void {
         <div class="p-head">
           <span class="web-offline-head">
             <img :src="workspaceIconUrl" width="22" height="22" alt="" class="web-offline-icon" />
-            <strong>{{ APP_BRAND_NAME }} · 网页版</strong>
+            <strong>{{ APP_BRAND_NAME }} · {{ webNoticeSubtitle }}</strong>
           </span>
           <button type="button" class="btn xs icon-only" title="关闭" @click="dismiss">
             <IconSvg name="close" :size="13" />

@@ -230,6 +230,21 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
         ),
         alt_inputs=(
             (
+                TensorSpec("m33_norm", 3, "tensor(float)", ((2, 33),)),
+                TensorSpec("f0_hz", 2, "tensor(float)"),
+                TensorSpec("voiced", 2, "tensor(float)"),
+                TensorSpec("spk_emb", 2, "tensor(float)", ((1, 512),)),
+                TensorSpec("exc_har", 2, "tensor(float)"),
+            ),
+            (
+                TensorSpec("m33_norm", 3, "tensor(float)", ((2, 33),)),
+                TensorSpec("f0_hz", 2, "tensor(float)"),
+                TensorSpec("voiced", 2, "tensor(float)"),
+                TensorSpec("spk_emb", 2, "tensor(float)", ((1, 512),)),
+                TensorSpec("exc_har", 3, "tensor(float)", ((1, 1),)),
+                TensorSpec("n_wb", 3, "tensor(float)", ((1, 1),)),
+            ),
+            (
                 TensorSpec("m27_norm", 3, "tensor(float)", ((2, 27),)),
                 TensorSpec("spk_seq", 3, "tensor(float)", ((2, 512),)),
                 TensorSpec("env_rand", 3, "tensor(float)", ((1, 2),)),
@@ -237,6 +252,13 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
             ),
         ),
         alt_outputs=(
+            (
+                TensorSpec("wav_har_24k", 2, "tensor(float)"),
+                TensorSpec("noise_log_mag", 3, "tensor(float)", ((1, 513),)),
+            ),
+            (
+                TensorSpec("wav_24k", 2, "tensor(float)"),
+            ),
             (
                 TensorSpec("log_mag", 3, "tensor(float)", ((1, 513),)),
                 TensorSpec("delta_cos", 3, "tensor(float)"),
@@ -250,7 +272,7 @@ MODEL_SLOTS: Tuple[ModelSlotSpec, ...] = (
             ),
         ),
         filename_patterns=("tract2vox", "vocoder", "hifigan"),
-        contract_summary="M33-24k: (B,T,33)+F0+spk(512)+exc(513,2T+1) -> 24 kHz Vocos 复频谱（支持 V3 双流噪声头，兼容 V2 与旧版 16k）",
+        contract_summary="M33-24k: 24 kHz 混合时域 FIR 声码器（兼容 V5 Conformer-Hybrid / V6 M27-HiFiGAN / V4 / V3 / 旧版 16k）",
     ),
     ModelSlotSpec(
         name="Vox2Spk-Lite",

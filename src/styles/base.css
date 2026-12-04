@@ -777,8 +777,8 @@ body.hide-splitters .gutter-h::after {
   display: flex;
   flex-direction: column;
   align-items: center;
-  padding: 10px 4px;
-  gap: 6px;
+  padding: 6px 4px;
+  gap: 2px;
   overflow-y: auto;
   overflow-x: hidden;
   scrollbar-width: none;
@@ -791,7 +791,7 @@ body.hide-splitters .gutter-h::after {
 .act-btn {
   position: relative;
   width: 60px;
-  padding: 7px 3px;
+  padding: 4px 3px;
   border: 1px solid transparent;
   border-radius: var(--r-ctrl);
   background: transparent;
@@ -800,10 +800,10 @@ body.hide-splitters .gutter-h::after {
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 3px;
+  gap: 2px;
   flex: none;
   font-size: 0.816667rem;
-  line-height: 1.18;
+  line-height: 1.14;
   text-align: center;
   transition: border-color 0.12s, transform 0.08s;
 }
@@ -813,7 +813,7 @@ body.hide-splitters .gutter-h::after {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  min-height: 2lh;
+  min-height: 1lh;
   max-width: 100%;
 }
 
@@ -838,8 +838,8 @@ body.hide-splitters .gutter-h::after {
   content: "";
   position: absolute;
   left: -4px;
-  top: 8px;
-  bottom: 8px;
+  top: 6px;
+  bottom: 6px;
   width: 3.5px;
   border-radius: 3px;
   background: var(--accent);

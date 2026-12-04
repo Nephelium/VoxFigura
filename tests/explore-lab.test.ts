@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { findMathSpans } from '@/editions/hackathon/explore-math';
 import { runKanshanChatTurn, type KanshanExploreSnapshot } from '@/editions/hackathon/kanshan-ai';
-import { buildSourcePronunciation } from '@/editions/hackathon/source-pronunciation';
+import { buildSourcePronunciation, formatSourceIpaForSynthesis } from '@/editions/hackathon/source-pronunciation';
 import {
   findSourceSounds,
   normalizeSourceIpa,
@@ -15,7 +15,7 @@ import {
 import { readZhihuAuthorIdentity, type ZhihuAuthorIdentity } from '@/editions/hackathon/zhihu-author-identity.mjs';
 import { hasBlockedKeyword, readZhihuKeywords, splitZhihuEntries } from '@/editions/hackathon/zhihu-keyword-preferences.mjs';
 import { ZHIHU_EXPLORE_KEYWORD_POOL } from '@/editions/hackathon/zhihu-keyword-pool.mjs';
-import { RANDOM_ZHIHU_KEYWORDS } from '@/editions/hackathon/cases';
+import { EXPLORE_CASES, RANDOM_ZHIHU_KEYWORDS } from '@/editions/hackathon/cases';
 import { createSearchJitterMap, rankAndDiversifyZhihuHits } from '@/editions/hackathon/zhihu-search-ranking';
 import suan from '@/editions/hackathon/recordings/suan.json';
 import swan from '@/editions/hackathon/recordings/swan.json';
@@ -27,9 +27,9 @@ afterEach(() => vi.unstubAllGlobals());
 
 describe('Explore recording tracks', () => {
   it.each([
-    { name: '算', neural: suan, physical: physicalSuan, vowelSec: 0.4, restingSec: 0.64 },
-    { name: 'swan', neural: swan, physical: physicalSwan, vowelSec: 0.54, restingSec: 0.9 },
-  ])('keeps the $name recording clock and rest pose when switching algorithms', ({ neural, physical, vowelSec, restingSec }) => {
+    { name: '算', neural: suan, physical: physicalSuan, vowelSec: 0.4, neuralRestingSec: 0.64, physicalRestingSec: 0.64 },
+    { name: 'swan', neural: swan, physical: physicalSwan, vowelSec: 0.54, neuralRestingSec: 1.04, physicalRestingSec: 0.9 },
+  ])('keeps the $name recording clock and rest pose when switching algorithms', ({ neural, physical, vowelSec, neuralRestingSec, physicalRestingSec }) => {
     const { animation, acoustics } = physical;
     const indexAt = (sec: number) => Math.round(sec * animation.fps);
     expect(animation.frames.map(frame => frame.t)).toEqual(neural.animation.frames.map(frame => frame.t));
@@ -38,7 +38,24 @@ describe('Explore recording tracks', () => {
     expect(acoustics.frames.every(frame => frame.transfer_db.length === acoustics.frequency_hz.length)).toBe(true);
     expect(animation.frames[indexAt(vowelSec)].pts).not.toEqual(neural.animation.frames[indexAt(vowelSec)].pts);
     expect(acoustics.frames[indexAt(vowelSec)].transfer_db).not.toEqual(neural.acoustics.frames[indexAt(vowelSec)].transfer_db);
-    expect(animation.frames[indexAt(restingSec)].pts).toEqual(rest.animation.frames[0].pts);
+    expect(animation.frames[indexAt(physicalRestingSec)].pts).toEqual(rest.animation.frames[0].pts);
+    expect(neural.animation.frames[indexAt(neuralRestingSec)].pts).toEqual(rest.animation.frames[0].pts);
+  });
+
+  it('aligns static case poseA/poseB and prewarm swan frames with M33 Vox2Tract-Lite reconstruction', async () => {
+    const { readFileSync } = await import('node:fs');
+    const swanCase = EXPLORE_CASES.find(item => item.id === 'swan');
+    expect(swanCase).toBeDefined();
+    expect(swanCase!.poseA.LP).toBeGreaterThan(0.45);
+    expect(swanCase!.poseB.JA).toBeLessThan(swanCase!.poseA.JA - 1.0);
+    expect(swanCase!.poseB.TCY).toBeLessThan(swanCase!.poseA.TCY - 0.3);
+
+    const prewarmSuan = JSON.parse(readFileSync('public/prewarm/suan_mandarin.json', 'utf8'));
+    const prewarmSwan = JSON.parse(readFileSync('public/prewarm/swan_english.json', 'utf8'));
+    expect(prewarmSuan.source_badge).toContain('Vox2Tract-Lite');
+    expect(prewarmSwan.source_badge).toContain('Vox2Tract-Lite');
+    expect(prewarmSuan.geometry_frames).toHaveLength(suan.animation.frames.length);
+    expect(prewarmSwan.geometry_frames).toHaveLength(swan.animation.frames.length);
   });
 });
 
@@ -145,6 +162,17 @@ describe('Explore annotations', () => {
     const toned = buildSourcePronunciation('kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩', 'JD2', 'voice', 165);
     expect(toned.syllable_order).toHaveLength(4);
     expect(toned.syllables.source_2.start_smp - toned.syllables.source_1.end_smp).toBe(0);
+
+    // Single non-vowel consonants pad cleanly to aCa for unified neural prosody synthesis,
+    // while vowels, syllabic consonants, and multi-phone strings pass through verbatim.
+    expect(formatSourceIpaForSynthesis('ŋ')).toBe('aŋa');
+    expect(formatSourceIpaForSynthesis('pʰ')).toBe('apʰa');
+    expect(formatSourceIpaForSynthesis('a')).toBe('a');
+    expect(formatSourceIpaForSynthesis('sˤren')).toBe('sˤren');
+    const padded = buildSourcePronunciation(formatSourceIpaForSynthesis('ŋ'), 'JD2', 'voice', 165);
+    expect(padded.syllables.source_1.ipa).toEqual(['a', 'ŋ', 'a']);
+    expect(padded.syllables.source_1.overrides.pressure.length).toBeGreaterThan(0);
+    expect(padded.syllables.source_1.overrides.glottis[0]?.preset).toBe('modal');
   });
 
 });
@@ -379,10 +407,11 @@ describe('Zhihu shared keyword pool and gentle randomized search ranking', () =>
     // Stable for the same jitter map
     expect(rankAndDiversifyZhihuHits(hits, prefs, map1).map(h => h.id)).toEqual(ranked1.map(h => h.id));
 
-    // Explicit re-shuffle with previousIds guarantees a different ordering when >=2 regular hits exist
-    const map2 = createSearchJitterMap(hits, { previousIds: ranked1.map(h => h.id), rng });
+    // Explicit re-shuffle with previousIds & preferences guarantees a different ordering even with filtering & preferred buckets
+    const map2 = createSearchJitterMap(hits, { previousIds: ranked1.map(h => h.id), preferences: prefs, rng });
     const ranked2 = rankAndDiversifyZhihuHits(hits, prefs, map2);
     expect(ranked2[0].id).toBe('4');
+    expect(ranked2.map(h => h.id)).not.toEqual(ranked1.map(h => h.id));
     expect(new Set(ranked2.map(h => h.id))).toEqual(new Set(ranked1.map(h => h.id)));
 
     // Verify variety across repeated searches

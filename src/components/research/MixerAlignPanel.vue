@@ -37,7 +37,7 @@ const emit = defineEmits<{
 }>();
 
 const store = useWorkbenchStore();
-const lang = ref<'auto' | 'zh' | 'en'>('auto');
+const lang = ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto');
 const transcribing = ref(false);
 const aligning = ref(false);
 const statusMessage = ref('');
@@ -49,6 +49,8 @@ const langOptions = [
   { value: 'auto', label: '自动识别语种' },
   { value: 'zh', label: '普通话' },
   { value: 'en', label: '英语' },
+  { value: 'ja', label: '日语' },
+  { value: 'ko', label: '韩语' },
 ];
 
 const deepSeekAsrKey = computed(() =>
@@ -71,7 +73,6 @@ const actionBlocked = computed(() => props.disabled || transcribing.value || ali
 const alignDisabled = computed(
   () =>
     actionBlocked.value ||
-    !props.modelValue.trim() ||
     (props.mode === 'dual' && !canAlignDual.value),
 );
 
@@ -138,35 +139,38 @@ async function runTranscribe(mode: 'local' | 'cloud' = 'local') {
 
 async function runAlign() {
   const text = props.modelValue.trim();
-  if (!text || alignDisabled.value || !props.primaryAudio?.file) return;
+  if (alignDisabled.value || !props.primaryAudio?.file) return;
   const gen = ++alignGen;
   aligning.value = true;
   statusFailed.value = false;
   const computeDevice = props.device === 'cuda' ? 'cuda' : 'wasm-cpu';
+  const mode = text ? 'guided' : 'blind';
 
   try {
     if (props.mode === 'preset') {
-      statusMessage.value = '正在按原文对齐…';
+      statusMessage.value = text ? '正在按原文对齐…' : '正在自动识别音素并对齐…';
       const alignment = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
         lang: lang.value,
-        alignment_mode: 'guided',
+        alignment_mode: mode,
         compute_device: computeDevice,
       });
       if (gen !== alignGen) return;
       const grid = parseGuidedAlignment(alignment.textgrid);
       emit('aligned-single', grid);
-      statusMessage.value = `已使用 ${alignment.model} 按原文对齐，音素边界已同步到曲线画布`;
+      statusMessage.value = text
+        ? `已使用 ${alignment.model} 按原文对齐，音素边界已同步到曲线画布`
+        : `已使用 ${alignment.model} 自动识别音素边界，已同步到曲线画布`;
     } else {
       const fileB = props.secondaryAudio?.file;
       if (!fileB || !props.secondaryAudio) return;
-      statusMessage.value = '正在按原文对齐说话人 A 与 B…';
+      statusMessage.value = text ? '正在按原文对齐说话人 A 与 B…' : '正在自动识别并对齐说话人 A 与 B 音素…';
       const alignmentA = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
         lang: lang.value,
-        alignment_mode: 'guided',
+        alignment_mode: mode,
         compute_device: computeDevice,
       }).catch((error: Error) => { throw new Error(`说话人 A 对齐失败：${error.message}`); });
       if (gen !== alignGen) return;
@@ -174,14 +178,16 @@ async function runAlign() {
         filename: props.secondaryAudio.name,
         text,
         lang: lang.value,
-        alignment_mode: 'guided',
+        alignment_mode: mode,
         compute_device: computeDevice,
       }).catch((error: Error) => { throw new Error(`说话人 B 对齐失败：${error.message}`); });
       if (gen !== alignGen) return;
       const gridA = parseGuidedAlignment(alignmentA.textgrid);
       const gridB = parseGuidedAlignment(alignmentB.textgrid);
       emit('aligned-dual', { a: gridA, b: gridB });
-      statusMessage.value = '已完成 A / B 双轨原文对齐，可直接按精确音素边界混合';
+      statusMessage.value = text
+        ? '已完成 A / B 双轨原文对齐，可直接按精确音素边界混合'
+        : '已完成 A / B 双轨自动音素识别对齐，可直接混合或进入弹窗微调';
     }
   } catch (err) {
     if (gen === alignGen) {
@@ -247,7 +253,15 @@ onBeforeUnmount(() => {
       />
       <button type="button" class="btn xs" :disabled="alignDisabled" @click="runAlign">
         <IconSvg name="timeline" :size="11" />
-        <span>{{ aligning ? '对齐中…' : mode === 'dual' ? '按原文对齐 A & B' : '按原文对齐' }}</span>
+        <span>
+          {{
+            aligning
+              ? '对齐中…'
+              : modelValue.trim()
+                ? (mode === 'dual' ? '按原文对齐 A & B' : '按原文对齐')
+                : (mode === 'dual' ? '自动音素识别对齐 A & B' : '自动音素识别对齐')
+          }}
+        </span>
       </button>
       <button
         v-if="!deepSeekAsrKey"

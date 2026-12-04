@@ -598,7 +598,7 @@ watch(
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
+  gap: 2px;
   width: 100%;
   flex: none;
 }
@@ -609,7 +609,7 @@ watch(
 
 .act-github-link {
   width: 60px;
-  padding: 6px 3px;
+  padding: 4px 3px;
   border: var(--border-w, 1px) solid transparent;
   border-radius: var(--r-ctrl);
   background: transparent;

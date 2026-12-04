@@ -25,6 +25,13 @@ import { audioBufferFile, sendWorkspaceAudio, takeWorkspaceAudio, type AudioDest
 import { denoiseFile } from '@/data/denoise';
 import { clipFromTextGrid, readTextGridFile } from '@/data/textgrid-alignment';
 import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from '@/data/onboarding-samples';
+import { localModelsRevision } from '@/data/local-models';
+import {
+  DEFAULT_FEMALE_SPEAKER_ID,
+  resolveSpeakerReferenceAudio,
+  speakerReferenceId,
+  speakerReferenceRevision,
+} from '@/data/synthesis-speaker';
 import { isDeepSeekApiBase } from '@/data/deepseek';
 import ReconstructionAlignment from './ReconstructionAlignment.vue';
 import ReconstructionMicControl from './ReconstructionMicControl.vue';
@@ -128,6 +135,9 @@ const {
   historyId,
   historyStatus,
   rows,
+  m33Rows,
+  m33F0,
+  m33Voiced,
   anim,
   currentDevice,
   outputs,
@@ -190,7 +200,7 @@ interface M27RecordPrepDraft {
   file: File;
   originalFile: File;
   text: string;
-  lang: 'auto' | 'zh' | 'en';
+  lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
   grid: TextGridDocument | null;
   fromExisting: boolean;
 }
@@ -435,15 +445,27 @@ const history = shallowRef<ReconstructionHistoryEntry[]>([]);
 let historyWrites = Promise.resolve();
 let unmounted = false;
 
-const lectureVoice = 'jingjing-lecture';
+const defaultMaleVoice = 'default-male';
+const defaultFemaleVoice = 'default-female';
+const legacyLectureVoice = 'jingjing-lecture';
 const inputVoice = 'input';
 const uploadedVoice = '__uploaded__';
-const lectureLabel = __APP_STATIC_WEB__ ? '网页示范音色' : '井井讲解音色';
+const defaultMaleLabel = '默认男声';
+const defaultFemaleLabel = '默认女声';
+function isBuiltinVoiceChoice(id: string): id is 'default-male' | 'default-female' | 'jingjing-lecture' {
+  return id === defaultMaleVoice || id === defaultFemaleVoice || id === legacyLectureVoice;
+}
+function builtinVoiceLabel(id?: string): string {
+  if (id === defaultFemaleVoice) return defaultFemaleLabel;
+  return defaultMaleLabel;
+}
 
 const alignLangOptions = [
   { value: 'auto', label: '自动识别语种' },
   { value: 'zh', label: '普通话' },
   { value: 'en', label: '英语' },
+  { value: 'ja', label: '日语' },
+  { value: 'ko', label: '韩语' },
 ] as const;
 
 const liveDelayOptions = REALTIME_DELAY_TARGETS_MS.map((delay) => ({
@@ -465,7 +487,8 @@ const speakerOptions = computed(() => {
     : [];
   return [
     { value: inputVoice, label: '沿用输入音色' },
-    { value: lectureVoice, label: lectureLabel },
+    { value: defaultMaleVoice, label: defaultMaleLabel },
+    { value: defaultFemaleVoice, label: defaultFemaleLabel },
     ...saved,
     ...uploaded,
   ];
@@ -473,7 +496,7 @@ const speakerOptions = computed(() => {
 
 const speakerLabel = computed(() => {
   if (speakerFile.value) return speakerFile.value.name;
-  if (speakerChoice.value === lectureVoice) return lectureLabel;
+  if (isBuiltinVoiceChoice(speakerChoice.value)) return builtinVoiceLabel(speakerChoice.value);
   return '沿用输入音色';
 });
 
@@ -574,7 +597,61 @@ const uniqueAlignedPhones = computed(() => {
   return list.slice(0, 18);
 });
 
-// Full 27-dim parameter lanes (5 tract lanes = 17D, 4 glottis lanes = 10D) directly backed by 50 Hz `rows` (T-53)
+// Full 33-dim motor + F0 display row builder (cols 0..32 = M33 physical dims, col 33 = F0 Hz)
+function m27RowToDisplay34(row: readonly number[], lm?: readonly number[]): number[] {
+  const f0 = Number.isFinite(row[17]) ? row[17] : 0;
+  const pr = Number.isFinite(row[18]) ? row[18] : 0;
+  const xb = Number.isFinite(row[19]) ? row[19] : 0.05;
+  const xt = Number.isFinite(row[20]) ? row[20] : 0.05;
+  const ca = Number.isFinite(row[21]) ? row[21] : 0.02;
+  const lag = Number.isFinite(row[22]) ? row[22] : 1.222;
+  const ra = Number.isFinite(row[23]) ? row[23] : 0;
+  const ps = Number.isFinite(row[24]) ? row[24] : 0.45;
+  const fl = Number.isFinite(row[25]) ? row[25] : 20;
+  const shim = Number.isFinite(row[26]) ? row[26] : 0;
+  const trx = lm && lm.length >= 8 && Number.isFinite(lm[6]) ? lm[6] : -1.8;
+  const tryVal = lm && lm.length >= 8 && Number.isFinite(lm[7]) ? lm[7] : -2.4;
+  const skew = Math.max(-0.5, Math.min(0.5, 0.15 + (ps - 0.45) * 0.38));
+  const aspG = pr > 30 ? Math.max(0, Math.min(0.85, (ca - 0.035) * 3.8 + Math.max(0, xb - 0.07) * 2.2)) : 0;
+  return [
+    row[0] ?? 0.5, row[1] ?? -4.75, row[2] ?? -0.1, row[3] ?? -2.5,
+    row[4] ?? 0, row[5] ?? 0.9, row[6] ?? 0.4, row[7] ?? -0.1,
+    row[8] ?? 0.1, row[9] ?? -1.4, row[10] ?? 4.2, row[11] ?? -1.0,
+    row[12] ?? 2.2, row[13] ?? 0, row[14] ?? 0.2, row[15] ?? 0, row[16] ?? 0,
+    trx, tryVal, 0,
+    pr, xb, xt, ca, lag, ra, fl, 0, skew, 0.15, aspG, 0, shim,
+    f0,
+  ];
+}
+
+const displayRows33 = computed<number[][]>(() => {
+  const native = m33Rows.value;
+  const legacy = rows.value;
+  if (native.length > 0 && (legacy.length === 0 || native.length === legacy.length)) {
+    const f0List = m33F0.value;
+    return native.map((row, idx) => {
+      const f0 = f0List[idx] ?? legacy[idx]?.[17] ?? 0;
+      return row.length >= 33 ? [...row.slice(0, 33), f0] : m27RowToDisplay34(legacy[idx] ?? []);
+    });
+  }
+  const timeline = anim.value;
+  return legacy.map((row, idx) => m27RowToDisplay34(row, interpM27AnimState(timeline, idx / 50)?.lm));
+});
+
+const interpolatedDisplayRow33 = computed(() => {
+  const list = displayRows33.value;
+  if (!list.length) return undefined;
+  const pos = Math.max(0, Math.min(list.length - 1, playheadSec.value * 50));
+  const lo = Math.floor(pos);
+  const hi = Math.min(list.length - 1, lo + 1);
+  const alpha = pos - lo;
+  if (lo === hi || alpha < 1e-6) return list[lo];
+  const r0 = list[lo];
+  const r1 = list[hi];
+  return r0.map((v, i) => v + ((r1[i] ?? v) - v) * alpha);
+});
+
+// Full 33-dim parameter lanes (5 tract lanes = 20D, 4 glottis lanes = F0 + 13D source) grouped into 9 lanes
 type ChartColorToken = 'teal' | 'accent' | 'violet' | 'warning' | 'danger' | 'success';
 
 interface ParamSeriesSpec {
@@ -636,12 +713,13 @@ function buildParamLanes(
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按各参数合法物理上下限归一化：HY (-6.0..-3.5 cm) · HX (0..1) · JA (-7..0°) · JX (-0.5..0 cm)',
+      hint: '按合法物理上下限归一化：HY (-6.0..-3.5 cm) · HX (0..1) · JA (-7..0°) · JX (-0.5..0 cm) · LH (-1..1 cm)',
       series: [
         { label: 'HY', col: 1, colorToken: 'teal', min: -6.0, max: -3.5, dec: 2, unit: 'cm', fallback: -4.75 },
-        { label: 'HX', col: 0, colorToken: 'success', min: 0.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0.55 },
-        { label: 'JA', col: 3, colorToken: 'accent', min: -7.0, max: 0.0, dec: 2, unit: '°', fallback: -2.0 },
+        { label: 'HX', col: 0, colorToken: 'success', min: 0.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0.5 },
+        { label: 'JA', col: 3, colorToken: 'accent', min: -7.0, max: 0.0, dec: 2, unit: '°', fallback: -2.5 },
         { label: 'JX', col: 2, colorToken: 'violet', min: -0.5, max: 0.0, dec: 2, unit: 'cm', dash: [4, 2], fallback: -0.1 },
+        { label: 'LH', col: 19, colorToken: 'warning', min: -1.0, max: 1.0, dec: 2, unit: 'cm', dash: [2, 2], fallback: 0 },
       ],
     },
     {
@@ -651,29 +729,31 @@ function buildParamLanes(
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按各参数合法物理上下限归一化：LD (-2..4 cm) · LP (-1..1) · VO (-0.1..1.5) · VS (0..1)',
+      hint: '按合法物理上下限归一化：LD (-2..4 cm) · LP (-1..1) · VO (-0.1..1.5) · VS (0..1)',
       series: [
-        { label: 'LD', col: 5, colorToken: 'accent', min: -2.0, max: 4.0, dec: 2, unit: 'cm', fallback: 0.55 },
+        { label: 'LD', col: 5, colorToken: 'accent', min: -2.0, max: 4.0, dec: 2, unit: 'cm', fallback: 0.9 },
         { label: 'LP', col: 4, colorToken: 'violet', min: -1.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0 },
         { label: 'VO', col: 7, colorToken: 'teal', min: -0.1, max: 1.5, dec: 2, unit: '', fallback: -0.1 },
-        { label: 'VS', col: 6, colorToken: 'warning', min: 0.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0.5 },
+        { label: 'VS', col: 6, colorToken: 'warning', min: 0.0, max: 1.0, dec: 2, unit: '', dash: [4, 2], fallback: 0.4 },
       ],
     },
     {
       id: 'tongue-body',
       group: 'tract',
-      name: 'TC/TB',
+      name: '舌体/根',
       unitLabel: 'cm',
       topTick: '+6.5',
-      botTick: '-3.0',
-      hint: '舌体与舌叶坐标共享物理刻度 (-3.0..+6.5 cm)：TCX · TCY · TBX · TBY',
+      botTick: '-6.0',
+      hint: '舌体、舌叶与舌根坐标共享物理刻度 (-6.0..+6.5 cm)：TCX · TCY · TBX · TBY · TRX · TRY',
       zeroVal: 0,
-      zeroRange: [-3.0, 6.5],
+      zeroRange: [-6.0, 6.5],
       series: [
-        { label: 'TCX', col: 8, colorToken: 'warning', min: -3.0, max: 6.5, dec: 2, unit: 'cm' },
-        { label: 'TCY', col: 9, colorToken: 'danger', min: -3.0, max: 6.5, dec: 2, unit: 'cm' },
-        { label: 'TBX', col: 12, colorToken: 'success', min: -3.0, max: 6.5, dec: 2, unit: 'cm', dash: [4, 2] },
-        { label: 'TBY', col: 13, colorToken: 'accent', min: -3.0, max: 6.5, dec: 2, unit: 'cm', dash: [4, 2] },
+        { label: 'TCX', col: 8, colorToken: 'warning', min: -6.0, max: 6.5, dec: 2, unit: '' },
+        { label: 'TCY', col: 9, colorToken: 'danger', min: -6.0, max: 6.5, dec: 2, unit: '' },
+        { label: 'TBX', col: 12, colorToken: 'success', min: -6.0, max: 6.5, dec: 2, unit: '', dash: [4, 2] },
+        { label: 'TBY', col: 13, colorToken: 'accent', min: -6.0, max: 6.5, dec: 2, unit: '', dash: [4, 2] },
+        { label: 'TRX', col: 17, colorToken: 'teal', min: -6.0, max: 6.5, dec: 2, unit: '', dash: [2, 2], fallback: -1.8 },
+        { label: 'TRY', col: 18, colorToken: 'violet', min: -6.0, max: 6.5, dec: 2, unit: '', dash: [2, 2], fallback: -2.4 },
       ],
     },
     {
@@ -687,8 +767,8 @@ function buildParamLanes(
       zeroVal: 0,
       zeroRange: [-3.0, 7.5],
       series: [
-        { label: 'TTX', col: 10, colorToken: 'danger', min: -3.0, max: 7.5, dec: 2, unit: 'cm', fallback: 3.5 },
-        { label: 'TTY', col: 11, colorToken: 'violet', min: -3.0, max: 7.5, dec: 2, unit: 'cm' },
+        { label: 'TTX', col: 10, colorToken: 'danger', min: -3.0, max: 7.5, dec: 2, unit: 'cm', fallback: 4.2 },
+        { label: 'TTY', col: 11, colorToken: 'violet', min: -3.0, max: 7.5, dec: 2, unit: 'cm', fallback: -1.0 },
       ],
     },
     {
@@ -716,7 +796,7 @@ function buildParamLanes(
       botTick: `${minF0}`,
       hint: `基频真实刻度 (${minF0}..${maxF0} Hz)`,
       series: [
-        { label: '基频', col: 17, colorToken: 'warning', min: minF0, max: maxF0, dec: 0, unit: 'Hz', fallback: 120 },
+        { label: '基频', col: 33, colorToken: 'warning', min: minF0, max: maxF0, dec: 0, unit: 'Hz', fallback: 120 },
       ],
     },
     {
@@ -728,7 +808,7 @@ function buildParamLanes(
       botTick: '0',
       hint: `声门下肺压真实刻度 (0..${maxPR} Pa)`,
       series: [
-        { label: '肺压', col: 18, colorToken: 'violet', min: 0, max: maxPR, dec: 0, unit: 'Pa', fillToken: 'violet-bg', fallback: 0 },
+        { label: '肺压', col: 20, colorToken: 'violet', min: 0, max: maxPR, dec: 0, unit: 'Pa', fillToken: 'violet-bg', fallback: 0 },
       ],
     },
     {
@@ -738,12 +818,14 @@ function buildParamLanes(
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按各参数合法物理上下限归一化：XB (-0.05..0.30 cm) · XT (-0.05..0.30 cm) · CA (-0.25..0.25 cm²) · LAG (0..3.14 rad)',
+      hint: '按合法物理上下限归一化：XB (-0.05..0.30 cm) · XT (-0.05..0.30 cm) · CA (-0.25..0.25 cm²) · LAG (0..3.14 rad) · SKEW (-0.5..0.5) · REG (0..1)',
       series: [
-        { label: 'XB', col: 19, colorToken: 'success', min: -0.05, max: 0.3, dec: 3, unit: 'cm' },
-        { label: 'XT', col: 20, colorToken: 'accent', min: -0.05, max: 0.3, dec: 3, unit: 'cm' },
-        { label: 'CA', col: 21, colorToken: 'violet', min: -0.25, max: 0.25, dec: 3, unit: 'cm²', dash: [4, 2] },
-        { label: 'LAG', col: 22, colorToken: 'warning', min: 0.0, max: 3.1415, dec: 2, unit: 'rad', dash: [4, 2], fallback: 1.22 },
+        { label: 'XB', col: 21, colorToken: 'success', min: -0.05, max: 0.3, dec: 2, unit: '' },
+        { label: 'XT', col: 22, colorToken: 'accent', min: -0.05, max: 0.3, dec: 2, unit: '' },
+        { label: 'CA', col: 23, colorToken: 'violet', min: -0.25, max: 0.25, dec: 2, unit: '', dash: [4, 2] },
+        { label: 'LAG', col: 24, colorToken: 'warning', min: 0.0, max: 3.1415, dec: 2, unit: '', dash: [4, 2], fallback: 1.22 },
+        { label: 'SKEW', col: 28, colorToken: 'teal', min: -0.5, max: 0.5, dec: 2, unit: '', dash: [2, 2], fallback: 0.15 },
+        { label: 'REG', col: 29, colorToken: 'danger', min: 0.0, max: 1.0, dec: 2, unit: '', dash: [2, 2], fallback: 0.15 },
       ],
     },
     {
@@ -753,12 +835,14 @@ function buildParamLanes(
       unitLabel: '%',
       topTick: '100%',
       botTick: '0%',
-      hint: '按各参数合法物理上下限归一化：RA (-1..1) · PS (-1..1) · FL (0..100%) · SHIM (0..100%)',
+      hint: '按合法物理上下限归一化：RA (-1..1) · FL (0..100%) · DP (0..1) · ASP_G (0..1) · ASP_TILT (-1..1) · SHIM (0..100%)',
       series: [
-        { label: 'RA', col: 23, colorToken: 'danger', min: -1.0, max: 1.0, dec: 2, unit: '' },
-        { label: 'PS', col: 24, colorToken: 'teal', min: -1.0, max: 1.0, dec: 2, unit: '' },
-        { label: 'FL', col: 25, colorToken: 'accent', min: 0.0, max: 100.0, dec: 0, unit: '%', dash: [4, 2], fallback: 25 },
-        { label: 'SHIM', col: 26, colorToken: 'violet', min: 0.0, max: 100.0, dec: 0, unit: '%', dash: [4, 2], fallback: 0 },
+        { label: 'RA', col: 25, colorToken: 'danger', min: -1.0, max: 1.0, dec: 2, unit: '' },
+        { label: 'FL', col: 26, colorToken: 'accent', min: 0.0, max: 100.0, dec: 0, unit: '%', dash: [4, 2], fallback: 20 },
+        { label: 'DP', col: 27, colorToken: 'warning', min: 0.0, max: 1.0, dec: 2, unit: '' },
+        { label: 'ASP', col: 30, colorToken: 'teal', min: 0.0, max: 1.0, dec: 2, unit: '' },
+        { label: 'TILT', col: 31, colorToken: 'success', min: -1.0, max: 1.0, dec: 2, unit: '', dash: [2, 2] },
+        { label: 'SHIM', col: 32, colorToken: 'violet', min: 0.0, max: 100.0, dec: 0, unit: '%', dash: [4, 2], fallback: 0 },
       ],
     },
   ];
@@ -769,13 +853,13 @@ function buildParamLanes(
 }
 
 const paramLanes = computed<ParamLaneSpec[]>(() => {
-  const dataRows = rows.value;
+  const dataRows = displayRows33.value;
   let minF0 = 40;
   let maxF0 = 320;
   let maxPR = 1200;
   for (let i = 0; i < dataRows.length; i++) {
-    const f0 = dataRows[i][17];
-    const pr = dataRows[i][18];
+    const f0 = dataRows[i][33];
+    const pr = dataRows[i][20];
     if (Number.isFinite(f0) && f0 > 0 && f0 < minF0) minF0 = f0;
     if (Number.isFinite(f0) && f0 > maxF0) maxF0 = f0;
     if (Number.isFinite(pr) && pr > maxPR) maxPR = pr;
@@ -913,7 +997,7 @@ function rememberSource(newEntry = false) {
     version: version.value,
     speaker: speakerFile.value,
     originalSpeaker: originalSpeaker.value,
-    speakerProfile: speakerChoice.value === lectureVoice ? lectureVoice : undefined,
+    speakerProfile: isBuiltinVoiceChoice(speakerChoice.value) ? speakerChoice.value : undefined,
     speakerChoiceId: speakerChoice.value,
     reference: sourceReference.value,
     textGrid: sourceTextGrid.value,
@@ -921,6 +1005,9 @@ function rememberSource(newEntry = false) {
     alignmentText: alignmentText.value,
     alignmentLang: alignmentLang.value,
     rows: rows.value,
+    m33Rows: m33Rows.value.length ? m33Rows.value : undefined,
+    m33F0: m33F0.value.length ? m33F0.value : undefined,
+    m33Voiced: m33Voiced.value.length ? m33Voiced.value : undefined,
     animation: anim.value,
     device: currentDevice.value,
     ...outputs.value,
@@ -953,13 +1040,16 @@ function openHistory(id: string) {
     ? reconstructionVoices.value.find((voice) => voice.id === item.speakerChoiceId)
     : undefined;
   const restoredChoice =
-    item.speakerProfile ??
+    (item.speakerProfile === legacyLectureVoice ? defaultMaleVoice : item.speakerProfile) ??
     (savedVoice ? savedVoice.id : item.speaker ? uploadedVoice : inputVoice);
   setSpeaker(item.speaker, restoredChoice);
   if (savedVoice) voiceName.value = savedVoice.name;
   originalSpeaker.value = item.originalSpeaker;
   const restored = updateLegacyReconstructionRest(item.rows, item.animation);
   rows.value = restored.rows;
+  m33Rows.value = Array.isArray(item.m33Rows) ? item.m33Rows : [];
+  m33F0.value = Array.isArray(item.m33F0) ? item.m33F0 : [];
+  m33Voiced.value = Array.isArray(item.m33Voiced) ? item.m33Voiced : [];
   anim.value = restored.animation;
   currentDevice.value = item.device;
   outputs.value = { neural: item.neural, physical: item.physical };
@@ -1151,6 +1241,9 @@ function applyCutMedia(
   originalSourceUrl.value = '';
   sourceTextGrid.value = media.grid;
   rows.value = media.rows;
+  m33Rows.value = Array.isArray(media.m33Rows) ? media.m33Rows : [];
+  m33F0.value = Array.isArray(media.m33F0) ? media.m33F0 : [];
+  m33Voiced.value = Array.isArray(media.m33Voiced) ? media.m33Voiced : [];
   anim.value = media.anim;
   outputs.value = media.outputs;
   replaceM27Url('source', URL.createObjectURL(media.source));
@@ -1177,6 +1270,9 @@ async function cutSourceAudio(mode: 'silence' | 'selection') {
     grid: sourceTextGrid.value,
     gridName: sourceTextGridName.value,
     rows: rows.value,
+    m33Rows: m33Rows.value.length ? m33Rows.value : undefined,
+    m33F0: m33F0.value.length ? m33F0.value : undefined,
+    m33Voiced: m33Voiced.value.length ? m33Voiced.value : undefined,
     anim: anim.value,
     outputs: outputs.value,
     version: version.value,
@@ -1273,7 +1369,7 @@ function restoreSpeakerAudio() {
 function chooseSpeakerReference(key: string | number) {
   const choice = String(key);
   if (choice === uploadedVoice) return;
-  if (choice === lectureVoice || choice === inputVoice) {
+  if (isBuiltinVoiceChoice(choice) || choice === inputVoice) {
     setSpeaker(null, choice);
     return;
   }
@@ -1283,6 +1379,45 @@ function chooseSpeakerReference(key: string | number) {
     voiceName.value = saved.name;
   }
 }
+
+async function syncSpeakerFromGlobalSettings(forceDefaultMale: boolean): Promise<void> {
+  const globalId = speakerReferenceId.value;
+  if (!globalId || globalId === 'default' || globalId === defaultMaleVoice || globalId === legacyLectureVoice) {
+    if (forceDefaultMale && speakerChoice.value !== defaultMaleVoice) {
+      setSpeaker(null, defaultMaleVoice);
+    }
+    return;
+  }
+  if (globalId === DEFAULT_FEMALE_SPEAKER_ID) {
+    if (speakerChoice.value !== defaultFemaleVoice || speakerFile.value) {
+      setSpeaker(null, defaultFemaleVoice);
+    }
+    return;
+  }
+  let saved = reconstructionVoices.value.find((item) => item.id === globalId);
+  if (!saved) {
+    await loadReconstructionVoices().catch(() => undefined);
+    saved = reconstructionVoices.value.find((item) => item.id === globalId);
+  }
+  if (saved && (speakerChoice.value !== saved.id || speakerFile.value !== saved.file)) {
+    setSpeaker(saved.file, saved.id);
+    voiceName.value = saved.name;
+  }
+}
+
+watch(speakerReferenceRevision, () => {
+  void syncSpeakerFromGlobalSettings(true);
+});
+
+watch(localModelsRevision, () => {
+  if (working.value) return;
+  if (version.value === 'neural') {
+    stopPlayback();
+    version.value = 'source';
+  }
+  replaceM27Url('neural');
+  outputs.value = { ...outputs.value, neural: null };
+});
 
 async function saveVoice() {
   const name = voiceName.value.trim();
@@ -1328,7 +1463,10 @@ function tryStartMicSpeechRecognition(onTranscript: (text: string) => void) {
   if (!Ctor) return;
   try {
     const rec = new Ctor();
-    rec.lang = alignmentLang.value === 'en' ? 'en-US' : 'zh-CN';
+    rec.lang = alignmentLang.value === 'en' ? 'en-US'
+      : alignmentLang.value === 'ja' ? 'ja-JP'
+      : alignmentLang.value === 'ko' ? 'ko-KR'
+      : 'zh-CN';
     rec.continuous = true;
     rec.interimResults = true;
     rec.onresult = (ev) => {
@@ -1740,7 +1878,7 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
 
 async function runBrowserRecordingAnalysis(
   file: Blob,
-  guide?: { text: string; lang: 'auto' | 'zh' | 'en' },
+  guide?: { text: string; lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko' },
 ) {
   if (!__APP_STATIC_WEB__) throw new Error('浏览器推理仅在纯网页版启用');
   browserAnalysisRequest?.abort();
@@ -1750,7 +1888,10 @@ async function runBrowserRecordingAnalysis(
   try {
     const { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } = await import('@/data/browser-audio-analysis');
     const samples = await decodeBrowserAnalysisAudio(file);
-    return await analyzeBrowserTract50Hz(samples, true, signal, guide);
+    const browserGuide = guide
+      ? { text: guide.text, lang: (guide.lang === 'zh' || guide.lang === 'en' ? guide.lang : 'auto') as 'auto' | 'zh' | 'en' }
+      : undefined;
+    return await analyzeBrowserTract50Hz(samples, true, signal, browserGuide);
   } finally {
     if (browserAnalysisRequest === request) browserAnalysisRequest = null;
   }
@@ -1760,13 +1901,18 @@ async function alignTranscript() {
   await waitForSourceNormalization();
   const file = sourceFile.value;
   const text = alignmentText.value.trim();
-  if (!file || !text || aligning.value || transcribing.value || working.value || cutting.value) return;
+  if (!file || aligning.value || transcribing.value || working.value || cutting.value) return;
   const generation = ++alignmentRun;
   const lang = alignmentLang.value;
   aligning.value = true;
-  alignmentMessage.value = __APP_STATIC_WEB__ ? '正在使用 Vox2Tract-Lite 联合模型对齐…' : '正在按原文对齐…';
+  alignmentMessage.value = __APP_STATIC_WEB__
+    ? '正在使用 Vox2Tract-Lite 联合模型对齐…'
+    : text
+      ? '正在按原文对齐…'
+      : '正在自动识别音素并对齐…';
   try {
     if (__APP_STATIC_WEB__) {
+      if (!text) throw new Error('纯网页版需填写参考文本后再执行原文对齐');
       const analysis = await runBrowserRecordingAnalysis(file, { text, lang });
       if (generation !== alignmentRun || sourceFile.value !== file || unmounted) return;
       if (!analysis.alignment) throw new Error(analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间');
@@ -1781,7 +1927,7 @@ async function alignTranscript() {
       filename: sourceName.value,
       text,
       lang,
-      alignment_mode: 'guided',
+      alignment_mode: text ? 'guided' : 'blind',
       compute_device: store.computeDevice.value,
     });
     if (generation !== alignmentRun || sourceFile.value !== file) return;
@@ -1822,8 +1968,8 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
   const text = alignmentText.value.trim();
   const guide = !!text && !fixedTextGrid.value;
   const guideRun = alignmentRun;
-  const speakerProfile: typeof lectureVoice | undefined =
-    speakerChoice.value === lectureVoice ? lectureVoice : undefined;
+  const speakerProfile: 'default-male' | 'default-female' | 'jingjing-lecture' | undefined =
+    isBuiltinVoiceChoice(speakerChoice.value) ? speakerChoice.value : undefined;
 
   working.value = true;
   workingAction.value = trigger;
@@ -1865,11 +2011,15 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     if (token !== requestGeneration) return;
 
     const synthMode = renderMode === 'neural' ? ('both' as const) : ('vtl' as const);
+    const matchSpeakerF0 = renderMode === 'neural' && speakerChoice.value !== inputVoice;
+    const hasNativeM33 =
+      m33Rows.value.length > 0 && m33Rows.value.length === rows.value.length;
     const shared = {
       speaker_ref_wav_base64: speaker,
       audio_gain: synthesisGainMode.value,
       speaker_ref_filename: speakerFile.value?.name,
       speaker_profile: renderMode === 'neural' ? speakerProfile : undefined,
+      match_speaker_f0: matchSpeakerF0,
       compute_device: store.computeDevice.value,
       synth_mode: action === 'reconstruct' ? synthMode : renderMode === 'neural' ? ('neural' as const) : ('vtl' as const),
     };
@@ -1884,7 +2034,17 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           lang: alignmentLang.value,
           alignment_mode: guide ? 'guided' : undefined,
         })
-      : await adapter.resynthesize({ ...shared, m27_50hz_pa: rows.value });
+      : await adapter.resynthesize({
+          ...shared,
+          m27_50hz_pa: rows.value,
+          ...(hasNativeM33
+            ? {
+                m33_50hz_phys: m33Rows.value,
+                m33_f0_hz: m33F0.value.length === m33Rows.value.length ? m33F0.value : undefined,
+                m33_voiced: m33Voiced.value.length === m33Rows.value.length ? m33Voiced.value : undefined,
+              }
+            : {}),
+        });
 
     // If Vox2Align-Lite v2 is currently unloaded in Settings, fall back gracefully to alignment_mode='none'
     // so tract reconstruction and neural/physical resynthesis still complete cleanly.
@@ -1909,7 +2069,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     const data = result.value;
 
     if (renderMode === 'neural' && speakerProfile && data.voice_profile !== speakerProfile) {
-      throw new Error('本地引擎未确认讲解声纹，请更新引擎后重试');
+      throw new Error('本地引擎未确认内置参考音色，请更新引擎后重试');
     }
 
     if ('m27_50hz_pa' in data) {
@@ -1923,6 +2083,18 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       }
       const reconstructed = updateLegacyReconstructionRest(frames, data.tract_glottis_anim);
       rows.value = reconstructed.rows;
+      m33Rows.value =
+        Array.isArray(data.m33_50hz_phys) && data.m33_50hz_phys.length === frames.length
+          ? data.m33_50hz_phys
+          : [];
+      m33F0.value =
+        Array.isArray(data.m33_f0_hz) && data.m33_f0_hz.length === frames.length
+          ? data.m33_f0_hz
+          : [];
+      m33Voiced.value =
+        Array.isArray(data.m33_voiced) && data.m33_voiced.length === frames.length
+          ? data.m33_voiced
+          : [];
       anim.value = reconstructed.animation;
     } else if (data.tract_glottis_anim?.frames?.length) {
       anim.value = data.tract_glottis_anim;
@@ -1957,7 +2129,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     status.value =
       (action === 'reconstruct' ? '声道重建完成' : '重合成完成') +
       (urls.value[renderMode] ? ' · ' + voiceRenderLabels[renderMode] : '') +
-      (data.voice_profile === lectureVoice ? ' · ' + lectureLabel : '');
+      (data.voice_profile && isBuiltinVoiceChoice(data.voice_profile) ? ' · ' + builtinVoiceLabel(data.voice_profile) : '');
     rememberSource(true);
   } catch (e) {
     if (token === requestGeneration) status.value = safeReason(e);
@@ -2316,22 +2488,25 @@ function paintLiveMonitor() {
 }
 
 function getLiveSpeakerMode(): 'input' | 'lecture' | 'reference' {
-  if (speakerFile.value) return 'reference';
-  if (speakerChoice.value === lectureVoice) return 'lecture';
+  if (speakerFile.value || speakerChoice.value === defaultFemaleVoice) return 'reference';
+  if (isBuiltinVoiceChoice(speakerChoice.value)) return 'lecture';
   return 'input';
 }
 
 async function syncLiveSpeakerReference(): Promise<string> {
   const token = ++liveSpeakerPrepToken;
-  if (!liveUseTimbreModel.value || !speakerFile.value) {
+  if (!liveUseTimbreModel.value || (!speakerFile.value && speakerChoice.value !== defaultFemaleVoice)) {
     livePreparingSpeaker.value = false;
     liveSpeakerKey.value = '';
-    liveSpeakerMedianF0Hz.value = !liveUseTimbreModel.value || speakerChoice.value === lectureVoice ? 165 : null;
+    liveSpeakerMedianF0Hz.value = !liveUseTimbreModel.value || isBuiltinVoiceChoice(speakerChoice.value) ? 165 : null;
     return '';
   }
   livePreparingSpeaker.value = true;
   try {
-    const b64 = await blobToBase64(speakerFile.value);
+    const b64 = speakerFile.value
+      ? await blobToBase64(speakerFile.value)
+      : await resolveSpeakerReferenceAudio(defaultFemaleVoice);
+    if (!b64) return '';
     if (token !== liveSpeakerPrepToken) return liveSpeakerKey.value;
     const res = await prepareRealtimeSpeakerReference(b64);
     if (token !== liveSpeakerPrepToken) return liveSpeakerKey.value;
@@ -2447,7 +2622,7 @@ async function startRealtimeMode() {
           }
           if (Array.isArray(data.m27_50hz_pa) && data.m27_50hz_pa.length) {
             for (const row of data.m27_50hz_pa) {
-              liveTraceHistory.push(row);
+              liveTraceHistory.push(m27RowToDisplay34(row));
               const f0 = row[17];
               const pr = row[18];
               if (Number.isFinite(f0) && f0 > 0) {
@@ -2620,8 +2795,8 @@ watch(
 function paintAlignedCurves() {
   const canvas = tracksCanvas.value;
   const wrap = tracksPlotWrap.value;
-  const dataRows = rows.value;
-  const curRow = interpolatedActiveRow.value;
+  const dataRows = displayRows33.value;
+  const curRow = interpolatedDisplayRow33.value;
   const lanes = paramLanes.value;
   if (!canvas || !wrap || !dataRows.length || !curRow || !lanes.length) return;
 
@@ -3001,6 +3176,7 @@ watch(
     playheadSec,
     anim,
     rows,
+    m33Rows,
     showLabels,
     vibMode,
     curveMode,
@@ -3131,6 +3307,9 @@ async function sendAudio(target: AudioDestination) {
       clip,
       frames,
       m27RowsPa: rows.value.length ? rows.value : undefined,
+      m33Rows: m33Rows.value.length && m33Rows.value.length === rows.value.length ? m33Rows.value : undefined,
+      m33F0: m33F0.value.length && m33F0.value.length === rows.value.length ? m33F0.value : undefined,
+      m33Voiced: m33Voiced.value.length && m33Voiced.value.length === rows.value.length ? m33Voiced.value : undefined,
       textGrid: cleanedGrid ?? undefined,
       alignmentText: alignmentText.value.trim() || undefined,
       speakerWavBase64,
@@ -3304,7 +3483,13 @@ onMounted(() => {
     .catch(() => {
       if (!unmounted) historyStatus.value = '本地历史无法读取';
     });
-  void loadReconstructionVoices().catch(() => undefined);
+  void loadReconstructionVoices()
+    .then(() => {
+      if (!unmounted && speakerChoice.value === inputVoice && !speakerFile.value && speakerReferenceId.value !== 'default') {
+        void syncSpeakerFromGlobalSettings(false);
+      }
+    })
+    .catch(() => undefined);
   void mixerRequest<MixerMeta>()
     .then((meta) => {
       if (!unmounted && Array.isArray(meta?.presets) && meta.presets.length) {
@@ -3599,71 +3784,6 @@ onBeforeUnmount(() => {
           <small v-if="sourceTextGridName" class="reference-name" :title="sourceTextGridName">
             当前标注：{{ sourceTextGridName }}
           </small>
-
-          <div v-if="sourceFile" class="align-editor" data-tour="m27-align">
-            <div class="align-label-row">
-              <span>对齐参考文本</span>
-              <ReconstructionTranscriptionActions
-                :cloud="!!deepSeekAsrKey"
-                :blocked="transcriptionBlocked"
-                :transcribing="transcribing"
-                :transcribing-mode="transcribingMode"
-                :install="localAsrStatus"
-                :install-message="localAsrMessage"
-                :pending-model="localAsrPending"
-                @transcribe="transcribeReferenceText"
-                @choose="localAsr.choose"
-                @remove="localAsr.remove"
-                @refresh="localAsr.refresh"
-              />
-            </div>
-            <small v-if="localAsrMessage" role="status">{{ localAsrMessage }}</small>
-            <textarea
-              v-model="alignmentText"
-              class="inp"
-              maxlength="4000"
-              rows="2"
-              placeholder="输入录音对应的中文或英文（可留空直接重建）"
-              :disabled="working"
-              @input="editReferenceText"
-              @change="rememberSource()"
-            />
-            <div class="button-row">
-              <CustomSelect
-                size="xs"
-                class="align-lang-select"
-                aria-label="对齐语言"
-                :title="deepSeekAsrKey ? 'DeepSeek 自动检测录音语种，此处设置用于原文对齐' : undefined"
-                :disabled="working"
-                :model-value="alignmentLang"
-                :options="alignLangOptions"
-                @update:model-value="
-                  (v) => {
-                    alignmentLang = String(v) as 'auto' | 'zh' | 'en';
-                    editReferenceText();
-                    rememberSource();
-                  }
-                "
-              />
-              <button
-                type="button"
-                class="btn xs"
-                :disabled="transcriptionBlocked || !alignmentText.trim()"
-                :title="sourceTextGrid ? '按当前参考文本重新对齐并覆盖现有边界' : '按参考文本执行音素边界对齐'"
-                @click="alignTranscript"
-              >
-                {{ aligning ? '对齐中…' : sourceTextGrid ? '重新对齐' : '按原文对齐' }}
-              </button>
-            </div>
-            <small role="status">
-              {{
-                alignmentMessage ||
-                (fixedTextGrid
-                  ? '已采用当前 TextGrid 边界；如需重排，可点击「重新对齐」。'
-                  : '提供准确原文可生成音素对齐边界；留空可直接重建。')
-              }}
-            </small>
-          </div>
         </section>
 
         <section data-tour="m27-engine">
@@ -4121,7 +4241,7 @@ onBeforeUnmount(() => {
                 :class="{ active: curveMode === mode }"
                 @click="curveMode = mode"
               >
-                {{ { all: '全部 27 维', tract: '声道 17 维', glottis: '声门 10 维' }[mode] }}
+                {{ { all: '全部 33 维', tract: '声道 20 维', glottis: '声门 13 维' }[mode] }}
               </button>
             </div>
           </div>
@@ -4214,7 +4334,7 @@ onBeforeUnmount(() => {
                 </div>
               </div>
               <div ref="liveMonitorPlotWrap" class="curves-plot-col live-plot-col">
-                <canvas ref="liveMonitorCanvas" aria-label="实时 9 轨 27 维声道与声门参数监视器" />
+                <canvas ref="liveMonitorCanvas" aria-label="实时 9 轨 33 维声道与声门参数监视器" />
               </div>
             </div>
           </div>
@@ -4351,7 +4471,7 @@ onBeforeUnmount(() => {
 
             <div v-else class="awaiting-reconstruct-strip">
               <IconSvg name="info" :size="14" />
-              <span>音频语谱已就绪。点击左栏「开始声道重建」即可在此处生成严格对齐的 27 维声道与声门参数曲线。</span>
+              <span>音频语谱已就绪。点击左栏「开始声道重建」即可在此处生成严格对齐的 33 维声道与声门参数曲线。</span>
             </div>
           </div>
         </div>
@@ -4362,7 +4482,7 @@ onBeforeUnmount(() => {
               liveActive
                 ? liveHead3D
                   ? '实时三维透视人头与内部声道联合重建；摄像头仅在本地运行，可切换四视角与半剖透视。'
-                  : '实时 5 秒滚动 9 轨完整 27 维监视（50 Hz 滑窗）；悬停左轴可查看各轨参数与量程。'
+                  : '实时 5 秒滚动 9 轨完整 33 维监视（50 Hz 滑窗）；悬停左轴可查看各轨参数与量程。'
                 : hasResult
                   ? '拖拽对齐条竖线可微调音素边界，双击区间可修改音标；滚轮缩放时语谱与参数曲线严格同步。'
                   : '右侧已预载 JD2 中性声道与常态声门参考图谱。'
@@ -4516,10 +4636,35 @@ onBeforeUnmount(() => {
               class="inp"
               maxlength="4000"
               rows="3"
-              placeholder="例如：春眠不觉晓 / Hello world（留空则直接重建）"
+              placeholder="例如：春眠不觉晓 / Hello world / こんにちは / 안녕하세요（留空则可直接盲对齐或重建）"
               @input="editReferenceText"
               @change="rememberSource()"
             />
+            <div class="button-row">
+              <CustomSelect
+                size="xs"
+                class="align-lang-select"
+                aria-label="对齐语言"
+                :disabled="working"
+                :model-value="alignmentLang"
+                :options="alignLangOptions"
+                @update:model-value="
+                  (v) => {
+                    alignmentLang = String(v) as 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+                    editReferenceText();
+                    rememberSource();
+                  }
+                "
+              />
+              <button
+                type="button"
+                class="btn xs"
+                :disabled="transcriptionBlocked"
+                @click="alignTranscript"
+              >
+                {{ aligning ? '对齐中…' : alignmentText.trim() ? '按原文对齐' : '自动音素识别对齐' }}
+              </button>
+            </div>
             <small v-if="alignmentMessage" class="muted" role="status">{{ alignmentMessage }}</small>
           </div>
           <footer class="m27-modal-foot">

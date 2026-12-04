@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeMidi, type MidiData } from 'midi-file';
 import { conflictsWithNote, exportMidiScore, fitMelody, gridBeat, gridSample, readMidiParts } from '../src/components/studio/midi-score';
+import { formatEventsAsNotation, parseScoreToEvents } from '../src/components/studio/arranger-notation-sync';
 
 const file: MidiData = {
   header: {format:1,numTracks:2,ticksPerBeat:480},
@@ -96,5 +97,28 @@ describe('MIDI note editing and export',()=>{
     );
     const roundTrip = readMidiParts(exported);
     expect(roundTrip.parts[0].notes).toHaveLength(2);
+  });
+
+  it('round-trips fine 1/64, 1/128, and 1/32-triplet note subdivisions and respects external shared beatMap', () => {
+    const leadingSmp = 4320;
+    // External 84 BPM beatMap (samplesPerBeat = 34285.714...) while UI bpm might differ (e.g. 120)
+    const externalBeatMap = [{ beat: 0, sample: leadingSmp, samplesPerBeat: (48000 * 60) / 84 }];
+    const parsed = parseScoreToEvents('1//// 2:0.03125 3:0.0833', [], 'C3', 120, 'je', leadingSmp, {
+      instrumental: true,
+      beatMap: externalBeatMap,
+    });
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+
+    // Events must align to the external 84 BPM beatMap, not drift to 120 BPM
+    expect(parsed.beatMap).toEqual(externalBeatMap);
+    expect(parsed.events[0].startSmp).toBe(leadingSmp);
+    expect(parsed.events[0].endSmp).toBe(gridSample(0.0625, externalBeatMap));
+    expect(parsed.events[1].endSmp).toBe(gridSample(0.0625 + 0.03125, externalBeatMap));
+
+    // Formatting back preserves fine 1/64 and 1/128 durations without coarsening to 1/16
+    const formatted = formatEventsAsNotation(parsed.events, [], 'C3', 120, 'je', leadingSmp, externalBeatMap);
+    expect(formatted.full).toContain('1////');
+    expect(formatted.full).toContain(':0.03');
   });
 });

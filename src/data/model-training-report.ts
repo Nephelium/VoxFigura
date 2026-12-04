@@ -1,14 +1,13 @@
 /**
  * VoxFigura Core 1.0.0 (M33 · 24 kHz) Model Training Technical Report,
  * Architecture Specs, 33D Physical Control Space + Wide-Range F0, 32D Narrow-IPA Features,
- * Multilingual & Physical Corpus Inventory, Real JSONL Convergence Curves & ONNX Contracts.
+ * Multilingual & Physical Corpus Inventory, Real Training Logs & ONNX Contracts.
  *
- * Single source of truth for `ModelReportView.vue` and `SettingsView.vue`.
- * All numbers are verified directly against:
- *   - `engine/model_bundle/models/manifest.json`
- *   - `scripts/portable/inputs.lock.json`
- *   - `experiments/m33_v2/m33_contract.py`
- *   - `experiments/m33_v2/outputs/{models,checkpoints,metrics,benchmarks}/`
+ * Covers the 7 self-trained M33 ONNX models live on the web version (mounted via
+ * `.cache/local-model-registry.json` from `.cache/custom-models/m33_v1/`, with
+ * `Tract2Vox-Lite` V5-Hybrid-TD-FIR synced to `engine/model_bundle/models/Tract2Vox-Lite/`).
+ * Also maintains `LOCAL_MODEL_SPECS` (9 runtime slots incl. third-party DPDFNet / SwiftF0)
+ * for `SettingsView.vue`.
  */
 
 import { APP_BRAND_NAME } from './app-branding';
@@ -24,10 +23,12 @@ export interface LocalModelSpec {
   trainSteps: string;
   bestMetric: string;
   optionalSlot?: boolean;
+  webModules?: string;
 }
 
 /**
- * Default 9-model local pure-ONNX runtime matrix (VoxFigura Core 1.0.0 · M33 24 kHz Suite).
+ * Default 9-slot local pure-ONNX runtime matrix (used by SettingsView.vue;
+ * includes third-party DPDFNet & SwiftF0 frontends alongside the 7 self-trained M33 models).
  */
 export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
   {
@@ -37,9 +38,10 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '16 kHz 语音反演为 50 Hz 33 维 M33 声道与声门动态轨迹及 65 管截面积（零 WavLM）',
     pipelineStage: '33D 声道反演',
-    cpuLatencyMs: 24.3,
+    cpuLatencyMs: 34.07,
     trainSteps: 'Student XL 104,000 步蒸馏自 R2-Trill 教师',
     bestMetric: 'dev MAE 0.09238 · R²(33) 0.7299 · EMA JA PCC 0.5012',
+    webModules: '声道重建与切音 · 发声调音台 · 实时麦克风反演',
   },
   {
     name: 'Vox2Align-Lite v2',
@@ -48,20 +50,22 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '多语种 252 词表严式窄标 IPA 音素边界对齐、无文本盲测标音与静音门控',
     pipelineStage: '252 严式 IPA 对齐',
-    cpuLatencyMs: 58.16,
+    cpuLatencyMs: 50.44,
     trainSteps: '10L Conformer 24,000 步（98.50 h 严格窄标 · 零唱歌）',
     bestMetric: '引导/盲测 80.53% / 80.41% · TIMIT MAE 8.33 ms（中位数 0.0 ms）',
+    webModules: '声道重建原文对齐与 TextGrid · 发声调音台原文对齐 · 录音切音准备',
   },
   {
     name: 'Tract2Vox-Lite',
     paramsM: 22.75,
-    sizeMb: 43.56,
+    sizeMb: 43.57,
     precision: 'ONNX',
-    role: '33 维声道声门轨迹与 512 维声纹驱动的 24 kHz V3.2-Clean-HNM 物理双流神经声码器',
+    role: '33 维声道声门轨迹与 512 维声纹驱动的 24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器',
     pipelineStage: '24 kHz 神经声码器',
-    cpuLatencyMs: 52.34,
-    trainSteps: 'V3.2-Clean-HNM 10,000 步精调自 V3.1-Gated-HNM',
-    bestMetric: 'val Mel24 0.4953 · Spk Cos 0.8498 · 6–12k N/H 0.00/0.01',
+    cpuLatencyMs: 38.66,
+    trainSteps: 'V5-Hybrid-TD-FIR 16,000 步（承接 V3.3-Whisper-Clean 6k · 纯时域最小相位 FIR）',
+    bestMetric: 'val Mel24 0.5108 · WavLM-L24 0.9086 · Spk 0.8539 · 142.2 ms E2E',
+    webModules: '语音合成工作台 · 发声调音台 · 编曲工作台 · 声道重建重合成 · 发音卡 · 实时变声',
   },
   {
     name: 'Vox2Spk-Lite',
@@ -70,9 +74,10 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '跨发声态解耦的 512 维说话人声纹编码器（Vox2Spk-v3，保持跨发声态与 DPDF 鲁棒性）',
     pipelineStage: '音色声纹编码',
-    cpuLatencyMs: 3.58,
+    cpuLatencyMs: 5.44,
     trainSteps: 'Vox2Spk-v3.1 全库跨发声态与 DPDFNet 双视角精调',
     bestMetric: 'EER 3.03% · 跨发声态 JVS_m +0.5468 · DPDF 跨视角 EER 0.00%',
+    webModules: '工作台参考音色提取 · 发声调音台双声纹混合 · 实时变声目标音色',
   },
   {
     name: 'IPA2Tract-Lite',
@@ -81,16 +86,17 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '基于 32 维窄标 IPA、4 维塞音相位与 3 阶临界阻尼 qTA 基线的 33 维协同构音规划（v4）',
     pipelineStage: '33D 协同构音规划',
-    cpuLatencyMs: 55.97,
+    cpuLatencyMs: 55.09,
     trainSteps: 'v4 28,000 步（81,692 真声 + 2,400 颤音 + 最小截面积闭塞库）',
     bestMetric: 'val MAE33 0.06748（较 qTA 降 25.11%）· 闭塞中位 0.0119 cm²',
+    webModules: '工作台文本/IPA 协同构音 · 关键帧钉选编辑 · 动态发音构型查询',
   },
   {
     name: 'DPDFNet',
     paramsM: 2.58,
     sizeMb: 10.01,
     precision: 'ONNX',
-    role: '实录语料前端 48 kHz 实时宽带语音增强与底噪抑制（单帧流式 1.33 ms）',
+    role: '实录语料前端 48 kHz 实时宽带语音增强与底噪抑制（第三方开源前置增强）',
     pipelineStage: '音频前端降噪',
     cpuLatencyMs: 1.33,
     trainSteps: '预训练开源流式 ONNX（10 ms 帧长）',
@@ -103,9 +109,10 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '8 语种槽位（中/英/日/韩/阿/波斯/IPA）长音对比与相对半音韵律预测（v3）',
     pipelineStage: '多语与 IPA 韵律',
-    cpuLatencyMs: 9.03,
+    cpuLatencyMs: 7.3,
     trainSteps: 'v3 36,000 步（148,622 训 / 18,260 验 · 东京 HTS 重音 100%）',
     bestMetric: 'val_score 2.8494 · 日语 17.84 ms (r=0.8866) · 中文 22.31 ms (r=0.7653)',
+    webModules: '主工作台多语与无调 [IPA] 韵律预测 · 编曲工作台节拍音素时长',
   },
   {
     name: 'Tract2Area-Proxy',
@@ -114,16 +121,17 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '百万级 R21 构型 20 维声道→6 维收窄区最小截面积与 50 管截面积可微物理代理',
     pipelineStage: '可微物理守卫',
-    cpuLatencyMs: 1.27,
+    cpuLatencyMs: 1.69,
     trainSteps: '80 epochs / 1,000,000 训练构型 + 20,000 验证构型',
     bestMetric: '6 区均值 R² 0.99805 · 紧缩区 MAE 0.00975 cm² · 50 管 0.04279 cm²',
+    webModules: '关键帧 6 区收窄面积代理检查 · IPA2Tract v4 训练闭塞守卫',
   },
   {
     name: 'SwiftF0',
     paramsM: 0.03,
     sizeMb: 0.13,
     precision: 'ONNX',
-    role: '超轻量低延迟实测基频提取前端（配合 WideF0 LP 残差外延至 20–1200 Hz）',
+    role: '超轻量低延迟实测基频提取前端（第三方开源基频前端，配合 WideF0 LP 外延至 20–1200 Hz）',
     pipelineStage: '基频提取前端',
     cpuLatencyMs: 6.96,
     trainSteps: '预训练开源 ONNX 0.3.0',
@@ -131,35 +139,50 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
   },
 ] as const;
 
-/** All 9 M33 core models are bundled and active in VoxFigura Core 1.0.0. */
+/** All 9 runtime ONNX slots are active in VoxFigura Core 1.0.0 Settings matrix. */
 export const OPTIONAL_LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [] as const;
 
 export const LOCAL_MODEL_TOTALS = {
   count: LOCAL_MODEL_SPECS.length,
   totalParamsText: '80.27 M',
-  totalSizeText: '159.33 MiB',
+  totalSizeText: '159.34 MiB',
+} as const;
+
+/**
+ * Strictly the 7 self-trained M33 ONNX models currently live on the web version
+ * (measured directly from `.cache/custom-models/m33_v1/*.onnx`).
+ */
+export const SELF_TRAINED_MODEL_SPECS: readonly LocalModelSpec[] = LOCAL_MODEL_SPECS.filter(
+  (m) => m.name !== 'DPDFNet' && m.name !== 'SwiftF0',
+).map((m) => (m.name === 'Vox2Spk-Lite' ? { ...m, paramsM: 4.6 } : m));
+
+export const SELF_TRAINED_MODEL_TOTALS = {
+  count: SELF_TRAINED_MODEL_SPECS.length,
+  totalParamsText: '77.67 M',
+  totalSizeText: '149.20 MiB',
 } as const;
 
 export const MODEL_TRAINING_REPORT_META = {
   version: '技术报告 · Core 1.0.0 M33 (2026-12-04)',
-  suiteName: 'VoxFigura Core 1.0.0（M33 · 24 kHz 宽带物理—神经全链路 9 模体系）',
+  suiteName: 'VoxFigura Core 1.0.0（M33 · 24 kHz 网页端上线自研 7 模体系）',
   geometryStandard:
-    'VocalTractLab 2.4 原生 R21 20 维声道（含独立舌根 TRX / TRY 与喉高 LH）+ G2019 13 维声源（含 DP / SKEW / REG / ASP_G / ASP_TILT / SHIM）+ 外置 20–1200 Hz 宽音域对数 F0；50 Hz 神经帧率、200 Hz 物理声管步长、24 kHz 神经直出与 48 kHz 高解析重采样导出',
+    'VocalTractLab 2.4 原生 R21 20 维声道（含独立舌根 TRX / TRY 与喉高 LH）+ G2019 13 维声源（含 DP / SKEW / REG / ASP_G / ASP_TILT / SHIM）+ 外置 20–1200 Hz 宽音域对数 F0；50 Hz 神经帧率、200 Hz 物理声管步长、24 kHz 神经直出与 48 kHz 工程整数采样重采样',
   hardwareEnv:
-    '单卡 NVIDIA GeForce RTX 5090 Laptop GPU (24 GB VRAM) · Python 3.11 · PyTorch + CUDA · 推理端纯 ONNX Runtime（零 PyTorch 运行时依赖）',
+    '单卡 NVIDIA GeForce RTX 5090 Laptop GPU (24 GB VRAM) · Python 3.11 · PyTorch + CUDA · 网页后端纯 ONNX Runtime（零 PyTorch 运行时依赖）',
   cpuBenchmarkProtocol:
-    '纯 ONNX Runtime（CPUExecutionProvider）标准 3.0 s / 150 帧（Text2Prosody 取 40 音素）前向实测：导出汇总实测为 Vox2Tract-Lite 24.3 ms、Vox2Align-Lite v2 58.16 ms、Tract2Vox-Lite V3.2 52.34 ms、Vox2Spk-Lite 3.58 ms、IPA2Tract-Lite v4 55.97 ms、Text2Prosody-Lite v3 9.03 ms、Tract2Area-Proxy v2 1.27 ms；固定 intra_op=4 / inter_op=1 并发核验下分别为 21.82 / 33.15 / 26.57 / 6.27 / 20.71 / 3.88 / 1.29 ms，SwiftF0 3.0 s 为 6.96 ms，DPDFNet 48 kHz 单帧流式 1.33 ms/帧（300 帧合计 398.82 ms）。',
+    '纯 ONNX Runtime（CPUExecutionProvider，intra_op=4 / inter_op=1，ORT_ENABLE_ALL）统一实测当前线上 .cache/custom-models/m33_v1/*.onnx 标准 3.0 s / 150 帧（Text2Prosody 取 40 音素）纯前向中位耗时：Vox2Tract-Lite 34.07 ms、Vox2Align-Lite v2 50.44 ms、Tract2Vox-Lite V5 38.66 ms、Vox2Spk-Lite 5.44 ms、IPA2Tract-Lite v4 55.09 ms、Text2Prosody-Lite v3 7.30 ms、Tract2Area-Proxy v2 1.69 ms；其中 Tract2Vox-Lite V5 含 GlottisNSF24kV5 谐波激励、100 Hz iSTFT 与纯时域因果最小相位 FIR 滤波的 3.0 s 全链路端到端 CPU 耗时为 110.78 ms（导出校验单线程 142.22 ms，对比基准 152.2 ms，约 20× 实时）。',
   updatedNote:
-    'VoxFigura Core 1.0.0 将底层控制契约全面升级至 M33（33 维解耦物理参数 + 宽域 F0）与 24 kHz 宽带双流神经合成：端侧 9 项纯 ONNX 模型合计 80.27 M 参数、159.33 MiB（零 PyTorch 依赖），彻底消除 6–12 kHz 高频白噪并打通 252 词表严式窄标 IPA 对齐、8 语种长音韵律与 Xu Yi 3 阶临界阻尼 qTA 塞音闭塞构音。',
+    '本报告严格对应当前网页端已上线的 7 项自研纯 ONNX 模型（合计 77,669,998 ≈ 77.67 M 参数、149.20 MiB FP16s，零 PyTorch 依赖）：打通 33 维 M33 解耦物理控制、252 词表严式窄标 IPA 对齐、8 语种长音韵律、Xu Yi 3 阶临界阻尼 qTA 构音规划与最新上线的 Tract2Vox-Lite V5-Hybrid-TD-FIR 24 kHz 混合时域声码器（以 100 Hz 复数谐波 Vocos 搭配纯时域因果最小相位 FIR 噪声滤波彻底消除 STFT 水声金属感与停顿底噪）。',
 } as const;
 
 export interface ModelZooRow {
   name: string;
-  tier: '核心 7 模' | '前端开源' | '离线教师';
+  tier: '核心 7 模';
   arch: string;
   params: string;
   weightSize: string;
   schedule: string;
+  webUsage: string;
   metrics: string;
 }
 
@@ -171,7 +194,8 @@ export const FULL_MODEL_ZOO: readonly ModelZooRow[] = [
     params: '12.04 M',
     weightSize: '23.17 MiB (FP16s)',
     schedule: 'R2-Trill 教师 104,000 步蒸馏',
-    metrics: 'dev MAE 0.09238 · R²(33) 0.7299 (声道 0.7267 / 声源 0.7349) · EMA JA PCC 0.5012 · CPU 24.3 ms',
+    webUsage: '声道重建与切音、发声调音台、实时麦克风声道反演',
+    metrics: 'dev MAE 0.09238 · R²(33) 0.7299 (声道 0.7267 / 声源 0.7349) · EMA JA PCC 0.5012 · ORT 34.07 ms',
   },
   {
     name: 'Vox2Align-Lite v2 (M33 252 严式)',
@@ -180,25 +204,28 @@ export const FULL_MODEL_ZOO: readonly ModelZooRow[] = [
     params: '19.29 M',
     weightSize: '37.10 MiB (FP16s)',
     schedule: '24,000 步（98.50 h 严格窄标）',
-    metrics: '引导 80.53% / 盲测 80.41% · 语种 99.76% · 32D F1 0.8699 · TIMIT MAE 8.33 ms · CPU 58.16 ms',
+    webUsage: '声道重建原文对齐与 TextGrid 导出、发声调音台原文对齐、录音切音',
+    metrics: '引导 80.53% / 盲测 80.41% · 语种 99.76% · 32D F1 0.8699 · TIMIT MAE 8.33 ms · ORT 50.44 ms',
   },
   {
-    name: 'Tract2Vox-Lite (V3.2-Clean-HNM 24k)',
+    name: 'Tract2Vox-Lite (V5-Hybrid-TD-FIR 24k)',
     tier: '核心 7 模',
-    arch: 'GlottisNSF24kV3 双流 + 6×Conformer-320 + 7×SpeakerFiLM + GlottisFiLM + up_2x + 100 Hz Vocos 双流头',
+    arch: 'GlottisNSF24kV5 + 6×Conformer-320 + 7×SpeakerFiLM + GlottisFiLM + up_2x + 复数谐波 Vocos & 纯时域最小相位 FIR (fir_len=384)',
     params: '22.75 M',
-    weightSize: '43.56 MiB (FP16s)',
-    schedule: 'V3.1 → V3.2-Clean-HNM 10,000 步',
-    metrics: 'val Mel24 0.4953 · Spk 0.8498 · Cycle 0.0147 · creaky/falsetto 6–12k N/H 0.00/0.01 · 爆破 +17.4 dB',
+    weightSize: '43.57 MiB (FP16s)',
+    schedule: '承接 V3.3-Whisper-Clean 6k → V5 16,000 步（WavLM-L6/L24 + 50% 学生闭环 + 纯人声目标）',
+    webUsage: '主工作台语音合成、发声调音台、编曲工作台、声道重建重合成、发音卡与实时变声',
+    metrics: 'JVS val Mel24 0.5108 · L24 0.9086 · Spk 0.8539 · Cyc 0.0146 · E2E corr 0.999999 · ORT 38.66 ms (E2E 110.8–142.2 ms)',
   },
   {
     name: 'Vox2Spk-Lite (Vox2Spk-v3)',
     tier: '核心 7 模',
     arch: 'ECAPA-TDNN（80-Mel CMN + 3×SE-Res2Block C=512 + MFA 640 + ASP → 512D L2 声纹）',
-    params: '4.59 M',
+    params: '4.60 M',
     weightSize: '8.79 MiB (FP16s)',
     schedule: 'v3.1 多发声态/DPDF 精调（门控优选）',
-    metrics: 'EER 3.03% · JVS 跨态边界 +0.5468 · 跨态同人 0.7269 · DPDF 跨视角 EER 0.00% · CPU 3.58 ms',
+    webUsage: '工作台参考音色提取（配 SwiftF0 中位基频匹配）、调音台双声纹插值、实时变声',
+    metrics: 'EER 3.03% · JVS 跨态边界 +0.5468 · 跨态同人 0.7269 · DPDF 跨视角 EER 0.00% · ORT 5.44 ms',
   },
   {
     name: 'IPA2Tract-Lite (v4 · qTA + 相位)',
@@ -207,7 +234,8 @@ export const FULL_MODEL_ZOO: readonly ModelZooRow[] = [
     params: '11.11 M',
     weightSize: '21.35 MiB (FP16s)',
     schedule: 'v3 → v4 28,000 步（81.7k 真 + 2.4k 颤音）',
-    metrics: 'val MAE33 0.06748 (+25.11% vs qTA) · 闭塞面积 0.1885 cm² (口腔中位 0.0119) · 清音 RA -0.0183',
+    webUsage: '工作台文本/IPA 协同构音规划、关键帧钉选编辑、252 词表动态/闭塞构型查询',
+    metrics: 'val MAE33 0.06748 (+25.11% vs qTA) · 闭塞面积 0.1885 cm² (口腔中位 0.0119) · 清音 RA -0.0183 · ORT 55.09 ms',
   },
   {
     name: 'Text2Prosody-Lite (v3 · 8 语种)',
@@ -216,7 +244,8 @@ export const FULL_MODEL_ZOO: readonly ModelZooRow[] = [
     params: '6.37 M',
     weightSize: '12.31 MiB (FP16s)',
     schedule: '36,000 步（148,622 训 / 18,260 验）',
-    metrics: 'val_score 2.8494 · JA 17.84 ms (r=0.8866) · ZH 22.31 ms (r=0.7653) · 东京 HTS 100% · CPU 9.03 ms',
+    webUsage: '主工作台多语与无标调 [IPA] 自然时长/韵律预测、编曲工作台节拍音素时长',
+    metrics: 'val_score 2.8494 · JA 17.84 ms (r=0.8866) · ZH 22.31 ms (r=0.7653) · 东京 HTS 100% · ORT 7.30 ms',
   },
   {
     name: 'Tract2Area-Proxy (v2 · 百万构型)',
@@ -225,34 +254,8 @@ export const FULL_MODEL_ZOO: readonly ModelZooRow[] = [
     params: '1.51 M',
     weightSize: '2.91 MiB (FP16s)',
     schedule: '80 epochs / 100 万训 + 2 万验 R21 构型',
-    metrics: '6 区均值 R² 0.99805 (鼻 0.99992 / 舌背 0.99919) · 紧缩 MAE 0.00975 cm² · 50 管 0.04279 cm² · 1.27 ms',
-  },
-  {
-    name: 'DPDFNet',
-    tier: '前端开源',
-    arch: '48 kHz 有状态复数频谱流式增强网络（10 ms 帧长，56,436 隐状态向量）',
-    params: '2.58 M',
-    weightSize: '10.01 MiB (ONNX)',
-    schedule: '预训练开源 ONNX',
-    metrics: '48 kHz 实时宽带降噪保护清擦音与爆破瞬态 · ORT 1.33 ms/帧（3s/300 帧 398.82 ms）',
-  },
-  {
-    name: 'SwiftF0',
-    tier: '前端开源',
-    arch: '超轻量单帧卷积基频与置信度前端（v0.3.0）',
-    params: '0.03 M',
-    weightSize: '0.13 MiB (ONNX)',
-    schedule: '预训练开源 ONNX',
-    metrics: '50 Hz 严格锁相提取 · 配合 WideF0 LP 残差外延 20–1200 Hz · CPU 3s 6.96 ms',
-  },
-  {
-    name: 'Vox2Tract-M33 R2-Trill Teacher',
-    tier: '离线教师',
-    arch: '冻结 WavLM-Large 25L (LayerWeightedSum) + 165D 声学 + 4D WideF0 → 6×Conformer-320 + BiLSTM(160×2)',
-    params: '17.58 M 可训头 + 315 M 冻结 WavLM',
-    weightSize: 'GPU 离线打标与蒸馏（不随包分发）',
-    schedule: 'R2-Trill 满训至 62,000 步',
-    metrics: 'R²(33) 0.7768 (声道 0.7651 / 声源 0.7949) · EGG DP AUC 0.746 · SHIM40→DP 串扰 0.0000',
+    webUsage: '关键帧 6 区最小截面积实时代理检验、IPA2Tract v4 训练期闭塞守卫',
+    metrics: '6 区均值 R² 0.99805 (鼻 0.99992 / 舌背 0.99919) · 紧缩 MAE 0.00975 cm² · 50 管 0.04279 cm² · ORT 1.69 ms',
   },
 ];
 
@@ -293,20 +296,20 @@ export const MODEL_ARCHITECTURE_LAYERS: readonly ModelArchLayerRow[] = [
     highlight: 'lang_emb(10) 语种条件与 6 路多任务头（帧/CTC 252 词表、32D 特征、双边界、静音、语种）统一端侧推理',
   },
   {
-    name: 'Tract2Vox-Lite (V3.2)',
+    name: 'Tract2Vox-Lite (V5-Hybrid-TD-FIR)',
     stage: '链路 C · 24k 声码器',
-    params: '22.75 M (22,754,871)',
-    family: 'GlottisNSF24kV3 + Conformer-Vocos（零 RNN）',
+    params: '22.75 M (22,752,951 ONNX / 22,754,871 PT)',
+    family: 'ConformerHybridHNM24k（谐波复数 Vocos + 纯时域最小相位 FIR，零 RNN）',
     cnn: '25 层 Conv1d + 1 层 ConvTranspose1d (×2)',
     rnn: '0（无 RNN）',
     attention: '6 层 ConformerBlock (d=320, h=8, k=15) + 7 路 SpeakerFiLM + GlottisFiLM',
-    linear: '56 层',
-    highlight: '物理门控 64 谐波/宽带噪声双流激励 + 100 Hz 复数 STFT Vocos 双流头 + 24 kHz iSTFT，彻底消除高频白噪',
+    linear: '56 层（含额外控制投影与谐波/相位/FIR 双流输出头）',
+    highlight: 'GlottisNSF24kV5 物理门控 64 谐波 + 100 Hz 复数 Vocos 谐波流 + 纯时域因果最小相位 FIR 噪声流 (fir_len=384, -100 dB 静音)',
   },
   {
     name: 'Vox2Spk-Lite (v3)',
     stage: '声纹 · 跨态解耦',
-    params: '4.59 M (4,655,714 含窗缓冲)',
+    params: '4.60 M (4,595,072 ONNX / 4,600,960 PT)',
     family: 'ECAPA-TDNN（纯 CNN + 注意力统计池化）',
     cnn: '25 层 Conv1d（C=512, 3×SE-Res2Block d=2/3/4）',
     rnn: '0（无 RNN）',
@@ -384,16 +387,16 @@ export const MODEL_ARCHITECTURE_CARDS: readonly ModelArchCard[] = [
     designNote: '训练语料经 strict_narrow_clean_v1 清洗剔除歌唱、搭嘴音与异常边界后保留 98.50 h，在 TIMIT 上实现 8.33 ms 均值、0.0 ms 中位边界误差。',
   },
   {
-    id: 'tract2vox-v32',
-    name: 'Tract2Vox-Lite（V3.2-Clean-HNM 24 kHz 声码器）',
-    badge: '22.75 M · GlottisNSF24kV3 + 6×Conformer-320 + Vocos 双流',
-    summary: '纯 DSP 相位锁相物理声源与 100 Hz 复数 STFT 双流神经声码器协同，由 33 维 M33 轨迹与 512 维声纹直出 24 kHz 高保真全发声态语音。',
+    id: 'tract2vox-v5',
+    name: 'Tract2Vox-Lite（V5-Hybrid-TD-FIR 24 kHz 混合时域声码器）',
+    badge: '22.75 M · GlottisNSF24kV5 + 6×Conformer-320 + 复数 Vocos & 纯时域 FIR',
+    summary: '在 V3.3 谐波双流基础上引入纯时域因果最小相位 FIR 噪声滤波（fir_len=384, tail=48），由 33 维 M33 轨迹与 512 维声纹直出 24 kHz 全发声态高保真语音。',
     blocks: [
-      { label: 'GlottisNSF24kV3 双流物理激励', detail: '24 kHz float64 相位积分：1–64 谐波 (1/k^0.85 + 顶 12 余弦滚降 + exp(-0.055) 脉冲) 与独立宽带随机噪声流 (exc_har, exc_noi)', accent: true },
+      { label: 'GlottisNSF24kV5 物理激励', detail: '24 kHz float64 相位积分：1–64 谐波（w_imp_decay=0.085 暖木质嘎裂脉冲）与连续高斯白噪 n_wb', accent: true },
       { label: '6×Conformer-320 + 双重条件 FiLM', detail: 'ctrl_in(35→320) 融合 exc_down(513→320) → 6 层 Conformer 配 7 路 SpeakerFiLM(512→320) 与 GlottisFiLM(16→128)' },
-      { label: '2× 上采样与 100 Hz 复数 Vocos 双流头', detail: 'up_2x 升至 100 Hz (hop 240, n_fft 1024)，S_out = mag·U_har(Δ+free) + exp(noise_log_mag)·U_noi → iSTFT @ 24 kHz' },
+      { label: 'Path A 谐波 Vocos + Path B 纯时域 FIR', detail: 'Path A 100 Hz 复数 Vocos + DC/Nyquist -20 钉选 → iSTFT；Path B noise_log_mag → 因果最小相位 FIR 重叠保留线性卷积 (-100 dB 静音)' },
     ],
-    designNote: 'V3.2-Clean-HNM 通过物理声门门控静音谐波流、窄带平滑脉冲核与强阻塞损失，彻底解决耳语声电子蜂鸣与嘎裂/假声 6–12 kHz 高频白噪问题。',
+    designNote: '承接 V3.3-Whisper-Clean (6k) 热启动（Parseval 偏置 -3.0489）并结合 WavLM-L6/L24、50% 实时 Student XL 闭环与跨人变声监督精调 16,000 步，彻底消除 STFT 水声金属感与停顿底噪。',
   },
   {
     id: 'vox2spk-v3',
@@ -563,7 +566,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '本地物理合成',
     scale: '9,714 分片（416,322 条物理样本）',
     durationOrSpk: '234.52 小时（233.52 h 主库 + 1.00 h 对偶）',
-    usedBy: 'Vox2Tract Teacher / Student XL / Tract2Vox',
+    usedBy: 'Vox2Tract-Lite (教师蒸馏) / Tract2Vox-Lite V5',
     notes: '基于 R21 20 维声道 + G2019 13 维声源实时合成，已物理清洗剔除全部 VENT!=0 片段保证零伪影',
   },
   {
@@ -571,7 +574,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '本地物理合成',
     scale: '1,734 分片（55,488 条四元组与宽频样）',
     durationOrSpk: '50.04 小时（Pack A 15h / B 10h / C 18h / D 7h）',
-    usedBy: 'Vox2Tract Teacher / Student XL',
+    usedBy: 'Vox2Tract-Lite (教师蒸馏)',
     notes: '四象限正交解耦随机振幅微扰 SHIM 与规律双脉冲 DP，实测将 SHIM40→DP 串扰压至 0.0000',
   },
   {
@@ -579,7 +582,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '本地物理合成',
     scale: '3,411 分片（170,550 条多态样本）',
     durationOrSpk: '179.89 小时（掩码重放锚定）',
-    usedBy: 'Vox2Tract Teacher / Student XL / Tract2Vox',
+    usedBy: 'Vox2Tract-Lite (教师蒸馏) / Tract2Vox-Lite V5',
     notes: '叠加至 464.45 h M33 物理总仓，提供 7 种单发声态与句内渐变基础先验',
   },
   {
@@ -587,7 +590,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '本地物理合成',
     scale: '训 7.47 h / 验 0.53 h（含 2,400 锚点片段）',
     durationOrSpk: '8.00 小时（18.0–23.5 Hz 周期颤音 + 收窄构型）',
-    usedBy: 'R2-Trill 教师 / IPA2Tract v4 / Tract2Area v2 / Tract2Vox V3.2',
+    usedBy: 'Vox2Tract-Lite / IPA2Tract v4 / Tract2Area v2 / Tract2Vox V5',
     notes: '专项覆盖双唇 ʙ、齿龈 r、小舌 ʀ 等 12 类颤音与极限收窄，显著提升颤音与闭塞保真度',
   },
   {
@@ -603,7 +606,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '开源朗读语料',
     scale: '150,716 条净化流式切片（68,614 + 82,102）',
     durationOrSpk: '165.89 小时（AISHELL-3 59.61 h 24k + KeSpeech 106.29 h 16k）',
-    usedBy: 'Student XL / Tract2Vox V3.2 / Vox2Spk / Align / Prosody',
+    usedBy: 'Vox2Tract-Lite / Tract2Vox V5 / Vox2Spk / Align / Prosody',
     notes: 'KeSpeech 严格仅取 Phase 1 标准朗读并经 SNR >= 28 dB、无削波、低底噪门控流式清洗',
   },
   {
@@ -611,7 +614,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '开源朗读语料',
     scale: '108,505 条切片（53,527 + 54,978）',
     durationOrSpk: '196.60 小时（clean-100 97.06 h + clean-360 99.54 h）',
-    usedBy: 'Student XL / Tract2Vox V3.2 / Vox2Spk / Align / Prosody',
+    usedBy: 'Vox2Tract-Lite / Tract2Vox V5 / Vox2Spk / Align / Prosody',
     notes: 'CC BY 4.0，直接在 1,000 h 流式建库时与 test/dev 严格隔离',
   },
   {
@@ -619,7 +622,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '开源朗读语料',
     scale: '28,470 条 24k 切片（jvs086..100 严格保留不入训）',
     durationOrSpk: '42.77 小时（JVS 20.74 + JSUT 9.91 + DoReCo 6.10 + Ar 4.06 + Fa 2.08）',
-    usedBy: 'Tract2Vox V3.2 / Vox2Align v2 / Text2Prosody v3 / Vox2Spk',
+    usedBy: 'Tract2Vox V5 / Vox2Align v2 / Text2Prosody v3 / Vox2Spk',
     notes: 'DoReCo 剔除含搭嘴/喷音/内爆音非肺部语种；日语直接解析 HTS 重音标签，JVS 后 15 人专作未见验证',
   },
   {
@@ -635,7 +638,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '研究情感/表现语料',
     scale: '52,205 条切片（ESD 33,520 + Expresso 9,385 + 精选 9,300）',
     durationOrSpk: '44.35 小时（含 Expresso 耳语 1,396 条入 24k 发声态包）',
-    usedBy: 'Tract2Vox V3.2 / Student XL / Vox2Spk-v3 / Align',
+    usedBy: 'Tract2Vox V5 / Vox2Tract-Lite / Vox2Spk-v3 / Align',
     notes: '覆盖多种情绪、强调与自然耳语；Vox2Spk 严格排除双人对话桶防止混叠',
   },
   {
@@ -643,7 +646,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '研究歌唱/特殊发声',
     scale: '51,147 条（GTSinger 21,987 + M4/OpenCpop 24,274 + VocalSet 4,802 + 泛音 84）',
     durationOrSpk: '73.91 小时（高音真假声混声、花腔与喉声泛音）',
-    usedBy: 'Student XL / Tract2Vox V3.2 / Vox2Spk-v3（Align v2 与 IPA2Tract v4 零唱歌隔离）',
+    usedBy: 'Vox2Tract-Lite / Tract2Vox V5 / Vox2Spk-v3（Align v2 与 IPA2Tract v4 零唱歌隔离）',
     notes: '歌声扩展高音域至 1200 Hz，同时在 Phase 3 严格窄标音素模型中做到零唱歌干扰',
   },
   {
@@ -651,15 +654,15 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '研究歌唱/特殊发声',
     scale: '9,323 条切片（7,927 原生 24k + 1,396 16k 耳语）',
     durationOrSpk: '7.92 小时（配音 ch0 净片 832 + 单字调 1,800 + JVS 假声/耳语 1,695 + UCLA 1,200 + 挖掘 2,400）',
-    usedBy: 'Tract2Vox-Lite V3.2-Clean-HNM（严格不进 Vox2Spk 配音禁止清单）',
-    notes: '逐片削波筛查与左声道麦克风严格提取（杜绝右声道 EGG 串音），专攻气声、耳语、假声与嘎裂',
+    usedBy: 'Tract2Vox-Lite V5-Hybrid-TD-FIR（严格不进 Vox2Spk 配音禁止清单）',
+    notes: '逐片削波筛查与左声道麦克风严格提取（杜绝右声道 EGG 串音），在 V5 中以高配比混入 A/B 路批训练',
   },
   {
     name: 'UCLA-EGG Phonation Benchmark（7 语种生理盲测集）',
     category: '独立盲测/自录评测',
     scale: '161 条切片（7 语种 · 严格隔离说话人）',
     durationOrSpk: '200.96 秒（常规负例 60 + 真嘎裂 DP 60 + 发声对偶 41）',
-    usedBy: 'Vox2Tract R2-Trill / Student XL / Vox2Spk-v3 门禁',
+    usedBy: 'Vox2Tract-Lite / Vox2Spk-v3 门禁',
     notes: '覆盖藏语/绿春/彝/普通话/苗/古吉拉特/萨波特克语保留说话人，严禁训练期泄露',
   },
   {
@@ -667,23 +670,23 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     category: '独立盲测/自录评测',
     scale: 'EMA 32 文件 (714.5 s, 4 人 8 通道) + 236 条 IPA/VoQS',
     durationOrSpk: '212 条配对音标 + 23 条 VoQS 发声态实录对比',
-    usedBy: 'Vox2Tract / Tract2Vox V3.2 / IPA2Tract v4 客观与听感盲测',
-    notes: '同步对比 JAWy/LipAp/TD/TB/TT 真实器官轨迹及 212 条音素/23 条 VoQS 频谱保真',
+    usedBy: 'Vox2Tract-Lite / Tract2Vox V5 / IPA2Tract v4 客观与听感盲测',
+    notes: '同步对比 JAWy/LipAp/TD/TB/TT 真实器官轨迹及 212 条音素/9 条实录 VoQS 闭环重合成',
   },
   {
     name: 'real_1000h_shards（532.59 h 纯净真声统一总仓）',
     category: '派生任务缓存',
     scale: '397,326 训 + 146 验（Lane A 24k 292 分片 + Lane B 16k 491 分片）',
     durationOrSpk: '532.59 小时（Lane A 174.39 h + Lane B 358.21 h + val_jvs 0.24 h）',
-    usedBy: 'Tract2Vox V3.2 / Student XL / Vox2Tract R2-Trill',
-    notes: '全量经 SwiftF0 锁相、静音裁剪与纯净度门控，带 GPU 离线教师轨迹与声纹伴生缓存',
+    usedBy: 'Tract2Vox V5 / Vox2Tract-Lite',
+    notes: '全量经 SwiftF0 锁相、静音裁剪与纯净度门控，带 GPU 离线教师轨迹与声纹伴生缓存（V5 扩充表现性分片 316/571）',
   },
   {
     name: 'shards_stage3_flywheel_full（51.67 h 去机械化飞轮缓存）',
     category: '派生任务缓存',
     scale: '625 分片（79,572 条闭环轨迹样本，dpdf_ok=4,978）',
     durationOrSpk: '51.67 小时（24k 声码器反向重合成闭环）',
-    usedBy: 'Vox2Tract R2-Trill / Student XL',
+    usedBy: 'Vox2Tract-Lite (经教师蒸馏)',
     notes: '用 24 kHz 神经声码器反向生成高自然度波形弥合 VTL 合成音色与真实人声分布差',
   },
   {
@@ -712,15 +715,15 @@ export const CORPUS_FAMILY_BREAKDOWN: readonly { name: string; hours: number; gr
 /** Preserved alias for chart compatibility if referenced by external callers. */
 export const SYNTH_180H_MODES = CORPUS_FAMILY_BREAKDOWN;
 
-/** Real sampled JSONL training curves and verified M33 evaluation benchmarks from `experiments/m33_v2/outputs/`. */
+/** Real sampled training curves and verified M33 evaluation benchmarks from `experiments/m33_v2/outputs/` & V5 training log. */
 export const TRAINING_CURVES = {
-  /** Sampled real loss curves from `experiments/m33_v2/outputs/metrics/*.jsonl` */
+  /** Sampled real loss curves from training logs & `experiments/m33_v2/outputs/metrics/*.jsonl` */
   lossCurves: [
     {
       id: 'vocoder',
-      label: 'Tract2Vox V3.2-Clean-HNM (mel_24k · val=0.4953)',
-      steps: [50, 800, 1600, 2350, 3100, 3900, 4650, 5400, 6150, 6950, 7700, 8450, 9250, 10000],
-      values: [0.5357, 0.5154, 0.5272, 0.5281, 0.5055, 0.5122, 0.5153, 0.5067, 0.5068, 0.5266, 0.5031, 0.4875, 0.4961, 0.5195],
+      label: 'Tract2Vox V5-Hybrid-TD-FIR (16k mel_24k · JVS val=0.5108)',
+      steps: [50, 400, 1000, 2000, 3000, 4600, 6000, 7400, 9000, 10400, 12000, 13400, 15000, 16000],
+      values: [0.5406, 0.4925, 0.5284, 0.5419, 0.5347, 0.5224, 0.5357, 0.5432, 0.5163, 0.5261, 0.536, 0.5148, 0.5124, 0.5106],
       unit: '24k Mel L1',
     },
     {
@@ -823,25 +826,44 @@ export const TRAINING_CURVES = {
     { axis: 'JAWy ↔ JA', m27: 0.4965, m33: 0.4777 },
   ],
 
-  /** Paired 212 IPA acoustic quality comparison (M27 16k vs M33 24k) */
-  ipa212Comparison: [
-    { metric: '16k Mel L1 ↓', m27: 0.7856, m33: 0.4697 },
-    { metric: '24k Mel L1 ↓', m27: 1.1278, m33: 0.5413 },
-    { metric: '6–12k 高频差 (dB/10) ↓', m27: 2.751, m33: 0.994 },
-    { metric: '声纹保真 Cos ↑', m27: 0.8165, m33: 0.9360 },
+  /** Tract2Vox V5-Hybrid-TD-FIR (16k) vs Legacy V3.3 head-to-head (`head2head_routeA_vs_legacy.json`) */
+  vocoderHead2Head: [
+    { metric: '女声导览 STOI ↑', legacy: 0.8883, v5: 0.8919 },
+    { metric: '男声导览 STOI ↑', legacy: 0.889, v5: 0.8963 },
+    { metric: '英语导览 STOI ↑', legacy: 0.8829, v5: 0.8956 },
+    { metric: '嘎裂 STOI ↑', legacy: 0.6282, v5: 0.6763 },
+    { metric: '重嘎裂 STOI ↑', legacy: 0.5283, v5: 0.568 },
+    { metric: '假声 STOI ↑', legacy: 0.329, v5: 0.3523 },
+    { metric: '跨声 VC A→B ↑', legacy: 0.488, v5: 0.6743 },
+    { metric: '跨声 VC B→A ↑', legacy: 0.5783, v5: 0.7042 },
+    { metric: '9人实录VoQS STOI↑', legacy: 0.4385, v5: 0.4791 },
   ],
 
-  /** Tract2Vox V3.2-Clean-HNM high-band N/H denoising & plosive burst fix */
-  vocoderV32CleanMetrics: {
-    creakyNhBefore: 4.81,
-    creakyNhAfter: 0.0,
-    falsettoNhBefore: 8.05,
-    falsettoNhAfter: 0.01,
-    stopBurstDb: -2.5,
-    stopBurstGainDb: 17.4,
-    valMel24k: 0.4953,
-    valSpkCos: 0.8498,
-    valCycleM33: 0.0147,
+  /** Tract2Vox V5-Hybrid-TD-FIR verified eval & head2head highlights */
+  vocoderV5Metrics: {
+    valMel24k: 0.5108,
+    valWavlmL24: 0.9086,
+    valWavlmL6: 0.845,
+    valSpkCos: 0.8539,
+    valCycleM33: 0.0146,
+    e2eCorr: 0.999999,
+    e2eWavMae: 0.000061,
+    spkALsdBefore: 10.82,
+    spkALsdAfter: 9.5,
+    spkBLsdBefore: 14.28,
+    spkBLsdAfter: 11.87,
+    enLsdBefore: 15.06,
+    enLsdAfter: 11.77,
+    whisperSnrBefore: 18.6,
+    whisperSnrAfter: 21.5,
+    voicelessSnrBefore: 12.6,
+    voicelessSnrAfter: 13.7,
+    vcABBefore: 0.488,
+    vcABAfter: 0.6743,
+    vcBABefore: 0.5783,
+    vcBAAfter: 0.7042,
+    realVoqsBefore: 0.4385,
+    realVoqsAfter: 0.4791,
   },
 
   /** IPA2Tract v4 stop closure & qTA metrics (`ipa2tract_m33_v4_qta/summary.json`) */
@@ -864,6 +886,9 @@ export const TRAINING_CURVES = {
     { name: 'Vox2Spk-v3.1 EER ↓', value: 0.0303, target: '3.03%', status: '通过' },
     { name: 'JVS 跨发声态 Cos 边界 (JVS_m) ↑', value: 0.5468, target: '+0.5468', status: '门控优选' },
     { name: 'DPDF 跨视角验证 EER ↓', value: 0.0000, target: '0.00%', status: '通过' },
+    { name: 'Tract2Vox V5 JVS WavLM-L24 ↑', value: 0.9086, target: 'Step 0: 0.8979', status: '全线最优' },
+    { name: 'Tract2Vox V5 JVS 声纹余弦 ↑', value: 0.8539, target: 'Step 0: 0.8451', status: '全线最优' },
+    { name: 'Tract2Vox V5 ORT 端到端相关性 ↑', value: 0.999999, target: 'T=150 MAE 6.1e-5', status: '通过' },
     { name: 'Tract2Area 6 区 R² 均值 ↑', value: 0.99805, target: '≥ 0.995', status: '通过' },
   ],
 
@@ -905,7 +930,7 @@ export const ONNX_SLOT_CONTRACTS: readonly OnnxSlotContractRow[] = [
     inputs: 'm33_norm (B,T,33) + f0_hz (B,T) + voiced (B,T) + spk_emb (B,512) + exc_log_mag (B,513,2T+1) float32',
     outputs: 'log_mag (B,513,2T+1), delta_cos (B,513,2T+1), delta_sin (B,513,2T+1), free_cos (B,513,2T+1), free_sin (B,513,2T+1), noise_log_mag (B,513,2T+1)',
     patterns: 'tract2vox / vocoder / hifigan',
-    fallback: '卸载后退回 VTL 2.4 物理管段合成（运行时兼容无 noise_log_mag 的 V2 及旧 16k 模型）',
+    fallback: 'V5-Hybrid-TD-FIR 由纯 NumPy 在图外执行因果最小相位 TD-FIR 噪声滤波与 24 kHz iSTFT；卸载后退回 VTL 2.4 物理管段合成',
   },
   {
     name: 'Vox2Spk-Lite',
@@ -957,6 +982,10 @@ export const ONNX_SLOT_CONTRACTS: readonly OnnxSlotContractRow[] = [
   },
 ];
 
+export const SELF_TRAINED_ONNX_CONTRACTS: readonly OnnxSlotContractRow[] = ONNX_SLOT_CONTRACTS.filter(
+  (c) => c.slug !== 'dpdfnet' && c.slug !== 'swiftf0',
+);
+
 export interface RetrainingRecipe {
   id: string;
   scenario: string;
@@ -987,18 +1016,18 @@ python -B experiments/m33_v2/train_ipa2tract_m33_v4.py --steps 28000 --batch-siz
   },
   {
     id: 'rec-m33-vocoder-student',
-    scenario: '场景 B · 扩展稀缺发声态语料精调 24 kHz 双流声码器与 33D 反演学生模型',
+    scenario: '场景 B · 复现或精调 24 kHz V5-Hybrid-TD-FIR 混合时域声码器与 33D 反演学生模型',
     difficulty: '进阶全链 · 半天级',
-    targetModels: 'Tract2Vox-Lite V3.2-Clean-HNM (22.75M) + Vox2Tract-Lite (12.04M) + Tract2Area-Proxy v2 (1.51M)',
-    corpusReq: '24 kHz 净录音棚单人音频（严禁混入鸡蛋电极右声道及重削波）配 532.59 h / 464.45 h 物理真值分片，RTX 5090 单卡精调约 1–3 小时。',
+    targetModels: 'Tract2Vox-Lite V5-Hybrid-TD-FIR (22.75M) + Vox2Tract-Lite (12.04M) + Tract2Area-Proxy v2 (1.51M)',
+    corpusReq: '24 kHz / 16 kHz 净人声分片 + 7,927 条 24k 稀有发声态包 + 1,396 条 16k 耳语包 + 3,606 条物理 M33 轨迹（RTX 5090 单卡约 2 小时完成 16,000 步）。',
     steps: [
-      '使用 build_vocoder_phonation_pack_24k.py 构建麦 0 通道无削波 24 kHz 稀有发声态包，在 V3.1-Gated-HNM 基础上精调 V3.2-Clean-HNM 10,000 步并导出 6 输出 ONNX 与 nsf_params 伴生 JSON。',
-      '使用 R2-Trill 教师模型联合 532.59 h 真实语料、464.45 h 物理合成及 79,572 条飞轮数据进行 104,000 步抗噪蒸馏，导出 Vox2Tract-Lite FP16s ONNX。',
-      '如需更新声道截面代理，可重新运行 train_tract2area_m33.py 对百万级 R21 构型拟合 6 区 + 50 管软代理。',
+      '以收敛的 V3.3-Whisper-Clean (6k) 热启动（自动施加 -3.0489 Parseval 偏置），联合 WavLM-L6/L24、50% 实时 Student XL 闭环与跨人变声监督训练 V5-Hybrid-TD-FIR 16,000 步。',
+      '使用 export_vocoder_v5_v6_onnx.py 导出 6 输出 opset-17 FP16s ONNX 与含 v5_td_fir_hnm: true 的 nsf_params 伴生 JSON，并核验端到端波形相关性（0.999999）。',
+      '如需更新声道反演或截面代理，可重新运行 train_m33_stage5_student.py 与 train_tract2area_m33.py。',
     ],
-    commands: `# 1. 微调 Tract2Vox-M33-24k V3.2-Clean-HNM 并导出 6 输出纯 ONNX + nsf_params.json
-python -B experiments/m33_v2/train_tract2vox_conformer_24k.py --v3-phonation --v3-clean --steps 10000 --batch-size 32
-python -B experiments/m33_v2/export_vocoder24k_onnx.py --ckpt experiments/m33_v2/outputs/checkpoints/tract2vox_m33_24k_v3_2_clean_hnm/best.pt --out-dir experiments/m33_v2/outputs/checkpoints/tract2vox_m33_24k_v3_2_clean_hnm
+    commands: `# 1. 训练 Tract2Vox-M33-24k V5-Hybrid-TD-FIR 并导出纯 ONNX + nsf_params.json
+python -B experiments/m33_v2/train_tract2vox_hybrid_hnm_24k.py --steps 16000 --batch-size 12 --batch-b 6 --batch-c 4
+python -B experiments/m33_v2/export_vocoder_v5_v6_onnx.py --ckpt experiments/m33_v2/outputs/checkpoints/tract2vox_m33_24k_hybrid_v5/best.pt --out-dir experiments/m33_v2/outputs/checkpoints/tract2vox_m33_24k_hybrid_v5
 
 # 2. 蒸馏 Vox2Tract-Lite M33 学生模型 (104,000 步 -> 23.17 MiB FP16s ONNX)
 python -B experiments/m33_v2/train_m33_stage5_student.py --steps 104000 --batch-size 80`,
@@ -1016,7 +1045,7 @@ export const ENGINE_LOADING_ENDPOINTS: readonly EngineEndpointSpec[] = [
   {
     method: 'GET',
     path: '/api/models/local',
-    purpose: '查询本地 9 项 M33 ONNX 模型槽位状态、参数量、内存驻留与外置来源',
+    purpose: '查询本地 ONNX 模型槽位状态、参数量、内存驻留与外置来源（含报告所述 7 项自研 M33 模型）',
     payload: '返回 runtime_providers、cuda_available 与逐槽位 loaded/in_memory/load_ms',
   },
   {
@@ -1052,7 +1081,7 @@ export const ENGINE_LOADING_ENDPOINTS: readonly EngineEndpointSpec[] = [
 ];
 
 export function buildTrainingReportMarkdown(): string {
-  const vc = TRAINING_CURVES.vocoderV32CleanMetrics;
+  const v5 = TRAINING_CURVES.vocoderV5Metrics;
   const iv4 = TRAINING_CURVES.ipa2tractV4Metrics;
   const lines: string[] = [
     `# ${APP_BRAND_NAME} · M33 模型训练与技术报告`,
@@ -1062,15 +1091,15 @@ export function buildTrainingReportMarkdown(): string {
     `> 物理控制基准：${MODEL_TRAINING_REPORT_META.geometryStandard}`,
     `> 训练与推理环境：${MODEL_TRAINING_REPORT_META.hardwareEnv}`,
     '',
-    '## 1. VoxFigura Core 1.0.0 (M33 · 24 kHz) 全链路 9 模型体系',
+    '## 1. VoxFigura Core 1.0.0 (M33 · 24 kHz) 网页端上线自研 7 模型体系',
     '',
-    '| 模型名 | 分层定位 | 核心网络结构 | 参数量 | 导出体积 | 训练周期 | 实测核心指标 |',
-    '| --- | --- | --- | --- | --- | --- | --- |',
+    '| 模型名 | 分层定位 | 核心网络结构 | 参数量 | 导出体积 | 训练周期 | 网页端应用模块 | 实测核心指标 |',
+    '| --- | --- | --- | --- | --- | --- | --- | --- |',
     ...FULL_MODEL_ZOO.map(
-      (m) => `| ${m.name} | ${m.tier} | ${m.arch} | ${m.params} | ${m.weightSize} | ${m.schedule} | ${m.metrics} |`,
+      (m) => `| ${m.name} | ${m.tier} | ${m.arch} | ${m.params} | ${m.weightSize} | ${m.schedule} | ${m.webUsage} | ${m.metrics} |`,
     ),
     '',
-    `> 端侧 9 项纯 ONNX 模型合计 **${LOCAL_MODEL_TOTALS.totalParamsText}** 参数、**${LOCAL_MODEL_TOTALS.totalSizeText}**，零 PyTorch 运行时依赖；Vox2Tract-M33 R2-Trill 教师模型仅用于离线打标与蒸馏。`,
+    `> 网页端上线自研 ${SELF_TRAINED_MODEL_TOTALS.count} 项纯 ONNX 模型合计 **${SELF_TRAINED_MODEL_TOTALS.totalParamsText}** 参数、**${SELF_TRAINED_MODEL_TOTALS.totalSizeText}**，零 PyTorch 运行时依赖。`,
     `> 延迟测定口径：${MODEL_TRAINING_REPORT_META.cpuBenchmarkProtocol}`,
     '',
     '## 2. 33 维 M33 物理控制空间、宽域 F0 与 32 维窄标 IPA 特征',
@@ -1107,7 +1136,7 @@ export function buildTrainingReportMarkdown(): string {
     '',
     '## 5. M33 实测评测与训练收敛亮点',
     '',
-    `- **Tract2Vox-Lite V3.2-Clean-HNM**：\`val_mel_24k=${vc.valMel24k}\`、\`val_spk_cos=${vc.valSpkCos}\`、\`val_cycle_m33=${vc.valCycleM33}\`，彻底消除 6–12 kHz 高频白噪（\`creaky\` 6–12 kHz N/H \`${vc.creakyNhBefore} → ${vc.creakyNhAfter.toFixed(2)}\`，\`falsetto\` \`${vc.falsettoNhBefore} → ${vc.falsettoNhAfter.toFixed(2)}\`），塞音爆破相对强度达 \`${vc.stopBurstDb} dB\`（较旧 v3 提升 \`+${vc.stopBurstGainDb} dB\`）。`,
+    `- **Tract2Vox-Lite V5-Hybrid-TD-FIR**：16,000 步收官实现未见 JVS 验证 \`val_mel_24k=${v5.valMel24k}\`、\`WavLM-L24=${v5.valWavlmL24}\`、\`WavLM-L6=${v5.valWavlmL6}\`、\`val_spk_cos=${v5.valSpkCos}\`、\`val_cycle_m33=${v5.valCycleM33}\`；相对上代 \`legacy_v3\`，女/男/英语导览 LSD 分别降至 \`${v5.spkALsdAfter} / ${v5.spkBLsdAfter} / ${v5.enLsdAfter} dB\`，耳语/清化停顿 SNR 升至 \`${v5.whisperSnrAfter} / ${v5.voicelessSnrAfter} dB\`，零样本跨声 VC 相似度由 \`${v5.vcABBefore} / ${v5.vcBABefore}\` 跃升至 \`${v5.vcABAfter} / ${v5.vcBAAfter}\`，9 条真人 VoQS 闭环重合成 STOI 均值由 \`${v5.realVoqsBefore}\` 升至 \`${v5.realVoqsAfter}\`，ONNX 端到端波形相关性 \`${v5.e2eCorr}\`。`,
     `- **IPA2Tract-Lite v4**：\`val_mae33=${iv4.v4Mae33}\`（较 Xu Yi qTA 基线 \`${iv4.qtaBaselineMae33}\` 降低 \`${iv4.gainPct}%\`），闭塞期 6 区误差 \`${iv4.valClosureAreaCm2} cm²\`、口腔闭塞中位截面积 \`${iv4.valClosureOralMedCm2} cm²\`、清音 RA 中位 \`${iv4.valUnvoicedRaMed}\`。`,
     `- **Text2Prosody-Lite v3**：8 语种对齐验证 \`val_score=2.8494\`，日语时长/F0 相关性 \`17.84 ms / r=0.8866\`（东京 HTS 重音 \`100.0%\`），中文 \`22.31 ms / r=0.7653\`，阿拉伯语/波斯语长音 \`is_long\` 相关性 \`0.6838 / 0.6922\`。`,
     `- **Vox2Align-Lite v2**：98.50 h 严格窄标 252 词表引导准确率 \`80.53%\`、盲测 \`80.41%\`、32 维特征 F1 \`0.8699\`、TIMIT 边界 MAE \`8.33 ms\`（中位数 \`0.0 ms\`）。`,
@@ -1118,11 +1147,11 @@ export function buildTrainingReportMarkdown(): string {
     '| --- | --- | --- | --- |',
     ...TRAINING_CURVES.physioGates.map((g) => `| ${g.name} | ${g.value} | ${g.target} | ${g.status} |`),
     '',
-    '## 6. ONNX 槽位输入输出张量契约与复现指南',
+    '## 6. 自研 7 项 ONNX 槽位输入输出张量契约与复现指南',
     '',
-    '| 槽位名称 | 输入张量契约 | 输出张量契约 | 文件名匹配关键词 | 卸载降级 / 扩展说明 |',
+    '| 槽位名称 | 输入张量契约 | 输出张量契约 | 文件名匹配关键词 | 运行时协同与降级说明 |',
     '| --- | --- | --- | --- | --- |',
-    ...ONNX_SLOT_CONTRACTS.map(
+    ...SELF_TRAINED_ONNX_CONTRACTS.map(
       (c) => `| ${c.name} | \`${c.inputs}\` | \`${c.outputs}\` | \`${c.patterns}\` | ${c.fallback} |`,
     ),
     '',

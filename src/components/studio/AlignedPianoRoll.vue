@@ -277,22 +277,34 @@ function beginRange(event: PointerEvent) {
 }
 
 const beatMap = computed(() => props.beatMap ?? [{ beat: 0, sample: props.originSmp, samplesPerBeat: samplesPerBeat.value }]);
-const gridStep = computed(() => 4 / props.division);
-const snapIndex = (sample: number) => Math.max(0, Math.floor(gridBeat(sample, beatMap.value) / gridStep.value + 1e-6));
-const roundSnapIndex = (sample: number) => Math.max(0, Math.round(gridBeat(sample, beatMap.value) / gridStep.value));
-const atIndex = (index: number) => gridSample(index * gridStep.value, beatMap.value);
+const isFreeSnap = computed(() => !props.division || props.division <= 0);
+const gridStep = computed(() => (isFreeSnap.value ? 0.25 : 4 / props.division));
+const pencilStep = computed(() => (isFreeSnap.value ? 0.0625 : 4 / props.division));
+const MIN_FREE_NOTE_SMP = Math.round(SAMPLE_RATE_HZ * 0.015);
+const snapIndex = (sample: number) => Math.max(0, Math.floor(gridBeat(sample, beatMap.value) / pencilStep.value + 1e-6));
+const roundSnapIndex = (sample: number) => Math.max(0, Math.round(gridBeat(sample, beatMap.value) / pencilStep.value));
+const atIndex = (index: number) => gridSample(index * pencilStep.value, beatMap.value);
 
 interface PencilGesture {
   pointer: number;
   midi: number;
   first: number;
   last: number;
+  startSmp: number;
+  endSmp: number;
   cells: Map<number, number>;
 }
 const pencilDrag = ref<PencilGesture>();
 const pencilSpans = computed<NoteSpan[]>(() => {
   const gesture = pencilDrag.value;
   if (!gesture) return [];
+  if (isFreeSnap.value && !props.verticalPencil) {
+    const startSmp = Math.max(props.originSmp, Math.min(gesture.startSmp, gesture.endSmp));
+    const rawEnd = Math.max(gesture.startSmp, gesture.endSmp);
+    const defaultSpan = Math.max(MIN_FREE_NOTE_SMP, Math.round(samplesPerBeat.value * 0.25));
+    const endSmp = rawEnd - startSmp < MIN_FREE_NOTE_SMP ? startSmp + defaultSpan : rawEnd;
+    return [{ midi: gesture.midi, startSmp, endSmp }];
+  }
   const lo = Math.min(gesture.first, gesture.last);
   const hi = Math.max(gesture.first, gesture.last) + 1;
   if (!props.verticalPencil) {
@@ -343,11 +355,20 @@ function beginPitchGesture(event: PointerEvent) {
   }
   if (props.pencil && !props.locked && !event.shiftKey && !(event.target as HTMLElement).closest('.roll-note')) {
     const point = gridCoordinates(event, grid);
-    const first = snapIndex(point.t_smp);
+    const clampedSmp = Math.max(props.originSmp, point.t_smp);
+    const first = snapIndex(clampedSmp);
     const midi = Math.max(minMidi.value, Math.min(maxMidi.value, Math.round(midiAtHz(point.f0_hz))));
     grid.setPointerCapture(event.pointerId);
     event.preventDefault();
-    pencilDrag.value = { pointer: event.pointerId, midi, first, last: first, cells: new Map([[first, midi]]) };
+    pencilDrag.value = {
+      pointer: event.pointerId,
+      midi,
+      first,
+      last: first,
+      startSmp: clampedSmp,
+      endSmp: clampedSmp,
+      cells: new Map([[first, midi]]),
+    };
     emit('previewPitch', midi);
     return;
   }
@@ -376,13 +397,17 @@ function movePitchGesture(event: PointerEvent) {
     const events = event.getCoalescedEvents?.() ?? [];
     for (const point of events.length ? events : [event]) {
       const { t_smp, f0_hz } = gridCoordinates(point, grid);
-      const index = snapIndex(t_smp);
+      const clampedSmp = Math.max(props.originSmp, t_smp);
+      const index = snapIndex(clampedSmp);
+      const midi = Math.max(minMidi.value, Math.min(maxMidi.value, Math.round(midiAtHz(f0_hz))));
+      gesture.endSmp = clampedSmp;
       if (props.verticalPencil) {
-        const midi = Math.max(minMidi.value, Math.min(maxMidi.value, Math.round(midiAtHz(f0_hz))));
         const step = index >= gesture.last ? 1 : -1;
         for (let cell = gesture.last; cell !== index; cell += step) {
-          if (step > 0 || !gesture.cells.has(cell)) {
+          if (step > 0) {
             gesture.cells.set(cell, gesture.midi);
+          } else {
+            gesture.cells.set(cell, midi);
           }
         }
         if (midi !== gesture.midi) {
@@ -390,6 +415,13 @@ function movePitchGesture(event: PointerEvent) {
           emit('previewPitch', midi);
         }
         gesture.cells.set(index, midi);
+      } else if (index === gesture.first && gesture.last === gesture.first && Math.abs(clampedSmp - gesture.startSmp) < MIN_FREE_NOTE_SMP) {
+        // Allow vertical pitch adjustment before dragging horizontally even when vertical pitch lock is off
+        if (midi !== gesture.midi) {
+          gesture.midi = midi;
+          gesture.cells.set(index, midi);
+          emit('previewPitch', midi);
+        }
       }
       gesture.last = index;
     }
@@ -465,11 +497,17 @@ function onGridDoubleClick(event: MouseEvent) {
   const rect = grid.getBoundingClientRect();
   const px = ((event.clientX - rect.left) * grid.offsetWidth) / Math.max(1, rect.width);
   const py = ((event.clientY - rect.top) * grid.offsetHeight) / Math.max(1, rect.height);
-  const sample = Math.round((px * samplesPerBeat.value) / props.pxPerBeat);
+  const sample = Math.max(props.originSmp, Math.round((px * samplesPerBeat.value) / props.pxPerBeat));
   const midi = Math.max(minMidi.value, Math.min(maxMidi.value, Math.round(maxMidi.value + 0.5 - py / rowH.value)));
-  const cell = snapIndex(sample);
-  const beatsSpan = Math.max(1, Math.round(1 / gridStep.value));
-  const span: NoteSpan = { midi, startSmp: atIndex(cell), endSmp: atIndex(cell + beatsSpan) };
+  let span: NoteSpan;
+  if (isFreeSnap.value) {
+    const startBeat = gridBeat(sample, beatMap.value);
+    span = { midi, startSmp: sample, endSmp: gridSample(startBeat + 1, beatMap.value) };
+  } else {
+    const cell = snapIndex(sample);
+    const beatsSpan = Math.max(1, Math.round(1 / pencilStep.value));
+    span = { midi, startSmp: atIndex(cell), endSmp: atIndex(cell + beatsSpan) };
+  }
   emit('previewPitch', midi);
   emit('createNotes', [span]);
 }
@@ -606,10 +644,19 @@ const measureLabels = computed(() => (props.eventTrack
 
 // Adaptive LOD for fine subdivision grid lines so low zoom doesn't turn into solid gray blur
 const effectiveGridStep = computed(() => {
+  const firstBeatPx = beatMap.value[0] ? x(beatMap.value[0].samplesPerBeat) : props.pxPerBeat;
+  const pxPerBeatVisual = Math.max(1, firstBeatPx);
   let step = gridStep.value;
-  while (step * props.pxPerBeat < 12 && step < 4) step *= 2;
+  while (step * pxPerBeatVisual < 10 && step < 4) step *= 2;
   return step;
 });
+
+function gridSectionOffsetBeats(beat: number, step: number): number {
+  const units = beat / step;
+  const nearest = Math.round(units);
+  if (Math.abs(units - nearest) < 1e-6) return 0;
+  return (units - Math.floor(units)) * step;
+}
 
 watch(() => props.playheadSmp, (sample) => {
   const element = scroller.value;
@@ -681,7 +728,7 @@ function zoomAt(event: WheelEvent) {
   const before = element.scrollLeft + inView;
   const factor = Math.exp(-Math.max(-160, Math.min(160, event.deltaY)) * 0.004);
   const previous = props.zoom;
-  const next = Math.max(0.3, Math.min(6, previous * factor));
+  const next = Math.max(0.3, Math.min(12, previous * factor));
   emit('update:zoom', next);
   void nextTick(() => { element.scrollLeft = (before * next) / previous - inView; });
 }
@@ -742,15 +789,28 @@ function moveNote(event: PointerEvent) {
     const dx = (event.clientX - active.x) / active.scale;
     const delta = (dx * samplesPerBeat.value) / props.pxPerBeat;
     const n = active.note;
-    const minLenStep = gridStep.value;
+    const freeMove = isFreeSnap.value || event.altKey;
+    const minLenStep = pencilStep.value;
     if (Math.abs(dx) >= 3 && active.resize === 'end') {
-      const minEnd = gridSample(gridBeat(n.startSmp, beatMap.value) + minLenStep, beatMap.value);
-      active.eventEnd = Math.max(minEnd, atIndex(roundSnapIndex(n.endSmp + delta)));
+      if (freeMove) {
+        active.eventEnd = Math.max(n.startSmp + MIN_FREE_NOTE_SMP, Math.round(n.endSmp + delta));
+      } else {
+        const minEnd = gridSample(gridBeat(n.startSmp, beatMap.value) + minLenStep, beatMap.value);
+        active.eventEnd = Math.max(minEnd, atIndex(roundSnapIndex(n.endSmp + delta)));
+      }
     } else if (Math.abs(dx) >= 3 && active.resize === 'start') {
-      const maxStart = gridSample(gridBeat(n.endSmp, beatMap.value) - minLenStep, beatMap.value);
-      active.eventStart = Math.max(props.originSmp, Math.min(maxStart, atIndex(roundSnapIndex(n.startSmp + delta))));
+      if (freeMove) {
+        active.eventStart = Math.max(props.originSmp, Math.min(n.endSmp - MIN_FREE_NOTE_SMP, Math.round(n.startSmp + delta)));
+      } else {
+        const maxStart = gridSample(gridBeat(n.endSmp, beatMap.value) - minLenStep, beatMap.value);
+        active.eventStart = Math.max(props.originSmp, Math.min(maxStart, atIndex(roundSnapIndex(n.startSmp + delta))));
+      }
     } else if (Math.abs(dx) >= 3) {
-      active.eventStart = Math.max(props.originSmp, atIndex(roundSnapIndex(n.startSmp + delta)));
+      if (freeMove) {
+        active.eventStart = Math.max(props.originSmp, Math.round(n.startSmp + delta));
+      } else {
+        active.eventStart = Math.max(props.originSmp, atIndex(roundSnapIndex(n.startSmp + delta)));
+      }
       active.eventEnd = active.eventStart + (n.endSmp - n.startSmp);
     } else {
       active.eventStart = n.startSmp;
@@ -769,8 +829,10 @@ function moveNote(event: PointerEvent) {
   }
 
   if (active.resize === 'end') {
-    const change = Math.round(((event.clientX - active.x) * 16) / (props.pxPerBeat * active.scale)) / 16;
-    active.beats = change === 0 ? active.startBeats : Math.max(1 / 16, active.startBeats + change);
+    const step = isFreeSnap.value || event.altKey ? 1 / 32 : pencilStep.value;
+    const rawBeats = (event.clientX - active.x) / (props.pxPerBeat * active.scale);
+    const change = Math.round(rawBeats / step) * step;
+    active.beats = change === 0 ? active.startBeats : Math.max(step, active.startBeats + change);
   } else {
     const delta = Math.round((active.y - event.clientY) / (rowH.value * active.scale));
     const [min, max] = active.note.instrumental ? INSTRUMENT_MIDI_RANGE : [MIN_MIDI, MAX_MIDI];
@@ -1184,8 +1246,8 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :style="{
               left: x(section.sample) + 'px',
               width: Math.max(0, (beatMap[i + 1] ? x(beatMap[i + 1].sample) : rollWidth) - x(section.sample)) + 'px',
-              backgroundSize: Math.max(8, x(section.samplesPerBeat * effectiveGridStep)) + 'px 100%',
-              backgroundPositionX: -x((section.beat % effectiveGridStep) * section.samplesPerBeat) + 'px',
+              backgroundSize: Math.max(2, x(section.samplesPerBeat * effectiveGridStep)) + 'px 100%',
+              backgroundPositionX: -x(gridSectionOffsetBeats(section.beat, effectiveGridStep) * section.samplesPerBeat) + 'px',
             }"
           />
         </template>

@@ -11,10 +11,70 @@ export type GuideDemoKind =
   | 'stage-cinema'
   | 'explore-compare';
 
-export interface GuideWorkflowStep {
+export type GuideBlueprintKey =
+  | 'main'
+  | 'ipa'
+  | 'm27'
+  | 'mixer'
+  | 'continuum'
+  | 'dialect'
+  | 'card'
+  | 'arranger'
+  | 'stage'
+  | 'explore';
+
+export interface GuideUiHotspot {
+  id: string;
+  label: string;
+  area: string;
+  what: string;
+  example: string;
+  shortcut?: string;
+}
+
+export interface GuideGoalStep {
+  action: string;
+  buttons?: string[];
+  inputExample?: string;
+}
+
+export interface GuideTryAction {
+  label: string;
+  kind: 'open-module' | 'fill-synthesis' | 'open-card' | 'open-settings' | 'jump-demo' | 'copy-text';
+  navId?: string;
+  text?: string;
+  settingsTab?: SettingsTabId;
+}
+
+export interface GuideGoalScenario {
+  id: string;
+  goal: string;
+  badge?: string;
+  example?: string;
+  steps: GuideGoalStep[];
+  tryAction?: GuideTryAction;
+}
+
+export interface GuideQuickAudioClip {
+  id: string;
+  label: string;
+  src: string;
+  note: string;
+  startSec?: number;
+  endSec?: number;
+  defaultRate?: number;
+  tractJson?: string;
+  compareTractJson?: string;
+  compareLabel?: string;
+}
+
+export interface GuideAudioSampleGroup {
+  id: string;
   title: string;
-  detail: string;
-  uiHint?: string;
+  subtitle: string;
+  allowSlowRate?: boolean;
+  allowAlternate?: boolean;
+  clips: GuideQuickAudioClip[];
 }
 
 export interface GuideSyntaxTable {
@@ -24,19 +84,10 @@ export interface GuideSyntaxTable {
   rows: string[][];
 }
 
-export interface GuidePitfall {
+export interface GuideTipItem {
   title: string;
   detail: string;
 }
-
-export interface GuideCodeBlock {
-  title: string;
-  tag: string;
-  code: string;
-  caption?: string;
-}
-
-export type GuideDiagramKey = 'main-architecture' | 'ipa-architecture' | 'm27-architecture' | 'stage-pipeline' | 'continuum-pipeline' | 'dialect-architecture' | 'mixer-pipeline' | 'card-architecture';
 
 export interface GuideDemoSpec {
   id: string;
@@ -44,15 +95,15 @@ export interface GuideDemoSpec {
   title: string;
   subtitle: string;
   requiresEngine: 'none' | 'required' | 'optional-audio' | 'optional-pose';
-  phoneticGoal: string;
-  expectedObservation: string;
+  tip: string;
   buttonLabel: string;
+  autoRun?: boolean;
 }
 
-export interface GuideDemoPlaceholder {
-  badge: string;
+export interface GuideAdvancedSection {
   title: string;
-  detail: string;
+  items: string[];
+  chartKey?: 'mainSynthesisPhysics' | 'coarticulation' | 'arrangerOverview' | 'stageCinemaCurves';
 }
 
 export interface GuideModuleDoc {
@@ -60,21 +111,23 @@ export interface GuideModuleDoc {
   sectionAnchor: string;
   navTitle: string;
   title: string;
-  code: string;
+  tagline: string;
   icon: string;
-  perspectiveBadge: string;
+  categoryLabel: string;
   summary: string;
-  phoneticBasisTitle: string;
-  phoneticBasis: string[];
-  workflowSteps: GuideWorkflowStep[];
+  blueprintKey: GuideBlueprintKey;
+  blueprintCaption: string;
+  hotspots: GuideUiHotspot[];
+  goals: GuideGoalScenario[];
+  audioSamples?: GuideAudioSampleGroup[];
   demoSpec?: GuideDemoSpec;
-  demoPlaceholder?: GuideDemoPlaceholder;
-  diagramKey?: GuideDiagramKey;
-  chartKey?: 'mainSynthesisPhysics' | 'coarticulation' | 'voqsScale' | 'arrangerOverview' | 'stageCinemaCurves' | 'm27RealtimeBudget' | 'cardExportBudget';
-  tables?: GuideSyntaxTable[];
-  referenceCodeBlocks?: GuideCodeBlock[];
-  pitfalls: GuidePitfall[];
+  hasCardSandbox?: boolean;
+  hasNotationPlayground?: boolean;
+  hasEasingPlayground?: boolean;
+  quickTables?: GuideSyntaxTable[];
+  tips: GuideTipItem[];
   shortcuts: Array<[string, string]>;
+  advanced?: GuideAdvancedSection;
   jumpAction?: {
     label: string;
     overlay?: OverlayViewId;
@@ -83,22 +136,39 @@ export interface GuideModuleDoc {
   };
 }
 
+export interface GuideOverviewGoalCard {
+  moduleId: GuideModuleId;
+  goal: string;
+  moduleLabel: string;
+  icon: string;
+  example: string;
+  anchor: string;
+  openCardStudio?: boolean;
+}
+
+export interface GuideAppendixExample {
+  title: string;
+  code: string;
+  explain: string;
+  tryText?: string;
+}
+
 export interface GuideAppendixSection {
   id: string;
   icon: string;
   nav: string;
-  code: string;
   title: string;
   lead: string;
-  bullets: Array<{ head: string; body: string }>;
-  callout?: { kind: 'note' | 'warn'; title: string; text: string };
+  cards: Array<{ head: string; body: string; tag?: string }>;
+  examples?: GuideAppendixExample[];
   tables?: GuideSyntaxTable[];
-  chartKey?: 'coarticulation' | 'voqsScale' | 'arrangerOverview';
-  showVoqsBadges?: boolean;
-  showShortcutGroups?: boolean;
-  actionButton?: {
+  showVoqsCards?: boolean;
+  showShortcutFilter?: boolean;
+  actionButtons?: Array<{
     label: string;
+    icon: string;
+    primary?: boolean;
     overlay: OverlayViewId;
     settingsTab?: SettingsTabId;
-  };
+  }>;
 }

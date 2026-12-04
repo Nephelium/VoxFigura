@@ -10,9 +10,14 @@ import {
 } from '@/components/research/annotation-audio';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
-import { effectiveSpeakerBaseF0Hz, speakerReferenceAudio, speakerReferenceName } from '@/data/synthesis-speaker';
+import {
+  effectiveSpeakerBaseF0Hz,
+  speakerReferenceAudio,
+  speakerReferenceName,
+  speakerReferenceRevision,
+} from '@/data/synthesis-speaker';
 import { createVoicePlaybackBus, measureVoicePlaybackGain, voicePlaybackGain } from '@/data/voice-playback-gain';
-import { syncLocalModelsSilently } from '@/data/local-models';
+import { localModelsRevision, syncLocalModelsSilently } from '@/data/local-models';
 import {
   resetAllSplittersToFactory,
   resetSplitterGroupToFactory,
@@ -501,7 +506,7 @@ export function createInitialProject(): VcProject {
         kind: 'tract',
         z_index: 10,
         visible: true,
-        keys: { base_transform: [{ t_smp: 0, x: 46, y: 46, scale: 1, opacity: 1 }] },
+        keys: { base_transform: [{ t_smp: 0, x: 25, y: 50, scale: 1.35, opacity: 1 }] },
       },
       layer_v2_sprite: {
         id: 'layer_v2_sprite',
@@ -515,16 +520,18 @@ export function createInitialProject(): VcProject {
         kind: 'subtitle',
         z_index: 30,
         visible: true,
+        keys: { base_transform: [{ t_smp: 0, x: 57, y: 69, scale: 1, opacity: 1 }] },
         style: {
           font_family: 'PTBIPAPlus',
-          font_size_px: 34,
+          font_size_px: 240,
           tilt_deg: 0,
-          reveal_mode: 'char_by_char',
-          text_color: '#eef2ff',
-          highlight_color: '#79aaff',
+          reveal_mode: 'single_char',
+          text_color: '#f8fafc',
+          highlight_color: '#5eead4',
           show_ipa: true,
           show_translation: false,
           safe_margin_px: [96, 54],
+          size_jitter: { enabled: true, min_pct: 80, max_pct: 120, seed: 1 },
         },
       },
     },
@@ -1060,7 +1067,7 @@ function createWorkbenchStore(): WorkbenchStore {
     if (stale(annotationAudioBuffer.value)) annotationAudioBuffer.value = null;
     if (stale(lastAudioBuffer.value)) lastAudioBuffer.value = null;
   });
-  watch([customSpeakerAudioBase64, effectiveSpeakerBaseF0Hz], () => {
+  watch([customSpeakerAudioBase64, effectiveSpeakerBaseF0Hz, speakerReferenceRevision, localModelsRevision], () => {
     const stale = (audio: AudioBuffer | null) => audio && renderedSynthesisInfo.get(audio)?.mode === 'neural';
     if (stale(annotationAudioBuffer.value)) annotationAudioBuffer.value = null;
     if (stale(lastAudioBuffer.value)) lastAudioBuffer.value = null;
@@ -1838,7 +1845,7 @@ function createWorkbenchStore(): WorkbenchStore {
         const layer = stageLayer(targetProject, 'v3');
         if (!layer?.style) return { ok: false, error: { code: 'not_found', hint: '工程没有可编辑的字幕图层' } };
         if (p.font_size_px !== undefined) {
-          const check = assertInRange('font_size_px', Number(p.font_size_px), 8, 240, 'px', '字幕字号须在 8–240 px 之间');
+          const check = assertInRange('font_size_px', Number(p.font_size_px), 8, 480, 'px', '字幕字号须在 8–480 px 之间');
           if (!check.ok) return check;
         }
         if (p.tilt_deg !== undefined) {
@@ -1872,6 +1879,21 @@ function createWorkbenchStore(): WorkbenchStore {
           }
         }
         const validHexColor = (v: unknown): v is string => typeof v === 'string' && /^#[0-9a-fA-F]{6}$/.test(v.trim());
+        if (p.color_jitter && typeof p.color_jitter === 'object') {
+          const cj = p.color_jitter as { mode?: unknown; palette_id?: unknown; colors?: unknown; seed?: unknown };
+          if (cj.mode !== 'palette' && cj.mode !== 'gradient') {
+            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动模式须为 palette 或 gradient' } };
+          }
+          if (typeof cj.palette_id !== 'string' || !cj.palette_id.trim()) {
+            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动色盘标识不能为空' } };
+          }
+          if (!Array.isArray(cj.colors) || cj.colors.length < 2 || cj.colors.length > 8 || !cj.colors.every(validHexColor)) {
+            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动需包含 2–8 个 6 位十六进制色值' } };
+          }
+          if (!Number.isSafeInteger(cj.seed)) {
+            return { ok: false, error: { code: 'validation_error', hint: '字幕颜色抖动种子须为整数' } };
+          }
+        }
         if (p.text_color !== undefined && !validHexColor(p.text_color)) {
           return { ok: false, error: { code: 'validation_error', hint: '字幕文字颜色须为 6 位十六进制色值（如 #eef2ff）' } };
         }

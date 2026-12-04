@@ -52,7 +52,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     id: 'vox2tract-lite',
     shortTitle: 'Vox2Tract-Lite',
     title: 'Vox2Tract-Lite（33D M33 零 WavLM 端侧声道声门反演模型）',
-    badge: '12.04 M · 8×Conformer-224 + 2×ConvNeXt1D · CPU 24.3 ms',
+    badge: '12.04 M · 8×Conformer-224 + 2×ConvNeXt1D · ORT 34.07 ms',
     summary:
       '接收 50 Hz 165 维声学与 4 维 WideF0 周期特征，通过 8 层 Conformer 与 2 层 ConvNeXt1D 精修块直接反演 33 维 M33 轨迹与 65 管截面积，全链路零 WavLM 与零 RNN 延迟。',
     designNote:
@@ -320,14 +320,14 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     ],
   },
   {
-    id: 'tract2vox-v32',
-    shortTitle: 'Tract2Vox-Lite V3.2',
-    title: 'Tract2Vox-Lite（V3.2-Clean-HNM 24 kHz 宽带物理双流声码器）',
-    badge: '22.75 M · GlottisNSF24kV3 + 6×Conformer-320 + 100 Hz 复数 Vocos',
+    id: 'tract2vox-v5',
+    shortTitle: 'Tract2Vox-Lite V5',
+    title: 'Tract2Vox-Lite（V5-Hybrid-TD-FIR 24 kHz 混合时域声码器）',
+    badge: '22.75 M · GlottisNSF24kV5 + 6×Conformer-320 + 复数 Vocos & 纯时域 FIR',
     summary:
-      '物理 DSP 激励与神经网络明确分工：GlottisNSF24kV3 输出 64 谐波激励与独立宽带噪声双流，6 层 Conformer 经音色/声门双重 FiLM 调制后在 100 Hz 复数 STFT 域合成 24 kHz 波形。',
+      'Path A 延续 100 Hz 复数源-滤波 Vocos 保障 0–12 kHz 谐波清晰度，Path B 用纯时域因果最小相位 FIR 重叠保留滤波彻底取代 STFT 噪声重叠相加，实现零水声、零蜂鸣与 -100 dB 停顿静音。',
     designNote:
-      'V3.2-Clean-HNM 用 100 Hz 复数双流头 + 声门门控静音谐波彻底消除 6–12 kHz 高频白噪（creaky/falsetto N/H 4.81/8.05 → 0.00/0.01），塞音爆破相对强度提升 +17.4 dB。',
+      '承接 V3.3-Whisper-Clean (6k) 热启动并引入 WavLM-L6/L24 感知监督、50% 实时 Student XL 闭环与跨人变声训练 16,000 步；ORT 纯前向 38.66 ms，全链路 3 s CPU 端到端 110.8–142.2 ms（corr=0.999999）。',
     width: 980,
     height: 750,
     nodes: [
@@ -360,14 +360,14 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         w: 356,
         h: 156,
         kind: 'phys',
-        tag: '双流物理源',
-        title: 'GlottisNSF24kV3 (24 kHz)',
+        tag: 'V5 物理源',
+        title: 'GlottisNSF24kV5 (24 kHz)',
         lines: [
           'float64 相位积分 · 1..64 谐波 + 顶 12 余弦滚降',
-          'Clean-HNM 脉冲核 exp(-0.055·(k-1)) · 无高频刺噪',
+          '暖木质嘎裂脉冲 exp(-0.085·(k-1)) · jit_cap=0.09',
           'v_eff 门控：纯耳语/清音谐波归零 + creak_rescue',
-          '输出双流 STFT (n_fft=1024, hop=240)：',
-          '① 谐波流 (exc_log_mag, U_har) ② 噪声流 (U_noi)',
+          '输出双源激励：',
+          '① 谐波 STFT (exc_log_mag, U_har) ② 连续高斯白噪 n_wb',
         ],
       },
       {
@@ -425,7 +425,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         h: 68,
         kind: 'attn',
         tag: '6L + 7 FiLM',
-        title: '6× Conformer (d=320, h=8, k=15)',
+        title: '6× Conformer (d=320, h=8, k=15, GN=8)',
         lines: ['每层均注入 SpeakerFiLM(512→320) + final_film + GlottisFiLM'],
       },
       {
@@ -446,9 +446,9 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         w: 282,
         h: 74,
         kind: 'out',
-        tag: '谐波幅',
+        tag: 'Path A · 谐波幅',
         title: 'mag_head (320→513)',
-        lines: ['+ gate·exc_log_mag + log(√v_gate)', '耳语段强压 S_har 至 -80 dB'],
+        lines: ['+ gate·exc_log_mag + edge_bin_bias(-20)', 'DC/Nyquist 硬钉选 + √v_gate 抑制'],
       },
       {
         id: 'h_phs',
@@ -457,9 +457,9 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         w: 282,
         h: 74,
         kind: 'out',
-        tag: '谐波相位',
-        title: 'delta + free phase (2×513)',
-        lines: ['声道相对旋转 + 零初塞音自由相位', '单位化复旋转物理激励相位 U_har'],
+        tag: 'Path A · 谐波相位',
+        title: 'delta + free phase → iSTFT',
+        lines: ['声道相对旋转 + 零初塞音自由相位', '100 Hz iSTFT 输出纯谐波 wav_har'],
       },
       {
         id: 'h_noi',
@@ -467,21 +467,21 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         y: 566,
         w: 282,
         h: 74,
-        kind: 'out',
-        tag: '噪声幅',
-        title: 'noise_mag_head (320→513)',
-        lines: ['独立预测各频点噪声对数幅度', '逐频调制宽带随机相位 U_noi'],
+        kind: 'phys',
+        tag: 'Path B · 纯时域 FIR',
+        title: 'noise_mag_head → TD-FIR',
+        lines: ['因果最小相位 FIR (fir_len=384, tail=48)', '重叠保留线性卷积 n_wb (-100 dB 静音)'],
       },
       {
         id: 'istft',
-        x: 220,
+        x: 190,
         y: 672,
-        w: 540,
+        w: 600,
         h: 58,
         kind: 'phys',
         tag: '24 kHz 波形',
-        title: '复数 STFT 双流相加 + iSTFT (n_fft=1024, hop=240, Hann)',
-        lines: ['S_out = exp(log_mag)·U_har + exp(noise_log_mag)·U_noi → 24 kHz 波形 (CPU 52.34 ms)'],
+        title: '双路时域直加 wav_24k = clamp(wav_har + wav_noi, -1, 1)',
+        lines: ['ORT 38.66 ms · 3 s 全链路 E2E 110.8–142.2 ms · JVS val Mel24=0.5108 / L24=0.9086'],
       },
     ],
     edges: [
@@ -510,7 +510,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     id: 'vox2spk-v3',
     shortTitle: 'Vox2Spk-Lite v3',
     title: 'Vox2Spk-Lite（Vox2Spk-v3 跨发声态与 DPDFNet 解耦声纹编码器）',
-    badge: '4.59 M · 纯 CNN ECAPA-TDNN (C=512, mfa=640) · CPU 3.58 ms',
+    badge: '4.60 M · 纯 CNN ECAPA-TDNN (C=512, mfa=640) · ORT 5.44 ms',
     summary:
       '基于 80 维均值归一化 Slaney Log-Mel，利用 3 级多尺度空洞 SE-Res2Block 与注意力统计池化抽取 512 维 L2 单位球面嵌入，稳健适应模态、假声、耳语、嘎裂与 48k 降噪前后切换。',
     designNote:
@@ -754,7 +754,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     summary:
       '零大语言模型依赖，将 32 维 IPA 特征、10 维位置结构与 4 路离散语言/重音/标点/角色嵌入映射为音素时长，并把预测时长串联至停顿头与 3 点相对半音 F0 头。',
     designNote:
-      '覆盖中/英/日/韩/阿/波斯/IPA/静音 8 槽位，148,622 句训练集包含原生东京日语 HTS 重音（100% 命中）与槽位 0 is_long 长音对比，40 音素 CPU 仅 9.03 ms。',
+      '覆盖中/英/日/韩/阿/波斯/IPA/静音 8 槽位，148,622 句训练集包含原生东京日语 HTS 重音（100% 命中）与槽位 0 is_long 长音对比，40 音素 ORT CPU 仅 7.30 ms。',
     width: 980,
     height: 600,
     nodes: [
@@ -862,7 +862,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     id: 'tract2area-v2',
     shortTitle: 'Tract2Area-Proxy v2',
     title: 'Tract2Area-Proxy v2（百万级 R21 声道 20 维 → 6 区最小与 50 管截面积代理）',
-    badge: '1.51 M · 5×ResMLP-384 · R²=0.99805 · 紧缩 MAE 0.00975 cm² · CPU 1.27 ms',
+    badge: '1.51 M · 5×ResMLP-384 · R²=0.99805 · 紧缩 MAE 0.00975 cm² · ORT 1.69 ms',
     summary:
       '基于 100 万训练与 2 万验证 R21 原生构型，用纯残差多层感知机精确近似 VocalTractLab 声管几何解算，毫秒级输出 6 个收窄关键区最小面积与 50 管完整截面积。',
     designNote:
@@ -932,7 +932,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         lines: [
           'areas50_cm2 (B, T, 50) 完整 50 截面面积曲线',
           '全管 MAE 0.04279 cm² · ORT 误差 0.00046 cm²',
-          '3s / 150 帧纯 CPU 前向耗时仅 1.27 ms',
+          '3s / 150 帧纯 CPU 前向耗时仅 1.69 ms',
         ],
       },
     ],

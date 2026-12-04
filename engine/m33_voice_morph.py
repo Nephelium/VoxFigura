@@ -248,11 +248,12 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "creaky",
         "label": "嘎裂声 (Creaky · V̰)",
-        "desc": "高双脉冲（DP）与紧凑闭合，默认自动压低基频至约 63 Hz（V3.2 校准版）",
-        "fallback_source14_pa": [548.0, 0.031, 0.028, 0.004, 1.62, 0.76, 12.0, 0.62, 0.26, 0.01, 0.01, -0.20, 1.0, -0.01],
+        "desc": "高双脉冲（DP）与紧凑闭合，默认自动压低基频至约 63 Hz（V3.3 校准版）",
+        "fallback_source14_pa": [620.0, 0.028, 0.026, 0.002, 1.65, 0.80, 10.0, 0.58, 0.28, 0.01, 0.00, -0.35, 0.8, -0.01],
         "f0_shift_semitones": -12.0,
-        "f0_target_hz": 63.0,
-        "f0_jitter_ratio": 0.08,
+        "f0_target_hz": 60.0,
+        "f0_jitter_ratio": 0.09,
+        "pr_pulse_ratio": 0.22,
         "supports_creak_irregularity": True,
         "default_creak_irregularity": 0.30,
         "default_f0_coupling": True,
@@ -284,8 +285,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "whisper",
         "label": "耳语 (Whisper · W)",
-        "desc": "关闭周期振动（RA ≤ 0），高肺压经狭缝声门与后部裂隙产生清晰自然耳语擦噪（V3.2 校准版）",
-        "fallback_source14_pa": [1160.0, 0.090, 0.056, 0.085, 1.80, -0.08, 0.0, 0.00, 0.00, 0.00, 0.38, 0.05, 0.0, 0.00],
+        "desc": "关闭周期振动（RA ≤ 0），高肺压经狭缝声门与后部裂隙产生清晰自然耳语擦噪（V3.3 校准版）",
+        "fallback_source14_pa": [1020.0, 0.088, 0.054, 0.082, 1.75, -0.08, 0.0, 0.00, 0.00, 0.00, 0.34, -0.12, 0.0, 0.00],
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
         "is_voiceless_target": True,
@@ -294,9 +295,9 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "voiceless",
         "label": "清化 (Voiceless)",
-        "desc": "声门大开且低肺压（RA = 0），轻柔气流无周期振动（物理锚定态）",
-        "fallback_source14_pa": [520.0, 0.220, 0.220, 0.140, 1.22, 0.00, 0.0, 0.00, 0.00, 0.00, 0.08, 0.10, 0.0, 0.00],
-        "pr_modulation_ratio": 0.78,
+        "desc": "宽声门低肺压轻柔清化呼气（RA ≤ 0），无周期振动、柔和通透（V3.3 校准版）",
+        "fallback_source14_pa": [480.0, 0.175, 0.175, 0.125, 1.22, -0.06, 0.0, 0.00, 0.00, 0.00, 0.08, -0.16, 0.0, 0.00],
+        "pr_modulation_ratio": 0.72,
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
         "is_voiceless_target": True,
@@ -305,11 +306,12 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "creak",
         "label": "嘎裂 (Creak · C)",
-        "desc": "极低频木质离散脉冲与规律双脉冲微扰，默认自动压低基频至约 32 Hz（V3.2 校准版）",
-        "fallback_source14_pa": [560.0, 0.036, 0.036, 0.008, 1.74, 0.64, 13.0, 0.52, 0.22, 0.02, 0.01, -0.22, 2.0, -0.12],
+        "desc": "极低频木质离散脉冲与规律双脉冲微扰，默认自动压低基频至约 32 Hz（V3.3 校准版）",
+        "fallback_source14_pa": [620.0, 0.032, 0.032, 0.004, 1.74, 0.72, 12.0, 0.52, 0.24, 0.01, 0.00, -0.35, 1.5, -0.10],
         "f0_shift_semitones": -12.0,
         "f0_target_hz": 32.0,
         "f0_jitter_ratio": 0.14,
+        "pr_pulse_ratio": 0.34,
         "supports_creak_irregularity": True,
         "default_creak_irregularity": 0.30,
         "default_f0_coupling": True,
@@ -945,31 +947,33 @@ def apply_m33_preset_phonation_morph(
         phys_out[:, M33_INDEX["FL"]] = ((1.0 - w_eff) * phys_in[:, M33_INDEX["FL"]] + w_eff * fl_target).astype(np.float32)
         phys_out[:, M33_INDEX["SHIM"]] = ((1.0 - w_eff) * phys_in[:, M33_INDEX["SHIM"]] + w_eff * shim_target).astype(np.float32)
 
-        # Single-source jitter contract (MODEL_INTERFACE_SPEC.md §7.2):
-        # When active Tract2Vox-Lite is V3.2-Clean (`v3_clean_nsf`), GlottisNSF24kV3 handles organic
-        # 100 Hz micro-jitter internally; skip redundant 50 Hz F0 sine-wave wobble!
-        skip_dup_jitter = False
-        try:
-            from m33_onnx_runtime import get_nsf_params, resolve_m33_model_paths
-            nsf_p = resolve_m33_model_paths().get("vocoder_nsf")
-            if nsf_p is not None and bool(get_nsf_params(nsf_p).get("v3_clean_nsf", False)):
-                skip_dup_jitter = True
-        except Exception:
-            skip_dup_jitter = False
-
-        f0_jitter_ratio = 0.0 if skip_dup_jitter else float(preset_dict.get("f0_jitter_ratio") or 0.0)
-        if f0_jitter_ratio > 1e-4 and irreg > 1e-4:
+        # Gentle organic low-frequency glottal pulse modulation (F0 micro-drift + PR pulse variation)
+        # scaled cleanly by user's `creak_irregularity` slider (0 -> steady, 0.3 -> natural human creak).
+        f0_jitter_ratio = float(preset_dict.get("f0_jitter_ratio") or 0.0)
+        pr_pulse_ratio = float(preset_dict.get("pr_pulse_ratio") or 0.0)
+        if (f0_jitter_ratio > 1e-4 or pr_pulse_ratio > 1e-4) and irreg > 1e-4:
             t_sec = np.arange(n_frames, dtype=np.float64) / float(config.fps)
             j_gate = (w_smooth * np.minimum(voiced_gate / 0.75, 1.0)).astype(np.float64) if config.enable_voicing_gate else w_smooth.astype(np.float64)
-            f0_wave = (
-                0.50 * np.sin(2.0 * np.pi * 19.3 * t_sec + 0.4)
-                + 0.32 * np.sin(2.0 * np.pi * 11.7 * t_sec + 1.9)
-                + 0.18 * np.sin(2.0 * np.pi * 6.1 * t_sec + 3.1)
-            )
-            pos = f0_out > 1.0
-            f0_next = f0_out.astype(np.float64) * np.exp(j_gate * (f0_jitter_ratio * irreg_scale) * f0_wave)
-            lo_j, hi_j = config.output_f0_range_hz or (F0_WIDE_MIN, F0_WIDE_MAX)
-            f0_out = np.where(pos, np.clip(f0_next, lo_j, hi_j), f0_out).astype(np.float32)
+            if f0_jitter_ratio > 1e-4:
+                f0_wave = (
+                    0.50 * np.sin(2.0 * np.pi * 17.3 * t_sec + 0.4)
+                    + 0.32 * np.sin(2.0 * np.pi * 11.1 * t_sec + 1.9)
+                    + 0.18 * np.sin(2.0 * np.pi * 5.7 * t_sec + 3.1)
+                )
+                pos = f0_out > 1.0
+                f0_next = f0_out.astype(np.float64) * np.exp(j_gate * (f0_jitter_ratio * irreg_scale) * f0_wave)
+                lo_j, hi_j = config.output_f0_range_hz or (F0_WIDE_MIN, F0_WIDE_MAX)
+                f0_out = np.where(pos, np.clip(f0_next, lo_j, hi_j), f0_out).astype(np.float32)
+            if pr_pulse_ratio > 1e-4:
+                pr_wave = (
+                    0.55 * np.sin(2.0 * np.pi * 13.7 * t_sec + 1.1)
+                    + 0.30 * np.sin(2.0 * np.pi * 8.3 * t_sec + 2.5)
+                    + 0.15 * np.sin(2.0 * np.pi * 4.9 * t_sec + 0.2)
+                )
+                pr_mod = np.clip(1.0 + j_gate * (pr_pulse_ratio * irreg_scale) * pr_wave, 0.35, 1.35)
+                phys_out[:, M33_INDEX["PR"]] = np.clip(
+                    phys_out[:, M33_INDEX["PR"]].astype(np.float64) * pr_mod, 0.0, 1600.0
+                ).astype(np.float32)
 
     # 7. Dual-source shared-tract diplophonia (V‼)
     diplophonia_payload: Optional[Dict[str, Any]] = None

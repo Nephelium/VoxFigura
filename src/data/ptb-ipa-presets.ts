@@ -1,4 +1,4 @@
-import { normalizedPhone, phoneTraits } from './ipa-segments';
+import { normalizedPhone, phoneTraits, resolveVoicingCounterpart } from './ipa-segments';
 import modifierData from './jd2-ipa-modifiers.json';
 import { ref } from 'vue';
 import type { TractParamName } from '../../packages/core-ts/src/types';
@@ -810,13 +810,14 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
     };
   }
 
-  // (a) Direct NFC exact match (including tie-bar variants)
-  const exactHit = lookupDirect(index, rawCleaned);
+  // (a) Direct NFC exact match (including tie-bar variants & voicing/devoicing obstruent counterparts)
+  const lookupKey = resolveVoicingCounterpart(rawCleaned) || rawCleaned;
+  const exactHit = lookupDirect(index, lookupKey);
   if (exactHit) {
     const vec = exactHit.params.slice(0, 19);
     return {
       symbol: rawCleaned,
-      matchedName: exactHit.name ?? rawCleaned,
+      matchedName: exactHit.name ?? lookupKey,
       speaker: spk,
       params: array19ToRecord(vec),
       params19: vec,
@@ -828,7 +829,7 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
   }
 
   // (b) Strip tones, stress, length, aspiration, unreleased, brackets
-  const stripped = stripSuprasegmentals(rawCleaned);
+  const stripped = stripSuprasegmentals(lookupKey);
   const strippedHit = lookupDirect(index, stripped);
   if (strippedHit) {
     const vec = strippedHit.params.slice(0, 19);

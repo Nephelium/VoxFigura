@@ -303,7 +303,7 @@ onBeforeUnmount(() => {
             </a>
 
             <div class="editorial-card selectable" style="box-shadow: none; gap: 6px">
-              <strong>三版本构建隔离设计</strong>
+              <strong>双版本构建隔离设计</strong>
               <p class="muted about-p">
                 {{ editionIsolationNote }}
               </p>

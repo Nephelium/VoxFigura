@@ -1,0 +1,294 @@
+File type = "ooTextFile"
+Object class = "TextGrid"
+
+xmin = 0
+xmax = 4.120000
+tiers? <exists>
+size = 3
+item []:
+    item [1]:
+        class = "IntervalTier"
+        name = "syllables"
+        xmin = 0
+        xmax = 4.120000
+        intervals: size = 17
+        intervals [1]:
+            xmin = 0.000000
+            xmax = 0.120000
+            text = ""
+        intervals [2]:
+            xmin = 0.120000
+            xmax = 0.560000
+            text = "春 (chūn)"
+        intervals [3]:
+            xmin = 0.560000
+            xmax = 0.780000
+            text = "江 (jiāng)"
+        intervals [4]:
+            xmin = 0.780000
+            xmax = 0.960000
+            text = "潮 (cháo)"
+        intervals [5]:
+            xmin = 0.960000
+            xmax = 1.240000
+            text = "水 (shuǐ)"
+        intervals [6]:
+            xmin = 1.240000
+            xmax = 1.560000
+            text = "连 (lián)"
+        intervals [7]:
+            xmin = 1.560000
+            xmax = 1.700000
+            text = "海 (hǎi)"
+        intervals [8]:
+            xmin = 1.700000
+            xmax = 2.200000
+            text = "平 (píng)"
+        intervals [9]:
+            xmin = 2.200000
+            xmax = 2.340000
+            text = ""
+        intervals [10]:
+            xmin = 2.340000
+            xmax = 2.540000
+            text = "海 (hǎi)"
+        intervals [11]:
+            xmin = 2.540000
+            xmax = 2.800000
+            text = "上 (shàng)"
+        intervals [12]:
+            xmin = 2.800000
+            xmax = 3.020000
+            text = "明 (míng)"
+        intervals [13]:
+            xmin = 3.020000
+            xmax = 3.200000
+            text = "月 (yuè)"
+        intervals [14]:
+            xmin = 3.200000
+            xmax = 3.440000
+            text = "共 (gòng)"
+        intervals [15]:
+            xmin = 3.440000
+            xmax = 3.640000
+            text = "潮 (cháo)"
+        intervals [16]:
+            xmin = 3.640000
+            xmax = 4.020000
+            text = "生 (shēng)"
+        intervals [17]:
+            xmin = 4.020000
+            xmax = 4.120000
+            text = ""
+    item [2]:
+        class = "IntervalTier"
+        name = "phones"
+        xmin = 0
+        xmax = 4.120000
+        intervals: size = 43
+        intervals [1]:
+            xmin = 0.000000
+            xmax = 0.120000
+            text = ""
+        intervals [2]:
+            xmin = 0.120000
+            xmax = 0.400000
+            text = "tʂʰ"
+        intervals [3]:
+            xmin = 0.400000
+            xmax = 0.420000
+            text = "w"
+        intervals [4]:
+            xmin = 0.420000
+            xmax = 0.480000
+            text = "ə"
+        intervals [5]:
+            xmin = 0.480000
+            xmax = 0.560000
+            text = "n"
+        intervals [6]:
+            xmin = 0.560000
+            xmax = 0.620000
+            text = "tɕ"
+        intervals [7]:
+            xmin = 0.620000
+            xmax = 0.640000
+            text = "j"
+        intervals [8]:
+            xmin = 0.640000
+            xmax = 0.700000
+            text = "ɑ"
+        intervals [9]:
+            xmin = 0.700000
+            xmax = 0.780000
+            text = "ŋ"
+        intervals [10]:
+            xmin = 0.780000
+            xmax = 0.940000
+            text = "tʂʰ"
+        intervals [11]:
+            xmin = 0.940000
+            xmax = 0.960000
+            text = "ɑʊ"
+        intervals [12]:
+            xmin = 0.960000
+            xmax = 1.160000
+            text = "ʂ"
+        intervals [13]:
+            xmin = 1.160000
+            xmax = 1.180000
+            text = "w"
+        intervals [14]:
+            xmin = 1.180000
+            xmax = 1.240000
+            text = "eɪ"
+        intervals [15]:
+            xmin = 1.240000
+            xmax = 1.400000
+            text = "l"
+        intervals [16]:
+            xmin = 1.400000
+            xmax = 1.420000
+            text = "j"
+        intervals [17]:
+            xmin = 1.420000
+            xmax = 1.500000
+            text = "ɛ"
+        intervals [18]:
+            xmin = 1.500000
+            xmax = 1.560000
+            text = "n"
+        intervals [19]:
+            xmin = 1.560000
+            xmax = 1.680000
+            text = "x"
+        intervals [20]:
+            xmin = 1.680000
+            xmax = 1.700000
+            text = "aɪ"
+        intervals [21]:
+            xmin = 1.700000
+            xmax = 1.900000
+            text = "pʰ"
+        intervals [22]:
+            xmin = 1.900000
+            xmax = 1.980000
+            text = "i"
+        intervals [23]:
+            xmin = 1.980000
+            xmax = 2.200000
+            text = "ŋ"
+        intervals [24]:
+            xmin = 2.200000
+            xmax = 2.340000
+            text = ""
+        intervals [25]:
+            xmin = 2.340000
+            xmax = 2.480000
+            text = "x"
+        intervals [26]:
+            xmin = 2.480000
+            xmax = 2.540000
+            text = "aɪ"
+        intervals [27]:
+            xmin = 2.540000
+            xmax = 2.680000
+            text = "ʂ"
+        intervals [28]:
+            xmin = 2.680000
+            xmax = 2.740000
+            text = "ɑ"
+        intervals [29]:
+            xmin = 2.740000
+            xmax = 2.800000
+            text = "ŋ"
+        intervals [30]:
+            xmin = 2.800000
+            xmax = 2.840000
+            text = "m"
+        intervals [31]:
+            xmin = 2.840000
+            xmax = 2.920000
+            text = "i"
+        intervals [32]:
+            xmin = 2.920000
+            xmax = 3.020000
+            text = "ŋ"
+        intervals [33]:
+            xmin = 3.020000
+            xmax = 3.040000
+            text = "ɥ"
+        intervals [34]:
+            xmin = 3.040000
+            xmax = 3.200000
+            text = "ɛ"
+        intervals [35]:
+            xmin = 3.200000
+            xmax = 3.300000
+            text = "k"
+        intervals [36]:
+            xmin = 3.300000
+            xmax = 3.360000
+            text = "ʊ"
+        intervals [37]:
+            xmin = 3.360000
+            xmax = 3.440000
+            text = "ŋ"
+        intervals [38]:
+            xmin = 3.440000
+            xmax = 3.620000
+            text = "tʂʰ"
+        intervals [39]:
+            xmin = 3.620000
+            xmax = 3.640000
+            text = "ɑʊ"
+        intervals [40]:
+            xmin = 3.640000
+            xmax = 3.800000
+            text = "ʂ"
+        intervals [41]:
+            xmin = 3.800000
+            xmax = 3.820000
+            text = "ɤ"
+        intervals [42]:
+            xmin = 3.820000
+            xmax = 4.020000
+            text = "ŋ"
+        intervals [43]:
+            xmin = 4.020000
+            xmax = 4.120000
+            text = ""
+    item [3]:
+        class = "IntervalTier"
+        name = "speech_mask"
+        xmin = 0
+        xmax = 4.120000
+        intervals: size = 7
+        intervals [1]:
+            xmin = 0.000000
+            xmax = 0.120000
+            text = "sil"
+        intervals [2]:
+            xmin = 0.120000
+            xmax = 0.160000
+            text = "speech"
+        intervals [3]:
+            xmin = 0.160000
+            xmax = 0.260000
+            text = "sil"
+        intervals [4]:
+            xmin = 0.260000
+            xmax = 2.200000
+            text = "speech"
+        intervals [5]:
+            xmin = 2.200000
+            xmax = 2.360000
+            text = "sil"
+        intervals [6]:
+            xmin = 2.360000
+            xmax = 4.000000
+            text = "speech"
+        intervals [7]:
+            xmin = 4.000000
+            xmax = 4.120000
+            text = "sil"

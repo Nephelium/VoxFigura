@@ -1,13 +1,21 @@
 import { computed, ref, shallowRef } from 'vue';
 import { prepareRealtimeSpeakerReference } from '@/components/research/m27-realtime';
+import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from './onboarding-samples';
 import { loadReconstructionVoices, reconstructionVoices, saveReconstructionVoice } from './reconstruction-voices';
 import { encodeMonoWavBase64 } from './wav-encoding';
 
 const selectionKey = 'vocalcut.synthesis-speaker.v1';
 const autoPitchKey = 'vocalcut.synthesis-speaker-auto-pitch.v1';
 const defaultId = 'default';
-export const DEFAULT_SPEAKER_REFERENCE_NAME = '默认声纹';
+export const DEFAULT_FEMALE_SPEAKER_ID = 'default-female';
+export const DEFAULT_SPEAKER_REFERENCE_NAME = '默认男声';
+export const DEFAULT_FEMALE_SPEAKER_NAME = '默认女声';
 export const DEFAULT_SPEAKER_BASE_F0_HZ = 165;
+export const DEFAULT_FEMALE_SPEAKER_F0_HZ = 248.6;
+
+export function isBuiltinSpeakerReferenceId(id?: string | null): boolean {
+  return !id || id === defaultId || id === 'default-male' || id === DEFAULT_FEMALE_SPEAKER_ID || id === 'jingjing-lecture';
+}
 
 function readAutoPitchPref(): boolean {
   try {
@@ -18,7 +26,9 @@ function readAutoPitchPref(): boolean {
 }
 
 const selected = shallowRef<{ id: string; wavBase64: string; medianF0Hz?: number | null }>();
-const cachedMedianF0ById = new Map<string, number | null>();
+const cachedMedianF0ById = new Map<string, number | null>([
+  [DEFAULT_FEMALE_SPEAKER_ID, DEFAULT_FEMALE_SPEAKER_F0_HZ],
+]);
 const cachedWavById = new Map<string, string>();
 export const speakerPitchAutoMatch = ref<boolean>(readAutoPitchPref());
 export function setSpeakerPitchAutoMatch(enabled: boolean): void {
@@ -40,18 +50,39 @@ export const effectiveSpeakerBaseF0Hz = computed<number>(() =>
     : DEFAULT_SPEAKER_BASE_F0_HZ,
 );
 const currentVoice = computed(() => reconstructionVoices.value.find(voice => voice.id === selected.value?.id));
-export const speakerReferenceName = computed(() => currentVoice.value?.name ?? DEFAULT_SPEAKER_REFERENCE_NAME);
+export const speakerReferenceName = computed(() => {
+  const id = selected.value?.id;
+  if (id === DEFAULT_FEMALE_SPEAKER_ID) return DEFAULT_FEMALE_SPEAKER_NAME;
+  return currentVoice.value?.name ?? DEFAULT_SPEAKER_REFERENCE_NAME;
+});
 export const speakerReferenceOptions = computed(() => [
   { value: defaultId, label: DEFAULT_SPEAKER_REFERENCE_NAME },
+  { value: DEFAULT_FEMALE_SPEAKER_ID, label: DEFAULT_FEMALE_SPEAKER_NAME },
   ...reconstructionVoices.value.map(voice => ({ value: voice.id, label: voice.name })),
 ]);
 export function speakerReferenceLabelById(id?: string | null): string {
-  if (!id || id === defaultId) return DEFAULT_SPEAKER_REFERENCE_NAME;
+  if (!id || id === defaultId || id === 'default-male' || id === 'jingjing-lecture') return DEFAULT_SPEAKER_REFERENCE_NAME;
+  if (id === DEFAULT_FEMALE_SPEAKER_ID) return DEFAULT_FEMALE_SPEAKER_NAME;
   return reconstructionVoices.value.find(voice => voice.id === id)?.name ?? DEFAULT_SPEAKER_REFERENCE_NAME;
 }
+
+async function loadBuiltinFemaleWav(): Promise<string> {
+  const cached = cachedWavById.get(DEFAULT_FEMALE_SPEAKER_ID);
+  if (cached) return cached;
+  const slot = ONBOARDING_AUDIO_SLOTS.zh_spk_b;
+  const res = await fetchOnboardingAudioFile(slot.relativeUrl, slot.filename);
+  if (!res.ok) throw new Error('未能读取内置默认女声参考音频');
+  const wavBase64 = await readSpeakerWav(res.file, 0.08);
+  cachedWavById.set(DEFAULT_FEMALE_SPEAKER_ID, wavBase64);
+  return wavBase64;
+}
+
 export async function resolveSpeakerReferenceAudio(id?: string | null): Promise<string | null> {
-  if (!id || id === defaultId) return null;
+  if (!id || id === defaultId || id === 'default-male' || id === 'jingjing-lecture') return null;
   if (selected.value?.id === id) return selected.value.wavBase64;
+  if (id === DEFAULT_FEMALE_SPEAKER_ID) {
+    return await loadBuiltinFemaleWav();
+  }
   const cached = cachedWavById.get(id);
   if (cached) return cached;
   if (!reconstructionVoices.value.length) {
@@ -64,6 +95,7 @@ export async function resolveSpeakerReferenceAudio(id?: string | null): Promise<
   return wavBase64;
 }
 export const speakerReferenceBusy = ref(false);
+export const speakerReferenceRevision = ref(0);
 let initialization: Promise<void> | undefined;
 
 async function syncSpeakerMedianF0(id: string, wavBase64: string, timeoutMs = 4500): Promise<number | null> {
@@ -87,17 +119,19 @@ async function readSpeakerWav(file: File, minimumSeconds: number): Promise<strin
   const sampleRate = 16000;
   const context = new OfflineAudioContext(1, 1, sampleRate);
   const recording = await context.decodeAudioData(await file.arrayBuffer()).catch(() => {
-    throw new Error('无法解码参考录音，请选择标准 WAV 文件');
+    throw new Error('无法解码参考录音，请选择标准音频文件');
   });
   if (recording.duration < minimumSeconds) throw new Error('参考录音太短，建议使用 2–15 秒清晰单人 WAV');
+  const decodedRate = recording.sampleRate || sampleRate;
   const channel = recording.getChannelData(0);
-  const frames = Math.min(channel.length, 15 * sampleRate);
+  const frames = Math.min(channel.length, Math.round(15 * decodedRate));
   const start = Math.floor((channel.length - frames) / 2);
-  return encodeMonoWavBase64(channel.subarray(start, start + frames), sampleRate);
+  return encodeMonoWavBase64(channel.subarray(start, start + frames), decodedRate);
 }
 
 function rememberSelection(reference?: { id: string; wavBase64: string; medianF0Hz?: number | null }): void {
   selected.value = reference;
+  speakerReferenceRevision.value += 1;
   try {
     if (reference) localStorage.setItem(selectionKey, reference.id);
     else localStorage.removeItem(selectionKey);
@@ -111,6 +145,14 @@ export function initializeSpeakerReferences(): Promise<void> {
       await loadReconstructionVoices();
       let id: string | null = null;
       try { id = localStorage.getItem(selectionKey); } catch { /* Use the built-in reference. */ }
+      if (id === DEFAULT_FEMALE_SPEAKER_ID) {
+        try {
+          const wavBase64 = await loadBuiltinFemaleWav();
+          selected.value = { id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64, medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ };
+          void prepareRealtimeSpeakerReference(wavBase64, AbortSignal.timeout(8000)).catch(() => {});
+        } catch { /* Fallback to default male if asset missing */ }
+        return;
+      }
       const voice = reconstructionVoices.value.find(item => item.id === id);
       if (voice) {
         const wavBase64 = await readSpeakerWav(voice.file, 0.08);
@@ -127,8 +169,17 @@ export function initializeSpeakerReferences(): Promise<void> {
 
 export async function selectSpeakerReference(id: string): Promise<void> {
   if (speakerReferenceBusy.value || id === speakerReferenceId.value) return;
-  if (id === defaultId) {
+  if (id === defaultId || id === 'default-male' || id === 'jingjing-lecture') {
     rememberSelection();
+    return;
+  }
+  if (id === DEFAULT_FEMALE_SPEAKER_ID) {
+    speakerReferenceBusy.value = true;
+    try {
+      const wavBase64 = await loadBuiltinFemaleWav();
+      rememberSelection({ id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64, medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ });
+      void prepareRealtimeSpeakerReference(wavBase64, AbortSignal.timeout(4500)).catch(() => {});
+    } finally { speakerReferenceBusy.value = false; }
     return;
   }
   const voice = reconstructionVoices.value.find(item => item.id === id);

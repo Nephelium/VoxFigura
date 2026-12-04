@@ -20,13 +20,24 @@ import {
   buildSyllableQtaTargets,
   parseIpaSuprasegmentals,
   phoneTraits,
-  usesTrialReferenceTrajectory,
+  poseLookupIpa,
 } from '@/data/ipa-segments';
 import { connectedRuleDurationScale, speechPhoneDurations } from '@/data/speech-timing';
 import { fetchIpaReferences, findTargetInterval, ipaReferenceUrl, matchingIpaReferences } from '@/data/ipa-reference-library';
 import { findQuickIpaTake } from '@/components/research/quick-ipa';
 import { listIpaPersonalRecordings } from '@/data/ipa-personal-recordings';
-import { RECORDED_IPA_SET_ID, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
+import {
+  RECORDED_IPA_SET_ID,
+  isUserModifiedIpaPose,
+  loadModelDefaultIpaPoses,
+  selectedIpaPoseSetId,
+} from '@/data/ipa-pose-sets';
+import { DEFAULT_TRACT_EXTRAS } from '@/data/ptb-ipa-presets';
+import {
+  resolveSyllablePoseSource,
+  type AnnotationIpaPoseSource,
+} from '@/components/research/annotation-audio';
+import { textPoseSource } from '@/data/ipa-pose-source';
 import { synthesisGainMode } from '@/data/voice-renderer';
 import {
   extractMixedProsodyRuns,
@@ -46,6 +57,27 @@ import {
 import { normalizeSourceIpa } from './zhihu-content';
 
 const EMPTY_LEXICON = new Map<string, string[]>();
+
+/**
+ * Format an IPA token from Zhihu Explore for neural speech synthesis.
+ * Standalone non-vowel, non-syllabic consonants (e.g. `ŋ`, `pʰ`, `s`) are padded
+ * with flanking `[a]` (`aCa`) so they run through the exact same `Text2Prosody-Lite`
+ * + `IPA2Tract-Lite` + `Tract2Vox-Lite` neural pipeline as typing `[aCa]` in Speech Synthesis.
+ */
+export function formatSourceIpaForSynthesis(ipa: string): string {
+  const normalized = normalizeSourceIpa(ipa);
+  if (!normalized) return '';
+  const stripped = normalized.replace(/^[\[［]|[\]］]$/gu, '').trim();
+  if (!stripped || /[\s.,·|‖{}]/u.test(stripped)) return normalized;
+  const phones = splitIpaToPhonemes(stripped);
+  if (phones.length === 1) {
+    const traits = phoneTraits(phones[0]);
+    if (!traits.vowel && !traits.syllabic) {
+      return `a${phones[0]}a`;
+    }
+  }
+  return normalized;
+}
 
 interface ParsedSourceRow {
   row: ReadingRow;
@@ -162,10 +194,18 @@ function assembleSourceClip(
     cumulativeStepOffsetSt += supraseg.stepOffsetSt;
     const phoneMs = prosodyOverrides?.predictedPhoneMsByRow?.get(index) ?? phoneDurationsList[index];
     const predictedMs = prosodyOverrides?.predictedDurMsByRow?.get(index);
-    const floorMs = phonemes.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 12 : 15), 0);
+    const isStandaloneStop =
+      phonemes.length === 1 && (phoneTraits(phonemes[0]).stop || phoneTraits(phonemes[0]).affricate);
+    const standaloneStopMinMs = isStandaloneStop
+      ? Math.round((phonemes[0].includes('ʰ') ? 135 : 105) * safeScale)
+      : 0;
+    const floorMs = Math.max(
+      standaloneStopMinMs,
+      phonemes.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 12 : 15), 0),
+    );
     const effectiveScale = connectedRuleDurationScale(phonemes, supraseg.durationScale, 'ipa');
     const naturalMs = estimateSyllableNaturalDurationMs(phonemes, effectiveScale, safeScale, phoneDurationsList[index]);
-    const durMs = predictedMs !== undefined ? Math.max(floorMs, predictedMs) : naturalMs;
+    const durMs = predictedMs !== undefined ? Math.max(floorMs, predictedMs) : Math.max(floorMs, naturalMs);
 
     const start = cursorSmp;
     const end = start + msToSamples(durMs);
@@ -189,8 +229,14 @@ function assembleSourceClip(
             { u: 0.85, pressure_pa: clampPa(760 + pDelta * 0.8) },
             { u: 1, pressure_pa: clampPa(500 + pDelta * 0.4) },
           ]
-        : [];
+        : [
+            { u: 0, pressure_pa: 640 },
+            { u: 0.35, pressure_pa: 840 },
+            { u: 0.85, pressure_pa: 760 },
+            { u: 1, pressure_pa: 500 },
+          ];
 
+    const nucIdx = Math.max(0, segments.findIndex((segment) => segment.role === 'nucleus'));
     syllableOrder.push(id);
     syllables[id] = {
       id,
@@ -198,9 +244,9 @@ function assembleSourceClip(
       ipa: phonemes,
       start_smp: start,
       end_smp: end,
-      nucleus_index: Math.max(0, segments.findIndex((segment) => segment.role === 'nucleus')),
+      nucleus_index: nucIdx,
       tone_levels: supraseg.effectiveTone,
-      anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+      anchor: { policy: 'nucleus_on_beat', lead_ms: nucIdx > 0 ? 70 : 0, bias_ms: 0 },
       segments,
       targets: buildSyllableQtaTargets(id, start, end, {
         effectiveTone: supraseg.effectiveTone,
@@ -209,7 +255,12 @@ function assembleSourceClip(
         fRefHz: f0Hz,
         voiced: segments.some((segment) => segment.voiced),
       }),
-      overrides: { poses: [], pressure: pressureEnv, f0_resid: [], glottis: [] },
+      overrides: {
+        poses: [],
+        pressure: pressureEnv,
+        f0_resid: [],
+        glottis: [{ u0: 0, u1: 1, preset: 'modal', blend: 1 }],
+      },
     };
 
     voqsSyllableItems.push({ syllableId: id, startSmp: start, endSmp: end, state: voqsState });
@@ -234,7 +285,8 @@ function assembleSourceClip(
       .slice(run.startIndex, run.endIndex)
       .map((id) => syllables[id])
       .filter((s): s is Syllable => Boolean(s));
-    const points = mapProsodyRunPitchToTimeline(prediction, targetSyls);
+    const runRows = speechRows.slice(run.startIndex, run.endIndex).map((s) => s.row);
+    const points = mapProsodyRunPitchToTimeline(prediction, targetSyls, runRows);
     if (points.length >= 2) {
       f0Pins.push({ id: `prosody-explore-run-${runIdx + 1}`, points });
     }
@@ -301,16 +353,55 @@ export async function buildSourcePronunciationWithProsody(
   voiceId: string,
   f0Hz: number,
   durationScale = 1,
-  options?: { useNeuralProsody?: boolean; signal?: AbortSignal },
+  options?: { useNeuralProsody?: boolean; poseSource?: AnnotationIpaPoseSource; signal?: AbortSignal },
 ): Promise<Clip> {
   const speechRows = parseSourcePronunciationRows(ipa);
   if (speechRows.length === 0) {
     return assembleSourceClip(speechRows, speaker, voiceId, f0Hz, durationScale);
   }
   const useProsody = options?.useNeuralProsody ?? textProsodyEnabled.value;
+  const poseSource = options?.poseSource ?? textPoseSource.value;
   const safeScale = Number.isFinite(durationScale) && durationScale > 0 ? durationScale : 1;
+
+  const applyModelPoses = async (clip: Clip): Promise<Clip> => {
+    if (poseSource === 'current' || !['JD2', 'JD2-2D'].includes(speaker)) return clip;
+    try {
+      const segments = clip.syllable_order.flatMap((id) => {
+        const syllable = clip.syllables[id];
+        if (!syllable || resolveSyllablePoseSource(poseSource, syllable) !== 'model') return [];
+        return poseSource === 'auto'
+          ? syllable.segments.filter((seg) => !isUserModifiedIpaPose(seg.ipa))
+          : syllable.segments;
+      });
+      if (!segments.length) return clip;
+      const phones = new Map<string, { ipa: string; closure: boolean }>();
+      const keys = segments.map((segment) => {
+        const phone = { ipa: poseLookupIpa(segment.ipa), closure: Boolean(segment.stop_timing) };
+        const key = JSON.stringify(phone);
+        phones.set(key, phone);
+        return key;
+      });
+      const poses = await loadModelDefaultIpaPoses([...phones.values()]);
+      options?.signal?.throwIfAborted();
+      const byKey = new Map([...phones.keys()].map((key, index) => [key, poses[index]]));
+      segments.forEach((segment, index) => {
+        const pose = byKey.get(keys[index]);
+        if (!pose) return;
+        segment.params = [...pose];
+        segment.lip_width = DEFAULT_TRACT_EXTRAS.lip_width;
+        segment.larynx_height_cm = DEFAULT_TRACT_EXTRAS.larynx_height;
+        segment.manual_root = DEFAULT_TRACT_EXTRAS.manual_root;
+        segment.tongue_shape = [...DEFAULT_TRACT_EXTRAS.tongue_shape];
+        segment.lip_shape = [...DEFAULT_TRACT_EXTRAS.lip_shape];
+      });
+    } catch {
+      // Keep fallback poses if model default poses are unavailable.
+    }
+    return clip;
+  };
+
   if (!useProsody) {
-    return assembleSourceClip(speechRows, speaker, voiceId, f0Hz, safeScale);
+    return applyModelPoses(assembleSourceClip(speechRows, speaker, voiceId, f0Hz, safeScale));
   }
 
   const phoneDurationsList = speechRows.map(({ phonemes, gapMs }, idx) => {
@@ -335,14 +426,21 @@ export async function buildSourcePronunciationWithProsody(
       const hasExplicitToneMark =
         supraseg.effectiveTone !== undefined ||
         /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word);
-      const canPredict = !phonemes.some(usesTrialReferenceTrajectory) && phonemes.length > 0;
+      const canPredict = phonemes.length > 0;
       const isTonedIpaTimingOnly = hasExplicitToneMark && canPredict;
       return {
         word: row.word,
         language: 'ipa',
         ipaPhones: phonemes,
         ipaTone: isTonedIpaTimingOnly ? supraseg.effectiveTone : undefined,
+        prosodyTone: supraseg.effectiveTone,
+        explicitTone: Boolean(row.explicitAnnotation),
         ipaTimingOnly: isTonedIpaTimingOnly || undefined,
+        endsWithQuestion: row.endsWithQuestion,
+        sourceWord: row.sourceWord,
+        explicitAnnotation: row.explicitAnnotation,
+        syllableIndex: row.syllableIndex,
+        syllableCount: row.syllableCount,
         pause: row.pause,
         phraseEnd: row.phraseEnd,
         linkedToNext: row.linkedToNext,
@@ -364,8 +462,8 @@ export async function buildSourcePronunciationWithProsody(
     const settled = await Promise.allSettled(
       runs.map((run) =>
         run.ipaSyllables?.length
-          ? predictSpeechProsody(run.text, speaker, safeScale, 'ipa', f0Hz, { ipaSyllables: run.ipaSyllables })
-          : predictSpeechProsody(run.text, speaker, safeScale, 'ipa', f0Hz),
+          ? predictSpeechProsody(run.text, speaker, safeScale, 'ipa', undefined, { ipaSyllables: run.ipaSyllables })
+          : predictSpeechProsody(run.text, speaker, safeScale, 'ipa', undefined),
       ),
     );
     options?.signal?.throwIfAborted();
@@ -411,12 +509,14 @@ export async function buildSourcePronunciationWithProsody(
     });
   }
 
-  return assembleSourceClip(speechRows, speaker, voiceId, f0Hz, safeScale, {
-    predictedDurMsByRow,
-    predictedPhoneMsByRow,
-    predictedPauseMsByRow,
-    mixedProsodyByRun,
-  });
+  return applyModelPoses(
+    assembleSourceClip(speechRows, speaker, voiceId, f0Hz, safeScale, {
+      predictedDurMsByRow,
+      predictedPhoneMsByRow,
+      predictedPauseMsByRow,
+      mixedProsodyByRun,
+    }),
+  );
 }
 
 let referenceIndex: ReturnType<typeof fetchIpaReferences> | undefined;

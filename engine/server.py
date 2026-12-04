@@ -28,7 +28,11 @@ if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
 from dense_channel import DenseEngineManager, EngineBusyError  # noqa: E402
-from keyframe_lite import AnnotationControlError, apply_annotation_trajectory  # noqa: E402
+from keyframe_lite import (  # noqa: E402
+    AnnotationControlError,
+    apply_annotation_trajectory,
+    invalidate_pose_bank_cache,
+)
 from m27_bridge import M27Bridge, TT3_ROOT  # noqa: E402
 from model_registry_runtime import (  # noqa: E402
     LOCAL_MODEL_MANAGER,
@@ -45,6 +49,12 @@ M27_BRIDGE = M27Bridge(DENSE_MANAGER)
 PROSODY_BRIDGE = ProsodyBridge()
 REALTIME_M27 = RealtimeM27Service(DENSE_MANAGER, M27_BRIDGE)
 VOICE_MORPH_BRIDGE = VoiceMorphBridge(M27_BRIDGE)
+
+
+def _invalidate_local_model_caches() -> None:
+    M27_BRIDGE.invalidate_model_caches()
+    REALTIME_M27.invalidate_model_caches()
+    invalidate_pose_bank_cache()
 # Local SenseVoice-Small ONNX ASR is enabled by default (weights are downloaded on demand).
 LOCAL_ASR_ENABLED = os.environ.get("VOCALCUT_DISABLE_LOCAL_ASR") != "1"
 if LOCAL_ASR_ENABLED:
@@ -454,6 +464,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     slot_state = LOCAL_MODEL_MANAGER.mount_external_bytes(slot_name, filename, raw)
                 else:
                     slot_state = LOCAL_MODEL_MANAGER.mount_external_bytes_auto(filename, raw)
+                _invalidate_local_model_caches()
                 self._send_json(200, {"ok": True, "model": slot_state, "models_state": LOCAL_MODEL_MANAGER.list_status()})
             except PayloadTooLargeError as exc:
                 self._send_json(413, {"ok": False, "hint": str(exc), "error": {"code": "payload_too_large", "hint": str(exc)}})
@@ -503,12 +514,15 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 try:
                     dev = str(payload.get("device") or "cpu")
                     if payload.get("all") is True:
-                        self._send_json(200, LOCAL_MODEL_MANAGER.load_all(device=dev))
+                        res = LOCAL_MODEL_MANAGER.load_all(device=dev)
+                        _invalidate_local_model_caches()
+                        self._send_json(200, res)
                     else:
                         name = str(payload.get("name") or "").strip()
                         if not name:
                             raise ValueError("请指定要装载的模型名称")
                         slot_state = LOCAL_MODEL_MANAGER.load_model(name, device=dev)
+                        _invalidate_local_model_caches()
                         self._send_json(200, {"ok": True, "model": slot_state, "models_state": LOCAL_MODEL_MANAGER.list_status()})
                 except (ValueError, ModelContractError) as exc:
                     self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "validation_error", "hint": str(exc)}})
@@ -519,12 +533,15 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             if path == "/models/local/unload":
                 try:
                     if payload.get("all") is True:
-                        self._send_json(200, LOCAL_MODEL_MANAGER.unload_all())
+                        res = LOCAL_MODEL_MANAGER.unload_all()
+                        _invalidate_local_model_caches()
+                        self._send_json(200, res)
                     else:
                         name = str(payload.get("name") or "").strip()
                         if not name:
                             raise ValueError("请指定要卸载的模型名称")
                         slot_state = LOCAL_MODEL_MANAGER.unload_model(name)
+                        _invalidate_local_model_caches()
                         self._send_json(200, {"ok": True, "model": slot_state, "models_state": LOCAL_MODEL_MANAGER.list_status()})
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "validation_error", "hint": str(exc)}})
@@ -536,6 +553,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     if isinstance(folder, str) and folder.strip():
                         do_mount = payload.get("mount", True) is not False
                         res = LOCAL_MODEL_MANAGER.scan_and_mount_folder(folder.strip(), mount=do_mount)
+                        _invalidate_local_model_caches()
                         self._send_json(200, res)
                         return
                     name = str(payload.get("name") or "").strip()
@@ -549,6 +567,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                         slot_state = LOCAL_MODEL_MANAGER.mount_external_file(
                             name, file_path.strip(), label=payload.get("label") if isinstance(payload.get("label"), str) else None
                         )
+                        _invalidate_local_model_caches()
                         self._send_json(200, {"ok": True, "model": slot_state, "models_state": LOCAL_MODEL_MANAGER.list_status()})
                         return
                     raise ValueError("请提供 folder 目录路径或 path 模型文件路径")
@@ -561,12 +580,15 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             if path == "/models/local/reset":
                 try:
                     if payload.get("all") is True:
-                        self._send_json(200, LOCAL_MODEL_MANAGER.reset_all())
+                        res = LOCAL_MODEL_MANAGER.reset_all()
+                        _invalidate_local_model_caches()
+                        self._send_json(200, res)
                     else:
                         name = str(payload.get("name") or "").strip()
                         if not name:
                             raise ValueError("请指定要恢复内置默认的模型名称")
                         slot_state = LOCAL_MODEL_MANAGER.reset_model(name)
+                        _invalidate_local_model_caches()
                         self._send_json(200, {"ok": True, "model": slot_state, "models_state": LOCAL_MODEL_MANAGER.list_status()})
                 except ValueError as exc:
                     self._send_json(400, {"ok": False, "hint": str(exc), "error": {"code": "validation_error", "hint": str(exc)}})
@@ -644,6 +666,22 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     )
                 except (ValueError, TypeError) as error:
                     self._send_json(400, {"ok": False, "hint": str(error)})
+                return
+            if path == "/models/speaker-vowel-space":
+                from vowel_response import measure_speaker_vowel_space
+                try:
+                    wav_b64 = payload.get("speaker_wav_base64") or payload.get("speaker_ref_wav_base64")
+                    self._send_json(
+                        200,
+                        measure_speaker_vowel_space(
+                            wav_b64 if isinstance(wav_b64, str) else None,
+                            realtime_m27=REALTIME_M27,
+                        ),
+                    )
+                except (ValueError, TypeError) as error:
+                    self._send_json(400, {"ok": False, "hint": str(error)})
+                except (OSError, RuntimeError) as error:
+                    self._send_json(503, {"ok": False, "hint": "声纹元音空间标定未完成：" + str(error)})
                 return
             if path == "/models/ipa-default-poses":
                 from keyframe_lite import default_poses

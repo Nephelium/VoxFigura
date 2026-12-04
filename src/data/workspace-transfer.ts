@@ -21,6 +21,21 @@ export const pendingPianoPitch = shallowRef<AnnotationPitch | null>(null);
 export const arrangerStageTarget = ref<StageAudioTrack | null>(null);
 export const arrangerStageOrigin = ref<WorkspaceAudio['stageOrigin'] | null>(null);
 
+export interface PendingSynthesisHandoff {
+  text: string;
+  autoCompile?: boolean;
+  label?: string;
+}
+
+export const pendingSynthesisText = shallowRef<PendingSynthesisHandoff | null>(null);
+
+export function sendTextToSynthesis(handoff: PendingSynthesisHandoff): void {
+  pendingSynthesisText.value = { ...handoff };
+  const store = useWorkbenchStore();
+  store.researchTab.value = 'main';
+  store.setWorkspace('research');
+}
+
 export type AudioDestination =
   | 'studio'
   | 'arranger'
@@ -50,6 +65,9 @@ export interface WorkspaceAudio {
   annotationFocusSmp?: number;
   alignmentText?: string;
   m27RowsPa?: number[][];
+  m33Rows?: number[][];
+  m33F0?: number[];
+  m33Voiced?: number[];
   label?: string;
   frames?: { u: number; params: number[] }[];
   speakerWavBase64?: string;

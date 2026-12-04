@@ -10,12 +10,19 @@ if str(ENGINE_DIR) not in sys.path:
 
 from onnx_inference import ensure_pure_numpy_imports
 from prosody_timeline import (
+    _LANG_EN,
     _LANG_IPA,
     _LANG_JA,
+    _LANG_ZH,
+    _STRESS_EN_0,
+    _STRESS_EN_1,
+    _STRESS_EN_2,
     _TONE_JA_FALL,
     _TONE_JA_H,
     _TONE_JA_L,
     _TONE_NONE,
+    _TONE_ZH_2,
+    _TONE_ZH_3,
     prosody_inference_steps,
 )
 
@@ -117,6 +124,68 @@ class TestProsodyJapaneseM33(unittest.TestCase):
         candy_a = candy["phone_cards"][0]["f0_mid"]
         candy_e = candy["phone_cards"][2]["f0_mid"]
         self.assertGreater(rain_a - rain_e, candy_a - candy_e)
+
+    def test_mixed_zh_en_ipa_syllables_lang_sandhi_and_en_stress(self) -> None:
+        # Mixed ZH (你 好 -> 3+3 sandhi -> 2+3) + EN (Apple Store: primary '1', unstressed '0', primary '1')
+        ipa_syls = [
+            {"text": "你", "phones": ["n", "i"], "tone": "214", "lang_hint": "zh", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "好", "phones": ["x", "a", "ʊ"], "tone": "214", "lang_hint": "zh", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "Ap", "phones": ["æ"], "tone": "1", "lang_hint": "en", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "ple", "phones": ["p", "ə", "l"], "tone": "0", "lang_hint": "en", "pause_ms": 0.0, "phrase_end": False},
+            {"text": "Store", "phones": ["s", "t", "ɔ", "ɹ"], "tone": "1", "lang_hint": "en", "pause_ms": 350.0, "phrase_end": True},
+        ]
+        steps = prosody_inference_steps(
+            "你好 Apple Store",
+            phon_feat_dim=32,
+            model_file="text2prosody_m33_fp16s.onnx",
+            lang="auto",
+            tone_sandhi=True,
+            ipa_syllables=ipa_syls,
+            max_lang_id=7,
+            max_tone_id=15,
+        )
+        _, feeds = next(steps)
+        langs = feeds["lang_id"][0].tolist()
+        tones = feeds["tone_stress_id"][0].tolist()
+        # First 4 phones: 你(n, i -> T2 after 3+3 sandhi) + 好(x, aʊ -> T3), all LANG_ZH
+        self.assertEqual(langs[:4], [_LANG_ZH, _LANG_ZH, _LANG_ZH, _LANG_ZH])
+        self.assertEqual(tones[:4], [_TONE_ZH_2, _TONE_ZH_2, _TONE_ZH_3, _TONE_ZH_3])
+        # Remaining phones: EN stress IDs (NOT ZH T1!), primary on 'Ap' and 'Store', unstressed on 'ple'
+        self.assertEqual(langs[4:], [_LANG_EN] * 8)
+        self.assertEqual(tones[4], _STRESS_EN_1)
+        self.assertEqual(tones[5:8], [_STRESS_EN_0, _STRESS_EN_0, _STRESS_EN_0])
+        self.assertEqual(tones[8:], [_STRESS_EN_1] * 4)
+
+        # Secondary stress '2' maps to _STRESS_EN_2, and explicit_tone=True skips ZH sandhi
+        steps_exp = prosody_inference_steps(
+            "你好",
+            phon_feat_dim=32,
+            model_file="text2prosody_m33_fp16s.onnx",
+            lang="auto",
+            tone_sandhi=True,
+            ipa_syllables=[
+                {"text": "你", "phones": ["n", "i"], "tone": "214", "lang_hint": "zh", "explicit_tone": True},
+                {"text": "好", "phones": ["x", "a", "ʊ"], "tone": "214", "lang_hint": "zh"},
+                {"text": "to", "phones": ["t", "oʊ"], "tone": "2", "lang_hint": "en"},
+            ],
+            max_lang_id=7,
+            max_tone_id=15,
+        )
+        _, feeds_exp = next(steps_exp)
+        self.assertEqual(feeds_exp["tone_stress_id"][0].tolist()[:2], [_TONE_ZH_3, _TONE_ZH_3])
+        self.assertEqual(feeds_exp["tone_stress_id"][0].tolist()[-2:], [_STRESS_EN_2, _STRESS_EN_2])
+
+        # Direct text-mode English sentence must mark phrase-final stressed words with _STRESS_EN_1 (not _STRESS_EN_0)
+        steps_en = prosody_inference_steps(
+            "Hello world, blue sea.",
+            phon_feat_dim=32,
+            model_file="text2prosody_m33_fp16s.onnx",
+            lang="en",
+            max_lang_id=7,
+            max_tone_id=15,
+        )
+        _, feeds_en = next(steps_en)
+        self.assertIn(_STRESS_EN_1, feeds_en["tone_stress_id"][0].tolist()[-2:])
 
 
 if __name__ == "__main__":

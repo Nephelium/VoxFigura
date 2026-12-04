@@ -13,6 +13,7 @@
     "build:engine": "node scripts/build-edition.mjs public",
     "build": "node scripts/build-edition.mjs web",
     "build:hackathon": "node scripts/build-edition.mjs hackathon",
+    "build:hackathon:web": "node scripts/build-edition.mjs hackathon-web",
     "preview:hackathon": "vite preview --mode hackathon",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",

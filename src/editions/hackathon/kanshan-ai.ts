@@ -250,7 +250,7 @@ async function executeKanshanReadonlyTool(
       });
     } catch (err) {
       if (opts.signal.aborted) throw err;
-      return JSON.stringify({ ok: false, hint: '知乎检索接口暂不可达，请确认参赛版代理服务已启动' });
+      return JSON.stringify({ ok: false, hint: '知乎检索接口暂不可达，请确认知乎社区版代理服务已启动' });
     }
   }
 
@@ -364,7 +364,7 @@ async function executeKanshanReadonlyTool(
         readonly: true,
         references: refHits,
         code_and_docs: [],
-        note: '源码检索服务需启动参赛版本地代理（3002），当前仅返回内置文献匹配。',
+        note: '源码检索服务需启动知乎社区版本地代理（3002），当前仅返回内置文献匹配。',
       });
     }
   }
