@@ -1,19 +1,19 @@
 # VoxFigura 工程与代码规范（CODING_STANDARDS）
 
-> 文档版本：1.1 · 2026-11-26
+> 文档版本：1.2 · 2026-12-05
 > 配合 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](./ARCHITECTURE.md) 与 [02-ui-spec.md](./specs/02-ui-spec.md) 共同生效
 
 ## 1. 模型官方命名铁律
 
-1. 代码注释、文档、界面文案、错误提示、类型定义与接口说明中，**一律使用 VoxFigura Core 官方模型名**：
-   - `Vox2Tract-Lite`（取代旧称 `Stage 4` / `BrowserLightM27Inverter`）
-   - `Tract2Vox-Lite`（取代旧称 `Stage 5` / `Stage 5 Lite` / `Stage 5 HiFiGAN` / `ConditionalHiFiGenerator27`）
-   - `IPA2Tract-Lite`（取代旧称 `KF2Tract` / `KF2Tract27`）
-   - `Tract2Area-Proxy`（取代旧称 `TubeAreaProxy27`）
-   - `Vox2Spk-Lite`（取代旧称 `BrowserLightSpeakerEncoder`）
-   - `Text2Prosody-Lite`
-   - `Vox2Align-Lite v2`
-2. 例外仅限上游权重/SDK 固有历史包名或序列化键（如 `legacy_source`、`runs/browser_m27_stage5`、兼容性 API 字段 `stage5_ready`）或学术历史综述。新增代码中严禁使用 `Stage 4`、`Stage 5` 称呼模型。
+1. 代码注释、文档、界面文案、错误提示、类型定义与接口说明中，**一律使用 VoxFigura Core 1.0.0（M33）官方模型名**：
+   - `Vox2Tract-Lite`（M33 Student XL；取代旧称 `Stage 4` / `BrowserLightM27Inverter`）
+   - `Tract2Vox-Lite`（**仅允许 V5-Hybrid-TD-FIR 24 kHz Conformer-Vocos + TD-FIR 构型**；已彻底移除废弃的 V6 HiFiGAN，取代旧称 `Stage 5` / `ConditionalHiFiGenerator27`）
+   - `IPA2Tract-Lite`（M33 v4；取代旧称 `KF2Tract` / `KF2Tract27`）
+   - `Tract2Area-Proxy`（M33 v2；取代旧称 `TubeAreaProxy27`）
+   - `Vox2Spk-Lite`（Vox2Spk-v3.1；取代旧称 `BrowserLightSpeakerEncoder`）
+   - `Text2Prosody-Lite`（M33 v3，8 语种含 `LANG_IPA` 与长音对比）
+   - `Vox2Align-Lite v2`（M33 252 严式窄标对齐）
+2. 例外仅限上游序列化兼容键或兼容路由（如 `m27_50hz_pa` 兼容投影、`/models/kf2tract`）或学术历史综述。新增代码中严禁使用 `Stage 4`、`Stage 5` 或恢复 V6 HiFiGAN 称呼模型。
 
 ## 2. 单位、时间轴与区间铁律
 
@@ -41,7 +41,11 @@
 1. **防竞态与取消链**：所有会触发状态写回的 `fetch` 必须绑定 `AbortController` 与 `AbortSignal.timeout(...)`；有顺序依赖的操作使用单调递增序列号或单飞复用；组件 `onBeforeUnmount` 必须递增序列号、中止在途请求并释放资源。
 2. **WebGL 与媒体回收**：异步 `mountVocalTract` 返回后必须复检 `disposed`，若已卸载立即 `destroy()`；`sessionMedia` 在素材移除或工程切换时必须调用 `URL.revokeObjectURL` 并清除引用。
 3. **音频解析禁止硬编码偏移**：解析 WAV 时按 RIFF 子块（`fmt ` / `data`）遍历定位，或直接读取接口返回 `sample_count` / `duration_s`。
-4. **通用简谱与音标切分**：
+4. **命令总线、静态子路径与网页守卫约定**：
+   - `applyJsonPatch`（`packages/core-ts/src/command-bus.ts`）必须拒绝 `__proto__`、`constructor`、`prototype` 键路径与越界/非整数数组下标；
+   - 所有指向 `public/` 与 `/api/` 的前端资源请求均须经 `publicAssetUrl()`（或 `import.meta.env.BASE_URL`）解析，确保子路径部署（`/VoxFigura/`、`/voxfigura/app/`）零 404；
+   - 依赖本地代理/FFmpeg 编码的模块（DeepSeek ASR、AI 对话代理、MP4/GIF/FLAC/MP3 转码、本地参考库索引）必须在入口加 `__APP_STATIC_WEB__` 守卫，静态网页版提供清晰提示或自动选用浏览器原生 WebM / WAV / PNG 路径。
+5. **通用简谱与音标切分**：
    - 简谱支持通用键盘记号（`1-7`、`0` 休止、`'`/`+` 高八度、`,`/`-` 低八度、`/`/`_` 减时、`.` 附点、`*`/独立 `-` 增时、`(3//5//)` 多音连奏、`p/pp/ppp/f/ff/fff` 及 `(1p23)ff`），序列化优先输出标准时值符号与无竖线连奏括号，从语音导入时量化至 1/4 拍网格（非标准时值最多保留 2 位小数）。
    - IPA 音标切分（`splitPhoneNotation`）仅合并双字符塞擦音对，不将双元音强行合并为单符号；录音构型查表在别名与剥离附加符回退时不泄露 PTB 工厂非默认 `tongue_shape`/`lip_shape` 通道。
 

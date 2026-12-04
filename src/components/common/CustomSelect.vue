@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
 import { getCurrentPageScale } from '@/styles/skin-registry';
 import IconSvg from './IconSvg.vue';
 
@@ -83,12 +83,19 @@ function positionMenu(): void {
     top = Math.max(8, vh - measuredH - 8);
   }
 
+  const menuFontVar =
+    props.size === 'xs'
+      ? 'var(--control-font-size-xs)'
+      : props.size === 'sm'
+        ? 'var(--control-font-size-sm)'
+        : 'var(--control-font-size)';
+
   menuStyle.value = {
     left: `${Math.round(left)}px`,
     top: `${Math.round(top)}px`,
     minWidth: `${Math.round(minW)}px`,
     maxWidth: `${Math.max(120, Math.round(vw - 16))}px`,
-    fontSize: `${Math.max(10, Math.round(11.5 * scale * 10) / 10)}px`,
+    fontSize: `calc(${menuFontVar} * ${scale})`,
   };
 }
 
@@ -125,6 +132,19 @@ function scrollHighlightedIntoView(): void {
   });
 }
 
+function moveHighlight(step: 1 | -1): void {
+  const len = props.options.length;
+  if (!len) return;
+  for (let i = 1; i <= len; i++) {
+    const idx = (highlightIndex.value + step * i + len) % len;
+    if (!props.options[idx]?.disabled) {
+      highlightIndex.value = idx;
+      scrollHighlightedIntoView();
+      return;
+    }
+  }
+}
+
 function onKeyDown(e: KeyboardEvent): void {
   if (props.disabled) return;
   if (!open.value) {
@@ -136,17 +156,15 @@ function onKeyDown(e: KeyboardEvent): void {
   }
   if (e.key === 'Escape') {
     e.preventDefault();
+    e.stopPropagation();
     close();
     btnRef.value?.focus();
   } else if (e.key === 'ArrowDown') {
     e.preventDefault();
-    highlightIndex.value = (highlightIndex.value + 1) % Math.max(1, props.options.length);
-    scrollHighlightedIntoView();
+    moveHighlight(1);
   } else if (e.key === 'ArrowUp') {
     e.preventDefault();
-    highlightIndex.value =
-      (highlightIndex.value - 1 + props.options.length) % Math.max(1, props.options.length);
-    scrollHighlightedIntoView();
+    moveHighlight(-1);
   } else if (e.key === 'Enter') {
     e.preventDefault();
     const opt = props.options[highlightIndex.value];
@@ -165,17 +183,23 @@ function onWinScrollOrResize(): void {
   if (open.value) positionMenu();
 }
 
-onMounted(() => {
-  document.addEventListener('pointerdown', onDocPointerDown, true);
-  window.addEventListener('resize', onWinScrollOrResize);
-  window.addEventListener('scroll', onWinScrollOrResize, true);
-});
-
-onBeforeUnmount(() => {
+function detachOpenListeners(): void {
   document.removeEventListener('pointerdown', onDocPointerDown, true);
   window.removeEventListener('resize', onWinScrollOrResize);
   window.removeEventListener('scroll', onWinScrollOrResize, true);
+}
+
+watch(open, (isOpen) => {
+  if (isOpen) {
+    document.addEventListener('pointerdown', onDocPointerDown, true);
+    window.addEventListener('resize', onWinScrollOrResize);
+    window.addEventListener('scroll', onWinScrollOrResize, true);
+  } else {
+    detachOpenListeners();
+  }
 });
+
+onBeforeUnmount(detachOpenListeners);
 </script>
 
 <template>

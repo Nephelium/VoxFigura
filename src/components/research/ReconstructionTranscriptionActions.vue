@@ -288,7 +288,7 @@ function runAfterReady() {
   gap: 6px;
   padding: 12px;
   border-radius: var(--r-ctrl);
-  background: color-mix(in srgb, var(--surface-2) 70%, transparent);
+  background: color-mix(in srgb, var(--panel-strong) 70%, transparent);
   border: 1px solid var(--border);
 }
 .asr-model-row {

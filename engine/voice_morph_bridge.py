@@ -390,6 +390,12 @@ class VoiceMorphBridge:
             raise ValueError(f"{name}曲线节点时间须严格递增")
         return knots
 
+    def _prepare_neural_gain(self, wav: np.ndarray, audio_gain: str | None) -> np.ndarray:
+        prepared = np.asarray(wav, dtype=np.float32)
+        if audio_gain != "original":
+            prepared = _normalize_playback(prepared)
+        return apply_synthesis_gain(prepared, audio_gain)
+
     def _synthesize_neural_onnx(self, m27_norm: np.ndarray, spk_seq: Optional[np.ndarray], device: str) -> Tuple[np.ndarray, int]:
         n_frames = m27_norm.shape[0]
         if spk_seq is None:
@@ -399,7 +405,7 @@ class VoiceMorphBridge:
             e = np.asarray(spk_seq, dtype=np.float32)
         with self.native_engine._vocoder_lock:
             wav_16k, _ = synthesize_tract2vox(m27_norm, e, device=device)
-        return _normalize_playback(wav_16k), ofr.SAMPLE_RATE_16K
+        return np.asarray(wav_16k, dtype=np.float32), ofr.SAMPLE_RATE_16K
 
     def _synthesize_m33_neural_onnx(
         self,
@@ -431,14 +437,15 @@ class VoiceMorphBridge:
                 wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb_b, device=device)
             else:
                 wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb, device=device)
-        return _normalize_playback(wav), sr
+        return np.asarray(wav, dtype=np.float32), sr
 
     def _synthesize_m33_physical(self, m33_phys: np.ndarray, f0_hz: np.ndarray, audio_gain: str) -> Tuple[bytes, int]:
         dense_mgr = getattr(self.native_engine, "_dense", None)
         rendered = synthesize_vtl_m33_physical(m33_phys, f0_hz, dense_manager=dense_mgr)
         if rendered is not None:
             wav_48k, rate = rendered
-            return pcm_float_to_wav_bytes(apply_synthesis_gain(_normalize_playback(wav_48k), audio_gain), rate), rate
+            prepared = wav_48k if audio_gain == "original" else _normalize_playback(wav_48k)
+            return pcm_float_to_wav_bytes(apply_synthesis_gain(prepared, audio_gain), rate), rate
         m27_fb = self._m33_phys_to_legacy_m27_phys(m33_phys, f0_hz)
         return self.native_engine._synthesize_vtl_from_m27(m27_fb, audio_gain=audio_gain), 48_000
 
@@ -458,7 +465,7 @@ class VoiceMorphBridge:
                 wav, rate = self._synthesize_m33_neural_onnx(clip.m33_norm, clip.f0_hz_m33, clip.voiced_m33, clip.spk_emb_v3, device)
             else:
                 wav, rate = self._synthesize_neural_onnx(clip.m27_norm, clip.spk_emb, device)
-            wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(wav, audio_gain), rate)
+            wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, audio_gain), rate)
         else:
             if is_m33:
                 wav_bytes, rate = self._synthesize_m33_physical(clip.m33_phys, clip.f0_hz_m33, audio_gain)
@@ -818,12 +825,12 @@ class VoiceMorphBridge:
                     ratio_b_max=dip["ratio_b_max"],
                     am_depth_max=dip["am_depth_max"],
                 )
-            wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(wav, gain), rate)
+            wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, gain), rate)
             eff_device = device
         else:
             if dip_active:
-                bytes_a, rate_a = self._synthesize_m33_physical(result["m33_phys"], result["f0_hz"], "raw")
-                bytes_b, _ = self._synthesize_m33_physical(dip["m33_secondary_phys"], dip["f0_secondary_hz"], "raw")
+                bytes_a, rate_a = self._synthesize_m33_physical(result["m33_phys"], result["f0_hz"], "original")
+                bytes_b, _ = self._synthesize_m33_physical(dip["m33_secondary_phys"], dip["f0_secondary_hz"], "original")
                 wav_a, _ = sf.read(BytesIO(bytes_a), dtype="float32")
                 wav_b, _ = sf.read(BytesIO(bytes_b), dtype="float32")
                 mixed = mix_diplophonia_audio(
@@ -966,7 +973,7 @@ class VoiceMorphBridge:
                 if synth_mode == "neural":
                     wav_air, _ = self._synthesize_neural_onnx(air_spec["m27_whisper_norm"], speakers, device)
                 else:
-                    air_bytes = self.native_engine._synthesize_vtl_from_m27(air_spec["m27_whisper_phys"], audio_gain="raw")
+                    air_bytes = self.native_engine._synthesize_vtl_from_m27(air_spec["m27_whisper_phys"], audio_gain="original")
                     wav_air, _ = sf.read(BytesIO(air_bytes), dtype="float32")
                 out_w = mix_diplophonia_audio(
                     out_w,
@@ -996,15 +1003,15 @@ class VoiceMorphBridge:
                 )
             if has_post:
                 wav = _apply_post_fx(wav, rate, "neural")
-            wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(wav, gain), rate)
+            wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, gain), rate)
             eff_device = device
         else:
             if dip_active or has_post:
-                bytes_a = self.native_engine._synthesize_vtl_from_m27(result["m27_phys"], audio_gain="raw")
+                bytes_a = self.native_engine._synthesize_vtl_from_m27(result["m27_phys"], audio_gain="original")
                 wav_a, rate_a = sf.read(BytesIO(bytes_a), dtype="float32")
                 out_p = wav_a
                 if dip_active:
-                    bytes_b = self.native_engine._synthesize_vtl_from_m27(dip["m27_secondary_phys"], audio_gain="raw")
+                    bytes_b = self.native_engine._synthesize_vtl_from_m27(dip["m27_secondary_phys"], audio_gain="original")
                     wav_b, _ = sf.read(BytesIO(bytes_b), dtype="float32")
                     out_p = mix_diplophonia_audio(
                         out_p,
@@ -1111,14 +1118,16 @@ class VoiceMorphBridge:
                 raise ValueError("存在不支持的声音属性")
             for group, knots in curves.items():
                 if not isinstance(knots, list) or len(knots) > 50 or any(
-                    not isinstance(k, dict) or not all(isinstance(k.get(key), (float, int)) and 0 <= k[key] <= 1 for key in ("t", "v"))
+                    not isinstance(k, dict) or not all(type(k.get(key)) in (float, int) and 0 <= k[key] <= 1 for key in ("t", "v"))
                     for k in knots
                 ):
                     raise ValueError(f"{group} 曲线的时间和权重须在 0–100%")
             rhythm = bool(data.get("rhythm"))
             if not rhythm and not any(k["v"] > 0 for knots in curves.values() for k in knots):
                 raise ValueError("请至少启用一项迁移")
-            a, emb_a, voiced_a, clip_a = self._operand(data.get("target"), "目标")
+            target_payload = data.get("target")
+            source_payload = data.get("source")
+            a, emb_a, voiced_a, clip_a = self._operand(target_payload, "目标")
             voqs = data.get("voqs_source_id")
             clip_b = None
             if voqs:
@@ -1126,20 +1135,26 @@ class VoiceMorphBridge:
                     raise ValueError("VoQS 来源支持声门和基频气压两项属性")
                 b, emb_b, voiced_b = self._voqs_source(voqs, a), emb_a, voiced_a
             else:
-                b, emb_b, voiced_b, clip_b = self._operand(data.get("source"), "来源")
+                b, emb_b, voiced_b, clip_b = self._operand(source_payload, "来源")
             if any(k["v"] > 0 for k in curves.get("speaker", [])) and (emb_a is None or emb_b is None):
                 raise ValueError("音色过渡需要来源和目标的参考音频。轨迹可迁移节奏、声道和声门。")
             anchors = [{"t_a": 0, "t_b": 0}] if voqs else data.get("anchors") or []
             if not isinstance(anchors, list) or len(anchors) > 300:
                 raise ValueError("对齐锚点过多或格式不正确")
-            if any(not isinstance(k, dict) or not all(isinstance(k.get(key), (float, int)) and np.isfinite(k[key]) and k[key] >= 0 for key in ("t_a", "t_b")) for k in anchors):
+            if any(not isinstance(k, dict) or not all(type(k.get(key)) in (float, int) and np.isfinite(k[key]) and k[key] >= 0 for key in ("t_a", "t_b")) for k in anchors):
                 raise ValueError("对齐锚点时间无效")
             if any(right["t_a"] <= left["t_a"] or right["t_b"] <= left["t_b"] for left, right in zip(anchors, anchors[1:])):
                 raise ValueError("对齐锚点须分别在两条轨迹上递增")
 
-            # Native 33D M33 24 kHz path when target (and non-VoQS source) carry native M33 inversions
+            has_explicit_rows = (
+                (isinstance(target_payload, dict) and target_payload.get("rows_pa") is not None)
+                or (isinstance(source_payload, dict) and source_payload.get("rows_pa") is not None)
+            )
+
+            # Native 33D M33 24 kHz path when target (and non-VoQS source) carry native M33 inversions without manual rows_pa overrides
             can_use_m33_transfer = (
-                self._use_m33()
+                not has_explicit_rows
+                and self._use_m33()
                 and clip_a is not None
                 and clip_a.m33_norm is not None
                 and clip_a.m33_phys is not None
@@ -1212,6 +1227,7 @@ class VoiceMorphBridge:
                     enable_voicing_gate=bool(data.get("voicing_gate", True)),
                 )
                 spk_w = m33_out["applied_curves"].get("speaker")
+                transfer_gain = data.get("audio_gain", "peak")
                 wav, rate = self._synthesize_m33_neural_onnx(
                     m33_out["m33_norm"],
                     m33_out["f0_hz"],
@@ -1221,7 +1237,7 @@ class VoiceMorphBridge:
                     spk_emb_b=spk_b_v3 if spk_w is not None else None,
                     spk_mix_curve_50hz=spk_w,
                 )
-                wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(wav, data.get("audio_gain", "peak")), rate)
+                wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
                 m27_phys_out = self._m33_phys_to_legacy_m27_phys(m33_out["m33_phys"], m33_out["f0_hz"])
                 m27_phys_out[:, 18] /= 10.0
                 return {
@@ -1259,9 +1275,10 @@ class VoiceMorphBridge:
             )
             physical = output["m27_phys"].copy()
             if emb_a is not None:
+                transfer_gain = data.get("audio_gain", "peak")
                 wav, rate = self._synthesize_neural_onnx(output["m27_norm"], output["spk_seq"], "cpu")
                 label = "Tract2Vox-Lite ONNX"
-                wav_bytes = pcm_float_to_wav_bytes(apply_synthesis_gain(wav, data.get("audio_gain", "peak")), rate)
+                wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
             else:
                 wav_bytes = self.native_engine._synthesize_vtl_from_m27(physical, audio_gain=data.get("audio_gain", "peak"))
                 rate, label = 48_000, "VTL 2.4 物理声管 (48 kHz)"

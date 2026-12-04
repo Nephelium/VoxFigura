@@ -3,6 +3,7 @@ import ArticulationWorker from './browser-ipa2tract.worker?worker';
 import { synthesisWorkerCall } from './browser-synthesis-worker';
 import type { SynthesisInfo } from '@/stores/workbench';
 import { browserModelBytes, browserModelCatalog } from './browser-models';
+import { trackForegroundModelAction } from './browser-model-activity';
 
 export interface BrowserArticulationSpan {
   start_frame: number;
@@ -36,21 +37,25 @@ const predict = synthesisWorkerCall<
 );
 
 export async function predictBrowserArticulation(payload: Record<string, unknown>, signal?: AbortSignal): Promise<BrowserArticulation> {
-  const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload) }, signal);
-  if (!('rows' in result)) throw new Error('IPA2Tract-Lite 未返回协同构音轨。');
-  return result;
+  return await trackForegroundModelAction('IPA 协同构音规划', async () => {
+    const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload) }, signal);
+    if (!('rows' in result)) throw new Error('IPA2Tract-Lite 未返回协同构音轨。');
+    return result;
+  });
 }
 
 export async function predictBrowserPhysicalArticulation(
   payload: Record<string, unknown>,
   signal?: AbortSignal,
 ): Promise<BrowserArticulation | undefined> {
-  const models = await browserModelCatalog();
-  signal?.throwIfAborted();
-  if (!models['IPA2Tract-Lite'] || !models['Tract2Area-Proxy'] || !models['canonical-ipa-poses-narrow']) return undefined;
-  const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload), includePhysicalControls: true }, signal);
-  if (!('rows' in result) || !result.physicalControls) throw new Error('IPA2Tract-Lite 未返回 VTL 物理控制轨。');
-  return result;
+  return await trackForegroundModelAction('VTL 物理构音规划', async () => {
+    const models = await browserModelCatalog();
+    signal?.throwIfAborted();
+    if (!models['IPA2Tract-Lite'] || !models['Tract2Area-Proxy'] || !models['canonical-ipa-poses-narrow']) return undefined;
+    const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload), includePhysicalControls: true }, signal);
+    if (!('rows' in result) || !result.physicalControls) throw new Error('IPA2Tract-Lite 未返回 VTL 物理控制轨。');
+    return result;
+  });
 }
 
 type DefaultPhone = { ipa: string; closure: boolean };
@@ -99,18 +104,20 @@ export async function loadBrowserModelDefaultIpaPoses(
     throw new Error('默认构型查询需要 IPA 和闭塞状态');
   }
 
-  signal?.throwIfAborted();
-  const table = await poseTable();
-  signal?.throwIfAborted();
-  const poses = phones.map(phone => table?.get(phone.ipa)?.[Number(phone.closure)].slice());
-  const misses: { index: number; phone: DefaultPhone }[] = [];
-  poses.forEach((pose, index) => { if (!pose) misses.push({ index, phone: phones[index] }); });
-  if (misses.length) {
-    const result = await predict({ operation: 'poses', payloadJson: JSON.stringify({ phones: misses.map(item => item.phone) }) }, signal);
-    if (!('poses' in result) || result.poses.length !== misses.length) {
-      throw new Error('IPA2Tract-Lite 未返回默认构型。');
+  return await trackForegroundModelAction('音标默认构型加载', async () => {
+    signal?.throwIfAborted();
+    const table = await poseTable();
+    signal?.throwIfAborted();
+    const poses = phones.map(phone => table?.get(phone.ipa)?.[Number(phone.closure)].slice());
+    const misses: { index: number; phone: DefaultPhone }[] = [];
+    poses.forEach((pose, index) => { if (!pose) misses.push({ index, phone: phones[index] }); });
+    if (misses.length) {
+      const result = await predict({ operation: 'poses', payloadJson: JSON.stringify({ phones: misses.map(item => item.phone) }) }, signal);
+      if (!('poses' in result) || result.poses.length !== misses.length) {
+        throw new Error('IPA2Tract-Lite 未返回默认构型。');
+      }
+      misses.forEach(({ index }, offset) => { poses[index] = result.poses[offset]; });
     }
-    misses.forEach(({ index }, offset) => { poses[index] = result.poses[offset]; });
-  }
-  return poses as number[][];
+    return poses as number[][];
+  });
 }

@@ -3329,7 +3329,7 @@ const m27SendItems = computed<SendAudioMenuItem[]>(() => {
       label: '送回标注页',
       icon: 'timeline',
       disabled: noAudio,
-      title: '将当前音频、50 Hz 27 维声道轨迹及校正后的音节/音素边界完整送回标注时间轴',
+      title: '将当前音频、50 Hz 声道与发声轨迹及校正后的音节/音素边界完整送回标注时间轴',
     },
     {
       id: 'arranger',

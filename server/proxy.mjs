@@ -752,6 +752,7 @@ async function handleUpdateCheck(req, res, url) {
   const sourceMode = rawMode === 'server' || rawMode === 'github' ? rawMode : 'auto';
   const editionParam = (url?.searchParams?.get('edition') || 'public').trim().toLowerCase();
   const edition = editionParam === 'friends' || editionParam === 'hackathon' ? editionParam : 'public';
+  let region = 'unknown';
 
   if (sourceMode === 'server' || sourceMode === 'github') {
     const result = sourceMode === 'github'
@@ -763,13 +764,13 @@ async function handleUpdateCheck(req, res, url) {
         ok: true,
         source: result.source,
         channel_source: result.channelSource,
-        region: 'unknown',
+        region,
         source_mode: sourceMode,
         manifest: result.manifest,
       });
     }
   } else {
-    const region = await detectIpRegion(cancel.signal);
+    region = await detectIpRegion(cancel.signal);
     if (res.destroyed || cancel.signal.aborted) return;
     const primaryKind = region === 'global' ? 'github' : 'server';
     const serverPromise = fetchServerUpdateManifest(DEFAULT_UPDATE_MANIFEST_URLS, cancel.signal);

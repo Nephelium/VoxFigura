@@ -1,14 +1,6 @@
 /* Shared desktop frame. Scientific canvases stay on their own opaque surfaces. */
 #app { overflow: auto; scrollbar-width: thin; }
 .app-shell { container: desktop / inline-size; transform: none; zoom: var(--page-scale); }
-:root[data-style="neumorphism"] {
-  --r-panel: 8px;
-  --pad-shell: 9px;
-  --gap-layout: 8px;
-  --panel-border: color-mix(in srgb, var(--text) 14%, var(--panel));
-  --panel-shadow: 0 2px 7px color-mix(in srgb, var(--text) 7%, transparent), inset 0 1px 0 var(--neu-hi);
-  --ctrl-shadow: 0 1px 2px color-mix(in srgb, var(--text) 7%, transparent);
-}
 :root[data-style="neumorphism"] .tech-backdrop { opacity: .93; }
 .work-header { --header-selected-bg:var(--themed-button-hover-bg); height: 48px; flex: none; position: relative; z-index: 35; display: grid; grid-template-columns: minmax(0,1fr) auto; align-items:center; gap:12px; padding:0 16px; border-bottom:1px solid var(--border); }
 .work-header.has-top-nav { grid-template-columns: minmax(0,1fr) auto minmax(0,1fr); }
@@ -50,17 +42,12 @@
 .header-tools .look-choice { display:grid; gap:5px; color:var(--text); background:var(--ctrl-bg); padding:4px; border:1px solid var(--border); border-radius:var(--r-ctrl); font-size:0.916667rem; text-align:left; }
 .look-choice[aria-pressed=true] { border-color:var(--accent); }
 .look-choice > span:last-child { display:flex; align-items:center; justify-content:space-between; padding:1px 3px; }
-.look-preview { width:100%; height:42px; background:var(--sample-bg); border:1px solid color-mix(in srgb,var(--sample-fg) 25%,var(--sample-bg)); display:grid; grid-template-columns:20% 1fr; grid-template-rows:1fr 9px; padding:5px; gap:3px; }
-.look-preview i { grid-row:span 2; background:color-mix(in srgb,var(--sample-fg) 16%,var(--sample-bg)); }
-.look-preview b { background:color-mix(in srgb,var(--sample-accent) 28%,var(--sample-bg)); }
-.look-preview em { background:repeating-linear-gradient(90deg,var(--sample-accent) 0 18%,var(--sample-bg) 18% 20%); }
 .header-tools .more-looks { margin-top:9px; padding:7px 3px 1px; width:100%; justify-content:space-between; border-top:1px solid var(--border); font-size:0.916667rem; }
 .help-menu { min-width:170px; padding:5px; }
 .help-menu button { width:100%; gap:8px; padding:7px; }
 .statusbar { background:var(--panel); color:var(--muted); font-size:0.833333rem; }
 .status-divider { margin:0 8px; opacity:.45; }
 :where(button,input,textarea,summary,[tabindex]):focus-visible { outline:2px solid var(--accent); outline-offset:-2px; }
-.btn.primary,.btn.primary:hover:not(:disabled) { background:var(--accent); box-shadow:none; }
 .p-head { background:color-mix(in srgb,var(--sidebar) var(--glass-alpha),transparent); min-height:34px; }
 .p-head > span:first-child { letter-spacing:.02em; }
 .actbar { background:var(--panel); }

@@ -1014,6 +1014,12 @@ class DenseEngineManager:
         vector = tract_arr[0]
         tongue_shape = payload.get("tongue_shape")
         lip_shape = payload.get("lip_shape")
+        err = validate_shape_frames([tongue_shape], 1, field="tongue_shape")
+        if err:
+            return err
+        err = validate_shape_frames([lip_shape], 1, field="lip_shape")
+        if err:
+            return err
         cache_key = None
         if not gesture:
             cache_key = _make_pose_cache_key(

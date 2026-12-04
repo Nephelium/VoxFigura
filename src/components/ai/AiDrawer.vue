@@ -7,6 +7,7 @@ import { compressImageFile, MAX_IMAGE_ATTACHMENTS, type AttachedImage } from './
 import { renderMarkdown } from './markdown-render';
 import { resolveActiveClipId } from './project-tools';
 import { useWorkbenchStore, type WorkbenchCommand } from '@/stores/workbench';
+import { publicAssetUrl } from '@/utils/asset-url';
 import type { VcProject } from '@vocalcut/core';
 
 interface Proposal {
@@ -381,11 +382,14 @@ async function send() {
   void scrollEnd();
 
   try {
+    if (__APP_STATIC_WEB__) {
+      throw new Error('纯网页静态版暂不提供本地 AI 代理服务；请下载 Windows 桌面版或在本地启动代理后使用工程助手。');
+    }
     const commands: WorkbenchCommand[] = [];
     const errors = new Map<string, string>();
     let changes: Proposal['changes'] = [];
     for (let round = 0; round < 8; round++) {
-      const res = await fetch('/api/ai/chat', {
+      const res = await fetch(publicAssetUrl('/api/ai/chat'), {
         method: 'POST',
         signal: controller.signal,
         headers: {
@@ -839,7 +843,7 @@ onBeforeUnmount(() => {
   padding: 9px 11px;
   border-radius: var(--r-ctrl);
   border: 1px solid var(--border);
-  background: var(--surface, rgba(255, 255, 255, 0.02));
+  background: var(--panel-strong);
 }
 
 .dialog-entry.user {
@@ -1322,7 +1326,7 @@ onBeforeUnmount(() => {
   display: grid;
   place-items: center;
   pointer-events: none;
-  z-index: 10;
+  z-index: var(--z-sticky);
 }
 
 .drop-card {
@@ -1341,8 +1345,8 @@ onBeforeUnmount(() => {
 .ai-lightbox {
   position: fixed;
   inset: 0;
-  z-index: 9999;
-  background: rgba(10, 14, 22, 0.78);
+  z-index: var(--z-modal);
+  background: var(--overlay);
   display: grid;
   place-items: center;
   padding: 28px;

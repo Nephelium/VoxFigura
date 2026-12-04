@@ -8,10 +8,14 @@ import {setFrameLocale} from './i18n.mjs';
 const THEME={panel:'--panel',ink:'--ink',accent:'--green',muted:'--muted',line:'--line'};
 let sheet=null;
 function styles(){
-  sheet ??= new Promise((resolve,reject)=>{
-    const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('./embed.css',import.meta.url).href;
-    link.onload=()=>resolve();link.onerror=()=>reject(new Error('vocal-tract view: embed.css could not be loaded'));document.head.append(link);
-  });
+  if (!sheet) {
+    sheet = new Promise((resolve,reject)=>{
+      const link=document.createElement('link');link.rel='stylesheet';link.href=new URL('./embed.css',import.meta.url).href;
+      link.onload=()=>resolve();
+      link.onerror=()=>{sheet=null;link.remove();reject(new Error('vocal-tract view: embed.css could not be loaded'));};
+      document.head.append(link);
+    });
+  }
   return sheet;
 }
 // The viewer reads its neutral colours from the document root.

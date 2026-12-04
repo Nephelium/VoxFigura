@@ -41,15 +41,17 @@ class IpaReferenceCacheTest(unittest.TestCase):
         self.assertEqual(first["section_count"], 65)
         self.assertEqual(first["fps"], 50)
         self.assertEqual(len(first["frames"]), len(rows))
-        # Steady midpoint matches reconstructed vowel-transfer-jd2-65.json (480.5 / 773.4 / 2871.1 Hz)
+        # Steady midpoint matches reconstructed vowel-transfer-jd2-65.json (515.6 / 796.9 / 2859.4 Hz)
+        vt = json.loads((rl.LIBRARY / "vowel-transfer-jd2-65.json").read_text(encoding="utf-8"))
+        vt_t248 = next(rec for rec in vt["records"] if rec.get("id") == "main-T248")
         mid = first["frames"][len(rows) // 2]
         self.assertIsNotNone(mid)
-        self.assertAlmostEqual(mid["f1"], 480.5, delta=1.5)
-        self.assertAlmostEqual(mid["f2"], 773.4, delta=1.5)
-        # Tail frame matches VTL dynamic offset (492.2 / 808.6 / 2871.1 Hz)
+        self.assertAlmostEqual(mid["f1"], vt_t248["f1"], delta=1.5)
+        self.assertAlmostEqual(mid["f2"], vt_t248["f2"], delta=1.5)
+        # Tail frame matches VTL dynamic offset (515.6 / 808.6 / 2847.7 Hz)
         tail = first["frames"][-1]
         self.assertIsNotNone(tail)
-        self.assertAlmostEqual(tail["f1"], 492.2, delta=1.5)
+        self.assertAlmostEqual(tail["f1"], 515.6, delta=1.5)
         self.assertAlmostEqual(tail["f2"], 808.6, delta=1.5)
 
         t0 = time.perf_counter()

@@ -11,7 +11,7 @@ const FORMAT_OPTIONS: ReadonlyArray<SelectOption<string>> = [
   { value: 'mp3', label: 'MP3 · 256 kbps' },
   { value: 'm4a', label: 'M4A · AAC' },
 ];
-const format = ref('flac');
+const format = ref(__APP_STATIC_WEB__ ? 'wav' : 'flac');
 const busy = ref(false);
 const message = ref('');
 let op: AbortController | undefined;
@@ -29,6 +29,9 @@ async function convert() {
     const pcm = encodeWavFromAudioBuffer(source);
     let media = pcm;
     if (ext !== 'wav') {
+      if (__APP_STATIC_WEB__) {
+        throw new Error('纯网页静态版仅支持直接导出 WAV；FLAC / MP3 / M4A 请在桌面版使用');
+      }
       const r = await fetch('/api/studio/audio?format=' + ext, { method: 'POST', body: pcm, signal: op.signal });
       if (!r.ok) {
         const err = await r.json().catch(() => ({})) as { hint?: string };

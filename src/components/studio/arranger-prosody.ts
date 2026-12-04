@@ -441,10 +441,13 @@ export function resolveArrangerSegmentTiming(params: {
 
     if (phone.role === 'coda') {
       codaIndices.push(pIdx);
-      let target = Math.max(lo, Math.min(hi, nat));
+      const codaMax = !traits.stop && !traits.fricative && safeSpanMs >= 950
+        ? Math.min(340, Math.round(safeSpanMs * 0.24))
+        : hi;
+      let target = Math.max(lo, Math.min(codaMax, nat));
       // For sustained notes with nasal/vowel codas using fallback priors, gently relax coda close.
       if (!hasPredicted && !traits.stop && !traits.fricative && safeSpanMs >= 680) {
-        const longCoda = Math.min(145, Math.round(safeSpanMs * 0.15));
+        const longCoda = Math.min(codaMax, Math.round(safeSpanMs * 0.15));
         target = Math.max(target, longCoda);
       }
       const stopTiming = traits.stop || phone.stop_timing

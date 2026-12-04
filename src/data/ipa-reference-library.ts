@@ -29,6 +29,7 @@ export const ipaReferenceUrl = (
 };
 
 export async function fetchIpaReferences(): Promise<IpaReference[]> {
+  if (__APP_STATIC_WEB__) return [];
   const response = await fetch('/api/models/ipa-references/index', { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`实录索引请求失败 (HTTP ${response.status})`);
   const data = await response.json() as { records?: IpaReference[] };

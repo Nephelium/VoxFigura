@@ -132,7 +132,7 @@ const activeSpeakerBadge = computed(() => {
   if (showRecordings.value) {
     return audio.recordingMethod.value === 'physical' ? 'JD2 · VTL 2.4' : 'JD2 · Vox2Tract-Lite';
   }
-  return `${activeSpeaker.value} · 27D`;
+  return `${activeSpeaker.value} · 33D (M33)`;
 });
 
 let demoRafId: number | null = null;
@@ -362,7 +362,7 @@ function recordingMetrics(side: ExploreSide) {
   const track = audio.recordingTracks.value?.[side];
   if (!track) return fallback;
   const { animation, acoustics } = track;
-  const index = Math.min(acoustics.frames.length - 1, Math.round(audio.recordingTimeSec(side) * animation.fps));
+  const index = Math.max(0, Math.min(acoustics.frames.length - 1, Math.round(audio.recordingTimeSec(side) * animation.fps)));
   return metricsFromVtlSnapshot({ ...acoustics.frames[index], frequency_hz: acoustics.frequency_hz }, fallback);
 }
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 import base64
 from collections import OrderedDict
 import hashlib
+import json
+import math
 from pathlib import Path
 import sys
 import tempfile
@@ -606,9 +608,9 @@ class M27Bridge:
                     if src_med > 40.0:
                         ratio = float(np.clip(tgt_med / src_med, 0.50, 2.25))
                         if abs(ratio - 1.0) > 0.03:
-                            m27_work[:, 17] = np.clip(m27_work[:, 17] * ratio, 40.0, 1200.0)
+                            m27_work[:, 17] = np.clip(m27_work[:, 17] * ratio, 20.0, 1200.0)
                             if f0_work is not None:
-                                f0_work = np.where(f0_work > 1.0, np.clip(f0_work * ratio, 40.0, 1200.0), f0_work).astype(np.float32)
+                                f0_work = np.where(f0_work > 1.0, np.clip(f0_work * ratio, 20.0, 1200.0), f0_work).astype(np.float32)
 
         m27_norm = normalize_m27(m27_work)
         m33_norm_full = normalize_m33(m33_phys_50hz) if m33_phys_50hz is not None else None
@@ -880,6 +882,34 @@ class M27Bridge:
                             rows_50[g_idx, ctl_col] = (
                                 np.max(grouped[g_idx, :, ctl_col]) if k_idx % 2 == 0 else np.min(grouped[g_idx, :, ctl_col])
                             )
+            neural_trill_spans: List[Tuple[float, float, str]] = []
+            for item in (payload.get("trill_spans") or []):
+                if isinstance(item, (list, tuple)) and len(item) == 3:
+                    pl = resolve_trill_place(str(item[2]))
+                    if pl and float(item[1]) > float(item[0]):
+                        neural_trill_spans.append((float(item[0]), float(item[1]), pl))
+                elif isinstance(item, dict):
+                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
+                    if pl and float(item.get("end_s", 0)) > float(item.get("start_s", 0)):
+                        neural_trill_spans.append((float(item["start_s"]), float(item["end_s"]), pl))
+            if not neural_trill_spans and isinstance(payload.get("articulation_spans"), list):
+                for sp in payload["articulation_spans"]:
+                    if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
+                        pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
+                        a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
+                        if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
+                            neural_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+            if neural_trill_spans:
+                rows_50 = apply_trill_to_m27(rows_50, neural_trill_spans, 50.0, modulate_aerodynamics_50hz=True)
+            elif factor > 1:
+                for ctl_col in (5, 6, 11):
+                    ptp = np.ptp(grouped[:, :, ctl_col], axis=1)
+                    osc = np.flatnonzero(ptp >= 0.25)
+                    if osc.size >= 3:
+                        for k_idx, g_idx in enumerate(osc):
+                            rows_50[g_idx, ctl_col] = (
+                                np.max(grouped[g_idx, :, ctl_col]) if k_idx % 2 == 0 else np.min(grouped[g_idx, :, ctl_col])
+                            )
 
         lead = np.repeat(rows_50[:1], 4, axis=0)
         tail = np.repeat(rows_50[-1:], 4, axis=0)
@@ -1018,6 +1048,26 @@ class M27Bridge:
                 yield err
                 return
             glottis = np.column_stack((glottis, np.full(count, float(shimmer_raw))))
+        if payload.get("lip_width_frames") is not None:
+            _, err = validate_scalar_series("lip_width_frames", payload["lip_width_frames"], count, 0.55, 1.6, "ratio")
+            if err:
+                yield err
+                return
+        if payload.get("larynx_height_frames") is not None:
+            _, err = validate_scalar_series("larynx_height_frames", payload["larynx_height_frames"], count, -1.0, 1.0, "cm")
+            if err:
+                yield err
+                return
+        if payload.get("tongue_shape_frames") is not None:
+            err = validate_shape_frames(payload["tongue_shape_frames"], count, field="tongue_shape_frames")
+            if err:
+                yield err
+                return
+        if payload.get("lip_shape_frames") is not None:
+            err = validate_shape_frames(payload["lip_shape_frames"], count, field="lip_shape_frames")
+            if err:
+                yield err
+                return
         extras = stage5_geometry_extras(payload)
         if extras and predicted_rows is None:
             first = extras[0]
@@ -1082,6 +1132,34 @@ class M27Bridge:
                         if type(lo) is int and type(hi) is int:
                             protected |= (centers >= lo) & (centers < hi)
                 preserve_stop_transients(rows_50, rows[:count], spans, factor, protected)
+            neural_trill_spans: List[Tuple[float, float, str]] = []
+            for item in (payload.get("trill_spans") or []):
+                if isinstance(item, (list, tuple)) and len(item) == 3:
+                    pl = resolve_trill_place(str(item[2]))
+                    if pl and float(item[1]) > float(item[0]):
+                        neural_trill_spans.append((float(item[0]), float(item[1]), pl))
+                elif isinstance(item, dict):
+                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
+                    if pl and float(item.get("end_s", 0)) > float(item.get("start_s", 0)):
+                        neural_trill_spans.append((float(item["start_s"]), float(item["end_s"]), pl))
+            if not neural_trill_spans and isinstance(payload.get("articulation_spans"), list):
+                for sp in payload["articulation_spans"]:
+                    if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
+                        pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
+                        a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
+                        if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
+                            neural_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+            if neural_trill_spans:
+                rows_50 = apply_trill_to_m27(rows_50, neural_trill_spans, 50.0, modulate_aerodynamics_50hz=True)
+            elif factor > 1:
+                for ctl_col in (5, 6, 11):
+                    ptp = np.ptp(grouped[:, :, ctl_col], axis=1)
+                    osc = np.flatnonzero(ptp >= 0.25)
+                    if osc.size >= 3:
+                        for k_idx, g_idx in enumerate(osc):
+                            rows_50[g_idx, ctl_col] = (
+                                np.max(grouped[g_idx, :, ctl_col]) if k_idx % 2 == 0 else np.min(grouped[g_idx, :, ctl_col])
+                            )
 
         lead_n = 4
         tail_n = 4
@@ -1455,7 +1533,7 @@ class M27Bridge:
             "glottis_summary": summary,
             **({"voice_profile": voice_profile} if neural_b64 and voice_profile else {}),
             "provenance": {
-                "inversion_note": "反演轨迹为 Vox2Tract-Lite M27 模型候选解释，非实测器官运动",
+                "inversion_note": f"反演轨迹为 Vox2Tract-Lite {'M33' if m33_fields else 'M27'} 模型候选解释，非实测器官运动",
                 "physical_badge": "物理管段重合成 (VTL 2.4)",
                 **({"neural_badge": "神经声码器渲染 (Tract2Vox-Lite ONNX)"} if neural_b64 else {}),
             },
@@ -1519,29 +1597,39 @@ class M27Bridge:
         m33_f0_hz: Optional[np.ndarray] = None
         m33_voiced: Optional[np.ndarray] = None
         raw_m33 = payload.get("m33_50hz_phys")
-        if isinstance(raw_m33, list) and len(raw_m33) == len(arr_pa):
+        if raw_m33 is not None:
             try:
                 cand_m33 = np.asarray(raw_m33, dtype=np.float32)
-                if cand_m33.ndim == 2 and cand_m33.shape == (len(arr_pa), 33) and np.all(np.isfinite(cand_m33)):
-                    m33_phys_50hz = cand_m33
-            except Exception:
-                m33_phys_50hz = None
+            except (TypeError, ValueError):
+                return validation_error("m33_50hz_phys", "m33_50hz_phys 须为 (N, 33) 有限浮点数矩阵")
+            if cand_m33.ndim != 2 or cand_m33.shape != (len(arr_pa), 33) or not np.all(np.isfinite(cand_m33)):
+                return validation_error("m33_50hz_phys", f"m33_50hz_phys 形状须为 ({len(arr_pa)}, 33) 且全部为有限值")
+            m33_phys_50hz = cand_m33
         raw_m33_f0 = payload.get("m33_f0_hz")
-        if isinstance(raw_m33_f0, list) and len(raw_m33_f0) == len(arr_pa):
+        if raw_m33_f0 is not None:
             try:
                 cand_f0 = np.asarray(raw_m33_f0, dtype=np.float32).reshape(-1)
-                if np.all(np.isfinite(cand_f0)):
-                    m33_f0_hz = cand_f0
-            except Exception:
-                m33_f0_hz = None
+            except (TypeError, ValueError):
+                return validation_error("m33_f0_hz", "m33_f0_hz 须为等长正有限值数组")
+            if not isinstance(raw_m33_f0, list) or len(cand_f0) != len(arr_pa) or not np.all(np.isfinite(cand_f0)):
+                return validation_error("m33_f0_hz", f"m33_f0_hz 须为长度 {len(arr_pa)} 的有限值数组")
+            m33_f0_hz = cand_f0
         raw_m33_v = payload.get("m33_voiced")
-        if isinstance(raw_m33_v, list) and len(raw_m33_v) == len(arr_pa):
+        if raw_m33_v is not None:
             try:
                 cand_v = np.asarray(raw_m33_v, dtype=np.float32).reshape(-1)
-                if np.all(np.isfinite(cand_v)):
-                    m33_voiced = np.clip(cand_v, 0.0, 1.0)
-            except Exception:
-                m33_voiced = None
+            except (TypeError, ValueError):
+                return validation_error("m33_voiced", "m33_voiced 须为等长有限值数组")
+            if not isinstance(raw_m33_v, list) or len(cand_v) != len(arr_pa) or not np.all(np.isfinite(cand_v)):
+                return validation_error("m33_voiced", f"m33_voiced 须为长度 {len(arr_pa)} 的有限值数组")
+            if np.any((cand_v < -CONTROL_TOL) | (cand_v > 1.0 + CONTROL_TOL)):
+                return out_of_range_error("m33_voiced", float(cand_v[0]), 0.0, 1.0, "ratio")
+            m33_voiced = np.clip(cand_v, 0.0, 1.0)
+        if m33_f0_hz is not None:
+            voiced_mask = (m33_voiced > 0.5) if m33_voiced is not None else np.ones(len(arr_pa), dtype=bool)
+            if np.any(voiced_mask & (m33_f0_hz <= 0.0)):
+                bad_val = float(m33_f0_hz[voiced_mask & (m33_f0_hz <= 0.0)][0])
+                return out_of_range_error("m33_f0_hz", bad_val, 1e-3, 1200.0, "Hz", "浊音帧 m33_f0_hz 须 > 0 Hz")
 
         match_f0 = bool(payload.get("match_speaker_f0", bool(voice_profile)))
 

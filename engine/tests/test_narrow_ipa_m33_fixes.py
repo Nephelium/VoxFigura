@@ -552,6 +552,53 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
             self.assertGreater(len(phones), 0)
             self.assertGreater(len(syls), 0)
 
+    @unittest.skipIf(mv is None, "experiments/m33_v2 training vocab module not present")
+    def test_m33_allophone_logsumexp_guided_alignment_4_langs(self) -> None:
+        src_pkg = str(ENGINE / "model_bundle" / "src")
+        if src_pkg not in sys.path:
+            sys.path.insert(0, src_pkg)
+        from onnx_guided_alignment import decode_guided_alignment
+
+        # Build synthetic narrow-only frame log-probs where broad dead slots (`ɑʊ`, `w`, `ɹ`, `ʃ`, `a` in JA/KO)
+        # stay at -15.0 while the model fires ONLY on actual strict-narrow trained IDs (`ä`, `u`, `ɑ+ʊ`, `ɹ̠ꟹ`, `ʃꟹ`, `ɯ̈ᵝ`, `ɐ`, `e̞`).
+        def _run_case(text: str, lang: str, seg_spec: list[tuple[int, int, str]]):
+            n_f = max(e for _, e, _ in seg_spec) + 5
+            flp = np.full((n_f, mv.VOCAB_SIZE), -15.0, dtype=np.float32)
+            flp[:, mv.SIL_ID] = -0.1
+            for s, e, sym in seg_spec:
+                flp[s:e, mv.SIL_ID] = -15.0
+                flp[s:e, mv.IPA_TO_ID[sym]] = -0.1
+            clp = np.full((n_f, mv.VOCAB_SIZE), -15.0, dtype=np.float32)
+            clp[:, mv.BLANK_ID] = -0.05
+            bnd = np.zeros((n_f, 2), dtype=np.float32)
+            sp = np.ones((n_f,), dtype=np.float32)
+            wav = np.ones((n_f * 320,), dtype=np.float32) * 0.1
+            return decode_guided_alignment(wav, text, lang, flp, clp, bnd, sp, strict=True)
+
+        # ZH "好": x (5..10), ɑ (10..15), ʊ (15..20) -> G2P emits ['x', 'ɑʊ'], must align exactly [0.10, 0.20] & [0.20, 0.40]!
+        m_zh, err_zh, ph_zh, _, _, _ = _run_case("好", "zh", [(5, 10, "x"), (10, 15, "ɑ"), (15, 20, "ʊ")])
+        self.assertEqual(m_zh, "guided")
+        self.assertIsNone(err_zh)
+        self.assertEqual([(p["ipa"], p["start_s"], p["end_s"]) for p in ph_zh], [("x", 0.1, 0.2), ("ɑʊ", 0.2, 0.4)])
+
+        # EN "she": ʃꟹ (6..12), i (12..20) -> G2P emits ['ʃ', 'i']
+        m_en, err_en, ph_en, _, _, _ = _run_case("she", "en", [(6, 12, "ʃꟹ"), (12, 20, "i")])
+        self.assertEqual(m_en, "guided")
+        self.assertIsNone(err_en)
+        self.assertEqual([(p["start_s"], p["end_s"]) for p in ph_en], [(0.12, 0.24), (0.24, 0.4)])
+
+        # JA "す": s (4..10), ɯ̟ᵝ (10..18)
+        m_ja, err_ja, ph_ja, _, _, _ = _run_case("す", "ja", [(4, 10, "s"), (10, 18, "ɯ̟ᵝ")])
+        self.assertEqual(m_ja, "guided")
+        self.assertIsNone(err_ja)
+        self.assertEqual([(p["start_s"], p["end_s"]) for p in ph_ja], [(0.08, 0.2), (0.2, 0.36)])
+
+        # KO "가": k (5..10), ɐ (10..18)
+        m_ko, err_ko, ph_ko, _, _, _ = _run_case("가", "ko", [(5, 10, "k"), (10, 18, "ɐ")])
+        self.assertEqual(m_ko, "guided")
+        self.assertIsNone(err_ko)
+        self.assertEqual([(p["start_s"], p["end_s"]) for p in ph_ko], [(0.1, 0.2), (0.2, 0.36)])
+
 
 if __name__ == "__main__":
     unittest.main()

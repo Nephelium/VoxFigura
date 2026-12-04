@@ -30,16 +30,23 @@ const currentTourId = computed<TourPageId | null>(() => {
       <div class="panel mg-dialog guide-reading-scope">
         <header class="p-head mg-head">
           <div class="mg-title-row">
-            <IconSvg :name="currentModule.icon" :size="17" />
-            <strong>{{ currentModule.title }}</strong>
-            <span class="tree-tag">{{ currentModule.perspectiveBadge }}</span>
+            <span class="mg-icon-badge" aria-hidden="true">
+              <IconSvg :name="currentModule.icon" :size="17" />
+            </span>
+            <div class="mg-title-text">
+              <div class="mg-title-line">
+                <strong>{{ currentModule.title }}</strong>
+                <span class="tree-tag">{{ currentModule.categoryLabel }}</span>
+              </div>
+              <span class="muted mg-tagline">{{ currentModule.tagline }}</span>
+            </div>
           </div>
           <div class="mg-actions">
             <button
               v-if="currentTourId"
               type="button"
               class="btn sm"
-              title="回到页面并重新播放交互式操作指引"
+              title="回到页面并重新播放聚光灯操作指引"
               @click="onboarding.openTourAndNavigate(store, currentTourId)"
             >
               <IconSvg name="play" :size="13" />
@@ -48,11 +55,11 @@ const currentTourId = computed<TourPageId | null>(() => {
             <button
               type="button"
               class="btn sm"
-              title="打开整合全部模块的系统使用说明"
+              title="打开整合全部模块的使用说明与速查"
               @click="store.openGuideSection(currentModule.sectionAnchor)"
             >
               <IconSvg name="book" :size="14" />
-              <span>完整系统使用说明</span>
+              <span>全部模块说明</span>
             </button>
             <button
               type="button"
@@ -77,7 +84,7 @@ const currentTourId = computed<TourPageId | null>(() => {
 .mg-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 220;
+  z-index: calc(var(--z-modal) + 10);
   background: var(--overlay);
   backdrop-filter: blur(4px);
   display: grid;
@@ -86,44 +93,82 @@ const currentTourId = computed<TourPageId | null>(() => {
 }
 
 .mg-dialog {
-  --guide-fs-title: 1.16rem;
-  --guide-fs-lead: 1.08rem;
-  --guide-fs-subhead: 1.04rem;
-  --guide-fs-body: 1rem;
-  --guide-fs-text: 0.95rem;
-  --guide-fs-code: 0.9rem;
-  --guide-fs-meta: 0.86rem;
+  --guide-fs-title: 1.14rem;
+  --guide-fs-lead: 1.04rem;
+  --guide-fs-subhead: 1.02rem;
+  --guide-fs-body: 0.98rem;
+  --guide-fs-text: 0.93rem;
+  --guide-fs-code: 0.88rem;
+  --guide-fs-meta: 0.84rem;
   --guide-ink-body: color-mix(in srgb, var(--text) 88%, var(--muted));
-  width: min(95vw, 1240px);
-  height: min(90vh, 960px);
+  width: min(95vw, 1220px);
+  height: min(90vh, 940px);
   display: flex;
   flex-direction: column;
   overflow: hidden;
   background: var(--panel);
-  border: 1px solid var(--panel-border);
+  border: var(--border-w) solid var(--panel-border);
   box-shadow: var(--panel-shadow);
 }
 
-.mg-head {
+.panel.mg-dialog > .p-head.mg-head {
   flex: none;
-  padding: 12px 18px;
-  gap: 12px;
+  height: auto;
+  min-height: 66px;
+  padding: 14px 20px;
+  gap: 12px 16px;
+  align-items: center;
+  flex-wrap: wrap;
 }
 
 .mg-title-row {
   display: flex;
-  align-items: center;
-  gap: 9px;
+  align-items: flex-start;
+  gap: 11px;
+  flex: 1 1 360px;
   min-width: 0;
-  overflow: hidden;
+  overflow: visible;
 }
 
-.mg-title-row strong {
+.mg-icon-badge {
+  flex: none;
+  width: 34px;
+  height: 34px;
+  margin-top: 2px;
+  border-radius: var(--r-ctrl);
+  background: var(--selected);
+  border: var(--border-w) solid color-mix(in srgb, var(--accent) 28%, var(--panel-border));
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mg-title-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.mg-title-line {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  min-width: 0;
+}
+
+.mg-title-line strong {
   font-size: var(--guide-fs-title);
   line-height: 1.35;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  white-space: normal;
+}
+
+.mg-tagline {
+  font-size: var(--guide-fs-meta);
+  line-height: 1.48;
+  white-space: normal;
 }
 
 .mg-actions {
@@ -137,12 +182,13 @@ const currentTourId = computed<TourPageId | null>(() => {
   flex: 1;
   min-height: 0;
   overflow-y: auto;
-  padding: 12px 16px 22px;
+  padding: 16px 18px 26px;
 }
 
 .guide-reading-scope :deep(.p-head) {
+  height: auto;
+  min-height: 48px;
   font-size: var(--guide-fs-title);
-  min-height: 36px;
 }
 
 .guide-reading-scope :deep(.param-sec-title) {
@@ -170,23 +216,5 @@ const currentTourId = computed<TourPageId | null>(() => {
   min-height: 24px;
   padding: 2px 8px;
   font-size: var(--guide-fs-meta);
-}
-
-.guide-reading-scope :deep(.tech-chart-title-row) {
-  font-size: var(--guide-fs-subhead);
-  line-height: 1.45;
-}
-
-.guide-reading-scope :deep(.tech-chart-sub) {
-  font-size: var(--guide-fs-text);
-  line-height: 1.58;
-  color: var(--guide-ink-body);
-}
-
-.guide-reading-scope :deep(.tech-chart-cap) {
-  font-size: var(--guide-fs-text);
-  line-height: 1.66;
-  color: var(--guide-ink-body);
-  padding: 10px 14px;
 }
 </style>

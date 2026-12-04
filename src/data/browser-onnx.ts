@@ -2,6 +2,7 @@ import { env, InferenceSession } from 'onnxruntime-web/wasm';
 import wasm from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.wasm?url';
 import mjs from '../../node_modules/onnxruntime-web/dist/ort-wasm-simd-threaded.mjs?url';
 import { browserModelBytes } from './browser-models';
+import { reportBrowserModelActivity } from './browser-model-activity';
 import { browserSynthesisThreads } from './browser-synthesis-threads';
 export { Tensor } from 'onnxruntime-web/wasm';
 
@@ -20,9 +21,15 @@ export function browserSession(id: string, role?: 'parallel-chunk'): Promise<Inf
     wasm: new URL(wasm, self.location.href).href,
     mjs: new URL(mjs, self.location.href).href,
   };
-  const session = browserModelBytes(id).then(bytes =>
-    InferenceSession.create(bytes, { executionProviders: ['wasm'] })
-  ).catch(error => {
+  const sessionId = 'session:' + id;
+  const session = browserModelBytes(id).then(async (bytes) => {
+    reportBrowserModelActivity({ type: 'prepare', id: sessionId });
+    try {
+      return await InferenceSession.create(bytes, { executionProviders: ['wasm'] });
+    } finally {
+      reportBrowserModelActivity({ type: 'done', id: sessionId });
+    }
+  }).catch(error => {
     sessions.delete(id);
     throw error;
   });

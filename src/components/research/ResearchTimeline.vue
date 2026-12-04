@@ -5595,7 +5595,7 @@ onBeforeUnmount(() => {
   cursor: pointer;
 }
 .rt-ctx-item:hover:not(:disabled) {
-  background: var(--accent-soft);
+  background: color-mix(in srgb, var(--accent) 14%, transparent);
   color: var(--accent);
 }
 .rt-ctx-item.danger {

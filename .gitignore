@@ -19,6 +19,8 @@ launcher-config.json
 
 # 本地研究资料、试听成品与个人录音
 /docs/试听/
+/experiments/
+/屏幕录制 2026-11-27 233839.mp4
 /docs/ipa-constriction-audit.csv
 /docs/ipa-reference-inventory.csv
 /engine/model_bundle/speakers/

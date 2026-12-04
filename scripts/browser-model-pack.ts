@@ -27,17 +27,15 @@ export function browserModelPack(root: string, local: boolean): Plugin {
   if (local) {
     const bundle = 'engine/model_bundle/';
     const batch = '.cache/custom-models/batch2_v4/';
-    const model = (id: string, file: string, canonical: string) =>
-      add(id, file, lock.onnx_models[bundle + canonical].sha256);
-    model('Vox2Tract-Lite', batch + 'vox2tract_align_v4_flywheel_fp16s.onnx', 'models/Vox2Tract-Lite/vox2tract_lite.onnx');
-    model('Vox2Spk-Lite', batch + 'vox2spk_v2_1_web_fp16s.onnx', 'models/Vox2Spk-Lite/vox2spk_lite.onnx');
-    model('IPA2Tract-Lite', batch + 'ipa2tract_lite_v4_32d_fp16s.onnx', 'models/IPA2Tract-Lite/ipa2tract_lite.onnx');
-    model('Text2Prosody-Lite', batch + 'text2prosody_lite_v4_32d_fp16s.onnx', 'models/Text2Prosody-Lite/text2prosody_lite.onnx');
-    model('Tract2Area-Proxy', bundle + 'models/IPA2Tract-Lite/tract2area_proxy.onnx', 'models/IPA2Tract-Lite/tract2area_proxy.onnx');
-    model('DPDFNet', bundle + 'ptb/resources/neural/dpdfnet2_48khz_hr.onnx', 'ptb/resources/neural/dpdfnet2_48khz_hr.onnx');
-    add('Tract2Vox-Lite', batch + 'tract2vox_large_v2_1_web_fp16s.onnx', '3c9a34c3a3da6be87472096e554552f1bf542a0e253762276a4d666f73c7cfdf');
+    const webLock: Record<string, { extension: string; sha256: string }> =
+      JSON.parse(readFileSync(resolve(root, 'assets/web-synthesis/inputs.lock.json'), 'utf8'));
+    add('IPA2Tract-Lite', batch + 'ipa2tract_lite_v4_32d_fp16s.onnx', webLock['IPA2Tract-Lite'].sha256);
+    add('Text2Prosody-Lite', batch + 'text2prosody_lite_v4_32d_fp16s.onnx', webLock['Text2Prosody-Lite'].sha256);
+    add('Tract2Area-Proxy', 'assets/web-synthesis/Tract2Area-Proxy.onnx', webLock['Tract2Area-Proxy'].sha256);
+    add('DPDFNet', bundle + 'ptb/resources/neural/dpdfnet2_48khz_hr.onnx', lock.onnx_models[bundle + 'ptb/resources/neural/dpdfnet2_48khz_hr.onnx'].sha256);
+    add('Tract2Vox-Lite', batch + 'tract2vox_large_v2_1_web_fp16s.onnx', webLock['Tract2Vox-Lite'].sha256);
     const canonical = batch + 'canonical_ipa_poses_narrow.json';
-    add('canonical-ipa-poses-narrow', canonical, lock.model_assets[bundle + 'models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json'].sha256, 'json');
+    add('canonical-ipa-poses-narrow', canonical, webLock['canonical-ipa-poses-narrow'].sha256, 'json');
     const projectPython = resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
     const configuredPython = process.env.VOCALCUT_PYTHON || (existsSync(projectPython) ? projectPython : undefined);
     const useWindowsLauncher = process.platform === 'win32' && !configuredPython;

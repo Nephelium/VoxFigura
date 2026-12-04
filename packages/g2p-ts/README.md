@@ -1,0 +1,64 @@
+# `@vocalcut/g2p` — Multilingual Text-to-IPA & Numbered-Score Parser
+
+Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialect romanization, Tokyo Japanese pitch-accent planner, and Jianpu score parser for **VoxFigura**. Runs identically in browser ES modules (respecting Vite's `BASE_URL` for subpath deployments) and Node.js / Vitest tests (with automatic filesystem fallback).
+
+---
+
+## Supported Languages & Phonetic Systems
+
+| Language / Mode | Capabilities | Backing Assets / Algorithms |
+| --- | --- | --- |
+| **Mandarin Chinese** | 10 transcription standards (incl. UntPhesoca broad/narrow), automatic erhua rules, tone sandhi, parenthetical Pinyin overrides | `state.ts`, `unt.ts`, `unt-rules.json`, `ipa-data.json`, `tones.ts`, `reading-repairs.ts` |
+| **English** | Word-to-CMUdict Arpabet lookup, syllabic IPA conversion, stressed syllable split, phrase-end & linking checks | `text-readings.ts`, `text-prosody.ts`, `text-sandhi.ts`, `public/vocal-tract/assets/cmudict.dict` |
+| **Japanese** | Kana-to-mora narrow IPA (`ɯᵝ`, `t͡ɕ`, `ŋ`, geminates), Romaji conversion, sharded lexical kanji readings, **Tokyo高低音调 (High/Low pitch accent)** contour synthesis | `kana-readings.ts`, `romaji-readings.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, `ja-mfa-v3/*`, `ja-accent-v1/*` (16 shards, 408,422 entries, 2.34 MB) |
+| **Cantonese** | Simplified/Traditional character choices, longest-match polyphone word disambiguation (5→2 chars), Jyutping-to-narrow-IPA with tone contours & checked finals | `cantonese-dictionary.ts`, `multilang-g2p.ts`, `yue-jyutping-v1/{chars,words}.tsv.gz` (32,694 chars / 31,952 words) |
+| **Spanish** | Orthographic stress assignment, syllabification, lenition & narrow IPA transcription | `multilang-g2p.ts` (`spanishWordToNarrowIpaSyllables`, `reviewSpanishWord`) |
+| **Raw `[IPA]` & Pausing Grammar** | Mixed prose + bracketed/bare `[IPA]` tokenization, VoQS `{F ... F}` scope preservation, pause grammar (`110 ms` space pause, `180 ms` `,` / `\|`, `350 ms` `.` / `·` / `‖`) | `text-tokens.ts` (`mixedSpeechTokens`, `splitIpaSpanTokens`, `IPA_SPACE_PAUSE_MS`) |
+| **Jianpu Numbered Score** | Universal keyboard Jianpu bridge re-exported for lyrics + notation sync | `numbered-score.ts` (`readNumberedScore`) |
+
+---
+
+## Module Architecture (`packages/g2p-ts/src/`)
+
+- **Zero UI Coupling**: UI i18n and font helpers are abstracted behind `shims.ts`; dictionaries lazily load compressed `.tsv.gz` shards on demand.
+- **Subpath-Safe Asset URLs**: `cantonese-dictionary.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, and `text-readings.ts` resolve dictionary paths relative to `import.meta.env.BASE_URL` (supporting both `/` and `/voxfigura/app/` or `/VoxFigura/`), with `node:fs/promises` + `node:zlib` fallback under Node.js.
+- **Custom Lexicon Support**: `custom-tables.ts` (`CustomTableStore`) parses TSV/CSV user dictionaries with priority over built-in lexicons.
+
+---
+
+## Quick Usage
+
+```ts
+import {
+  analyzeJapaneseAccent,
+  cantoneseHanziChoices,
+  jyutpingToNarrowIpa,
+  mixedSpeechTokens,
+  reviewText,
+  spanishWordToNarrowIpaSyllables,
+} from '@vocalcut/g2p';
+
+// Mixed Mandarin / English tokenization with IPA pause grammar
+const tokens = mixedSpeechTokens('对比 [swan⁵¹] 和 [swɒn]. {F fɔlˈsɛtoʊ F}');
+
+// Cantonese Jyutping to narrow IPA
+const ipa = jyutpingToNarrowIpa('saam1'); // 'saːm˥˥'
+const choices = cantoneseHanziChoices('粵'); // ['jyt̚˨']
+
+// Spanish narrow IPA
+const es = spanishWordToNarrowIpaSyllables('español');
+```
+
+---
+
+## Testing
+
+```bash
+npx vitest run packages/g2p-ts/src/g2p.test.ts tests/pronunciation-dictionaries.test.ts tests/voqs-and-ipa-grammar.test.ts
+```
+
+---
+
+## License & Dictionary Attributions
+
+Code is licensed under **GPL-3.0-or-later**. Bundled offline lexicons carry their respective upstream open licenses (documented in full in [THIRD_PARTY.md](../../THIRD_PARTY.md) and `public/licenses/`): CMUdict (`BSD-2-Clause`), Japanese MFA v3 (`CC BY 4.0`), NAIST-JDIC / `ja-accent-v1` (`Modified BSD License`), Rime Cantonese (`CC BY 4.0`), and Unicode Unihan (`Unicode License V3`).

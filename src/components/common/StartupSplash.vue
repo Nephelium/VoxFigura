@@ -233,23 +233,23 @@ onBeforeUnmount(() => {
 .vc-splash-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 9998;
+  z-index: var(--z-tooltip);
   display: grid;
   place-items: center;
   padding: 24px;
   background:
-    radial-gradient(circle at 22% 18%, rgba(221, 205, 255, 0.36), transparent 52%),
-    radial-gradient(circle at 80% 82%, rgba(20, 116, 82, 0.11), transparent 48%),
-    rgba(244, 243, 249, 0.92);
+    radial-gradient(circle at 22% 18%, color-mix(in srgb, var(--violet) 26%, transparent), transparent 52%),
+    radial-gradient(circle at 80% 82%, color-mix(in srgb, var(--teal) 14%, transparent), transparent 48%),
+    color-mix(in srgb, var(--app) 92%, transparent);
   backdrop-filter: blur(12px) saturate(125%);
   -webkit-backdrop-filter: blur(12px) saturate(125%);
 }
 
 .vc-splash-backdrop.is-dark {
   background:
-    radial-gradient(circle at 22% 18%, rgba(124, 92, 206, 0.24), transparent 52%),
-    radial-gradient(circle at 82% 84%, rgba(29, 127, 122, 0.16), transparent 48%),
-    rgba(13, 12, 20, 0.90);
+    radial-gradient(circle at 22% 18%, color-mix(in srgb, var(--violet) 24%, transparent), transparent 52%),
+    radial-gradient(circle at 82% 84%, color-mix(in srgb, var(--teal) 16%, transparent), transparent 48%),
+    color-mix(in srgb, var(--app) 90%, transparent);
 }
 
 .vc-splash-card {
@@ -257,25 +257,19 @@ onBeforeUnmount(() => {
   width: min(620px, calc(100vw - 36px));
   min-height: 312px;
   padding: 32px 36px 26px;
-  border-radius: 17px;
-  background: linear-gradient(180deg, #fcfbff 0%, #f7f4fc 100%);
-  border: 1px solid #dfd7ee;
-  box-shadow:
-    0 26px 64px -18px rgba(42, 27, 74, 0.18),
-    0 4px 16px rgba(42, 27, 74, 0.06),
-    inset 0 1px 0 rgba(255, 255, 255, 0.92);
+  border-radius: var(--r-pill);
+  background: linear-gradient(180deg, var(--panel) 0%, var(--sidebar) 100%);
+  border: 1px solid var(--panel-border);
+  box-shadow: var(--popover-shadow);
   display: flex;
   flex-direction: column;
   user-select: none;
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-card {
-  background: linear-gradient(180deg, #1d1a2a 0%, #171522 100%);
-  border-color: #342d4c;
-  box-shadow:
-    0 30px 70px rgba(0, 0, 0, 0.58),
-    0 4px 16px rgba(0, 0, 0, 0.34),
-    inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  background: linear-gradient(180deg, var(--panel) 0%, var(--app) 100%);
+  border-color: var(--panel-border);
+  box-shadow: var(--popover-shadow);
 }
 
 .vc-splash-close {
@@ -285,30 +279,30 @@ onBeforeUnmount(() => {
   height: 26px;
   padding: 0 10px;
   border-radius: 999px;
-  border: 1px solid #d9d0ea;
-  background: rgba(255, 255, 255, 0.72);
-  color: #5b4f78;
+  border: 1px solid var(--border);
+  background: var(--ctrl-bg);
+  color: var(--muted);
   font-size: 12px;
   font-family: var(--font-ui);
   cursor: pointer;
-  transition: border-color 160ms ease, color 160ms ease, background-color 160ms ease;
+  transition: border-color var(--dur-fast) ease, color var(--dur-fast) ease, background-color var(--dur-fast) ease;
 }
 
 .vc-splash-close:hover {
-  border-color: #6b4db5;
-  color: #39255e;
-  background: #ffffff;
+  border-color: var(--accent);
+  color: var(--text);
+  background: var(--panel);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-close {
-  border-color: #3f365c;
-  background: rgba(38, 33, 56, 0.8);
-  color: #c5bce0;
+  border-color: var(--border);
+  background: var(--ctrl-bg);
+  color: var(--muted);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-close:hover {
-  border-color: #9b82e3;
-  color: #f3effc;
+  border-color: var(--accent);
+  color: var(--text);
 }
 
 .vc-splash-header {
@@ -320,10 +314,10 @@ onBeforeUnmount(() => {
 .vc-splash-icon {
   width: 72px;
   height: 72px;
-  border-radius: 17px;
+  border-radius: var(--r-pill);
   object-fit: contain;
   flex: none;
-  box-shadow: 0 6px 18px -6px rgba(57, 37, 94, 0.25);
+  box-shadow: var(--ctrl-shadow);
 }
 
 .vc-splash-brand {
@@ -340,11 +334,11 @@ onBeforeUnmount(() => {
   font-weight: 600;
   line-height: 1.12;
   letter-spacing: -0.01em;
-  color: #271b44;
+  color: var(--text);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-title {
-  color: #f1edf9;
+  color: var(--text);
 }
 
 .vc-splash-subtitle {
@@ -352,21 +346,21 @@ onBeforeUnmount(() => {
   font-family: "VC Noto Serif SC", "KaiTi", "STKaiti", serif;
   font-size: 15px;
   line-height: 1.4;
-  color: #5f5678;
+  color: var(--muted);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-subtitle {
-  color: #aba2c4;
+  color: var(--muted);
 }
 
 .vc-splash-rule {
   height: 1px;
   margin: 22px 0 22px;
-  background: linear-gradient(90deg, #dfd7ee 0%, rgba(223, 215, 238, 0.16) 100%);
+  background: linear-gradient(90deg, var(--border) 0%, color-mix(in srgb, var(--border) 16%, transparent) 100%);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-rule {
-  background: linear-gradient(90deg, #3a3254 0%, rgba(58, 50, 84, 0.12) 100%);
+  background: linear-gradient(90deg, var(--border) 0%, color-mix(in srgb, var(--border) 12%, transparent) 100%);
 }
 
 .vc-splash-stage-row {
@@ -381,11 +375,11 @@ onBeforeUnmount(() => {
   font-size: 20px;
   font-weight: 500;
   line-height: 1.35;
-  color: #2a1f47;
+  color: var(--text);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-stage-label {
-  color: #ebe6f7;
+  color: var(--text);
 }
 
 .vc-splash-percent {
@@ -394,12 +388,12 @@ onBeforeUnmount(() => {
   font-weight: 500;
   line-height: 1;
   font-variant-numeric: tabular-nums;
-  color: #4b3186;
+  color: var(--accent);
   flex: none;
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-percent {
-  color: #b79ff2;
+  color: var(--accent);
 }
 
 .vc-splash-body {
@@ -407,36 +401,36 @@ onBeforeUnmount(() => {
   font-family: "VC Noto Serif SC", "KaiTi", "STKaiti", var(--font-ui);
   font-size: 14.5px;
   line-height: 1.5;
-  color: #665d80;
+  color: var(--muted);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-body {
-  color: #9e95b8;
+  color: var(--muted);
 }
 
 .vc-splash-track {
   width: 100%;
   height: 10px;
   border-radius: 999px;
-  background: #eae3f6;
+  background: var(--sidebar);
   overflow: hidden;
-  box-shadow: inset 0 1px 2px rgba(42, 27, 74, 0.08);
+  box-shadow: var(--ctrl-inset);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-track {
-  background: #28233a;
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.4);
+  background: var(--sidebar);
+  box-shadow: var(--ctrl-inset);
 }
 
 .vc-splash-fill {
   height: 100%;
   border-radius: 999px;
-  background: linear-gradient(90deg, #9d82dc 0%, #4b3186 100%);
-  transition: width 360ms cubic-bezier(0.22, 1, 0.36, 1);
+  background: linear-gradient(90deg, var(--violet) 0%, var(--accent) 100%);
+  transition: width 360ms var(--ease-out-expo);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-fill {
-  background: linear-gradient(90deg, #7c5fd1 0%, #c1acfa 100%);
+  background: linear-gradient(90deg, var(--violet) 0%, var(--accent) 100%);
 }
 
 .vc-splash-footer {
@@ -448,11 +442,11 @@ onBeforeUnmount(() => {
   gap: 12px;
   font-family: "VC Noto Serif SC", "KaiTi", "STKaiti", var(--font-ui);
   font-size: 13.5px;
-  color: #776f8f;
+  color: var(--muted);
 }
 
 .vc-splash-backdrop.is-dark .vc-splash-footer {
-  color: #8c84a6;
+  color: var(--muted);
 }
 
 .vc-splash-steps {

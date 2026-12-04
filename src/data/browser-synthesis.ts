@@ -5,6 +5,7 @@ import {
   type BrowserSynthesisChunk,
 } from './browser-vocoder-audio';
 import { browserModelBytes } from './browser-models';
+import { trackForegroundModelAction } from './browser-model-activity';
 import { M27_LIMITS, M27_TRACT_INDICES, TRACT_NAMES } from './browser-m27';
 import type { BrowserArticulation, BrowserArticulationSpan } from './browser-ipa2tract';
 import { applyPeakAudioGain } from './voice-renderer';
@@ -231,6 +232,7 @@ export async function synthesizeBrowserDense(
   onStreamChunk?: (chunk: BrowserSynthesisChunk) => void,
   onTractRows?: (rows: number[][]) => void,
 ): Promise<BrowserSynthesisResult> {
+  return await trackForegroundModelAction('Tract2Vox 语音合成', async () => {
   signal?.throwIfAborted();
   const started = performance.now();
   const controls = inputRows(payload);
@@ -277,4 +279,5 @@ export async function synthesizeBrowserDense(
     ignoredGeometryFields,
     chunkStats,
   };
+  });
 }

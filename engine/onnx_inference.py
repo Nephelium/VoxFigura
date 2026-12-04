@@ -1324,6 +1324,11 @@ def analyze_waveform_onnx(
 _PROSODY_VOCAB_LIMITS_CACHE: Dict[int, Tuple[int, int]] = {}
 
 
+def clear_prosody_vocab_cache() -> None:
+    """Clear cached Text2Prosody vocab limit probes on model hot-swap or unload."""
+    _PROSODY_VOCAB_LIMITS_CACHE.clear()
+
+
 def _detect_prosody_vocab_limits(session: Any, phon_feat_dim: int) -> Tuple[int, int]:
     """Detect whether loaded Text2Prosody ONNX supports M33 extended lang(0..7)/tone(0..15) or legacy v4(0..3 / 0..9)."""
     key = id(session)

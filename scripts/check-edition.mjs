@@ -10,7 +10,7 @@ const textFormats = new Set(['.html', '.js', '.mjs', '.json', '.css', '.svg', '.
 const brand = /知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b|zhihu[./_-]/i;
 const zhihuCredentialLeak = /X-Zhihu-BYOK-Secret|zhihu-keyword|ZHIHU_ACCESS_SECRET|zhihu_search|zhihu-author-identity|developer\.zhihu\.com/i;
 const explorationBundle = /(?:ExploreLabView|ExploreExport|KanshanCompanion)-/;
-const contestServerLeak = /\b(?:contest-routes|repo-knowledge|zhihu-cli|zhihu-author-defaults)\.mjs\b/i;
+const contestServerLeak = /\b(?:contest-routes|hosted-zhihu|repo-knowledge|zhihu-cli|zhihu-author-defaults)\.mjs\b/i;
 
 // Explicit allowlist of hackathon modules intentionally shared by the public edition.
 const PUBLIC_ALLOWED_HACKATHON_IMPORTS = new Set([

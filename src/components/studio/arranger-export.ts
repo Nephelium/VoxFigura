@@ -21,6 +21,7 @@ async function encode(buffer: AudioBuffer, format: AudioFormat, signal: AbortSig
   signal.throwIfAborted();
   const wav = encodeWavFromAudioBuffer(buffer);
   if (format === 'wav') return wav;
+  if (__APP_STATIC_WEB__) throw new Error('纯网页静态版仅支持 WAV 导出；MP3 转码请在桌面版使用');
   const response = await fetch('/api/studio/audio?format=mp3', {method:'POST', body:wav, signal});
   if (!response.ok) throw new Error('MP3 转码失败，请检查本地编码服务');
   return response.blob();

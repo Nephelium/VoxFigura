@@ -107,6 +107,26 @@ function parsePointer(path: string): string[] {
   return path.slice(1).split('/').map(unescapePointer);
 }
 
+const FORBIDDEN_PATCH_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+function assertSafePatchKey(key: string): void {
+  if (FORBIDDEN_PATCH_KEYS.has(key)) {
+    throw new Error(`Forbidden JSON Patch key: ${key}`);
+  }
+}
+
+function parseArrayIndex(raw: string, length: number, allowEnd: boolean = false): number {
+  if (!/^(?:0|[1-9]\d*)$/.test(raw)) {
+    throw new Error(`Invalid array index in JSON Patch: ${raw}`);
+  }
+  const idx = Number(raw);
+  const max = allowEnd ? length : length - 1;
+  if (!Number.isInteger(idx) || idx < 0 || idx > max) {
+    throw new Error(`Array index out of bounds in JSON Patch: ${raw}`);
+  }
+  return idx;
+}
+
 /**
  * Apply RFC 6902 JSON Patch operations (`add` | `remove` | `replace`) immutably.
  */
@@ -120,12 +140,17 @@ export function applyJsonPatch<T>(doc: T, ops: readonly JsonPatchOp[]): T {
       }
       continue;
     }
+    for (const part of parts) assertSafePatchKey(part);
     let parent: unknown = root;
     for (let i = 0; i < parts.length - 1; i++) {
       const k = parts[i];
       if (Array.isArray(parent)) {
-        parent = parent[Number(k)];
+        const idx = parseArrayIndex(k, parent.length);
+        parent = parent[idx];
       } else if (parent && typeof parent === 'object') {
+        if (!Object.prototype.hasOwnProperty.call(parent, k)) {
+          throw new Error(`Missing container at ${parts.slice(0, i + 1).join('/')}`);
+        }
         parent = (parent as Record<string, unknown>)[k];
       } else {
         throw new Error(`Missing container at ${parts.slice(0, i + 1).join('/')}`);
@@ -137,12 +162,12 @@ export function applyJsonPatch<T>(doc: T, ops: readonly JsonPatchOp[]): T {
         if (last === '-') {
           parent.push(cloneJson(op.value));
         } else {
-          parent.splice(Number(last), 0, cloneJson(op.value));
+          parent.splice(parseArrayIndex(last, parent.length, true), 0, cloneJson(op.value));
         }
       } else if (op.op === 'remove') {
-        parent.splice(Number(last), 1);
+        parent.splice(parseArrayIndex(last, parent.length), 1);
       } else if (op.op === 'replace') {
-        parent[Number(last)] = cloneJson(op.value);
+        parent[parseArrayIndex(last, parent.length)] = cloneJson(op.value);
       }
     } else if (parent && typeof parent === 'object') {
       const rec = parent as Record<string, unknown>;
@@ -482,7 +507,7 @@ export function applySemanticCommand(
         if (!owner.syllable.targets[spanIdx]) {
           owner.syllable.targets[spanIdx] = {
             id: `qta_${owner.syllable.id}_${spanIdx}`,
-            span_id: owner.syllable.id,
+            span_id: `${owner.syllable.id}_sp_${spanIdx}`,
             start_smp: owner.syllable.start_smp,
             end_smp: owner.syllable.end_smp,
             voiced: true,
@@ -553,7 +578,16 @@ export function applySemanticCommand(
 
     case 'f0.set_vibrato': {
       const sylId = args.syllable_id ? String(args.syllable_id) : undefined;
-      const cfg = (args.vibrato ?? args) as Partial<VibratoConfig>;
+      const rawCfg = (args.vibrato ?? args) as Partial<VibratoConfig>;
+      const cfg: Partial<VibratoConfig> = {
+        ...(rawCfg.enabled !== undefined ? { enabled: Boolean(rawCfg.enabled) } : {}),
+        ...(rawCfg.rate_hz !== undefined ? { rate_hz: rawCfg.rate_hz } : {}),
+        ...(rawCfg.depth_cents !== undefined ? { depth_cents: rawCfg.depth_cents } : {}),
+        ...(rawCfg.delay_ms !== undefined ? { delay_ms: rawCfg.delay_ms } : {}),
+        ...(rawCfg.fade_in_ms !== undefined ? { fade_in_ms: rawCfg.fade_in_ms } : {}),
+        ...(rawCfg.fade_out_ms !== undefined ? { fade_out_ms: rawCfg.fade_out_ms } : {}),
+        ...(rawCfg.min_hold_ms !== undefined ? { min_hold_ms: rawCfg.min_hold_ms } : {}),
+      };
       if (cfg.rate_hz !== undefined) {
         const r = assertInRange('rate_hz', cfg.rate_hz, 1, 15, 'Hz');
         if (!r.ok) return r;

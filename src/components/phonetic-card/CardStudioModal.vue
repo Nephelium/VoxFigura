@@ -1835,6 +1835,10 @@ async function runExportDownload(): Promise<void> {
     return;
   }
   const fmt = session.exploreCardFormat.value;
+  if (__APP_STATIC_WEB__ && fmt !== 'PNG') {
+    feedbackText.value = '纯网页静态版支持浏览器本地高清 PNG 发音卡导出；MP4 / GIF 动卡编码请在 Windows 桌面版使用。';
+    return;
+  }
   // Reuse already encoded preview blob if matching format & unmodified
   if (encodedPreviewBlob.value && encodedPreviewFormat.value === fmt) {
     saveEncodedPreviewDirectly();
@@ -1901,6 +1905,10 @@ async function copyPngToClipboard(): Promise<void> {
 
 async function buildEncodedSamplePreview(): Promise<void> {
   if (exporting.value || !isAnimatedFormat.value) return;
+  if (__APP_STATIC_WEB__) {
+    feedbackText.value = '纯网页静态版支持浏览器本地高清 PNG 发音卡导出；MP4 / GIF 动卡编码请在 Windows 桌面版使用。';
+    return;
+  }
   if (selectedModuleIds.value.length === 0) {
     feedbackText.value = '请至少选择 1 个模块。';
     return;
@@ -1913,6 +1921,10 @@ async function buildEncodedSamplePreview(): Promise<void> {
   const controller = new AbortController();
   activeExportAbort = controller;
   const fmt = session.exploreCardFormat.value;
+  if (__APP_STATIC_WEB__ && fmt !== 'PNG') {
+    feedbackText.value = '纯网页静态版支持浏览器本地高清 PNG 发音卡导出；MP4 / GIF 动卡编码请在 Windows 桌面版使用。';
+    return;
+  }
   try {
     const blob = await generateCardMediaBlob(fmt, controller.signal);
     encodedPreviewBlob.value = blob;

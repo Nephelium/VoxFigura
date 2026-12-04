@@ -27,7 +27,7 @@ const AUDIO_FORMAT_OPTIONS: ReadonlyArray<SelectOption<'wav' | 'flac' | 'mp3' | 
   { value: 'm4a', label: 'M4A · AAC' },
 ];
 
-const format = ref<'mp4' | 'webm'>('mp4');
+const format = ref<'mp4' | 'webm'>(__APP_STATIC_WEB__ ? 'webm' : 'mp4');
 const audioFormat = ref<'wav' | 'flac' | 'mp3' | 'm4a'>('wav');
 const store = useWorkbenchStore();
 const fps = ref<30 | 60>(store.project.value.settings.fps === 30 ? 30 : 60);
@@ -79,7 +79,7 @@ const estimatedSizeMb = computed(() => {
 });
 
 const hasAudibleClips = computed(() => clips.value.some(c => isStageAudioTrack(c.track) && !c.muted && c.gain !== 0));
-const limit = computed(() => format.value === 'webm' && !movieFormat() ? '浏览器缺少 WebM 编码支持' : !clips.value.length ? '时间线没有片段' :
+const limit = computed(() => __APP_STATIC_WEB__ && format.value === 'mp4' ? '纯网页静态版请选用浏览器原生 WebM 导出（MP4 编码仅限桌面版）' : format.value === 'webm' && !movieFormat() ? '浏览器缺少 WebM 编码支持' : !clips.value.length ? '时间线没有片段' :
   rangeInvalid.value || visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
 const audioMixLimit = computed(() => !hasAudibleClips.value ? '时间线没有可导出的启用音轨' :
   rangeInvalid.value || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
@@ -93,7 +93,7 @@ const encoderLabel = ref('');
 let controller: AbortController | undefined;
 
 async function probeEncoder() {
-  if (format.value !== 'mp4') return;
+  if (__APP_STATIC_WEB__ || format.value !== 'mp4') return;
   encoderProbeController?.abort();
   const next = new AbortController();
   encoderProbeController = next;
@@ -205,6 +205,9 @@ async function saveSequenceAudioMix() {
     controller.signal.throwIfAborted();
     let blob = wav;
     if (ext !== 'wav') {
+      if (__APP_STATIC_WEB__) {
+        throw new Error('纯网页静态版仅支持浏览器原生 WAV 导出，FLAC / MP3 / M4A 需桌面版 FFmpeg');
+      }
       const resp = await fetch('/api/studio/audio?format=' + ext, {
         method: 'POST',
         body: wav,

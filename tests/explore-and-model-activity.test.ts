@@ -1,0 +1,144 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { CURATED_NARROW_IPA_DEMO_ID, CURATED_ZHIHU_SHOWCASE } from '@/editions/hackathon/curated-zhihu-showcase';
+import { findSourceSounds, validIpa } from '@/editions/hackathon/zhihu-content';
+import { formatSourceIpaForSynthesis } from '@/editions/hackathon/source-pronunciation';
+import {
+  activeBrowserModelTasks,
+  applyBrowserModelActivityEvent,
+  browserModelStatusSummary,
+  isBrowserModelBusy,
+  resetBrowserModelActivityForTest,
+  setBrowserModelToastSink,
+  setBrowserWarmupActive,
+  trackForegroundModelAction,
+} from '@/data/browser-model-activity';
+
+describe('ExploreZhihu pre-login default showcase & bare drag-select targets', () => {
+  it('provides the narrow-IPA sample article first with auto-detected bracketed tokens', () => {
+    const demo = CURATED_ZHIHU_SHOWCASE[0];
+    expect(demo).toBeDefined();
+    expect(demo.id).toBe(CURATED_NARROW_IPA_DEMO_ID);
+    expect(demo.summary).toContain('未登录默认示例');
+
+    const detected = findSourceSounds(demo.summary);
+    const detectedTokens = detected.map((s) => s.ipa);
+    for (const expected of ['s̪wɑ̟n⁵¹', 'swan⁵¹', 'swɒn', 'swɑːn', 'tsʰa̠⁵⁵', 'tɕʰi⁵⁵', 'i', 'y', 'ɬaːm⁵⁵', 'saːm⁵⁵', 'ɹ', 'sɹ̩⁵⁵']) {
+      expect(detectedTokens).toContain(expected);
+      expect(validIpa(expected)).toBe(true);
+    }
+  });
+
+  it('leaves bare drag-select IPA tokens unbracketed while keeping them valid and synthesizable', () => {
+    const demo = CURATED_ZHIHU_SHOWCASE[0];
+    const detectedTokens = new Set(findSourceSounds(demo.summary).map((s) => s.ipa));
+
+    for (const bareTarget of ['tɕʰy̯ɛn³⁵', 'tʂʰwən⁵⁵']) {
+      expect(demo.summary).toContain(bareTarget);
+      expect(detectedTokens.has(bareTarget)).toBe(false);
+      expect(validIpa(bareTarget)).toBe(true);
+      expect(formatSourceIpaForSynthesis(bareTarget)).toBe(bareTarget);
+    }
+  });
+});
+
+describe('browser-model-activity hub', () => {
+  beforeEach(() => {
+    resetBrowserModelActivityForTest();
+    vi.stubGlobal('window', { setTimeout, clearTimeout });
+    vi.stubGlobal('document', {});
+  });
+
+  afterEach(() => {
+    resetBrowserModelActivityForTest();
+    vi.unstubAllGlobals();
+  });
+
+  it('aggregates download progress, prepare state, warmup, and clears on done', () => {
+    expect(isBrowserModelBusy.value).toBe(false);
+
+    setBrowserWarmupActive(true);
+    expect(isBrowserModelBusy.value).toBe(true);
+    expect(browserModelStatusSummary.value.active).toBe(true);
+
+    applyBrowserModelActivityEvent({
+      type: 'download',
+      id: 'Tract2Vox-Lite',
+      loadedBytes: 10 * 1048576,
+      totalBytes: 40 * 1048576,
+    });
+    expect(activeBrowserModelTasks.value).toHaveLength(1);
+    expect(browserModelStatusSummary.value.pct).toBe(25);
+    expect(browserModelStatusSummary.value.title).toContain('Tract2Vox-Lite');
+
+    applyBrowserModelActivityEvent({
+      type: 'prepare',
+      id: 'session:Tract2Vox-Lite',
+    });
+    expect(activeBrowserModelTasks.value).toHaveLength(2);
+
+    applyBrowserModelActivityEvent({ type: 'done', id: 'Tract2Vox-Lite' });
+    applyBrowserModelActivityEvent({ type: 'done', id: 'session:Tract2Vox-Lite' });
+    setBrowserWarmupActive(false);
+
+    expect(activeBrowserModelTasks.value).toHaveLength(0);
+    expect(isBrowserModelBusy.value).toBe(false);
+  });
+
+  it('notifies foreground waiting actions immediately when models are downloading and clears waiter cleanly', async () => {
+    const toasts: Array<{ message: string; kind: string }> = [];
+    setBrowserModelToastSink((message, kind = 'info') => toasts.push({ message, kind }));
+
+    applyBrowserModelActivityEvent({
+      type: 'download',
+      id: 'IPA2Tract-Lite',
+      loadedBytes: 5 * 1048576,
+      totalBytes: 20 * 1048576,
+    });
+
+    let capturedWaiting = false;
+    let capturedAction = '';
+    const result = await trackForegroundModelAction(
+      '语音合成',
+      async () => {
+        capturedWaiting = browserModelStatusSummary.value.foregroundWaiting;
+        capturedAction = browserModelStatusSummary.value.actionLabel;
+        return 42;
+      },
+      { force: true },
+    );
+
+    expect(result).toBe(42);
+    expect(capturedWaiting).toBe(true);
+    expect(capturedAction).toBe('语音合成');
+    expect(toasts).toHaveLength(1);
+    expect(toasts[0].message).toContain('25%');
+    expect(toasts[0].message).toContain('语音合成');
+    expect(browserModelStatusSummary.value.foregroundWaiting).toBe(false);
+  });
+
+  it('suppresses toast/waiter for background tasks and clears waiter even if work throws', async () => {
+    const toasts: string[] = [];
+    setBrowserModelToastSink((message) => toasts.push(message));
+    setBrowserWarmupActive(true);
+
+    await trackForegroundModelAction(
+      '后台预热',
+      async () => {
+        expect(browserModelStatusSummary.value.foregroundWaiting).toBe(false);
+      },
+      { background: true, force: true },
+    );
+    expect(toasts).toHaveLength(0);
+
+    await expect(
+      trackForegroundModelAction(
+        '点选试听',
+        async () => {
+          throw new Error('simulated failure');
+        },
+        { force: true },
+      ),
+    ).rejects.toThrow('simulated failure');
+    expect(browserModelStatusSummary.value.foregroundWaiting).toBe(false);
+  });
+});

@@ -246,6 +246,13 @@ export function retime(
         }
         const seg = clonedSyl.segments[segIdx];
         const segNewStart = request.new_start_smp ?? seg.start_smp;
+        if (segIdx > 0 && segNewStart < clonedSyl.segments[segIdx - 1].end_smp) {
+          return fail({
+            code: 'validation_error',
+            field: `segments.${seg.id}.start_smp`,
+            hint: '音段起始采样不能早于前一音段结束位置',
+          });
+        }
         const segNewDur = newEnd - segNewStart;
         if (segNewDur <= 0) {
           return fail({ code: 'rigid_floor', field: 'segment_id', hint: '音段目标时长必须大于 0' });
@@ -266,8 +273,19 @@ export function retime(
             });
           }
         }
-        const deltaSeg = (newEnd - segNewStart) - (seg.end_smp - seg.start_smp);
+        const deltaSeg = newEnd - seg.end_smp;
         const oldSegEnd = seg.end_smp;
+        for (let k = 0; k < segIdx; k++) {
+          const prevSeg = clonedSyl.segments[k];
+          mappings.push({
+            old_start_smp: prevSeg.start_smp,
+            old_end_smp: prevSeg.end_smp,
+            new_start_smp: prevSeg.start_smp,
+            new_end_smp: prevSeg.end_smp,
+            elastic_scale: 1,
+            rigid_scale: 1,
+          });
+        }
         seg.start_smp = segNewStart;
         seg.end_smp = newEnd;
         mappings.push({
@@ -336,7 +354,7 @@ export function retime(
           if (k === clonedSyl.segments.length - 1) {
             targetDur = Math.max(p.minRigidSmp, newEnd - cur);
           } else if (newSylDur >= rigidTotal) {
-            targetDur = Math.round(p.rigidSmp + p.elasticSmp * elasticScale);
+            targetDur = Math.max(p.minRigidSmp, Math.round(p.rigidSmp + p.elasticSmp * elasticScale));
           } else {
             targetDur = Math.round(p.minRigidSmp + (p.rigidSmp - p.minRigidSmp) * rigidScale);
           }

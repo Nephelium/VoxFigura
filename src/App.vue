@@ -19,7 +19,9 @@ import SpotlightTourOverlay from '@/components/onboarding/SpotlightTourOverlay.v
 import UpdateModal from '@/components/modals/UpdateModal.vue';
 import WebOfflineNoticeModal from '@/components/modals/WebOfflineNoticeModal.vue';
 import ToastHost from '@/components/common/ToastHost.vue';
+import BrowserModelStatusBanner from '@/components/common/BrowserModelStatusBanner.vue';
 import TooltipHost from '@/components/common/TooltipHost.vue';
+import { browserModelStatusSummary } from '@/data/browser-model-activity';
 import { cancelUpdateCheck, checkForAppUpdate, closeUpdateModal, updateModalOpen } from '@/data/app-update';
 import { startupBootCompleted } from '@/data/startup-splash';
 import { useOnboardingStore } from '@/stores/onboarding';
@@ -82,6 +84,7 @@ const viewport = ref({ width: window.innerWidth, height: window.innerHeight });
 const updateDesktop = () => {
   viewport.value = { width: window.innerWidth, height: window.innerHeight };
 };
+const isStaticWebHost = __APP_STATIC_WEB__;
 const desktop = computed(() =>
   computeDesktopViewportSize(
     viewport.value.width,
@@ -103,6 +106,23 @@ async function openGitHubRepository(event: MouseEvent): Promise<void> {
   event.preventDefault();
   if (!(await openExternalUrl(APP_REPO_URL))) {
     store.pushToast('无法打开 GitHub，可右键复制仓库链接。', 'warning');
+  }
+}
+
+function handleExternalLink(event: MouseEvent): void {
+  if (event.defaultPrevented || !isDesktopWindow()) return;
+  if (!(event.target instanceof Element)) return;
+  const anchor = event.target.closest('a[href][target="_blank"]');
+  if (!(anchor instanceof HTMLAnchorElement)) return;
+  try {
+    const parsed = new URL(anchor.href);
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return;
+    event.preventDefault();
+    void openExternalUrl(parsed.href).then((opened) => {
+      if (!opened) store.pushToast('无法打开外部链接，可右键复制网址。', 'warning');
+    });
+  } catch {
+    // ignore invalid hrefs
   }
 }
 
@@ -265,6 +285,7 @@ function onDownloadRequested(event: Event) {
 
 onMounted(() => {
   document.addEventListener('click', handleDownloadLink, true);
+  document.addEventListener('click', handleExternalLink, true);
   window.addEventListener('vocalcut:download-requested', onDownloadRequested);
   document.title = APP_WINDOW_TITLE;
   const imagesReady = loadWorkspaceImages().catch(() => {});
@@ -289,6 +310,7 @@ watch(workspaceIconUrl, (icon) => {
 
 onBeforeUnmount(() => {
   document.removeEventListener('click', handleDownloadLink, true);
+  document.removeEventListener('click', handleExternalLink, true);
   window.removeEventListener('vocalcut:download-requested', onDownloadRequested);
   window.clearTimeout(autoTourTimer);
   window.clearTimeout(autoUpdateTimer);
@@ -465,6 +487,22 @@ watch(
         <span class="mono status-meta">
           48,000 Hz <span class="status-divider">/</span> 工程修订 {{ store.revision.value }}
         </span>
+        <button
+          v-if="isStaticWebHost && browserModelStatusSummary.active"
+          type="button"
+          class="status-model-indicator"
+          :title="browserModelStatusSummary.detail"
+          @click="store.openOverlay('settings')"
+        >
+          <i class="dot-warn" />
+          <span>
+            {{
+              browserModelStatusSummary.pct !== null
+                ? `模型准备中 · ${browserModelStatusSummary.pct}%`
+                : '模型准备中…'
+            }}
+          </span>
+        </button>
       </div>
       <div class="mono status-right">
         <span>{{ paletteLabel }} · {{ skinLabel }} · {{ backdropLabel }}</span>
@@ -498,6 +536,7 @@ watch(
     <WebOfflineNoticeModal @visibility="staticWebNoticeOpen = $event" />
     <component :is="EditionCardModal" v-if="EditionCardModal" />
     <ToastHost />
+    <BrowserModelStatusBanner />
     <TooltipHost />
   </div>
 </template>
@@ -697,6 +736,26 @@ watch(
 .status-github-art {
   width: 18px;
   height: 18px;
+}
+
+.status-model-indicator {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 19px;
+  padding: 0 8px;
+  margin-left: 6px;
+  border-radius: var(--r-pill);
+  border: var(--border-w, 1px) solid color-mix(in srgb, var(--accent) 40%, var(--panel-border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--ctrl-bg));
+  color: var(--accent);
+  font-size: 0.79rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.status-model-indicator:hover {
+  background: color-mix(in srgb, var(--accent) 20%, var(--ctrl-bg));
 }
 
 .act-github-link:focus-visible,

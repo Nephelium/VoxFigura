@@ -37,8 +37,8 @@ const llmConfigured = computed(() =>
 );
 
 const configOpen = ref(false);
-const configMode = ref<'llm' | 'zhida'>('llm');
-const preferredBackend = ref<'llm' | 'zhida'>('llm');
+const configMode = ref<'llm' | 'zhida'>(__APP_STATIC_WEB__ ? 'zhida' : 'llm');
+const preferredBackend = ref<'llm' | 'zhida'>(__APP_STATIC_WEB__ ? 'zhida' : 'llm');
 const heroCompact = ref(false);
 const attachZhidaContext = ref(true);
 
@@ -47,7 +47,7 @@ const effectiveBackend = computed<'llm' | 'zhida'>(() => {
   if (preferredBackend.value === 'zhida' && hasSecret.value) return 'zhida';
   if (preferredBackend.value === 'llm' && llmConfigured.value) return 'llm';
   if (hasSecret.value) return 'zhida';
-  return 'llm';
+  return __APP_STATIC_WEB__ ? 'zhida' : 'llm';
 });
 const isZhidaActive = computed(() => effectiveBackend.value === 'zhida');
 const configured = computed(() => llmConfigured.value || hasSecret.value);
@@ -78,8 +78,24 @@ const zhidaStarterPrompts = [
   '推荐几篇适合入门阅读的发声生理或声学共振峰延伸思路',
 ];
 
+const OFFLINE_DEMO_ANSWERS: Record<string, string> = {
+  [zhidaStarterPrompts[0]]:
+    '以默认的跨语言对照为例：汉语「算」`[swan⁵¹]` 的核元音靠近央低不圆唇 `[a]`，声道开口度集中在口腔中部、`F1` 偏高且鼻韵尾 `[n]` 前保持强降调 `[⁵¹]`；英语 `swan` `[swɒn]` 则使用后低圆唇元音 `[ɒ]`，伴随圆唇突度（`LP`）增大与舌根微后缩，整体 `F2` 显著降低，听感更浑厚。\n\n左栏正文或下方芯片里的 `[swan⁵¹]`、`[swɒn]` 与 `[a]` 都可以直接左键点击试听，右键点击可设为对比音 B。\n\n> 当前处于免凭据演示模式；在右上角「配置 API」填入知乎开放平台 Access Secret 或大模型 API Key，即可实时追问知乎直答。',
+  [zhidaStarterPrompts[1]]:
+    '汉语学习者最常见的两个偏误点：一是用普通话的前响复元音 `[swan]` 直接替代英语圆唇后低元音 `[swɒn]`，导致圆唇度和舌背收缩不足；二是把粤语清边擦音 `[ɬ]`（如「三」`[ɬaːm⁵⁵]`）误读成普通话齿龈擦音 `[s]`，区别在于舌中线须抵住上齿龈、气流从舌两侧溢出。\n\n点击 `[ɬ]` 与 `[s]` 可立刻在中央 3D 声道对比两者在横截面积与舌尖接触上的差异。\n\n> 配置个人 Access Secret 后，刘看山会自动检索知乎上的实际语音学讨论并补充参考来源。',
+  [zhidaStarterPrompts[2]]:
+    '入门理解发声生理与共振峰可以从三条主线切入：\n1. **源—滤器耦合**：声带周期振动的基频 `F0`（对比模态 `[a]`、假声 `{F a F}` 与嘎裂 `{C a C}`）与口腔声道截面积曲线共同决定音色。\n2. **共振峰几何意义**：第一共振峰 `F1` 主要受下颌开度与舌位高低反向调制；`F2` 主要反映舌前/后伸展与圆唇长度延伸。\n3. **鼻音与边音耦合**：软腭下垂（`VO` 参数）会引入鼻腔反共振零点，可直接在中间声道调参滑块拖拽体验。\n\n> 配置 API Key 或知乎 Access Secret 后，可以继续让刘看山联动本地模型与知乎知识库检索文献。',
+  '检索知乎上关于当前音的讨论，并结合声道构型讲讲发音要领':
+    '以当前「算 vs swan」为例：汉语 `[swan⁵¹]` 唇部只在介音 `[w]` 处短暂收圆随后迅速展开；英语 `[swɒn]` 则持续保留较小的唇距（`LD`）与舌后缩（`TBX/TBY`）。你可以点击中间的「重叠对照」或「双音对照」直观对比声道轮廓。\n\n> 若需实时调用知乎检索和工具联动，请在右上角「配置 API」填入 API Key 或知乎 Access Secret。',
+  '对比当前音 A 与音 B 的舌位、唇形和共振峰差异':
+    '音 A `[swan⁵¹]` 舌体相对居中偏前，`F2` 较高，音色清亮；音 B `[swɒn]` 舌体后缩、下颌开度略降且持续圆唇，`F1/F2` 同步下移。点击中央的「过渡演示」可以听辨中间连续统变化。\n\n> 配置 API Key 或知乎 Access Secret 后，刘看山会结合你当前选中的任意音标实时计算参数差异并解答。',
+  '查查本地项目知识库里 VTL 2.4 与 Tract2Vox-Lite 是怎么协同工作的':
+    '在 VoxFigura 中，VocalTractLab 2.4（`JD2` 解剖几何）负责提供精确的 19 维生理构型与截面传递函数解释；神经声学前端与 `Tract2Vox-Lite`（`V5-Hybrid-TD-FIR`）则在同构的 M33 物理控制空间内执行高保真 24 kHz 神经合成与时域混合激励滤波，实现「同一组声道动作既可纯物理发声、也可神经拟真合成」的双模同源。\n\n> 当前为离线示例回复；配置 API Key 后可检索完整技术文档与实时工程上下文。',
+};
+
 const MOOD_CYCLE: KanshanMood[] = ['idle', 'greet', 'sway', 'computer', 'dribble', 'sleepy'];
 let quipIdx = 0;
+let bounceTimer: number | null = null;
 
 const assetInfo = computed(() => KANSHAN_ASSETS[session.exploreKanshanMood.value] ?? KANSHAN_ASSETS.idle);
 
@@ -94,10 +110,15 @@ function onClickAvatar(): void {
   session.exploreKanshanText.value = KANSHAN_QUIPS[quipIdx % KANSHAN_QUIPS.length];
   quipIdx += 1;
   bouncing.value = false;
+  if (bounceTimer !== null) {
+    window.clearTimeout(bounceTimer);
+    bounceTimer = null;
+  }
   requestAnimationFrame(() => {
     bouncing.value = true;
-    window.setTimeout(() => {
+    bounceTimer = window.setTimeout(() => {
       bouncing.value = false;
+      bounceTimer = null;
     }, 520);
   });
 }
@@ -221,6 +242,22 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   if (!q || chatBusy.value) return;
 
   if (!configured.value) {
+    const presetReply = OFFLINE_DEMO_ANSWERS[q];
+    if (presetReply) {
+      configOpen.value = false;
+      if (messages.value.length === 0) heroCompact.value = true;
+      messages.value.push({ id: `u_${msgSeq++}`, role: 'user', text: q });
+      if (!overrideText) askInput.value = '';
+      messages.value.push({
+        id: `a_${msgSeq++}`,
+        role: 'assistant',
+        text: presetReply,
+        sources: ['本地语音知识示例'],
+      });
+      session.exploreKanshanMood.value = 'greet';
+      void scrollFeedToBottom();
+      return;
+    }
     openModelConfig();
     if (!overrideText) askInput.value = q;
     wb.pushToast('请先在此配置模型 API Key 或知乎 Access Secret，即可与刘看山对话', 'info', 2600);
@@ -358,6 +395,10 @@ watch(configured, (ok) => {
 
 onBeforeUnmount(() => {
   activeAbort?.abort();
+  if (bounceTimer !== null) {
+    window.clearTimeout(bounceTimer);
+    bounceTimer = null;
+  }
 });
 
 watch(session.accessSecret, (next) => {

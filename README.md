@@ -7,14 +7,15 @@
 **物理声道驱动的实验语音学、发音标注、声道重建与声乐编曲工作台**
 
 [![Version](https://img.shields.io/badge/version-v1.0.0-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
-[![Online Demo](https://img.shields.io/badge/Online%20Preview-GitHub%20Pages-6366f1.svg)](https://nephelium.github.io/VoxFigura/)
+[![Project Home](https://img.shields.io/badge/Project%20Site-phonetictoolbox.com%2Fvoxfigura-0ea5e9.svg)](https://www.phonetictoolbox.com/voxfigura/)
+[![Web App Mirror](https://img.shields.io/badge/Live%20Web%20App-CN%20Mirror-10b981.svg)](https://www.phonetictoolbox.com/voxfigura/app/)
+[![GitHub Pages](https://img.shields.io/badge/Online%20Preview-GitHub%20Pages-6366f1.svg)](https://nephelium.github.io/VoxFigura/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0--or--later-10b981.svg)](./LICENSE)
 [![Frontend](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20TypeScript%20%2B%20Three.js-42b883.svg)](./package.json)
-[![Inference](https://img.shields.io/badge/Inference-Pure%20ONNX%20Runtime%20CPU%20%2B%20WASM-0ea5e9.svg)](#voxfigura-core-100-m33-端侧九模纯-onnx-体系)
+[![Inference](https://img.shields.io/badge/Inference-Pure%20ONNX%20Runtime%20CPU%20%2B%20WASM-0284c7.svg)](#voxfigura-core-100-m33-端侧九模纯-onnx-体系)
 [![Desktop](https://img.shields.io/badge/Windows%20x64-Tauri%202%20Portable-1d4ed8.svg)](#方式一windows-x64-单文件免安装桌面版)
-[![Audio](https://img.shields.io/badge/Audio-48%2C000%20Hz%20Integer%20Timeline%20%2B%2024%20kHz%20Vocoder-f59e0b.svg)](#工程架构与独立组件包)
 
-[v1.0.0 核心演进](#项目定位与-v100-核心亮点) · [动态演示与三维重建](#动态演示与三维联合重建) · [九大模块详解与实机截图](#九大核心模块详解与界面预览) · [语法与导出矩阵](#核心语法速查与科研导出矩阵) · [M33 九模体系](#voxfigura-core-100-m33-端侧九模纯-onnx-体系) · [表面材质外观与 AI](#外观系统与-ai-协同工作流) · [工程架构](#工程架构与独立组件包) · [快速开始与多端部署](#快速开始与部署指南) · [许可与致谢](#开源许可与学术致谢)
+[项目官网](https://www.phonetictoolbox.com/voxfigura/) · [在线体验（国内镜像）](https://www.phonetictoolbox.com/voxfigura/app/) · [GitHub Pages](https://nephelium.github.io/VoxFigura/) · [知乎探索与互动说明](#知乎探索实验室与互动使用说明) · [九大科研创作模块](#九大核心模块详解与界面预览) · [M33 九模体系](#voxfigura-core-100-m33-端侧九模纯-onnx-体系) · [工程架构与模块文档](#工程架构与模块文档索引) · [快速开始](#快速开始与部署指南)
 
 </div>
 
@@ -24,7 +25,7 @@
 
 在 **v1.0.0（M33）** 正式版中，核心物理—神经管线全面升级至 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉高 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**、**252 词表严式 IPA 多语种与歌唱对齐/盲测标音**、**端侧 9 项纯 ONNX Runtime 模型矩阵（80.27 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端流式合成**以及**全新表面材质 UI 视觉体系**。
 
-![VoxFigura v1.0.0 工作台首页](./docs/screenshots/01-home.png)
+![VoxFigura v1.0.0 工作台首页](./docs/media/screenshots/01-home.webp)
 
 ---
 
@@ -60,6 +61,19 @@
 
 ---
 
+## 知乎探索实验室与互动使用说明
+
+面向 **知乎黑客松 S3 「01 AI × 知识与探索」** 赛道，社区版将抽象的语言学问答转化为**可听、可对照、可拆解**的声学探索实验室：
+- **三栏联动探索与零门槛精选导读**：左栏直接支持知乎开放平台搜索、随机话题漫游与个人偏好排序（无凭据访客亦内置「算 `[swan⁵¹]` vs swan `[swɒn]`」、粤语边擦音 `[ɬ]` vs `[s]`、VoQS 发声态对比等精选语音学问答即点即听），正文内 `[IPA]` 徽标左键试听、右键设 B。
+- **双声道同步叠影与连续滑slider**：中栏支持「单音 / 双音对照 / 重叠对照」，可开启 `0.5×` 慢放与左右声道分耳/交替对比；右栏集成 16:9 发音卡实时快照与刘看山互动伴读（支持知乎直答、BYOK 大模型检索与离线语音学示例问答）。
+- **目标导向的交互式使用说明（v1.0.0 全新改版）**：内嵌场景化「你想做什么？」快速导航卡、工作台蓝图热区图解与互动微演示，零说明书门槛即可从文字/IPA、录音重建或简谱编曲起步。
+
+| 知乎发音探索实验室（S3 精选导读与双声道对照） | 全新交互式使用说明与工作流导航 |
+| :---: | :---: |
+| ![知乎探索实验室](./docs/media/screenshots/02-explore-zhihu.webp) | ![交互式使用说明](./docs/media/screenshots/09-guide.webp) |
+
+---
+
 ## 九大核心模块详解与界面预览
 
 VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意工作区的音频、TextGrid、50 Hz 轨迹与构型状态均可跨区直传或一键汇入发音卡工坊。
@@ -86,7 +100,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 - **四联实时声学求解**：实时绘制 **65 截面面积函数 `A(x)`**（支持拖动扫描任意截面位置与自动追踪最窄收窄点 `Amin`）、**传递函数 `H(f)`**（区分口腔峰 `F`、口鼻耦合峰 `P` 与反共振零点 `Z`，支持 `5 / 8 kHz` 切换）、**96 点横截面 & 正面唇形**（可直拖舌侧缘 `TS1–TS3` 与 `lip_width`）以及 **F1–F2 声学元音图**（原音 Burg 与构型 `H(f)` 双来源、对数/线性坐标、10 秒轨迹尾迹）。
 - **48 kHz 通栏五层时间轴**：同步展开音节/TextGrid、音素、构型关键帧菱形（弹窗支持 420–1200 ms 局部试听）、VoQS 发声类型（9 通道快速编辑 + 近全屏 1×–6× 放大编辑器）以及 3 阶临界阻尼 qTA 基频与 `0–1600 Pa` 声门下压手绘包络。载入真实录音后支持「原音 / DPDFNet 降噪 / 编辑音频 / 重合成」四路切换、内联「声道重建并对齐」及原子级同步剪切。
 
-![语音合成与声学四联分析](./docs/screenshots/02-synthesis.png)
+![语音合成与声学四联分析](./docs/media/screenshots/03-synthesis.webp)
 
 ---
 
@@ -96,7 +110,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 - **308 项实录语谱对照与目标帧精修**：内置 `276` 份有效本地实录与 `267` 份人工精修 TextGrid、16 点元音四边形、F1–F3 原音/声道共振峰对比表及 `20 ms` Hann 窗 `0–6 kHz` 语谱图。支持在「编辑方案构型 / 录音反演静态 / 动态构型」间切换，对具备 50 Hz 轨迹的实录可使用**余弦升窗增量叠加**微调目标帧并重合成。
 - **安全派生与科研资料导出**：默认方案只读保护，一键派生自定义构型方案并支持麦克风无损录制个人示范音频（存入 IndexedDB）；支持将单音构型、附加符号或 VoQS 声门锚点直接写入主标注时间轴，以及导出单条或全库科研资料 ZIP（含原音 WAV、TextGrid、重建音 WAV、50 Hz 轨迹 JSON 与可选声带频闪 MP4）。
 
-![国际音标表 Plus](./docs/screenshots/03-ipa-plus.png)
+![国际音标表 Plus](./docs/media/screenshots/04-ipa-plus.webp)
 
 ---
 
@@ -106,7 +120,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 - **无损剪切、稳态赋值与按需转写**：支持「裁剪静音」「剪切选区 (`Ctrl+X`)」「撤销剪切 (`Ctrl+Z` 最多 8 步)」，可将播放头线性插值 19 维构型直接赋给国际音标构型库；录音转写支持手动填写、自配 DeepSeek API，或在界面按需一键下载本地 **`SenseVoice-Small`（int8 ONNX）** 至用户持久缓存离线识别。
 - **实时麦克风合成与一键流转**：支持 `0.7–1.0 s` 滑窗延迟下边说话边实时驱动三维透视人头与发声转换音频，运行中零中断热切换参考音色与发声预设，并可一键将结果流转至标注页、调音台、编曲台（保留真人动态咬字改唱旋律）、剪辑台或连续统端点。
 
-![声道动态重建与完整参数轨迹](./docs/screenshots/04-reconstruct.png)
+![声道动态重建与完整参数轨迹](./docs/media/screenshots/05-reconstruct.webp)
 
 ---
 
@@ -116,7 +130,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 - **全新 M33 14 维高级声门精调弹窗**：点击左栏「高级声门参数调节 · 14 维 M33」即可分组精调全部 14 项物理发声维（驱动与喉位 `PR / LH`、声门几何 `XB / XT / CA / LAG`、周期振动与声区 `RA / SKEW / REG`、噪声与不规则微扰 `ASP_G / ASP_TILT / DP / SHIM / FL`），支持载入原声稳态、可选基频联动与自定义软门控区间，并可直接保存或更新为个人预设。
 - **双人多器官属性移植与 12 项声学验证**：支持免标注构音 DTW、模型对齐或 TextGrid 共享锚点，在左栏按 **9 条轨道**（声门、F0+PR、时长韵律、整套声道、唇部、软腭鼻化、喉位、舌颌、512 维说话人音色 SLERP）独立绘线并附幽灵参考线；按 `B` 键在原声、0% 重建基线与调音成品间无缝轮切，展开底部面板可查看窄/宽带语谱叠印、谱差 ΔdB 与经 Iseli-Alwan 共振峰校正的 **12 项发声声学指标**（`H1*−H2*`、`H1*−A1*/A2*/A3*`、Hillenbrand CPP、Boersma HNR、谱倾斜等）并导出 UTF-8 CSV。
 
-![发声调音台 M33 24 kHz 实机界面](./docs/screenshots/05-voice-mixer.png)
+![发声调音台 M33 24 kHz 实机界面](./docs/media/screenshots/06-voice-mixer.webp)
 
 ![发声调音台高级 14 维 M33 声门参数调节弹窗](./docs/screenshots/16-voice-mixer-m33.png)
 
@@ -148,7 +162,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 - **辅音抢拍与物理乐器合奏**：受开源物理声道歌唱合成器 CHIMERA 启发并进一步按辅音分类细化：开启「辅音抢拍」后，塞音、擦音、塞擦音等阻音字头提前落于拍点之前，让主元音韵腹精准踩在 48 kHz 整数拍点，鼻音与近音则自然拍点起音。伴奏支持 **Salamander Grand Piano v3** 采样与 **STK 数字波导乐器**（洞箫、竹笛、二胡、小提琴、古筝、琵琶、吉他等）。
 - **真人咬字改唱与工程互通**：支持将「声道动态重建」提取的真人动态咬字轨迹送入编曲台由简谱/卷帘接管旋律改唱；完整支持标准多轨 `.mid`（自动识别 UTF-8/GB18030/Shift-JIS 歌词）、VOCALOID `.vsqx`、Synthesizer V `.svp` 双向导入导出及 Praat `.TextGrid` / `.PitchTier` 导出。
 
-![声乐编曲台](./docs/screenshots/07-arranger.png)
+![声乐编曲台](./docs/media/screenshots/07-arranger.webp)
 
 ---
 
@@ -238,7 +252,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 | 槽位 | v1.0.0 (M33) 正式模型 | 核心定位与架构 | 参数量 | 体积 (ONNX) | 核心职责与实测指标 |
 | :--- | :--- | :--- | ---: | ---: | :--- |
 | `Vox2Tract-Lite` | **Vox2Tract-Lite XL (M33)** | 零 WavLM 端侧蒸馏 33D 反演 | 12.04 M | 23.17 MiB | 16 kHz 语音 → 50 Hz 33 维 M33 轨迹（含独立舌根 `TRX/TRY` 与喉高 `LH`）及 65 管截面积；`dev MAE 0.09238` · `R²(33) 0.7299` · `EMA JA PCC 0.5012` |
-| `Vox2Align-Lite v2` | **Vox2Align-M33 (252 IPA)** | 10L Conformer 252 严式窄标对齐 | 19.29 M | 37.10 MiB | 252 词表严式 IPA 多语种与歌唱音素边界对齐、无文本盲测标音与静音门控；引导/盲测 `80.53% / 80.41%` · `TIMIT MAE 8.33 ms`（中位数 `0.0 ms`） |
+| `Vox2Align-Lite v2` | **Vox2Align-M33 v3_robust (252 IPA)** | 10L Conformer 252 严式窄标与房噪门控 | 19.29 M | 37.10 MiB | 105.72 h 严格窄标精训；AISHELL-3 `11.6 ms` (`93.8% <= 40 ms`) · TIMIT `8.22 ms` · +0.8 s `-36 dB` 房噪 `sp=0.0002` · CPU 3s `34.18 ms` |
 | `Tract2Vox-Lite` | **Tract2Vox-Lite V5-Hybrid-TD-FIR 24k** | 24 kHz 100 Hz Vocos + 因果最小相位 FIR 声码器 | 22.75 M | 43.57 MiB | 33 维声道声门轨迹 + 512 维声纹 + 纯时域最小相位 FIR (`fir_len=384`) → 24 kHz 宽带语音；`val Mel24 0.5108` · `WavLM-L24 0.9086` · `Spk 0.8539` |
 | `Vox2Spk-Lite` | **Vox2Spk-v3.1** | 跨发声态与降噪双视角 ECAPA-TDNN | 4.59 M | 8.79 MiB | 512 维说话人音色向量，在常态/假声/耳语/嘎裂与 DPDF 降噪前后保持不变性；`EER 3.03%` · `DPDF EER 0.00%` |
 | `IPA2Tract-Lite` | **IPA2Tract-Lite v4 (M33)** | 108D 相位 + 3 阶 qTA + Conformer | 11.11 M | 21.35 MiB | 32 维窄标 IPA + 4 维塞音相位 + 252 构型库 + 12 类颤音锚点 → 33 维动态轨迹；`val MAE33 0.06748`（较 qTA 降 `25.11%`）· 闭塞中位 `0.0119 cm²` |
@@ -253,9 +267,9 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 ![本地轻量化九模 ONNX 矩阵](./docs/screenshots/11-engine-models.png)
 
-![神经网络矢量结构图](./docs/screenshots/09-model-report-arch.png)
+![M33 Core 1.0.0 全链路拓扑与推理延迟基准](./docs/media/screenshots/08-model-report.webp)
 
-![评测基准图表](./docs/screenshots/10-model-report-bench.png)
+![浏览器静态端引擎与模型就绪状态](./docs/media/screenshots/10-settings-models.webp)
 
 <details>
 <summary><strong>展开查看：M33 33 维物理控制空间与 14 维发声调音契约定义</strong></summary>
@@ -292,7 +306,7 @@ v1.0.0 全面重构了基于 CSS Token 与专属材质图谱（`surface-art`）�
 
 ---
 
-## 工程架构与独立组件包
+## 工程架构与模块文档索引
 
 工程采用 **Headless-First（零 UI 耦合）** 分层架构，核心声学算法、多语 G2P、2D/3D 声道视口均可脱离前端框架独立复用，同一套前端同时支撑 **Windows 桌面本地引擎** 与 **纯静态浏览器 WebAssembly 推理** 两条交付路线：
 
@@ -349,12 +363,22 @@ VoxFigura/
 
 </details>
 
-更多工程与复现文档请参阅：
-- 系统架构规范：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md)
-- 编码与接口规范：[docs/CODING_STANDARDS.md](./docs/CODING_STANDARDS.md) · [docs/MODEL_INTERFACE_SPEC.md](./docs/MODEL_INTERFACE_SPEC.md)
-- 网页与桌面同源交付规划：[docs/browser-desktop-parity.md](./docs/browser-desktop-parity.md)
-- 全栈技术与开源复现指南：[docs/OPEN_SOURCE_REPRODUCIBILITY_GUIDE.md](./docs/OPEN_SOURCE_REPRODUCIBILITY_GUIDE.md)
-- Windows 单文件免安装打包规范：[docs/PACKAGING_WINDOWS.md](./docs/PACKAGING_WINDOWS.md)
+更多工程规范与各子模块独立开发者文档请参阅：
+
+### 子模块独立文档（GitHub Module READMEs）
+- [packages/core-ts/README.md](./packages/core-ts/README.md) — `@vocalcut/core`：48 kHz 整数采样、qTA、抢拍调度、`retime()` 与 RFC 6902 命令总线内核
+- [packages/g2p-ts/README.md](./packages/g2p-ts/README.md) — `@vocalcut/g2p`：10 套汉语注音、CMUdict、日语声调分片 `ja-accent-v1`、粤拼、西班牙语与简谱解析
+- [packages/vocal-tract-view/README.md](./packages/vocal-tract-view/README.md) — `@vocalcut/vocal-tract-view`：零框架耦合 2D/3D 声道几何视口组件（附 `demo.html` 与 `manifest.json`）
+- [packages/model-adapters/README.md](./packages/model-adapters/README.md) — `@vocalcut/model-adapters`：`VocalEngineTransport` 与 `M27Adapter` 双传输适配及量纲守卫
+- [engine/README.md](./engine/README.md) — Python 3.11 本地 VTL 2.4 + VoxFigura Core 1.0.0（M33 · V5-Hybrid-TD-FIR 24 kHz）九模 ONNX 推理服务
+- [server/README.md](./server/README.md) — Node.js 代理、FFmpeg 音视频编码、便携服务与知乎公网连接器 (`hosted-zhihu.mjs`)
+- [src-tauri/README.md](./src-tauri/README.md) — Tauri 2 (WebView2) Windows x64 单文件自解压桌面启动壳
+- [scripts/README.md](./scripts/README.md) — 多版本构建、隔离审计、网页模型锁校验与便携 EXE 打包验收脚本
+
+### 工程规范与合规文档
+- 系统架构与接口契约：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) · [docs/CODING_STANDARDS.md](./docs/CODING_STANDARDS.md) · [docs/MODEL_INTERFACE_SPEC.md](./docs/MODEL_INTERFACE_SPEC.md)
+- 网页与桌面同源交付规划：[docs/browser-desktop-parity.md](./docs/browser-desktop-parity.md) · [docs/OPEN_SOURCE_REPRODUCIBILITY_GUIDE.md](./docs/OPEN_SOURCE_REPRODUCIBILITY_GUIDE.md)
+- Windows 单文件免安装打包规范：[docs/PACKAGING_WINDOWS.md](./docs/PACKAGING_WINDOWS.md) · [AGENTS.md](./AGENTS.md)
 - 开源基线复用与创新披露：[DISCLOSURE.md](./DISCLOSURE.md) · [THIRD_PARTY.md](./THIRD_PARTY.md)
 
 ---
@@ -436,11 +460,12 @@ npx vite preview --mode web-local --host 127.0.0.1 --port 4327 --strictPort
 
 VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime Web）与后端推理引擎天然解耦，项目已内置 `.github/workflows/pages.yml` 与 `VITE_BASE_URL` 子路径适配：
 
-| 部署方案 | 可直接使用的能力 | 使用说明与边界 | 入口 |
+| 部署方案 | 核心定位与引擎 | 可直接使用的能力 | 入口 |
 | :--- | :--- | :--- | :--- |
-| **GitHub Pages 知乎社区网页版** | 打开后默认进入知乎探索实验室并保留首页与全部工作区入口，自动后台预热普通话与英语合成所需的词典、模型及默认音色；支持流式编译播放、浏览器本地录音分析（SwiftF0 WASM）、音标表、连续统、编曲与发音卡 PNG 导出 | 首次访问需联网下载并做 SHA-256 校验缓存；Pages 首访自动刷新一次以开启多线程 WASM；在线知乎代理与 MP4/GIF 封装需桌面版或自托管代理 | [打开网页版](https://nephelium.github.io/VoxFigura/) |
-| **Linux 云主机 / 自托管容器** | 完整前端 + 本地 VTL 2.4 物理引擎 + 9 项纯 CPU ONNX 模型推理 + FFmpeg 音视频导出 | 并发受服务器 CPU 核数限制，在线录音需经网络传输 | 适合在线教学与实验课演示 |
-| **GitHub Releases Windows 免安装包（主力推荐）** | 100% 全功能：VTL 2.4 + M33 24 kHz 九模 ONNX + 离线转写按需下载 + 音视频导出，录音与工程数据完全留在本地 | 支持 Windows x64（Tauri 2 + 系统自带 WebView2） | 最契合实验语音学隐私保护与零环境配置需求 |
+| **官网专题与国内在线镜像** | **静态网页端**（浏览器 Pyodide VTL 2.4 WASM + 16 kHz 轻量 ONNX 合成链）+ `hosted-zhihu.mjs` 公网知乎代理 | 默认直达「知乎探索」三栏对比、无凭据精选语音学问答与刘看山伴读；完整支持前端 `Text2Prosody`/`IPA2Tract`/`Tract2Vox` 流式试听、音标表、连续统、简谱编曲与高清 PNG 发音卡导出 | [官网首页](https://www.phonetictoolbox.com/voxfigura/) · [国内 App](https://www.phonetictoolbox.com/voxfigura/app/) |
+| **GitHub Pages 知乎社区版** | **同源静态网页端**（由 `.github/workflows/pages.yml` 自动部署 `VITE_BASE_URL=/VoxFigura/`） | 与国内官网 `/voxfigura/app/` 同源同步；首次访问自动开启多线程 WASM 与本地缓存，免安装零后端开箱体验 | [GitHub Pages](https://nephelium.github.io/VoxFigura/) |
+| **Windows 免安装单文件桌面版** | **完整端侧引擎**（Tauri 2 WebView2 + Node + Python 3.11 + **M33 24 kHz 九模 ONNX** + FFmpeg） | 100% 全功能：24 kHz V5-Hybrid-TD-FIR 神经合成、252 严式对齐 `v3_robust`、14D VoQS 调音台、按需 `SenseVoice-Small` 转写、1080p MP4/GIF/FLAC 导出 | `npm run portable:public` / `portable:hackathon` |
+| **Linux / 自托管源码部署** | Vue 3 前端 + Node 代理 + Python ONNX 引擎 | 适合科研实验室工作站与教学课程集中部署 | [server/README.md](./server/README.md) · [engine/README.md](./engine/README.md) |
 
 ---
 

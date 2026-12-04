@@ -916,5 +916,5 @@ export class VocalTractViewer{
     if(dialog&&!dialog.contains(this.el))return;
     this.orbit.update();if(this.needsRender)this.renderNow();
   }
-  dispose(){cancelAnimationFrame(this.animationFrame);this.observer.disconnect();this.orbit?.dispose();this.scene?.traverse(o=>{o.geometry?.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material]))m?.dispose();});this.renderer?.dispose();this.el.remove();}
+  dispose(){cancelAnimationFrame(this.animationFrame);this.observer.disconnect();this.orbit?.dispose();this.handleSkins?.idle?.dispose();this.handleSkins?.held?.dispose();this.handleSkins=null;this.scene?.traverse(o=>{o.geometry?.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material]))m?.dispose();});this.renderer?.dispose();this.el.remove();}
 }

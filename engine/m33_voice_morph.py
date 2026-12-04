@@ -1103,9 +1103,11 @@ def apply_m33_dual_speaker_morph(
     delta_set = set(delta_groups)
 
     # Active speech medians for delta-mode relative offsets
+    _, speech_gate_b = compute_m33_gates(b_phys_work, f0_voiced=v_b_work, fps=fps)
     active_a = speech_gate > 0.35
+    active_b = speech_gate_b > 0.35
     med_a = np.median(a_phys_work[active_a], axis=0) if np.any(active_a) else M33_NEUTRAL
-    med_b = np.median(b_phys_work[active_a], axis=0) if np.any(active_a) else M33_NEUTRAL
+    med_b = np.median(b_phys_work[active_b], axis=0) if np.any(active_b) else M33_NEUTRAL
 
     for grp_id, knots in group_curves.items():
         if grp_id not in M33_ORGAN_GROUPS:

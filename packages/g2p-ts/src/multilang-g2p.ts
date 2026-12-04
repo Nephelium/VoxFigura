@@ -140,7 +140,7 @@ const COMMON_CANTONESE_HANZI: Readonly<Record<string, readonly string[]>> = {
   '啲': ['di1'], '咁': ['gam3', 'gam2'], '冇': ['mou5'], '嚟': ['lai4'], '睇': ['tai2'],
   '畀': ['bei2'], '嘢': ['je5'], '仲': ['zung6'], '㗎': ['gaa3'], '啦': ['laa1'],
   '囉': ['lo1'], '呢': ['ne1', 'ni1'], '嗎': ['maa3'], '吗': ['maa3'], '呀': ['aa3'],
-  '吖': ['aa1'], '喎': ['wo3'], '嘛': ['maa3'], '噃': ['bo3'], '㗎啦': ['gaa3'],
+  '吖': ['aa1'], '喎': ['wo3'], '嘛': ['maa3'], '噃': ['bo3'],
   '我': ['ngo5'], '你': ['nei5'], '妳': ['nei5'], '他': ['taa1'], '她': ['taa1'],
   '它': ['taa1'], '們': ['mun4'], '们': ['mun4'], '自': ['zi6'], '己': ['gei2'],
   '誰': ['seoi4'], '谁': ['seoi4'], '乜': ['mat1'], '點': ['dim2'], '点': ['dim2'],
@@ -233,7 +233,7 @@ const COMMON_CANTONESE_HANZI: Readonly<Record<string, readonly string[]>> = {
   '追': ['zeoi1'], '尋': ['cam4'], '寻': ['cam4'], '覓': ['mik6'], '觅': ['mik6'],
   '失': ['sat1'], '得': ['dak1'], '成': ['sing4'], '敗': ['baai6'], '败': ['baai6'],
   '勝': ['sing3'], '胜': ['sing3'], '負': ['fu6'], '负': ['fu6'], '平': ['ping4'],
-  '安': ['on1'], '寧': ['ning4'], '宁': ['ning4'], '靜謐': ['zing6'],
+  '安': ['on1'], '寧': ['ning4'], '宁': ['ning4'], '謐': ['mat6'], '谧': ['mat6'],
   // Numbers
   '零': ['ling4'], '一': ['jat1'], '二': ['ji6'], '三': ['saam1'], '四': ['sei3'],
   '五': ['ng5'], '六': ['luk6'], '七': ['cat1'], '八': ['baat3'], '九': ['gau2'],

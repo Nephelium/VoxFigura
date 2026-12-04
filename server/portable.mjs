@@ -46,11 +46,41 @@ async function serveStatic(req, res, url) {
     res.writeHead(404).end();
     return;
   }
-  res.writeHead(200, {
-    'Content-Type': mime[extname(file).toLowerCase()] ?? 'application/octet-stream',
-    'Content-Length': properties.size,
+  const totalSize = properties.size;
+  const contentType = mime[extname(file).toLowerCase()] ?? 'application/octet-stream';
+  const commonHeaders = {
+    'Content-Type': contentType,
+    'Accept-Ranges': 'bytes',
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-cache',
+  };
+  const rangeHeader = req.headers.range;
+  if (typeof rangeHeader === 'string' && /^bytes=\d*-\d*$/i.test(rangeHeader.trim()) && totalSize > 0) {
+    const [rawStart, rawEnd] = rangeHeader.trim().slice(6).split('-');
+    let start = rawStart ? Number(rawStart) : NaN;
+    let end = rawEnd ? Number(rawEnd) : NaN;
+    if (Number.isNaN(start) && !Number.isNaN(end)) {
+      start = Math.max(0, totalSize - end);
+      end = totalSize - 1;
+    } else if (!Number.isNaN(start)) {
+      if (Number.isNaN(end) || end >= totalSize) end = totalSize - 1;
+    }
+    if (Number.isInteger(start) && Number.isInteger(end) && start >= 0 && start <= end && end < totalSize) {
+      res.writeHead(206, {
+        ...commonHeaders,
+        'Content-Range': `bytes ${start}-${end}/${totalSize}`,
+        'Content-Length': end - start + 1,
+      });
+      if (req.method === 'HEAD') res.end();
+      else await pipeline(createReadStream(file, { start, end }), res);
+      return;
+    }
+    res.writeHead(416, { ...commonHeaders, 'Content-Range': `bytes */${totalSize}` }).end();
+    return;
+  }
+  res.writeHead(200, {
+    ...commonHeaders,
+    'Content-Length': totalSize,
   });
   if (req.method === 'HEAD') res.end();
   else await pipeline(createReadStream(file), res);
@@ -58,7 +88,7 @@ async function serveStatic(req, res, url) {
 
 async function main() {
   const manifest = JSON.parse(await readFile(join(root, 'bundle-manifest.json'), 'utf8'));
-  const port = { public: 26751, friends: 26752, hackathon: 26753 }[manifest.edition];
+  const port = { public: 26751, hackathon: 26753 }[manifest.edition];
   if (!port) throw new Error('Unknown portable edition');
   const origin = 'http://' + host + ':' + port;
   const engineToken = randomBytes(32).toString('hex');

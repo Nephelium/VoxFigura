@@ -54,7 +54,16 @@ fn open_external_url(url: String) -> Result<(), String> {
     if parsed.scheme() != "https"
         || !matches!(
             parsed.host_str(),
-            Some("github.com" | "phonetictoolbox.com" | "www.phonetictoolbox.com" | "gitee.com")
+            Some(
+                "github.com"
+                    | "phonetictoolbox.com"
+                    | "www.phonetictoolbox.com"
+                    | "gitee.com"
+                    | "www.zhihu.com"
+                    | "zhuanlan.zhihu.com"
+                    | "developer.zhihu.com"
+                    | "oauth.zhihu.com"
+            )
         )
         || !parsed.username().is_empty()
         || parsed.password().is_some()
@@ -209,13 +218,31 @@ fn read_overlay_meta(exe: &mut File) -> Result<OverlayMeta, String> {
     }
     let meta_offset = u64::from_le_bytes(footer[0..8].try_into().unwrap());
     let meta_len = u64::from_le_bytes(footer[8..16].try_into().unwrap());
-    if meta_len == 0 || meta_len > 1024 * 1024 || meta_offset + meta_len > file_len - 24 {
+    let meta_end = meta_offset
+        .checked_add(meta_len)
+        .ok_or_else(|| "内嵌运行包头偏移溢出。".to_string())?;
+    if meta_len == 0 || meta_len > 1024 * 1024 || meta_end > file_len - 24 {
         return Err("内嵌运行包头信息越界或已损坏。".to_string());
     }
     exe.seek(SeekFrom::Start(meta_offset)).map_err(|e| format!("定位包头失败: {e}"))?;
     let mut meta_buf = vec![0u8; meta_len as usize];
     exe.read_exact(&mut meta_buf).map_err(|e| format!("读取包头失败: {e}"))?;
-    serde_json::from_slice(&meta_buf).map_err(|e| format!("解析包头 JSON 失败: {e}"))
+    let meta: OverlayMeta = serde_json::from_slice(&meta_buf).map_err(|e| format!("解析包头 JSON 失败: {e}"))?;
+    if !matches!(meta.edition.as_str(), "public" | "hackathon") {
+        return Err("未知的内嵌版本标识。".to_string());
+    }
+    let ext_end = meta
+        .extractor_offset
+        .checked_add(meta.extractor_len)
+        .ok_or_else(|| "解压器偏移溢出。".to_string())?;
+    let arc_end = meta
+        .archive_offset
+        .checked_add(meta.archive_len)
+        .ok_or_else(|| "运行包偏移溢出。".to_string())?;
+    if ext_end > meta_offset || arc_end > meta_offset {
+        return Err("内嵌运行包数据区间越界。".to_string());
+    }
+    Ok(meta)
 }
 
 fn peek_edition() -> String {
@@ -263,7 +290,18 @@ fn is_critical_bundle_file(rel: &str) -> bool {
     }
     matches!(
         lower.as_str(),
-        "engine/server.py" | "engine/dense_channel.py" | "engine/validation.py" | "engine/onnx_inference.py"
+        "engine/server.py"
+            | "engine/dense_channel.py"
+            | "engine/validation.py"
+            | "engine/onnx_inference.py"
+            | "engine/m33_onnx_runtime.py"
+            | "engine/m33_qta_baseline.py"
+            | "engine/m33_voice_morph.py"
+            | "engine/m33_voqs_presets.json"
+            | "engine/model_bundle/models/ipa2tract-lite/canonical_m33_poses_narrow.json"
+            | "engine/model_bundle/models/ipa2tract-lite/ref_dynamic_m33_bank.json"
+            | "engine/model_bundle/models/tract2vox-lite/tract2vox_m33_24k_nsf_params.json"
+            | "engine/model_bundle/models/vox2align-lite/vox2align_m33_vocab.json"
     )
 }
 
@@ -707,7 +745,15 @@ fn prepare_bundle(mut on_status: impl FnMut(&str)) -> Result<PreparedBundle, Str
     ensure_cache_root_marker(&root);
     record_known_cache_root(&config_path, &root);
 
-    let hash_prefix = &meta.archive_sha256[..meta.archive_sha256.len().min(16)];
+    let hash_prefix: String = meta
+        .archive_sha256
+        .chars()
+        .filter(|c| c.is_ascii_hexdigit())
+        .take(16)
+        .collect();
+    if hash_prefix.is_empty() {
+        return Err("内嵌运行包校验摘要无效。".to_string());
+    }
     let app_dir = root.join(format!("{}-{}", meta.edition, hash_prefix));
     let lock_path = root.join(format!("{}-{}.lock", meta.edition, hash_prefix));
     let lock_file = acquire_lock(&lock_path)?;

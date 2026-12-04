@@ -6,6 +6,8 @@ import {
   type TractPoseExtras,
 } from '@/stores/workbench';
 import { applyPeakAudioGain, synthesisGainMode } from '@/data/voice-renderer';
+import { speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { localModelsRevision } from '@/data/local-models';
 
 export interface HeldVoice {
   buffer: AudioBuffer;
@@ -51,7 +53,14 @@ export async function renderHeldVoice(
   timeoutMs = 6500,
 ): Promise<HeldVoice & { cache: boolean }> {
   const audio_gain = synthesisGainMode.value;
-  const key = JSON.stringify([context.sampleRate, controls, frames, audio_gain]);
+  const key = JSON.stringify([
+    context.sampleRate,
+    controls,
+    frames,
+    audio_gain,
+    speakerReferenceRevision.value,
+    localModelsRevision.value,
+  ]);
   const cached = memory.get(key);
   if (cached) {
     memory.delete(key);

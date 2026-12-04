@@ -54,6 +54,9 @@ async function prepareDeepSeekAudio(file: Blob, cancel: AbortSignal): Promise<Fi
 }
 
 async function requestDeepSeekTranscription(file: Blob, cancel: AbortSignal, key: string) {
+  if (__APP_STATIC_WEB__) {
+    throw new Error('纯网页静态版暂不提供在线 DeepSeek 转写代理，请在桌面版使用或切换到本地 SenseVoice-Small / 手动填词');
+  }
   const wav = await prepareDeepSeekAudio(file, cancel);
   cancel.throwIfAborted();
   const timeout = AbortSignal.timeout(125_000);

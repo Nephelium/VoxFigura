@@ -30,7 +30,7 @@ const CAPABILITY_CLUSTERS = [
     modules: [
       { name: '国际音标表 Plus', desc: '655 项 IPA / extIPA / VoQS 符号，含 308 项参考录音库索引（276 份实录音频与 267 份人工精修 TextGrid）、个人实录评估与可派生构型方案。' },
       { name: '语音合成', desc: '中英日文本与 [ipa] / TextGrid 编译，支持 32 维窄标 IPA 协同构音、任意无标调 [IPA] 韵律预测与参考音色中位基频自动匹配，联调 3 阶 qTA 基频、VoQS 发声锚点、65 截面面积与传递函数图谱。' },
-      { name: '声道动态重建', desc: '端侧 50 Hz 27 维联合反演与双语强制对齐，同步矢状面、喉镜与声带冠状面三视图，支持摄像头 MediaPipe 三维透视人头-声道联合重建与 SenseVoice-Small (ONNX) 离线转写。' },
+      { name: '声道动态重建', desc: '端侧 50 Hz 33 维（M33）联合反演与双语强制对齐，同步矢状面、喉镜与声带冠状面三视图，支持摄像头 MediaPipe 三维透视人头-声道联合重建与 SenseVoice-Small (ONNX) 离线转写。' },
     ],
   },
   {
@@ -76,7 +76,7 @@ const ARCHITECTURE_PACKAGES = [
     pkg: 'packages/model-adapters/ + engine/',
     role: '物理求解与本地 ONNX 推理服务',
     detail:
-      '统一桥接 VocalTractLab 2.4 原生声管引擎与 8 项核心纯 ONNX Runtime 本地推理模型（零 PyTorch 运行时依赖），执行严格物理量纲边界校验、端侧推理与热插拔外置换模。',
+      '统一桥接 VocalTractLab 2.4 原生声管引擎与 9 项核心纯 ONNX Runtime 本地推理模型（零 PyTorch 运行时依赖），执行严格物理量纲边界校验、端侧推理与热插拔外置换模。',
   },
 ] as const;
 

@@ -2,57 +2,162 @@
  * Unified Documentation Source for VoxFigura (`GuideView.vue`, `ModuleGuideModal.vue`,
  * and shared `SHORTCUT_GROUPS` for `SettingsView.vue`).
  *
- * Combines 7 phonetics-first modules, 2 creative/production modules, optional edition-specific
- * module (`@vocalcut/edition`), system architecture overview, IPA/VoQS syntax, ONNX hot-plug
- * guide, scientific redlines, and global shortcuts.
+ * Combines core speech-science modules, creative production modules, optional edition-specific
+ * exploration module (`@vocalcut/edition`), quick-start goal cards, plain-language VoQS cards,
+ * shared syntax/model/export appendices, and categorized global shortcuts.
  */
 
 import { editionGuideModule } from '@vocalcut/edition';
 import type { GuideModuleId } from '@/stores/workbench';
-import type { GuideAppendixSection, GuideModuleDoc } from './guide-types';
+import type {
+  GuideAppendixSection,
+  GuideModuleDoc,
+  GuideOverviewGoalCard,
+} from './guide-types';
 import { PHONETICS_GUIDE_MODULES } from './guide-modules-phonetics';
 import { CREATIVE_GUIDE_MODULES } from './guide-modules-creative';
 
 export type {
+  GuideAdvancedSection,
+  GuideAppendixExample,
   GuideAppendixSection,
-  GuideCodeBlock,
+  GuideAudioSampleGroup,
+  GuideBlueprintKey,
   GuideDemoKind,
   GuideDemoSpec,
-  GuideDiagramKey,
+  GuideGoalScenario,
+  GuideGoalStep,
   GuideModuleDoc,
-  GuidePitfall,
+  GuideOverviewGoalCard,
+  GuideQuickAudioClip,
   GuideSyntaxTable,
-  GuideWorkflowStep,
+  GuideTipItem,
+  GuideTryAction,
+  GuideUiHotspot,
 } from './guide-types';
 
-export const VOQS_14_LIST: ReadonlyArray<{
+export interface VoqsPlainItem {
   sym: string;
   name: string;
   group: string;
-  physics: string;
-}> = [
-  { sym: 'V͈', name: '紧声（Pressed）', group: '声门压紧与漏气', physics: 'XB 负移、接触相增宽、声门脉冲突陡' },
-  { sym: 'V', name: '常态浊声（Modal）', group: '声门压紧与漏气', physics: '默认基线，声带对称周期振动' },
-  { sym: 'V̤', name: '气声（Breathy）', group: '声门压紧与漏气', physics: 'XB/XT 正移、后裂隙 CA 增大、吸气宽带噪声增强' },
-  { sym: 'Ṿ', name: '耳语声（Whispery Voice）', group: '声门压紧与漏气', physics: '弱周期声带振动叠加显著裂隙湍流' },
-  { sym: 'W', name: '耳语（Whisper）', group: '声门压紧与漏气', physics: 'RA ≤ 0 熄灭周期激励，纯声门裂隙宽带气流' },
-  { sym: 'V̰', name: '嘎裂声（Creaky Voice）', group: '不规则振动与嘎裂', physics: '低基频 + 次谐波 + 高 SHIM 振幅微扰' },
-  { sym: 'C', name: '嘎裂（Creak）', group: '不规则振动与嘎裂', physics: '极强振幅微扰与不规则声门脉冲间隔' },
-  { sym: 'V̰̣', name: '耳语嘎裂声（Whispery Creak）', group: '不规则振动与嘎裂', physics: '裂隙漏气与低频嘎裂脉冲复合态' },
-  { sym: 'F', name: '假声（Falsetto）', group: '假声及复合发声', physics: '低黏膜波相位滞后 LAG、窄接触相与高频谐波衰减' },
-  { sym: 'F̣', name: '耳语假声（Whispery Falsetto）', group: '假声及复合发声', physics: '假声构形叠加显著后裂隙气流漏气' },
-  { sym: 'F̰', name: '嘎裂假声（Creaky Falsetto）', group: '假声及复合发声', physics: '高基频假声态叠加速度/振幅周期抖动' },
-  { sym: 'F̰̣', name: '耳语嘎裂假声', group: '假声及复合发声', physics: '假声、裂隙漏气与微扰三态复合' },
-  { sym: 'L̝', name: '喉位偏高声（Raised Larynx）', group: '喉位录音参照', physics: 'HY 喉高正偏移（+0.20 / +0.50 / +0.80 cm），整体共振峰上移' },
-  { sym: 'L̞', name: '喉位偏低声（Lowered Larynx）', group: '喉位录音参照', physics: 'HY 喉高负偏移（-0.20 / -0.50 / -0.80 cm），声道变长音色偏暗' },
+  feeling: string;
+  example: string;
+}
+
+export const VOQS_14_LIST: readonly VoqsPlainItem[] = [
+  {
+    sym: 'V͈',
+    name: '紧声（Pressed）',
+    group: '声门松紧',
+    feeling: '嗓子收紧偏亮，像屏着气用力说话',
+    example: '{V͈ 用力清亮 V͈}',
+  },
+  {
+    sym: 'V',
+    name: '常态浊声（Modal）',
+    group: '声门松紧',
+    feeling: '自然放松的日常说话声音，不加括号就是它',
+    example: '{V 自然说话 V}',
+  },
+  {
+    sym: 'V̤',
+    name: '气声（Breathy）',
+    group: '声门松紧',
+    feeling: '轻柔漏气，像轻声叹气说话',
+    example: '{V̤ 轻声说话 V̤}',
+  },
+  {
+    sym: 'Ṿ',
+    name: '耳语声（Whispery Voice）',
+    group: '声门松紧',
+    feeling: '带着一点嗓音底子的悄悄话',
+    example: '{Ṿ 悄悄说话 Ṿ}',
+  },
+  {
+    sym: 'W',
+    name: '耳语（Whisper）',
+    group: '声门松紧',
+    feeling: '纯气流沙沙声，声带完全不震动',
+    example: '{W 说悄悄话 W}',
+  },
+  {
+    sym: 'V̰',
+    name: '嘎裂声（Creaky Voice）',
+    group: '低沉颗粒',
+    feeling: '尾音带气泡音，像刚睡醒时低沉沙哑',
+    example: '{V̰ 低沉气泡 V̰}',
+  },
+  {
+    sym: 'C',
+    name: '嘎裂（Creak）',
+    group: '低沉颗粒',
+    feeling: '一粒一粒极低沉的咔哒声，颗粒感很强',
+    example: '{C 极低颗粒 C}',
+  },
+  {
+    sym: 'V̰̣',
+    name: '耳语嘎裂声（Whispery Creak）',
+    group: '低沉颗粒',
+    feeling: '又漏气又带沙哑颗粒，像疲惫时的耳语',
+    example: '{V̰̣ 沙哑耳语 V̰̣}',
+  },
+  {
+    sym: 'F',
+    name: '假声（Falsetto）',
+    group: '假声与复合',
+    feeling: '轻盈飘高的嗓音，像戏曲或流行高音假声',
+    example: '{F 轻盈假声 F}',
+  },
+  {
+    sym: 'F̣',
+    name: '耳语假声（Whispery Falsetto）',
+    group: '假声与复合',
+    feeling: '带着明显气音的飘渺假声',
+    example: '{F̣ 飘渺假声 F̣}',
+  },
+  {
+    sym: 'F̰',
+    name: '嘎裂假声（Creaky Falsetto）',
+    group: '假声与复合',
+    feeling: '高音假声里混着轻微沙哑和颗粒感',
+    example: '{F̰ 沙哑假声 F̰}',
+  },
+  {
+    sym: 'F̰̣',
+    name: '耳语嘎裂假声',
+    group: '假声与复合',
+    feeling: '轻飘、漏气又带沙哑的三重复合质感',
+    example: '{F̰̣ 轻哑假声 F̰̣}',
+  },
+  {
+    sym: 'L̝',
+    name: '喉位偏高声（Raised Larynx）',
+    group: '喉位高低',
+    feeling: '喉结上提，声音偏尖亮、像更轻快或挤嗓',
+    example: '{L̝ 尖亮高喉 L̝}',
+  },
+  {
+    sym: 'L̞',
+    name: '喉位偏低声（Lowered Larynx）',
+    group: '喉位高低',
+    feeling: '喉结下沉，声音浑厚偏暗、像打哈欠压嗓',
+    example: '{L̞ 浑厚低喉 L̞}',
+  },
 ];
 
-export const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; rows: ReadonlyArray<[string, string]> }> = [
+export interface ShortcutGroup {
+  title: string;
+  category: string;
+  rows: ReadonlyArray<[string, string]>;
+}
+
+export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
   {
     title: '全局工作区',
+    category: '全局',
     rows: [
-      ['撤销上一步命令', 'Ctrl + Z'],
-      ['重做命令', 'Ctrl + Shift + Z / Ctrl + Y'],
+      ['撤销上一步操作', 'Ctrl + Z'],
+      ['重做操作', 'Ctrl + Shift + Z / Ctrl + Y'],
       ['开关 AI 助手抽屉', 'Alt + /'],
       ['打开设置中心', 'Alt + ,'],
       ['关闭当前浮层或弹窗', 'Esc'],
@@ -61,72 +166,103 @@ export const SHORTCUT_GROUPS: ReadonlyArray<{ title: string; rows: ReadonlyArray
     ],
   },
   {
-    title: '声道标注、音标表、调音台、连续统与重建',
+    title: '语音合成与标注',
+    category: '语音合成',
     rows: [
-      ['播放 / 暂停（局部选区、整句、音标实录、调音台或连续统选中格）', 'P / Space'],
-      ['发声调音台无缝轮切 原声 / 0% 基线 / 调音成品（或 A / B / 混合）', 'B'],
-      ['发声调音台曲线节点微调 / 撤销重做 / 删点', '↑↓←→ · Ctrl+Z/Y · Del / 右键'],
-      ['时间轴以光标为焦点横向缩放 / 步进缩放', 'Ctrl + 滚轮 · + / -'],
-      ['语音合成 F0 基频轨纵轴缩放', 'Alt + 滚轮'],
-      ['语音合成定位播放头 / 删除选中音素、静音段或选区', 'Home · Delete / Backspace'],
-      ['语音合成复制、剪切、粘贴、原地复制与全选音素', 'Ctrl + C / X / V / D / A'],
-      ['聚焦国际音标表 655 条目检索框', 'Ctrl + F'],
-      ['复制当前选中音标字符 / 语音合成快捷板仅复制', 'Ctrl + C · 双击符号 · Ctrl + 单击'],
-      ['国际音标表波形区逐帧微移 / 起终点 · 声道视口撤销重做', '← / → · Home / End · Ctrl+Z/Y'],
-      ['选中 / 编辑音节、音标或 VoQS 标签', '单击选中 · 双击编辑'],
-      ['框选连续分析与试听区间', '鼠标拖拽选区'],
-      ['声道连续统切换当前选中格（单双轴矩阵）', '← / → / ↑ / ↓'],
-      ['声道连续统试听格与同步缩放平移轮廓', '双击格 / 滚轮缩放 + 左键拖拽'],
-      ['声道动态重建剪切选中音频 / 撤销剪切（最多 8 步）', 'Ctrl + X / Ctrl + Z'],
+      ['播放或暂停整句与选区', 'P / Space'],
+      ['以光标为中心横向缩放时间轴 / 步进缩放', 'Ctrl + 滚轮 · = / -'],
+      ['缩放 F0 基频轨纵轴', 'Alt + 滚轮'],
+      ['定位播放头至选中块 / 删除选中音素或选区', 'Home · Delete / Backspace'],
+      ['复制、剪切、粘贴、原地复制与全选音素', 'Ctrl + C / X / V / D / A'],
+      ['替换选中音素 / 仅复制音标符号', '单击 · Ctrl + 单击'],
+      ['选中或双击编辑音节、音标与静音段', '单击选中 · 双击编辑'],
+      ['框选局部试听或同步剪切范围', '鼠标拖拽选区'],
+    ],
+  },
+  {
+    title: '国际音标表 Plus',
+    category: '国际音标',
+    rows: [
+      ['聚焦国际音标检索框', 'Ctrl + F'],
+      ['播放或暂停选中音标实录', 'P / Space'],
+      ['复制当前选中音标字符', 'Ctrl + C · 双击符号'],
+      ['波形区逐帧微移 / 跳到起终点', '← / → · Home / End'],
+      ['声道构型视口撤销 / 重做', 'Ctrl + Z / Ctrl + Y'],
+    ],
+  },
+  {
+    title: '声道动态重建与发声调音台',
+    category: '重建与调音',
+    rows: [
+      ['播放或暂停重建音频与调音成品', 'P / Space'],
+      ['发声调音台无缝轮切原声 / 基线 / 调音成品', 'B'],
+      ['发声调音台曲线节点微调 / 删点', '↑↓←→ · Del / 右键'],
+      ['声道动态重建剪切选中音频 / 撤销剪切', 'Ctrl + X / Ctrl + Z'],
       ['声道动态重建微调对齐边界 1 ms / 10 ms', '← / → · Shift + ← / →'],
     ],
   },
   {
-    title: '声乐编曲 · 钢琴卷帘',
+    title: '声道连续统',
+    category: '连续统',
     rows: [
-      ['播放或暂停合奏 / 当前轨试听', 'Space'],
-      ['试听当前选中的单字音节', 'Shift + Space'],
-      ['卷帘空白处快速添加音符', '双击空白网格'],
+      ['切换当前选中的连续统格', '← / → / ↑ / ↓'],
+      ['播放或暂停当前格声音', 'P / Space · 双击格'],
+      ['缩放与平移声道轮廓画布', '滚轮缩放 · 左键拖拽'],
+    ],
+  },
+  {
+    title: '发音字典管理',
+    category: '发音字典',
+    rows: [
+      ['在词条列表搜索框直接筛选', 'Enter'],
+      ['在双画布上拖三点改五度或手绘 Hz 曲线', '鼠标拖拽'],
+      ['点击横向音节胶囊连改多音节', '单击胶囊'],
+      ['单音节输入框拆分成多音节', '空格 / .'],
+      ['关闭当前词条编辑或确认提示', 'Esc'],
+    ],
+  },
+  {
+    title: '声乐编曲与简谱',
+    category: '声乐编曲',
+    rows: [
+      ['播放或暂停合奏与当前轨试听', 'Space'],
+      ['只听当前选中的单字音节', 'Shift + Space'],
+      ['把简谱框改动立刻同步到卷帘', 'Ctrl + Enter'],
+      ['在空白网格快速加一个音符', '双击空白网格'],
       ['选中音符升 / 降半音', '↑ / ↓'],
-      ['调整音符起止时值', '拖音块左 / 右缘'],
-      ['为待定音歌词定音或试听琴键', '点击左侧琴键'],
-      ['框选时段 / 拖动空白网格框选', '拖动空白网格 · Shift + 拖动'],
-      ['删除当前选区或单个聚焦音符', 'Delete（仅单音符聚焦可用 Backspace）'],
-      ['横向 / 纵向缩放卷帘', 'Ctrl / Alt + 滚轮'],
-      ['重命名轨道 / 取消选区或画笔', 'F2 / Esc'],
+      ['调整音符长短', '拖音块左 / 右缘'],
+      ['给待定音歌词定音或试听音高', '点击左侧琴键'],
+      ['横向 / 纵向缩放钢琴卷帘', 'Ctrl + 滚轮 · Alt + 滚轮'],
+      ['删除选中音符或选段 / 重命名轨道', 'Delete · F2'],
     ],
   },
   {
-    title: '剪辑 · 播放与定位',
+    title: '多轨剪辑与导出',
+    category: '多轨剪辑',
     rows: [
-      ['播放或暂停剪辑时间线', 'Space'],
-      ['前后微移 1 帧 / 快移 5 帧', '← / → · Shift + ← / →'],
-      ['跳至时间轴起点 / 终点', 'Home / End'],
-      ['时间轴横向放大 / 缩小', 'Ctrl + 滚轮 · = / -'],
-      ['时间轴横向移动', 'Shift + 滚轮'],
-      ['一键适配完整时间轴宽度', '\\'],
+      ['播放或暂停剪辑时间轴', 'Space'],
+      ['快退 5 帧 / 停止 / 开始播放', 'J / K / L'],
+      ['微移 1 帧 / 快移 5 帧', '← / → · Shift + ← / →'],
+      ['跳到时间轴起点 / 终点', 'Home / End'],
+      ['开关时间轴磁吸吸附', 'N'],
+      ['在播放头位置切分选中片段', 'B'],
+      ['当前音轨静音 / 独奏', 'M · S'],
+      ['时间轴放大 / 缩小 / 横向平移 / 看全宽度', 'Ctrl + 滚轮 · = / - · Shift + 滚轮 · \\'],
+      ['复制 / 粘贴 / 向后生成副本', 'Ctrl + C / V / D'],
+      ['删除当前选中的片段或素材', 'Delete / Backspace'],
+      ['弹出片段快捷菜单 / 画布约束水平垂直拖拽', '右键片段 · Shift + 拖动'],
     ],
   },
   {
-    title: '剪辑 · 片段编辑与卡点',
+    title: '发音卡排版工坊',
+    category: '发音卡',
     rows: [
-      ['开关时间轴对齐吸附至帧', 'S'],
-      ['在播放头位置分割选中片段', 'B'],
-      ['弹出片段右键快捷菜单', '片段上右键点击'],
-      ['复制 / 粘贴 / 向后生成副本（聚焦时间线/舞台）', 'Ctrl + C / V / D'],
-      ['删除当前聚焦项（时间线片段或素材）', 'Delete'],
-      ['画布拖拽约束水平或垂直方向', 'Shift + 画布拖动'],
-    ],
-  },
-  {
-    title: '发音卡排版与导出工坊',
-    rows: [
-      ['撤销 / 重做工坊内排版、拆格与样式改动（独立历史栈）', 'Ctrl + Z · Ctrl + Shift + Z / Ctrl + Y'],
-      ['播停当前发音卡声画预览（非输入框聚焦时）', 'Space'],
-      ['悬停声道剖面格无级缩放视野（50%–320%）', '鼠标滚轮'],
-      ['复位声道构图偏移 / 一键均分全卡分栏长宽', '双击声道格 · 双击分栏间隙'],
-      ['整卡拖拽重排（四边 24% 嵌套分栏 / 中央 52% 互换或填槽）', '按住模块拖动 (> 5 px)'],
-      ['关闭发音卡工坊（说明书打开时优先关闭说明书）', 'Esc'],
+      ['撤销 / 重做工坊内排版与样式改动', 'Ctrl + Z · Ctrl + Shift + Z / Ctrl + Y'],
+      ['播放或暂停发音卡声画预览', 'Space'],
+      ['悬停声道格无级缩放视野', '鼠标滚轮'],
+      ['复位声道偏移 / 一键均分全卡分栏', '双击声道格 · 双击分栏间隙'],
+      ['整卡拖块换位或贴边嵌套分栏', '按住模块拖动'],
+      ['关闭发音卡工坊', 'Esc'],
     ],
   },
 ];
@@ -146,116 +282,222 @@ export function getGuideModuleById(id: GuideModuleId | null | undefined): GuideM
   return MODULE_MAP.get(id);
 }
 
-export const GUIDE_SYSTEM_OVERVIEW: GuideAppendixSection = {
-  id: 'guideOverview',
-  icon: 'stage',
-  nav: '系统架构与工程流转',
-  code: 'SYS-00 · WORKSPACE MAP',
-  title: '工作台架构与一体化 48 kHz 工程流转',
-  lead: '工作台将实验语音学标注、三维物理声道仿真、实录语音反演、发声类型调制、感知连续统、方言变调与多记谱法声乐编曲及非线性剪辑统一在同一 48,000 Hz 整数采样工程（.vcproj）内，数据可在各视图间直接传递。',
-  bullets: [
+const OVERVIEW_GOAL_META: Partial<
+  Record<
+    GuideModuleId,
     {
-      head: '两条科研与创作起点',
-      body: '可以从文本或国际音标出发（语音合成以顶栏直载与按需语料抽屉、音素替换板、2D/3D 声道剖面与 19 维「精调参数」侧栏、四联声学分析及通栏多轨时间轴为核心，支持中英日/IPA/VoQS 编译、插入/删除/平移音素、F0 语调与平调切换及送编曲定音、个人词典、录音降噪与 Vox2Align-Lite v2 内联声道重建对齐 → 国际音标表 Plus 查阅 655 条目、派生构型方案并精修 308 项实录目标帧 → 发音字典管理维护三层词典、音节胶囊连编、双画布方言调型与非递归变调规则 → 连续统 / 编曲 / 剪辑），也可以从实录音频或乐谱出发（声道动态重建完成波形弹窗裁剪与降噪、本地/在线转写与 Vox2Align-Lite v2 严式窄标对齐、50 Hz 33 维 M33 物理声道反演与 9 轨参数巡检、无损同步剪切、16 kHz 实时滑窗试听、实时音色与发声预设热切换或三维透视人头重建 → 发声调音台以 M33 14 维声门源直调与 20 维声道分组混合执行单人时变 VoQS 调制、双人 9 轨器官/韵律/音色移植、24 kHz V5-Hybrid-TD-FIR 直出及 12 项声学参数对比，或将真人轨迹及 MIDI / VSQX / SVP 与五种简谱导入编曲台改音高演唱与配词，再送入剪辑做声音迁移、按文字切分与成片导出）。',
-    },
-    {
-      head: '双通道声源、多记谱法与跨页发音卡制图协同',
-      body: '所有合成与重建页面均支持在 VTL 2.4 物理声管合成（48 kHz）与 Tract2Vox-Lite 神经声码器（M33 24 kHz V5-Hybrid-TD-FIR 混合时域声码器，支持 Vox2Spk-v3 跨发声态解耦 512 维声纹：标准离线合成与连续统导出重采样至 48 kHz 高保真输出，发声调音台 24 kHz 直出，声道动态重建实时滑窗流按 16 kHz 低延迟推送）间即时对听；编曲台内置 JE 谱及 4 种开源简谱 DSL，统一采用《...》单字包裹与带字内联写法，与 AI 助手 compile_score 工具无缝互通；任意页面产生的声道、声门、共振峰、语谱、重建、调音、连续统、方言、编曲与剪辑实时快照均可一键汇入发音卡排版与导出工坊，自由嵌套拼排导出高清图或音画卡片。',
-    },
-    {
-      head: '纯矢量交互图示与实时演算沙盒',
-      body: '本说明书采用纯矢量图示、参数曲线、结构蓝图与复用真实渲染内核的交互沙盒呈现原理与操作；本机实时演算与沙盒结果自动写入浏览器 IndexedDB 缓存，随时可免重算复看。',
-    },
-  ],
+      goal: string;
+      example: string;
+      openCardStudio?: boolean;
+    }
+  >
+> = {
+  main: {
+    goal: '输入中英日文本或音标，让 AI 边读边展示唇舌动作',
+    example: '今天天气真好 [ˈnɔ.məl] {F 假声 F}',
+  },
+  ipa: {
+    goal: '查国际音标怎么发音、听真人对比，还能微调专属口型',
+    example: '搜 [y] [ɹ] [ɕ]，听真人实录与声道对照',
+  },
+  m27: {
+    goal: '导入真人录音或现场录一段，还原舌头和嘴唇的真实轨迹',
+    example: '拖入录音 → 自动转字对齐 → 看 3D 透视口型',
+  },
+  mixer: {
+    goal: '给同一段人声调出气声、嘎裂或假声，还能混拼两位说话人',
+    example: '画气声曲线，或把 A 的声道配 B 的语调',
+  },
+  continuum: {
+    goal: '把两个音切成多步渐进样本，一键导出感知实验包',
+    example: '普通话「算」→ 英语「swan」10 步连续过渡',
+  },
+  dialect: {
+    goal: '整理个人词典、画方言声调曲线、定制连读变调规则',
+    example: '手绘上声变调或粤语九声，合成直接套用',
+  },
+  card: {
+    goal: '把声道剖面、语谱图和音频排成高清发音卡发图或动图',
+    example: '自由拼版导出 PNG、GIF 或带声 MP4',
+    openCardStudio: true,
+  },
+  arranger: {
+    goal: '贴歌词写简谱，或导入 MIDI/VSQX/SVP 让 AI 带着情感开唱',
+    example: '《长恨歌》JE 谱 + 辅音抢拍 + 单字颤音',
+  },
+  stage: {
+    goal: '给声道动画配乐、加 3D 完整头模、双行字幕与鼓点卡点出片',
+    example: '9 套影棚调色 + 节拍卡点 + 1080p MP4',
+  },
 };
+
+export const GUIDE_OVERVIEW_GOALS: readonly GuideOverviewGoalCard[] = ALL_GUIDE_MODULES.map((mod) => {
+  const preset = OVERVIEW_GOAL_META[mod.id];
+  const fallbackGoal = mod.goals?.[0]?.goal ?? mod.tagline ?? mod.title;
+  const fallbackExample = mod.goals?.[0]?.example ?? mod.tagline ?? mod.navTitle;
+  return {
+    moduleId: mod.id,
+    goal: preset?.goal ?? fallbackGoal,
+    moduleLabel: mod.navTitle,
+    icon: mod.icon,
+    example: preset?.example ?? fallbackExample,
+    anchor: mod.sectionAnchor,
+    ...(preset?.openCardStudio ? { openCardStudio: true } : {}),
+  };
+});
 
 export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
   {
     id: 'guideIpaVoqs',
     icon: 'book',
-    nav: 'IPA、声调与 VoQS 语法',
-    code: 'REF-01 · PHONETIC SYNTAX',
-    title: '国际音标切分、声调三体系与 VoQS 大括号嵌套全量速查',
-    lead: '语音合成标注栏、国际音标表 Plus、G2P 文本转换与方言词条共享同一国际音标与发声语法体系：既可在国际音标表 Plus 查阅、复制、试听 655 项 IPA / extIPA / VoQS 条目并直接向主标注写入构型、叠加附加符号或声门锚点，也可手写语法协同 IPA2Tract-Lite v4 与 Text2Prosody-Lite v3 一次规划 M33 33 维物理声道与声门控制轨迹（与编曲台五种简谱记谱法的《...》音节绑定语法各司其职、互不冲突）。',
-    chartKey: 'voqsScale',
-    showVoqsBadges: true,
-    bullets: [
+    nav: 'IPA、声调与发声写法',
+    title: 'IPA 音标、声调与发声类型写法速查',
+    lead: '在语音合成栏、词典和发声标注里，只要记住「方括号写音标、数字或折线标声调、花括号套发声效果」三条规律，就能玩转中英日混排与各种嗓音质感。',
+    showVoqsCards: true,
+    cards: [
       {
-        head: '空格、停顿标点、连写弧与双引号原词保护',
-        body: '词内紧贴句点 .（如 [ˈnɔ.məl]、pʰa.ɕi）与连读弧 ‿ 一律保持 0 ms 连续衔接（不拆句、无停顿）；连续标调音节串（如 [kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩]）亦会在五度调符、上标数字调值或括号变调标记后自动按 0 ms 切分音节。音节间常规空格（如 [pʰa tʰa kʰa]、[jɜu¹¹ jɜt⁴⁵]）统一插入 110 ms 连贯短停顿（不设句末语调边界，保持前后声道自然协同过渡）。需要明显停顿时使用逗号 , 或 IPA 次要韵律界 |（180 ms 短停顿并带短语边界），以及词尾或独立句点 .、中圆点 · 或主要语调界 ‖（350 ms 长停顿并触发句尾韵律收束）。音节内保留连写塞擦音与双部位辅音弧（t̠͡s̟ʰ、k͜pʼ）及不成音节下加弧（aɪ̯）。VoQS 内若要输入中/英/日原词而非国际音标，可用英文双引号包住，例如 [a {F "falsetto" F}]、[a {F "你好" F}]、[a {F "こんにちは" F}]。',
+        head: '空格与标点控制停顿长短',
+        tag: '停顿语法',
+        body: '在 [IPA] 里，词内紧贴句点 .（如 [ˈnɔ.məl]）和连读弧 ‿ 是 0 ms 连读；音节间的普通空格插入 110 ms 轻顿并保持口型连贯过渡；逗号 , 或 | 停顿 180 ms；词尾或独立句点 .、中圆点 · 与 ‖ 停顿 350 ms 收句。连续标调串也会自动按 0 ms 切开音节。',
       },
       {
-        head: '声调三套写法完全互通',
-        body: '同时支持右上上标数字（ma⁵⁵ / ma³⁵ / ma²¹⁴ / ma⁵¹）、国际音标五度折线调号（˥ ˦ ˧ ˨ ˩ 组合如 ˧˥、˨˩˦）与方言左干变调调号，自动换算为音节内平滑 qTA 基频靶位。',
+        head: '声调怎么写系统都能认',
+        tag: '声调写法',
+        body: '右上角数字（ma⁵⁵ / ma²¹⁴）、五度折线调号（ma˥˥ / ma˨˩˦）和方言左干变调符挑顺手的写就行；日语还能用降核符 あ＼め、数字型 桜(0) 或高低串 こころ(LHL) 手动定核。',
       },
       {
-        head: 'VoQS 大括号嵌套规范（Ball, Esling & Dickson 2018）',
-        body: '成对花括号加首尾标签包裹任意词句，如 {3V̤ pʰa˥˩ 3V̤} 表示 3 度强气声；支持喉高与发声态多层嵌套如 {L̝ 1V͈ ta˥˥ {2V̰ ta˨˩ 2V̰} 1V͈ L̝}。前标 1/2/3（省略默认为 2）对应 35%/70%/100% 声门混合度及 ±0.20/±0.50/±0.80 cm 喉高偏移，出括号自动平滑恢复常态浊声。在编曲简谱中花括号留给各记谱法自身语法，单字音节改用《...》包裹。',
+        head: '花括号套出发声质感与强弱',
+        tag: 'VoQS 发声',
+        body: '用成对花括号加首尾标签包住想改嗓音的词，例如 {V̤ 轻声说话 V̤}。标签前加 1、2、3 调强弱（省略默认 2 度），还能把喉位高低和发声套在一起写，出括号自动回到常态声音。',
+      },
+      {
+        head: '在发声括号里夹带中英日原词',
+        tag: '原词保护',
+        body: '在花括号里写英语单词时，须用英文双引号包住（如 {W "whisper" W}），以免被拆成单个音标字母；中文汉字和日语假名直接写或加双引号皆可，如 {F 轻声唱 F} 或 {F "你好" F}。',
       },
     ],
-    tables: [
+    examples: [
       {
-        caption: '国际音标与 VoQS 常用书写范例速查',
-        tag: 'IPA / VoQS Examples',
-        headers: ['语法类型', '合法输入示例', '解析与合成行为说明'],
-        rows: [
-          ['中英日混排 + 内联 IPA', '今天天气真好 [tɕin˥˥ tʰjɛn˥˥] hello 今日は', '中文走内置注音方案，英语查 CMUdict，日语走声调词典，方括号内直走 IPA 解析，均由 Text2Prosody-Lite v3（覆盖中/英/日/韩/阿/波斯及严式 IPA 含 is_long 长音对比）预测韵律'],
-          ['中文方括号语种韵律标签', '【中文】[tɕin tʰjɛn] 【英语】[ˈnɔ.məl] 【日语】[sa.ku.ɾa]', '支持【中文】【普通话】【英语】【日语】【韩语】【阿拉伯语】【波斯语】【粤语】【西语】【IPA】【自动】等，标签本身不发音，切换后续文本与音标的韵律语言模型（支持跨 VoQS 花括号延续）'],
-          ['日语高低核手标 + 神经韵律', 'あ＼め / 橋(2) / 桜(0) / こころ(LHL)', '降核符（\\ ＼ ↘ ꜜ）、数字型 (0/1/2) 或逐拍高低串 (L/H/H↘) 覆盖词典定核，再由 Text2Prosody-Lite v3 原生东京音高重音预测自然音素时长与连续 F0'],
-          ['五度调号 / 上标数字', '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩] 或 ma⁵⁵ ma²¹⁴', '按五度制音域折算为相对半音/Hz 基频目标曲线，支持半三声 ˨˩'],
-          ['VoQS 单层标量度', '{1V̤ 轻度气声 1V̤} / {3V̰ 强嘎裂 3V̰}', '1 = 35% 混合，2 = 70%（省略数字默认），3 = 100% 完全切换至实录声门锚点'],
-          ['VoQS 喉位 + 发声多层嵌套', '{L̝ 1V͈ 抬喉紧声 {3F 切假声 3F} 1V͈ L̝}', '支持任意深度栈式嵌套，内层优先覆盖发声态，出内层自动还原外层状态'],
-          ['[IPA] 停顿与连读', '[ˈnɔ.məl ˈvɔɪs | ˈfɑːr‿əˈweɪ. ]', '词内紧贴 .（[ˈnɔ.məl]）、‿ 与连续标调串切分为 0 ms 连续衔接；音节间空格为 110 ms 连贯短停顿（保持协同过渡）；, / | 为 180 ms 短停顿；词尾或独立 . / · / ‖ 为 350 ms 长停顿'],
-          ['VoQS 内嵌中/英/日原词', '[a {F "falsetto" F} {C "你好" C} {W "こんにちは" W}]', 'VoQS 内输入中/英/日原词而非国际音标时用英文双引号包住，防止被拆解为 IPA 或 VoQS 符号'],
-          ['独立附加符号无损叠加', '在国际音标表 Plus 选中 ʷ / ʲ / ̃ / ˤ / ̥ / ̚ 等', '点击「叠加到当前时间轴音素」直接向选中非休止音素合并字符并叠加安全声道增量'],
-          ['未实录 VoQS 安全剥离', '{V! 文本 V!} 或 {ꟿ 文本 ꟿ}', '未完成实录标定的 VoQS 符号自动无损剥离标签并提示，绝不破坏音素切分'],
-        ],
+        title: '中英日混排一句读完',
+        code: '今天天气真好。What a bright day! 今日はいい天気ですね。',
+        explain: '不用手动切语言，系统按段落自动查对应词典并配好自然语调。',
+        tryText: '今天天气真好。What a bright day! 今日はいい天気ですね。',
+      },
+      {
+        title: '普通话四声加 110 ms 轻顿',
+        code: '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩]',
+        explain: '用五度调号直接标出四声，音节间空格自动带出 110 ms 连贯轻顿。',
+        tryText: '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩]',
+      },
+      {
+        title: '常态、假声与耳语同句切换',
+        code: "['nɔ.məl 'vɔɪs. {F fɔl'sɛtoʊ F}. {W 'wɪspəɹi W}]",
+        explain: '词内紧贴句点 0 ms 连读，词尾句点 350 ms 收句停顿，一句听出三种嗓音。',
+        tryText: "['nɔ.məl 'vɔɪs. {F fɔl'sɛtoʊ F}. {W 'wɪspəɹi W}]",
+      },
+      {
+        title: '中英混排加气声与高喉假声嵌套',
+        code: '平时这样说，{2V̤ 轻轻叹口气说 2V̤}，再试试{L̝ 3F "bright high voice" 3F L̝}。',
+        explain: '数字 1/2/3 控制明显程度，L̝ 喉位与 F 假声可以层层嵌套；中文可直接写，英文原词须用双引号包住。',
+        tryText: '平时这样说，{2V̤ 轻轻叹口气说 2V̤}，再试试{L̝ 3F "bright high voice" 3F L̝}。',
+      },
+      {
+        title: '用中文方括号切整段语种语调',
+        code: '【英语】[ˈnɔ.məl ˈvɔɪs] 【日语】[sa.ku.ɾa]',
+        explain: '【中文】【英语】【日语】【粤语】等标签本身不发音，专门用来切换后续音标的语调模型。',
+        tryText: '【英语】[ˈnɔ.məl ˈvɔɪs] 【日语】[sa.ku.ɾa]',
+      },
+      {
+        title: '日语手动指定高低核',
+        code: 'あ＼め と 桜(0) と こころ(LHL)。',
+        explain: '用降核符 ＼、数字型 (0) 或逐拍 (LHL) 覆盖词典默认读法，依然保持自然语流。',
+        tryText: 'あ＼め と 桜(0) と こころ(LHL)。',
       },
     ],
   },
   {
     id: 'guideModelPlug',
     icon: 'cpu',
-    nav: '本地 ONNX 装载与换模',
-    code: 'REF-02 · ONNX HOT-PLUG',
-    title: '本地轻量化模型矩阵（VoxFigura Core 1.0.0 M33 · 9 项核心纯 ONNX）热插拔与外置换模',
-    lead: '本地默认启用 9 项核心纯 ONNX 模型（总计约 80.27 M 参数、159.34 MiB，零 PyTorch 运行时依赖）：Vox2Tract-Lite、Vox2Align-Lite v2、Tract2Vox-Lite、Vox2Spk-Lite、IPA2Tract-Lite、Text2Prosody-Lite、Tract2Area-Proxy、DPDFNet 与 SwiftF0。可在「设置 → 声学引擎与模型」页面实时控制装载、卸载、目录扫描与自定义权重热替换。',
-    actionButton: { label: '直接打开「声学引擎与模型」矩阵', overlay: 'settings', settingsTab: 'engine' },
-    bullets: [
+    nav: '本地模型与换模指南',
+    title: '本地模型管理、按需省内存与自定义换模',
+    lead: 'VoxFigura 的声道重建、神经合成、自然韵律和降噪都在你自己的电脑本地运行，不用把录音传到云端；平时可以在设置里按需开关，也能换上别人分享的新权重。',
+    cards: [
       {
-        head: '单模装载 / 卸载与内存即时回收',
-        body: '点击任意模型卡片左下角的「装载 / 卸载」按钮，即可按需将 ONNX 会话载入内存或释放内存；右上角工具栏提供「全部装载」「全部卸载」「从文件夹装载」与「核验权重」一键批处理。',
+        head: '按需开关模型，电脑内存小也能流畅跑',
+        tag: '省内存',
+        body: '打开「设置 → 声学引擎与模型」，每张本地模型卡片都能单独点「装载」或「卸载」。只做纯物理声管实验时可以卸掉暂不用的神经模型，释放内存后系统会自动退回基础规则或物理模式，不会报错崩溃。',
       },
       {
-        head: '9 项默认分工、单槽「换模」与方言对齐扩展',
-        body: 'Vox2Align-Lite v2（252 词表严式窄标多语种对齐 + 无文本盲测标音，TIMIT 边界 MAE 8.33 ms）负责多语种强制对齐与静音门控；点击任意模型卡片上的「换模」按钮可上传自训方言或特定语种 .onnx 权重（网页上传上限 64 MiB；「从文件夹装载」支持本地路径或目录选择，最高支持 256 MiB）。',
+        head: '导入别人分享的 .onnx 权重换模或扩方言',
+        tag: '自由换模',
+        body: '点击任意模型卡片上的「换模」，就能挑选本地的 .onnx 文件替换试听；也可以点顶部「从文件夹装载」一次载入整套权重。如果你有自己训练的方言或小语种对齐模型，还能挂到外置对齐槽位扩展。',
       },
       {
-        head: '一键恢复内置与优雅降级',
-        body: '外置模型卡片提供「恢复内置」按钮。卸载可选模块时系统自动平滑降级：卸载 Vox2Align-Lite v2 退回无音素边界的纯声道重建，卸载 Text2Prosody-Lite 退回规则韵律，卸载 IPA2Tract-Lite 退回基础 qTA 轨迹，卸载 Tract2Area-Proxy 跳过局部面积检查；声道动态重建的本地自动转文字模型（SenseVoice-Small int8 ONNX，约 228 MB）按需下载至用户缓存并单独校验卸载，不占用 9 项内置核心槽位。',
+        head: '一键恢复默认，离线转文字按需下载',
+        tag: '安心试用',
+        body: '换模试玩完想回原样，点卡片上的「恢复内置」立刻还原。做声道动态重建时如果想离线自动转文字，可以在界面按需一键下载本地 SenseVoice-Small 模型到用户缓存，不占安装包体积，不用时随时可清理。',
+      },
+    ],
+    actionButtons: [
+      {
+        label: '打开声学引擎与模型设置',
+        icon: 'sliders',
+        primary: true,
+        overlay: 'settings',
+        settingsTab: 'engine',
+      },
+      {
+        label: '查看模型训练与技术报告',
+        icon: 'book',
+        overlay: 'model-report',
       },
     ],
   },
   {
     id: 'guideRedlines',
     icon: 'shield',
-    nav: '科研红线与全局快捷键',
-    code: 'REF-03 · INTEGRITY & KEYS',
-    title: '科研可信度红线、标准导出产物与全局快捷键总览',
-    lead: '为确保所有音频、标注与物理参数可直接用于实验语音学论文分析与复现，系统在采样网格、物理量纲与声学口径上执行严格守卫。',
-    showShortcutGroups: true,
-    bullets: [
+    nav: '导出、小贴士与快捷键',
+    title: '导出格式地图、避坑小贴士与全站快捷键速查',
+    lead: '想知道做好的音频、标注、卡片和视频去哪导，或者有哪些容易忽略的小细节，在这里一眼查清；下方还能按模块筛选全部快捷键。',
+    showShortcutFilter: true,
+    cards: [
       {
-        head: '48,000 Hz 整数采样与越界即拒绝',
-        body: '全仓时间统一使用 48,000 Hz 整数采样点与左闭右开区间 [start_smp, end_smp)。M33 物理声学前端通过 SwiftF0 + WideF0 LP 残差外延支持 20–1200 Hz 宽音域提取；合成端对基频 F0（须为正有限值 > 0 Hz，其中 VTL 2.4 物理声门保留 40–600 Hz 硬件边界，神经合成不设固定上下限）、声门下压 PR（0–1600 Pa）及塞音刚性下限（闭塞 ≥ 10 ms、释放 ≥ 1 ms）严格校验，越界参数一律返回 out_of_range 错误，绝不静默截断。',
+        head: '参数填过头会明确提醒，不会偷偷帮你改掉',
+        tag: '真实可信',
+        body: '不管是超范围的肺压、太短的塞音时长，还是切到 VTL 物理声管时超出范围的音高，系统都会直接告诉你允许范围，绝不会悄悄截断凑合过关。',
       },
       {
-        head: '六组声学口径严格区分',
-        body: '① 控制基频 F0_ctl ≠ 实测输出音频基频；② 声管传递函数 H(f) 极点 ≠ 音频 LPC 共振峰；③ 声道重建候选解 ≠ 真人实测舌位；④ 60 fps 视觉插值帧 ≠ 原生求解帧；⑤ VTL 物理管段音频 ≠ Tract2Vox-Lite 神经音频；⑥ 局部试听 ≠ 整句定稿渲染。',
+        head: '做响度对比实验时，记得切「原始电平」',
+        tag: '听感提醒',
+        body: '默认开启的自动增益方便日常试听，但会把耳语和气声拉响；如果你要认真对比不同肺压或发声态的真实响度差，请在「设置 → 声学引擎与模型」里切到「原始电平」。',
       },
       {
-        head: '工程、乐谱、词典、音频、卡片、字幕与成片的导出格式',
-        body: '语音合成与编曲右上角「导出」支持 .vcproj 工程、多轨标准 .mid / VOCALOID .vsqx / Synthesizer V .svp（编曲）、合奏或分轨 WAV/MP3（48 kHz 高保真输出）、Praat .TextGrid、Praat .PitchTier，以及 50 Hz 时间序列、音段等分和单帧 CSV；编曲亦支持双向导入 .mid/.midi、.vsqx 与 .svp。声道动态重建支持导出校正后的 Praat .TextGrid、将播放头线性插值 19 维构型写入可编辑国际音标方案，以及将音频与 50 Hz 物理轨迹直传标注、调音台、编曲、剪辑与连续统。发声调音台支持 M33 24 kHz V5-Hybrid-TD-FIR 神经直出无损 WAV（或物理 48 kHz WAV）、选区 12 项发声声学指标（H1*−H2* / CPP / HNR / 谱倾斜）UTF-8 CSV 与裁剪同步 Praat .TextGrid 导出。发音字典管理支持 CSV/TSV UTF-8 词表映射导入与个人字典 / 方言字典 JSON（vocalcut.dialect/1，含自定义 19 维构型套装）整包交换。国际音标表 Plus 支持单条与全库参考录音 ZIP 导出（含按人工 TextGrid 对齐的原录音 WAV、TextGrid、重建音 WAV、50 Hz 轨迹 JSON、manifest.json 与可选声带频闪 MP4）。声道连续统支持一键导出完整感知刺激包 ZIP（全部 WAV + manifest.json + UTF-8 BOM acoustic_table.csv）、0.22 s 间隔拼接序列 WAV、单格 WAV、跟随视口的 WebM 声道动画视频及纯参数 JSON。发音卡排版与导出工坊支持 360–3840 px 自定义与 6 档常用比例、递归嵌套分栏与所见即所得留白保留、浏览器端高清 PNG 下载与一键复制至剪贴板，以及通过本地代理分批编码导出 MP4（H.264 24/30 fps，偶像素对齐，可选 48 kHz AAC 同步音轨，450 帧/15 s 上限）和 GIF（12/15/20 fps 无声两遍调色板动图），且支持本机常用方案持久化与实机样片零重复保存。剪辑导出支持 MP4（H.264 30/60 fps）与 WebM 成片视频、48 kHz 序列总混音（WAV / FLAC / MP3 / M4A）、媒体库单音频多格式转码导出及多轨 SRT / ASS 双行歌词音标字幕。',
+        head: '局部试听一两个字，和整句定稿会有细微差别',
+        tag: '连读习惯',
+        body: '框选单字试听时口型从静止起步，跟连着前一个字自然滑过来略有不同；正式导出音视频或科研数据前，建议整句听完一遍再出片。',
+      },
+      {
+        head: '编曲或剪辑导出少了声部，先看轨头 M 和 S',
+        tag: '导出自检',
+        body: '试听、送轨和导出都会严格遵循各轨当前的静音（M）和独奏（S）状态；导出成片前扫一眼轨头亮灯，最省返工时间。',
+      },
+    ],
+    tables: [
+      {
+        caption: '我想导出什么，去哪里点？',
+        tag: 'Export Map',
+        headers: ['我想导出什么', '去哪里点', '支持格式'],
+        rows: [
+          ['合成人声、语调与 Praat 标注', '语音合成 → 顶栏「导出」', 'WAV / MP3 · .TextGrid · .PitchTier · 声道参数 CSV · .vcproj'],
+          ['国际音标参考音频与整库数据包', '国际音标表 Plus → 单条或全库导出', 'WAV · .TextGrid · 声道轨迹 JSON · ZIP 打包'],
+          ['真人重建对齐标注与口型', '声道动态重建 → 赋给国际音标… / 导出 TextGrid', '校正后 .TextGrid · 写入个人音标方案 · 直传其他工作区'],
+          ['调音后的发声成品与声学指标', '发声调音台 → 右栏底部导出区', '无损 WAV · 12 项发声声学表 CSV · 同步 .TextGrid'],
+          ['语音感知实验渐进刺激包', '声道连续统 → 导出按钮', '全套刺激 ZIP（WAV + 声学表 CSV）· 拼接 WAV · 声道动画 WebM'],
+          ['个人发音词典与方言变调包', '发音字典管理 → 导出词典', '方言 / 个人词典 JSON（含自定义口型）· 支持 CSV/TSV 导入'],
+          ['高清发音图卡或带声动图', '任意页右上「发音卡」→ 导出', '高清 PNG · 复制到剪贴板 · GIF 动图 · MP4 带声卡片'],
+          ['多轨乐谱、歌声工程与分轨干声', '声乐编曲 → 顶栏「导出」', '多轨 .mid · .vsqx · .svp · 合奏/分轨 WAV/MP3 · .TextGrid'],
+          ['1080p 成片、总混音与双行字幕', '多轨剪辑 → 顶栏「导出」', '1080p MP4 / WebM · WAV/FLAC/MP3/M4A 混音 · SRT / ASS 字幕'],
+        ],
       },
     ],
   },

@@ -81,6 +81,7 @@ ALLOWED_SERVER_FILES = frozenset({
 })
 FORBIDDEN_CONTEST_SERVER_FILES = frozenset({
     "server/contest-routes.mjs",
+    "server/hosted-zhihu.mjs",
     "server/repo-knowledge.mjs",
     "server/zhihu-cli.mjs",
     "server/zhihu-author-defaults.mjs",

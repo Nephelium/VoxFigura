@@ -190,6 +190,7 @@ import AlignedPianoRoll, { type RollNote, type RollPhone, type SynthF0Point } fr
 import ArrangerFollowText from './ArrangerFollowText.vue';
 import {
   analyzeLyrics,
+  applyMandarinReadingOverrides,
   ARRANGER_CREAKY_MAX_HZ,
   ARRANGER_FALSETTO_MIN_HZ,
   ARRANGER_LARYNX_HEIGHT_RANGE,
@@ -2666,9 +2667,10 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
     }
 
     const lyrics = song.lyrics;
-    const readings = lyrics.trim()
+    const rawReadings = lyrics.trim()
       ? await analyzeLyrics(lyrics, exampleStandard, voice.value?.speaker ?? 'JD2', false)
       : [];
+    const readings = applyMandarinReadingOverrides(rawReadings, song.readingOverrides, exampleStandard);
     if (!alive || request !== pronunciationRequest || active.value !== original || standard.value !== exampleStandard) return;
 
     const useExampleSettings = parts.value.every((p) => p.events.length === 0);

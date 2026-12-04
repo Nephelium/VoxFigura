@@ -1,5 +1,6 @@
 import { shallowReactive } from 'vue';
 import type { AssetRef } from '@vocalcut/core';
+import { publicAssetUrl } from '@/utils/asset-url';
 import type { VocalSourceKind } from './nle-timeline';
 
 export interface SessionMedia {
@@ -42,7 +43,7 @@ export function mediaUrl(asset?: AssetRef): string | undefined {
   const linked = sessionMedia.get(asset.id)?.url;
   if (linked) return linked;
   // Built-in media is public, project file paths require explicitly relinking a local file.
-  if (/^\/(?:assets|prewarm)\/[\w./%-]+$/.test(asset.path) && !asset.path.includes('..')) return asset.path;
+  if (/^\/(?:assets|prewarm)\/[\w./%-]+$/.test(asset.path) && !asset.path.includes('..')) return publicAssetUrl(asset.path);
 }
 
 export async function importMedia(file: File, renderedAudio?: AudioBuffer): Promise<AssetRef> {

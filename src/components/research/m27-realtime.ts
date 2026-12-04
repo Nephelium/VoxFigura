@@ -531,6 +531,7 @@ export class M27RealtimeController {
   private prevGain: GainNode | null = null;
   private playbackRestarts = 0;
   private readonly outputGain = new M27RealtimeGain();
+  private startSeq = 0;
 
   private options: RealtimeOptions;
   private onStep: (data: RealtimeStepPayload, metrics: RealtimeMetrics) => void;
@@ -607,6 +608,7 @@ export class M27RealtimeController {
   }
 
   private releaseCaptureResources(): void {
+    this.startSeq++;
     this.active = false;
     this.abortController?.abort();
     this.abortController = null;
@@ -641,6 +643,7 @@ export class M27RealtimeController {
     if (!navigator.mediaDevices?.getUserMedia) {
       throw new Error('当前浏览器不支持麦克风实时采集');
     }
+    const mySeq = ++this.startSeq;
     const stream = await navigator.mediaDevices.getUserMedia({
       audio: {
         channelCount: 1,
@@ -649,12 +652,20 @@ export class M27RealtimeController {
         autoGainControl: true,
       },
     });
+    if (mySeq !== this.startSeq) {
+      stream.getTracks().forEach((t) => t.stop());
+      return;
+    }
     this.stream = stream;
     try {
       const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       this.ctx = new Ctor({ latencyHint: 'interactive' });
       if (this.ctx.state === 'suspended') {
         await this.ctx.resume();
+      }
+      if (mySeq !== this.startSeq) {
+        this.releaseCaptureResources();
+        return;
       }
 
       this.sessionId = `rt_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;

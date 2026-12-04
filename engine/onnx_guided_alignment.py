@@ -233,6 +233,295 @@ def _viterbi_guided_align_v2(
     return out_spans, total_score / float(max(1, t_len))
 
 
+# Diphthong decomposition & per-language narrow allophone classes for 252-vocab Vox2Align-M33.
+# Training shards (`strict_narrow_clean_v1`) use split diphthongs and strict narrow allophones
+# (e.g. ZH `ä/u/i/y`, EN `ɹ̠ꟹ/ʃꟹ/tʃꟹʰ/dʒꟹ/ɐ/ɾ/ɫ/t̚/ʔ`, JA `ä/e̞/o̞/ɯ̈ᵝ/ɯ̟ᵝ/ɰᵝ`, KO `ɐ/e̞/ɦ/ɲ`).
+# At Viterbi time, each target phone emits `logsumexp` over its active narrow allophone IDs.
+_M33_DIPHTHONG_SPLIT: Dict[str, Tuple[str, str]] = {
+    "aɪ": ("a", "ɪ"),
+    "aʊ": ("a", "ʊ"),
+    "ɑʊ": ("ɑ", "ʊ"),
+    "eɪ": ("e", "ɪ"),
+    "oʊ": ("o", "ʊ"),
+    "ɔɪ": ("ɔ", "ɪ"),
+}
+
+_M33_ALLO_BY_LANG: Dict[str, Dict[str, Tuple[str, ...]]] = {
+    "zh": {
+        "a": ("a", "ä"),
+        "ɑ": ("ɑ", "a", "ä"),
+        "w": ("u", "w", "ʊ"),
+        "j": ("i", "j", "ɪ"),
+        "ɥ": ("y", "ɥ", "i"),
+        "ʋ̩": ("u", "ʋ̩"),
+        "ɚ": ("ə", "ɚ", "ɻ", "ɝ"),
+        "æ": ("ɛ", "a", "æ"),
+        "ə": ("ə", "ɤ"),
+        "ɤ": ("ɤ", "ə"),
+        "e": ("e", "ɛ"),
+        "ɛ": ("ɛ", "e"),
+        "o": ("o", "ʊ", "ɔ"),
+        "ʊ": ("ʊ", "u", "o"),
+        "i": ("i", "ɪ", "j"),
+        "u": ("u", "ʊ"),
+        "ɹ̩": ("ɹ̩", "ɻ̍", "ɨ"),
+        "ɻ̍": ("ɻ̍", "ɹ̩", "ɻ"),
+    },
+    "en": {
+        "ɹ": ("ɹ̠ꟹ", "ɹ̠̊ꟹ", "ɹ", "ɝ", "ɚ"),
+        "ʃ": ("ʃꟹ", "ʃ"),
+        "ʒ": ("ʒꟹ", "ʒ"),
+        "tʃ": ("tʃꟹ", "tʃꟹʰ", "tʃ", "tʃʰ"),
+        "dʒ": ("dʒꟹ", "dʒ"),
+        "ʌ": ("ɐ", "ʌ", "ə"),
+        "ə": ("ə", "ɨ", "ɐ", "ɪ"),
+        "ɪ": ("ɪ", "ɨ", "i"),
+        "i": ("i", "ɪ", "ɨ"),
+        "u": ("u", "ʉ", "ʊ"),
+        "ɑ": ("ɑ", "a", "ɔ"),
+        "ɔ": ("ɔ", "ɑ", "o"),
+        "ɝ": ("ɝ", "ɚ", "ɹ̠ꟹ"),
+        "ɚ": ("ɚ", "ɝ", "ə", "ɹ̠ꟹ"),
+        "t": ("t", "tʰ", "t̚", "ɾ", "ʔ", "t̠", "t̠ʰ", "tⁿ", "tˡ"),
+        "tʰ": ("tʰ", "t", "t̚", "ɾ", "ʔ", "t̠ʰ"),
+        "d": ("d", "d̚", "ɾ", "d̥", "d̠", "dⁿ", "dˡ"),
+        "p": ("p", "pʰ", "p̚", "pⁿ"),
+        "pʰ": ("pʰ", "p", "p̚"),
+        "b": ("b", "b̚", "b̥", "bⁿ"),
+        "k": ("k", "kʰ", "k̚"),
+        "kʰ": ("kʰ", "k", "k̚"),
+        "ɡ": ("ɡ", "ɡ̚", "ɡ̥"),
+        "l": ("l", "ɫ", "ɫ̩"),
+        "h": ("h", "ɦ"),
+        "n": ("n", "n̩"),
+        "m": ("m", "m̩"),
+        "a": ("a", "ɑ", "æ", "ɐ"),
+        "e": ("e", "ɛ"),
+        "o": ("o", "ɔ", "ʊ"),
+    },
+    "ja": {
+        "a": ("ä", "a"),
+        "e": ("e̞", "e"),
+        "o": ("o̞", "o"),
+        "u": ("ɯ̈ᵝ", "ɯ̟ᵝ", "ɯ̥̈ᵝ", "ɯ̟̥ᵝ", "ɯ", "u"),
+        "ɯ": ("ɯ̈ᵝ", "ɯ̟ᵝ", "ɯ̥̈ᵝ", "ɯ̟̥ᵝ", "ɯ", "u"),
+        "ɯ̈ᵝ": ("ɯ̈ᵝ", "ɯ̟ᵝ", "ɯ̥̈ᵝ", "ɯ̟̥ᵝ", "ɯ"),
+        "i": ("i", "i̥"),
+        "w": ("ɰᵝ", "w"),
+        "n": ("n", "ɲ", "ɴ", "ɰ̃", "ŋ", "m"),
+        "ɴ": ("ɴ", "ɰ̃", "n", "ŋ", "m"),
+        "k": ("k", "kʲ", "k̚"),
+        "ɡ": ("ɡ", "ɡʲ"),
+        "t": ("t", "t̚"),
+        "p": ("p", "pʲ", "p̚"),
+        "b": ("b", "bʲ"),
+        "m": ("m", "mʲ"),
+        "ɾ": ("ɾ", "ɾʲ"),
+        "h": ("h", "ç", "ɸ"),
+        "z": ("z", "dz", "ʑ", "dʑ"),
+        "s": ("s", "ɕ"),
+        "tɕ": ("tɕ", "dʑ"),
+    },
+    "ko": {
+        "a": ("ɐ", "a"),
+        "e": ("e̞", "e"),
+        "ɛ": ("e̞", "ɛ"),
+        "ʌ": ("ʌ", "ɐ"),
+        "h": ("h", "ɦ", "hʷ", "ç"),
+        "n": ("n", "ɲ"),
+        "s": ("s", "ɕ"),
+        "s͈": ("s͈", "ɕ͈"),
+        "k": ("k", "ɡ", "k̚"),
+        "ɡ": ("ɡ", "k"),
+        "t": ("t", "d", "t̚"),
+        "d": ("d", "t", "ɾ"),
+        "p": ("p", "b", "p̚"),
+        "b": ("b", "p"),
+        "tɕ": ("tɕ", "dʑ"),
+        "dʑ": ("dʑ", "tɕ"),
+        "l": ("l", "ɾ"),
+        "ɾ": ("ɾ", "l"),
+    },
+}
+
+
+def _expand_m33_allophone_groups(
+    syl_groups: Sequence[Dict[str, Any]],
+    vocab_size: int,
+    *,
+    allow_diphthong_split: bool = True,
+) -> Tuple[List[List[int]], List[bool], List[Tuple[int, int]]]:
+    """Expand canonical syllable groups into HMM allophone-ID groups for 252-vocab M33 alignment.
+
+    Returns `(hmm_pid_groups, hmm_opt_sil_after, phone_to_hmm_range)` where `phone_to_hmm_range[i]`
+    gives the half-open `[start, end)` indices in `hmm_pid_groups` belonging to the `i`-th canonical
+    phone (length 2 for split diphthongs, length 1 otherwise).
+    """
+    vpack = _load_m33_align_vocab()
+    sym_to_id: Dict[str, int] = {}
+    if vpack is not None:
+        m33_vocab, _ = vpack
+        for idx, sym in enumerate(m33_vocab):
+            if idx < vocab_size:
+                sym_to_id[str(sym)] = idx
+                sym_to_id[unicodedata.normalize("NFC", str(sym))] = idx
+
+    def _resolve_ids(syms: Sequence[str], fallback_pid: int) -> List[int]:
+        ids: List[int] = []
+        for s in syms:
+            pid = sym_to_id.get(s)
+            if pid is None:
+                pid = sym_to_id.get(unicodedata.normalize("NFC", s))
+            if pid is not None and V2_SIL_ID < pid < vocab_size and pid not in ids:
+                ids.append(pid)
+        if not ids and V2_SIL_ID < fallback_pid < vocab_size:
+            ids.append(int(fallback_pid))
+        return ids
+
+    hmm_groups: List[List[int]] = []
+    hmm_opt_sil: List[bool] = []
+    phone_ranges: List[Tuple[int, int]] = []
+
+    for sg in syl_groups:
+        lg = str(sg.get("lang", "auto")).lower()
+        allo_tbl = _M33_ALLO_BY_LANG.get(lg, {})
+        ipas = sg["ipas"]
+        pids = sg["pids"]
+        n_sg = len(pids)
+        for p_idx, (sym, pid) in enumerate(zip(ipas, pids)):
+            is_last_in_syl = p_idx == n_sg - 1
+            h_start = len(hmm_groups)
+            if allow_diphthong_split and sym in _M33_DIPHTHONG_SPLIT:
+                part_a, part_b = _M33_DIPHTHONG_SPLIT[sym]
+                ga = _resolve_ids(allo_tbl.get(part_a, (part_a,)), pid)
+                gb = _resolve_ids(allo_tbl.get(part_b, (part_b,)), pid)
+                if ga and gb:
+                    hmm_groups.append(ga)
+                    hmm_opt_sil.append(False)
+                    hmm_groups.append(gb)
+                    hmm_opt_sil.append(is_last_in_syl)
+                    phone_ranges.append((h_start, len(hmm_groups)))
+                    continue
+            allo_syms = allo_tbl.get(sym)
+            grp = _resolve_ids(allo_syms, pid) if allo_syms else [int(pid)]
+            hmm_groups.append(grp)
+            hmm_opt_sil.append(is_last_in_syl)
+            phone_ranges.append((h_start, len(hmm_groups)))
+
+    return hmm_groups, hmm_opt_sil, phone_ranges
+
+
+def _viterbi_guided_align_m33(
+    frame_log_probs: np.ndarray,
+    pid_groups: Sequence[Sequence[int]],
+    *,
+    optional_sil_after: Optional[Sequence[bool]] = None,
+    hop_sec: float = 0.02,
+) -> Tuple[List[Tuple[float, float, int, float]], float]:
+    """Pure frame-log-prob monotonic Viterbi with allophone-class LogSumExp emissions for M33.
+
+    Matches `train_vox2align_m33.py` evaluation (pure `1.0 * frame_log_probs`, zero CTC-spike
+    distortion and zero `sp_p_eff` silence-crushing bias).
+    """
+    t_len, _ = frame_log_probs.shape
+    n_ph = len(pid_groups)
+    if n_ph == 0 or t_len == 0:
+        return [], -99.0
+
+    flp64 = frame_log_probs.astype(np.float64)
+    grp_em = np.empty((t_len, n_ph), dtype=np.float64)
+    for i, grp in enumerate(pid_groups):
+        if len(grp) == 1:
+            grp_em[:, i] = flp64[:, int(grp[0])]
+        else:
+            sub = flp64[:, list(grp)]
+            m = np.max(sub, axis=1, keepdims=True)
+            grp_em[:, i] = m[:, 0] + np.log(np.sum(np.exp(sub - m), axis=1))
+    sil_em = flp64[:, V2_SIL_ID]
+
+    states_phone_idx: List[int] = [-1]
+    for idx in range(n_ph):
+        states_phone_idx.append(idx)
+        allow_sil = (idx == n_ph - 1) or (
+            optional_sil_after is not None and idx < len(optional_sil_after) and optional_sil_after[idx]
+        )
+        if allow_sil:
+            states_phone_idx.append(-1)
+
+    s_len = len(states_phone_idx)
+    is_sil_state = np.asarray([p_idx < 0 for p_idx in states_phone_idx], dtype=bool)
+    can_skip = np.zeros(s_len, dtype=bool)
+    for s in range(2, s_len):
+        if is_sil_state[s - 1] and not is_sil_state[s]:
+            can_skip[s] = True
+
+    state_em = np.empty((t_len, s_len), dtype=np.float64)
+    for s, p_idx in enumerate(states_phone_idx):
+        state_em[:, s] = sil_em if p_idx < 0 else grp_em[:, p_idx]
+
+    neg_inf = -1e18
+    dp = np.full((t_len, s_len), neg_inf, dtype=np.float64)
+    bp = np.zeros((t_len, s_len), dtype=np.int32)
+    dp[0, 0] = state_em[0, 0]
+    if s_len > 1:
+        dp[0, 1] = state_em[0, 1]
+
+    s_idx = np.arange(s_len, dtype=np.int32)
+    for t in range(1, t_len):
+        prev = dp[t - 1]
+        best = prev.copy()
+        choice = s_idx.copy()
+        step1 = np.full(s_len, neg_inf, dtype=np.float64)
+        step1[1:] = prev[:-1]
+        m1 = step1 > best
+        best = np.where(m1, step1, best)
+        choice = np.where(m1, s_idx - 1, choice)
+        if s_len > 2:
+            step2 = np.full(s_len, neg_inf, dtype=np.float64)
+            step2[2:] = np.where(can_skip[2:], prev[:-2], neg_inf)
+            m2 = step2 > best
+            best = np.where(m2, step2, best)
+            choice = np.where(m2, s_idx - 2, choice)
+        dp[t] = best + state_em[t]
+        bp[t] = choice
+
+    end_cands = [s_len - 1]
+    if s_len >= 2 and is_sil_state[s_len - 1]:
+        end_cands.append(s_len - 2)
+    cur = max(end_cands, key=lambda c: dp[t_len - 1, c])
+    total_score = float(dp[t_len - 1, cur])
+
+    path = np.zeros(t_len, dtype=np.int32)
+    path[t_len - 1] = cur
+    for t in range(t_len - 1, 0, -1):
+        cur = int(bp[t, cur])
+        path[t - 1] = cur
+
+    spans_by_idx: Dict[int, List[int]] = {}
+    for t in range(t_len):
+        p_idx = states_phone_idx[int(path[t])]
+        if p_idx >= 0:
+            spans_by_idx.setdefault(p_idx, []).append(t)
+
+    out_spans: List[Tuple[float, float, int, float]] = []
+    last_end = 0.0
+    for idx, grp in enumerate(pid_groups):
+        rep_pid = int(grp[0])
+        frames = spans_by_idx.get(idx)
+        if frames:
+            t0, t1 = frames[0], frames[-1] + 1
+            sc = float(np.mean(grp_em[frames, idx]))
+            s_sec, e_sec = t0 * hop_sec, t1 * hop_sec
+            last_end = e_sec
+            out_spans.append((s_sec, e_sec, rep_pid, sc))
+        else:
+            s_sec = last_end
+            e_sec = min(t_len * hop_sec, last_end + hop_sec)
+            last_end = e_sec
+            out_spans.append((s_sec, e_sec, rep_pid, -5.0))
+    return out_spans, total_score / float(max(1, t_len))
+
+
 _SUPPORTED_ALIGN_CHAR_RE = re.compile(r"[A-Za-z\u4e00-\u9fff\u3040-\u30ff\u30fc\uac00-\ud7a3]")
 _KANA_RE = re.compile(r"[\u3040-\u30ff\u30fc]")
 _HANGUL_RUN_RE = re.compile(r"([\uac00-\ud7a3]+)")
@@ -486,7 +775,7 @@ def _text_to_v2_target_hierarchy(
                     if lg == "ja":
                         if raw_p == "r":
                             raw_p = "ɾ"
-                        elif raw_p == "u" and m33_vocab_pack is not None:
+                        elif raw_p in ("u", "ɯ") and m33_vocab_pack is not None:
                             raw_p = "ɯ̈ᵝ"
                         elif raw_p == "N" and m33_vocab_pack is not None:
                             raw_p = "ɴ"
@@ -594,7 +883,28 @@ def decode_guided_alignment(
             mode = "blind"
 
     if mode == "guided" and not alignment_error:
-        spans, align_score = _viterbi_guided_align_v2(frame_lp, ctc_lp, bnd_p[:, 0], sp_p, flat_pids, optional_sil_after=opt_sil)
+        if vocab_sz > len(ALIGN_VOCAB_V2):
+            hmm_groups, hmm_opt_sil, phone_ranges = _expand_m33_allophone_groups(
+                syl_groups, vocab_sz, allow_diphthong_split=True,
+            )
+            if len(hmm_groups) > n_f:
+                hmm_groups, hmm_opt_sil, phone_ranges = _expand_m33_allophone_groups(
+                    syl_groups, vocab_sz, allow_diphthong_split=False,
+                )
+            raw_spans, align_score = _viterbi_guided_align_m33(
+                frame_lp, hmm_groups, optional_sil_after=hmm_opt_sil,
+            )
+            spans = []
+            for p_i, (h0, h1) in enumerate(phone_ranges):
+                sub = raw_spans[h0:h1]
+                s_sec = sub[0][0]
+                e_sec = sub[-1][1]
+                sc_mean = float(np.mean([x[3] for x in sub]))
+                spans.append((s_sec, e_sec, int(flat_pids[p_i]), sc_mean))
+        else:
+            spans, align_score = _viterbi_guided_align_v2(
+                frame_lp, ctc_lp, bnd_p[:, 0], sp_p, flat_pids, optional_sil_after=opt_sil,
+            )
         if strict and (
             not np.isfinite(align_score) or align_score < -1e12 or len(spans) != len(flat_pids)
             or any(end <= start for start, end, _, _ in spans)

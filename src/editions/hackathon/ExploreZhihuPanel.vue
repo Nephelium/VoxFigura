@@ -42,6 +42,7 @@ import { ZHIHU_EXPLORE_KEYWORD_POOL } from './zhihu-keyword-pool.mjs';
 import { createSearchJitterMap, rankAndDiversifyZhihuHits } from './zhihu-search-ranking';
 import * as session from './session';
 import { accessSecret } from './session';
+import { CURATED_NARROW_IPA_DEMO_ID, CURATED_ZHIHU_SHOWCASE } from './curated-zhihu-showcase';
 
 const props = defineProps<{
   selectedSourceIpa: string;
@@ -107,6 +108,16 @@ const searchStatus = ref('');
 const showSearchList = ref(false);
 const lastSearchKeyword = ref('');
 const dailySearch = ref(false);
+
+function applyShowcaseFallback(notice?: string): void {
+  rawSearchHits.value = CURATED_ZHIHU_SHOWCASE;
+  searchJitterMap.value = new Map();
+  lastSearchKeyword.value = '内置严式 IPA 示例（未登录预览）';
+  dailySearch.value = false;
+  searchStatus.value = notice ?? '';
+}
+
+const isCuratedSample = computed(() => Boolean(selectedSource.value?.id.startsWith('curated:')));
 
 const typeLabels = { answer: '回答', article: '文章', question: '问题' };
 const syllableSpeeds = [
@@ -181,6 +192,7 @@ watch(
 );
 
 const sourceLabel = computed(() => {
+  if (isCuratedSample.value) return '内置示例文章（未登录预览）';
   if (fullSource.value) return '本人授权正文';
   const selected = selectedSource.value;
   if (!selected?.summary) return '知乎原文链接';
@@ -630,6 +642,25 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
     const json = await requestZhihu(`/api/zhihu/search?q=${encodeURIComponent(q)}`, undefined, ctrl.signal);
     if (seq !== sourceSequence || ctrl.signal.aborted) return;
     const hits = readZhihuHits(json);
+    const unauthenticated =
+      json.code === 'NO_SECRET' ||
+      json.code === 'CLI_AUTH_REQUIRED' ||
+      json.code === 'CLI_UNAVAILABLE' ||
+      (!json.ok && !accessSecret.value.trim());
+    if (!hits.length && unauthenticated) {
+      applyShowcaseFallback(
+        daily
+          ? ''
+          : '当前尚未登录知乎，已展示内置严式音标示例文章与精选问答供直接试听；点击右上角「连接配置」接入凭据即可实时检索知乎。',
+      );
+      if (daily) {
+        showSearchList.value = false;
+        void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
+      } else {
+        session.exploreKanshanText.value = '已展示内置严式音标示例文章，左键点框内音标听音，或从左到右划选裸音标 tɕʰy̯ɛn³⁵ 即刻试听。';
+      }
+      return;
+    }
     searchStatus.value = json.ok
       ? hits.length
         ? ''
@@ -648,7 +679,17 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
     }
     if (!daily) session.exploreKanshanText.value = searchStatus.value || `找到 ${searchHits.value.length} 条知乎讨论。`;
   } catch {
-    if (seq === sourceSequence && !ctrl.signal.aborted) searchStatus.value = zhihuError(undefined);
+    if (seq === sourceSequence && !ctrl.signal.aborted) {
+      if (!accessSecret.value.trim()) {
+        applyShowcaseFallback(daily ? '' : '当前尚未登录知乎，已展示内置严式音标示例文章供直接试听体验。');
+        if (daily) {
+          showSearchList.value = false;
+          void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
+        }
+      } else {
+        searchStatus.value = zhihuError(undefined);
+      }
+    }
   } finally {
     if (searchAbort === ctrl) {
       searching.value = false;
@@ -677,6 +718,14 @@ async function runRandomQuestion(): Promise<void> {
     const result = await requestZhihu('/api/zhihu/random', { authors: { preferred, blocked }, keywords }, ctrl.signal);
     if (seq !== sourceSequence || ctrl.signal.aborted) return;
     const hits = hasBlockedKeyword(result.keyword ?? '', preferences.value.keywords.blocked) ? [] : readZhihuHits(result);
+    if (!hits.length && (result.code === 'NO_SECRET' || (!result.ok && __APP_STATIC_WEB__ && !accessSecret.value.trim()))) {
+      applyShowcaseFallback(
+        '当前未填写知乎 Access Secret，已展示内置精选语音学问答供试听对比；点击右上角「连接配置」填入凭据（即将支持知乎 OAuth 一键登录）即可实时随机漫游。',
+      );
+      showSearchList.value = true;
+      session.exploreKanshanText.value = '已展示内置精选语音学问答，点击条目或音标即可体验。';
+      return;
+    }
     if (hits.length) {
       searchQuery.value = result.keyword ?? '';
       lastSearchKeyword.value = searchQuery.value;
@@ -892,6 +941,18 @@ function isDirectMarkIpa(cleaned: string, rawQuote = cleaned): boolean {
   return true;
 }
 
+let readerDragActive = false;
+
+function onReaderMousedown(event: MouseEvent): void {
+  if (event.button === 0) readerDragActive = true;
+}
+
+function onWindowReaderMouseup(event: MouseEvent): void {
+  if (!readerDragActive) return;
+  readerDragActive = false;
+  onReaderMouseup(event);
+}
+
 function onReaderMouseup(event: MouseEvent): void {
   if (event.button !== 0) return;
   const sel = window.getSelection();
@@ -902,7 +963,9 @@ function onReaderMouseup(event: MouseEvent): void {
   }
   const range = sel.getRangeAt(0);
   const text = range.toString();
-  const quote = text.trim();
+  const leadPad = text.match(/^[，。；：、（）「」『』“”"'《》\s]+/u)?.[0].length ?? 0;
+  const trailPad = text.match(/[，。；：、（）「」『』“”"'《》\s]+$/u)?.[0].length ?? 0;
+  const quote = leadPad >= text.length - trailPad ? '' : text.slice(leadPad, text.length - trailPad);
   if (!quote || quote.length > 124) {
     pendingSelection.value = null;
     return;
@@ -911,7 +974,7 @@ function onReaderMouseup(event: MouseEvent): void {
     pendingSelection.value = null;
     return;
   }
-  const start = readerOffset(range) + text.length - text.trimStart().length;
+  const start = readerOffset(range) + leadPad;
   const cleaned = quote.replace(/^(?:\[|\/{1,2})|(?:\]|\/{1,2})$/g, '').trim();
   if (isDirectMarkIpa(cleaned, quote)) {
     sel.removeAllRanges();
@@ -1145,6 +1208,13 @@ watch(confirmModelAnalysis, async (open) => {
 onMounted(() => {
   window.addEventListener('pointerdown', onWindowPointerDown);
   window.addEventListener('keydown', onWindowKeydown);
+  window.addEventListener('mouseup', onWindowReaderMouseup);
+  if (!accessSecret.value.trim()) {
+    applyShowcaseFallback();
+    showSearchList.value = false;
+    void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
+    if (__APP_STATIC_WEB__) return;
+  }
   const today = new Date();
   const day = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000;
   const dailyKeywords = ZHIHU_EXPLORE_KEYWORD_POOL.filter(
@@ -1156,6 +1226,7 @@ onMounted(() => {
 onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onWindowPointerDown);
   window.removeEventListener('keydown', onWindowKeydown);
+  window.removeEventListener('mouseup', onWindowReaderMouseup);
   closePreferences();
   closeConnection();
   searchAbort?.abort();
@@ -1358,7 +1429,7 @@ defineExpose({
       <p v-else-if="quotaError" class="author-pref-note quota-error" role="status">{{ quotaError }}</p>
 
       <div class="cred-help-row">
-        <span class="muted">登录知乎开放平台创建 Access Secret，应用后可用本人正文、问题回答和知乎直答。</span>
+        <span class="muted">即将支持知乎 OAuth 一键登录，当前可先填个人 Access Secret，或直接试听内置精选问答。</span>
         <a class="ed-ext-link" href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">
           <span>个人中心</span>
           <IconSvg name="external-link" :size="10" />
@@ -1469,9 +1540,13 @@ defineExpose({
               rel="noopener noreferrer"
               class="ed-ext-link"
             >
-              <span>去知乎读原文</span>
+              <span>{{ selectedSource?.id === CURATED_NARROW_IPA_DEMO_ID ? '去知乎搜相关讨论' : '去知乎读原文' }}</span>
               <IconSvg name="external-link" :size="11" />
             </a>
+          </div>
+          <div v-if="isCuratedSample" class="curated-sample-banner">
+            <IconSvg name="info" :size="12" />
+            <span>未登录内置示例文章 · 方框音标已自动识别；文末未加框裸音标（如 tɕʰy̯ɛn³⁵）从左到右拖选松手即可变按钮播放</span>
           </div>
           <div class="q-title selectable">
             {{
@@ -1718,7 +1793,7 @@ defineExpose({
               tabindex="0"
               aria-label="正文标注"
               v-html="sourceHtml"
-              @mouseup="onReaderMouseup"
+              @mousedown="onReaderMousedown"
               @keydown="onReaderKey"
               @click="applySourceSound"
               @contextmenu="onReaderContextMenu"
@@ -1726,7 +1801,11 @@ defineExpose({
           </template>
           <p v-if="readingSource" class="muted ed-footnote" role="status">正在读取知乎开放平台…</p>
           <p v-else-if="!fullSource && !sourceMessage" class="muted ed-footnote">
-            {{ selectedSource?.summary ? '左键点击音标试听，右键音标设为对比音 B；划选可复制或标音。' : '点击「去知乎读原文」可阅读此链接。' }}
+            {{
+              selectedSource?.summary
+                ? '带框音标已自动识别（左键听音 A，右键设为对比音 B）；未识别裸音标从左到右拖选松手，立刻变按钮并播放。'
+                : '点击「去知乎读原文」可阅读此链接。'
+            }}
           </p>
           <div v-if="sourceMessage" class="muted ed-footnote" role="status">{{ sourceMessage }}</div>
         </template>
@@ -2232,12 +2311,26 @@ defineExpose({
   box-shadow: inset 0 -2px 0 var(--violet);
 }
 
+.curated-sample-banner {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 5px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--panel-border));
+  background: color-mix(in srgb, var(--selected) 48%, var(--panel));
+  color: var(--text);
+  font-size: 0.8125rem;
+  line-height: 1.42;
+}
+
 .ans-quote {
   font-size: 1.041667rem;
   line-height: 1.68;
   color: var(--text);
   padding-left: 10px;
   border-left: 2.5px solid var(--accent);
+  white-space: pre-line;
 }
 
 .ans-body-rich {

@@ -50,9 +50,9 @@ export const LOCAL_MODEL_SPECS: readonly LocalModelSpec[] = [
     precision: 'ONNX',
     role: '多语种 252 词表严式窄标 IPA 音素边界对齐、无文本盲测标音与静音门控',
     pipelineStage: '252 严式 IPA 对齐',
-    cpuLatencyMs: 50.44,
-    trainSteps: '10L Conformer 24,000 步（98.50 h 严格窄标 · 零唱歌）',
-    bestMetric: '引导/盲测 80.53% / 80.41% · TIMIT MAE 8.33 ms（中位数 0.0 ms）',
+    cpuLatencyMs: 34.18,
+    trainSteps: '10L Conformer v3_robust（105.72 h 严格窄标 + 房噪鲁棒 · 零唱歌）',
+    bestMetric: 'AISHELL-3 11.6 ms (93.8%) · TIMIT MAE 8.22 ms · 房噪 sp 0.0002',
     webModules: '声道重建原文对齐与 TextGrid · 发声调音台原文对齐 · 录音切音准备',
   },
   {
@@ -163,16 +163,16 @@ export const SELF_TRAINED_MODEL_TOTALS = {
 } as const;
 
 export const MODEL_TRAINING_REPORT_META = {
-  version: '技术报告 · Core 1.0.0 M33 (2026-12-04)',
+  version: '技术报告 · Core 1.0.0 M33 (2026-12-05)',
   suiteName: 'VoxFigura Core 1.0.0（M33 · 24 kHz 网页端上线自研 7 模体系）',
   geometryStandard:
     'VocalTractLab 2.4 原生 R21 20 维声道（含独立舌根 TRX / TRY 与喉高 LH）+ G2019 13 维声源（含 DP / SKEW / REG / ASP_G / ASP_TILT / SHIM）+ 外置 20–1200 Hz 宽音域对数 F0；50 Hz 神经帧率、200 Hz 物理声管步长、24 kHz 神经直出与 48 kHz 工程整数采样重采样',
   hardwareEnv:
     '单卡 NVIDIA GeForce RTX 5090 Laptop GPU (24 GB VRAM) · Python 3.11 · PyTorch + CUDA · 网页后端纯 ONNX Runtime（零 PyTorch 运行时依赖）',
   cpuBenchmarkProtocol:
-    '纯 ONNX Runtime（CPUExecutionProvider，intra_op=4 / inter_op=1，ORT_ENABLE_ALL）统一实测当前线上 .cache/custom-models/m33_v1/*.onnx 标准 3.0 s / 150 帧（Text2Prosody 取 40 音素）纯前向中位耗时：Vox2Tract-Lite 34.07 ms、Vox2Align-Lite v2 50.44 ms、Tract2Vox-Lite V5 38.66 ms、Vox2Spk-Lite 5.44 ms、IPA2Tract-Lite v4 55.09 ms、Text2Prosody-Lite v3 7.30 ms、Tract2Area-Proxy v2 1.69 ms；其中 Tract2Vox-Lite V5 含 GlottisNSF24kV5 谐波激励、100 Hz iSTFT 与纯时域因果最小相位 FIR 滤波的 3.0 s 全链路端到端 CPU 耗时为 110.78 ms（导出校验单线程 142.22 ms，对比基准 152.2 ms，约 20× 实时）。',
+    '纯 ONNX Runtime（CPUExecutionProvider，intra_op=4 / inter_op=1，ORT_ENABLE_ALL）统一实测当前线上 .cache/custom-models/m33_v1/*.onnx 标准 3.0 s / 150 帧（Text2Prosody 取 40 音素）纯前向中位耗时：Vox2Tract-Lite 34.07 ms、Vox2Align-Lite v2 (v3_robust) 34.18 ms、Tract2Vox-Lite V5 38.66 ms、Vox2Spk-Lite 5.44 ms、IPA2Tract-Lite v4 55.09 ms、Text2Prosody-Lite v3 7.30 ms、Tract2Area-Proxy v2 1.69 ms；其中 Tract2Vox-Lite V5 含 GlottisNSF24kV5 谐波激励、100 Hz iSTFT 与纯时域因果最小相位 FIR 滤波的 3.0 s 全链路端到端 CPU 耗时为 110.78 ms（导出校验单线程 142.22 ms，对比基准 152.2 ms，约 20× 实时）。',
   updatedNote:
-    '本报告严格对应当前网页端已上线的 7 项自研纯 ONNX 模型（合计 77,669,998 ≈ 77.67 M 参数、149.20 MiB FP16s，零 PyTorch 依赖）：打通 33 维 M33 解耦物理控制、252 词表严式窄标 IPA 对齐、8 语种长音韵律、Xu Yi 3 阶临界阻尼 qTA 构音规划与最新上线的 Tract2Vox-Lite V5-Hybrid-TD-FIR 24 kHz 混合时域声码器（以 100 Hz 复数谐波 Vocos 搭配纯时域因果最小相位 FIR 噪声滤波彻底消除 STFT 水声金属感与停顿底噪）。',
+    '本报告严格对应当前网页端已上线的 7 项自研纯 ONNX 模型（合计 77,669,998 ≈ 77.67 M 参数、149.20 MiB FP16s，零 PyTorch 依赖）：打通 33 维 M33 解耦物理控制、252 词表严式窄标抗房噪 IPA 对齐（v3_robust）、8 语种长音韵律、Xu Yi 3 阶临界阻尼 qTA 构音规划与 Tract2Vox-Lite V5-Hybrid-TD-FIR 24 kHz 混合时域声码器（以 100 Hz 复数谐波 Vocos 搭配纯时域因果最小相位 FIR 噪声滤波彻底消除 STFT 水声金属感与停顿底噪）。',
 } as const;
 
 export interface ModelZooRow {
@@ -203,9 +203,9 @@ export const FULL_MODEL_ZOO: readonly ModelZooRow[] = [
     arch: '169D Stem + lang_emb(10) + 10×Conformer-256 (heads=4, k=31) + 2×ConvNeXt1D + 6 头',
     params: '19.29 M',
     weightSize: '37.10 MiB (FP16s)',
-    schedule: '24,000 步（98.50 h 严格窄标）',
+    schedule: 'v3_robust（105.72 h 严格窄标 + 非对称房噪/静音抑制精训）',
     webUsage: '声道重建原文对齐与 TextGrid 导出、发声调音台原文对齐、录音切音',
-    metrics: '引导 80.53% / 盲测 80.41% · 语种 99.76% · 32D F1 0.8699 · TIMIT MAE 8.33 ms · ORT 50.44 ms',
+    metrics: '引导 80.7% / 盲测 80.4% · 语种 99.6% · TIMIT MAE 8.22 ms · AISHELL-3 11.6 ms · 房噪 sp 0.0002 · ORT 34.18 ms',
   },
   {
     name: 'Tract2Vox-Lite (V5-Hybrid-TD-FIR 24k)',
@@ -384,7 +384,7 @@ export const MODEL_ARCHITECTURE_CARDS: readonly ModelArchCard[] = [
       { label: '10×Conformer-256 + 2×ConvNeXt1D', detail: 'heads=4, conv_k=31, GN=8 建模长程音系上下文与邻音协同过渡', accent: true },
       { label: '6 路多任务对齐输出头', detail: 'phone_frame(252)、phone_ctc(252)、feat32(32)、bnd(2: 音素/音节)、speech(1)、lang(10)' },
     ],
-    designNote: '训练语料经 strict_narrow_clean_v1 清洗剔除歌唱、搭嘴音与异常边界后保留 98.50 h，在 TIMIT 上实现 8.33 ms 均值、0.0 ms 中位边界误差。',
+    designNote: '在 strict_narrow_clean_v1 基础上增补 7,053 条 8 门控 AISHELL-3 连续普通话（总计 105.72 h，零唱歌），并经 50/50 非对称长静音彩色房噪增广精训（v3_robust），配合 4 语种同位音类 LogSumExp 纯帧后验 Viterbi：TIMIT 边界 MAE 8.22 ms（中位数 0.0 ms）、AISHELL-3 实测 11.6 ms（≤40 ms 占 93.8%）、+0.8 s −36 dB 房噪误报 sp 降至 0.0002。',
   },
   {
     id: 'tract2vox-v5',
@@ -690,12 +690,12 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     notes: '用 24 kHz 神经声码器反向生成高自然度波形弥合 VTL 合成音色与真实人声分布差',
   },
   {
-    name: 'vox2align_m33_shards_v2_strict（252 严式窄标对齐库）',
+    name: 'vox2align_m33_shards_v2_strict + v3_zh_extra（252 严式窄标抗房噪对齐库）',
     category: '派生任务缓存',
-    scale: '训 98.50 h / 验 11.21 h（7 语种，零唱歌）',
-    durationOrSpk: 'ja 24.28h · ko 23.72h · world 19.46h · en 16.92h · zh 8.26h · ar 3.75h · fa 2.11h',
-    usedBy: 'Vox2Align-Lite v2 / Text2Prosody-Lite v3 / IPA2Tract-Lite v4',
-    notes: '包含阿拉伯/波斯/日语长音 is_long 标注与英汉塞音持阻闭塞 is_closure 帧级精准标注',
+    scale: '训 105.72 h / 验 11.21 h（7 语种，零唱歌）',
+    durationOrSpk: 'ja 24.28h · ko 23.72h · world 19.46h · en 16.92h · zh 15.48h · ar 3.75h · fa 2.11h',
+    usedBy: 'Vox2Align-Lite v2 (v3_robust) / Text2Prosody-Lite v3 / IPA2Tract-Lite v4',
+    notes: '在 strict_narrow_clean_v1 基础上扩充 +7.22 h（7,053 条）8 门控严格质检 AISHELL-3 连续普通话与 50/50 非对称长静音房噪增广，含阿/波/日长音 is_long 与英汉塞音持阻闭塞 is_closure 精准标注',
   },
 ];
 
@@ -735,9 +735,9 @@ export const TRAINING_CURVES = {
     },
     {
       id: 'vox2align',
-      label: 'Vox2Align-Lite v2 (24k 联合对齐损失)',
-      steps: [50, 1850, 3700, 5550, 7400, 9250, 11100, 12900, 14750, 16600, 18450, 20300, 22150, 24000],
-      values: [13.115, 2.804, 2.338, 1.905, 1.803, 1.637, 1.422, 1.507, 1.543, 1.405, 1.374, 1.173, 1.411, 1.316],
+      label: 'Vox2Align-Lite v2 v3_robust (16k 抗房噪精训损失 · 房噪 sp=0.0002)',
+      steps: [50, 1300, 2500, 3750, 4950, 6200, 7400, 8650, 9850, 11100, 12300, 13550, 14750, 16000],
+      values: [1.286, 1.138, 1.165, 1.057, 1.102, 1.181, 1.148, 0.938, 1.196, 0.951, 1.206, 0.959, 0.963, 1.074],
       unit: 'CE+CTC+32D',
     },
     {
@@ -890,6 +890,7 @@ export const TRAINING_CURVES = {
     { name: 'Tract2Vox V5 JVS 声纹余弦 ↑', value: 0.8539, target: 'Step 0: 0.8451', status: '全线最优' },
     { name: 'Tract2Vox V5 ORT 端到端相关性 ↑', value: 0.999999, target: 'T=150 MAE 6.1e-5', status: '通过' },
     { name: 'Tract2Area 6 区 R² 均值 ↑', value: 0.99805, target: '≥ 0.995', status: '通过' },
+    { name: 'Vox2Align v3_robust 房噪误报 (sp_fp) ↓', value: 0.0002, target: '≤ 0.010', status: '通过' },
   ],
 
   /** Compatibility alias for tests or charts referencing prior property keys */
@@ -1004,14 +1005,16 @@ export const RETRAINING_RECIPES: readonly RetrainingRecipe[] = [
     targetModels: 'Vox2Align-Lite v2 (19.29M) + Text2Prosody-Lite v3 (6.37M) + IPA2Tract-Lite v4 (11.11M)',
     corpusReq: '16 kHz 单声道 WAV + 严格窄标音素序列 / TextGrid；单卡 16–24 GB VRAM 即可按流水线顺序完成训练与 ONNX 导出。',
     steps: [
-      '运行 strict_narrow 队列按依赖顺序先后训练 Vox2Align-Lite v2 与 Text2Prosody-Lite v3，同步自动导出 FP16s ONNX 并检验 ORT 数值一致性。',
+      '运行 prep_aishell3_v3_extra_shards.py 打包 8 门控严格质检 AISHELL-3 增量普通话分片，随后执行 train_vox2align_m33.py --robust-sil-aug（50/50 非对称长静音彩色房噪增广，16,000 步）与 Text2Prosody-Lite v3 训练，自动导出 FP16s ONNX 并检验 ORT 数值一致性。',
       '以冻结 Tract2Area-Proxy v2 预构建 4 维塞音微相位缓存与最小截面积闭塞库（canonical_m33_poses_narrow.json），训练 IPA2Tract-Lite v4（28,000 步）。',
       '将新导出的 .onnx 与伴生 JSON 放入目标目录，在「设置 → 声学引擎与模型」执行单槽换模或目录扫盘挂载。',
     ],
-    commands: `# 1. 顺序训练 252 严式对齐与 8 语种长音韵律并自动导出 ONNX
-python -B experiments/m33_v2/run_phase3_strict_narrow_queue.py --align-steps 24000 --prosody-steps 36000 --skip-ipa2tract
+    commands: `# 1. 扩充 8 门控 AISHELL-3 窄标分片并精训抗房噪 Vox2Align-Lite v2 (v3_robust)
+python -B experiments/m33_v2/prep_aishell3_v3_extra_shards.py
+python -B experiments/m33_v2/train_vox2align_m33.py --robust-sil-aug --steps 16000 --lr 1.2e-4
 
-# 2. 训练 IPA2Tract-Lite v4 (3阶临界阻尼 qTA + 4维塞音微相位 + 最小截面积守卫)
+# 2. 训练 8 语种长音韵律与 IPA2Tract-Lite v4 (3阶临界阻尼 qTA + 4维塞音微相位 + 最小截面积守卫)
+python -B experiments/m33_v2/train_text2prosody_m33.py --steps 36000
 python -B experiments/m33_v2/train_ipa2tract_m33_v4.py --steps 28000 --batch-size 48 --eval-every 2000`,
   },
   {
@@ -1139,7 +1142,7 @@ export function buildTrainingReportMarkdown(): string {
     `- **Tract2Vox-Lite V5-Hybrid-TD-FIR**：16,000 步收官实现未见 JVS 验证 \`val_mel_24k=${v5.valMel24k}\`、\`WavLM-L24=${v5.valWavlmL24}\`、\`WavLM-L6=${v5.valWavlmL6}\`、\`val_spk_cos=${v5.valSpkCos}\`、\`val_cycle_m33=${v5.valCycleM33}\`；相对上代 \`legacy_v3\`，女/男/英语导览 LSD 分别降至 \`${v5.spkALsdAfter} / ${v5.spkBLsdAfter} / ${v5.enLsdAfter} dB\`，耳语/清化停顿 SNR 升至 \`${v5.whisperSnrAfter} / ${v5.voicelessSnrAfter} dB\`，零样本跨声 VC 相似度由 \`${v5.vcABBefore} / ${v5.vcBABefore}\` 跃升至 \`${v5.vcABAfter} / ${v5.vcBAAfter}\`，9 条真人 VoQS 闭环重合成 STOI 均值由 \`${v5.realVoqsBefore}\` 升至 \`${v5.realVoqsAfter}\`，ONNX 端到端波形相关性 \`${v5.e2eCorr}\`。`,
     `- **IPA2Tract-Lite v4**：\`val_mae33=${iv4.v4Mae33}\`（较 Xu Yi qTA 基线 \`${iv4.qtaBaselineMae33}\` 降低 \`${iv4.gainPct}%\`），闭塞期 6 区误差 \`${iv4.valClosureAreaCm2} cm²\`、口腔闭塞中位截面积 \`${iv4.valClosureOralMedCm2} cm²\`、清音 RA 中位 \`${iv4.valUnvoicedRaMed}\`。`,
     `- **Text2Prosody-Lite v3**：8 语种对齐验证 \`val_score=2.8494\`，日语时长/F0 相关性 \`17.84 ms / r=0.8866\`（东京 HTS 重音 \`100.0%\`），中文 \`22.31 ms / r=0.7653\`，阿拉伯语/波斯语长音 \`is_long\` 相关性 \`0.6838 / 0.6922\`。`,
-    `- **Vox2Align-Lite v2**：98.50 h 严格窄标 252 词表引导准确率 \`80.53%\`、盲测 \`80.41%\`、32 维特征 F1 \`0.8699\`、TIMIT 边界 MAE \`8.33 ms\`（中位数 \`0.0 ms\`）。`,
+    `- **Vox2Align-Lite v2 (v3_robust)**：105.72 h 严格窄标 + 非对称房噪增广 252 词表引导准确率 \`80.68%\`、盲测 \`80.45%\`、语种 \`99.58%\`、32 维特征 F1 \`0.8715\`、TIMIT 边界 MAE \`8.22 ms\`（中位数 \`0.0 ms\`）、AISHELL-3 实测 \`11.6 ms\`（\`<=40 ms\` 占 \`93.8%\`）、+0.8 s \`-36 dB\` 房噪误报 \`0.0002\`（起音 \`9.0 ms\` / 收音 \`12.7 ms\`）。`,
     '',
     '### 生理与声学门禁指标汇总',
     '',

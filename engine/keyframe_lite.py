@@ -1,6 +1,7 @@
 """Project-local IPA2Tract-Lite inference for the 111-channel / 50 Hz trajectory adapter."""
 from __future__ import annotations
 
+import math
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
@@ -33,6 +34,7 @@ from validation import (
     TRACT19_JD2_NAMES,
     is_finite_number,
     out_of_range_error,
+    positive_scalar_error,
     validate_glottis_frames,
     validate_pose_target_or_delta,
     validate_positive_series,
@@ -42,10 +44,8 @@ from validation import (
     validation_error,
 )
 
-_MODELS_LOCK = threading.Lock()
 _BANK_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
-_CACHED_MODELS = None
 _CACHED_BANK = None
 _CACHED_BANK_KEY = None
 
@@ -390,7 +390,7 @@ def raised_cosine_bell(length: int, target_u: float = 0.5) -> np.ndarray:
         return np.ones(1, dtype=np.float64)
     if length == 2:
         u0 = float(np.clip(target_u, 0.0, 1.0))
-        w = np.array([1.0 - 0.5 * u0, 0.5 + 0.5 * u0], dtype=np.float64) if u0 >= 0.5 else np.array([1.0 - 0.5 * u0, 0.5 + 0.5 * u0], dtype=np.float64)
+        w = np.array([1.0 - 0.5 * u0, 0.5 + 0.5 * u0], dtype=np.float64)
         return w / float(np.max(w))
     u = np.linspace(0.0, 1.0, length, dtype=np.float64)
     eps = 0.5 / float(length - 1)
@@ -1415,7 +1415,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     if bell_overlays:
         from kf_ipa_synth.m27_contract import M27_MAX, M27_MIN
 
-        delta_full_200 = np.zeros_like(rows_200)
+        if payload.get("synth_mode", "physical") == "physical":
+            delta_full_200 = np.zeros_like(rows_200)
+        else:
+            delta_full_200 = np.zeros_like(rows_200)
         for a, b, u0, parsed_edit, span_idx in bell_overlays:
             bell = raised_cosine_bell(b - a, u0)
             peak_abs = a + int(np.argmax(bell))
@@ -1593,10 +1596,28 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             "_m33_50hz_voiced": voiced_50_final,
         }
 
+    if (references or protected_ipa) and not bell_overlays:
+        f0_out = f0_arr.tolist()
+    elif references or protected_ipa:
+        f0_tmp = f0_arr.copy()
+        for a, b, u0, parsed_edit, _ in bell_overlays:
+            if 17 in parsed_edit["m27_target"] or 17 in parsed_edit["m27_delta"]:
+                bell = raised_cosine_bell(b - a, u0)
+                peak_abs = a + int(np.argmax(bell))
+                d_f0 = 0.0
+                if 17 in parsed_edit["m27_target"]:
+                    d_f0 = parsed_edit["m27_target"][17] - float(f0_tmp[peak_abs])
+                if 17 in parsed_edit["m27_delta"]:
+                    d_f0 += parsed_edit["m27_delta"][17]
+                f0_tmp[a:b] = np.maximum(f0_tmp[a:b] + bell * d_f0, 1e-3)
+        f0_out = f0_tmp.tolist()
+    else:
+        f0_out = rows_200[:, 17].tolist()
+
     result_payload = {
         **payload,
         "tract_frames": result.tolist(),
-        "f0_hz": f0_arr.tolist() if references or protected_ipa else rows_200[:, 17].tolist(),
+        "f0_hz": f0_out,
         "pressure_pa": (rows_200[:, 18] / 10.0).tolist(),
         "glottis_frames": rows_200[:, 19:].tolist(),
         "bell_modulated": bool(bell_overlays),

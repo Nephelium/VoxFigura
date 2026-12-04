@@ -18,6 +18,7 @@ import {
   supportsTract2Vox,
   tract2VoxControls,
 } from './held-voice';
+import { browserModelStatusSummary, trackForegroundModelAction } from '@/data/browser-model-activity';
 import type { ExploreCase, ExplorePose } from './cases';
 import { buildSourcePronunciationWithProsody, formatSourceIpaForSynthesis } from './source-pronunciation';
 import { normalizeSourceIpa } from './zhihu-content';
@@ -188,6 +189,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       gain: GainNode;
       pan: StereoPannerNode;
     }[];
+    resolve?: (done: boolean) => void;
   } | null = null;
   let recordedFrame = 0;
 
@@ -272,6 +274,8 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     sourceAudioRequest?.abort();
     sourceAudioRequest = null;
     if (recordedPlayback) {
+      const pendingResolve = recordedPlayback.resolve;
+      recordedPlayback.resolve = undefined;
       recordedPlayback.controller.abort();
       cancelAnimationFrame(recordedFrame);
       for (const { media, source, gain, pan } of recordedPlayback.tracks) {
@@ -281,6 +285,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         pan.disconnect();
       }
       recordedPlayback = null;
+      pendingResolve?.(false);
     }
     phonation.value = null;
     voiceReadout.value = '';
@@ -445,15 +450,21 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       voiceReadout.value = autoGain ? `${label} · 自动增益` : label;
 
       return await new Promise<boolean>((resolve) => {
+        const settle = (done: boolean) => {
+          playback.resolve = undefined;
+          resolve(done);
+        };
+        playback.resolve = settle;
         const tick = () => {
           if (mySeq !== soundSequence || recordedPlayback !== playback) {
-            resolve(false);
+            settle(false);
             return;
           }
           const elapsed = (context.currentTime - startedAt) * rateFactor;
           const progress = Math.min(1, startRatio + elapsed / RECORDING_DURATION_SEC);
           recordingPositionSmp.value = Math.round(progress * RECORDING_LENGTH_SMP);
           if (progress >= 1) {
+            playback.resolve = undefined;
             stopPhonation();
             resolve(true);
           } else {
@@ -553,7 +564,26 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     });
   }
 
+  watch(
+    () => browserModelStatusSummary.value.active,
+    (busy) => {
+      if (busy && phonation.value === 'once' && voiceReadout.value === '正在准备试听…') {
+        voiceReadout.value = '模型下载准备中，完成后自动试听…';
+      }
+    },
+  );
+
   async function auditionSource(
+    sound: SourceSoundState,
+    updatePose = false,
+    side: ExploreSide | 'preview' = 'A',
+  ): Promise<boolean> {
+    return await trackForegroundModelAction(`试听 [${sound.ipa}]`, () =>
+      runAuditionSource(sound, updatePose, side),
+    );
+  }
+
+  async function runAuditionSource(
     sound: SourceSoundState,
     updatePose = false,
     side: ExploreSide | 'preview' = 'A',
@@ -947,6 +977,10 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   }
 
   async function auditionCreakyDemo(): Promise<boolean> {
+    return await trackForegroundModelAction('试听嘎裂 [a̰]', () => runAuditionCreakyDemo());
+  }
+
+  async function runAuditionCreakyDemo(): Promise<boolean> {
     stopPhonation();
     const seq = soundSequence;
     const controller = new AbortController();

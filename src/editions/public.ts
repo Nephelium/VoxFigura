@@ -9,6 +9,7 @@ export const initialWorkspace: WorkspaceId = 'home';
 export const exploreLabel: string = '';
 export const ExploreWorkspace: Component | null = null;
 export const editionGuideModule: GuideModuleDoc | null = null;
+export const EditionExploreBlueprint: Component | null = null;
 export const editionTourDefinition: TourDefinition | null = null;
 export const editionDisplayLabel = '开源标准版（科研与通用创作 · 含卡片署名）';
 export const webNoticeSubtitle: string = '网页版';

@@ -12,6 +12,7 @@ export const initialWorkspace = 'explore' as const;
 export const exploreLabel = '知乎探索';
 export const ExploreWorkspace = defineAsyncComponent(() => import('./ExploreLabView.vue'));
 export const editionGuideModule = EXPLORE_GUIDE_MODULE;
+export const EditionExploreBlueprint = defineAsyncComponent(() => import('./ExploreGuideBlueprint.vue'));
 export const editionTourDefinition = EXPLORE_TOUR_DEFINITION;
 export const editionDisplayLabel = '知乎社区版（含知乎探索实验室与社区互动素材）';
 export const webNoticeSubtitle = '知乎社区网页版';

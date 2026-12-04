@@ -17,6 +17,8 @@ export interface ArrangerExampleSpec {
   midiFile?: string;
   /** When true, load all MIDI tracks directly from `midiFile` without score compilation. */
   midiOnly?: boolean;
+  /** Optional 0-based vocal syllable index -> Mandarin pinyin/tone override (e.g. `{ 19: 'zhang3' }`). */
+  readingOverrides?: Readonly<Record<number, string>>;
   score: string;
 }
 
@@ -57,6 +59,7 @@ export const everlastingRegretExample: ArrangerExampleSpec = {
   beatsPerMeasure: 4,
   interludeInstrument: 'xiao',
   midiFile: '长恨歌.mid',
+  readingOverrides: { 19: 'zhang3' },
   score: [opening, answer, opening, firstEnding, interlude, opening, answer, opening, ending].join(' |\n\n'),
 };
 

@@ -1719,6 +1719,13 @@ async function loadEngineAssets(force = false): Promise<void> {
   if (!force && references.value.length > 0 && !referencesLoadFailed.value) return;
   referencesLoading.value = true;
   try {
+    if (__APP_STATIC_WEB__) {
+      await loadDefaultIpaPoses();
+      references.value = [];
+      trillDemos.value = [];
+      referencesLoadFailed.value = false;
+      return;
+    }
     const [refsRes, trillsRes] = await Promise.allSettled([
       fetchIpaReferences(),
       fetch('/api/models/ipa-references/trill-demos', { signal: AbortSignal.timeout(10000) })

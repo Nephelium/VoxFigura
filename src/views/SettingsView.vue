@@ -1729,7 +1729,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
         <BrowserModelsPanel v-if="BrowserModelsPanel" />
         <div v-else class="panel">
           <div class="p-head model-matrix-head">
-            <span>本地轻量化模型矩阵（{{ LOCAL_MODEL_TOTALS.count }} 项核心 + 1 项可选方言对齐）</span>
+            <span>本地轻量化模型矩阵（{{ LOCAL_MODEL_TOTALS.count }} 项纯 ONNX 模型）</span>
             <div class="model-matrix-toolbar">
               <span class="mono muted" style="font-size: 0.85rem">{{ modelMessage }}</span>
               <button
@@ -2007,7 +2007,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div class="setting-row">
                 <div>
                   <div class="setting-k">PhoneticToolbox v3</div>
-                  <div class="setting-desc">零耦合 2D/3D 声道可视化组件、国际音标表 Plus (655 入口) 与多语注音方案</div>
+                  <div class="setting-desc">零耦合 2D/3D 声道可视化组件、国际音标表 Plus (655 条目) 与多语注音方案</div>
                 </div>
                 <span class="mono">GPL-3.0</span>
               </div>

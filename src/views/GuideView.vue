@@ -1,11 +1,10 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import type { EChartsCoreOption } from 'echarts/core';
+import { computed, onMounted, ref, watch } from 'vue';
 import { APP_BRAND_NAME } from '@/data/app-branding';
 import {
   ALL_GUIDE_MODULES,
+  GUIDE_OVERVIEW_GOALS,
   GUIDE_SHARED_APPENDICES,
-  GUIDE_SYSTEM_OVERVIEW,
   SHORTCUT_GROUPS,
   VOQS_14_LIST,
 } from '@/data/guide-content';
@@ -15,13 +14,22 @@ import {
   guideDemoCacheTick,
 } from '@/data/guide-demo-cache';
 import { parseShortcutTokens } from '@/data/shortcut-format';
+import { selectWorkbenchNav, WORKBENCH_NAV_ITEMS } from '@/data/workbench-nav';
+import { pendingSynthesisText } from '@/data/workspace-transfer';
+import { openCardStudio } from '@/components/phonetic-card/session';
+import { copyTextToClipboard } from '@/components/common/clipboard';
 import { useWorkbenchStore } from '@/stores/workbench';
 import IconSvg from '@/components/common/IconSvg.vue';
-import TechChart, { type ChartThemeTokens } from '@/components/charts/TechChart.vue';
+import GuideAudioPlayground from '@/components/guide/GuideAudioPlayground.vue';
 import GuideModuleArticle from '@/components/guide/GuideModuleArticle.vue';
+import type { GuideAudioSampleGroup, GuideOverviewGoalCard } from '@/data/guide-types';
 
 const store = useWorkbenchStore();
-const activeSec = ref<string>(GUIDE_SYSTEM_OVERVIEW.id);
+const OVERVIEW_ID = 'guideOverview';
+
+const activeSectionId = ref<string>(OVERVIEW_ID);
+const navQuery = ref('');
+const activeShortcutFilter = ref<string>('全部');
 const guideScrollRef = ref<HTMLElement | null>(null);
 const cacheStats = ref<{ count: number; totalBytes: number; cachedIds: string[] }>({
   count: 0,
@@ -30,11 +38,102 @@ const cacheStats = ref<{ count: number; totalBytes: number; cachedIds: string[] 
 });
 const clearingCache = ref(false);
 
-const allAnchorIds = [
-  GUIDE_SYSTEM_OVERVIEW.id,
-  ...ALL_GUIDE_MODULES.map((m) => m.sectionAnchor),
-  ...GUIDE_SHARED_APPENDICES.map((s) => s.id),
-];
+const VOQS_QUICK_AUDIO: GuideAudioSampleGroup = {
+  id: 'appendix-voqs-listen',
+  title: '点一下，听清嘎裂、常态与气声的差别',
+  subtitle: '同一段音色下的三档发声对比，先听出区别，再用下方的大括号写法控制',
+  allowAlternate: true,
+  clips: [
+    {
+      id: 'app-creaky',
+      label: '嘎裂段 {C ... C}',
+      src: 'prewarm/creaky_vs_breathy.mp3',
+      startSec: 0,
+      endSec: 0.52,
+      note: '低沉、带颗粒质感的气泡音',
+    },
+    {
+      id: 'app-modal',
+      label: '常态浊声（不加括号）',
+      src: 'prewarm/creaky_vs_breathy.mp3',
+      startSec: 0.52,
+      endSec: 1.02,
+      note: '自然清晰的日常说话声',
+    },
+    {
+      id: 'app-breathy',
+      label: '气声段 {V̤ ... V̤}',
+      src: 'prewarm/creaky_vs_breathy.mp3',
+      startSec: 1.02,
+      endSec: 1.5,
+      note: '柔和带明显气息漏气感',
+    },
+  ],
+};
+
+interface SectionEntry {
+  id: string;
+  label: string;
+  icon: string;
+}
+
+const orderedSections = computed<SectionEntry[]>(() => [
+  { id: OVERVIEW_ID, label: '快速上手 · 我想做什么', icon: 'compass' },
+  ...ALL_GUIDE_MODULES.map((m) => ({ id: m.sectionAnchor, label: m.navTitle, icon: m.icon })),
+  ...GUIDE_SHARED_APPENDICES.map((a) => ({ id: a.id, label: a.nav, icon: a.icon })),
+]);
+
+const normalizedQuery = computed(() => navQuery.value.trim().toLowerCase());
+
+const filteredModules = computed(() => {
+  const q = normalizedQuery.value;
+  if (!q) return ALL_GUIDE_MODULES;
+  return ALL_GUIDE_MODULES.filter((m) => {
+    const hay = `${m.navTitle} ${m.title} ${m.tagline} ${m.summary} ${m.goals.map((g) => g.goal).join(' ')}`.toLowerCase();
+    return hay.includes(q);
+  });
+});
+
+const filteredAppendices = computed(() => {
+  const q = normalizedQuery.value;
+  if (!q) return GUIDE_SHARED_APPENDICES;
+  return GUIDE_SHARED_APPENDICES.filter((a) => {
+    const hay = `${a.nav} ${a.title} ${a.lead} ${a.cards.map((c) => c.head).join(' ')}`.toLowerCase();
+    return hay.includes(q);
+  });
+});
+
+const activeModule = computed(() =>
+  ALL_GUIDE_MODULES.find((m) => m.sectionAnchor === activeSectionId.value) ?? null,
+);
+
+const activeAppendix = computed(() =>
+  GUIDE_SHARED_APPENDICES.find((a) => a.id === activeSectionId.value) ?? null,
+);
+
+const currentOrderIdx = computed(() =>
+  orderedSections.value.findIndex((s) => s.id === activeSectionId.value),
+);
+
+const prevSection = computed(() =>
+  currentOrderIdx.value > 0 ? orderedSections.value[currentOrderIdx.value - 1] : null,
+);
+
+const nextSection = computed(() =>
+  currentOrderIdx.value >= 0 && currentOrderIdx.value < orderedSections.value.length - 1
+    ? orderedSections.value[currentOrderIdx.value + 1]
+    : null,
+);
+
+const shortcutCategories = computed(() => [
+  '全部',
+  ...SHORTCUT_GROUPS.map((g) => g.title),
+]);
+
+const visibleShortcutGroups = computed(() => {
+  if (activeShortcutFilter.value === '全部') return SHORTCUT_GROUPS;
+  return SHORTCUT_GROUPS.filter((g) => g.title === activeShortcutFilter.value);
+});
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -51,51 +150,48 @@ async function onClearAllCache(): Promise<void> {
   try {
     await clearAllGuideDemoCache();
     await refreshCacheStats();
-    store.pushToast('已清空全部使用说明演示缓存', 'info', 2200);
+    store.pushToast('已清空演示缓存', 'info', 2000);
   } finally {
     clearingCache.value = false;
   }
 }
 
-function scrollToSec(id: string, behavior: ScrollBehavior = 'smooth'): void {
-  activeSec.value = id;
-  const scroller = guideScrollRef.value;
-  if (!scroller) return;
-  const target = scroller.querySelector<HTMLElement>(`#${id}`);
-  if (!target) return;
-  const scrollerRect = scroller.getBoundingClientRect();
-  const targetRect = target.getBoundingClientRect();
-  const top = scroller.scrollTop + (targetRect.top - scrollerRect.top) - 14;
-  scroller.scrollTo({ top: Math.max(0, top), behavior });
+function selectSection(id: string): void {
+  activeSectionId.value = id;
+  guideScrollRef.value?.scrollTo({ top: 0, behavior: 'smooth' });
 }
 
-let scrollRaf = 0;
-function onScroll(): void {
-  if (scrollRaf) return;
-  scrollRaf = requestAnimationFrame(() => {
-    scrollRaf = 0;
-    const scroller = guideScrollRef.value;
-    if (!scroller) return;
-    const scrollerTop = scroller.getBoundingClientRect().top;
-    let current = allAnchorIds[0];
-    for (const id of allAnchorIds) {
-      const el = scroller.querySelector<HTMLElement>(`#${id}`);
-      if (!el) continue;
-      if (el.getBoundingClientRect().top - scrollerTop <= 96) {
-        current = id;
-      }
-    }
-    activeSec.value = current;
-  });
+function openGoalWorkspace(card: GuideOverviewGoalCard): void {
+  store.closeOverlay();
+  if (card.openCardStudio || card.moduleId === 'card') {
+    openCardStudio();
+    return;
+  }
+  const nav = WORKBENCH_NAV_ITEMS.find((item) => item.id === card.moduleId);
+  if (nav) selectWorkbenchNav(store, nav);
+}
+
+async function copySnippet(text: string): Promise<void> {
+  await copyTextToClipboard(text);
+  store.pushToast('已复制到剪贴板', 'success', 1600);
+}
+
+function tryTextInMain(text: string): void {
+  store.closeOverlay();
+  const nav = WORKBENCH_NAV_ITEMS.find((item) => item.id === 'main');
+  if (nav) selectWorkbenchNav(store, nav);
+  pendingSynthesisText.value = { text, autoCompile: true };
+  store.pushToast('已填入语音合成页并开始编译', 'info', 2200);
 }
 
 function consumeTargetAnchor(): void {
   const target = store.guideTargetSection.value;
   if (!target) return;
   store.guideTargetSection.value = null;
-  void nextTick(() => {
-    requestAnimationFrame(() => scrollToSec(target, 'auto'));
-  });
+  if (orderedSections.value.some((s) => s.id === target)) {
+    activeSectionId.value = target;
+    guideScrollRef.value?.scrollTo({ top: 0, behavior: 'auto' });
+  }
 }
 
 watch(guideDemoCacheTick, () => {
@@ -111,319 +207,295 @@ onMounted(() => {
   void refreshCacheStats();
   consumeTargetAnchor();
 });
-
-onBeforeUnmount(() => {
-  if (scrollRaf) cancelAnimationFrame(scrollRaf);
-});
-
-function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
-  const degrees = ['常态 (无标记)', '1 度 {1...1}', '2 度 {2...2} (默认)', '3 度 {3...3}'];
-  return {
-    tooltip: {
-      trigger: 'axis',
-      axisPointer: { type: 'shadow' },
-      backgroundColor: t.tooltipBg,
-      borderColor: t.border,
-      textStyle: { color: t.text, fontSize: 13 },
-    },
-    legend: { top: 6, left: 'center', icon: 'roundRect', itemWidth: 16, itemHeight: 9, itemGap: 18, textStyle: { color: t.text, fontSize: 12.5 } },
-    grid: { left: 64, right: 68, top: 76, bottom: 42 },
-    xAxis: {
-      type: 'category',
-      data: degrees,
-      axisLabel: { color: t.text, fontSize: 12.5, interval: 0 },
-      axisLine: { lineStyle: { color: t.border } },
-    },
-    yAxis: [
-      {
-        type: 'value',
-        name: '声门混合度 (%)',
-        nameGap: 14,
-        max: 120,
-        nameTextStyle: { color: t.muted, fontSize: 12.5, align: 'left', padding: [0, 0, 0, -24] },
-        axisLabel: { color: t.muted, fontSize: 12, formatter: '{value}%' },
-        splitLine: { lineStyle: { color: t.gridLine } },
-      },
-      {
-        type: 'value',
-        name: '喉高偏移 |ΔHY| (cm)',
-        nameGap: 14,
-        max: 1.05,
-        nameTextStyle: { color: t.muted, fontSize: 12.5, align: 'right', padding: [0, -24, 0, 0] },
-        axisLabel: { color: t.muted, fontSize: 12, formatter: '±{value}' },
-        splitLine: { show: false },
-      },
-    ],
-    series: [
-      {
-        name: '声门发声态混合度（V̤/V͈/V̰/F 等）',
-        type: 'bar',
-        barMaxWidth: 36,
-        itemStyle: { color: t.series[0], borderRadius: [5, 5, 0, 0] },
-        label: { show: true, position: 'top', color: t.text, fontSize: 12.5, formatter: '{c}%' },
-        data: [0, 35, 70, 100],
-      },
-      {
-        name: '喉位垂直偏移幅度（L̝ / L̞）',
-        type: 'line',
-        yAxisIndex: 1,
-        smooth: true,
-        symbolSize: 10,
-        lineStyle: { width: 2.8, color: t.series[2] },
-        itemStyle: { color: t.series[2] },
-        label: { show: true, position: 'top', color: t.series[2], fontSize: 12.5, formatter: '±{c} cm' },
-        data: [0, 0.2, 0.5, 0.8],
-      },
-    ],
-  };
-}
 </script>
 
 <template>
   <div class="settings-view guide-shell guide-reading-scope">
-    <!-- Left Grouped Directory Navigation -->
+    <!-- Left Navigation Rail -->
     <aside class="set-nav">
-      <button
-        type="button"
-        class="btn primary guide-back"
-        @click="store.closeOverlay()"
-      >
+      <button type="button" class="btn primary guide-back" @click="store.closeOverlay()">
         <IconSvg name="arrow-left" :size="14" />
         <span>返回工作台 (Esc)</span>
       </button>
 
-      <div class="guide-nav-caption">系统使用说明</div>
+      <div class="guide-search-wrap">
+        <IconSvg name="search" :size="13" />
+        <input
+          v-model="navQuery"
+          type="text"
+          class="inp guide-search-inp"
+          placeholder="搜功能，如 假声 / 简谱 / 导出"
+          aria-label="筛选使用说明章节"
+        />
+        <button
+          v-if="navQuery"
+          type="button"
+          class="btn xs icon-only"
+          aria-label="清空搜索"
+          @click="navQuery = ''"
+        >
+          <IconSvg name="close" :size="11" />
+        </button>
+      </div>
+
+      <div class="guide-nav-caption">开始使用</div>
       <button
         type="button"
-        class="btn guide-nav-btn"
-        :class="{ active: activeSec === GUIDE_SYSTEM_OVERVIEW.id }"
-        @click="scrollToSec(GUIDE_SYSTEM_OVERVIEW.id)"
+        class="btn guide-nav-item"
+        :class="{ active: activeSectionId === OVERVIEW_ID }"
+        @click="selectSection(OVERVIEW_ID)"
       >
-        <IconSvg :name="GUIDE_SYSTEM_OVERVIEW.icon" :size="14" />
-        <span>{{ GUIDE_SYSTEM_OVERVIEW.nav }}</span>
+        <IconSvg name="compass" :size="14" />
+        <span>我想做什么？(快速导航)</span>
       </button>
 
-      <div class="guide-nav-caption">各模块专题与交互演示 ({{ ALL_GUIDE_MODULES.length }})</div>
+      <div class="guide-nav-caption">功能模块图解 ({{ filteredModules.length }})</div>
       <button
-        v-for="(mod, idx) in ALL_GUIDE_MODULES"
+        v-for="(mod, idx) in filteredModules"
         :key="mod.id"
         type="button"
-        class="btn guide-nav-btn"
-        :class="{ active: activeSec === mod.sectionAnchor }"
-        @click="scrollToSec(mod.sectionAnchor)"
+        class="btn guide-nav-item"
+        :class="{ active: activeSectionId === mod.sectionAnchor }"
+        @click="selectSection(mod.sectionAnchor)"
       >
         <IconSvg :name="mod.icon" :size="14" />
         <span>{{ idx + 1 }}. {{ mod.navTitle }}</span>
       </button>
 
-      <div class="guide-nav-caption">跨模块语法与规范</div>
+      <div class="guide-nav-caption">通用速查</div>
       <button
-        v-for="sec in GUIDE_SHARED_APPENDICES"
+        v-for="sec in filteredAppendices"
         :key="sec.id"
         type="button"
-        class="btn guide-nav-btn"
-        :class="{ active: activeSec === sec.id }"
-        @click="scrollToSec(sec.id)"
+        class="btn guide-nav-item"
+        :class="{ active: activeSectionId === sec.id }"
+        @click="selectSection(sec.id)"
       >
         <IconSvg :name="sec.icon" :size="14" />
         <span>{{ sec.nav }}</span>
       </button>
 
       <div class="guide-nav-footer">
+        <div v-if="cacheStats.count > 0" class="guide-cache-mini">
+          <span class="mono muted">演示缓存 {{ cacheStats.count }} 项 ({{ formatBytes(cacheStats.totalBytes) }})</span>
+          <button type="button" class="btn xs" :disabled="clearingCache" @click="onClearAllCache">清空</button>
+        </div>
+        <button type="button" class="btn sm" style="width: 100%" @click="store.openOverlay('settings', 'engine')">
+          <IconSvg name="sliders" :size="14" />
+          <span>声学引擎与模型设置</span>
+        </button>
         <button type="button" class="btn sm" style="width: 100%" @click="store.openOverlay('model-report')">
           <IconSvg name="cpu" :size="14" />
           <span>模型训练与技术报告</span>
         </button>
-        <button type="button" class="btn sm" style="width: 100%" @click="store.openOverlay('settings', 'engine')">
-          <IconSvg name="sliders" :size="14" />
-          <span>本地 ONNX 模型矩阵</span>
-        </button>
       </div>
     </aside>
 
-    <!-- Right Integrated Manual Body -->
-    <section ref="guideScrollRef" class="set-content" @scroll="onScroll">
+    <!-- Right Focused Single-Chapter Pane -->
+    <section ref="guideScrollRef" class="set-content">
       <div class="set-full-pane guide-pane">
-        <!-- Hero & Cache Control Strip -->
-        <div class="panel guide-hero">
-          <div class="p-head">
-            <span>{{ APP_BRAND_NAME }} · 系统整合使用说明与交互案例手册</span>
-            <span class="mono muted guide-hero-meta">纯矢量图示 · 真实管线演算 · IndexedDB 持久化缓存</span>
-          </div>
-          <div class="p-body" style="padding: 16px 18px; display: flex; flex-direction: column; gap: 12px">
-            <div class="guide-callout note">
-              <IconSvg name="info" :size="18" />
-              <div>
-                <strong>全工作台说明书导读</strong>
-                <p>
-                  本手册整合了{{ APP_BRAND_NAME }}全部功能模块的使用说明（也可在各工作区顶栏点击「使用说明」单独呼出对应章节，并随时重播该页首次进入操作指引）。语音合成、国际音标表 Plus、声道动态重建、发声调音台、声道连续统、发音字典与发音卡工坊以实验语音学及学术制图视角为主；声乐编曲与多轨剪辑以音乐制作及音视频创作为视角编写。手册内全部原理曲线与交互演示均由内置管线结合实录语料、参考录音库及示例乐谱现场演算，计算结果自动存入浏览器缓存供随时复看。
-                </p>
+        <!-- View 1: Quick-Start Goal Map -->
+        <article v-if="activeSectionId === OVERVIEW_ID" class="panel guide-chapter">
+          <header class="p-head guide-chapter-head">
+            <div class="guide-head-left">
+              <span class="guide-icon-badge" aria-hidden="true">
+                <IconSvg name="compass" :size="16" />
+              </span>
+              <div class="guide-head-text">
+                <strong>{{ APP_BRAND_NAME }} 使用说明</strong>
+                <span class="muted guide-head-sub">按你想做的事选入口，点模块卡片查看按钮图解与音频示例</span>
               </div>
             </div>
-
-            <div class="cache-strip">
-              <div class="cache-info mono">
-                <IconSvg name="cpu" :size="15" />
-                <span>
-                  本机演示缓存：已保留 <strong>{{ cacheStats.count }}</strong> 个模块结果（约 {{ formatBytes(cacheStats.totalBytes) }}）
-                </span>
-              </div>
-              <button
-                type="button"
-                class="btn xs"
-                :disabled="clearingCache || cacheStats.count === 0"
-                @click="onClearAllCache"
-              >
-                <IconSvg name="trash" :size="13" />
-                <span>清空全部演示缓存</span>
-              </button>
-            </div>
-          </div>
-        </div>
-
-        <!-- System Overview Chapter -->
-        <article :id="GUIDE_SYSTEM_OVERVIEW.id" class="panel guide-chapter">
-          <header class="p-head">
-            <div style="display: flex; align-items: center; gap: 8px; min-width: 0">
-              <IconSvg :name="GUIDE_SYSTEM_OVERVIEW.icon" :size="15" />
-              <span>{{ GUIDE_SYSTEM_OVERVIEW.title }}</span>
-            </div>
-            <span class="tree-tag mono">{{ GUIDE_SYSTEM_OVERVIEW.code }}</span>
+            <span class="tree-tag">可点击交互</span>
           </header>
 
           <div class="p-body guide-chapter-body">
-            <p class="guide-lead selectable">{{ GUIDE_SYSTEM_OVERVIEW.lead }}</p>
+            <p class="guide-lead selectable">
+              不用从头背说明书。下面按最常见的目标排好了入口：点「看用法」查看界面按钮图解与音频示例，点「直接打开」立刻开始操作。每个工作区右上角也随时能点「使用说明」或重看聚光灯指引。
+            </p>
 
-            <div class="guide-svg-box">
-              <div class="param-sec-title">
-                <span>工作台模块数据互通拓扑（共享 48,000 Hz .vcproj 工程）</span>
-                <span class="mono muted">System Dataflow</span>
-              </div>
-              <svg class="guide-flow-svg" viewBox="0 0 980 182" role="img" aria-label="工作台数据互通图">
-                <defs>
-                  <marker id="gArr" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
-                    <path d="M 0 1.5 L 8.5 5 L 0 8.5 z" fill="currentColor" />
-                  </marker>
-                </defs>
-                <rect x="14" y="16" width="176" height="60" rx="8" class="g-node accent" />
-                <text x="102" y="40" class="g-title">文本 / IPA / TextGrid</text>
-                <text x="102" y="59" class="g-sub">语音合成 · 三栏联调 · 通栏轴</text>
-
-                <rect x="14" y="102" width="176" height="60" rx="8" class="g-node accent" />
-                <text x="102" y="126" class="g-title">实录录音 / 音频导入</text>
-                <text x="102" y="145" class="g-sub">声道重建 · 33 维 · 实时 3D</text>
-
-                <rect x="242" y="16" width="190" height="60" rx="8" class="g-node" />
-                <text x="337" y="40" class="g-title">国际音标表 Plus &amp; 字典</text>
-                <text x="337" y="59" class="g-sub">655 条目 · 构型方案 · 目标帧</text>
-
-                <rect x="242" y="102" width="190" height="60" rx="8" class="g-node" />
-                <text x="337" y="126" class="g-title">发声调音台（发声与迁移）</text>
-                <text x="337" y="145" class="g-sub">时变 VoQS · 双人 9 轨 · 声学对比</text>
-
-                <rect x="484" y="16" width="196" height="60" rx="8" class="g-node" />
-                <text x="582" y="40" class="g-title">声道连续统与发音字典</text>
-                <text x="582" y="59" class="g-sub">单双轴刺激包 · 叠影/F1-F2 · 变调</text>
-
-                <rect x="484" y="102" width="196" height="60" rx="8" class="g-node" />
-                <text x="582" y="126" class="g-title">声乐编曲台</text>
-                <text x="582" y="145" class="g-sub">JE/开源DSL · MIDI/VSQX/SVP · 抢拍</text>
-
-                <rect x="734" y="16" width="232" height="68" rx="9" class="g-node primary" />
-                <text x="850" y="39" class="g-title">双通道求解与剪辑成片</text>
-                <text x="850" y="57" class="g-sub">VTL 2.4 / Tract2Vox-Lite · V0–V3 / A1–A12</text>
-                <text x="850" y="73" class="g-sub">运镜转场 · 节拍卡点 · MP4 / WAV / SRT</text>
-
-                <rect x="734" y="98" width="232" height="68" rx="9" class="g-node primary" />
-                <text x="850" y="121" class="g-title">发音卡排版与导出工坊</text>
-                <text x="850" y="139" class="g-sub">跨全站 16 模块 · 嵌套分栏与留白保留</text>
-                <text x="850" y="155" class="g-sub">PNG / 剪贴板 · MP4(AAC) / GIF (450 帧)</text>
-
-                <path d="M 190 46 L 238 46" class="g-arrow" marker-end="url(#gArr)" />
-                <path d="M 190 132 L 238 132" class="g-arrow" marker-end="url(#gArr)" />
-                <path d="M 190 118 L 238 60" class="g-arrow dashed" marker-end="url(#gArr)" />
-                <path d="M 432 46 L 480 46" class="g-arrow" marker-end="url(#gArr)" />
-                <path d="M 432 132 L 480 132" class="g-arrow" marker-end="url(#gArr)" />
-                <path d="M 680 46 L 730 48" class="g-arrow" marker-end="url(#gArr)" />
-                <path d="M 680 58 L 730 120" class="g-arrow dashed" marker-end="url(#gArr)" />
-                <path d="M 680 124 L 730 66" class="g-arrow dashed" marker-end="url(#gArr)" />
-                <path d="M 680 136 L 730 136" class="g-arrow" marker-end="url(#gArr)" />
-              </svg>
-            </div>
-
-            <div class="guide-points">
-              <div v-for="(item, idx) in GUIDE_SYSTEM_OVERVIEW.bullets" :key="idx" class="editorial-card guide-point-card selectable">
-                <div class="guide-point-head">
-                  <span class="mono guide-idx">{{ String(idx + 1).padStart(2, '0') }}</span>
-                  <strong>{{ item.head }}</strong>
+            <div class="guide-goal-grid">
+              <div v-for="card in GUIDE_OVERVIEW_GOALS" :key="card.moduleId" class="editorial-card guide-goal-tile">
+                <div class="guide-tile-top">
+                  <IconSvg :name="card.icon" :size="16" />
+                  <strong>{{ card.moduleLabel }}</strong>
                 </div>
-                <p>{{ item.body }}</p>
+                <p class="guide-tile-goal">{{ card.goal }}</p>
+                <span class="muted guide-tile-ex">{{ card.example }}</span>
+                <div class="guide-tile-actions">
+                  <button type="button" class="btn xs primary" @click="selectSection(card.anchor)">
+                    <IconSvg name="book" :size="12" />
+                    <span>看用法与按钮</span>
+                  </button>
+                  <button type="button" class="btn xs" @click="openGoalWorkspace(card)">
+                    <IconSvg name="arrow-right" :size="12" />
+                    <span>直接打开</span>
+                  </button>
+                </div>
               </div>
             </div>
+
+            <!-- Interactive 3-Stage Dataflow Strip (Theme-Responsive HTML/CSS) -->
+            <section class="guide-flow-box">
+              <div class="param-sec-title">
+                <span>各模块之间可以一键传声音与动画（点击节点直接看用法）</span>
+                <span class="muted">通过顶栏「发送音频」互通</span>
+              </div>
+              <div class="guide-flow-stages">
+                <div class="guide-stage-col">
+                  <span class="tree-tag">1. 从哪里开始</span>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-main')">
+                    <IconSvg name="waveform" :size="14" />
+                    <span>打字 / 标音 → 语音合成</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-m27')">
+                    <IconSvg name="reconstruct" :size="14" />
+                    <span>录人声 → 声道动态重建</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-ipa')">
+                    <IconSvg name="ipa" :size="14" />
+                    <span>查音标 → 国际音标表 Plus</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-dialect')">
+                    <IconSvg name="dialect" :size="14" />
+                    <span>改读音/方言 → 发音字典管理</span>
+                  </button>
+                </div>
+                <div class="guide-flow-arrow" aria-hidden="true">→</div>
+                <div class="guide-stage-col">
+                  <span class="tree-tag">2. 加工、实验与创作</span>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-mixer')">
+                    <IconSvg name="sliders" :size="14" />
+                    <span>改气声/假声或混音 → 发声调音台</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-continuum')">
+                    <IconSvg name="grid" :size="14" />
+                    <span>做渐变刺激 → 声道连续统</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-arranger')">
+                    <IconSvg name="piano" :size="14" />
+                    <span>写简谱唱歌 → 声乐编曲</span>
+                  </button>
+                </div>
+                <div class="guide-flow-arrow" aria-hidden="true">→</div>
+                <div class="guide-stage-col">
+                  <span class="tree-tag">3. 做视频与卡片导出</span>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-stage')">
+                    <IconSvg name="stage" :size="14" />
+                    <span>加字幕配乐转场 → 多轨剪辑</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('mod-card')">
+                    <IconSvg name="layout" :size="14" />
+                    <span>拼高清图/MP4 卡 → 发音卡工坊</span>
+                  </button>
+                  <button type="button" class="btn guide-flow-node" @click="selectSection('guideRedlines')">
+                    <IconSvg name="download" :size="14" />
+                    <span>查全部导出格式与快捷键</span>
+                  </button>
+                </div>
+              </div>
+            </section>
           </div>
         </article>
 
-        <!-- All Individual Modules Integrated (Same Single Source of Truth + Live Demos) -->
-        <GuideModuleArticle
-          v-for="mod in ALL_GUIDE_MODULES"
-          :key="mod.id"
-          :module="mod"
-        />
+        <!-- View 2: Focused Single Module Article -->
+        <GuideModuleArticle v-else-if="activeModule" :module="activeModule" />
 
-        <!-- Shared Cross-Module Appendices -->
-        <article v-for="s in GUIDE_SHARED_APPENDICES" :id="s.id" :key="s.id" class="panel guide-chapter">
-          <header class="p-head">
-            <div style="display: flex; align-items: center; gap: 8px; min-width: 0">
-              <IconSvg :name="s.icon" :size="15" />
-              <span>{{ s.title }}</span>
+        <!-- View 3: Shared Cross-Module Appendix -->
+        <article v-else-if="activeAppendix" :id="activeAppendix.id" class="panel guide-chapter">
+          <header class="p-head guide-chapter-head">
+            <div class="guide-head-left">
+              <span class="guide-icon-badge" aria-hidden="true">
+                <IconSvg :name="activeAppendix.icon" :size="16" />
+              </span>
+              <div class="guide-head-text">
+                <strong>{{ activeAppendix.title }}</strong>
+                <span class="muted guide-head-sub">跨模块通用参考，随时可一键复制或跳转体验</span>
+              </div>
             </div>
-            <span class="tree-tag mono">{{ s.code }}</span>
+            <span class="tree-tag">通用速查</span>
           </header>
 
           <div class="p-body guide-chapter-body">
-            <p class="guide-lead selectable">{{ s.lead }}</p>
+            <p class="guide-lead selectable">{{ activeAppendix.lead }}</p>
 
+            <!-- Summary Cards -->
             <div class="guide-points">
-              <div v-for="(item, idx) in s.bullets" :key="idx" class="editorial-card guide-point-card selectable">
+              <div v-for="(item, idx) in activeAppendix.cards" :key="idx" class="editorial-card guide-point-card selectable">
                 <div class="guide-point-head">
                   <span class="mono guide-idx">{{ String(idx + 1).padStart(2, '0') }}</span>
                   <strong>{{ item.head }}</strong>
+                  <span v-if="item.tag" class="tree-tag">{{ item.tag }}</span>
                 </div>
                 <p>{{ item.body }}</p>
               </div>
             </div>
 
-            <TechChart
-              v-if="s.chartKey === 'voqsScale'"
-              title="VoQS 标量度 1 / 2 / 3 参数映射速查图"
-              subtitle="发声类型混合权重（%）与喉位垂直偏移量（±cm）逐级对应关系"
-              badge="Ball et al. 2018"
-              :height="310"
-              :option-builder="buildVoqsScaleChart"
-              caption="省略标量数字（如 {V̤ ... V̤}）时默认采用 2 度（70% 声门混合 / ±0.50 cm 喉高偏移），离开闭合花括号后自动平滑恢复常态浊声。"
-            />
-
-            <div v-if="s.showVoqsBadges" class="voqs-grid-box selectable">
+            <!-- Copyable & Tryable Syntax Examples -->
+            <section v-if="activeAppendix.examples?.length" class="guide-ex-section selectable">
               <div class="param-sec-title">
-                <span>系统已完成 50 Hz 实录标定的 14 类 VoQS 符号全清单</span>
-                <span class="mono muted">voqs-recordings.json</span>
+                <span>照着写就会：常用写法例子</span>
+                <span class="muted">可一键复制或直接送去语音合成试听</span>
               </div>
-              <div class="voqs-badge-grid">
-                <div v-for="v in VOQS_14_LIST" :key="v.sym" class="voqs-chip-card">
-                  <span class="ipa voqs-sym">{{ v.sym }}</span>
-                  <div class="voqs-meta">
-                    <strong>{{ v.name }}</strong>
-                    <span class="muted">{{ v.group }}</span>
-                    <span class="voqs-phys">{{ v.physics }}</span>
+              <div class="guide-ex-grid">
+                <div v-for="ex in activeAppendix.examples" :key="ex.title" class="editorial-card guide-ex-card">
+                  <div class="guide-ex-top">
+                    <strong>{{ ex.title }}</strong>
+                    <div class="guide-ex-btns">
+                      <button type="button" class="btn xs" @click="copySnippet(ex.code)">
+                        <IconSvg name="copy" :size="11" />
+                        <span>复制</span>
+                      </button>
+                      <button
+                        v-if="ex.tryText"
+                        type="button"
+                        class="btn xs primary"
+                        @click="tryTextInMain(ex.tryText)"
+                      >
+                        <IconSvg name="play" :size="11" />
+                        <span>去合成试听</span>
+                      </button>
+                    </div>
                   </div>
+                  <code class="mono guide-code">{{ ex.code }}</code>
+                  <p class="muted guide-ex-desc">{{ ex.explain }}</p>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <div v-for="tbl in s.tables" :key="tbl.caption" class="guide-table-wrap selectable">
+            <!-- Zero-Wait VoQS Audio Preview + 14 Plain-Language Voice Quality Cards -->
+            <template v-if="activeAppendix.showVoqsCards">
+              <GuideAudioPlayground :group="VOQS_QUICK_AUDIO" />
+              <div class="voqs-grid-box selectable">
+                <div class="param-sec-title">
+                  <span>14 种发声类型速查（点卡片直接复制括号用法）</span>
+                  <span class="muted">前加 1 轻度 / 2 默认 / 3 强烈</span>
+                </div>
+                <div class="voqs-badge-grid">
+                  <button
+                    v-for="v in VOQS_14_LIST"
+                    :key="v.sym"
+                    type="button"
+                    class="btn voqs-chip-card"
+                    :title="`点击复制示例：${v.example}`"
+                    @click="copySnippet(v.example)"
+                  >
+                    <span class="ipa voqs-sym">{{ v.sym }}</span>
+                    <span class="voqs-meta">
+                      <strong>{{ v.name }}</strong>
+                      <span class="voqs-feel">{{ v.feeling }}</span>
+                      <code class="mono voqs-ex">{{ v.example }}</code>
+                    </span>
+                  </button>
+                </div>
+              </div>
+            </template>
+
+            <!-- Compact Tables (e.g. Export Format Quick Reference) -->
+            <div v-for="tbl in activeAppendix.tables" :key="tbl.caption" class="guide-table-wrap selectable">
               <div class="param-sec-title">
                 <span>{{ tbl.caption }}</span>
-                <span class="mono muted">{{ tbl.tag }}</span>
+                <span class="muted">{{ tbl.tag }}</span>
               </div>
               <table class="mini-tbl guide-tbl">
                 <thead>
@@ -435,45 +507,74 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
                   <tr v-for="(row, rIdx) in tbl.rows" :key="rIdx">
                     <td v-for="(cell, cIdx) in row" :key="cIdx" :class="{ 'guide-cell-body': cIdx >= 2 }">
                       <strong v-if="cIdx === 0">{{ cell }}</strong>
-                      <code v-else-if="cIdx === 1 && row.length <= 3" class="mono guide-code">{{ cell }}</code>
-                      <template v-else>{{ cell }}</template>
+                      <span v-else>{{ cell }}</span>
                     </td>
                   </tr>
                 </tbody>
               </table>
             </div>
 
-            <div v-if="s.showShortcutGroups" class="guide-shortcuts-grid selectable">
-              <div v-for="grp in SHORTCUT_GROUPS" :key="grp.title" class="editorial-card guide-sc-card">
-                <strong>{{ grp.title }}</strong>
-                <div v-for="row in grp.rows" :key="row[0]" class="guide-sc-row">
-                  <span class="guide-sc-desc">{{ row[0] }}</span>
-                  <span class="guide-sc-keys">
-                    <template v-for="(tok, tIdx) in parseShortcutTokens(row[1])" :key="tIdx">
-                      <kbd v-if="tok.kind === 'key'" class="mono guide-kbd">{{ tok.text }}</kbd>
-                      <span v-else class="guide-sc-sep" aria-hidden="true">{{ tok.text }}</span>
-                    </template>
-                  </span>
+            <!-- Filterable Global Shortcuts -->
+            <section v-if="activeAppendix.showShortcutFilter" class="guide-sc-section selectable">
+              <div class="param-sec-title">
+                <span>全局快捷键速查</span>
+                <span class="muted">按工作区筛选</span>
+              </div>
+              <div class="guide-sc-filters">
+                <button
+                  v-for="cat in shortcutCategories"
+                  :key="cat"
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: activeShortcutFilter === cat }"
+                  @click="activeShortcutFilter = cat"
+                >{{ cat }}</button>
+              </div>
+              <div class="guide-shortcuts-grid">
+                <div v-for="grp in visibleShortcutGroups" :key="grp.title" class="editorial-card guide-sc-card">
+                  <strong>{{ grp.title }}</strong>
+                  <div v-for="row in grp.rows" :key="row[0]" class="guide-sc-row">
+                    <span class="guide-sc-desc">{{ row[0] }}</span>
+                    <span class="guide-sc-keys">
+                      <template v-for="(tok, tIdx) in parseShortcutTokens(row[1])" :key="tIdx">
+                        <kbd v-if="tok.kind === 'key'" class="mono guide-kbd">{{ tok.text }}</kbd>
+                        <span v-else class="guide-sc-sep" aria-hidden="true">{{ tok.text }}</span>
+                      </template>
+                    </span>
+                  </div>
                 </div>
               </div>
-            </div>
+            </section>
 
-            <div v-if="s.actionButton" style="display: flex; gap: 8px; flex-wrap: wrap">
+            <!-- Action Buttons -->
+            <div v-if="activeAppendix.actionButtons?.length" class="guide-action-row">
               <button
+                v-for="btn in activeAppendix.actionButtons"
+                :key="btn.label"
                 type="button"
-                class="btn primary sm"
-                @click="store.openOverlay(s.actionButton.overlay, s.actionButton.settingsTab)"
+                class="btn sm"
+                :class="{ primary: btn.primary }"
+                @click="store.openOverlay(btn.overlay, btn.settingsTab)"
               >
-                <IconSvg name="sliders" :size="13" />
-                <span>{{ s.actionButton.label }}</span>
-              </button>
-              <button type="button" class="btn sm" @click="store.openOverlay('model-report')">
-                <IconSvg name="cpu" :size="13" />
-                <span>查看 9 个 ONNX 张量契约与二次训练手册</span>
+                <IconSvg :name="btn.icon" :size="13" />
+                <span>{{ btn.label }}</span>
               </button>
             </div>
           </div>
         </article>
+
+        <!-- Chapter Prev / Next Footer -->
+        <nav class="guide-pager" aria-label="章节切换">
+          <button v-if="prevSection" type="button" class="btn sm" @click="selectSection(prevSection.id)">
+            <IconSvg name="arrow-left" :size="13" />
+            <span>上一章：{{ prevSection.label }}</span>
+          </button>
+          <span v-else />
+          <button v-if="nextSection" type="button" class="btn sm primary" @click="selectSection(nextSection.id)">
+            <span>下一章：{{ nextSection.label }}</span>
+            <IconSvg name="arrow-right" :size="13" />
+          </button>
+        </nav>
       </div>
     </section>
   </div>
@@ -481,23 +582,38 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
 
 <style scoped>
 .guide-shell {
-  --guide-fs-title: 1.16rem;
-  --guide-fs-lead: 1.08rem;
-  --guide-fs-subhead: 1.04rem;
-  --guide-fs-body: 1rem;
-  --guide-fs-text: 0.95rem;
-  --guide-fs-code: 0.9rem;
-  --guide-fs-meta: 0.86rem;
-  --guide-fs-nav: 0.94rem;
+  --guide-fs-title: 1.14rem;
+  --guide-fs-lead: 1.04rem;
+  --guide-fs-subhead: 1.02rem;
+  --guide-fs-body: 0.98rem;
+  --guide-fs-text: 0.93rem;
+  --guide-fs-code: 0.88rem;
+  --guide-fs-meta: 0.84rem;
+  --guide-fs-nav: 0.92rem;
   --guide-ink-body: color-mix(in srgb, var(--text) 88%, var(--muted));
-  grid-template-columns: 244px minmax(0, 1fr);
+  grid-template-columns: 252px minmax(0, 1fr);
 }
 
 .guide-back {
-  margin-bottom: 8px;
+  margin-bottom: 6px;
   justify-content: flex-start;
   min-height: 30px;
   font-size: var(--guide-fs-nav);
+}
+
+.guide-search-wrap {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px 4px;
+  color: var(--muted);
+}
+
+.guide-search-inp {
+  flex: 1;
+  min-width: 0;
+  height: 28px;
+  font-size: var(--guide-fs-meta);
 }
 
 .guide-nav-caption {
@@ -505,10 +621,9 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   font-weight: 700;
   color: var(--muted);
   padding: 8px 8px 3px;
-  letter-spacing: 0.02em;
 }
 
-.guide-nav-btn {
+.guide-nav-item {
   justify-content: flex-start;
   gap: 8px;
   min-height: 30px;
@@ -518,7 +633,7 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   line-height: 1.35;
 }
 
-.set-nav .guide-nav-btn:not(.active) {
+.set-nav .guide-nav-item:not(.active) {
   background: transparent;
   border-color: transparent;
   box-shadow: none;
@@ -527,84 +642,215 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
 .guide-nav-footer {
   margin-top: auto;
   padding-top: 10px;
-  border-top: 1px solid var(--panel-border);
+  border-top: var(--border-w) solid var(--panel-border);
   display: flex;
   flex-direction: column;
   gap: 7px;
 }
 
-.guide-pane {
-  max-width: 1380px;
-  margin: 0 auto;
-  padding-bottom: 34px;
-}
-
-.guide-hero-meta {
-  font-size: var(--guide-fs-meta);
-}
-
-.cache-strip {
+.guide-cache-mini {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  flex-wrap: wrap;
-  padding: 10px 13px;
-  border-radius: var(--r-ctrl);
-  border: 1px solid var(--panel-border);
-  background: var(--ctrl-bg);
+  gap: 6px;
+  font-size: var(--guide-fs-meta);
+  padding: 2px 2px 4px;
 }
 
-.cache-info {
+.guide-pane {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding-bottom: 32px;
   display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: var(--guide-fs-text);
-  color: var(--guide-ink-body);
+  flex-direction: column;
+  gap: 14px;
 }
 
-.cache-info strong {
+.panel.guide-chapter > .p-head.guide-chapter-head {
+  height: auto;
+  min-height: 62px;
+  padding: 14px 18px;
+  gap: 12px 16px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.guide-head-left {
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  flex: 1 1 320px;
+  min-width: 0;
+}
+
+.guide-icon-badge {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  margin-top: 2px;
+  border-radius: var(--r-ctrl);
+  background: var(--selected);
+  border: var(--border-w) solid color-mix(in srgb, var(--accent) 28%, var(--panel-border));
   color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.guide-head-text {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+
+.guide-head-text strong {
+  font-size: var(--guide-fs-title);
+  line-height: 1.35;
+}
+
+.guide-head-sub {
+  font-size: var(--guide-fs-meta);
+  line-height: 1.45;
+  white-space: normal;
 }
 
 .guide-chapter-body {
-  padding: 18px 20px;
+  padding: 16px 18px;
   display: flex;
   flex-direction: column;
-  gap: 15px;
+  gap: 16px;
 }
 
 .guide-lead {
   margin: 0;
   font-size: var(--guide-fs-lead);
-  line-height: 1.78;
+  line-height: 1.72;
   color: var(--text);
+}
+
+.guide-goal-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(290px, 1fr));
+  gap: 11px;
+}
+
+.guide-goal-tile {
+  box-shadow: none;
+  padding: 13px 15px;
+  gap: 7px;
+}
+
+.guide-tile-top {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-size: var(--guide-fs-subhead);
+  color: var(--text);
+}
+
+.guide-tile-top :deep(.vc-icon) {
+  color: var(--accent);
+}
+
+.guide-tile-goal {
+  margin: 0;
+  font-size: var(--guide-fs-body);
+  line-height: 1.55;
+  color: var(--text);
+}
+
+.guide-tile-ex {
+  font-size: var(--guide-fs-meta);
+  line-height: 1.45;
+}
+
+.guide-tile-actions {
+  margin-top: auto;
+  padding-top: 4px;
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.guide-flow-box {
+  padding: 13px 15px;
+  border-radius: var(--r-panel);
+  border: var(--border-w) solid var(--panel-border);
+  background: color-mix(in srgb, var(--app) 50%, var(--panel));
+  display: flex;
+  flex-direction: column;
+  gap: 11px;
+}
+
+.guide-flow-stages {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr) auto minmax(0, 1fr);
+  gap: 10px;
+  align-items: center;
+}
+
+@media (max-width: 960px) {
+  .guide-flow-stages {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .guide-flow-arrow {
+    display: none;
+  }
+}
+
+.guide-stage-col {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) solid var(--panel-border);
+  background: var(--panel);
+}
+
+.guide-flow-node {
+  justify-content: flex-start;
+  height: auto;
+  min-height: 34px;
+  padding: 6px 10px;
+  white-space: normal;
+  text-align: left;
+  font-size: var(--guide-fs-text);
+}
+
+.guide-flow-arrow {
+  font-size: 1.2rem;
+  font-weight: 700;
+  color: var(--accent);
+  text-align: center;
 }
 
 .guide-points {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(320px, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 11px;
 }
 
 .guide-point-card {
   box-shadow: none;
-  gap: 7px;
   padding: 13px 15px;
+  gap: 7px;
 }
 
 .guide-point-head {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
   font-size: var(--guide-fs-subhead);
-  line-height: 1.42;
 }
 
 .guide-idx {
   font-size: var(--guide-fs-meta);
   padding: 2px 6px;
-  border-radius: 4px;
+  border-radius: var(--r-ctrl);
   background: var(--selected);
   color: var(--accent);
   font-weight: 700;
@@ -613,123 +859,76 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
 .guide-point-card p {
   margin: 0;
   font-size: var(--guide-fs-body);
-  line-height: 1.74;
+  line-height: 1.66;
   color: var(--guide-ink-body);
 }
 
-.guide-svg-box {
-  padding: 12px 14px;
-  border-radius: var(--r-panel);
-  border: 1px solid var(--panel-border);
-  background: color-mix(in srgb, var(--app) 48%, transparent);
+.guide-ex-section,
+.guide-sc-section {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
 }
 
-.guide-flow-svg {
-  width: 100%;
-  height: auto;
-  display: block;
-  margin-top: 8px;
-  color: var(--muted);
-}
-
-.g-node {
-  fill: var(--ctrl-bg);
-  stroke: var(--panel-border);
-  stroke-width: 1.2;
-}
-
-.g-node.accent {
-  fill: color-mix(in srgb, var(--selected) 56%, var(--panel));
-  stroke: var(--accent);
-}
-
-.g-node.primary {
-  fill: color-mix(in srgb, var(--accent) 14%, var(--panel));
-  stroke: var(--accent);
-  stroke-width: 1.5;
-}
-
-.g-title {
-  fill: var(--text);
-  font-size: 13px;
-  font-weight: 700;
-  text-anchor: middle;
-}
-
-.g-sub {
-  fill: var(--muted);
-  font-size: 11.5px;
-  text-anchor: middle;
-}
-
-.g-arrow {
-  fill: none;
-  stroke: var(--accent);
-  stroke-width: 1.5;
-  opacity: 0.85;
-}
-
-.g-arrow.dashed {
-  stroke: var(--muted);
-  stroke-dasharray: 4 3;
-}
-
-.guide-callout {
+.guide-ex-grid {
   display: grid;
-  grid-template-columns: auto minmax(0, 1fr);
-  gap: 12px;
-  padding: 13px 16px;
-  border-radius: var(--r-panel);
-  border: 1px solid var(--panel-border);
-  border-left-width: 3px;
-  font-size: var(--guide-fs-body);
-  line-height: 1.75;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
 }
 
-.guide-callout.note {
-  border-left-color: var(--accent);
-  background: color-mix(in srgb, var(--selected) 45%, var(--panel));
-  color: var(--text);
+.guide-ex-card {
+  box-shadow: none;
+  padding: 12px 14px;
+  gap: 7px;
 }
 
-.guide-callout strong {
-  display: block;
-  margin-bottom: 4px;
-  font-size: var(--guide-fs-subhead);
+.guide-ex-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
-.guide-callout p {
+.guide-ex-btns {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+
+.guide-ex-desc {
   margin: 0;
-  color: var(--guide-ink-body);
+  font-size: var(--guide-fs-text);
+  line-height: 1.5;
 }
 
 .voqs-grid-box {
   padding: 12px 14px;
   border-radius: var(--r-panel);
-  border: 1px solid var(--panel-border);
+  border: var(--border-w) solid var(--panel-border);
   background: color-mix(in srgb, var(--app) 54%, transparent);
 }
 
 .voqs-badge-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 9px;
+  grid-template-columns: repeat(auto-fill, minmax(245px, 1fr));
+  gap: 8px;
   margin-top: 10px;
 }
 
 .voqs-chip-card {
-  display: flex;
-  align-items: flex-start;
-  gap: 10px;
+  height: auto;
   padding: 9px 11px;
-  border-radius: var(--r-ctrl);
-  background: var(--ctrl-bg);
-  border: 1px solid var(--panel-border);
+  justify-content: flex-start;
+  align-items: flex-start;
+  text-align: left;
+  white-space: normal;
+  gap: 10px;
 }
 
 .voqs-sym {
-  font-size: 1.4rem;
-  min-width: 32px;
+  font-size: 1.38rem;
+  min-width: 30px;
   text-align: center;
   color: var(--accent);
   font-weight: 600;
@@ -741,37 +940,33 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   flex-direction: column;
   gap: 3px;
   min-width: 0;
-  font-size: var(--guide-fs-text);
 }
 
-.voqs-meta span {
+.voqs-feel {
   font-size: var(--guide-fs-meta);
-  line-height: 1.5;
+  color: var(--guide-ink-body);
+  line-height: 1.42;
 }
 
-.voqs-phys {
-  color: var(--guide-ink-body);
+.voqs-ex {
+  font-size: var(--guide-fs-meta);
+  color: var(--accent);
 }
 
 .guide-table-wrap {
   padding: 12px 14px;
   border-radius: var(--r-panel);
-  border: 1px solid var(--panel-border);
+  border: var(--border-w) solid var(--panel-border);
   background: color-mix(in srgb, var(--app) 48%, transparent);
   overflow-x: auto;
 }
 
 .guide-tbl th,
 .guide-tbl td {
-  padding: 9px 11px;
+  padding: 8px 10px;
   font-size: var(--guide-fs-text);
-  line-height: 1.62;
+  line-height: 1.55;
   vertical-align: top;
-}
-
-.guide-tbl th {
-  font-size: var(--guide-fs-text);
-  color: var(--text);
 }
 
 .guide-cell-body {
@@ -779,8 +974,8 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
 }
 
 .guide-code {
-  padding: 2px 7px;
-  border-radius: 4px;
+  padding: 4px 8px;
+  border-radius: var(--r-ctrl);
   background: var(--selected);
   color: var(--accent);
   font-size: var(--guide-fs-code);
@@ -789,10 +984,17 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   display: inline-block;
 }
 
+.guide-sc-filters {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
 .guide-shortcuts-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(min(100%, 380px), 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 360px), 1fr));
+  gap: 11px;
   align-items: start;
 }
 
@@ -803,27 +1005,22 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   min-width: 0;
 }
 
-.guide-sc-card strong {
-  font-size: var(--guide-fs-subhead);
-}
-
 .guide-sc-row {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px 12px;
+  gap: 6px 10px;
   font-size: var(--guide-fs-text);
-  line-height: 1.5;
+  line-height: 1.48;
   padding-top: 7px;
   border-top: 1px dashed var(--panel-border);
 }
 
 .guide-sc-desc {
-  flex: 1 1 160px;
+  flex: 1 1 150px;
   min-width: 0;
   color: var(--guide-ink-body);
-  overflow-wrap: break-word;
 }
 
 .guide-sc-keys {
@@ -832,8 +1029,6 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   justify-content: flex-end;
   flex-wrap: wrap;
   gap: 3px;
-  flex: 0 1 auto;
-  max-width: 100%;
   margin-left: auto;
 }
 
@@ -847,21 +1042,32 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
 
 .guide-kbd {
   padding: 2px 7px;
-  border-radius: 4px;
-  border: 1px solid var(--panel-border);
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) solid var(--panel-border);
   background: var(--ctrl-bg);
   color: var(--text);
   font-size: var(--guide-fs-meta);
-  line-height: 1.35;
-  max-width: 100%;
-  overflow-wrap: break-word;
+}
+
+.guide-action-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.guide-pager {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
 }
 
 .guide-reading-scope :deep(.p-head) {
+  height: auto;
+  min-height: 48px;
   font-size: var(--guide-fs-title);
-  min-height: 36px;
-  padding-top: 6px;
-  padding-bottom: 6px;
 }
 
 .guide-reading-scope :deep(.param-sec-title) {
@@ -870,42 +1076,8 @@ function buildVoqsScaleChart(t: ChartThemeTokens): EChartsCoreOption {
   color: var(--text);
 }
 
-.guide-reading-scope :deep(.param-sec-title .muted) {
-  font-size: var(--guide-fs-meta);
-}
-
 .guide-reading-scope :deep(.tree-tag) {
   font-size: var(--guide-fs-meta);
   padding: 2px 7px;
-}
-
-.guide-reading-scope :deep(.btn.sm) {
-  min-height: 28px;
-  padding: 3px 10px;
-  font-size: var(--guide-fs-meta);
-}
-
-.guide-reading-scope :deep(.btn.xs) {
-  min-height: 24px;
-  padding: 2px 8px;
-  font-size: var(--guide-fs-meta);
-}
-
-.guide-reading-scope :deep(.tech-chart-title-row) {
-  font-size: var(--guide-fs-subhead);
-  line-height: 1.45;
-}
-
-.guide-reading-scope :deep(.tech-chart-sub) {
-  font-size: var(--guide-fs-text);
-  line-height: 1.58;
-  color: var(--guide-ink-body);
-}
-
-.guide-reading-scope :deep(.tech-chart-cap) {
-  font-size: var(--guide-fs-text);
-  line-height: 1.66;
-  color: var(--guide-ink-body);
-  padding: 10px 14px;
 }
 </style>

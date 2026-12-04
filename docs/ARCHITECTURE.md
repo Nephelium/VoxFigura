@@ -1,6 +1,6 @@
 # VoxFigura 系统架构规范
 
-> 文档版本：1.2 · 更新于 2026-11-28
+> 文档版本：2.0 · 更新于 2026-12-05（Core 1.0.0 M33 基线）
 > 适用范围：全仓前后端模块、Node 代理（含免安装入口）、Python 推理引擎与独立包
 > **品牌与内部代号边界**：面向用户的界面与正式文档统一使用 **VoxFigura**；`VocalCut` 仅作为内部工程代号保留于包别名（`@vocalcut/*`）、事件名（`vocalcut:*`）、环境变量（`VOCALCUT_*`）与代理服务名（`vocalcut-node-proxy`）。
 
@@ -27,9 +27,9 @@ flowchart TD
     LinkB["Link B Unified Service (PoseBank + Explicit sil + Lock Overlay)"]
   end
 
-  subgraph Core["VoxFigura Core & VTL 2.4"]
-    Models["8 core ONNX slots, including Vox2Tract-Lite with Vox2TractAlign v4"]
-    Aligner["Optional Vox2Align-Lite v2 slot"]
+  subgraph Core["VoxFigura Core 1.0.0 M33 & VTL 2.4"]
+    Models["7 Self-Trained M33 ONNX Models (V5-Hybrid-TD-FIR 24 kHz)"]
+    Frontends["DPDFNet 48k & SwiftF0 Frontends + Optional SenseVoice-Small"]
     VTL["VTL 2.4 Native DLL (JD2 / W02 / JD2-2D / W02-2D / M01)"]
   end
 
@@ -45,26 +45,26 @@ flowchart TD
   LinkB --> ModelPool
   VtlScope --> VTL
   ModelPool --> Models
-  ModelPool --> Aligner
+  ModelPool --> Frontends
 ```
 
-## 2. VoxFigura Core 官方模型清单与运行参数
+## 2. VoxFigura Core 1.0.0（M33）官方模型清单与运行参数
 
-全仓统一使用下列官方命名，废弃历史阶段代号：
+全仓统一使用下列官方命名，废弃历史阶段代号，并已彻底移除已淘汰的 V6 HiFiGAN 声码器：
 
 | 官方名称 | 职责与定位 | 引擎模块与 ONNX 权重路径（相对于 `engine/model_bundle/`） | 采样率 / 控制帧率 | 运行设备 |
 | --- | --- | --- | --- | --- |
-| `Vox2Tract-Lite` | 反演 27 维声道与发声态轨迹，Batch-2 版本集成 `Vox2TractAlign v4` | `onnx_inference.py` + `models/Vox2Tract-Lite/vox2tract_lite.onnx` | 输入 16 kHz / 输出 50 Hz（hop 320） | ORT CPU / CUDA |
-| `Vox2Align-Lite v2` | 独立兼容槽位，供外置对齐模型或旧反演权重配套使用 | `onnx_inference.py` + `models/Vox2Align-Lite/vox2align_lite_v2.onnx` | 输入 16 kHz / 50 Hz 帧与音素边界 | ORT CPU / CUDA |
-| `Tract2Vox-Lite` | 27 维声道轨迹 + 512 维音色向量神经赋声 | `m27_bridge.py` + `models/Tract2Vox-Lite/tract2vox_lite.onnx` | 控制 50 Hz / 生成 16 kHz（密轨路径升至 48 kHz） | ORT CPU / CUDA |
-| `Vox2Spk-Lite` | 语音提取 512 维 L2 归一化音色向量 | `onnx_inference.py` + `models/Vox2Spk-Lite/vox2spk_lite.onnx` | 输入 16 kHz / 80-Mel CMN | ORT CPU / CUDA |
-| `IPA2Tract-Lite` | 音标关键帧协同动腔残差轨迹规划 | `keyframe_lite.py` + `models/IPA2Tract-Lite/ipa2tract_lite.onnx` | Batch-2 v4 输入 121 维条件 @ 50 Hz / 输出 26 维 | ORT CPU / CUDA |
-| `Tract2Area-Proxy` | 17 维声道预测 6 区截面积物理守卫 | `keyframe_lite.py` + `models/IPA2Tract-Lite/tract2area_proxy.onnx` | 50 Hz 逐帧 | ORT CPU / CUDA |
-| `Text2Prosody-Lite` | 中英混排文本与无显式标调 IPA 的时长、相对半音 F0 与停顿预测 | `prosody_bridge.py` + `models/Text2Prosody-Lite/text2prosody_lite.onnx` | 输出音素帧与正有限基频控制点 | ORT CPU / CUDA |
-| `DPDFNet` | 48 kHz 分声道实时降噪（ONNX） | `dpdf_audio.py` + `ptb/resources/neural/dpdfnet2_48khz_hr.onnx` | 保持 48 kHz | ORT CPU |
-| `SwiftF0` | 50 Hz 基频提取（方言与反演前端，ONNX） | `swift_pitch.py` + `ptb/resources/neural/swift-f0-0.3.0.onnx` | 输入 16 kHz / 输出 50 Hz | ORT CPU |
+| `Vox2Tract-Lite` | M33 Student XL 反演 33 维 M33 声道声门轨迹与 65 管截面积（`12.04 M` / `23.17 MiB`） | `onnx_inference.py` + `models/Vox2Tract-Lite/vox2tract_lite.onnx` | 输入 16 kHz / 输出 50 Hz（hop 320） | ORT CPU / CUDA |
+| `Vox2Align-Lite v2` | M33 `v3_robust` 多语种 252 词表严式窄标 IPA 同位音引导对齐、盲测标音与抗房噪静音门控（`19.29 M` / `37.10 MiB`） | `onnx_inference.py` + `onnx_guided_alignment.py` + `models/Vox2Align-Lite/vox2align_lite_v2.onnx` | 输入 16 kHz / 50 Hz 帧与音素边界 | ORT CPU / CUDA |
+| `Tract2Vox-Lite` | 24 kHz V5-Hybrid-TD-FIR（Conformer-Vocos + 纯时域最小相位 FIR）神经声码器（`22.75 M` / `43.57 MiB`） | `m33_onnx_runtime.py` + `models/Tract2Vox-Lite/tract2vox_lite.onnx` | 控制 50 Hz / 直出 24 kHz（升采样至 48 kHz） | ORT CPU / CUDA |
+| `Vox2Spk-Lite` | Vox2Spk-v3.1 跨发声态解耦 512 维说话人音色向量编码（`4.59 M` / `8.79 MiB`） | `onnx_inference.py` + `models/Vox2Spk-Lite/vox2spk_lite.onnx` | 输入 16 kHz / 80-Mel CMN | ORT CPU / CUDA |
+| `IPA2Tract-Lite` | M33 v4 基于 32 维窄标 IPA 与 3 阶临界阻尼 qTA 的 33 维协同动腔规划（`11.11 M` / `21.35 MiB`） | `m33_onnx_runtime.py` + `keyframe_lite.py` + `models/IPA2Tract-Lite/ipa2tract_lite.onnx` | 50 Hz 协同规划 | ORT CPU / CUDA |
+| `Tract2Area-Proxy` | M33 v2 20 维声道预测 6 区最小截面积与 50 管截面积可微物理守卫（`1.51 M` / `2.91 MiB`） | `keyframe_lite.py` + `models/IPA2Tract-Lite/tract2area_proxy.onnx` | 50 Hz 逐帧 | ORT CPU / CUDA |
+| `Text2Prosody-Lite` | M33 v3 8 语种（中/英/日/韩/阿/波斯/IPA）含长音对比时长与相对半音韵律预测（`6.37 M` / `12.31 MiB`） | `prosody_bridge.py` + `models/Text2Prosody-Lite/text2prosody_lite.onnx` | 输出音素帧与正有限基频控制点 | ORT CPU / CUDA |
+| `DPDFNet` | 48 kHz 实时宽带语音增强与底噪抑制（第三方开源前置，`2.58 M` / `10.01 MiB`） | `dpdf_audio.py` + `ptb/resources/neural/dpdfnet2_48khz_hr.onnx` | 保持 48 kHz | ORT CPU |
+| `SwiftF0` | 超轻量低延迟实测基频提取前端（第三方开源前置，`0.03 M` / `0.13 MiB`） | `swift_pitch.py` + `ptb/resources/neural/swift-f0-0.3.0.onnx` | 输入 16 kHz / 输出 50 Hz | ORT CPU |
 
-> `LocalModelManager` 统一管理表中的 9 个注册槽位，使用 ONNX Runtime 按需装卸并校验外置 `.onnx`。开源免安装包携带 8 个核心槽位的权重，独立 `Vox2Align-Lite v2` 留作兼容与扩展。表中路径是本地槽位的相对路径。包内发布权重按 [入包锁文件](../scripts/portable/inputs.lock.json) 核对，外置权重配对见 [模型接口规范](./MODEL_INTERFACE_SPEC.md)。原始 `.pt` 权重为离线备份。`Vox2Tract-Large`、`Vox2Tract-PR`、`Tract2Feat-Proxy` 与 `Tract2Vox-Large` 位于上游只读训练目录。
+> `LocalModelManager` 统一管理表中全部 9 个活跃纯 ONNX 槽位（合计 `80.27 M` / `159.34 MiB`，含 7 项自研 M33 模型与 2 项开源前端）。静态网页端（`__APP_STATIC_WEB__`）使用浏览器 Pyodide VTL WASM 与 `assets/web-synthesis/` 锁定的 16 kHz 客户端轻量推理链。包内发布权重与 sidecar JSON 按 [入包锁文件](../scripts/portable/inputs.lock.json) 核对，接口契约见 [模型接口规范](./MODEL_INTERFACE_SPEC.md)。
 
 ## 2.5 核心内核语义与模型适配器边界
 
@@ -84,21 +84,22 @@ flowchart TD
 ## 3. 五条核心工作流数据流
 
 1. **链路 A · 录音声道重建与重合成**：
-   前端录音/导入音频 → `M27Adapter.reconstruct` → `/api/m27/reconstruct` → `Vox2Tract-Lite` 联合 `Vox2TractAlign v4`（普通话与英语引导对齐，>9.6 s 按静音分块，SwiftF0 取 46.875–2093.75 Hz）→ `50 Hz` M27（`Pa` 单位）+ 矢状面动画 + VTL 2.4（48 kHz）+ `Tract2Vox-Lite`（16 kHz）。
+   前端录音/导入音频 → `M27Adapter.reconstruct` → `/api/m27/reconstruct` → `Vox2Tract-Lite` M33（33 维物理反演 + 65 管截面积）与独立 252 词表 `Vox2Align-Lite v2`（`v3_robust` 抗房噪 + 中/英/日/韩同位音类 LogSumExp 强制对齐，>9.6 s 按静音分块，SwiftF0 + WideF0 覆盖 20–1200 Hz）→ `50 Hz` M33 + `m27_50hz_pa` 兼容投影 + 矢状面动画 + VTL 2.4（48 kHz）+ `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz）。
 2. **链路 B · 文字与标注协同构音合成**：
-   前端歌词/TextGrid → `Text2Prosody-Lite`（保留显式 `sil` 与 F0 knots）+ `@vocalcut/g2p` → `buildAnnotationSynthesis`（`200 Hz` 控制轨、显式静音、构型目标与手动锁定）→ `/api/vtl/synthesize` → `keyframe_lite.apply_annotation_trajectory`（`PoseBank` 相位目标、所选 IPA 构型的主发音器官约束）→ `IPA2Tract-Lite` → VTL 2.4（48 kHz）或 `Tract2Vox-Lite`（48 kHz）。
+   前端歌词/TextGrid → `Text2Prosody-Lite` v3（8 语种含长音对比，保留显式 `sil` 与 F0 knots）+ `@vocalcut/g2p` → `buildAnnotationSynthesis`（`200 Hz` 控制轨、显式静音、构型目标与手动锁定）→ `/api/vtl/synthesize` → `keyframe_lite.apply_annotation_trajectory`（3 阶临界阻尼 qTA 基线与 `PoseBank` 相位目标）→ `IPA2Tract-Lite` v4 → VTL 2.4（48 kHz）或 `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz 升采样至 48 kHz）。
 3. **链路 C · 单构型、连续统与持音试听**：
-   IPA / extIPA / VoQS 构型 → `resolveVtlPose` → `/api/vtl/pose`（VTL `lease`）；连续统网格 → `/api/vtl/batch-contours` + `/api/vtl/synthesize` 或 `/api/m27/resynthesize`；参赛版持音试听 → `/api/m27/hold-preview`（16 kHz 补齐高通与斜坡）。
+   IPA / extIPA / VoQS 构型 → `resolveVtlPose` → `/api/vtl/pose`（VTL `lease`）；连续统网格 → `/api/vtl/batch-contours` + `/api/vtl/synthesize` 或 `/api/m27/resynthesize`；参赛版持音试听 → `/api/m27/hold-preview`（补齐高通与斜坡）。
 4. **链路 D · 编曲简谱与舞台成片**：
-   歌词 + 通用文本简谱 → `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍）→ `synthesizeRange`（带 `AbortController` 单飞取消）→ 舞台合成视频导出。
+   歌词 + 通用文本简谱 → `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍）→ `synthesizeRange`（带 `AbortController` 单飞取消）→ 舞台合成视频导出（桌面支持 FFmpeg MP4 / WebM，静态网页自动选用原生 WebM 与 WAV）。
 5. **链路 E · 方言提取、降噪与双人声音迁移**：
-   方言音频 → `SwiftF0` → 词条变调；降噪 → `DPDFNet`；双人迁移 → `VoiceMorphBridge`（复用 `M27Bridge` 共享的 `VoiceMorphEngine`）。
+   方言音频 → `SwiftF0` → 词条变调；降噪 → `DPDFNet`；双人迁移 → `M33VoiceMorphEngine` / `VoiceMorphBridge`（复用 `M27Bridge` 共享池，基于 33 维声道声源与 512 维音色向量平滑调制与跨人移植）。
 
-## 4. 版本入口、免安装服务与构建隔离
+## 4. 版本入口、静态网页、hosted-zhihu 与免安装服务
 
-- 开源版入口：`src/editions/public.ts`（`npm run dev` 5173 + `npm run server` 3001 → `dist-public/`）。默认进入首页，整合原群友版特性，保留本地作者卡片署名与通用科研导出（`check-edition.mjs` 显式白名单仅允许 `./hackathon/branded-card`，并在缺失本地私有录音时自动回退预热样本以保障 GitHub Actions CI 构建）。
-- 参赛版入口：`src/editions/hackathon/index.ts`（`npm run dev:hackathon` 5174 + `npm run server:hackathon` 3002 → `dist-hackathon/`），单独挂载知乎内容路由（`server/contest-routes.mjs`）与刘看山素材。
-- **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（开源版 `26751`，兼顾历史 `friends` 缓存端口 `26752`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
+- 开源版入口：`src/editions/public.ts`（`npm run dev` 5173 + `npm run server` 3001；静态构建 `npm run build` → `dist-public/`，本地引擎构建 `npm run build:engine` → `dist-public-engine/`）。默认进入首页，保留通用科研导出（`check-edition.mjs` 显式白名单仅允许 `./hackathon/branded-card`）。
+- 参赛版入口：`src/editions/hackathon/index.ts`（`npm run dev:hackathon` 5174 + `npm run server:hackathon` 3002；纯静态参赛构建 `npm run build:hackathon:web` → `dist-hackathon-web/`，同步部署到 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/`），挂载知乎内容路由（`server/contest-routes.mjs`）与刘看山伴读。
+- **公网静态站知乎托管连接器（`server/hosted-zhihu.mjs`）**：部署于官网 Nginx `/voxfigura/app/api/zhihu/` 反代后（默认监听 `127.0.0.1:26763`），仅暴露安全的知乎搜索/直答/OAuth 接口；当静态站用户尚未配置凭据时，前端直接展示免凭据精选语音学问答与刘看山离线科普示例，不阻塞体验。
+- **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（开源版 `26751`，参赛版 `26753`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
 - 两版共用 `src/components/phonetic-card/` 的卡片组件。PNG 由浏览器生成，MP4 与 GIF 由代理调用 FFmpeg；开源版在本地含演示音频时优先使用演示音频，云端构建或未随仓附带时回退 `public/prewarm/` 资源。
 - 自定义工作区背景和应用图标按应用地址保存在浏览器 IndexedDB，上次选中项由本地偏好恢复。切回预设背景或默认图标后，已保存图片仍可在设置中选取。
 - 公共代码（`src/` 其余目录、`packages/`、`server/index.mjs`、`server/proxy.mjs`、`server/portable.mjs`）严禁直接导入 `src/editions/hackathon/`，统一经 `@vocalcut/edition` 别名解析。

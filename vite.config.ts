@@ -8,14 +8,17 @@ import vue from '@vitejs/plugin-vue';
 const localPath = (relativePath: string) => fileURLToPath(new URL(relativePath, import.meta.url));
 const pkgVersion: string = JSON.parse(readFileSync(localPath('./package.json'), 'utf8')).version || '0.1.0';
 
-function contestAssets(): Plugin {
+function contestAssets(base: string): Plugin {
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
   const directory = new URL('./src/editions/hackathon/assets/', import.meta.url);
   const urls = new Map(readdirSync(directory).map(name => ['/assets/kanshan/' + name, new URL(name, directory)]));
+  const routeUrls = new Map(readdirSync(directory).map(name => [`${normalizedBase}assets/kanshan/${name}`, new URL(name, directory)]));
   return {
     name: 'contest-assets',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const asset = urls.get((req.url ?? '').split('?')[0]);
+        const cleanUrl = (req.url ?? '').split('?')[0];
+        const asset = routeUrls.get(cleanUrl) ?? urls.get(cleanUrl);
         if (!asset || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
         res.setHeader('Content-Type', asset.pathname.endsWith('.gif') ? 'image/gif' : asset.pathname.endsWith('.jpg') ? 'image/jpeg' : 'application/json');
         if (req.method === 'HEAD') return res.end();
@@ -74,7 +77,7 @@ export default defineConfig(({ mode, isPreview }) => {
       __APP_PORTABLE__: JSON.stringify(process.env.VOCALCUT_PORTABLE === '1'),
     },
     cacheDir: contest ? 'node_modules/.vite-contest' : `node_modules/.vite-${edition.name}`,
-    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets()] : [])],
+    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets(base)] : [])],
     resolve: {
       alias: {
         '@': localPath('./src'),
@@ -91,7 +94,10 @@ export default defineConfig(({ mode, isPreview }) => {
       port: edition.devPort,
       headers: webHeaders,
       fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.zhihu-author-defaults.local.json', ...restrictedEditionPaths] },
-      proxy: staticWeb ? undefined : { '/api': { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true } },
+      proxy: staticWeb ? undefined : {
+        '/api': { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true },
+        ...(base !== '/' ? { [`${base}api`]: { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true, rewrite: (p: string) => p.slice(base.length - 1) } } : {}),
+      },
     },
   };
 });

@@ -2,7 +2,7 @@
   "name": "@vocalcut/vocal-tract-view",
   "version": "1.0.0",
   "license": "GPL-3.0-or-later",
-  "upstream": "D:/PhoneticToolbox/PhoneticToolbox_v3/frontend/public/vocal-tract",
+  "upstream": "PhoneticToolbox/PhoneticToolbox_v3 (vocal-tract)",
   "entry": "./embed.mjs",
   "styles": "./embed.css",
   "importmap": {

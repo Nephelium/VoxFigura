@@ -15,7 +15,10 @@ export interface CantoneseLexicon {
   words: ReadonlyMap<string, readonly string[]>;
 }
 
-const DIR = '/vocal-tract/assets/yue-jyutping-v1/';
+const ASSET_BASE = (
+  (typeof import.meta !== 'undefined' ? (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL : undefined) || '/'
+).replace(/\/?$/, '/');
+const DIR = `${ASSET_BASE}vocal-tract/assets/yue-jyutping-v1/`;
 let cachedLexicon: Promise<CantoneseLexicon> | undefined;
 
 async function readGzipTsv(fileName: string): Promise<string> {

@@ -34,6 +34,23 @@ const store = useWorkbenchStore();
 const onboarding = useOnboardingStore();
 const menu = ref<'appearance' | 'help' | null>(null);
 
+const currentGuideModuleId = computed(() => {
+  if (cardStudioOpen.value || store.exportModalWorkspace.value === 'explore') return 'card' as const;
+  if (store.activeOverlay.value !== 'none') return null;
+  const pageId = onboarding.resolveCurrentWorkspacePageId(store);
+  return pageId === 'home' ? null : pageId;
+});
+
+function openCurrentPageGuide(): void {
+  menu.value = null;
+  const modId = currentGuideModuleId.value;
+  if (modId) {
+    store.openModuleGuide(modId);
+  } else {
+    store.openOverlay('guide');
+  }
+}
+
 function replayCurrentPageTour(): void {
   menu.value = null;
   if (cardStudioOpen.value || store.exportModalWorkspace.value === 'explore') {
@@ -668,9 +685,13 @@ onBeforeUnmount(() => {
               <NavArtwork item="getting-started" toolbar />
               <span>重播本页操作指引</span>
             </button>
+            <button v-if="currentGuideModuleId" type="button" @click="openCurrentPageGuide">
+              <NavArtwork item="user-guide" toolbar />
+              <span>本页使用说明</span>
+            </button>
             <button type="button" @click="store.openOverlay('guide'); menu = null">
               <NavArtwork item="user-guide" toolbar />
-              <span>使用说明与语法速查</span>
+              <span>完整使用说明与速查</span>
             </button>
             <button type="button" @click="store.openOverlay('model-report'); menu = null">
               <NavArtwork item="technical-report" toolbar />

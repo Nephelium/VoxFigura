@@ -363,7 +363,15 @@ function buildM33PerDimR2Chart(t: ChartThemeTokens): EChartsCoreOption {
     yAxis: {
       type: 'category',
       data: rows.map((r) => r.dim),
-      axisLabel: { color: t.text, fontSize: 10, interval: 0, fontFamily: 'var(--font-mono, monospace)' },
+      axisLabel: {
+        color: t.text,
+        fontSize: 10,
+        interval: 0,
+        fontFamily:
+          (typeof document !== 'undefined'
+            ? getComputedStyle(document.documentElement).getPropertyValue('--font-mono').trim()
+            : '') || 'monospace',
+      },
       axisLine: { lineStyle: { color: t.border } },
     },
     series: [
@@ -606,7 +614,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <div class="rep-kpi-box">
                   <span class="muted">实录与物理合成分片规模</span>
                   <strong class="mono">532.59 h 真声 + 464.45 h 物理</strong>
-                  <span class="muted">含 98.50 h 严格窄标对齐 · 9,323 条发声态包</span>
+                  <span class="muted">含 105.72 h 严格窄标抗房噪对齐 · 9,323 条发声态包</span>
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">物理控制与 IPA 特征系统</span>
@@ -652,8 +660,8 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <text x="363" y="42" class="svg-sub">8L Conformer → 33D + 65 管截面积</text>
 
                 <rect x="246" y="54" width="234" height="36" rx="8" class="svg-node" />
-                <text x="363" y="71" class="svg-title">Vox2Align-Lite v2 (19.29M)</text>
-                <text x="363" y="84" class="svg-sub">10L Conformer → 252 词表对齐 / 盲测</text>
+                <text x="363" y="71" class="svg-title">Vox2Align-Lite v2 · v3_robust (19.29M)</text>
+                <text x="363" y="84" class="svg-sub">10L Conformer · 105.72h 抗房噪 252 严式对齐</text>
 
                 <rect x="246" y="96" width="234" height="34" rx="8" class="svg-node accent" />
                 <text x="363" y="112" class="svg-title">Vox2Spk-Lite v3 (4.60M)</text>
@@ -930,7 +938,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 badge="997.04 h 主仓"
                 :height="350"
                 :option-builder="buildCorpusHoursChart"
-                caption="另有 98.50 h 严格窄标对齐集、7.92 h (9,323 条) 24k 稀有发声态包、8.00 h 12 类颤音锚点与 51.67 h 神经飞轮闭环数据集。"
+                caption="另有 105.72 h 严格窄标抗房噪对齐集、7.92 h (9,323 条) 24k 稀有发声态包、8.00 h 12 类颤音锚点与 51.67 h 神经飞轮闭环数据集。"
               />
               <div class="editorial-card rep-card selectable" style="justify-content: space-between">
                 <div>
@@ -939,7 +947,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                     <li><strong>532.59 h 纯净真声大仓</strong>：KeSpeech 仅取标准朗读 Phase 1 并执行 SNR ≥ 28 dB、零削波过滤；DoReCo 剔除搭嘴/喷音/内爆音，全面经 SwiftF0 锁相。</li>
                     <li><strong>200+ h M33 原生与 464.45 h 物理总仓</strong>：原生 M33/M36 (284.57 h) 已彻底清除 <code class="mono">VENT!=0</code> 伪影；<code class="mono">shards_m33_shim_50h</code> 四象限专项隔离 SHIM 与 DP。</li>
                     <li><strong>7.92 h (9,323 条) 24k 发声态包</strong>：含 7,927 条原生 24 kHz 与 1,396 条 Expresso 耳语；配音实录仅抽左声道麦克风并过逐片削波筛查，严禁输入声纹训练。</li>
-                    <li><strong>98.50 h 严格窄标与 12 类颤音</strong>：<code class="mono">Vox2Align-Lite v2</code> 与 <code class="mono">IPA2Tract-Lite v4</code> 均实施零唱歌隔离，搭配 161 条 UCLA EGG、32 份 USC EMA 及 236 条 IPA/VoQS 盲测验证。</li>
+                    <li><strong>105.72 h 严格窄标抗房噪与 12 类颤音</strong>：<code class="mono">Vox2Align-Lite v2 (v3_robust)</code> 与 <code class="mono">IPA2Tract-Lite v4</code> 均实施零唱歌隔离，搭配 161 条 UCLA EGG、32 份 USC EMA 及 236 条 IPA/VoQS 盲测验证。</li>
                   </ul>
                 </div>
                 <div class="rep-callout-inline">
@@ -1054,6 +1062,13 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                     <li><strong>Tract2Area-Proxy v2</strong>：100 万构型收敛 6 区均值 <code class="mono">R² = 0.99805</code>（鼻腔 <code class="mono">0.99992</code> / 舌背 <code class="mono">0.99919</code> / 咽壁 <code class="mono">0.99892</code>），紧缩区 <code class="mono">MAE = 0.00975 cm²</code>。</li>
                   </ul>
                 </div>
+                <div class="editorial-card rep-card selectable">
+                  <strong>Vox2Align-Lite v2（v3_robust 抗房噪 252 严式对齐）实测</strong>
+                  <ul class="rep-ul">
+                    <li><strong>跨语料窄标高精度</strong>：在 105.72 h 严格窄标数据上达 引导 <code class="mono">80.68%</code> / 盲测 <code class="mono">80.45%</code> / 语种 <code class="mono">99.58%</code> / 32D F1 <code class="mono">0.8715</code>，TIMIT 边界 MAE <code class="mono">8.22 ms</code>（中位数 <code class="mono">0.0 ms</code>）。</li>
+                    <li><strong>连续普通话与房噪静音稳健性</strong>：AISHELL-3 实测平均误差 <code class="mono">11.6 ms</code>（<code class="mono"><=40 ms</code> 占比 <code class="mono">93.8%</code>）；加入 <code class="mono">+0.8 s -36 dB</code> 彩色房噪后静音误报 <code class="mono">sp_fp = 0.0002</code>，CPU 3 秒前向 <code class="mono">34.18 ms</code>。</li>
+                  </ul>
+                </div>
               </div>
             </div>
 
@@ -1121,7 +1136,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               <div class="editorial-card rep-card">
                 <strong>自研 7 项 M33 槽位装载机制与自定义换模</strong>
                 <ul class="rep-ul">
-                  <li><strong>网页端实装与挂载路径</strong>：当前网页后端通过 <code class="mono">.cache/local-model-registry.json</code> 统一挂载 <code class="mono">.cache/custom-models/m33_v1/</code> 下全部 7 项 M33 FP16s ONNX 模型，配套 <code class="mono">canonical_m33_poses_narrow.json</code>（252 词表）、<code class="mono">vox2align_m33_vocab.json</code> 与 V5 侧车 <code class="mono">tract2vox_m33_24k_nsf_params.json</code>。</li>
+                  <li><strong>网页端实装与挂载路径</strong>：官方随包清单位于 <code class="mono">engine/model_bundle/models/</code>（含已合入的 <code class="mono">Vox2Align-Lite v2 (v3_robust)</code> 37.10 MiB 严式对齐与 <code class="mono">Tract2Vox-Lite V5-Hybrid-TD-FIR</code>），并支持经 <code class="mono">.cache/local-model-registry.json</code> 外置覆盖全部 7 项 M33 FP16s ONNX 模型与配套 <code class="mono">canonical_m33_poses_narrow.json</code>、<code class="mono">vox2align_m33_vocab.json</code>、<code class="mono">tract2vox_m33_24k_nsf_params.json</code>。</li>
                   <li><strong>支持微调与方言热插拔</strong>：针对特定方言、语种或声线自训导出兼容 ONNX 后，可在「设置 → 声学引擎与模型」直接单槽替换或扫盘挂载（本机路径上限 256 MiB，网页上传上限 64 MiB）。</li>
                   <li><strong>实时与跨页协同</strong>：V5 声码器同步直驱工作台合成、发声调音台 14D VoQS 变声、编曲工作台与声道重建重合成；外置覆盖支持随时一键恢复默认。</li>
                 </ul>

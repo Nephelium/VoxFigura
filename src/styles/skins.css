@@ -291,15 +291,15 @@ html:root[data-style="brutal"] {
   --ctrl-inset: inset 2px 2px 0 rgba(15, 23, 42, 0.20);
 }
 html:root[data-style="brutal"][data-theme="dark"] {
-  --panel-border: color-mix(in srgb, var(--accent) 48%, rgba(255, 255, 255, 0.34));
-  --ctrl-border: color-mix(in srgb, var(--accent) 42%, rgba(255, 255, 255, 0.32));
-  --panel-shadow: 3px 3px 0 rgba(0, 0, 0, 0.85);
-  --ctrl-shadow: 2px 2px 0 rgba(0, 0, 0, 0.82);
-  --ctrl-inset: inset 2px 2px 0 rgba(0, 0, 0, 0.55);
+  --panel-border: color-mix(in srgb, var(--accent) 48%, color-mix(in srgb, var(--text) 34%, transparent));
+  --ctrl-border: color-mix(in srgb, var(--accent) 42%, color-mix(in srgb, var(--text) 32%, transparent));
+  --panel-shadow: 3px 3px 0 color-mix(in srgb, var(--accent) 44%, var(--shadow-ink));
+  --ctrl-shadow: 2px 2px 0 color-mix(in srgb, var(--accent) 44%, var(--shadow-ink));
+  --ctrl-inset: inset 2px 2px 0 color-mix(in srgb, var(--shadow-ink) 55%, transparent);
 }
 html:root[data-style="brutal"][data-theme="dark"] :is(.work-header, .actbar, .set-nav, .work-header .header-tools > button, .work-header .hdr-menu-anchor > button) {
   border-color: var(--panel-border);
-  box-shadow: 2px 2px 0 rgba(0, 0, 0, 0.82);
+  box-shadow: 2px 2px 0 color-mix(in srgb, var(--accent) 44%, var(--shadow-ink));
 }
 html:root[data-style="brutal"] .btn.primary {
   background: var(--accent);

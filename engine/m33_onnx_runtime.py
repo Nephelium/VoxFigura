@@ -1036,14 +1036,46 @@ def _slot_active_path(slot_name: str) -> Optional[Path]:
 def find_vocoder_nsf_sidecar(voc_path: Optional[Path]) -> Optional[Path]:
     if voc_path is None:
         return None
-    return _first_existing((
+    direct = _first_existing((
         voc_path.with_name("tract2vox_m33_24k_nsf_params.json"),
         voc_path.parent / "tract2vox_m33_24k_nsf_params.json",
-        M33_V1_ROOT / "tract2vox_m33_24k_nsf_params.json",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_2_clean_hnm" / "tract2vox_m33_24k_nsf_params.json",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_1_hnm" / "tract2vox_m33_24k_nsf_params.json",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_v2_clean" / "tract2vox_m33_24k_nsf_params.json",
     ))
+    if direct is not None:
+        return direct
+    try:
+        resolved = voc_path.resolve()
+        for root in (M33_V1_ROOT, M33_CKPT_ROOT, M33_CUSTOM_ROOT):
+            if root.exists() and resolved.is_relative_to(root.resolve()):
+                return _first_existing((M33_V1_ROOT / "tract2vox_m33_24k_nsf_params.json",))
+    except Exception:
+        pass
+    return None
+
+
+_M33_SIG_CACHE: Dict[Tuple[str, int, Tuple[str, ...]], bool] = {}
+
+
+def _is_m33_onnx_path(path: Optional[Path], required_inputs: Tuple[str, ...]) -> bool:
+    if path is None or not path.is_file():
+        return False
+    try:
+        mtime = path.stat().st_mtime_ns
+    except OSError:
+        return False
+    key = (str(path), mtime, required_inputs)
+    with _SESSION_LOCK:
+        cached = _M33_SIG_CACHE.get(key)
+        if cached is not None:
+            return cached
+    try:
+        sess = _get_session(path, "cpu")
+        names = {i.name for i in sess.get_inputs()}
+        ok = all(req in names for req in required_inputs)
+    except Exception:
+        ok = False
+    with _SESSION_LOCK:
+        _M33_SIG_CACHE[key] = ok
+    return ok
 
 
 def resolve_m33_model_paths() -> Dict[str, Optional[Path]]:
@@ -1052,23 +1084,18 @@ def resolve_m33_model_paths() -> Dict[str, Optional[Path]]:
     voc_slot = _slot_active_path("Tract2Vox-Lite")
     spk_slot = _slot_active_path("Vox2Spk-Lite")
 
-    # Prefer active registry slots whenever they carry M33 signatures; fallback to staged m33_v1 / checkpoints
+    # Prefer active registry slots whenever their ONNX graph carries M33 signatures; fallback to staged m33_v1 / checkpoints
     inverter = _first_existing((
-        inv_slot if (inv_slot and ("m33" in inv_slot.name.lower() or inv_slot.stat().st_size > 20_000_000)) else None,
+        inv_slot if _is_m33_onnx_path(inv_slot, ("acoustic_165", "pitch_4")) else None,
         M33_V1_ROOT / "vox2tract_m33_lite_fp16s.onnx",
         M33_CKPT_ROOT / "vox2tract_m33_student_xl" / "vox2tract_m33_lite_fp16s.onnx",
         M33_CUSTOM_ROOT / "vox2tract_m33_lite_fp16s.onnx",
         M33_CKPT_ROOT / "vox2tract_m33_student" / "vox2tract_m33_lite_fp16s.onnx",
     ))
     vocoder = _first_existing((
-        voc_slot if (voc_slot and find_vocoder_nsf_sidecar(voc_slot) is not None and ("m33" in voc_slot.name.lower() or voc_slot.stat().st_size > 25_000_000)) else None,
+        voc_slot if (_is_m33_onnx_path(voc_slot, ("m33_norm", "exc_log_mag")) and find_vocoder_nsf_sidecar(voc_slot) is not None) else None,
         M33_V1_ROOT / "tract2vox_m33_24k_fp16s.onnx",
         M33_CKPT_ROOT / "tract2vox_m33_24k_hybrid_v5" / "tract2vox_m33_24k_fp16s.onnx",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_m27hifigan_v6" / "tract2vox_m33_24k_fp16s.onnx",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_2_clean_hnm" / "tract2vox_m33_24k_fp16s.onnx",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_v3_1_hnm" / "tract2vox_m33_24k_fp16s.onnx",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_v2_clean" / "tract2vox_m33_24k_fp16s.onnx",
-        M33_CKPT_ROOT / "tract2vox_m33_24k_r2_trill" / "tract2vox_m33_24k_fp16s.onnx",
         M33_CUSTOM_ROOT / "tract2vox_m33_24k_fp16s.onnx",
     ))
     vocoder_nsf = find_vocoder_nsf_sidecar(vocoder)
@@ -1103,6 +1130,32 @@ _NSF_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 _CANONICAL_M33_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 _REF_DYNAMIC_M33_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
 _ALIGN_VOCAB_CACHE: Dict[Tuple[str, int], Dict[str, Any]] = {}
+
+
+def clear_m33_caches() -> None:
+    """Clear cached M33 ONNX sessions and sidecars on model hot-swap or unload."""
+    with _SESSION_LOCK:
+        _SESSIONS.clear()
+        _NSF_CACHE.clear()
+        _CANONICAL_M33_CACHE.clear()
+        _REF_DYNAMIC_M33_CACHE.clear()
+        _ALIGN_VOCAB_CACHE.clear()
+        _M33_SIG_CACHE.clear()
+
+
+def _require_m33_slot_session(slot_name: str, fallback_path: Path, device: str) -> ort.InferenceSession:
+    try:
+        from model_registry_runtime import LOCAL_MODEL_MANAGER, ModelUnloadedError
+
+        if not LOCAL_MODEL_MANAGER.is_enabled(slot_name):
+            raise ModelUnloadedError(slot_name)
+        active = LOCAL_MODEL_MANAGER.active_path(slot_name)
+        if active.is_file() and active.resolve() == fallback_path.resolve():
+            sess, _ = LOCAL_MODEL_MANAGER.require_session(slot_name, device=device)
+            return sess
+    except ImportError:
+        pass
+    return _get_session(fallback_path, device)
 
 
 def _get_session(path: Path, device: str) -> ort.InferenceSession:
@@ -1143,26 +1196,9 @@ def is_vox2tract_m33_session(sess: Any) -> bool:
     return "acoustic_165" in names and "pitch_4" in names
 
 
-def is_tract2vox_m33_v6_td_fir_session(sess: Any) -> bool:
-    in_names = {i.name for i in sess.get_inputs()}
-    out_names = {o.name for o in sess.get_outputs()}
-    return (
-        "m33_norm" in in_names
-        and "exc_har" in in_names
-        and "n_wb" not in in_names
-        and "wav_har_24k" in out_names
-        and "noise_log_mag" in out_names
-    )
-
-
-def is_tract2vox_m33_hifigan_session(sess: Any) -> bool:
-    names = {i.name for i in sess.get_inputs()}
-    return "m33_norm" in names and "exc_har" in names and "n_wb" in names
-
-
 def is_tract2vox_m33_session(sess: Any) -> bool:
     names = {i.name for i in sess.get_inputs()}
-    return "m33_norm" in names and ("exc_log_mag" in names or "exc_har" in names)
+    return "m33_norm" in names and "exc_log_mag" in names
 
 
 def is_tract2area_m33_session(sess: Any) -> bool:
@@ -1272,6 +1308,8 @@ def td_minphase_fir_noise_filter_np(
     H_spec = np.fft.rfft(h_fir, n=n_fft, axis=-1)
 
     pad_right = n_fft - hop - fir_len
+    if pad_right < 0:
+        raise ValueError(f"fir_len ({fir_len}) + hop ({hop}) exceeds n_fft ({n_fft})")
     n_pad = np.pad(n_f[:L], (fir_len, pad_right), mode="constant")
     n_blk = np.lib.stride_tricks.sliding_window_view(n_pad, window_shape=n_fft)[::hop][:N_fr]
     N_spec = np.fft.rfft(n_blk, n=n_fft, axis=-1)
@@ -1306,9 +1344,9 @@ def synthesize_glottis_nsf_v4_24k_np(
     cfg = nsf_params or {}
     w_imp_decay = float(cfg.get("w_imp_decay", 0.085))
     jit_fl = float(cfg.get("jit_fl", 0.018))
-    jit_dp = float(cfg.get("jit_dp", 0.036 if (cfg.get("v5_td_fir_hnm") or cfg.get("v6_m27_hifigan_td_fir")) else 0.038))
-    jit_rescue = float(cfg.get("jit_rescue", 0.048 if (cfg.get("v5_td_fir_hnm") or cfg.get("v6_m27_hifigan_td_fir")) else 0.050))
-    jit_cap = float(cfg.get("jit_cap", 0.090 if (cfg.get("v5_td_fir_hnm") or cfg.get("v6_m27_hifigan_td_fir")) else 0.095))
+    jit_dp = float(cfg.get("jit_dp", 0.036 if cfg.get("v5_td_fir_hnm") else 0.038))
+    jit_rescue = float(cfg.get("jit_rescue", 0.048 if cfg.get("v5_td_fir_hnm") else 0.050))
+    jit_cap = float(cfg.get("jit_cap", 0.090 if cfg.get("v5_td_fir_hnm") else 0.095))
 
     pr_01 = np.clip((m[:, M33_INDEX["PR"]] + 1.0) * 0.5, 0.0, 1.0)
     ra_raw = np.clip(m[:, M33_INDEX["RA"]], -1.0, 1.0)
@@ -1373,26 +1411,6 @@ def synthesize_glottis_nsf_v4_24k_np(
     w_imp = (w_imp / w_imp.sum()).astype(np.float32)
 
     tilt_slope = np.clip(0.042 + 0.080 * reg_up + 0.085 * asp_up - 0.028 * skew_up, 0.015, 0.24)
-    modal_harm = np.zeros(L, dtype=np.float32)
-    imp_harm = np.zeros(L, dtype=np.float32)
-    two_pi = np.float32(2.0 * math.pi)
-    nyq_hi = np.float32(0.48 * SR_24K)
-    nyq_bw = np.float32(0.04 * SR_24K)
-    base_phase = two_pi * frac_cycles
-    for k_idx in range(n_harm):
-        k_val = np.float32(k_idx + 1)
-        freqs = f0_jit * k_val
-        nyq_mask = np.clip((nyq_hi - freqs) / nyq_bw, 0.0, 1.0)
-        if not np.any(nyq_mask):
-            break
-        tp = taper[k_idx]
-        if tp == 0.0:
-            continue
-        tilt_w = np.exp(-tilt_slope * np.float32(k_idx)) * tp
-        phase_k = base_phase * k_val
-        modal_harm += (np.sin(phase_k) * nyq_mask * tilt_w * w_modal[k_idx]).astype(np.float32)
-        imp_harm += (np.cos(phase_k) * nyq_mask * tp * w_imp[k_idx]).astype(np.float32)
-
     creak_amt = np.clip(
         dp_up * np.float32(1.15)
         + (np.clip(np.float32(78.0) - f0_jit, 0.0, 58.0) / np.float32(58.0)) * np.float32(0.85)
@@ -1400,6 +1418,34 @@ def synthesize_glottis_nsf_v4_24k_np(
         0.0,
         1.0,
     )
+    need_imp = bool(np.any(creak_amt > np.float32(1e-4)))
+    modal_harm = np.zeros(L, dtype=np.float32)
+    imp_harm = np.zeros(L, dtype=np.float32)
+    two_pi = np.float32(2.0 * math.pi)
+    nyq_hi = np.float32(0.48 * SR_24K)
+    nyq_bw = np.float32(0.04 * SR_24K)
+    base_phase64 = (2.0 * math.pi) * frac_cycles.astype(np.float64)
+    s1 = np.sin(base_phase64)
+    c1 = np.cos(base_phase64)
+    sk = s1.copy()
+    ck = c1.copy()
+    for k_idx in range(n_harm):
+        k_val = np.float32(k_idx + 1)
+        freqs = f0_jit * k_val
+        nyq_mask = np.clip((nyq_hi - freqs) / nyq_bw, 0.0, 1.0)
+        if not np.any(nyq_mask):
+            break
+        tp = taper[k_idx]
+        if tp != 0.0:
+            tilt_w = np.exp(-tilt_slope * np.float32(k_idx)) * tp
+            modal_harm += (sk.astype(np.float32) * nyq_mask * tilt_w * w_modal[k_idx]).astype(np.float32)
+            if need_imp:
+                imp_harm += (ck.astype(np.float32) * nyq_mask * tp * w_imp[k_idx]).astype(np.float32)
+        if k_idx + 1 < n_harm:
+            sk_next = sk * c1 + ck * s1
+            ck_next = ck * c1 - sk * s1
+            sk, ck = sk_next, ck_next
+
     exc_core = (np.float32(1.0) - creak_amt) * modal_harm + creak_amt * (imp_harm * np.float32(1.25))
 
     p_half = (two_pi * np.remainder(cum_cycles * 0.5, 1.0).astype(np.float32)).astype(np.float32)
@@ -1439,7 +1485,7 @@ def synthesize_tract2vox_m33_24k_session(
     w_noise: Optional[np.ndarray] = None,
     apply_silence_gate: bool = True,
 ) -> np.ndarray:
-    """Run M33 24 kHz Vocoder ONNX session (V6 M27-HiFiGAN+TD-FIR, V5 Conformer-Hybrid+TD-FIR, V4, or V3/V2 Vocos)."""
+    """Run M33 24 kHz Vocoder ONNX session (V5 Conformer-Hybrid+TD-FIR, V4, or V3/V2 Vocos)."""
     m = np.asarray(m33_norm, dtype=np.float32)
     if m.ndim == 3:
         m = m[0]
@@ -1464,40 +1510,7 @@ def synthesize_tract2vox_m33_24k_session(
     fir_len = int(nsf_params.get("fir_len", 384))
     fir_tail = int(nsf_params.get("fir_tail", 48))
 
-    if is_tract2vox_m33_v6_td_fir_session(sess):
-        # Route B (V6): Faithful 24 kHz M27-Style NSF-HiFiGAN Harmonic + Pure Time-Domain Causal MinPhase-FIR Noise
-        exc_har, n_wb = synthesize_glottis_nsf_v4_24k_np(
-            m, f0, v, nsf_params=nsf_params, seed=seed,
-            jit_rand_100hz=jit_rand_100hz, shim_rand_table=shim_rand_table, w_noise=w_noise,
-        )
-        feed_v6 = {
-            "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
-            "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
-            "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
-            "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
-            "exc_har": np.ascontiguousarray(exc_har[None, :], dtype=np.float32),
-        }
-        wav_har_out, noise_log_mag = sess.run(["wav_har_24k", "noise_log_mag"], feed_v6)
-        wav_har = np.asarray(wav_har_out[0], dtype=np.float32).reshape(-1)[:L]
-        wav_noi = td_minphase_fir_noise_filter_np(
-            noise_log_mag[0], n_wb, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail
-        )
-        wav_24k = wav_har + wav_noi
-    elif is_tract2vox_m33_hifigan_session(sess):
-        exc_har, n_wb = synthesize_glottis_nsf_v4_24k_np(
-            m, f0, v, nsf_params=nsf_params, seed=seed,
-            jit_rand_100hz=jit_rand_100hz, shim_rand_table=shim_rand_table, w_noise=w_noise,
-        )
-        feed_hifi = {
-            "m33_norm": np.ascontiguousarray(m[None, :, :], dtype=np.float32),
-            "f0_hz": np.ascontiguousarray(f0[None, :], dtype=np.float32),
-            "voiced": np.ascontiguousarray(v[None, :], dtype=np.float32),
-            "spk_emb": np.ascontiguousarray(spk_vec[None, :], dtype=np.float32),
-            "exc_har": np.ascontiguousarray(exc_har[None, None, :], dtype=np.float32),
-            "n_wb": np.ascontiguousarray(n_wb[None, None, :], dtype=np.float32),
-        }
-        wav_24k = np.asarray(sess.run(["wav_24k"], feed_hifi)[0][0], dtype=np.float32).reshape(-1)[:L]
-    elif bool(nsf_params.get("v5_td_fir_hnm", False)):
+    if bool(nsf_params.get("v5_td_fir_hnm", False)):
         # Route A (V5): Conformer-Hybrid-HNM-24k — Complex-Vocos Harmonic + Pure Time-Domain Causal MinPhase-FIR Noise
         exc_wav, n_wb = synthesize_glottis_nsf_v4_24k_np(
             m, f0, v, nsf_params=nsf_params, seed=seed,
@@ -1684,6 +1697,7 @@ def load_vox2align_m33_vocab(onnx_path: Optional[Path] = None) -> Dict[str, Any]
         cands.append(onnx_path.parent / "vox2align_m33_vocab.json")
     cands.extend((
         M33_V1_ROOT / "vox2align_m33_vocab.json",
+        M33_CKPT_ROOT / "vox2align_m33_v3_robust" / "vox2align_m33_vocab.json",
         M33_CKPT_ROOT / "vox2align_m33_v2_strict" / "vox2align_m33_vocab.json",
         M33_CKPT_ROOT / "vox2align_m33" / "vox2align_m33_vocab.json",
     ))
@@ -2185,7 +2199,7 @@ def run_vox2tract_m33_onnx(
     inv_path = paths["inverter"]
     if inv_path is None:
         raise FileNotFoundError("未找到 Vox2Tract-M33 ONNX 模型权重")
-    sess = _get_session(inv_path, device)
+    sess = _require_m33_slot_session("Vox2Tract-Lite", inv_path, device)
     m33_norm, m33_phys, f0_hz, voiced, _, _ = run_vox2tract_m33_session(sess, wav_16k, chunk_frames=chunk_frames)
     return m33_norm, m33_phys, f0_hz, voiced
 
@@ -2196,7 +2210,7 @@ def extract_vox2spk_v3_onnx(wav_16k: np.ndarray, *, device: str = "cpu") -> np.n
     spk_path = paths["speaker"]
     if spk_path is None:
         raise FileNotFoundError("未找到 Vox2Spk-v3 ONNX 模型权重")
-    sess = _get_session(spk_path, device)
+    sess = _require_m33_slot_session("Vox2Spk-Lite", spk_path, device)
     log_mel = ofr.extract_cmn_logmel_spk(wav_16k)
     emb = sess.run(None, {"log_mel": log_mel})[0][0].astype(np.float32)
     norm = float(np.linalg.norm(emb))
@@ -2220,7 +2234,7 @@ def synthesize_tract2vox_m33_24k_onnx(
     nsf_path = paths["vocoder_nsf"]
     if voc_path is None or nsf_path is None:
         raise FileNotFoundError("未找到 Tract2Vox-M33-24k ONNX 或 NSF 配置文件")
-    sess = _get_session(voc_path, device)
+    sess = _require_m33_slot_session("Tract2Vox-Lite", voc_path, device)
     nsf_params = get_nsf_params(nsf_path)
     wav_24k = synthesize_tract2vox_m33_24k_session(sess, nsf_params, m33_norm, f0_hz, voiced, spk_emb, seed=seed)
     return wav_24k, SR_24K

@@ -2,7 +2,7 @@
   "schema": "tt3_official_models_manifest_v1",
   "project": "VoxFigura · IPA · Glottis · Vocal Tract",
   "model_suite": "VoxFigura Core 1.0.0 (M33)",
-  "generated_at": "2026-12-04 11:42:19",
+  "generated_at": "2026-12-05 04:05:00",
   "models_count": 9,
   "core_family": {
     "Vox2Tract": "声道反演：16 kHz 语音 → 50 Hz 33 维 M33 声道与发声动力学轨迹及 65 管截面积（听声见腔）",
@@ -33,32 +33,32 @@
     {
       "official_name": "Vox2Align-Lite v2",
       "upstream_official_name": "Vox2Align-M33",
-      "zh_name": "252 词表严式窄标 IPA 多语种对齐与静音门控 · M33 v2 正式版",
-      "tagline": "听声标音：252 严式窄标 IPA 词表支持引导对齐与无文本盲测标音（TIMIT 边界 MAE 8.33 ms）",
+      "zh_name": "252 词表严式窄标 IPA 多语种对齐与静音门控 · M33 v3_robust 正式版",
+      "tagline": "听声标音：252 严式窄标 IPA 词表支持引导对齐与无文本盲测标音（TIMIT MAE 8.22 ms · AISHELL-3 11.6 ms · 房噪 sp=0.0002）",
       "family": "Vox2Align",
       "tier": "Lite",
       "status": "verified",
-      "variant": "m33_v2_strict_fp16s_onnx",
-      "version": "m33-252",
+      "variant": "m33_v3_robust_fp16s_onnx",
+      "version": "m33-252-v3_robust",
       "file": "models/Vox2Align-Lite/vox2align_lite_v2.onnx",
       "params": 19290000,
       "size_bytes": 38899614,
       "size_mb": 37.1,
-      "sha256": "d04fd02acf6e240b54f01f3c1d6c7598a0b0ab854eab0971c4e114f63e2f1db3"
+      "sha256": "b6f20c936bb6ce7f9288265d8c2498afd5ca6fbf5b3b64756525b729fbfdc8b5"
     },
     {
       "official_name": "Tract2Vox-Lite",
-      "zh_name": "24 kHz 宽带纯净全发声态双流声道声码器 · M33 V3.3-Whisper-Clean",
-      "tagline": "以腔发声（24 kHz 物理门控谐波/噪声双流 Conformer-Glottis-Vocos，24 kHz 倒谱包络耳语/清化直接监督、低噪纯净全发声态、强阻音爆破与 12 类颤音）",
+      "zh_name": "24 kHz 宽带混合时域声道声码器 · M33 V5-Hybrid-TD-FIR",
+      "tagline": "以腔发声（24 kHz 100 Hz 复数谐波 Conformer-Vocos + 纯时域因果最小相位 FIR 噪源，WavLM-L24 0.9086 / 20x 实时）",
       "family": "Tract2Vox",
       "tier": "Lite",
       "status": "verified",
-      "variant": "m33_24k_v3_3_whisper_clean_fp16s_onnx",
+      "variant": "m33_24k_v5_hybrid_td_fir_fp16s_onnx",
       "file": "models/Tract2Vox-Lite/tract2vox_lite.onnx",
       "params": 22750000,
-      "size_bytes": 45679896,
-      "size_mb": 43.56,
-      "sha256": "94d6ca6409b49402cc5118fb3857c7c4851a57a29b1aa203e116f71a3938784f"
+      "size_bytes": 45685092,
+      "size_mb": 43.57,
+      "sha256": "15a732a6380bd73756b4bf039a2a985fcff0d130a671675f20398ebc0f8f578a"
     },
     {
       "official_name": "Vox2Spk-Lite",

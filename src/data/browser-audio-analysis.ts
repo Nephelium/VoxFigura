@@ -3,6 +3,7 @@ import AnalysisWorker from './browser-audio-analysis.worker?worker';
 import type { AnalysisRequest, AnalysisResponse, AnalysisTasks } from './browser-audio-analysis.worker';
 import { browserSwiftPitch } from './browser-swift-pitch';
 import { ANALYSIS_SAMPLE_RATE_HZ, ANALYSIS_HOP_SAMPLES } from './browser-analysis-frontends';
+import { trackForegroundModelAction } from './browser-model-activity';
 
 const pending = new Map<number, { resolve: (value: AnalysisTasks[keyof AnalysisTasks]['result']) => void; reject: (error: unknown) => void }>();
 let worker: Worker | undefined;
@@ -80,7 +81,9 @@ export function extractBrowserSpeakerEmbedding(
   signal = AbortSignal.timeout(60_000),
 ): Promise<Float32Array> {
   const pcm = speakerClip(samples16k);
-  return run('speaker', { pcm }, [pcm.buffer], signal);
+  return trackForegroundModelAction('参考音色声纹提取', () =>
+    run('speaker', { pcm }, [pcm.buffer], signal),
+  );
 }
 
 function pitchPcm(samples: Float32Array): Int16Array {
@@ -111,13 +114,15 @@ export async function prepareBrowserSpeakerReference(samples16k: Float32Array, s
   embedding: Float32Array;
   medianF0Hz: number | null;
 }> {
-  const clip = speakerClip(samples16k);
-  const [embedding, medianF0Hz] = await Promise.all([
-    extractBrowserSpeakerEmbedding(clip, signal),
-    estimateSpeakerMedianF0(clip).catch(() => null),
-  ]);
-  signal?.throwIfAborted();
-  return { embedding, medianF0Hz };
+  return await trackForegroundModelAction('自定义音色分析', async () => {
+    const clip = speakerClip(samples16k);
+    const [embedding, medianF0Hz] = await Promise.all([
+      extractBrowserSpeakerEmbedding(clip, signal),
+      estimateSpeakerMedianF0(clip).catch(() => null),
+    ]);
+    signal?.throwIfAborted();
+    return { embedding, medianF0Hz };
+  });
 }
 
 export function denoiseBrowserChannels48k(
@@ -125,7 +130,9 @@ export function denoiseBrowserChannels48k(
   normalize: boolean,
   signal = AbortSignal.timeout(90_000),
 ): Promise<Float32Array[]> {
-  return run('denoise', { channels, normalize }, channels.map((channel) => channel.buffer), signal);
+  return trackForegroundModelAction('DPDFNet 音频降噪', () =>
+    run('denoise', { channels, normalize }, channels.map((channel) => channel.buffer), signal),
+  );
 }
 
 export async function analyzeBrowserTract50Hz(
@@ -137,10 +144,12 @@ export async function analyzeBrowserTract50Hz(
   const frames = Math.floor(samples16k.length / ANALYSIS_HOP_SAMPLES);
   if (frames < 4) throw new RangeError('音频过短（不足 80 ms）');
   if (samples16k.length > ANALYSIS_SAMPLE_RATE_HZ * 60) throw new RangeError('单次处理最多 60 秒录音，请分段处理');
-  signal.throwIfAborted();
-  const pcm = samples16k.slice(0, frames * ANALYSIS_HOP_SAMPLES);
-  const pitch = await browserSwiftPitch(pitchPcm(pcm), { includeInterpolatedTrack: true });
-  const interpolatedHz = pitch.interpolatedHz!;
-  const result = await run('tract', { pcm, interpolatedHz, applyMask, guide }, [pcm.buffer, interpolatedHz.buffer], signal);
-  return { ...result, f0Hz: pitch.hz };
+  return await trackForegroundModelAction('Vox2Tract 声道反演', async () => {
+    signal.throwIfAborted();
+    const pcm = samples16k.slice(0, frames * ANALYSIS_HOP_SAMPLES);
+    const pitch = await browserSwiftPitch(pitchPcm(pcm), { includeInterpolatedTrack: true });
+    const interpolatedHz = pitch.interpolatedHz!;
+    const result = await run('tract', { pcm, interpolatedHz, applyMask, guide }, [pcm.buffer, interpolatedHz.buffer], signal);
+    return { ...result, f0Hz: pitch.hz };
+  });
 }

@@ -21,6 +21,8 @@ import {
   mappingStandards,
   mixedSpeechTokens,
   needsEnglishDictionary,
+  parseMandarinParenAnnotation,
+  resolveMandarinPinyinOverride,
   reviewText,
   romajiToHiragana,
   startsIpa,
@@ -422,6 +424,45 @@ export async function analyzeLyrics(
       tone: row.tone ?? patch.tone,
       preferredSmp: row.preferredSmp ?? patch.preferredSmp,
       predictedPhoneMs: patch.predictedPhoneMs,
+    };
+  });
+}
+
+/**
+ * Apply explicit 0-based Mandarin pinyin/tone overrides (e.g. `{ 19: 'zhang3' }` for 「初长成」)
+ * onto analyzed `LyricRow[]` while keeping each row's displayed Hanzi `char` intact.
+ */
+export function applyMandarinReadingOverrides(
+  rows: LyricRow[],
+  overrides: Readonly<Record<number, string>> | undefined,
+  standard: string,
+): LyricRow[] {
+  if (!overrides) return rows;
+  const keys = Object.keys(overrides);
+  if (!keys.length) return rows;
+  const effectiveStandard: MappingStandard = mappingStandards.some((s) => s === standard)
+    ? (standard as MappingStandard)
+    : mappingStandards.some((s) => s === dictionaryPrefs.value.zhStandard)
+      ? (dictionaryPrefs.value.zhStandard as MappingStandard)
+      : 'UntPhesoca宽';
+
+  return rows.map((row, idx) => {
+    const rawOverride = overrides[idx];
+    if (!rawOverride || row.instrumental || row.breath || row.clClosure) return row;
+    const parsed = parseMandarinParenAnnotation(rawOverride);
+    if (!parsed) return row;
+    const resolved = resolveMandarinPinyinOverride(row.char, parsed, effectiveStandard);
+    if (!resolved) return row;
+    const choices = [
+      resolved.primary,
+      ...resolved.choices.filter((c) => c !== resolved.primary),
+      ...row.choices.filter((c) => c !== resolved.primary && !resolved.choices.includes(c)),
+    ];
+    return {
+      ...row,
+      ipa: resolved.primary,
+      choices,
+      predictedPhoneMs: row.predictedPhoneMs?.ipa === resolved.primary ? row.predictedPhoneMs : undefined,
     };
   });
 }

@@ -66,7 +66,7 @@ describe('onboarding spotlight tour definitions', () => {
     expect(TOUR_DEFINITIONS.explore).toBeUndefined();
   });
 
-  it('starts home & explore with style picker and covers rich module steps', () => {
+  it('starts home & explore with style picker and keeps concise, valid tour steps', () => {
     expect(BASE_TOUR_DEFINITIONS.home.steps[0]?.widget).toBe('appearance-picker');
     expect(EXPLORE_TOUR_DEFINITION.steps[0]?.widget).toBe('appearance-picker');
     const homeIds = BASE_TOUR_DEFINITIONS.home.steps.map((s) => s.id);
@@ -78,35 +78,30 @@ describe('onboarding spotlight tour definitions', () => {
     expect(m27Ids).toContain('m27-align');
     expect(m27Ids).toContain('m27-run');
     expect(m27Ids).toContain('m27-transport');
-    expect(m27Ids).toContain('m27-transport-tools');
-    expect(m27Ids).toContain('m27-glottis');
     expect(m27Ids).toContain('m27-realtime');
     expect(m27Ids).toContain('m27-handoff');
-    expect(m27Ids).toContain('m27-guide-btn');
     expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-align')?.action?.id).toBe('m27-align-demo');
     expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-run')?.action?.id).toBe('m27-run-demo');
     expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-transport')?.action?.id).toBe('m27-play-neural');
     expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-right')?.action?.id).toBe('m27-toggle-labels');
-    expect(BASE_TOUR_DEFINITIONS.m27.steps.length).toBeGreaterThanOrEqual(12);
+    expect(BASE_TOUR_DEFINITIONS.m27.steps.length).toBeGreaterThanOrEqual(7);
 
     const mainIds = BASE_TOUR_DEFINITIONS.main.steps.map((s) => s.id);
     expect(mainIds).toContain('main-files');
     expect(mainIds).toContain('main-g2p-demo');
-    expect(mainIds).toContain('main-dict-tools');
+    expect(mainIds).toContain('main-tract');
     expect(mainIds).toContain('main-trio');
     expect(mainIds).toContain('main-inspector');
-    expect(mainIds).toContain('main-timeline-tools');
-    expect(mainIds).toContain('main-guide-btn');
+    expect(mainIds).toContain('main-timeline');
     const mainDemoStep = BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-g2p-demo');
     expect(mainDemoStep?.action?.id).toBe('main-compile-voqs-demo');
-    expect(mainDemoStep?.body).toContain('今天天气真好。What a gorgeous day! 今日はいい天気ですね。 [ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtʰoʊ F}. {W ˈwɪspʰəɹʷi W}]');
     expect(BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-files')?.action?.id).toBe('main-toggle-corpus-drawer');
     expect(BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-inspector')?.action?.id).toBe('main-toggle-tract-params');
-    expect(BASE_TOUR_DEFINITIONS.main.steps.length).toBeGreaterThanOrEqual(11);
+    expect(BASE_TOUR_DEFINITIONS.main.steps.length).toBeGreaterThanOrEqual(7);
 
     const ipaSteps = BASE_TOUR_DEFINITIONS.ipa.steps;
     const ipaIds = ipaSteps.map((s) => s.id);
-    expect(ipaSteps.length).toBeGreaterThanOrEqual(10);
+    expect(ipaSteps.length).toBeGreaterThanOrEqual(6);
     expect(ipaIds).toContain('ipa-system-tabs');
     expect(ipaIds).toContain('ipa-pose-set');
     expect(ipaIds).toContain('ipa-vowels');
@@ -122,71 +117,60 @@ describe('onboarding spotlight tour definitions', () => {
     }
 
     const mixerIds = BASE_TOUR_DEFINITIONS.mixer.steps.map((s) => s.id);
-    expect(BASE_TOUR_DEFINITIONS.mixer.steps.length).toBeGreaterThanOrEqual(9);
-    expect(mixerIds).toContain('mixer-acoustic');
+    expect(BASE_TOUR_DEFINITIONS.mixer.steps.length).toBeGreaterThanOrEqual(6);
     expect(mixerIds).toContain('mixer-compare');
-    expect(mixerIds).toContain('mixer-handoff');
     expect(BASE_TOUR_DEFINITIONS.mixer.steps.find((s) => s.id === 'mixer-input')?.action?.id).toBe('mixer-load-demo');
     expect(BASE_TOUR_DEFINITIONS.continuum.steps.map((s) => s.id)).toContain('continuum-locks');
+
     const dialectIds = BASE_TOUR_DEFINITIONS.dialect.steps.map((s) => s.id);
-    expect(BASE_TOUR_DEFINITIONS.dialect.steps.length).toBeGreaterThanOrEqual(9);
+    expect(BASE_TOUR_DEFINITIONS.dialect.steps.length).toBeGreaterThanOrEqual(5);
     expect(dialectIds).toContain('dialect-library');
-    expect(dialectIds).toContain('dialect-import-export');
-    expect(dialectIds).toContain('dialect-list');
     expect(dialectIds).toContain('dialect-editor');
-    expect(dialectIds).toContain('dialect-batch');
     expect(dialectIds).toContain('dialect-sandhi-tab');
-    expect(dialectIds).toContain('dialect-tools');
     expect(dialectIds).toContain('dialect-tone-board');
-    expect(dialectIds).toContain('dialect-guide');
-    expect(BASE_TOUR_DEFINITIONS.arranger.steps.length).toBeGreaterThanOrEqual(8);
+
+    expect(BASE_TOUR_DEFINITIONS.arranger.steps.length).toBeGreaterThanOrEqual(6);
     const arrangerIds = BASE_TOUR_DEFINITIONS.arranger.steps.map((s) => s.id);
-    expect(arrangerIds).toContain('arranger-notation');
+    expect(arrangerIds).toContain('arranger-roll-tools');
     expect(arrangerIds).toContain('arranger-tracks');
     expect(arrangerIds).toContain('arranger-footer');
     expect(BASE_TOUR_DEFINITIONS.arranger.steps.find((s) => s.id === 'arranger-tracks')?.action?.id).toBe('arranger-load-demo');
-    expect(BASE_TOUR_DEFINITIONS.stage.steps.length).toBeGreaterThanOrEqual(10);
+
+    expect(BASE_TOUR_DEFINITIONS.stage.steps.length).toBeGreaterThanOrEqual(7);
     const stageIds = BASE_TOUR_DEFINITIONS.stage.steps.map((s) => s.id);
-    expect(stageIds).toContain('stage-directory');
     expect(stageIds).toContain('stage-cinema');
     expect(stageIds).toContain('stage-keyframes');
     expect(stageIds).toContain('stage-subtitles');
     expect(stageIds).toContain('stage-beat-sync');
-    expect(stageIds).toContain('stage-guide-btn');
     expect(BASE_TOUR_DEFINITIONS.stage.steps.find((s) => s.id === 'stage-media')?.action?.id).toBe('stage-load-demo');
     expect(BASE_TOUR_DEFINITIONS.stage.steps.find((s) => s.id === 'stage-cinema')?.action?.id).toBe('stage-preview-cinema');
     expect(BASE_TOUR_DEFINITIONS.stage.steps.find((s) => s.id === 'stage-keyframes')?.action?.id).toBe('stage-focus-v1');
     expect(BASE_TOUR_DEFINITIONS.stage.steps.find((s) => s.id === 'stage-subtitles')?.action?.id).toBe('stage-focus-v3');
+    // Verify corrected magnet shortcut in stage tour
+    expect(BASE_TOUR_DEFINITIONS.stage.steps.find((s) => s.id === 'stage-beat-sync')?.tip ?? BASE_TOUR_DEFINITIONS.stage.steps.find((s) => s.id === 'stage-beat-sync')?.body).toContain('N');
 
     const cardSteps = BASE_TOUR_DEFINITIONS.card.steps;
     const cardIds = cardSteps.map((s) => s.id);
-    expect(cardSteps.length).toBeGreaterThanOrEqual(11);
-    expect(cardIds).toContain('card-header');
+    expect(cardSteps.length).toBeGreaterThanOrEqual(6);
     expect(cardIds).toContain('card-gallery');
     expect(cardIds).toContain('card-canvas-drag');
-    expect(cardIds).toContain('card-stage-toolbar');
-    expect(cardIds).toContain('card-timeline');
     expect(cardIds).toContain('card-layout-section');
-    expect(cardIds).toContain('card-tree-designer');
     expect(cardIds).toContain('card-inspector-style');
     expect(cardIds).toContain('card-inspector-module');
     expect(cardIds).toContain('card-export-footer');
-    expect(cardIds).toContain('card-guide-btn');
-    expect(cardSteps.find((s) => s.id === 'card-tree-designer')?.action?.id).toBe('card-demo-split-col');
     expect(cardSteps.find((s) => s.id === 'card-inspector-style')?.action?.id).toBe('card-demo-toggle-header');
     const cardTourText = JSON.stringify(BASE_TOUR_DEFINITIONS.card);
     expect(cardTourText).not.toMatch(/知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b/i);
 
-    const homeEngineStep = BASE_TOUR_DEFINITIONS.home.steps.find((s) => s.id === 'home-engine');
-    expect(homeEngineStep?.body).toContain('端侧 9 模技术报告');
-    expect(mainDemoStep?.body).toContain('110 ms');
-    expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-align')?.body).toContain('252 词表');
-    expect(BASE_TOUR_DEFINITIONS.m27.steps.find((s) => s.id === 'm27-run')?.body).toContain('33 维 M33');
-    expect(BASE_TOUR_DEFINITIONS.mixer.steps.find((s) => s.id === 'mixer-presets')?.body).toContain('14 维 M33');
-    expect(BASE_TOUR_DEFINITIONS.continuum.steps.find((s) => s.id === 'continuum-synth')?.body).toContain('24 kHz V5-Hybrid-TD-FIR');
-
-    const allToursText = JSON.stringify({ ...BASE_TOUR_DEFINITIONS, explore: EXPLORE_TOUR_DEFINITION });
-    expect(allToursText).not.toMatch(/端侧\s*8\s*模|37\.44\s*M|77\.61\s*MiB|内置中英联合对齐/);
+    // Every spotlight bubble stays concise and jargon-free
+    const allDefs = { ...BASE_TOUR_DEFINITIONS, explore: EXPLORE_TOUR_DEFINITION };
+    for (const def of Object.values(allDefs)) {
+      for (const step of def.steps) {
+        expect(step.body.length).toBeLessThanOrEqual(95);
+      }
+    }
+    const allToursText = JSON.stringify(allDefs);
+    expect(allToursText).not.toMatch(/端侧\s*8\s*模|37\.44\s*M|77\.61\s*MiB|内置中英联合对齐|V5-Hybrid-TD-FIR|252\s*词表/);
   });
 });
 
@@ -290,7 +274,7 @@ describe('onboarding store lifecycle & persistence', () => {
     const store = useOnboardingStore();
     expect(store.maybeAutoStart('card')).toBe(true);
     expect(store.activePageId.value).toBe('card');
-    expect(store.currentTour.value?.steps.length).toBeGreaterThanOrEqual(11);
+    expect(store.currentTour.value?.steps.length).toBeGreaterThanOrEqual(6);
 
     // Pausing without completing does not mark card tour completed
     store.pauseWithoutCompleting();

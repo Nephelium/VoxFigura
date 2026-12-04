@@ -347,6 +347,7 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
   if (input.score) {
     let pendingRestBeats = 0;
     for (const n of input.score.notes) {
+      if (n.instrumental) continue;
       if (n.midi === null) {
         pendingRestBeats += n.beats;
         if (scorePitchByIdx.length > 0) {

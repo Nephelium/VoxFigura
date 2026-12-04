@@ -233,7 +233,10 @@ async function disposeCardJob(id, job) {
 function renewCardJob(id, job) {
   clearTimeout(job.timer);
   job.timer = setTimeout(() => {
-    if (job.busy) return;
+    if (job.busy) {
+      renewCardJob(id, job);
+      return;
+    }
     void disposeCardJob(id, job).catch(() => {});
   }, 120000);
   job.timer.unref?.();
@@ -287,6 +290,10 @@ export async function handleCardJobRequest(req, res, url) {
     const dir = await mkdtemp(join(tmpdir(), 'vocalcut-card-'));
     const rawFramesPath = join(dir, 'frames.pngpipe');
     const framesStream = createWriteStream(rawFramesPath);
+    let framesStreamError = null;
+    framesStream.on('error', (err) => {
+      framesStreamError = err;
+    });
     const job = {
       id,
       dir,
@@ -294,6 +301,7 @@ export async function handleCardJobRequest(req, res, url) {
       fps,
       rawFramesPath,
       framesStream,
+      getStreamError: () => framesStreamError,
       frameCount: 0,
       width: 0,
       height: 0,
@@ -351,6 +359,9 @@ export async function handleCardJobRequest(req, res, url) {
       if (!info) {
         return sendJson(res, 400, { hint: 'PNG 帧校验未通过（MP4 需为偶数像素且帧尺寸一致）。' });
       }
+      if (job.getStreamError()) {
+        throw job.getStreamError();
+      }
       await new Promise((resolve, reject) => {
         job.framesStream.write(batchBuf, (err) => (err ? reject(err) : resolve()));
       });
@@ -366,7 +377,18 @@ export async function handleCardJobRequest(req, res, url) {
       await disposeCardJob(id, job);
       return sendJson(res, 400, { hint: '动态卡片至少需要 2 帧画面。' });
     }
-    await new Promise((resolve) => job.framesStream.end(resolve));
+    if (job.getStreamError()) {
+      throw job.getStreamError();
+    }
+    await new Promise((resolve, reject) => {
+      const onErr = (err) => reject(err);
+      job.framesStream.once('error', onErr);
+      job.framesStream.end(() => {
+        job.framesStream.off('error', onErr);
+        if (job.getStreamError()) reject(job.getStreamError());
+        else resolve();
+      });
+    });
 
     const withSound = job.format === 'mp4' && url.searchParams.get('sound') === '1';
     const wavPath = join(job.dir, 'audio.wav');
@@ -459,7 +481,7 @@ export async function handleCardJobRequest(req, res, url) {
     await disposeCardJob(id, job);
   } catch (error) {
     await disposeCardJob(id, job).catch(() => {});
-    if (!res.destroyed) {
+    if (!res.headersSent && !res.destroyed) {
       return sendJson(res, 503, {
         hint:
           error?.code === 'ENOENT'

@@ -166,7 +166,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     summary:
       '以 165D 声学、4D WideF0 与 10 维语种嵌入为输入，通过 10 层 Conformer 并联 6 路多任务输出头，统一承担 252 严式 IPA 音素引导对齐、无文本盲测与静音门控。',
     designNote:
-      '训练时实施 35% lang_id Dropout 与 12% 跨语拼接，使模型不依赖语种标签即可在 [IPA] 盲测模式下取得 80.41% 帧准率与 0.8699 32 维窄标 F1。',
+      '训练时实施 35% lang_id Dropout、12% 跨语拼接与 50/50 非对称长静音彩色房噪增广（v3_robust），在 [IPA] 盲测模式下取得 80.45% 帧准率、0.8715 32 维窄标 F1 与 0.0002 房噪误报率。',
     width: 980,
     height: 600,
     nodes: [
@@ -222,7 +222,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'attn',
         tag: '10L 主干',
         title: '10× ConformerBlock (dim=256, heads=4, conv_k=31, GN=8)',
-        lines: ['98.50 h strict_narrow_clean_v1 训练（零唱歌 · 252 肺部气流窄标）'],
+        lines: ['105.72 h 严格窄标 + 房噪增广训练（零唱歌 · 252 肺部气流窄标）'],
       },
       {
         id: 'convnext',
@@ -244,7 +244,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 1',
         title: 'phone_frame_logits (252)',
-        lines: ['帧级严式 IPA CE (LS=0.03)', '引导 80.53% / 盲测 80.41%'],
+        lines: ['帧级严式 IPA CE + 纯帧后验 Viterbi', '引导 80.68% / 盲测 80.45%'],
       },
       {
         id: 'h_ctc',
@@ -255,7 +255,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 2',
         title: 'phone_ctc_logits (252)',
-        lines: ['单调 Viterbi 强制对齐', '& 无文本 CTC 序列解码'],
+        lines: ['无文本 CTC 盲测序列解码', '& 4 语种同位音类 LogSumExp 对齐'],
       },
       {
         id: 'h_f32',
@@ -266,7 +266,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 3',
         title: 'feat32_logits (32)',
-        lines: ['32 维严式构音发声特征', '跨方言迁移 F1 = 0.8699'],
+        lines: ['32 维严式构音发声特征', '跨方言迁移 F1 = 0.8715'],
       },
       {
         id: 'h_bnd',
@@ -277,7 +277,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '头 4',
         title: 'bnd_logits (2)',
-        lines: ['音素边界 + 音节边界检测', 'TIMIT 边界 MAE 8.33 ms (中位 0)'],
+        lines: ['音素 + 音节边界检测', 'TIMIT 8.22 ms · AISHELL-3 11.6 ms'],
       },
       {
         id: 'h_sp',
@@ -288,7 +288,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '头 5',
         title: 'speech_logit (1)',
-        lines: ['精细语音活性静音门控', '20 ms 边界 F1 = 0.8688'],
+        lines: ['抗彩色房噪语音活性门控', '+0.8 s -36 dB 房噪 sp = 0.0002'],
       },
       {
         id: 'h_lg',
@@ -299,7 +299,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 6',
         title: 'lang_logits (10)',
-        lines: ['帧级语种自适应判别', '验证集语种准确率 99.76%'],
+        lines: ['帧级语种自适应判别（静音掩码）', '验证集语种准确率 99.58%'],
       },
     ],
     edges: [

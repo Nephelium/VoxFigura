@@ -36,9 +36,12 @@ from keyframe_lite import (  # noqa: E402
 from m27_bridge import M27Bridge, TT3_ROOT  # noqa: E402
 from model_registry_runtime import (  # noqa: E402
     LOCAL_MODEL_MANAGER,
+    MAX_EXTERNAL_ONNX_BYTES,
     ModelContractError,
     ModelUnloadedError,
 )
+from m33_onnx_runtime import clear_m33_caches  # noqa: E402
+from onnx_inference import clear_prosody_vocab_cache  # noqa: E402
 from prosody_bridge import ProsodyBridge  # noqa: E402
 from realtime_m27 import RealtimeM27Service  # noqa: E402
 import ipa_reference_library  # noqa: E402
@@ -55,6 +58,8 @@ def _invalidate_local_model_caches() -> None:
     M27_BRIDGE.invalidate_model_caches()
     REALTIME_M27.invalidate_model_caches()
     invalidate_pose_bank_cache()
+    clear_m33_caches()
+    clear_prosody_vocab_cache()
 # Local SenseVoice-Small ONNX ASR is enabled by default (weights are downloaded on demand).
 LOCAL_ASR_ENABLED = os.environ.get("VOCALCUT_DISABLE_LOCAL_ASR") != "1"
 if LOCAL_ASR_ENABLED:
@@ -90,7 +95,7 @@ def asr_install_status(name: str | None = None) -> dict[str, Any]:
 MAX_BODY_BYTES = 64 * 1024 * 1024
 _LOOPBACK_ORIGIN_RE = re.compile(r"^https?://(127\.0\.0\.1|localhost|\[::1\])(:\d+)?$")
 _LOOPBACK_HOST_RE = re.compile(r"^(127\.0\.0\.1|localhost|\[::1\])(?::(\d+))?$", re.IGNORECASE)
-_ALLOWED_ORIGIN_PORTS = frozenset({5173, 5174, 5175, 4173, 4174, 4175, 3001, 3002, 3003, 26751, 26752})
+_ALLOWED_ORIGIN_PORTS = frozenset({5173, 5174, 5175, 4173, 4174, 4175, 3001, 3002, 3003, 26751, 26753})
 _SIMPLE_FORM_MEDIA_TYPES = frozenset({"text/plain", "application/x-www-form-urlencoded", "multipart/form-data"})
 _BUSY_OR_UNAVAILABLE_CODES = frozenset({"model_unavailable", "model_unloaded", "engine_busy"})
 
@@ -226,15 +231,15 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
         self.end_headers()
         self.wfile.write(body)
 
-    def _read_exact_body(self) -> bytes:
+    def _read_exact_body(self, *, max_bytes: int = MAX_BODY_BYTES) -> bytes:
         try:
             length = int(self.headers.get("Content-Length", "0") or 0)
         except ValueError as exc:
             raise ValueError("Content-Length 请求头无效") from exc
         if length < 0:
             raise ValueError("Content-Length 不能为负数")
-        if length > MAX_BODY_BYTES:
-            raise PayloadTooLargeError(f"请求体大小 ({length} B) 超过 {MAX_BODY_BYTES // (1024 * 1024)} MiB 上限")
+        if length > max_bytes:
+            raise PayloadTooLargeError(f"请求体大小 ({length} B) 超过 {max_bytes // (1024 * 1024)} MiB 上限")
         if length == 0:
             return b""
         raw = self.rfile.read(length)
@@ -459,7 +464,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 query = parse_qs(parsed.query)
                 slot_name = (query.get("name", [""])[0] or "").strip()
                 filename = (query.get("filename", ["custom.onnx"])[0] or "custom.onnx").strip()
-                raw = self._read_exact_body()
+                raw = self._read_exact_body(max_bytes=MAX_EXTERNAL_ONNX_BYTES)
                 if slot_name:
                     slot_state = LOCAL_MODEL_MANAGER.mount_external_bytes(slot_name, filename, raw)
                 else:
@@ -481,7 +486,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 if audio_gain not in ("peak", "original"):
                     self._send_json(400, {"ok": False, "hint": "音量模式应为自动增益或原始电平"})
                     return
-                raw = self._read_exact_body()
+                raw = self._read_exact_body(max_bytes=MAX_EXTERNAL_ONNX_BYTES)
                 if len(raw) < 44:
                     raise ValueError("缺少 WAV 音频")
                 self._send_bytes(200, denoise(raw, audio_gain=audio_gain), "audio/wav")
@@ -549,7 +554,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
 
             if path == "/models/local/mount":
                 try:
-                    folder = payload.get("folder")
+                    folder = payload.get("folder") or payload.get("folder_path")
                     if isinstance(folder, str) and folder.strip():
                         do_mount = payload.get("mount", True) is not False
                         res = LOCAL_MODEL_MANAGER.scan_and_mount_folder(folder.strip(), mount=do_mount)

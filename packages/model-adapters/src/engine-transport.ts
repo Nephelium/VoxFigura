@@ -187,20 +187,17 @@ export interface TransportConfig {
 }
 
 export class VocalEngineTransport {
-  private wasmManifestUrl: string;
   private apiBaseUrl: string;
   private prewarmBaseUrl: string;
   private speaker: 'JD2' | 'W02' | 'M01';
   private computeDevice: ComputeDevice;
   private fetchFn: typeof fetch;
-  private wasmWorker: Worker | null = null;
   private detectedBackend: EngineBackendKind | null = null;
   private cachedMeta = new Map<string, Record<string, unknown>>();
 
   constructor(config?: TransportConfig) {
     const base =
       ((typeof import.meta !== 'undefined' ? (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL : undefined) || '/').replace(/\/?$/, '/');
-    this.wasmManifestUrl = config?.wasmManifestUrl ?? `${base}vocal-wasm/manifest.json`;
     this.apiBaseUrl = config?.apiBaseUrl ?? '/api/vtl';
     this.prewarmBaseUrl = config?.prewarmBaseUrl ?? `${base}prewarm`;
     this.speaker = config?.defaultSpeaker ?? 'JD2';
@@ -241,31 +238,7 @@ export class VocalEngineTransport {
       };
     }
 
-    // 1. Probe browser Wasm package (/vocal-wasm/manifest.json)
-    if (typeof window !== 'undefined' && typeof Worker !== 'undefined') {
-      try {
-        const res = await this.fetchFn(this.wasmManifestUrl, { method: 'GET' });
-        if (res.ok) {
-          const manifest = (await res.json()) as { worker?: string; version?: string };
-          if (manifest && manifest.worker) {
-            this.detectedBackend = 'wasm-worker';
-            return {
-              backend: 'wasm-worker',
-              ready: true,
-              speaker: this.speaker,
-              version: manifest.version,
-              compute_device: this.computeDevice,
-              offline: false,
-              message: '浏览器 Pyodide + VTL 2.4 Wasm Worker 已就绪',
-            };
-          }
-        }
-      } catch {
-        // Wasm package not present; proceed to Python VTL service
-      }
-    }
-
-    // 2. Probe local Python VTL 2.4 service (/api/vtl/meta)
+    // Probe local Python VTL 2.4 service (/api/vtl/meta)
     try {
       const res = await this.fetchFn(`${this.apiBaseUrl}/meta?speaker=${encodeURIComponent(this.speaker)}`);
       if (res.ok) {
@@ -466,53 +439,7 @@ export class VocalEngineTransport {
   }
 
   private async callWasmWorker<T>(method: string, payload: unknown): Promise<Result<T>> {
-    if (__APP_STATIC_WEB__) {
-      return this.requestWasmVtl<T>(method as BrowserVtlRequest['method'], (payload ?? {}) as object);
-    }
-    try {
-      if (!this.wasmWorker) {
-        const res = await this.fetchFn(this.wasmManifestUrl);
-        const manifest = (await res.json()) as { worker: string };
-        this.wasmWorker = new Worker(manifest.worker, { type: 'module' });
-      }
-      const worker = this.wasmWorker;
-      const reqId = `${Date.now()}_${Math.random().toString(36).slice(2)}`;
-      return await new Promise<Result<T>>((resolve) => {
-        const cleanup = () => {
-          clearTimeout(timer);
-          worker.removeEventListener('message', onMsg);
-          worker.removeEventListener('error', onErr);
-          worker.removeEventListener('messageerror', onMsgErr);
-        };
-        const onMsg = (ev: MessageEvent<{ id: string; ok: boolean; value?: T; error?: { hint: string } }>) => {
-          if (ev.data?.id !== reqId) return;
-          cleanup();
-          if (ev.data.ok && ev.data.value !== undefined) {
-            resolve(ok(ev.data.value));
-          } else {
-            resolve(fail({ code: 'validation_error', field: method, hint: ev.data.error?.hint ?? 'Wasm Worker 调用失败' }));
-          }
-        };
-        const onErr = (ev: ErrorEvent) => {
-          cleanup();
-          resolve(fail({ code: 'not_found', field: 'wasm-worker', hint: `Wasm Worker 运行异常: ${ev.message || 'unknown error'}` }));
-        };
-        const onMsgErr = () => {
-          cleanup();
-          resolve(fail({ code: 'validation_error', field: 'wasm-worker', hint: 'Wasm Worker 消息解码失败' }));
-        };
-        const timer = setTimeout(() => {
-          cleanup();
-          resolve(fail({ code: 'not_found', field: 'wasm-worker', hint: 'Wasm Worker 响应超时（>30 秒）' }));
-        }, 30_000);
-        worker.addEventListener('message', onMsg);
-        worker.addEventListener('error', onErr);
-        worker.addEventListener('messageerror', onMsgErr);
-        worker.postMessage({ id: reqId, method, payload });
-      });
-    } catch (err) {
-      return fail({ code: 'not_found', field: 'wasm-worker', hint: `Wasm Worker 错误: ${String(err)}` });
-    }
+    return this.requestWasmVtl<T>(method as BrowserVtlRequest['method'], (payload ?? {}) as object);
   }
 
   private async requestWasmVtl<T>(
@@ -711,10 +638,7 @@ export class VocalEngineTransport {
   }
 
   dispose(): void {
-    if (this.wasmWorker) {
-      this.wasmWorker.terminate();
-      this.wasmWorker = null;
-    }
+    // Browser VTL client manages its own worker lifecycle.
   }
 }
 

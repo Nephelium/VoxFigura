@@ -1,4 +1,5 @@
 import { renderSpeakerF0 } from '@/components/research/annotation-reference-context';
+import { setBrowserModelToastSink, trackForegroundModelAction } from '@/data/browser-model-activity';
 import { validateProject } from '../../packages/core-ts/src/project-validation';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { resolveVtlPose, vtlPoseKey, type PoseRequest, type TongueRootGesture } from '@/data/vtl-pose-client';
@@ -692,7 +693,6 @@ export interface WorkbenchStore {
   currentTractExtras: Ref<TractPoseExtras>;
   currentGlottisParams: Ref<GlottisM27Params>;
   currentMetrics: Ref<TractMetrics>;
-  lastAudioUrl: Ref<string | null>;
   lastAudioBuffer: Ref<AudioBuffer | null>;
   annotationAudioBuffer: Ref<AudioBuffer | null>;
   annotationAudioOffsetSmp: Ref<number>;
@@ -1037,7 +1037,6 @@ function createWorkbenchStore(): WorkbenchStore {
   const currentTractExtras = ref<TractPoseExtras>(cloneTractExtras(DEFAULT_TRACT_EXTRAS));
   const currentGlottisParams = ref<GlottisM27Params>(getPhonationAnchorParams('modal'));
   const currentMetrics = ref<TractMetrics>(computeAnalyticalMetrics(currentTractParams.value));
-  const lastAudioUrl = ref<string | null>(null);
   const lastAudioBuffer = ref<AudioBuffer | null>(null);
   const annotationAudioBuffer = ref<AudioBuffer | null>(null);
   const annotationAudioOffsetSmp = ref(0);
@@ -1106,6 +1105,7 @@ function createWorkbenchStore(): WorkbenchStore {
   const dismissToast = (id: string): void => {
     toasts.value = toasts.value.filter((t) => t.id !== id);
   };
+  setBrowserModelToastSink((message, kind = 'info') => pushToast(message, kind, 4500));
 
   // Undo / Redo Stack
   const undoStack = ref<HistorySnapshot[]>([]);
@@ -2878,6 +2878,10 @@ function createWorkbenchStore(): WorkbenchStore {
     const tractExtras = opts.tractExtras ?? currentTractExtras.value;
 
     try {
+      return await trackForegroundModelAction(
+        mode === 'physical' ? '物理声道合成' : '语音合成',
+        async () => {
+    try {
       const browserNeural = __APP_STATIC_WEB__ && mode === 'neural';
       if (!browserNeural && (engineStatus.value === 'prewarm-fallback' || engineStatus.value === 'checking')) await probeEngine();
       // Render through the selected local adapter.
@@ -3294,6 +3298,9 @@ function createWorkbenchStore(): WorkbenchStore {
         ? (err instanceof Error ? err.message : '浏览器合成失败，请检查模型下载后重试。')
         : '无法读取'+voiceRenderLabels[mode]+'结果，请检查本地引擎连接。', 'warning');
       return null;
+    }
+        },
+      );
     } finally {
       window.clearTimeout(timeoutId);
       opts.signal?.removeEventListener('abort', abortSynthesis);
@@ -3349,7 +3356,6 @@ function createWorkbenchStore(): WorkbenchStore {
     editedAnnotationAudio.value = null;
     annotationTractFrames.value = [];
     annotationAudioOffsetSmp.value = 0;
-    lastAudioUrl.value = null;
     selectedPhonationAnchorId.value = null;
   };
 
@@ -3617,7 +3623,6 @@ function createWorkbenchStore(): WorkbenchStore {
     currentTractExtras,
     currentGlottisParams,
     currentMetrics,
-    lastAudioUrl,
     lastAudioBuffer,
     annotationAudioBuffer,
     annotationAudioOffsetSmp,
