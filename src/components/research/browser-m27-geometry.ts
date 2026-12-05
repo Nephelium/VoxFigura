@@ -5,14 +5,35 @@ interface ContoursWithTongueRibs extends VtlBatchContoursResponse {
   items: (VtlBatchContourItem & { srib: number; brib: number; frib: number })[];
 }
 
-export async function browserM27Animation(rows: number[][], signal?: AbortSignal): Promise<M27TrajectoryAnim> {
+export interface BrowserM27AnimOptions {
+  m33Rows?: readonly (readonly number[])[];
+  m33Voiced?: readonly number[];
+}
+
+export async function browserM27Animation(
+  rows: number[][],
+  signal?: AbortSignal,
+  options?: BrowserM27AnimOptions,
+): Promise<M27TrajectoryAnim> {
   const frames: M27TrajectoryAnim['frames'] = [];
-  const selected = rows.filter((_, index) => index % 2 === 0);
+  const selectedIndices: number[] = [];
+  for (let index = 0; index < rows.length; index += 2) selectedIndices.push(index);
+  const useM33Tract = Boolean(options?.m33Rows && options.m33Rows.length === rows.length);
+  const useM33Voiced = Boolean(options?.m33Voiced && options.m33Voiced.length === rows.length);
   let shapes: Pick<VtlBatchContoursResponse, 'parts' | 'part_sizes'> | undefined;
-  for (let offset = 0; offset < selected.length; offset += 64) {
+  for (let offset = 0; offset < selectedIndices.length; offset += 64) {
     signal?.throwIfAborted();
-    const batch = selected.slice(offset, offset + 64);
-    const poses = batch.map((row) => {
+    const batchIndices = selectedIndices.slice(offset, offset + 64);
+    const poses = batchIndices.map((rowIndex) => {
+      if (useM33Tract) {
+        const m33 = options!.m33Rows![rowIndex];
+        return [
+          m33[0], m33[1], m33[2], m33[3], m33[4], m33[5], m33[6], m33[7],
+          m33[8], m33[9], m33[10], m33[11], m33[12], m33[13],
+          m33[17], m33[18], m33[14], m33[15], m33[16],
+        ];
+      }
+      const row = rows[rowIndex];
       const pose = Array<number>(19).fill(0);
       M27_TRACT_INDICES.forEach((parameter, column) => { pose[parameter] = row[column]; });
       return pose;
@@ -22,16 +43,20 @@ export async function browserM27Animation(rows: number[][], signal?: AbortSignal
     );
     if (!result.ok) throw new Error(result.error.hint);
     const { items, part_sizes, parts } = result.value;
-    if (items.length !== batch.length) throw new Error('浏览器 VTL 返回的声道轮廓帧数不一致');
+    if (items.length !== batchIndices.length) throw new Error('浏览器 VTL 返回的声道轮廓帧数不一致');
     shapes ??= { parts, part_sizes };
     for (let i = 0; i < items.length; i++) {
       const { pts, nasal, lm, srib, brib, frib } = items[i];
-      const row = batch[i];
+      const rowIndex = batchIndices[i];
+      const row = rows[rowIndex];
+      const isVoiced = useM33Voiced
+        ? options!.m33Voiced![rowIndex] > 0.35 && row[18] > 80
+        : row[18] > 150 && row[23] > 0.12;
       frames.push({
         t: (offset + i) * 0.04, pts, nasal, lm, srib, brib, frib,
         ja: row[3], jx: row[2], lp: row[4], ld: row[5], vo: row[7],
         f0: row[17], pr_pa: row[18], xb: row[19], xt: row[20], ca: row[21], lag: row[22],
-        ra: row[23], ps: row[24], fl: row[25], shim: row[26], voiced: Number(row[18] > 150 && row[23] > 0.12),
+        ra: row[23], ps: row[24], fl: row[25], shim: row[26], voiced: Number(isVoiced),
       });
     }
   }

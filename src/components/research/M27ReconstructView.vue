@@ -1058,6 +1058,22 @@ function openHistory(id: string) {
   if (item.physical) replaceM27Url('physical', URL.createObjectURL(item.physical));
   version.value = urls.value[item.version] ? item.version : 'source';
   status.value = '已恢复此条历史记录';
+  if (__APP_STATIC_WEB__ && !anim.value && rows.value.length) {
+    const restoredFile = item.source;
+    const restoredRows = rows.value;
+    const restoredM33 = m33Rows.value;
+    const restoredVoiced = m33Voiced.value;
+    void import('./browser-m27-geometry')
+      .then(({ browserM27Animation }) =>
+        browserM27Animation(restoredRows, undefined, { m33Rows: restoredM33, m33Voiced: restoredVoiced }),
+      )
+      .then((builtAnim) => {
+        if (!unmounted && sourceFile.value === restoredFile && rows.value === restoredRows) {
+          anim.value = builtAnim;
+        }
+      })
+      .catch(() => {});
+  }
 }
 
 function chooseFile(file: File, normalizedAlready = false) {
@@ -1998,8 +2014,14 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
             alignmentMessage.value = analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间';
           }
         }
-        status.value = '50 Hz 声道轨迹已重建，正在浏览器端合成神经与物理对比音频…';
-        const { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav } = await import('./browser-m27-resynthesis');
+        status.value = '50 Hz 声道轨迹已重建，正在生成声道与声门动态图及对比音频…';
+        const [
+          { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav },
+          { browserM27Animation },
+        ] = await Promise.all([
+          import('./browser-m27-resynthesis'),
+          import('./browser-m27-geometry'),
+        ]);
         if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
         const synthInput = {
           rows: rows.value,
@@ -2012,11 +2034,15 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           matchSpeakerF0,
           audioGain: synthesisGainMode.value,
         };
-        const [neuralRes, physicalRes] = await Promise.allSettled([
+        const [animRes, neuralRes, physicalRes] = await Promise.allSettled([
+          browserM27Animation(rows.value, undefined, { m33Rows: m33Rows.value, m33Voiced: m33Voiced.value }),
           resynthesizeBrowserNeuralWav(synthInput),
           resynthesizeBrowserPhysicalWav(synthInput),
         ]);
         if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        if (animRes.status === 'fulfilled') {
+          anim.value = animRes.value;
+        }
         const neural = neuralRes.status === 'fulfilled' ? neuralRes.value : null;
         const physical = physicalRes.status === 'fulfilled' ? physicalRes.value : null;
         outputs.value = {
@@ -2038,7 +2064,13 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         return;
       }
 
-      const { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav } = await import('./browser-m27-resynthesis');
+      const [
+        { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav },
+        { browserM27Animation },
+      ] = await Promise.all([
+        import('./browser-m27-resynthesis'),
+        import('./browser-m27-geometry'),
+      ]);
       if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
       const synthInput = {
         rows: rows.value,
@@ -2051,11 +2083,17 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         matchSpeakerF0: renderMode === 'neural' && matchSpeakerF0,
         audioGain: synthesisGainMode.value,
       };
-      const blob =
+      const animPromise = !anim.value && rows.value.length
+        ? browserM27Animation(rows.value, undefined, { m33Rows: m33Rows.value, m33Voiced: m33Voiced.value }).catch(() => null)
+        : Promise.resolve(null);
+      const [blob, hydratedAnim] = await Promise.all([
         renderMode === 'neural'
-          ? await resynthesizeBrowserNeuralWav(synthInput)
-          : await resynthesizeBrowserPhysicalWav(synthInput);
+          ? resynthesizeBrowserNeuralWav(synthInput)
+          : resynthesizeBrowserPhysicalWav(synthInput),
+        animPromise,
+      ]);
       if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+      if (hydratedAnim && !anim.value) anim.value = hydratedAnim;
       outputs.value = {
         ...outputs.value,
         [renderMode]: blob,
