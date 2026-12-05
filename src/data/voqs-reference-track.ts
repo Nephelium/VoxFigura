@@ -1,5 +1,6 @@
 import type { SynthesisGainMode } from '@vocalcut/model-adapters';
 import type { GlottisVisualFrame } from '@/vendor/m27-tract-studio/tract-renderer.js';
+import { publicAssetUrl } from '@/utils/asset-url';
 
 export const voqsFields = [
   { key: 'f0_hz', name: 'F0 控制', unit: 'Hz' },
@@ -38,7 +39,10 @@ export function voqsReconstructionUrl(
 }
 
 export async function loadVoqsTrack(id: string, signal: AbortSignal): Promise<VoqsReferenceTrack> {
-  const response = await fetch(base(id) + '/voqs-track', { signal });
+  const url = __APP_STATIC_WEB__
+    ? publicAssetUrl(`ipa-references/voqs/${encodeURIComponent(id)}.json`)
+    : base(id) + '/voqs-track';
+  const response = await fetch(url, { signal });
   if (!response.ok) {
     const payload = await response.json().catch(() => null) as { hint?: string } | null;
     const hint = payload?.hint ?? '';

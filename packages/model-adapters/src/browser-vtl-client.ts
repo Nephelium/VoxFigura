@@ -41,7 +41,8 @@ function createWorkerChannel() {
       pending.set(id, finish);
       signal?.addEventListener('abort', abort, { once: true });
       try {
-        prepareWorker().postMessage({ id, method, body } satisfies BrowserVtlRequest);
+        const plainBody = JSON.parse(JSON.stringify(body)) as object;
+        prepareWorker().postMessage({ id, method, body: plainBody } satisfies BrowserVtlRequest);
       } catch (error) {
         finish({ id, failed: error instanceof Error ? error.message : String(error) });
       }

@@ -86,12 +86,15 @@ if (__APP_STATIC_WEB__ && typeof self !== 'undefined' && self.location?.origin) 
 }
 
 export const speakerReferenceOptions = computed(() => {
-  if (!speakerReferenceSupportsCustom.value) {
-    return [{ value: defaultId, label: DEFAULT_SPEAKER_REFERENCE_NAME }];
-  }
-  return [
+  const builtins = [
     { value: defaultId, label: DEFAULT_SPEAKER_REFERENCE_NAME },
     { value: DEFAULT_FEMALE_SPEAKER_ID, label: DEFAULT_FEMALE_SPEAKER_NAME },
+  ];
+  if (!speakerReferenceSupportsCustom.value) {
+    return builtins;
+  }
+  return [
+    ...builtins,
     ...reconstructionVoices.value.map(voice => ({ value: voice.id, label: voice.name })),
   ];
 });
@@ -114,8 +117,9 @@ async function loadBuiltinFemaleWav(): Promise<string> {
 
 export async function resolveSpeakerReferenceAudio(id?: string | null): Promise<string | null> {
   if (!id || id === defaultId || id === 'default-male' || id === 'jingjing-lecture') return null;
-  if (!(await resolveCustomSpeakerSupport())) return null;
-  if (selected.value?.id === id) return selected.value.wavBase64;
+  if (__APP_STATIC_WEB__ && id === DEFAULT_FEMALE_SPEAKER_ID) return null;
+  if (id !== DEFAULT_FEMALE_SPEAKER_ID && !(await resolveCustomSpeakerSupport())) return null;
+  if (selected.value?.id === id) return selected.value.wavBase64 || null;
   if (id === DEFAULT_FEMALE_SPEAKER_ID) {
     return await loadBuiltinFemaleWav();
   }
@@ -176,13 +180,15 @@ function rememberSelection(reference?: { id: string; wavBase64: string; medianF0
 
 export function initializeSpeakerReferences(): Promise<void> {
   initialization ??= (async () => {
-    if (!(await resolveCustomSpeakerSupport())) return;
     speakerReferenceBusy.value = true;
     try {
-      await loadReconstructionVoices();
       let id: string | null = null;
       try { id = localStorage.getItem(selectionKey); } catch { /* Use the built-in reference. */ }
       if (id === DEFAULT_FEMALE_SPEAKER_ID) {
+        if (__APP_STATIC_WEB__) {
+          selected.value = { id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64: '', medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ };
+          return;
+        }
         try {
           const wavBase64 = await loadBuiltinFemaleWav();
           selected.value = { id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64, medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ };
@@ -190,6 +196,8 @@ export function initializeSpeakerReferences(): Promise<void> {
         } catch { /* Fallback to default male if asset missing */ }
         return;
       }
+      if (!(await resolveCustomSpeakerSupport())) return;
+      await loadReconstructionVoices();
       const voice = reconstructionVoices.value.find(item => item.id === id);
       if (voice) {
         const wavBase64 = await readSpeakerWav(voice.file, 0.08);
@@ -210,10 +218,11 @@ export async function selectSpeakerReference(id: string): Promise<void> {
     rememberSelection();
     return;
   }
-  if (!(await resolveCustomSpeakerSupport())) {
-    throw new Error('在线体验版仅使用默认示范声纹；自定义音色克隆与女声切换请使用 Windows 桌面版');
-  }
   if (id === DEFAULT_FEMALE_SPEAKER_ID) {
+    if (__APP_STATIC_WEB__) {
+      rememberSelection({ id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64: '', medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ });
+      return;
+    }
     speakerReferenceBusy.value = true;
     try {
       const wavBase64 = await loadBuiltinFemaleWav();
@@ -221,6 +230,9 @@ export async function selectSpeakerReference(id: string): Promise<void> {
       void prepareRealtimeSpeakerReference(wavBase64, AbortSignal.timeout(4500)).catch(() => {});
     } finally { speakerReferenceBusy.value = false; }
     return;
+  }
+  if (!(await resolveCustomSpeakerSupport())) {
+    throw new Error('在线体验版暂不支持自定义音色克隆；请检查模型清单或使用 Windows 桌面版');
   }
   const voice = reconstructionVoices.value.find(item => item.id === id);
   if (!voice) throw new Error('找不到所选声纹');

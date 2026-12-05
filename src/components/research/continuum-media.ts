@@ -252,7 +252,7 @@ export function hasLegacyContinuumTrack(source: WorkspaceAudio | null): boolean 
 }
 
 export function needsContinuumAnalysis(source: WorkspaceAudio): boolean {
-  const missingM33 = Boolean(
+  const missingM33 = !__APP_STATIC_WEB__ && Boolean(
     source.file
       && source.sourceKind !== 'ipa-synth'
       && !m33AnalysisAttempted.has(source.file)
@@ -273,6 +273,31 @@ export function resolveContinuumSource(
     result = (async () => {
       const input = source.analysisFile ?? source.file;
       const guideText = source.alignmentText?.trim() || undefined;
+      if (__APP_STATIC_WEB__) {
+        const { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } = await import('@/data/browser-audio-analysis');
+        const samples = await decodeBrowserAnalysisAudio(input);
+        const analysis = await analyzeBrowserTract50Hz(
+          samples,
+          true,
+          signal ?? AbortSignal.timeout(90_000),
+          guideText ? { text: guideText, lang: 'auto' } : undefined,
+        );
+        if (signal?.aborted) throw new DOMException('已取消端点分析', 'AbortError');
+        const rows = Array.from({ length: analysis.frames }, (_, index) =>
+          [...analysis.values.subarray(index * 27, (index + 1) * 27)],
+        );
+        m33AnalysisAttempted.add(source.file);
+        const parsed = analysis.alignment?.textgrid ? parseTextGrid(analysis.alignment.textgrid) : null;
+        const textGrid = source.textGrid ?? (parsed?.ok ? parsed.value : undefined);
+        const clip = source.clip ?? clipFromTextGrid(textGrid ?? null, Math.round((await endpointDuration(source)) * SAMPLE_RATE_HZ), crypto.randomUUID());
+        return {
+          ...source,
+          clip,
+          textGrid,
+          m27RowsPa: rows,
+          frames: outputPoses(rows),
+        };
+      }
       const response = await adapter.reconstruct({
         wav_base64: await blobToBase64(input),
         filename: input.name,

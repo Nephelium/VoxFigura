@@ -6,6 +6,7 @@ import type { Clip, TractDelta, TractParamName } from '@vocalcut/core';
 import type { M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { findTargetInterval, fetchIpaReferences, fetchIpaReferenceTrajectory, ipaReferenceUrl,
   matchingIpaReferences, referenceTarget, type IpaReference } from '@/data/ipa-reference-library';
+import { publicAssetUrl } from '@/utils/asset-url';
 import {
   clearIpaPersonalRecordingsForSet,
   listIpaPersonalRecordings,
@@ -1718,17 +1719,17 @@ async function loadEngineAssets(force = false): Promise<void> {
   if (!force && references.value.length > 0 && !referencesLoadFailed.value) return;
   referencesLoading.value = true;
   try {
-    if (__APP_STATIC_WEB__) {
-      await loadDefaultIpaPoses();
-      references.value = [];
-      trillDemos.value = [];
-      referencesLoadFailed.value = false;
-      return;
-    }
+    const trillsUrl = __APP_STATIC_WEB__
+      ? publicAssetUrl('ipa-references/trill-demos/index.json')
+      : '/api/models/ipa-references/trill-demos';
     const [refsRes, trillsRes] = await Promise.allSettled([
       fetchIpaReferences(),
-      fetch('/api/models/ipa-references/trill-demos', { signal: AbortSignal.timeout(10000) })
-        .then(async (r) => (r.ok ? ((await r.json()).records ?? []) : [])),
+      fetch(trillsUrl, { signal: AbortSignal.timeout(10000) })
+        .then(async (r) => {
+          if (!r.ok) return [];
+          const payload = await r.json();
+          return Array.isArray(payload) ? payload : (payload.records ?? []);
+        }),
       loadDefaultIpaPoses(),
     ]);
     if (refsRes.status === 'fulfilled') {

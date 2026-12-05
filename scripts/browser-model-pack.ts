@@ -1,7 +1,7 @@
 import { spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
-import { existsSync, readFileSync } from 'node:fs';
-import { resolve } from 'node:path';
+import { existsSync, readdirSync, readFileSync } from 'node:fs';
+import { extname, join, resolve } from 'node:path';
 import { gzipSync } from 'node:zlib';
 import type { Plugin } from 'vite';
 
@@ -96,12 +96,28 @@ export function browserModelPack(root: string, local: boolean): Plugin {
       add(id, directory + id + '.' + item.extension, item.sha256, item.extension);
     }
   }
+  const ipaRefDir = resolve(root, 'assets/web-ipa-references');
+  if (existsSync(ipaRefDir)) {
+    const walkIpaRefs = (dir: string, prefix: string) => {
+      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+        const full = join(dir, entry.name);
+        const rel = prefix ? `${prefix}/${entry.name}` : entry.name;
+        if (entry.isDirectory()) walkIpaRefs(full, rel);
+        else {
+          const ext = extname(entry.name).toLowerCase();
+          const mime = ext === '.mp3' ? 'audio/mpeg' : ext === '.json' ? 'application/json; charset=utf-8' : 'application/octet-stream';
+          files.set('ipa-references/' + rel, { bytes: readFileSync(full), mime });
+        }
+      }
+    };
+    walkIpaRefs(ipaRefDir, '');
+  }
   files.set(manifestPath, { bytes: Buffer.from(JSON.stringify(catalog)), mime: 'application/json' });
   return {
     name: 'browser-model-pack',
     configureServer(server) {
       server.middlewares.use((req, res, next) => {
-        const file = files.get((req.url ?? '').split('?')[0].replace(/^.*?(browser-models\/)/, '$1'));
+        const file = files.get((req.url ?? '').split('?')[0].replace(/^.*?((?:browser-models|ipa-references)\/)/, '$1'));
         if (!file || !['GET', 'HEAD'].includes(req.method ?? '')) return next();
         res.setHeader('Content-Type', file.mime);
         res.setHeader('Content-Length', file.bytes.length);

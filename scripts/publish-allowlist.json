@@ -119,6 +119,9 @@
     "assets/web-synthesis/Text2Prosody-Lite.onnx",
     "assets/web-synthesis/Tract2Area-Proxy.onnx",
     "assets/web-synthesis/Tract2Vox-Lite.onnx",
+    "assets/web-synthesis/Vox2Spk-Lite.onnx",
+    "assets/web-synthesis/Vox2Tract-Lite.onnx",
+    "assets/web-synthesis/DPDFNet.onnx",
     "engine/model_bundle/ptb/resources/neural/swift-f0-0.3.0.onnx",
     "packages/model-adapters/src/browser-vtl-assets/corresponding-source.zip",
     "packages/model-adapters/src/browser-vtl-assets/vocal-runtime.zip"
@@ -155,6 +158,9 @@
   ],
   "largeFileAllowlist": [
     "assets/web-synthesis/Tract2Vox-Lite.onnx",
+    "assets/web-synthesis/Vox2Spk-Lite.onnx",
+    "assets/web-synthesis/Vox2Tract-Lite.onnx",
+    "assets/web-synthesis/DPDFNet.onnx",
     "public/fonts/notoserifsc.woff2",
     "public/mediapipe-0.10.14/wasm/vision_wasm_internal.wasm",
     "engine/model_bundle/packages/kf_ipa_synth/assets/lexicon/mandarin_mfa.dict",

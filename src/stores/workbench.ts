@@ -14,6 +14,7 @@ import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMo
 import {
   effectiveSpeakerBaseF0Hz,
   speakerReferenceAudio,
+  speakerReferenceId,
   speakerReferenceName,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
@@ -2952,8 +2953,9 @@ function createWorkbenchStore(): WorkbenchStore {
         body.synth_mode = mode;
         body.device = 'cpu';
         const spkWav = opts.speakerWavBase64 === undefined ? customSpeakerAudioBase64.value : opts.speakerWavBase64;
-        if (mode === 'neural' && spkWav) {
-          body.speaker_wav_base64 = spkWav;
+        if (mode === 'neural') {
+          body.speaker_profile = speakerReferenceId.value;
+          if (spkWav) body.speaker_wav_base64 = spkWav;
         }
 
         const isCurrent = () => generation === audioGeneration && !synthController.signal.aborted

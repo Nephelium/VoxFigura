@@ -23,9 +23,15 @@ if (!local) {
   const approved = {
     'IPA2Tract-Lite': 'onnx', 'Text2Prosody-Lite': 'onnx',
     'Tract2Area-Proxy': 'onnx', 'Tract2Vox-Lite': 'onnx',
+    'Vox2Spk-Lite': 'onnx', 'Vox2Tract-Lite': 'onnx', 'DPDFNet': 'onnx',
     'canonical-ipa-poses-narrow': 'json', 'default-ipa-poses': 'vfpack',
     'phonetic-lexicon-mandarin': 'vfpack', 'phonetic-lexicon-english': 'vfpack',
     'tract2vox-noise': 'f32', 'synthesis-preview-embedding': 'f32',
+    'synthesis-female-embedding': 'f32', 'ipa-recorded-poses': 'json',
+    'ipa-reference-evidence': 'vfpack', 'formants-recorded': 'json',
+    'formants-transfer-JD2': 'json', 'formants-transfer-W02': 'json',
+    'formants-transfer-M01': 'json', 'formants-transfer-JD2-2D': 'json',
+    'formants-transfer-W02-2D': 'json',
   };
   const publicLock = JSON.parse(await readFile(join(root, 'assets/web-synthesis/inputs.lock.json'), 'utf8'));
   if (Object.keys(catalog).length !== Object.keys(approved).length) throw new Error('Unexpected public model catalog size');
@@ -36,8 +42,9 @@ if (!local) {
       throw new Error('Unexpected public synthesis asset: ' + id);
     }
   }
-  if (catalog['synthesis-preview-embedding'].bytes !== 512 * 4) {
-    throw new Error('Public speaker asset must contain exactly 512 float32 values');
+  if (catalog['synthesis-preview-embedding'].bytes !== 512 * 4 ||
+      catalog['synthesis-female-embedding'].bytes !== 512 * 4) {
+    throw new Error('Public speaker assets must contain exactly 512 float32 values');
   }
 }
 const catalogModels = new Set();

@@ -1,6 +1,7 @@
 import { analyzeBrowserTract50Hz, extractBrowserSpeakerEmbedding } from '@/data/browser-audio-analysis';
 import { M27_REST_PA, M27_WIDTH } from '@/data/browser-m27';
-import { defaultBrowserSpeakerEmbedding } from '@/data/browser-synthesis';
+import { defaultBrowserFemaleSpeakerEmbedding, defaultBrowserSpeakerEmbedding } from '@/data/browser-synthesis';
+import { DEFAULT_FEMALE_SPEAKER_F0_HZ, DEFAULT_FEMALE_SPEAKER_ID, speakerReferenceId } from '@/data/synthesis-speaker';
 import { renderBrowserVocoder } from '@/data/browser-vocoder';
 import { browserM27Animation } from './browser-m27-geometry';
 import type { RealtimeOptions, RealtimeStepPayload } from './m27-realtime';
@@ -58,7 +59,11 @@ export class BrowserM27Realtime {
 
   private async speaker(opts: RealtimeOptions, core: Float32Array, speech: boolean, signal?: AbortSignal) {
     if (!opts.useTimbreModel || opts.speakerMode === 'lecture') {
-      return { embedding: await defaultBrowserSpeakerEmbedding(), status: opts.useTimbreModel ? 'lecture-default' : 'builtin-default' };
+      const useFemale = speakerReferenceId.value === DEFAULT_FEMALE_SPEAKER_ID;
+      return {
+        embedding: await (useFemale ? defaultBrowserFemaleSpeakerEmbedding() : defaultBrowserSpeakerEmbedding()),
+        status: opts.useTimbreModel ? 'lecture-default' : 'builtin-default',
+      };
     }
     if (opts.speakerMode === 'reference') {
       const known = speakerReferences.get(opts.speakerKey);
@@ -89,7 +94,8 @@ export class BrowserM27Realtime {
       this.inputPitch = this.inputPitch === undefined ? estimate : 0.75 * this.inputPitch + 0.25 * estimate;
     }
     const target = opts.speakerPitchMatch !== false
-      ? !opts.useTimbreModel || opts.speakerMode === 'lecture' ? 165
+      ? !opts.useTimbreModel || opts.speakerMode === 'lecture'
+        ? (speakerReferenceId.value === DEFAULT_FEMALE_SPEAKER_ID ? DEFAULT_FEMALE_SPEAKER_F0_HZ : 165)
         : opts.speakerMode === 'reference' ? speakerReferences.get(opts.speakerKey)?.medianF0Hz ?? null : null
       : null;
     const ratio = target && this.inputPitch ? clamp(target / this.inputPitch, 0.40, 2.50) : 1;

@@ -63,6 +63,12 @@ import {
   splitIpaToPhonemes,
   toneTarget,
 } from './research-utils';
+import {
+  DEFAULT_TIMELINE_HEADER_WIDTH_PX,
+  computeTimelineHorizontalMetrics,
+  computeTimelineLaneWidthPx,
+  computeTimelineRulerTicks,
+} from './timeline-layout';
 
 const store = useWorkbenchStore();
 const props = defineProps<{ recordingActive?: boolean }>();
@@ -73,6 +79,7 @@ const laneWidth = ref(960);
 const laneScrollX = ref(0);
 const headerRef = ref<HTMLDivElement | null>(null);
 let widthObserver: ResizeObserver | undefined;
+let lastScrollerContentWidth = 0;
 const lanesScrollRef = ref<HTMLDivElement | null>(null);
 const zoomMin = 0.2;
 const zoomMax = 5;
@@ -213,17 +220,20 @@ const totalDurationSmp = computed(() => {
 const totalDurationSec = computed(() => totalDurationSmp.value / SAMPLE_RATE_HZ);
 
 // Guarantee minimum readable phoneme width (never squashed into single screen!)
-const minPxPerSec = computed(() => {
-  const count = Math.max(1, flatPhones.value.length);
-  const avgSegSec = Math.max(0.08, totalDurationSec.value / count);
-  return Math.max(240, 56 / avgSegSec);
-});
-
-const pxPerSec = computed(() => Math.max(minPxPerSec.value, (laneWidth.value - 32) / totalDurationSec.value) * hZoom.value);
-
-const timelineWidthPx = computed(() =>
-  Math.max(laneWidth.value, Math.round(totalDurationSec.value * pxPerSec.value) + 32),
+const timelineMetrics = computed(() =>
+  computeTimelineHorizontalMetrics({
+    laneWidthPx: laneWidth.value,
+    totalDurationSec: totalDurationSec.value,
+    phoneCount: flatPhones.value.length,
+    hZoom: hZoom.value,
+  }),
 );
+
+const pxPerSec = computed(() => timelineMetrics.value.pxPerSec);
+
+const timelineWidthPx = computed(() => timelineMetrics.value.timelineWidthPx);
+
+const timelineNeedsHorizontalScroll = computed(() => timelineMetrics.value.needsHorizontalScroll);
 
 function smpToX(smp: number): number {
   return (smp / SAMPLE_RATE_HZ) * pxPerSec.value;
@@ -291,22 +301,15 @@ const splitInsidePhone = computed(() => {
   return Boolean(segment && cursor > segment.start_smp && cursor < segment.end_smp);
 });
 
-const rulerTicks = computed(() => {
-  const stepSec = pxPerSec.value >= 420 ? 0.1 : pxPerSec.value >= 240 ? 0.2 : 0.5;
-  const ticks: Array<{ sec: number; x: number; major: boolean; label: string }> = [];
-  const maxSec = Math.min(totalDurationSec.value, viewRight.value / pxPerSec.value) + 0.1;
-  for (let i = Math.max(0, Math.floor(viewLeft.value / (pxPerSec.value * stepSec))); i * stepSec <= maxSec; i++) {
-    const sec = Number((i * stepSec).toFixed(2));
-    const major = Math.abs(sec - Math.round(sec)) < 0.001 || (stepSec <= 0.2 && i % 5 === 0);
-    ticks.push({
-      sec,
-      x: sec * pxPerSec.value,
-      major,
-      label: `${sec.toFixed(1)}s`,
-    });
-  }
-  return ticks;
-});
+const rulerTicks = computed(() =>
+  computeTimelineRulerTicks({
+    pxPerSec: pxPerSec.value,
+    totalDurationSec: totalDurationSec.value,
+    viewLeftPx: viewLeft.value,
+    viewRightPx: viewRight.value,
+    timelineWidthPx: timelineWidthPx.value,
+  }),
+);
 
 // ===== Vibrato, Perturbation & Unmarked IPA Pitch bindings =====
 const vibratoEnabled = computed(() => Boolean(store.project.value.vibrato?.enabled));
@@ -714,9 +717,8 @@ function applyAnnotationEdit(): void {
   }
 }
 
-// ===== Enhanced Phoneme Edit Popover (T-15) =====
+// ===== Phoneme Insert Popover (T-15) =====
 const phoneEditMenuOpen = ref(false);
-const phoneEditBtnRef = ref<HTMLButtonElement | null>(null);
 const insertPhoneBtnRef = ref<HTMLButtonElement | null>(null);
 const phoneEditMenuRef = ref<HTMLDivElement | null>(null);
 const insertIpaInputRef = ref<HTMLInputElement | null>(null);
@@ -763,48 +765,57 @@ watch(
 
 function openPhoneEditPopoverAt(anchor: HTMLElement | null, focusInsert = false): void {
   phoneContextMenu.value = null;
-  const btn = anchor ?? phoneEditBtnRef.value;
+  const btn = anchor ?? insertPhoneBtnRef.value;
+  const menuW = 286;
+  const margin = 8;
+  const gap = 6;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
   if (btn) {
     const rect = btn.getBoundingClientRect();
-    const scale = Math.max(0.5, getCurrentPageScale());
-    const vw = window.innerWidth / scale;
-    const vh = window.innerHeight / scale;
-    const menuW = 290;
-    let left = rect.left / scale;
-    left = Math.max(8, Math.min(vw - menuW - 8, left));
+    const estH = 188;
+    const left = Math.max(margin, Math.min(vw - menuW - margin, rect.left));
+    const top = rect.top - estH - gap >= margin
+      ? rect.top - estH - gap
+      : (rect.bottom + gap + estH <= vh - margin ? rect.bottom + gap : Math.max(margin, vh - estH - margin));
     phoneEditMenuStyle.value = {
       left: `${Math.round(left)}px`,
-      top: '8px',
+      top: `${Math.round(top)}px`,
       width: `${menuW}px`,
       maxHeight: `${Math.max(180, Math.round(vh - 16))}px`,
     };
-    void nextTick(() => {
-      const menu = phoneEditMenuRef.value;
-      if (menu) {
-        const below = rect.bottom / scale + 6;
-        const top = below + menu.offsetHeight <= vh - 8
-          ? below : Math.max(8, rect.top / scale - menu.offsetHeight - 6);
-        phoneEditMenuStyle.value = { ...phoneEditMenuStyle.value, top: `${Math.round(top)}px` };
-      }
-      if (focusInsert) {
-        insertIpaInputRef.value?.focus();
-        insertIpaInputRef.value?.select();
-      }
-    });
   }
   phoneEditMenuOpen.value = true;
+  void nextTick(() => {
+    const menu = phoneEditMenuRef.value;
+    if (menu && btn) {
+      const r = btn.getBoundingClientRect();
+      const mr = menu.getBoundingClientRect();
+      const curVw = window.innerWidth;
+      const curVh = window.innerHeight;
+      const left = Math.max(margin, Math.min(curVw - mr.width - margin, r.left));
+      const top = r.top - mr.height - gap >= margin
+        ? r.top - mr.height - gap
+        : (r.bottom + gap + mr.height <= curVh - margin ? r.bottom + gap : Math.max(margin, curVh - mr.height - margin));
+      phoneEditMenuStyle.value = {
+        ...phoneEditMenuStyle.value,
+        left: `${Math.round(left)}px`,
+        top: `${Math.round(top)}px`,
+      };
+    }
+    if (focusInsert) {
+      insertIpaInputRef.value?.focus();
+      insertIpaInputRef.value?.select();
+    }
+  });
 }
 
-function togglePhoneEditMenu(): void {
-  if (phoneEditMenuOpen.value) {
+function openPhoneInsertPopover(fromContextMenu = false): void {
+  if (!fromContextMenu && phoneEditMenuOpen.value) {
     phoneEditMenuOpen.value = false;
     return;
   }
-  openPhoneEditPopoverAt(phoneEditBtnRef.value, false);
-}
-
-function openPhoneInsertPopover(): void {
-  openPhoneEditPopoverAt(insertPhoneBtnRef.value ?? phoneEditBtnRef.value, true);
+  openPhoneEditPopoverAt(insertPhoneBtnRef.value, true);
 }
 
 function openPhoneContextMenu(item: { syl: Syllable; seg: SegmentAnchor }, e: MouseEvent): void {
@@ -3377,7 +3388,6 @@ function onDocDown(e: PointerEvent): void {
   if (phoneEditMenuOpen.value) {
     if (
       !phoneEditMenuRef.value?.contains(t) &&
-      !phoneEditBtnRef.value?.contains(t) &&
       !insertPhoneBtnRef.value?.contains(t)
     ) {
       phoneEditMenuOpen.value = false;
@@ -3390,12 +3400,31 @@ function onDocDown(e: PointerEvent): void {
   }
 }
 
+function syncLaneWidth(containerWidthPx?: number): void {
+  if (containerWidthPx !== undefined && containerWidthPx > 0) {
+    lastScrollerContentWidth = containerWidthPx;
+  }
+  const rawWidth = lastScrollerContentWidth || lanesScrollRef.value?.clientWidth || 0;
+  const headerWidth = headerRef.value?.offsetWidth || DEFAULT_TIMELINE_HEADER_WIDTH_PX;
+  const nextWidth = computeTimelineLaneWidthPx(rawWidth, headerWidth);
+  if (nextWidth !== null && nextWidth !== laneWidth.value) {
+    laneWidth.value = nextWidth;
+  }
+}
+
 onMounted(() => {
   if (lanesScrollRef.value) {
-    widthObserver = new ResizeObserver(([entry]) => {
-      laneWidth.value = Math.max(100, entry.contentRect.width - (headerRef.value?.offsetWidth ?? 0));
+    syncLaneWidth();
+    widthObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.target === lanesScrollRef.value && entry.contentRect.width > 0) {
+          lastScrollerContentWidth = entry.contentRect.width;
+        }
+      }
+      syncLaneWidth();
     });
     widthObserver.observe(lanesScrollRef.value);
+    if (headerRef.value) widthObserver.observe(headerRef.value);
   }
   document.addEventListener('pointerdown', onDocDown, true);
   window.addEventListener('keydown', onTimelineGlobalKeys);
@@ -3515,9 +3544,12 @@ onBeforeUnmount(() => {
           ref="insertPhoneBtnRef"
           type="button"
           class="btn xs"
+          :class="{ active: phoneEditMenuOpen }"
           :disabled="!canInsertIpa"
+          aria-haspopup="dialog"
+          :aria-expanded="phoneEditMenuOpen"
           title="在当前选中音素前方或后方插入新 IPA 音素（也可右键音素块操作）"
-          @click="openPhoneInsertPopover"
+          @click="openPhoneInsertPopover()"
         >
           <IconSvg name="plus" :size="11" />
           <span>插入音素</span>
@@ -3531,17 +3563,6 @@ onBeforeUnmount(() => {
         >
           <IconSvg name="trash" :size="11" />
           <span>删除音素</span>
-        </button>
-        <button
-          ref="phoneEditBtnRef"
-          type="button"
-          class="btn xs"
-          :class="{ active: phoneEditMenuOpen }"
-          aria-haspopup="dialog"
-          :aria-expanded="phoneEditMenuOpen"
-          @click="togglePhoneEditMenu"
-        >
-          <span>编辑音素</span>
         </button>
         <label class="rt-zoom-box" title="横向缩放（Ctrl + 滚轮，或聚焦时间线后按 + / −）">
           <span class="muted">缩放</span>
@@ -3732,7 +3753,14 @@ onBeforeUnmount(() => {
       </div>
 
       <!-- Right Synchronized Horizontal-Scroll Track Lanes -->
-        <div class="rt-lanes-canvas" :style="{ width: `${timelineWidthPx}px`, '--view-left': `${viewLeft}px` }">
+        <div
+          class="rt-lanes-canvas"
+          :class="{ 'is-scrollable-x': timelineNeedsHorizontalScroll }"
+          :style="{
+            width: timelineNeedsHorizontalScroll ? `${timelineWidthPx}px` : undefined,
+            '--view-left': `${viewLeft}px`,
+          }"
+        >
           <div class="rt-playhead" :class="{ flash: playheadFlash }" :style="{ left: `${smpToX(store.playheadSmp.value)}px` }" />
           <div
             v-if="cutSelectionSmp"
@@ -4176,102 +4204,16 @@ onBeforeUnmount(() => {
         class="rt-phone-popover panel"
         :style="phoneEditMenuStyle"
         role="dialog"
-        aria-label="编辑音素工具面板"
+        aria-label="插入音素工具面板"
       >
         <div class="rt-pop-head">
-          <strong>编辑音素</strong>
+          <strong>插入音素</strong>
           <span v-if="singlePhone" class="ipa mono tree-tag notranslate" translate="no">[{{ singlePhone.seg.ipa }}]</span>
-          <span v-else class="muted">请单选音素</span>
-        </div>
-
-        <div class="rt-pop-sec">
-          <label class="rt-pop-lbl">直接修改音标与时长</label>
-          <div class="rt-pop-row">
-            <input
-              v-model="quickEditIpa"
-              type="text"
-              class="inp ipa notranslate"
-              translate="no"
-              :disabled="!singlePhone"
-              placeholder="如 pʰ, tʲ, ã"
-              @keydown.enter.prevent="applyQuickIpaEdit"
-            />
-            <button type="button" class="btn xs primary" :disabled="!singlePhone" @click="applyQuickIpaEdit">
-              应用
-            </button>
-          </div>
-          <div v-if="singlePhone" class="rt-pop-row">
-            <span class="muted rt-pop-unit">音段时长</span>
-            <input
-              v-model.number="quickDurationMs"
-              type="number"
-              :min="isSelectedStop ? 11 : 15"
-              max="60000"
-              step="1"
-              class="inp mono rt-insert-duration"
-              aria-label="当前音段时长（毫秒）"
-              @keydown.enter.prevent="commitQuickSegmentDuration"
-            />
-            <span class="muted">ms</span>
-            <button type="button" class="btn xs" @click="commitQuickSegmentDuration">应用时长</button>
-          </div>
-        </div>
-
-        <div class="rt-pop-sec">
-          <span class="rt-pop-lbl">拆分与合并</span>
-          <div class="rt-pop-grid2">
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!canSplitMidpoint"
-              title="将当前选中音素从时间中点一键拆为两段"
-              @click="splitSelectedPhone('midpoint')"
-            >
-              中点拆分为两段
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!splitInsidePhone || isSelectedStop"
-              title="将播放头移入音素内部，从播放头处拆分"
-              @click="splitSelectedPhone('playhead')"
-            >
-              播放头处拆分
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!canMergePrevPhone"
-              title="将当前音素并入同一音节的前一音素"
-              @click="mergeSelectedPhone('prev')"
-            >
-              与前一音素合并
-            </button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!canMergeNextPhone"
-              title="将同一音节的后一音素并入当前音素"
-              @click="mergeSelectedPhone('next')"
-            >
-              与后一音素合并
-            </button>
-          </div>
-          <button
-            type="button"
-            class="btn xs danger"
-            style="width: 100%"
-            :disabled="!canDeleteSelectedPhones"
-            title="删除当前选中的音素并自动衔接后方与同步音节标注（快捷键 Delete）"
-            @click="deleteSelectedPhones()"
-          >
-            <IconSvg name="trash" :size="11" />
-            <span>{{ store.selectedPhonemeIds.value.length > 1 ? `删除已选 ${store.selectedPhonemeIds.value.length} 个音素` : '删除选中音素' }}</span>
-          </button>
+          <span v-else-if="insertionSyllable" class="ipa mono tree-tag notranslate" translate="no">{{ insertionSyllable.text }}</span>
         </div>
 
         <div v-if="!activeClip?.source?.score" class="rt-pop-sec">
-          <span class="rt-pop-lbl">插入音素</span>
+          <span class="rt-pop-lbl">插入新 IPA 音素</span>
           <div class="rt-pop-row">
             <input ref="insertIpaInputRef" v-model="insertIpa" type="text" class="inp ipa notranslate" translate="no"
               aria-label="要插入的 IPA 音素" placeholder="如 ʃ 或 a" :disabled="!canInsertIpa"
@@ -4308,49 +4250,6 @@ onBeforeUnmount(() => {
               插入静音段 [sil]
             </button>
           </div>
-        </div>
-
-        <div v-if="isSelectedStop && singlePhone" class="rt-pop-sec">
-          <label class="rt-pop-lbl">
-            塞音保护与 VOT (ms)
-          </label>
-          <div v-if="singlePhone.seg.stop_timing" class="rt-stop-summary mono">
-            <span>闭塞 {{ Math.round(singlePhone.seg.stop_timing.closure_ms) }}ms (≥10)</span>
-            <span>除阻 {{ Math.round(singlePhone.seg.stop_timing.release_ms) }}ms (≥1)</span>
-            <span>VOT {{ Math.round(singlePhone.seg.stop_timing.vot_ms) }}ms</span>
-          </div>
-          <div class="rt-pop-row">
-            <input
-              v-model.number="votDraftMs"
-              type="number"
-              step="1"
-              class="inp mono"
-              style="width: 84px"
-              @keydown.enter.prevent="commitStopVot"
-            />
-            <button type="button" class="btn xs primary" @click="commitStopVot">设定 VOT</button>
-            <button
-              type="button"
-              class="btn xs"
-              :disabled="!splitInsidePhone"
-              title="按播放头位置设定持阻结束/除阻起点"
-              @click="markStopRelease"
-            >
-              标记除阻
-            </button>
-          </div>
-        </div>
-
-        <div v-if="canSynthesizeSelected" class="rt-pop-sec">
-          <button
-            type="button"
-            class="btn xs"
-            style="width: 100%"
-            title="用当前构型重合成选中的一个音素并写回录音区间"
-            @click="synthesizeSelectedPhone"
-          >
-            局部重合成写回录音
-          </button>
         </div>
       </div>
 
@@ -4397,7 +4296,7 @@ onBeforeUnmount(() => {
           v-if="canInsertIpa"
           type="button"
           class="rt-ctx-item"
-          @click="openPhoneInsertPopover()"
+          @click="openPhoneInsertPopover(true)"
         >
           <IconSvg name="plus" :size="12" />
           <span>在前方 / 后方插入音素…</span>
@@ -4409,6 +4308,22 @@ onBeforeUnmount(() => {
           @click="phoneContextMenu = null; splitSelectedPhone('midpoint')"
         >
           <span>中点拆分为两段</span>
+        </button>
+        <button
+          type="button"
+          class="rt-ctx-item"
+          :disabled="!splitInsidePhone || isSelectedStop"
+          @click="phoneContextMenu = null; splitSelectedPhone('playhead')"
+        >
+          <span>播放头处拆分</span>
+        </button>
+        <button
+          v-if="canSynthesizeSelected"
+          type="button"
+          class="rt-ctx-item"
+          @click="phoneContextMenu = null; synthesizeSelectedPhone()"
+        >
+          <span>局部重合成写回录音</span>
         </button>
         <button
           type="button"
@@ -4644,7 +4559,7 @@ onBeforeUnmount(() => {
   position: sticky;
   left: 0;
   z-index: 14;
-  width: 252px;
+  width: max-content;
   flex: none;
   border-right: var(--border-w, 1px) solid var(--panel-border);
   background: var(--panel);
@@ -4655,7 +4570,7 @@ onBeforeUnmount(() => {
 .rt-hdr-ruler {
   height: 22px;
   flex: none;
-  padding: 0 8px;
+  padding: 0 8px 0 11px;
   display: flex;
   align-items: center;
   font-size: 0.816667rem;
@@ -4683,16 +4598,27 @@ onBeforeUnmount(() => {
 }
 .rt-hdr-annotation {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: 1fr 1fr;
+  justify-content: stretch;
+  justify-items: stretch;
   align-items: stretch;
   gap: 0;
   padding-block: 0;
+}
+.rt-hdr-annotation .rt-hdr-top {
+  justify-content: flex-start;
+  gap: 6px;
 }
 .rt-hdr-annotation .rt-hdr-sub {
   display: flex;
   align-items: center;
   font-size: 0.9rem;
   font-weight: 700;
+}
+.rt-hdr-f0 .rt-hdr-top {
+  justify-content: flex-start;
+  gap: 6px;
 }
 
 .rt-hdr-name {
@@ -4731,7 +4657,7 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 3px;
-  flex-wrap: wrap;
+  flex-wrap: nowrap;
   overflow: visible;
 }
 
@@ -4777,6 +4703,9 @@ onBeforeUnmount(() => {
   flex-direction: column;
   justify-content: space-between;
   flex: 1;
+  width: 0;
+  min-width: 100%;
+  overflow: hidden;
   font-size: 0.75rem;
   color: var(--muted);
   padding: 2px 0;
@@ -4784,14 +4713,22 @@ onBeforeUnmount(() => {
 
 .rt-lane-lbl {
   line-height: 1.1;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .rt-lanes-canvas {
-  flex: none;
+  flex: 1 1 0%;
   min-width: 0;
   position: relative;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+
+.rt-lanes-canvas.is-scrollable-x {
+  flex: none;
 }
 
 .rt-playhead {
@@ -4823,6 +4760,7 @@ onBeforeUnmount(() => {
   cursor: crosshair;
   user-select: none;
   touch-action: none;
+  overflow: hidden;
 }
 
 .rt-playhead-handle {
@@ -5407,7 +5345,6 @@ onBeforeUnmount(() => {
 .rt-phone-popover {
   position: fixed;
   z-index: var(--z-popover);
-  zoom: var(--page-scale);
   padding: 10px 11px;
   display: flex;
   flex-direction: column;

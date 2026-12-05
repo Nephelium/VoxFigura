@@ -1,4 +1,5 @@
 import type { M27TrajectoryAnim, SynthesisGainMode } from '@vocalcut/model-adapters';
+import { publicAssetUrl } from '@/utils/asset-url';
 
 export interface IpaReference {
   id: string;
@@ -24,12 +25,21 @@ export const ipaReferenceUrl = (
   type: 'audio' | 'animation' | 'reconstruction' | 'bundle' | 'bundle-video',
   audioGain?: SynthesisGainMode,
 ) => {
+  if (__APP_STATIC_WEB__) {
+    if (type === 'audio') return publicAssetUrl(`ipa-references/audio/${encodeURIComponent(id)}.mp3`);
+    if (type === 'animation') return publicAssetUrl(`ipa-references/anim/${encodeURIComponent(id)}.json`);
+  }
   const base = `/api/models/ipa-references/${encodeURIComponent(id)}/${type}`;
   return audioGain && type !== 'animation' ? `${base}?audio_gain=${encodeURIComponent(audioGain)}` : base;
 };
 
 export async function fetchIpaReferences(): Promise<IpaReference[]> {
-  if (__APP_STATIC_WEB__) return [];
+  if (__APP_STATIC_WEB__) {
+    const response = await fetch(publicAssetUrl('ipa-references/index.json'), { signal: AbortSignal.timeout(15000) });
+    if (!response.ok) throw new Error(`网页实录索引读取失败 (HTTP ${response.status})`);
+    const data = await response.json() as { records?: IpaReference[] } | IpaReference[];
+    return Array.isArray(data) ? data : (data.records ?? []);
+  }
   const response = await fetch('/api/models/ipa-references/index', { signal: AbortSignal.timeout(15000) });
   if (!response.ok) throw new Error(`实录索引请求失败 (HTTP ${response.status})`);
   const data = await response.json() as { records?: IpaReference[] };

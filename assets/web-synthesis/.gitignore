@@ -2,3 +2,6 @@
 !Text2Prosody-Lite.onnx
 !Tract2Area-Proxy.onnx
 !Tract2Vox-Lite.onnx
+!Vox2Spk-Lite.onnx
+!Vox2Tract-Lite.onnx
+!DPDFNet.onnx

@@ -31,6 +31,11 @@ import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { quickIpaAliases, quickIpaKey } from '@/components/research/quick-ipa';
 import { formatTimecode, replaceSegmentIpa } from '@/components/research/research-utils';
 import { buildF0CurvePaths } from '@/components/research/f0-curve-paths';
+import {
+  computeTimelineHorizontalMetrics,
+  computeTimelineLaneWidthPx,
+  computeTimelineRulerTicks,
+} from '@/components/research/timeline-layout';
 import { evaluateControlPitch } from '@/components/research/control-pitch';
 import { ARRANGED_NOTE_RULE } from '@/components/studio/arranger-score';
 import { phoneTraits, splitPhoneNotation } from '@/data/ipa-segments';
@@ -1343,5 +1348,113 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
       ...pertEval.value.f0_hz.map((hz, idx) => Math.abs(hz - baseEval.value.f0_hz[idx])),
     );
     expect(pertMaxDelta).toBeGreaterThan(1.0);
+  });
+});
+
+describe('research timeline layout stability and header alignment', () => {
+  it('computeTimelineLaneWidthPx floors fractional DPI widths and guards zero/negative containers', () => {
+    expect(computeTimelineLaneWidthPx(0, 215)).toBeNull();
+    expect(computeTimelineLaneWidthPx(-10, 215)).toBeNull();
+    expect(computeTimelineLaneWidthPx(Number.NaN, 215)).toBeNull();
+
+    // 150% DPI fractional width: floor(1616.67) - ceil(215) = 1401 -> 215 + 1401 = 1616 <= 1616.67
+    const lane150 = computeTimelineLaneWidthPx(1616.67, 215);
+    expect(lane150).toBe(1401);
+    expect((lane150 ?? 0) + 215).toBeLessThanOrEqual(1616.67);
+
+    // 125% DPI fractional width with fractional header width
+    const lane125 = computeTimelineLaneWidthPx(1536.4, 214.2);
+    expect(lane125).toBe(1321);
+    expect((lane125 ?? 0) + Math.ceil(214.2)).toBeLessThanOrEqual(1536.4);
+  });
+
+  it('computeTimelineHorizontalMetrics prevents scrollbar flip-flop across fractional and scrollbar-adjusted widths', () => {
+    // Typical "你好" clip (0.78s, 5 phones) at hZoom = 1: fits without horizontal scroll
+    // whether vertical scrollbar is absent (1616.67) or present (1607.33).
+    const laneNoVbar = computeTimelineLaneWidthPx(1616.67, 215)!;
+    const laneWithVbar = computeTimelineLaneWidthPx(1607.33, 215)!;
+    const metricsNoVbar = computeTimelineHorizontalMetrics({
+      laneWidthPx: laneNoVbar,
+      totalDurationSec: 0.78,
+      phoneCount: 5,
+      hZoom: 1,
+    });
+    const metricsWithVbar = computeTimelineHorizontalMetrics({
+      laneWidthPx: laneWithVbar,
+      totalDurationSec: 0.78,
+      phoneCount: 5,
+      hZoom: 1,
+    });
+    expect(metricsNoVbar.needsHorizontalScroll).toBe(false);
+    expect(metricsNoVbar.timelineWidthPx).toBe(laneNoVbar);
+    expect(metricsWithVbar.needsHorizontalScroll).toBe(false);
+    expect(metricsWithVbar.timelineWidthPx).toBe(laneWithVbar);
+
+    // Zoomed in (hZoom >= 1.05): both states stay scrollable monotonically without oscillating
+    const zoomedNoVbar = computeTimelineHorizontalMetrics({
+      laneWidthPx: laneNoVbar,
+      totalDurationSec: 0.78,
+      phoneCount: 5,
+      hZoom: 1.05,
+    });
+    const zoomedWithVbar = computeTimelineHorizontalMetrics({
+      laneWidthPx: laneWithVbar,
+      totalDurationSec: 0.78,
+      phoneCount: 5,
+      hZoom: 1.05,
+    });
+    expect(zoomedNoVbar.needsHorizontalScroll).toBe(true);
+    expect(zoomedWithVbar.needsHorizontalScroll).toBe(true);
+
+    // Dense long utterance where minPxPerSec exceeds fit width: both states stay scrollable monotonically
+    const denseNoVbar = computeTimelineHorizontalMetrics({
+      laneWidthPx: laneNoVbar,
+      totalDurationSec: 8.5,
+      phoneCount: 60,
+      hZoom: 1,
+    });
+    const denseWithVbar = computeTimelineHorizontalMetrics({
+      laneWidthPx: laneWithVbar,
+      totalDurationSec: 8.5,
+      phoneCount: 60,
+      hZoom: 1,
+    });
+    expect(denseNoVbar.needsHorizontalScroll).toBe(true);
+    expect(denseWithVbar.needsHorizontalScroll).toBe(true);
+  });
+
+  it('computeTimelineRulerTicks bounds ticks strictly within totalDurationSec and timelineWidthPx - 2', () => {
+    const metrics = computeTimelineHorizontalMetrics({
+      laneWidthPx: 1401,
+      totalDurationSec: 0.78,
+      phoneCount: 5,
+      hZoom: 1,
+    });
+    const ticks = computeTimelineRulerTicks({
+      pxPerSec: metrics.pxPerSec,
+      totalDurationSec: 0.78,
+      viewLeftPx: 0,
+      viewRightPx: metrics.timelineWidthPx,
+      timelineWidthPx: metrics.timelineWidthPx,
+    });
+    expect(ticks.length).toBeGreaterThan(0);
+    expect(ticks.at(-1)?.sec).toBe(0.7);
+    expect(ticks.every((t) => t.sec <= 0.78 && t.x <= metrics.timelineWidthPx - 2)).toBe(true);
+
+    const exactMetrics = computeTimelineHorizontalMetrics({
+      laneWidthPx: 1401,
+      totalDurationSec: 1.0,
+      phoneCount: 6,
+      hZoom: 1,
+    });
+    const exactTicks = computeTimelineRulerTicks({
+      pxPerSec: exactMetrics.pxPerSec,
+      totalDurationSec: 1.0,
+      viewLeftPx: 0,
+      viewRightPx: exactMetrics.timelineWidthPx,
+      timelineWidthPx: exactMetrics.timelineWidthPx,
+    });
+    expect(exactTicks.at(-1)?.sec).toBe(1.0);
+    expect(exactTicks.at(-1)?.x).toBeLessThanOrEqual(exactMetrics.timelineWidthPx - 2);
   });
 });

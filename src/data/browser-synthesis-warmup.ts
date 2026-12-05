@@ -16,6 +16,11 @@ const CORE_STARTUP_ASSET_IDS = [
   'phonetic-lexicon-english',
   'tract2vox-noise',
   'synthesis-preview-embedding',
+  'synthesis-female-embedding',
+  'ipa-recorded-poses',
+  'ipa-reference-evidence',
+  'formants-recorded',
+  'formants-transfer-JD2',
 ] as const;
 
 export async function warmBrowserSynthesisOnEntry(): Promise<void> {
@@ -51,6 +56,9 @@ export async function warmBrowserSynthesisOnEntry(): Promise<void> {
     }
     if (models['Tract2Vox-Lite'] && models['synthesis-preview-embedding'] && models['tract2vox-noise']) {
       tasks.push(warmVocoder());
+    }
+    for (const id of ['synthesis-female-embedding', 'ipa-recorded-poses', 'formants-recorded', 'formants-transfer-JD2'] as const) {
+      if (models[id]) tasks.push(import('./browser-models').then(({ browserModelBytes }) => browserModelBytes(id)));
     }
     // Each foreground operation can retry its own model if a background download failed.
     const results = await Promise.allSettled(tasks);

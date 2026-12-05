@@ -219,6 +219,9 @@ async function render() {
     const project = store.project.value;
     const [operandA, operandB] = await Promise.all([voiceTransferOperand(targetRange, project), sourceRange ? voiceTransferOperand(sourceRange, project) : null]);
     if (version !== renderVersion) return;
+    if (__APP_STATIC_WEB__) {
+      throw new Error('剪辑面板属性迁移请使用桌面版，或在「发声调音台」中完成浏览器端发声与音色混合');
+    }
     const response = await fetch('/api/models/voice-transfer', {
       method: 'POST',
       signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(180000)]),

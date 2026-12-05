@@ -440,6 +440,10 @@ export const mixerDeviceLabel = (device: MixerDevice) => (device === 'cuda' ? 'æ
 const API = '/api/models/voice-morph';
 
 export async function mixerRequest<T>(body?: Record<string, unknown>, signal?: AbortSignal): Promise<T> {
+  if (__APP_STATIC_WEB__) {
+    const { browserMixerRequest } = await import('@/data/browser-voice-mixer');
+    return browserMixerRequest<T>(body, signal);
+  }
   const response = await fetch(
     API,
     body

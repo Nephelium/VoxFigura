@@ -8,6 +8,7 @@ import { browserModelBytes, browserModelCatalog } from './browser-models';
 import { trackForegroundModelAction } from './browser-model-activity';
 import { M27_LIMITS, M27_TRACT_INDICES, TRACT_NAMES } from './browser-m27';
 import type { BrowserArticulation, BrowserArticulationSpan } from './browser-ipa2tract';
+import { DEFAULT_FEMALE_SPEAKER_ID, speakerReferenceId } from './synthesis-speaker';
 import { applyPeakAudioGain } from './voice-renderer';
 
 const SPEAKER_WIDTH = 512;
@@ -139,8 +140,8 @@ function normalizeEmbedding(values: Float32Array): Float32Array {
   return values.map((value) => value / norm);
 }
 
-async function readPreviewEmbedding(): Promise<Float32Array> {
-  const bytes = await browserModelBytes('synthesis-preview-embedding');
+async function readSpeakerEmbeddingAsset(assetId: 'synthesis-preview-embedding' | 'synthesis-female-embedding'): Promise<Float32Array> {
+  const bytes = await browserModelBytes(assetId);
   if (bytes.length === SPEAKER_WIDTH * 4) return normalizeEmbedding(float32LE(bytes));
   const profile = JSON.parse(new TextDecoder().decode(bytes)) as {
     embedding?: number[];
@@ -164,6 +165,7 @@ async function readPreviewEmbedding(): Promise<Float32Array> {
 }
 
 let previewEmbedding: Promise<Float32Array> | undefined;
+let femaleEmbedding: Promise<Float32Array> | undefined;
 
 async function speakerEmbedding(payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ embedding: Float32Array; customSpeaker: boolean }> {
   const custom = payload.speaker_wav_base64 ?? payload.speaker_ref_wav_base64;
@@ -187,15 +189,29 @@ async function speakerEmbedding(payload: Record<string, unknown>, signal?: Abort
     }
     return { embedding: await extractBrowserSpeakerEmbedding(mono, signal), customSpeaker: true };
   }
+  const profile = typeof payload.speaker_profile === 'string' && payload.speaker_profile
+    ? payload.speaker_profile
+    : speakerReferenceId.value;
+  if (profile === DEFAULT_FEMALE_SPEAKER_ID) {
+    return { embedding: await defaultBrowserFemaleSpeakerEmbedding(), customSpeaker: false };
+  }
   return { embedding: await defaultBrowserSpeakerEmbedding(), customSpeaker: false };
 }
 
 export function defaultBrowserSpeakerEmbedding(): Promise<Float32Array> {
-  previewEmbedding ??= readPreviewEmbedding().catch((error) => {
+  previewEmbedding ??= readSpeakerEmbeddingAsset('synthesis-preview-embedding').catch((error) => {
     previewEmbedding = undefined;
     throw error;
   });
   return previewEmbedding;
+}
+
+export function defaultBrowserFemaleSpeakerEmbedding(): Promise<Float32Array> {
+  femaleEmbedding ??= readSpeakerEmbeddingAsset('synthesis-female-embedding').catch((error) => {
+    femaleEmbedding = undefined;
+    throw error;
+  });
+  return femaleEmbedding;
 }
 
 function resultSamples(raw16k: Float32Array, { sampleCount, stepSamples, pressure }: Controls): Float32Array<ArrayBuffer> {

@@ -19,6 +19,21 @@
     "bytes": 28900494,
     "sha256": "3c9a34c3a3da6be87472096e554552f1bf542a0e253762276a4d666f73c7cfdf"
   },
+  "Vox2Spk-Lite": {
+    "extension": "onnx",
+    "bytes": 9244011,
+    "sha256": "3519d292a9b9a5bd32bf096d17785a9c3df6ab7a23f1489cf9f415f86607800c"
+  },
+  "Vox2Tract-Lite": {
+    "extension": "onnx",
+    "bytes": 19028182,
+    "sha256": "503899fe94eaf6c1e4e47e41bd7600d34958cf39ac91f56d2a3dfc54be771011"
+  },
+  "DPDFNet": {
+    "extension": "onnx",
+    "bytes": 10493337,
+    "sha256": "7f0575a5cec0ba4ffd8f8bd657e06d007e4ccdd955d76faab922b9d3291dc14b"
+  },
   "canonical-ipa-poses-narrow": {
     "extension": "json",
     "bytes": 204703,
@@ -47,6 +62,51 @@
   "synthesis-preview-embedding": {
     "extension": "f32",
     "bytes": 2048,
-    "sha256": "b38a5b5bce8891ef88cae0f0fff0f69fc495289a82f4fd2f29ae19f36f566779"
+    "sha256": "55ab6025b7a97e71783c84c2267aef0cf1185f45624b5df6566abe593f1ac538"
+  },
+  "synthesis-female-embedding": {
+    "extension": "f32",
+    "bytes": 2048,
+    "sha256": "69d1817f5bbbd3b52f976fbd2ae94bd468d93b31fc82e2fe7815fb958235f6da"
+  },
+  "ipa-recorded-poses": {
+    "extension": "json",
+    "bytes": 27928,
+    "sha256": "688b13c01822b09ce96b82c998024ba5fa2c3263999ff483e8b9675b0a476f96"
+  },
+  "ipa-reference-evidence": {
+    "extension": "vfpack",
+    "bytes": 2043761,
+    "sha256": "e192093ec3003d239a5ec5609ce91da475e145fd876491ad2eae0723ae91a254"
+  },
+  "formants-recorded": {
+    "extension": "json",
+    "bytes": 5300,
+    "sha256": "9adcc343963d49a5c58a3701a0f31b7b74d2779aee1de8942c5bb3220d9a9ebc"
+  },
+  "formants-transfer-JD2": {
+    "extension": "json",
+    "bytes": 6540,
+    "sha256": "a0e6fc478b93698c745cdba90a0955423a8b12c3b1b6526ae57b50c8431d426b"
+  },
+  "formants-transfer-W02": {
+    "extension": "json",
+    "bytes": 6553,
+    "sha256": "aa46751465849e885864808636de9a79095229e630b777ecc310332fe5a08a6c"
+  },
+  "formants-transfer-M01": {
+    "extension": "json",
+    "bytes": 6551,
+    "sha256": "6634e91c6d85c8e87c7693312ae1a6394824e98bf54350b49beee7b2300f19e3"
+  },
+  "formants-transfer-JD2-2D": {
+    "extension": "json",
+    "bytes": 6543,
+    "sha256": "a606373d1010e69b876f64aa5e6bfb0b9915f05d0d993958fd756bec01afdbf0"
+  },
+  "formants-transfer-W02-2D": {
+    "extension": "json",
+    "bytes": 6556,
+    "sha256": "eec32b9124b01fe0e51fdd7566396ca6d7d6b73175a55e7a53f0c432abcb4eff"
   }
 }

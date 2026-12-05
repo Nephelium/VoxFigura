@@ -1836,6 +1836,80 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
         );
       }
 
+      if (__APP_STATIC_WEB__) {
+        const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
+        const n50 = rowsData.length;
+        const rendered = await synthesizeBrowserDense(
+          {
+            speaker: 'JD2',
+            step_hz: 50,
+            tract_frames: rowsData.map((r) => [...r.slice(0, 14), 0, 0, ...r.slice(14, 17)]),
+            f0_hz: rowsData.map((r) => r[17]),
+            pressure_pa: rowsData.map((r) => r[18]),
+            glottis_frames: rowsData.map((r) => r.slice(19, 27)),
+            sample_count: n50 * 960,
+            audio_gain: 'original',
+            predict_articulation: false,
+            ...(speakerRef ? { speaker_ref_wav_base64: await blobToBase64(speakerRef) } : {}),
+          },
+          studioAudioContext(),
+          signal,
+        );
+        if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
+        if (version !== renderVersion.value) throw new Error('端点配置已更新，请重新生成。');
+        const wav = audioBufferFile(rendered.buffer, cell.filename);
+        const wavBytes = new Uint8Array(await wav.arrayBuffer());
+        const header = inspectWavHeader(wavBytes.buffer.slice(wavBytes.byteOffset, wavBytes.byteOffset + wavBytes.byteLength));
+        if (header) {
+          renderedWavMeta.value = { ...renderedWavMeta.value, [cell.key]: { ...header, filename: cell.filename } };
+          continuumPersisted.renderedWavMeta = renderedWavMeta.value;
+        }
+        const length = header?.durationS ?? n50 / 50;
+        const frames: PaintableTractFrame[] = [];
+        const batchSpk = normalizeFactorySpeaker(activeSpeaker.value);
+        const stepIndices = rowsData.map((_, idx) => idx).filter((idx) => idx % 2 === 0 || idx === rowsData.length - 1);
+        for (let offset = 0; offset < stepIndices.length; offset += 60) {
+          if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
+          const batchIndices = stepIndices.slice(offset, offset + 60);
+          const batchPoses = batchIndices.map((idx) => {
+            const r = rowsData[idx];
+            return [...r.slice(0, 14), 0, 0, ...r.slice(14, 17)];
+          });
+          const batchRes = await defaultVtlTransport.requestBatchContours<BatchContoursApiResponse>(
+            {
+              speaker: batchSpk,
+              poses: batchPoses,
+              lip_width_frames: batchPoses.map(() => cell.extras.lip_width),
+              larynx_height_frames: batchPoses.map(() => cell.extras.larynx_height),
+              tongue_shape_frames: batchPoses.map(() => cell.extras.tongue_shape),
+              lip_shape_frames: batchPoses.map(() => cell.extras.lip_shape),
+              manual_root_frames: batchPoses.map(() => cell.extras.manual_root),
+            },
+            { signal, timeoutMs: 30_000 },
+          );
+          if (batchRes.ok && batchRes.value.ok && Array.isArray(batchRes.value.items) && batchRes.value.parts && batchRes.value.part_sizes) {
+            const { parts, part_sizes: partSizes, items } = batchRes.value;
+            batchIndices.forEach((rowIdx, posIdx) => {
+              const it = items[posIdx];
+              if (!it || !Array.isArray(it.pts)) return;
+              frames.push({
+                t_s: rowIdx / 50,
+                params: batchPoses[posIdx],
+                contours: splitM27TractParts(it.pts, parts, partSizes),
+                nasal_area_cm2: it.nasal,
+              });
+            });
+          }
+        }
+        return {
+          wav,
+          frames,
+          duration: length,
+          trajectory,
+          clip: buildOutputAnnotation(selectedAlignment, alpha, Math.round(length * SAMPLE_RATE_HZ), trajectory),
+          m27RowsPa: rowsData,
+        };
+      }
       const result = await new M27Adapter().resynthesize({
         m27_50hz_pa: rowsData,
         ...(m33RowsData
