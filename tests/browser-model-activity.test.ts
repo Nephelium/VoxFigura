@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   applyBrowserModelActivityEvent,
   browserModelPreloadState,
@@ -6,10 +6,13 @@ import {
   formatSpeedLabel,
   resetBrowserModelActivityForTest,
 } from '@/data/browser-model-activity';
+import { raceDualMirrors, resetPreferredMirrorForTest } from '@/data/browser-models';
 
 describe('browser model preload telemetry and mirror sync', () => {
   afterEach(() => {
     resetBrowserModelActivityForTest();
+    resetPreferredMirrorForTest();
+    vi.restoreAllMocks();
   });
 
   it('tracks preload plan, live progress, speed, and active mirror route', () => {
@@ -58,5 +61,66 @@ describe('browser model preload telemetry and mirror sync', () => {
     expect(browserModelPreloadState.value.ready).toBe(true);
     expect(browserModelPreloadState.value.pct).toBe(100);
     expect(browserModelPreloadState.value.allInitiallyCached).toBe(true);
+  });
+
+  it('does not pin global mirror on small <256 KiB assets and switches mirror label immediately on 404 fallback', async () => {
+    const origSelf = (globalThis as { self?: unknown }).self;
+    const origWindow = (globalThis as { window?: unknown }).window;
+    const origDocument = (globalThis as { document?: unknown }).document;
+    (globalThis as { self?: unknown }).self = { location: { hostname: 'nephelium.github.io', origin: 'https://nephelium.github.io' } };
+    (globalThis as { window?: unknown }).window = {};
+    (globalThis as { document?: unknown }).document = {};
+
+    try {
+      const tinyPayload = new Uint8Array(4096);
+      const largePayload = new Uint8Array(300_000);
+      let mirrorDuringBackupFetch = '';
+
+      const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('tiny.json')) {
+          if (url.includes('phonetictoolbox.com')) {
+            return new Response(tinyPayload, { status: 200, headers: { 'content-length': String(tinyPayload.byteLength) } });
+          }
+          await new Promise((r) => setTimeout(r, 30));
+          return new Response(tinyPayload, { status: 200, headers: { 'content-length': String(tinyPayload.byteLength) } });
+        }
+        if (url.includes('shared-large.onnx')) {
+          // Both exist: domestic finishes immediately so global mirror pins to domestic.
+          if (url.includes('phonetictoolbox.com')) {
+            return new Response(largePayload, { status: 200, headers: { 'content-length': String(largePayload.byteLength) } });
+          }
+          await new Promise((r) => setTimeout(r, 40));
+          return new Response(largePayload, { status: 200, headers: { 'content-length': String(largePayload.byteLength) } });
+        }
+        if (url.includes('m33-new.onnx')) {
+          if (url.includes('phonetictoolbox.com')) {
+            return new Response(null, { status: 404 });
+          }
+          mirrorDuringBackupFetch = browserModelPreloadState.value.mirrorId;
+          return new Response(largePayload, { status: 200, headers: { 'content-length': String(largePayload.byteLength) } });
+        }
+        return new Response(null, { status: 404 });
+      });
+
+      // 1. Small file succeeding on domestic must NOT pin global mirror.
+      await raceDualMirrors('tiny-meta', { path: 'browser-models/tiny.json', bytes: tinyPayload.byteLength, sha256: '' });
+      expect(browserModelPreloadState.value.mirrorId).toBe('auto');
+
+      // 2. Large file succeeding on domestic pins domestic.
+      await raceDualMirrors('shared-large', { path: 'browser-models/shared-large.onnx', bytes: largePayload.byteLength, sha256: '' });
+      expect(browserModelPreloadState.value.mirrorId).toBe('domestic');
+
+      // 3. Subsequent large M33 file 404s on domestic -> mirror badge switches to github BEFORE backup fetch runs.
+      const bytes = await raceDualMirrors('m33-new', { path: 'browser-models/m33-new.onnx', bytes: largePayload.byteLength, sha256: '' });
+      expect(bytes.byteLength).toBe(largePayload.byteLength);
+      expect(mirrorDuringBackupFetch).toBe('github');
+      expect(browserModelPreloadState.value.mirrorId).toBe('github');
+      expect(fetchMock).toHaveBeenCalled();
+    } finally {
+      (globalThis as { self?: unknown }).self = origSelf;
+      (globalThis as { window?: unknown }).window = origWindow;
+      (globalThis as { document?: unknown }).document = origDocument;
+    }
   });
 });

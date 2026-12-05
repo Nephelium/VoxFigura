@@ -21,6 +21,9 @@ type MirrorSpec = (typeof PUBLIC_MODEL_MIRRORS)[number];
 type MirrorId = MirrorSpec['id'];
 
 const PUBLIC_HOSTNAMES = new Set(['www.phonetictoolbox.com', 'phonetictoolbox.com', 'nephelium.github.io']);
+// Small metadata/lexicon JSON files (< 256 KiB) can remain identical across model generations
+// and succeed on an outdated mirror; only pin the global mirror choice on real >= 256 KiB payloads.
+const MIRROR_PIN_MIN_BYTES = 262_144;
 
 const base = () => new URL(import.meta.env.BASE_URL, self.location.origin);
 const isPublicMirrorHost = () => typeof self !== 'undefined' && PUBLIC_HOSTNAMES.has(self.location?.hostname ?? '');
@@ -29,6 +32,10 @@ let preferredMirrorId: MirrorId | undefined;
 onBrowserMirrorSync((mirrorId) => {
   preferredMirrorId = mirrorId;
 });
+
+export function resetPreferredMirrorForTest(): void {
+  preferredMirrorId = undefined;
+}
 
 function setPreferredMirror(mirror: MirrorSpec): void {
   if (preferredMirrorId === mirror.id) return;
@@ -150,10 +157,11 @@ async function fetchFromMirror(
   }
 }
 
-async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Array<ArrayBuffer>> {
+export async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Array<ArrayBuffer>> {
   const hostOrder: MirrorSpec[] = self.location.hostname === 'nephelium.github.io'
     ? [PUBLIC_MODEL_MIRRORS[1], PUBLIC_MODEL_MIRRORS[0]]
     : [PUBLIC_MODEL_MIRRORS[0], PUBLIC_MODEL_MIRRORS[1]];
+  const canPinMirror = asset.bytes >= MIRROR_PIN_MIN_BYTES;
 
   const primary = preferredMirrorId
     ? PUBLIC_MODEL_MIRRORS.find((m) => m.id === preferredMirrorId) ?? hostOrder[0]
@@ -162,11 +170,14 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
     const backup = PUBLIC_MODEL_MIRRORS.find((m) => m.id !== primary.id)!;
     try {
       const bytes = await fetchFromMirror(id, asset.path, asset.bytes, primary, true);
-      setPreferredMirror(primary);
+      if (canPinMirror) setPreferredMirror(primary);
       return bytes;
     } catch {
+      // Immediately switch the reported mirror before starting the backup download so the UI
+      // never mislabels a slow backup transfer under the mirror that just failed (e.g. HTTP 404).
+      if (canPinMirror) setPreferredMirror(backup);
+      else reportBrowserModelActivity({ type: 'mirror', mirrorId: backup.id, label: backup.label });
       const bytes = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
-      setPreferredMirror(backup);
       return bytes;
     }
   }
@@ -178,6 +189,7 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
     chunks: Uint8Array[];
     bytes: number;
     total: number;
+    connected: boolean;
     done: boolean;
     failed: boolean;
     reader?: ReadableStreamDefaultReader<Uint8Array>;
@@ -192,6 +204,7 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
     chunks: [],
     bytes: 0,
     total: asset.bytes,
+    connected: false,
     done: false,
     failed: false,
   }));
@@ -208,7 +221,9 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
   function promote(chosen: LegState): LegState {
     if (winner) return winner;
     winner = chosen;
-    setPreferredMirror(chosen.mirror);
+    if (canPinMirror) {
+      setPreferredMirror(chosen.mirror);
+    }
     for (const other of legs) {
       if (other !== chosen) other.ctrl.abort(new Error('SLOWER_MIRROR'));
     }
@@ -229,8 +244,12 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
       });
       clearTimeout(connectTimer);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      leg.connected = true;
       const hLen = Number(response.headers.get('content-length'));
       if (Number.isFinite(hLen) && hLen > 0) leg.total = hLen;
+      if (!winner && other.failed) {
+        promote(leg);
+      }
       const reader = response.body?.getReader();
       if (!reader) {
         const buf = new Uint8Array(await response.arrayBuffer());
@@ -269,6 +288,9 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
       }
     } catch (err) {
       leg.failed = true;
+      if (!winner && other.connected) {
+        promote(other);
+      }
       throw err;
     } finally {
       clearTimeout(connectTimer);
@@ -284,8 +306,9 @@ async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Ar
   } catch (err) {
     if (!winner) throw err;
     const backup = hostOrder.find((m) => m.id !== winner!.mirror.id) ?? hostOrder[1];
+    if (canPinMirror) setPreferredMirror(backup);
+    else reportBrowserModelActivity({ type: 'mirror', mirrorId: backup.id, label: backup.label });
     const bytes = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
-    setPreferredMirror(backup);
     return bytes;
   }
 }
