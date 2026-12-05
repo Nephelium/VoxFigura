@@ -34,7 +34,12 @@ async function inspect(directory) {
     const name = relative(output, file).replaceAll('\\', '/');
     const content = textFormats.has(extname(name)) ? await readFile(file, 'utf8') : '';
     if (name.startsWith('assets/CardHeaderButton-') && name.endsWith('.js')) cardFiles.add('card-entry');
-    if (content.includes('/api/explore/card-job')) cardFiles.add('card-encoding');
+    if (
+      content.includes('/api/explore/card-job') ||
+      (name.startsWith('assets/browser-card-encoder-') && name.endsWith('.js'))
+    ) {
+      cardFiles.add('card-encoding');
+    }
     if (edition === 'hackathon') {
       if (name.startsWith('assets/kanshan/')) contestFiles.add(entry.name);
       if (content.includes('/api/zhihu/search')) contestFiles.add('explore-route');
