@@ -5220,7 +5220,6 @@ async function toggleTransportPlay(): Promise<void> {
 
 const sendingAudio = ref(false);
 // T-45: Teleport floating popover (Multi-Language Dictionary menu & Syntax/Prosody rule popover)
-const isStaticWebBuild = typeof __APP_STATIC_WEB__ !== 'undefined' && Boolean(__APP_STATIC_WEB__);
 const dictMenuOpen = ref(false);
 const dictMenuBtnRef = ref<HTMLButtonElement | null>(null);
 const dictMenuFloatingRef = ref<HTMLDivElement | null>(null);
@@ -5230,11 +5229,7 @@ const syntaxMenuBtnRef = ref<HTMLButtonElement | null>(null);
 const syntaxMenuFloatingRef = ref<HTMLDivElement | null>(null);
 const syntaxMenuStyle = ref<ReturnType<typeof positionDictionaryPopover>>({});
 const jaPopoverProsodyTag = computed(() =>
-  routedLanguageDictionaryId('ja') === 'kana'
-    ? '规则假名'
-    : isStaticWebBuild
-      ? '声调词典'
-      : '神经韵律',
+  routedLanguageDictionaryId('ja') === 'kana' ? '规则假名' : '神经韵律',
 );
 
 const annotationSendItems = computed<SendAudioMenuItem[]>(() => {
@@ -7631,11 +7626,8 @@ onBeforeUnmount(() => {
           <div class="rm-rule-list">
             <div class="rm-rule-item">
               <span class="rm-rule-num">有</span>
-              <span v-if="!isStaticWebBuild">
-                <strong>桌面 M33 训练语种</strong>：普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语、通用无标调 IPA（8 槽位；韩/阿/波斯通过 <code>【韩语/阿拉伯语/波斯语】+[IPA]</code> 触发）。
-              </span>
-              <span v-else>
-                <strong>网页轻量版训练语种</strong>：普通话、英语、通用无标调 IPA（日语通过内置东京声调词典合成高低重音）。
+              <span>
+                <strong>M33 v3 已训练语种（8 槽位）</strong>：普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语、通用无标调 IPA（韩/阿/波斯通过 <code>【韩语/阿拉伯语/波斯语】+[IPA]</code> 触发；桌面端与网页版共用同一 M33 韵律模型）。
               </span>
             </div>
             <div class="rm-rule-item">

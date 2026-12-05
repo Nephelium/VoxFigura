@@ -1726,11 +1726,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 <div>
                   <div class="setting-k">自然文本韵律（Text2Prosody-Lite）</div>
                   <div class="setting-desc">
-                    {{
-                      staticWeb
-                        ? '网页轻量版训练集包含普通话、英语与无标调窄标 IPA；日语（声调词典）、粤语、方言与标调 [IPA] 始终按词典和规则合成。'
-                        : '桌面 M33 训练集包含普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语与无标调窄标 IPA。训练语种局部改音保留神经韵律；粤语、方言与标调 [IPA] 始终按词典声调与连读变调规则合成。'
-                    }}
+                    M33 v3 训练集包含普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语与无标调窄标 IPA（桌面端与网页版一致）。训练语种局部改音保留神经韵律；粤语、方言与标调 [IPA] 始终按词典声调与连读变调规则合成。
                   </div>
                 </div>
                 <label class="inline-ctrl">

@@ -45,7 +45,6 @@ const sourceLabel = computed(() => ({
   personal: '个人', dialect: '自建方言', preset: '内置方言', mandarin: '汉语转写',
   english: '英语', kana: '假名', japanese: '日语', cantonese: '粤语',
 })[source.value.kind]);
-const staticWebBuild = typeof __APP_STATIC_WEB__ !== 'undefined' && Boolean(__APP_STATIC_WEB__);
 const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: string }>(() => {
   const k = source.value.kind;
   if (k === 'cantonese' || k === 'dialect' || k === 'preset') {
@@ -63,9 +62,11 @@ const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: st
     };
   }
   if (k === 'japanese') {
-    return staticWebBuild
-      ? { label: '声调词典韵律', highlight: false, title: '网页轻量版依据东京声调词典合成高低重音，并保留自然拍长' }
-      : { label: '神经韵律 + 词典', highlight: true, title: '纯文本走 Text2Prosody-Lite 东京重音；局部改音标时保留韵律骨架并替换改后音素' };
+    return {
+      label: '神经韵律 + 词典',
+      highlight: true,
+      title: '纯文本走 Text2Prosody-Lite 东京重音；局部改音标时保留韵律骨架并替换改后音素',
+    };
   }
   if (k === 'mandarin' || k === 'english') {
     return {
@@ -77,7 +78,7 @@ const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: st
   return {
     label: '按词条语种生效',
     highlight: false,
-    title: '普通话/英语（及桌面日语）保留神经韵律仅替换改后音素；粤语/方言/已存试听曲线按规则合成',
+    title: '普通话/英语/日语保留神经韵律仅替换改后音素；粤语/方言/已存试听曲线按规则合成',
   };
 });
 
