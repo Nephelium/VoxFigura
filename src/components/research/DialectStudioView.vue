@@ -1341,6 +1341,11 @@ watchEffect(() => {
           <strong>采录单字、双字和多字调</strong>
           <p>输入要采录的字词，录制或载入音频。SwiftF0 提取实际有声帧。单字可以按说话人调域拟合五度，多字保留整词曲线和原音。</p>
         </div>
+
+        <div class="editorial-card">
+          <strong>方言与神经韵律的分工</strong>
+          <p>粤语与自建方言不在 <code>Text2Prosody-Lite</code> 训练集内，编译时不会套用普通话或英语神经语调，严格按五度调型、自定基频曲线、连读变调和入声不除阻规则合成。</p>
+        </div>
       </div>
     </div>
   </div>

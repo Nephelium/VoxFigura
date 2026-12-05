@@ -1,8 +1,8 @@
-import { ref } from 'vue';
+import { computed, ref } from 'vue';
 import { assertValidF0Hz, isValidF0Hz, msToSamples, samplesToMs, hzToSt, stToHz, type F0PinPoint, type Syllable } from '@vocalcut/core';
-import { analyzeJapaneseAccent } from '@vocalcut/g2p';
+import { analyzeJapaneseAccent, type JapaneseAccentMora } from '@vocalcut/g2p';
 import { buildSegmentsForSyllable, splitIpaToPhonemes } from '@/components/research/research-utils';
-import { mapPiecewiseTime, type PiecewiseTimePoint } from './speech-timing';
+import { isSegmentVoicedAt, mapPiecewiseTime, type PiecewiseTimePoint } from './speech-timing';
 
 const settingKey = 'vocalcut.textProsodyEnabled';
 function readSetting(): boolean {
@@ -10,10 +10,19 @@ function readSetting(): boolean {
   catch { return true; }
 }
 export const textProsodyEnabled = ref(readSetting());
+export const prosodyRuntimeLoaded = ref(true);
+const staticWebMode = typeof __APP_STATIC_WEB__ !== 'undefined' && Boolean(__APP_STATIC_WEB__);
+export const effectiveTextProsodyEnabled = computed(
+  () => textProsodyEnabled.value && (staticWebMode || prosodyRuntimeLoaded.value),
+);
 
 export function setTextProsodyEnabled(enabled: boolean): void {
   textProsodyEnabled.value = enabled;
   try { localStorage.setItem(settingKey, String(enabled)); } catch { /* current session remains usable */ }
+}
+
+export function setProsodyRuntimeLoaded(loaded: boolean): void {
+  prosodyRuntimeLoaded.value = loaded;
 }
 
 type Frame = { ipa: string; duration_ms: number; f0_hz: number; role: string; syl_id: string };
@@ -31,6 +40,7 @@ export interface JapaneseProsodyMoraInput {
   tone: string;
   pause_ms?: number;
   phrase_end?: boolean;
+  accent_phrase_end?: boolean;
   is_question?: boolean;
 }
 
@@ -333,7 +343,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
             ...(row.endsWithQuestion ? { is_question: true } : {}),
           });
         }
-        // IPA space short-pause (110 ms, phraseEnd=false) keeps continuous prosody;
+        // IPA space pause defaults to 0 ms continuous transition (`/` inserts 80 ms light break);
         // explicit comma (180 ms), dot (350 ms), or phraseEnd emits phrase punctuation.
         if (i + 1 < endIndex && !row.linkedToNext && (row.phraseEnd || row.pause >= 180)) {
           parts.push(row.endsWithQuestion ? '? ' : row.pause >= 300 ? '. ' : ', ');
@@ -426,10 +436,23 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
 
   for (let i = 0; i < rows.length; i++) {
     const row = rows[i];
-    const isEligibleIpa = row.eligible && row.language === 'ipa' && Boolean(row.ipaPhones?.length);
-    const isEligibleText =
+    const hasEmbeddedContext =
+      activeKind === 'text' ||
+      (rows[i + 1]?.eligible &&
+        (rows[i + 1].groupKey ?? '') === (row.groupKey ?? '') &&
+        (rows[i + 1].language === 'zh' || rows[i + 1].language === 'en' || rows[i + 1].language === 'ja'));
+    const canEmbedIpaInTextRun =
       row.eligible &&
-      (row.language === 'zh' || row.language === 'en' || (row.language === 'ja' && Boolean(row.ipaPhones?.length)));
+      row.language === 'ipa' &&
+      !row.ipaTimingOnly &&
+      Boolean(row.ipaPhones?.length) &&
+      hasEmbeddedContext &&
+      ((row.prosodyLangHint && row.prosodyLangHint !== 'ipa') || !row.ipaTone);
+    const isEligibleIpa = !canEmbedIpaInTextRun && row.eligible && row.language === 'ipa' && Boolean(row.ipaPhones?.length);
+    const isEligibleText =
+      canEmbedIpaInTextRun ||
+      (row.eligible &&
+        (row.language === 'zh' || row.language === 'en' || (row.language === 'ja' && Boolean(row.ipaPhones?.length))));
     if (!isEligibleText && !isEligibleIpa) {
       flush(i);
       continue;
@@ -750,6 +773,55 @@ export function mapProsodyRunTrailingPausesMs(
   return out;
 }
 
+/**
+ * Emit 2 plateau/contour F0 knots per voiced Japanese mora so Tokyo H↘ drops execute across the
+ * mora boundary instead of smearing linearly from nucleus midpoint, and skip voiceless moras.
+ */
+function buildJapaneseMoraPitchPoints(
+  syllableOrder: readonly string[],
+  syllables: Readonly<Record<string, Syllable>>,
+  moras: readonly JapaneseAccentMora[],
+  baseF0Hz: number,
+): F0PinPoint[] {
+  const points: F0PinPoint[] = [];
+  for (let idx = 0; idx < syllableOrder.length; idx++) {
+    const syl = syllables[syllableOrder[idx]];
+    const mora = moras[idx];
+    if (!syl || !mora) continue;
+    const voicedSegs = syl.segments.filter(
+      (seg) => seg.role !== 'rest' && seg.ipa !== 'sil' && isSegmentVoicedAt(seg, Math.max(seg.start_smp, seg.end_smp - 1)),
+    );
+    if (!voicedSegs.length) continue;
+    const nuc = syl.segments[syl.nucleus_index];
+    const spanStart = nuc && isSegmentVoicedAt(nuc, Math.max(nuc.start_smp, nuc.end_smp - 1))
+      ? nuc.start_smp
+      : voicedSegs[0].start_smp;
+    const spanEnd = nuc && isSegmentVoicedAt(nuc, Math.max(nuc.start_smp, nuc.end_smp - 1))
+      ? nuc.end_smp
+      : voicedSegs[voicedSegs.length - 1].end_smp;
+    const span = Math.max(2, spanEnd - spanStart);
+    const tEarly = spanStart + Math.round(span * 0.15);
+    const tLate = Math.max(tEarly + 1, spanStart + Math.round(span * (mora.tone.includes('↘') ? 0.78 : 0.82)));
+    let stEarly = mora.pitchSt;
+    let stLate = mora.pitchSt;
+    if (mora.tone.includes('↘')) {
+      stEarly = mora.pitchSt + 0.25;
+      stLate = mora.pitchSt;
+    } else if (mora.tone.includes('↗')) {
+      stEarly = mora.pitchSt - 2.6;
+      stLate = mora.pitchSt;
+    }
+    const f0Early = Math.round(stToHz(stEarly, baseF0Hz) * 10) / 10;
+    const f0Late = Math.round(stToHz(stLate, baseF0Hz) * 10) / 10;
+    if (isValidF0Hz(f0Early)) points.push({ t_smp: tEarly, f0_hz: f0Early });
+    if (isValidF0Hz(f0Late) && tLate > tEarly) points.push({ t_smp: tLate, f0_hz: f0Late });
+    if (syl.targets[0]?.candidates?.default) {
+      syl.targets[0].candidates.default.b_end_st = mora.pitchSt;
+    }
+  }
+  return points;
+}
+
 export async function buildJapaneseAccentClipData(
   text: string,
   speaker: string,
@@ -794,6 +866,7 @@ export async function buildJapaneseAccentClipData(
           tone: mora.tone,
           pause_ms: mora.pauseMs,
           phrase_end: Boolean(mora.phraseEnd),
+          accent_phrase_end: Boolean(mora.accentPhraseEnd),
           is_question: Boolean(mora.isQuestion),
         };
       });
@@ -802,24 +875,41 @@ export async function buildJapaneseAccentClipData(
         poseSetId,
       });
       if (predicted.syllableOrder.length === plan.moras.length) {
-        const hybridPitch: F0PinPoint[] = [];
+        if (!predicted.jaAccentNative) {
+          // Web 4 MB Text2Prosody-Lite has no Japanese training; clamp over-lengthened final short moras.
+          const lastId = predicted.syllableOrder[predicted.syllableOrder.length - 1];
+          const lastSyl = predicted.syllables[lastId];
+          const maxTailSmp = msToSamples(Math.round(195 * safeScale));
+          if (lastSyl && !lastSyl.ipa.some((p) => p.includes('ː')) && (lastSyl.end_smp - lastSyl.start_smp) > maxTailSmp) {
+            const origTailSpan = lastSyl.end_smp - lastSyl.start_smp;
+            const nextTailEnd = lastSyl.start_smp + maxTailSmp;
+            const scale = maxTailSmp / Math.max(1, origTailSpan);
+            let cur = lastSyl.start_smp;
+            lastSyl.segments.forEach((seg, segIdx) => {
+              const sDur = segIdx === lastSyl.segments.length - 1
+                ? Math.max(1, nextTailEnd - cur)
+                : Math.max(msToSamples(12), Math.round((seg.end_smp - seg.start_smp) * scale));
+              seg.start_smp = cur;
+              seg.end_smp = Math.min(nextTailEnd, cur + sDur);
+              cur = seg.end_smp;
+            });
+            lastSyl.end_smp = nextTailEnd;
+            lastSyl.targets.forEach((t) => {
+              t.start_smp = Math.max(lastSyl.start_smp, Math.min(lastSyl.end_smp - 1, t.start_smp));
+              t.end_smp = lastSyl.end_smp;
+            });
+            predicted.totalSmp = Math.max(nextTailEnd + msToSamples(Math.round(70 * safeScale)), nextTailEnd);
+          }
+        }
         predicted.syllableOrder.forEach((sid, idx) => {
           const syl = predicted.syllables[sid];
           const mora = plan.moras[idx];
           if (!syl || !mora) return;
           syl.tone_levels = mora.tone;
-          if (!predicted.jaAccentNative) {
-            const f0Hz = Math.round(stToHz(mora.pitchSt, safeBaseF0) * 10) / 10;
-            if (isValidF0Hz(f0Hz)) {
-              const nuc = syl.segments[syl.nucleus_index] ?? syl.segments[0];
-              const midSmp = nuc ? Math.round((nuc.start_smp + nuc.end_smp) / 2) : Math.round((syl.start_smp + syl.end_smp) / 2);
-              hybridPitch.push({ t_smp: midSmp, f0_hz: f0Hz });
-              if (syl.targets[0]?.candidates?.default) {
-                syl.targets[0].candidates.default.b_end_st = hzToSt(f0Hz, safeBaseF0);
-              }
-            }
-          }
         });
+        const hybridPitch = predicted.jaAccentNative
+          ? []
+          : buildJapaneseMoraPitchPoints(predicted.syllableOrder, predicted.syllables, plan.moras, safeBaseF0);
         const usePitch = predicted.jaAccentNative && predicted.pitch.length >= 2
           ? predicted.pitch
           : holdProsodyPinEnds(hybridPitch, predicted.totalSmp);
@@ -841,7 +931,6 @@ export async function buildJapaneseAccentClipData(
 
   const syllableOrder: string[] = [];
   const syllables: Record<string, Syllable> = {};
-  const pitch: F0PinPoint[] = [];
   let cursorSmp = msToSamples(Math.round(50 * safeScale));
 
   plan.moras.forEach((mora, idx) => {
@@ -867,9 +956,6 @@ export async function buildJapaneseAccentClipData(
       err.detail = moraCheck.error;
       throw err;
     }
-    const nucSeg = segments[nucleus];
-    const midSmp = nucSeg ? Math.round((nucSeg.start_smp + nucSeg.end_smp) / 2) : Math.round((startSmp + endSmp) / 2);
-    pitch.push({ t_smp: midSmp, f0_hz: f0Hz });
 
     syllableOrder.push(id);
     syllables[id] = {
@@ -916,6 +1002,7 @@ export async function buildJapaneseAccentClipData(
   });
 
   const totalSmp = cursorSmp + msToSamples(Math.round(70 * safeScale));
+  const pitch = buildJapaneseMoraPitchPoints(syllableOrder, syllables, plan.moras, safeBaseF0);
   return {
     syllableOrder,
     syllables,

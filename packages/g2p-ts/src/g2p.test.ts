@@ -188,26 +188,32 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(reviewText('back!', 'Standard Chinese (Beijing)', cmu, new Map([['back', ['bæk̚']]]))[0].ipa).toBe('bæk̚');
   });
 
-  it('splits tone-marked IPA syllables automatically, maps IPA whitespace to 60 ms coherent short pause, tight dot to 0 ms, , / | to 180 ms, and . / · / ‖ to 350 ms', () => {
+  it('splits tone-marked IPA syllables automatically, maps IPA whitespace & tight dot to 0 ms, / to 80 ms, , / | to 180 ms, and . / · / ‖ to 350 ms', () => {
     const read = (text: string) => reviewText(text, 'Standard Chinese (Beijing)', new Map(), new Map());
 
-    // Space inside [...] emits 60 ms coherent short pause (phraseEnd=false, no sentence split)
+    // Space inside [...] keeps 0 ms continuous coarticulation (phraseEnd=false, no sentence split)
     const spaced = read('[ˈnɔməl ˈvɔɪs]');
     expect(spaced.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) }))).toEqual([
-      { ipa: 'ˈnɔməl', pause: 60, phraseEnd: false },
+      { ipa: 'ˈnɔməl', pause: 0, phraseEnd: false },
       { ipa: 'ˈvɔɪs', pause: 0, phraseEnd: false },
     ]);
 
-    // Spaced tone-marked IPA (both bracketed and bare) maps whitespace to 60 ms coherent short pause
+    // Spaced tone-marked IPA (both bracketed and bare) flows continuously with 0 ms gap
     for (const sample of ['[kʰɛ˥ ɕin˥ tɕjəʊ˦˩ xaʊ˨˩]', 'kʰɛ˥ ɕin˥ tɕjəʊ˦˩ xaʊ˨˩']) {
       const rows = read(sample);
       expect(rows.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) })), sample).toEqual([
-        { ipa: 'kʰɛ˥', pause: 60, phraseEnd: false },
-        { ipa: 'ɕin˥', pause: 60, phraseEnd: false },
-        { ipa: 'tɕjəʊ˦˩', pause: 60, phraseEnd: false },
+        { ipa: 'kʰɛ˥', pause: 0, phraseEnd: false },
+        { ipa: 'ɕin˥', pause: 0, phraseEnd: false },
+        { ipa: 'tɕjəʊ˦˩', pause: 0, phraseEnd: false },
         { ipa: 'xaʊ˨˩', pause: 0, phraseEnd: false },
       ]);
     }
+    // Explicit `/` keeps an 80 ms short pause without resetting sentence prosody
+    const slashed = read('[ˈnɔməl] / [ˈvɔɪs]');
+    expect(slashed.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) }))).toEqual([
+      { ipa: 'ˈnɔməl', pause: 80, phraseEnd: false },
+      { ipa: 'ˈvɔɪs', pause: 0, phraseEnd: false },
+    ]);
     // Contiguous tone-marked narrow IPA splits cleanly into 4 toned syllables with 0 ms gaps
     expect(read('[kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩]').map((r) => ({ ipa: r.ipa, pause: r.pause }))).toEqual([
       { ipa: 'kʰɛ˥', pause: 0 },

@@ -40,6 +40,12 @@ import { SHORTCUT_GROUPS } from '@/data/guide-content';
 import { parseShortcutTokens } from '@/data/shortcut-format';
 import SpeakerReferenceControls from '@/components/common/SpeakerReferenceControls.vue';
 import { synthesisGainMode } from '@/data/voice-renderer';
+import {
+  effectiveTextProsodyEnabled,
+  prosodyRuntimeLoaded,
+  setTextProsodyEnabled,
+  textProsodyEnabled,
+} from '@/data/prosody-model';
 import NavArtwork from '@/components/common/NavArtwork.vue';
 import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
@@ -93,6 +99,18 @@ function onToggleAutoOnboarding(e: Event): void {
 function onResetAllOnboarding(): void {
   onboarding.resetAllTours();
   store.pushToast('已重置全部页面的首次指引状态，下次进入各工作区将重新引导', 'success', 2800);
+}
+
+function onToggleTextProsody(e: Event): void {
+  const checked = (e.target as HTMLInputElement).checked;
+  setTextProsodyEnabled(checked);
+  store.pushToast(
+    checked
+      ? '已开启 Text2Prosody-Lite 自然文本韵律（修改局部音标时同样保留韵律）'
+      : '已关闭 Text2Prosody-Lite 自然文本韵律，后续编译将统一使用词典与规则韵律',
+    'info',
+    2800,
+  );
 }
 
 function mapStoreTabToView(tab: SettingsTabId): SettingViewTabId {
@@ -1702,6 +1720,36 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 >
                   {{ engineStatusInfo.label }}
                 </span>
+              </div>
+
+              <div class="setting-row">
+                <div>
+                  <div class="setting-k">自然文本韵律（Text2Prosody-Lite）</div>
+                  <div class="setting-desc">
+                    {{
+                      staticWeb
+                        ? '网页轻量版训练集包含普通话、英语与无标调窄标 IPA；日语（声调词典）、粤语、方言与标调 [IPA] 始终按词典和规则合成。'
+                        : '桌面 M33 训练集包含普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语与无标调窄标 IPA。训练语种局部改音保留神经韵律；粤语、方言与标调 [IPA] 始终按词典声调与连读变调规则合成。'
+                    }}
+                  </div>
+                </div>
+                <label class="inline-ctrl">
+                  <input
+                    type="checkbox"
+                    :checked="effectiveTextProsodyEnabled"
+                    :disabled="!staticWeb && localModelsSummary.online && !prosodyRuntimeLoaded"
+                    @change="onToggleTextProsody"
+                  />
+                  <span>
+                    {{
+                      !staticWeb && localModelsSummary.online && !prosodyRuntimeLoaded
+                        ? '模型未挂载'
+                        : textProsodyEnabled
+                          ? '已开启'
+                          : '已关闭（规则韵律）'
+                    }}
+                  </span>
+                </label>
               </div>
             </div>
 

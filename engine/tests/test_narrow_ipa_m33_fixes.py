@@ -822,6 +822,255 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         pr_st = np.asarray(out_st["pressure_pa"], dtype=np.float32)
         self.assertGreater(float(pr_st[52]), 500.0)
 
+    def test_japanese_devoiced_vowels_no_fricative_keyerror(self) -> None:
+        from m33_onnx_runtime import (
+            M33_NEUTRAL,
+            apply_diacritics_to_phys33,
+            load_canonical_m33_poses,
+            lookup_canonical_m33_pose_norm,
+        )
+        from model_registry_runtime import LOCAL_MODEL_MANAGER
+
+        base_m33 = M33_NEUTRAL.copy()
+        for sym in ("ɯ̈ᵝ̥", "ɯᵝ̥", "i̥", "s̥", "u̥"):
+            phys = apply_diacritics_to_phys33(base_m33, sym)
+            self.assertEqual(phys.shape, (33,))
+            self.assertTrue(bool(np.all(np.isfinite(phys))))
+
+        bank = load_canonical_m33_poses(LOCAL_MODEL_MANAGER.active_path("IPA2Tract-Lite"))
+        for sym in ("kʲ", "o̞", "ɰᵝ", "ä", "i", "t", "e̞", "ŋ̩", "d", "s", "ɯ̈ᵝ̥", "n"):
+            pose = lookup_canonical_m33_pose_norm(bank, sym)
+            self.assertEqual(pose.shape, (33,))
+            self.assertTrue(bool(np.all(np.isfinite(pose))))
+
+    def test_japanese_english_diacritics_skip_legacy_posebank_overwrite(self) -> None:
+        from pathlib import Path
+        from unittest.mock import patch
+        import onnxruntime as ort
+        import keyframe_lite as kl
+        import model_registry_runtime as mrr
+        from validation import TRACT19_JD2_MAX, TRACT19_JD2_MIN
+
+        tract_default = ((TRACT19_JD2_MIN + TRACT19_JD2_MAX) * 0.5).tolist()
+        glottis_frame = [0.03, 0.03, 0.01, 1.2, 0.85, 0.5, 0.0, 0.0]
+
+        def _build_spans(items, lang: str):
+            spans = []
+            cur = 0
+            for ipa, ph, dur_ms, voiced in items:
+                nf = dur_ms // 5
+                spans.append({
+                    "ipa": ipa,
+                    "phase": ph,
+                    "start_frame": cur,
+                    "end_frame": cur + nf,
+                    "start_sample": cur * 240,
+                    "end_sample": (cur + nf) * 240,
+                    "voiced": voiced,
+                    "lang": lang,
+                    "locked": False,
+                    "pose_protected": False,
+                    "pressure_locked": False,
+                    "phonation_locked": False,
+                    "phonation": "silence" if ph == "silence" else "auto",
+                })
+                cur += nf
+            return spans, cur
+
+        ja_items = [
+            ("sil", "silence", 60, False),
+            ("kʲ", "closure", 45, False), ("kʲ", "release", 20, False),
+            ("j", "normal", 25, True), ("o̞", "normal", 85, True),
+            ("o̞", "normal", 60, True), ("ɰᵝ", "normal", 60, True),
+            ("ä", "normal", 65, True), ("i", "normal", 110, True),
+            ("t", "closure", 55, False), ("t", "release", 20, False),
+            ("e̞", "normal", 90, True), ("ŋ̩", "normal", 70, True),
+            ("s", "normal", 110, False), ("ɯ̈ᵝ̥", "normal", 55, False),
+            ("n", "normal", 80, True), ("e̞", "normal", 120, True),
+            ("sil", "silence", 80, False),
+        ]
+        ja_spans, n_ja = _build_spans(ja_items, "ja")
+        en_items = [
+            ("sil", "silence", 60, False),
+            ("ɹ̠ʷ", "normal", 75, True),
+            ("a̠", "normal", 95, True),
+            ("ɪ̯", "normal", 65, True),
+            ("t", "closure", 50, False), ("t", "release", 20, False),
+            ("sil", "silence", 80, False),
+        ]
+        en_spans, n_en = _build_spans(en_items, "en")
+
+        def _make_payload(spans, n_f, lang: str):
+            return {
+                "speaker": "JD2",
+                "step_hz": 200,
+                "sample_count": n_f * 240,
+                "f0_hz": [165.0] * n_f,
+                "pressure_pa": [0.0 if sp["phase"] == "silence" else 750.0 for sp in spans for _ in range(sp["end_frame"] - sp["start_frame"])],
+                "tract_frames": [tract_default] * n_f,
+                "glottis_frames": [glottis_frame] * n_f,
+                "articulation_spans": spans,
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "lang": lang,
+            }
+
+        captured_targets = []
+        orig_apply = kl.apply_articulator_targets
+
+        def _spy_apply(rows_200, targets, bell, predict_area):
+            captured_targets.append(list(targets))
+            return orig_apply(rows_200, targets, bell, predict_area)
+
+        # 1. Local M33: Japanese & English diacritics must trigger zero legacy PoseBank targets (and zero KeyError)
+        with patch.object(kl, "apply_articulator_targets", side_effect=_spy_apply):
+            _, _, m_ja_m33 = kl.apply_annotation_trajectory(_make_payload(ja_spans, n_ja, "ja"))
+            _, _, m_en_m33 = kl.apply_annotation_trajectory(_make_payload(en_spans, n_en, "en"))
+        self.assertEqual(m_ja_m33["articulation_model_dims"], 33)
+        self.assertEqual(m_en_m33["articulation_model_dims"], 33)
+        self.assertEqual(len(captured_targets[-2]), 0)
+        self.assertEqual(len(captured_targets[-1]), 0)
+
+        # 2. Legacy 26D Web: Japanese & English diacritics skip PoseBank overwrite, while explicit OOV `a̹` stays anchored
+        import chunked_synthesis as cs
+        import onnx_inference as oi
+
+        repo_root = Path(__file__).resolve().parents[2]
+        web_dir = repo_root / "assets" / "web-synthesis"
+        web_ipa = web_dir / "IPA2Tract-Lite.onnx"
+        web_area = web_dir / "Tract2Area-Proxy.onnx"
+        web_canonical = web_dir / "canonical-ipa-poses-narrow.json"
+        if web_ipa.is_file() and web_area.is_file() and web_canonical.is_file():
+            sess_ipa = ort.InferenceSession(str(web_ipa), providers=["CPUExecutionProvider"])
+            sess_area = ort.InferenceSession(str(web_area), providers=["CPUExecutionProvider"])
+
+            class _FakeWebReg:
+                def require_session(self, name: str, *, device: str = "cpu"):
+                    return (sess_ipa if name == "IPA2Tract-Lite" else sess_area), "cpu"
+
+                def is_enabled(self, name: str) -> bool:
+                    return name in ("IPA2Tract-Lite", "Tract2Area-Proxy")
+
+                def model_version_key(self, name: str) -> str:
+                    return f"{name}/web-test"
+
+                def active_path(self, name: str) -> Path:
+                    return web_dir / f"{name}.onnx"
+
+            fake_reg = _FakeWebReg()
+            oov_spans, n_oov = _build_spans([
+                ("sil", "silence", 60, False),
+                ("a̹", "normal", 160, True),
+                ("sil", "silence", 80, False),
+            ], "ipa")
+
+            fallback_json = repo_root / "engine" / "model_bundle" / "packages" / "kf_ipa_synth" / "assets" / "jd2_starter_fallback_poses.json"
+            with patch.object(mrr, "LOCAL_MODEL_MANAGER", fake_reg), \
+                 patch.object(oi, "LOCAL_MODEL_MANAGER", fake_reg), \
+                 patch.object(cs, "LOCAL_MODEL_MANAGER", fake_reg), \
+                 patch.object(kl, "_resolve_canonical_poses_path", return_value=(web_canonical, fallback_json)), \
+                 patch.object(kl, "apply_articulator_targets", side_effect=_spy_apply):
+                captured_targets.clear()
+                _, _, m_ja_26 = kl.apply_annotation_trajectory(_make_payload(ja_spans, n_ja, "ja"))
+                _, _, m_en_26 = kl.apply_annotation_trajectory(_make_payload(en_spans, n_en, "en"))
+                _, _, m_oov_26 = kl.apply_annotation_trajectory(_make_payload(oov_spans, n_oov, "ipa"))
+            self.assertEqual(m_ja_26["articulation_model_dims"], 26)
+            self.assertEqual(m_en_26["articulation_model_dims"], 26)
+            self.assertEqual(m_oov_26["articulation_model_dims"], 26)
+            self.assertEqual(len(captured_targets[0]), 0)
+            self.assertEqual(len(captured_targets[1]), 0)
+            self.assertGreater(len(captured_targets[2]), 0)
+
+    def test_detect_prosody_vocab_limits_contrasts_ja_tones(self) -> None:
+        from pathlib import Path
+        import onnxruntime as ort
+        import onnx_inference as oi
+
+        repo_root = Path(__file__).resolve().parents[2]
+        web_prosody = repo_root / "assets" / "web-synthesis" / "Text2Prosody-Lite.onnx"
+        desk_prosody = repo_root / "engine" / "model_bundle" / "models" / "Text2Prosody-Lite" / "text2prosody_lite.onnx"
+        oi.clear_prosody_vocab_cache()
+        try:
+            if web_prosody.is_file():
+                sess_web = ort.InferenceSession(str(web_prosody), providers=["CPUExecutionProvider"])
+                self.assertEqual(oi._detect_prosody_vocab_limits(sess_web, 32), (3, 9))
+            if desk_prosody.is_file():
+                sess_desk = ort.InferenceSession(str(desk_prosody), providers=["CPUExecutionProvider"])
+                self.assertEqual(oi._detect_prosody_vocab_limits(sess_desk, 32), (7, 15))
+        finally:
+            oi.clear_prosody_vocab_cache()
+
+    def test_prosody_timeline_ja_fixes_vowel_yoon_devoicing_and_tone_ids(self) -> None:
+        from prosody_timeline import _is_vowel_or_syllabic, _map_ipa_tone_to_id, _pair_ja_yoon_phones, prosody_inference_steps
+
+        # 1. NFD vowel & syllabic nasal detection (Bug J1/J2)
+        self.assertTrue(_is_vowel_or_syllabic("ä"))
+        self.assertTrue(_is_vowel_or_syllabic("ŋ̩"))
+        self.assertFalse(_is_vowel_or_syllabic("kʲ"))
+
+        # 2. Yōon pairing (Bug J3)
+        self.assertEqual(_pair_ja_yoon_phones(["kʲ", "j", "o̞"]), [["kʲ", "j"], ["o̞"]])
+
+        # 3. Tone mapping fixes: empty ja tone -> _TONE_NONE (0), no untrained 13..15 (Bug C)
+        self.assertEqual(_map_ipa_tone_to_id("", "ja", 15), 0)
+        self.assertNotIn(_map_ipa_tone_to_id("33", "ipa", 15), (13, 14, 15))
+        self.assertNotIn(_map_ipa_tone_to_id("22", "ipa", 15), (13, 14, 15))
+
+        # 4. Devoiced high vowel (ɯ̥̈ᵝ), precomposed ä, yōon kʲjo̞, and Desktop pitch_scale=1.0
+        ja_moras = [
+            {"text": "きょ", "ipa": "kʲjo̞", "tone": "H↘", "pause_ms": 0, "phrase_end": False, "accent_phrase_end": False},
+            {"text": "わ", "ipa": "ɰᵝä", "tone": "L", "pause_ms": 0, "phrase_end": False, "accent_phrase_end": True},
+            {"text": "す", "ipa": "sɯ̥̈ᵝ", "tone": "L", "pause_ms": 0, "phrase_end": True, "accent_phrase_end": True},
+            {"text": "ん", "ipa": "ŋ̩", "tone": "L", "pause_ms": 0, "phrase_end": True, "accent_phrase_end": True},
+        ]
+        gen = prosody_inference_steps(
+            "きょわすん",
+            phon_feat_dim=32,
+            model_file="test",
+            lang="ja",
+            pitch_scale=1.35,
+            ja_moras=ja_moras,
+            max_lang_id=7,
+            max_tone_id=15,
+        )
+        _, feeds = next(gen)
+        # Logical phones: [kʲ(paired w/ j), o̞, ɰᵝ, ä, s, ɯ̥̈ᵝ, ŋ̩] -> 7 logical phones
+        self.assertEqual(int(feeds["pos_struct"].shape[1]), 7)
+        # ä (index 3) and ŋ̩ (index 6) MUST have is_vowel == 1.0
+        self.assertEqual(float(feeds["pos_struct"][0, 3, 1]), 1.0)
+        self.assertEqual(float(feeds["pos_struct"][0, 6, 1]), 1.0)
+        n_p = int(feeds["pos_struct"].shape[1])
+        # High +10 st raw prediction would jump to +13.5 st if 1.35 applied; eff_pitch_scale=1.0 caps scaling.
+        f0_st3 = np.full((1, n_p, 3), 10.0, dtype=np.float32)
+        fake_outputs = [
+            np.zeros((1, n_p), dtype=np.float32),
+            f0_st3,
+            np.full((1, n_p), 5.0, dtype=np.float32),
+            np.full((1, n_p), -3.0, dtype=np.float32),
+            np.zeros((1, n_p), dtype=np.float32),
+        ]
+        try:
+            gen.send(fake_outputs)
+            self.fail("Expected StopIteration")
+        except StopIteration as done:
+            res = done.value
+            self.assertTrue(res["ok"])
+            # Output keyframes preserve all expanded yōon phones (kʲ, j, o̞ -> 3 frames + 2+2+1 = 8 non-sil)
+            non_sil = [kf for kf in res["keyframes_neural"] if kf["role"] != "silence"]
+            self.assertEqual(len(non_sil), 8)
+            # Desktop native JA eff_pitch_scale=1.0: 165 * 2^(10/12) = 294.0 Hz (NOT 359 Hz!)
+            max_hz = max(pt["hz"] for pt in res["f0_knots_neural"])
+            self.assertLess(max_hz, 300.0)
+            # Devoiced vowel ɯ̥̈ᵝ (card index 5) must remain unvoiced with 0 F0 knots during its span
+            devoiced_card = res["phone_cards"][5]
+            self.assertEqual(devoiced_card["ipa"], "ɯ̥̈ᵝ")
+            self.assertFalse(devoiced_card["voiced"])
+            knots_in_devoiced = [
+                pt for pt in res["f0_knots_neural"]
+                if devoiced_card["start_s"] < pt["t"] < devoiced_card["end_s"]
+            ]
+            self.assertEqual(knots_in_devoiced, [])
+
 
 if __name__ == "__main__":
     unittest.main()

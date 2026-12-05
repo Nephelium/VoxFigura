@@ -166,9 +166,27 @@ export function classifySentenceLanguage(sentence: string): SentenceLanguage {
     sentence.includes('[') ||
     sentence.includes('［') ||
     sentence.includes('{') ||
-    /【[^【】]{1,24}】/u.test(sentence) ||
-    EXPLICIT_IPA_MARK_RE.test(sentence)
+    /【[^【】]{1,24}】/u.test(sentence)
   ) {
+    return 'rule';
+  }
+
+  // Strip valid inline Japanese pitch-accent annotations (`(0)`/`(1)`/`(LHH)`/`(H↘L)`, `あꜜめ`, `はし↘`)
+  // before checking IPA/Latin tokens so accented Japanese routes cleanly to `analyzeJapaneseAccent`.
+  const jaInlineCleaned = sentence.replace(
+    /(?<=[\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Han}ー])(?:\((?:\d+|[lLhH↘↓\\＼]+)\)|[\\＼↘ꜜ↓]+)/gu,
+    '',
+  );
+  if (
+    jaInlineCleaned !== sentence &&
+    /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(jaInlineCleaned) &&
+    !/\p{Script=Latin}/u.test(jaInlineCleaned) &&
+    !EXPLICIT_IPA_MARK_RE.test(jaInlineCleaned)
+  ) {
+    return 'ja';
+  }
+
+  if (EXPLICIT_IPA_MARK_RE.test(sentence)) {
     return 'rule';
   }
 

@@ -24,10 +24,16 @@ export interface JapaneseAccentMora {
   /** Pause in milliseconds after this mora (0 if none). */
   pauseMs: number;
   phraseEnd?: boolean;
+  accentPhraseEnd?: boolean;
   isQuestion?: boolean;
   kanaHold?: 'closure' | 'frication';
   kanaHoldSymbol?: string;
 }
+
+const TOKYO_ACCENT_OVERRIDES: Readonly<Record<string, JapaneseAccentEntry>> = {
+  'いい': { surface: 'いい', reading: 'いい', accent: 1, isParticle: false },
+  'てんき': { surface: 'てんき', reading: 'てんき', accent: 1, isParticle: false },
+};
 
 export interface JapaneseAccentPlan {
   moras: JapaneseAccentMora[];
@@ -438,9 +444,11 @@ export async function analyzeJapaneseAccent(text: string): Promise<JapaneseAccen
 
   const lookup = (word: string): JapaneseAccentEntry | undefined => {
     if (!word) return undefined;
+    const hira = toHira(word);
+    const over = TOKYO_ACCENT_OVERRIDES[word] ?? (hira !== word ? TOKYO_ACCENT_OVERRIDES[hira] : undefined);
+    if (over) return over;
     const direct = shards.get(japaneseAccentShard(word[0]))?.get(word);
     if (direct) return direct;
-    const hira = toHira(word);
     if (hira !== word) {
       return shards.get(japaneseAccentShard(hira[0]))?.get(hira);
     }
@@ -648,6 +656,7 @@ export async function analyzeJapaneseAccent(text: string): Promise<JapaneseAccen
         phraseMoras: rows.length,
         pauseMs: isLast ? phrase.pauseMs : 0,
         phraseEnd: isLast && phrase.phraseEnd ? true : undefined,
+        accentPhraseEnd: isLast ? true : undefined,
         isQuestion: isLast && phrase.isQuestion ? true : undefined,
         kanaHold: row.kanaHold,
         kanaHoldSymbol: row.kanaHoldSymbol,

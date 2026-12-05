@@ -15,6 +15,7 @@ import sys
 import threading
 import time
 import unicodedata
+import weakref
 from typing import Any, Dict, List, Optional, Sequence, Tuple
 
 import numpy as np
@@ -1321,7 +1322,7 @@ def analyze_waveform_onnx(
 # 7. Text2Prosody-Lite (ONNX, zero-torch)
 # ---------------------------------------------------------------------------
 
-_PROSODY_VOCAB_LIMITS_CACHE: Dict[int, Tuple[int, int]] = {}
+_PROSODY_VOCAB_LIMITS_CACHE: "weakref.WeakKeyDictionary[Any, Tuple[int, int]]" = weakref.WeakKeyDictionary()
 
 
 def clear_prosody_vocab_cache() -> None:
@@ -1330,27 +1331,43 @@ def clear_prosody_vocab_cache() -> None:
 
 
 def _detect_prosody_vocab_limits(session: Any, phon_feat_dim: int) -> Tuple[int, int]:
-    """Detect whether loaded Text2Prosody ONNX supports M33 extended lang(0..7)/tone(0..15) or legacy v4(0..3 / 0..9)."""
-    key = id(session)
-    cached = _PROSODY_VOCAB_LIMITS_CACHE.get(key)
-    if cached is not None:
-        return cached
+    """Detect whether loaded Text2Prosody ONNX genuinely distinguishes extended Japanese pitch-accent IDs."""
     try:
-        session.run(
-            ["log_dur"],
-            {
-                "phon_feat": np.zeros((1, 1, phon_feat_dim), dtype=np.float32),
-                "pos_struct": np.zeros((1, 1, 10), dtype=np.float32),
-                "lang_id": np.array([[4]], dtype=np.int64),
-                "tone_stress_id": np.array([[12]], dtype=np.int64),
-                "punct_id": np.zeros((1, 1), dtype=np.int64),
-                "role_id": np.zeros((1, 1), dtype=np.int64),
-            },
+        cached = _PROSODY_VOCAB_LIMITS_CACHE.get(session)
+        if cached is not None:
+            return cached
+    except TypeError:
+        pass
+    try:
+        phon_feat = np.zeros((1, 2, phon_feat_dim), dtype=np.float32)
+        phon_feat[0, :, 1] = 1.0
+        pos_struct = np.zeros((1, 2, 10), dtype=np.float32)
+        pos_struct[0, :, 1] = 1.0
+        pos_struct[0, 1, 2] = 1.0
+        pos_struct[0, 1, 5] = 1.0
+        common = {
+            "phon_feat": phon_feat,
+            "pos_struct": pos_struct,
+            "lang_id": np.array([[4, 4]], dtype=np.int64),
+            "punct_id": np.array([[0, 2]], dtype=np.int64),
+            "role_id": np.zeros((1, 2), dtype=np.int64),
+        }
+        f0_hl = np.asarray(
+            session.run(["f0_st3"], {**common, "tone_stress_id": np.array([[12, 10]], dtype=np.int64)})[0],
+            dtype=np.float32,
         )
-        limits = (7, 15)
+        f0_lh = np.asarray(
+            session.run(["f0_st3"], {**common, "tone_stress_id": np.array([[10, 11]], dtype=np.int64)})[0],
+            dtype=np.float32,
+        )
+        max_diff = float(np.max(np.abs(f0_hl - f0_lh)))
+        limits = (7, 15) if max_diff > 0.05 else (3, 9)
     except Exception:
         limits = (3, 9)
-    _PROSODY_VOCAB_LIMITS_CACHE[key] = limits
+    try:
+        _PROSODY_VOCAB_LIMITS_CACHE[session] = limits
+    except TypeError:
+        pass
     return limits
 
 

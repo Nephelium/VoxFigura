@@ -14,6 +14,7 @@ import {
   pauseMark,
   longPause,
   IPA_SPACE_PAUSE_MS,
+  IPA_SLASH_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
   IPA_SPACE_PAUSE_TOKEN,
   parseLanguageBracketTag,
@@ -28,6 +29,7 @@ export {
   parseLanguageBracketTag,
   extractLastLanguageBracketTag,
   IPA_SPACE_PAUSE_MS,
+  IPA_SLASH_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
   IPA_SPACE_PAUSE_TOKEN,
   type BracketLanguageTag,
@@ -751,7 +753,7 @@ export function reviewText(
     if (word === '/' || word === '／') {
       const previous = rows.at(-1);
       if (previous && !previous.linkedToNext) {
-        previous.pause = Math.max(previous.pause, IPA_SPACE_PAUSE_MS);
+        previous.pause = Math.max(previous.pause, IPA_SLASH_PAUSE_MS);
       }
       continue;
     }

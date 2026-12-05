@@ -666,6 +666,7 @@ export function buildSyllableQtaTargets(
     stepOffsetSt?: number;
     fRefHz?: number;
     voiced?: boolean;
+    checked?: boolean;
   } = {},
 ): QtaTargetSpan[] {
   const fRefHz = options.fRefHz ?? 165;
@@ -673,6 +674,7 @@ export function buildSyllableQtaTargets(
   const baseShiftSt = stressBoostSt + (options.stepOffsetSt ?? 0);
   const durSec = Math.max(0.04, (endSmp - startSmp) / SAMPLE_RATE_HZ);
   const voiced = options.voiced !== false;
+  const checked = Boolean(options.checked);
 
   const digits = (options.effectiveTone ?? '')
     .split('')
@@ -715,7 +717,7 @@ export function buildSyllableQtaTargets(
           default: {
             m_st_per_s: 0,
             b_end_st: Number(bEnd.toFixed(2)),
-            lambda_per_s: 46,
+            lambda_per_s: checked ? 50 : 46,
             source: 'default',
           },
         },
@@ -740,7 +742,7 @@ export function buildSyllableQtaTargets(
           default: {
             m_st_per_s: Number(safeSlope.toFixed(2)),
             b_end_st: Number(stEnd.toFixed(2)),
-            lambda_per_s: 42,
+            lambda_per_s: checked ? 50 : 42,
             source: 'default',
           },
         },

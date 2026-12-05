@@ -136,7 +136,7 @@ describe('Explore annotations', () => {
     ]);
   });
 
-  it('unifies Zhihu Explore IPA delimiter & pause behavior with Speech Synthesis (. = 0 ms, space = 60 ms, ,/| = 180 ms, ·/‖ = 350 ms)', () => {
+  it('unifies Zhihu Explore IPA delimiter & pause behavior with Speech Synthesis (. = 0 ms, space = 0 ms, / = 80 ms, ,/| = 180 ms, ·/‖ = 350 ms)', () => {
     expect(validIpa('pʰa, tʰa')).toBe(true);
     expect(validIpa('pʰa.ɕi')).toBe(true);
     expect(validIpa('pʰa tʰa')).toBe(true);
@@ -146,10 +146,10 @@ describe('Explore annotations', () => {
     expect(tightDot.syllable_order).toHaveLength(2);
     expect(tightDot.syllables.source_2.start_smp - tightDot.syllables.source_1.end_smp).toBe(0);
 
-    // Space = 60 ms coherent short pause (2880 samples @ 48 kHz)
+    // Space = 0 ms continuous transition (no awkward mid-phrase hiccup)
     const spaced = buildSourcePronunciation('pʰa tʰa', 'JD2', 'voice', 165);
     expect(spaced.syllable_order).toHaveLength(2);
-    expect(spaced.syllables.source_2.start_smp - spaced.syllables.source_1.end_smp).toBe(Math.round(60 * 48));
+    expect(spaced.syllables.source_2.start_smp - spaced.syllables.source_1.end_smp).toBe(0);
 
     // Comma / minor break = 180 ms; middle dot / major break = 350 ms
     const comma = buildSourcePronunciation('pʰa, tʰa', 'JD2', 'voice', 165);

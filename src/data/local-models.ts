@@ -1,5 +1,10 @@
 import { ref } from 'vue';
-import { setTextProsodyEnabled } from './prosody-model';
+import {
+  effectiveTextProsodyEnabled,
+  setProsodyRuntimeLoaded,
+  setTextProsodyEnabled,
+  textProsodyEnabled,
+} from './prosody-model';
 
 export interface LiveLocalModelInfo {
   name: string;
@@ -106,7 +111,7 @@ function applyModelsPayload(data: LocalModelsResponse): LocalModelsResponse {
   };
   const prosody = models.find((m) => m.name === 'Text2Prosody-Lite');
   if (prosody) {
-    setTextProsodyEnabled(Boolean(prosody.loaded));
+    setProsodyRuntimeLoaded(Boolean(prosody.loaded));
   }
   const sig = models
     .map((m) => `${m.name}:${m.loaded ? 1 : 0}:${m.source}:${m.file}:${m.file_bytes}:${m.external_path ?? ''}`)

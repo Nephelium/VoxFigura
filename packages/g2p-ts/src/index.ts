@@ -88,6 +88,7 @@ export {
   pauseMark,
   longPause,
   IPA_SPACE_PAUSE_MS,
+  IPA_SLASH_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
   IPA_SPACE_PAUSE_TOKEN,
   startsIpa,

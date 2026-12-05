@@ -23,18 +23,39 @@ interface Request {
 }
 
 async function detectLimits(session: Awaited<ReturnType<typeof browserSession>>) {
+  const phonFeat = new Float32Array(2 * 32);
+  phonFeat[1] = 1;
+  phonFeat[32 + 1] = 1;
+  const posStruct = new Float32Array(2 * 10);
+  posStruct[1] = 1;
+  posStruct[10 + 1] = 1;
+  posStruct[10 + 2] = 1;
+  posStruct[10 + 5] = 1;
+  const shared = {
+    phon_feat: new Tensor('float32', phonFeat, [1, 2, 32]),
+    pos_struct: new Tensor('float32', posStruct, [1, 2, 10]),
+    lang_id: new Tensor('int64', BigInt64Array.from([4n, 4n]), [1, 2]),
+    punct_id: new Tensor('int64', BigInt64Array.from([0n, 2n]), [1, 2]),
+    role_id: new Tensor('int64', BigInt64Array.from([0n, 0n]), [1, 2]),
+  };
+  const hlTone = new Tensor('int64', BigInt64Array.from([12n, 10n]), [1, 2]);
+  const lhTone = new Tensor('int64', BigInt64Array.from([10n, 11n]), [1, 2]);
   try {
-    await session.run({
-      phon_feat: new Tensor('float32', new Float32Array(32), [1, 1, 32]),
-      pos_struct: new Tensor('float32', new Float32Array(10), [1, 1, 10]),
-      lang_id: new Tensor('int64', BigInt64Array.from([4n]), [1, 1]),
-      tone_stress_id: new Tensor('int64', BigInt64Array.from([12n]), [1, 1]),
-      punct_id: new Tensor('int64', BigInt64Array.from([0n]), [1, 1]),
-      role_id: new Tensor('int64', BigInt64Array.from([0n]), [1, 1]),
-    }, ['log_dur']);
-    return { maxLangId: 7, maxToneId: 15 };
+    const outHl = await session.run({ ...shared, tone_stress_id: hlTone }, ['f0_st3']);
+    const dataHl = Float32Array.from(outHl.f0_st3.data as Float32Array);
+    outHl.f0_st3.dispose();
+    const outLh = await session.run({ ...shared, tone_stress_id: lhTone }, ['f0_st3']);
+    const dataLh = Float32Array.from(outLh.f0_st3.data as Float32Array);
+    outLh.f0_st3.dispose();
+    let maxDiff = 0;
+    for (let i = 0; i < Math.min(dataHl.length, dataLh.length); i++) {
+      maxDiff = Math.max(maxDiff, Math.abs(dataHl[i] - dataLh[i]));
+    }
+    return maxDiff > 0.05 ? { maxLangId: 7, maxToneId: 15 } : { maxLangId: 3, maxToneId: 9 };
   } catch {
     return { maxLangId: 3, maxToneId: 9 };
+  } finally {
+    for (const tensor of [...Object.values(shared), hlTone, lhTone]) tensor.dispose();
   }
 }
 

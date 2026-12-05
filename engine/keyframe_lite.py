@@ -57,6 +57,9 @@ _LATERAL_TRACT_COLS = (3, *range(8, 17))
 _ARTICULATORY_DIACRITICS = frozenset(
     "ʷꟹᵝʲˠˤ˞\u0303\u0308\u0318\u0319\u031c\u031d\u031e\u031f\u0320\u032a\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348"
 )
+# Explicit secondary-articulator diacritics that may be anchored post-hoc ONLY on 26D Web
+# when an unseen symbol is missing from the canonical narrow pose bank (never overwrite M33 or native JA/EN phones).
+_EXPLICIT_26D_ANCHOR_DIACS = frozenset(("\u0339", "\u031c", "ꟹ", "ʷ", "ˠ", "\u0334", "ˤ", "\u0318", "\u0319", "\u0303"))
 
 
 def _active_articulatory_diacritics(symbol: str) -> set[str]:
@@ -947,11 +950,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         ))
         elif (
             not span_uses_custom and not silent and not pose_locked and not has_bell_edit and not is_ref_anchor
+            and ipa_cond_dim not in (104, 108)
             and matched and active_diacs and role in ("normal", "closure", "release", "aspiration")
+            and symbol not in bank.poses and symbol != "ɹ̠ʷ"
+            and bool(active_diacs & _EXPLICIT_26D_ANCHOR_DIACS)
             and a < b and not np.any(reference_covered_200[a:b])
         ):
-            # Model-mode spans with explicit articulatory diacritics (e.g. a̹, i̹, tʷ):
-            # anchor diacritic-modified organs cleanly so IPA2Tract-Lite never drifts into trailing [u] offglides.
+            # Legacy 26D Web model-mode spans with explicit non-canonical secondary diacritics (e.g. a̹, i̹, tʷ):
+            # anchor only OOV secondary-articulator organs so Japanese/English narrow phones stay smooth in-manifold.
             primary = w26_mask[:17] >= 0.65
             if primary.any():
                 weights = np.where(primary, np.maximum(0.85, w26_mask[:17]), 0.0)
@@ -1642,7 +1648,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                 tail_50_mask = (sample >= sil_a) & (sample < sil_a + tail_n)
                                 breathy_tail_50 |= tail_50_mask
                                 breathy_voicing_50[tail_50_mask] = np.float32(0.28)
-        if sil_b < size:
+        if sil_a > 0 and sil_b < size:
             next_sp = _find_next_span(sil_b)
             if next_sp is not None:
                 n_a, n_b, n_ph, _n_sym, n_voiced = next_sp

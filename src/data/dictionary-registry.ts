@@ -512,6 +512,15 @@ export function directiveToBracketLanguageTag(directive: ResolvedBracketDirectiv
   if (dict.kind === 'mandarin') return 'zh';
   if (dict.kind === 'english') return 'en';
   if (dict.kind === 'kana' || dict.kind === 'japanese') return 'ja';
+  if (dict.kind === 'cantonese') return 'yue';
+  if (dict.kind === 'personal') {
+    const baseId = dict.book?.baseDictionaryId ?? '';
+    if (baseId.startsWith('mandarin:')) return 'zh';
+    if (baseId === 'english') return 'en';
+    if (baseId === 'kana' || baseId === 'japanese') return 'ja';
+    if (baseId === BUILTIN_FULL_CANTONESE_ID) return 'yue';
+    return null;
+  }
   if (dict.kind === 'dialect' || dict.kind === 'preset') {
     if (dict.dialect?.base === 'yue') return 'yue';
     return 'zh';

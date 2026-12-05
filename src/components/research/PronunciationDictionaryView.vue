@@ -45,6 +45,41 @@ const sourceLabel = computed(() => ({
   personal: '个人', dialect: '自建方言', preset: '内置方言', mandarin: '汉语转写',
   english: '英语', kana: '假名', japanese: '日语', cantonese: '粤语',
 })[source.value.kind]);
+const staticWebBuild = typeof __APP_STATIC_WEB__ !== 'undefined' && Boolean(__APP_STATIC_WEB__);
+const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: string }>(() => {
+  const k = source.value.kind;
+  if (k === 'cantonese' || k === 'dialect' || k === 'preset') {
+    return {
+      label: '词典调型 · 规则韵律',
+      highlight: false,
+      title: '未进入 Text2Prosody-Lite 训练集，严格按词典 IPA 声调、调型与连读变调规则合成',
+    };
+  }
+  if (k === 'kana') {
+    return {
+      label: '假名规则韵律',
+      highlight: false,
+      title: '纯假名规则分支不使用 Text2Prosody 东京重音预测',
+    };
+  }
+  if (k === 'japanese') {
+    return staticWebBuild
+      ? { label: '声调词典韵律', highlight: false, title: '网页轻量版依据东京声调词典合成高低重音，并保留自然拍长' }
+      : { label: '神经韵律 + 词典', highlight: true, title: '纯文本走 Text2Prosody-Lite 东京重音；局部改音标时保留韵律骨架并替换改后音素' };
+  }
+  if (k === 'mandarin' || k === 'english') {
+    return {
+      label: '神经韵律 + 词典',
+      highlight: true,
+      title: '纯文本走 Text2Prosody-Lite 神经韵律；局部改写词条音标时保留原韵律并替换音素',
+    };
+  }
+  return {
+    label: '按词条语种生效',
+    highlight: false,
+    title: '普通话/英语（及桌面日语）保留神经韵律仅替换改后音素；粤语/方言/已存试听曲线按规则合成',
+  };
+});
 
 const searchModeOptions = computed<ReadonlyArray<SelectOption<'word' | 'ipa'>>>(() => [
   { value: 'word', label: builtinEditing.value ? '字词' : '字词或备注' },
@@ -536,6 +571,9 @@ function submitImportAndClose() {
         <div class="pd-tool-summary">
           <strong>{{ source.name }}</strong>
           <span v-if="isCurrent" class="pd-current">合成和编曲在用</span>
+          <span :class="prosodyModeBadge.highlight ? 'tree-tag' : 'pd-badge-muted'" :title="prosodyModeBadge.title">
+            {{ prosodyModeBadge.label }}
+          </span>
         </div>
         <div class="pd-actions pd-tool-actions">
           <button v-if="book && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">设为当前个人字典</button>
@@ -630,6 +668,14 @@ function submitImportAndClose() {
           </form>
           <p v-if="callAliasConflict" class="pd-alias-conflict">
             「【{{ callAliasInput.trim().replace(/^【|】$/gu, '') }}】」当前指向「{{ callAliasConflict.label }}」，点击添加后将改绑到本词典。
+          </p>
+          <p class="pd-prosody-hint">
+            <template v-if="source.kind === 'cantonese' || source.kind === 'dialect' || source.kind === 'preset'">
+              提示：本词典不在 Text2Prosody-Lite 训练集内，调用后严格按词典声调、调型曲线与连读变调规则合成。
+            </template>
+            <template v-else>
+              提示：训练语种仅修改局部音标时保留神经韵律；若条目已存试听韵律或含显式标调 [IPA]，则优先按规则或已存曲线合成。
+            </template>
           </p>
         </section>
 
@@ -931,5 +977,13 @@ function submitImportAndClose() {
   display: grid;
   gap: 5px;
   overflow-x: auto;
+}
+.pd-prosody-hint {
+  margin: 0;
+  padding-top: 5px;
+  border-top: 1px dashed var(--panel-border);
+  color: var(--muted);
+  font-size: 0.8rem;
+  line-height: 1.45;
 }
 </style>

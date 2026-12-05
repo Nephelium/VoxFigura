@@ -35,6 +35,9 @@ async function download(row: Row) {
     <div class="p-head">浏览器模型</div>
     <div class="p-body">
       <p>合成模型在进站后自动准备。其他模型在使用时下载，也可以在这里提前缓存。</p>
+      <p class="setting-desc">
+        网页轻量版 <code>Text2Prosody-Lite</code> 训练集包含普通话、英语与无标调窄标 IPA；日语（东京声调词典）、粤语、方言及显式标调 <code>[IPA]</code> 按词典声调、连读变调与规则时长合成。
+      </p>
       <div v-for="row in rows" :key="row.name" class="setting-row">
         <span>{{ row.name }}</span>
         <span class="mono">{{ row.size }} MiB</span>

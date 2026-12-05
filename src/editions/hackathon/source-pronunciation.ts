@@ -325,9 +325,8 @@ function assembleSourceClip(
 
 /**
  * Synchronous IPA clip builder sharing the exact Speech Synthesis parser & delimiter semantics:
- * - Tight `.` (`pʰa.tʰa`) and `‿` -> 0 ms continuous syllable break
- * - Space (`pʰa tʰa`) -> `IPA_SPACE_PAUSE_MS` (60 ms) coherent short pause without `phraseEnd`
- * - `,` / `|` -> 180 ms minor phrase pause; trailing `.` / `·` / `‖` -> 350 ms major pause
+ * - Tight `.` (`pʰa.tʰa`), space (`pʰa tʰa`), and `‿` -> 0 ms continuous syllable break (`IPA_SPACE_PAUSE_MS = 0`)
+ * - Explicit `/` -> 80 ms short pause (`IPA_SLASH_PAUSE_MS`); `,` / `|` -> 180 ms minor phrase pause; trailing `.` / `·` / `‖` -> 350 ms major pause
  * - Contiguous tone-marked IPA (`kʰɛ˥ɕin˥`) -> automatic 0 ms syllable split
  * - `{VoQS}` scopes -> phonation anchors & larynx height overrides
  */
@@ -426,16 +425,14 @@ export async function buildSourcePronunciationWithProsody(
       const hasExplicitToneMark =
         supraseg.effectiveTone !== undefined ||
         /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖ꜛꜜ]/u.test(row.word);
-      const canPredict = phonemes.length > 0;
-      const isTonedIpaTimingOnly = hasExplicitToneMark && canPredict;
+      const isUntrainedOrToned = row.language === 'yue' || row.language === 'es' || hasExplicitToneMark;
+      const canPredict = phonemes.length > 0 && !isUntrainedOrToned;
       return {
         word: row.word,
         language: 'ipa',
         ipaPhones: phonemes,
-        ipaTone: isTonedIpaTimingOnly ? supraseg.effectiveTone : undefined,
         prosodyTone: supraseg.effectiveTone,
         explicitTone: Boolean(row.explicitAnnotation),
-        ipaTimingOnly: isTonedIpaTimingOnly || undefined,
         endsWithQuestion: row.endsWithQuestion,
         sourceWord: row.sourceWord,
         explicitAnnotation: row.explicitAnnotation,

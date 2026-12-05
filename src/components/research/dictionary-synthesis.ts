@@ -679,8 +679,9 @@ function appendDialectRowsToFragment(
 
   // Group indices so if an entire multi-syllable DialectLexiconEntry has saved `prosody`,
   // flow mode can honor its complete prosody (pauses + continuous F0 contour) cleanly.
+  const overlayLang = profile.base === 'yue' ? 'yue' : 'zh';
   const userEntries = rows.map((row) =>
-    usePersonalOverlay ? lookupUserLexiconEntry(row.word, 'zh', { standard: profile.id }) : undefined,
+    usePersonalOverlay ? lookupUserLexiconEntry(row.word, overlayLang, { standard: profile.id }) : undefined,
   );
   const phoneRows = rows.map((row, idx) => {
     const savedSyl =
@@ -1211,8 +1212,10 @@ export async function buildDictionaryEntryCompiledData(params: {
   let prosodyPrediction: Awaited<ReturnType<typeof predictSpeechProsody>> | undefined;
   let prosodyRunMeta: { startIndex: number; endIndex: number; timingOnly?: boolean } | undefined;
 
+  const isUntrainedDictEntry = sourceKind === 'cantonese' || entry?.language === 'yue';
   const canUseProsody =
     mode === 'flow' &&
+    !isUntrainedDictEntry &&
     (params.useTextProsody ?? textProsodyEnabled.value) &&
     !(units.length === 1 && entry?.f0Contour?.length);
 
@@ -1220,18 +1223,16 @@ export async function buildDictionaryEntryCompiledData(params: {
     const runs = extractMixedProsodyRuns(
       parsedUnits.map((item) => {
         const hasTone = item.effectiveTone !== undefined;
-        const timingOnly = lang === 'ipa' && hasTone;
+        const isTonedDirectIpa = lang === 'ipa' && hasTone;
         return {
           word: item.label,
           language: lang,
           ipaPhones: item.phones,
-          ipaTone: timingOnly ? item.effectiveTone : undefined,
           prosodyTone: lang === 'en' ? String(item.supraseg.stress) : item.effectiveTone,
           explicitTone: hasTone,
-          ipaTimingOnly: timingOnly || undefined,
           prosodyLangHint: lang,
           pause: 0,
-          eligible: !hasTone || timingOnly || lang === 'zh',
+          eligible: (!hasTone || lang === 'zh') && !isTonedDirectIpa,
           groupKey: 'plain',
         };
       }),
@@ -1326,6 +1327,7 @@ export async function buildDictionaryEntryCompiledData(params: {
         stress: item.supraseg.stress,
         fRefHz: fRef,
         voiced: segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1)),
+        checked: item.supraseg.checked,
       }),
       overrides: {
         poses: authoredPoses,

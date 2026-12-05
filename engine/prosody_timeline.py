@@ -4,7 +4,8 @@ from __future__ import annotations
 from collections import defaultdict
 import re
 import time
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Set, Tuple
+import unicodedata
 
 import numpy as np
 
@@ -14,7 +15,34 @@ def _sigmoid(x: np.ndarray) -> np.ndarray:
     return (1.0 / (1.0 + np.exp(-x64))).astype(np.float32)
 
 
-_VOWEL_CHARS = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
+_VOWEL_CHARS = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯᴀᴇ")
+
+
+def _is_vowel_or_syllabic(ph: str) -> bool:
+    if not ph:
+        return False
+    nfd = unicodedata.normalize("NFD", ph)
+    return any(ch in _VOWEL_CHARS for ch in nfd) or ("\u0329" in nfd) or ("\u030d" in nfd)
+
+
+def _pair_ja_yoon_phones(phones: List[str]) -> List[List[str]]:
+    groups: List[List[str]] = []
+    i = 0
+    n = len(phones)
+    while i < n:
+        ph = phones[i]
+        nxt = phones[i + 1] if i + 1 < n else ""
+        if nxt == "j" and ("\u02b2" in ph or ph in ("ɲ", "ç")):
+            groups.append([ph, nxt])
+            i += 2
+            continue
+        if nxt in ("ɰᵝ", "ɰ") and ("\u02b7" in ph):
+            groups.append([ph, nxt])
+            i += 2
+            continue
+        groups.append([ph])
+        i += 1
+    return groups
 _LANG_ZH, _LANG_EN, _LANG_IPA, _LANG_JA, _LANG_KO, _LANG_AR, _LANG_FA = 1, 2, 3, 4, 5, 6, 7
 _LANG_STR_MAP = {"zh": _LANG_ZH, "en": _LANG_EN, "ipa": _LANG_IPA, "ja": _LANG_JA, "ko": _LANG_KO, "ar": _LANG_AR, "fa": _LANG_FA}
 _LANG_ID_TO_STR = {v: k for k, v in _LANG_STR_MAP.items()}
@@ -44,6 +72,8 @@ def _map_ipa_tone_to_id(tone: str, lang_hint: str, max_tone_id: int) -> int:
             return _STRESS_EN_2 if _STRESS_EN_2 <= max_tone_id else _TONE_NONE
         return _STRESS_EN_0 if _STRESS_EN_0 <= max_tone_id else _TONE_NONE
     if lang_hint == "ja":
+        if not raw:
+            return _TONE_NONE
         return _map_ja_tone_to_id(tone) if max_tone_id >= _TONE_JA_FALL else _TONE_NONE
     digits = "".join(ch for ch in raw if ch in "012345")
     if not digits:
@@ -58,16 +88,9 @@ def _map_ipa_tone_to_id(tone: str, lang_hint: str, max_tone_id: int) -> int:
         return _TONE_ZH_3
     if digits in ("51", "53", "52", "41", "42", "54"):
         return _TONE_ZH_4
-    if max_tone_id >= _TONE_GEN_L:
-        vals = [int(c) for c in digits if c != "0"]
-        if vals:
-            mean_v = sum(vals) / float(len(vals))
-            if mean_v >= 3.8:
-                return _TONE_GEN_H
-            if mean_v <= 2.2:
-                return _TONE_GEN_L
-            return _TONE_GEN_M
-    # Fallback onto closest Mandarin contour class for v4 10-class models
+    if lang_hint != "zh":
+        return _TONE_NONE
+    # Fallback onto closest Mandarin contour class for unmarked ZH-family tones
     first, last = int(digits[0]), int(digits[-1])
     if last - first >= 1:
         return _TONE_ZH_2
@@ -184,6 +207,7 @@ def prosody_inference_steps(
     kfs_rule: List[Dict[str, Any]] = []
     syls: List[Dict[str, Any]] = []
     tl_rule: Dict[str, Any] = {}
+    accent_breaks: Set[int] = set()
 
     if ja_moras:
         n_syls = len(ja_moras)
@@ -211,24 +235,49 @@ def prosody_inference_steps(
                 punct_by_syl[idx] = _PUNCT_PERIOD
             elif pause_ms >= 120.0 or bool(mora.get("phrase_end", False)):
                 punct_by_syl[idx] = _PUNCT_COMMA
+            if bool(mora.get("accent_phrase_end", False)):
+                accent_breaks.add(idx)
             tid = _map_ja_tone_to_id(m_tone) if ja_accent_native else _TONE_NONE
-            for ph in phones:
-                kf_idx = len(kfs_rule)
-                kfs_rule.append({
-                    "ipa": ph,
-                    "duration_ms": 80,
-                    "f0_hz": round(float(base_f0), 1),
-                    "phonation": "auto",
-                    "role": "normal",
-                    "syl_id": sid,
-                })
+            for grp in _pair_ja_yoon_phones(phones):
+                if len(grp) == 2:
+                    kf0 = len(kfs_rule)
+                    kfs_rule.append({
+                        "ipa": grp[0],
+                        "duration_ms": 65,
+                        "f0_hz": round(float(base_f0), 1),
+                        "phonation": "auto",
+                        "role": "normal",
+                        "syl_id": sid,
+                    })
+                    kf1 = len(kfs_rule)
+                    kfs_rule.append({
+                        "ipa": grp[1],
+                        "duration_ms": 30,
+                        "f0_hz": round(float(base_f0), 1),
+                        "phonation": "auto",
+                        "role": "normal",
+                        "syl_id": sid,
+                    })
+                    member_idxs = [kf0, kf1]
+                else:
+                    kf0 = len(kfs_rule)
+                    kfs_rule.append({
+                        "ipa": grp[0],
+                        "duration_ms": 80,
+                        "f0_hz": round(float(base_f0), 1),
+                        "phonation": "auto",
+                        "role": "normal",
+                        "syl_id": sid,
+                    })
+                    member_idxs = [kf0]
+                ph = grp[0]
                 logical_phones.append({
                     "ipa": ph,
-                    "member_idxs": [kf_idx],
+                    "member_idxs": member_idxs,
                     "syl_idx": idx,
                     "lang_id": use_lid,
                     "tone_id": tid,
-                    "is_vowel": any(ch in _VOWEL_CHARS for ch in ph),
+                    "is_vowel": _is_vowel_or_syllabic(ph),
                     "syl_text": m_text or ph,
                 })
         if n_syls > 0:
@@ -309,6 +358,50 @@ def prosody_inference_steps(
                 "tone": it["tone"],
                 "candidates": [{"ipa_display": " ".join(phones)}],
             })
+            if hint_lid == _LANG_JA:
+                for grp in _pair_ja_yoon_phones(phones):
+                    if len(grp) == 2:
+                        kf0 = len(kfs_rule)
+                        kfs_rule.append({
+                            "ipa": grp[0],
+                            "duration_ms": 65,
+                            "f0_hz": round(float(base_f0), 1),
+                            "phonation": "auto",
+                            "role": "normal",
+                            "syl_id": sid,
+                        })
+                        kf1 = len(kfs_rule)
+                        kfs_rule.append({
+                            "ipa": grp[1],
+                            "duration_ms": 30,
+                            "f0_hz": round(float(base_f0), 1),
+                            "phonation": "auto",
+                            "role": "normal",
+                            "syl_id": sid,
+                        })
+                        member_idxs = [kf0, kf1]
+                    else:
+                        kf0 = len(kfs_rule)
+                        kfs_rule.append({
+                            "ipa": grp[0],
+                            "duration_ms": 80,
+                            "f0_hz": round(float(base_f0), 1),
+                            "phonation": "auto",
+                            "role": "normal",
+                            "syl_id": sid,
+                        })
+                        member_idxs = [kf0]
+                    model_ipa = grp[0]
+                    logical_phones.append({
+                        "ipa": model_ipa,
+                        "member_idxs": member_idxs,
+                        "syl_idx": idx,
+                        "lang_id": hint_lid,
+                        "tone_id": tid,
+                        "is_vowel": _is_vowel_or_syllabic(model_ipa),
+                        "syl_text": s_text or model_ipa,
+                    })
+                continue
             pi = 0
             while pi < len(phones):
                 ph = phones[pi]
@@ -344,7 +437,7 @@ def prosody_inference_steps(
                     "syl_idx": idx,
                     "lang_id": hint_lid,
                     "tone_id": tid,
-                    "is_vowel": any(ch in _VOWEL_CHARS for ch in model_ipa) or ("\u0329" in model_ipa) or ("\u030d" in model_ipa),
+                    "is_vowel": _is_vowel_or_syllabic(model_ipa),
                     "syl_text": s_text or model_ipa,
                 })
                 pi += 1
@@ -417,7 +510,7 @@ def prosody_inference_steps(
             logical_phones.append({
                 "ipa": ipa, "member_idxs": member_idxs, "syl_idx": syl_idx,
                 "lang_id": lid, "tone_id": tid,
-                "is_vowel": any(ch in _VOWEL_CHARS for ch in ipa),
+                "is_vowel": _is_vowel_or_syllabic(ipa),
                 "syl_text": str(s_obj.get("text", ipa)),
             })
             i += 1
@@ -436,7 +529,7 @@ def prosody_inference_steps(
     phrase_groups: List[List[int]] = [[]]
     for sid in syl_ids_sorted:
         phrase_groups[-1].append(sid)
-        if sid < len(punct_by_syl) and punct_by_syl[sid] != _PUNCT_NONE:
+        if (sid < len(punct_by_syl) and punct_by_syl[sid] != _PUNCT_NONE) or (sid in accent_breaks):
             phrase_groups.append([])
     if not phrase_groups[-1]:
         phrase_groups.pop()
@@ -494,8 +587,10 @@ def prosody_inference_steps(
     )
     prosody_ms = (time.perf_counter() - t_net) * 1000.0
 
+    has_native_ja = ja_accent_native and any(lp["lang_id"] == _LANG_JA for lp in logical_phones)
+    eff_pitch_scale = 1.0 if (has_native_ja and abs(float(pitch_scale) - 1.35) < 1e-6) else float(pitch_scale)
     pred_dur_ms = np.clip(_DUR_REF_MS * np.exp(log_dur_o[0]) / max(0.4, float(speed_scale)), 25.0, 750.0)
-    pred_st3 = f0_st3_o[0] * float(pitch_scale)
+    pred_st3 = f0_st3_o[0] * eff_pitch_scale
     pred_voi = _sigmoid(voiced_lgt_o[0])
     pred_p_prob = _sigmoid(pause_lgt_o[0])
     pred_p_ms = np.clip(_PAUSE_REF_MS * np.exp(log_pause_o[0]) / max(0.4, float(speed_scale)), 55.0, 480.0)
@@ -510,7 +605,8 @@ def prosody_inference_steps(
     for li, lp in enumerate(logical_phones):
         total_d = float(pred_dur_ms[li])
         hz3 = _semitone_rel_to_hz(pred_st3[li], base_f0)
-        is_v = bool(pred_voi[li] >= 0.40 or lp["is_vowel"])
+        ipa_voiced = bool(is_ipa_voiced(lp["ipa"]))
+        is_v = bool(ipa_voiced and (pred_voi[li] >= 0.40 or lp["is_vowel"]))
         mid_hz = float(hz3[1])
         m_idxs = lp["member_idxs"]
         if len(m_idxs) == 2:
@@ -536,7 +632,7 @@ def prosody_inference_steps(
         sid_cur = lp["syl_idx"]
         s_lps_cur = syl_to_lps[sid_cur]
         is_onset_cons = (not lp["is_vowel"]) and (li == s_lps_cur[0]) and any(logical_phones[x]["is_vowel"] for x in s_lps_cur)
-        if is_v and not is_onset_cons and (lp["is_vowel"] or is_ipa_voiced(lp["ipa"])):
+        if is_v and ipa_voiced and not is_onset_cons:
             for frac, hz_v in ((0.12, float(hz3[0])), (0.50, float(hz3[1])), (0.88, float(hz3[2]))):
                 f0_knots_neural.append({"t": round(cursor_s + frac * actual_d, 4), "hz": round(hz_v, 1)})
 

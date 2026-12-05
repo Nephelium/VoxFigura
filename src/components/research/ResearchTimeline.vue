@@ -492,8 +492,9 @@ function applyReadingCandidate(syl: Syllable, candidate: string): void {
   row.nucleus_index = Math.max(0, segments.findIndex((segment) => segment.role === 'nucleus'));
   if (row.overrides?.poses) row.overrides.poses = [];
   if (toneDigits) {
+    const prevTone = row.tone_levels ?? '';
     setSyllableTone(row, toneDigits);
-    if (nextProject.f0_pins?.length) {
+    if (toneDigits !== prevTone && nextProject.f0_pins?.length) {
       nextProject.f0_pins = stripPinsOverlappingRange(nextProject.f0_pins, row.start_smp, row.end_smp);
     }
   }
