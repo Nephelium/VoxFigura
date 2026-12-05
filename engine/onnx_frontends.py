@@ -6,9 +6,11 @@ and `tt3.inference` without importing `torch`.
 from __future__ import annotations
 
 from math import gcd
+import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 from typing import Any, Dict, List, Optional, Tuple
 
 import numpy as np
@@ -323,15 +325,43 @@ def load_audio_16k(path: Path, max_duration_sec: Optional[float] = None) -> np.n
             arr = resample_poly(arr, SAMPLE_RATE_16K // g, int(sr) // g).astype(np.float32)
         audio = arr
     except Exception:
-        ff = shutil.which("ffmpeg")
+        with audio_path.open("rb") as head_f:
+            head_raw = head_f.read(4096)
+        head_stripped = head_raw.lstrip(b"\xef\xbb\xbf \t\r\n").lower()
+        for bad_sig in (b"ffconcat", b"#extm3u", b"#ext-x-", b"[playlist]", b"<asx", b"<smil", b"#!", b"<?xml", b"<html", b"<!doctype"):
+            if head_stripped.startswith(bad_sig) or (bad_sig in (b"ffconcat", b"#extm3u", b"#ext-x-", b"[playlist]", b"<asx", b"<smil") and bad_sig in head_stripped):
+                if bad_sig == b"#!" and head_raw.startswith(b"#!AMR"):
+                    continue
+                raise ValueError(f"拒绝通过 ffmpeg 解码播放列表或脚本文件 ({audio_path.name})")
+        has_media_magic = (
+            head_raw.startswith((b"RIFF", b"RF64", b"fLaC", b"OggS", b"ID3", b"FORM", b"caff", b".snd", b"#!AMR", b"wvpk", b"MAC ", b"MPCK", b"MP+", b"TTA1", b"\x1a\x45\xdf\xa3", b"\x30\x26\xb2\x75\x8e\x66\xcf\x11"))
+            or (len(head_raw) >= 8 and head_raw[4:8] in (b"ftyp", b"moov", b"mdat", b"wide", b"free"))
+            or (len(head_raw) >= 2 and head_raw[0] == 0xFF and (head_raw[1] & 0xE0) == 0xE0)
+            or (head_raw.startswith(b"\x00\x00") and b"\xff" in head_raw[:512])
+        )
+        if not has_media_magic:
+            raise ValueError(f"拒绝通过 ffmpeg 解码未识别的容器格式 ({audio_path.name})")
+        env_ff = (os.environ.get("VOCALCUT_FFMPEG") or "").strip()
+        ff = env_ff if (env_ff and Path(env_ff).is_file()) else shutil.which("ffmpeg")
         if not ff:
             raise ValueError(f"soundfile 无法读取 {audio_path.name} 且系统未找到 ffmpeg")
-        proc = subprocess.run(
-            [ff, "-v", "error", "-i", str(audio_path), "-ac", "1", "-ar", str(SAMPLE_RATE_16K), "-f", "f32le", "-"],
-            capture_output=True,
-            timeout=120,
-            check=False,
-        )
+        cmd = [
+            ff,
+            "-nostdin",
+            "-v", "error",
+            "-protocol_whitelist", "file,pipe",
+            "-i", str(audio_path.resolve()),
+            "-vn", "-sn", "-dn",
+            "-ac", "1",
+            "-ar", str(SAMPLE_RATE_16K),
+        ]
+        if max_duration_sec is not None:
+            cmd.extend(["-t", f"{float(max_duration_sec) + 1.0:.3f}"])
+        cmd.extend(["-f", "f32le", "-"])
+        run_kwargs: Dict[str, Any] = {"capture_output": True, "timeout": 120, "check": False}
+        if sys.platform == "win32":
+            run_kwargs["creationflags"] = 0x08000000
+        proc = subprocess.run(cmd, **run_kwargs)
         if proc.returncode != 0 or not proc.stdout:
             err = proc.stderr.decode("utf-8", errors="replace").strip()
             raise ValueError(f"ffmpeg 解码失败 ({audio_path.name}): {err[:240]}")

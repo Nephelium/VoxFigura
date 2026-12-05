@@ -2,8 +2,15 @@ import { shallowRef } from 'vue';
 import { applyDialectSandhi, type DialectTonePack, type SandhiRule, type SandhiSyllableInput } from '@vocalcut/core';
 import type { DialectSandhiRule, DialectTone } from './dialect-packs';
 import { writtenToneLevels } from './ipa-segments';
+import type { SavedEntryProsody } from './lexicon-prosody';
 
-export interface DialectLexiconEntry { text: string; ipa: string; note: string; tone?: string }
+export interface DialectLexiconEntry {
+  text: string;
+  ipa: string;
+  note: string;
+  tone?: string;
+  prosody?: SavedEntryProsody;
+}
 export interface SavedDialect {
   id: string;
   name: string;
@@ -12,6 +19,7 @@ export interface SavedDialect {
   sandhi: DialectSandhiRule[];
   poseSetId?: string;
   pitchRangeHz?: [number, number];
+  callAliases?: string[];
   updatedAt?: number;
   lexicon: DialectLexiconEntry[];
 }
@@ -165,7 +173,10 @@ export function planDialect(profile: SavedDialect, tokens: DialectToken[], choic
       const text = chars.length === syllables.length ? chars[index] : token.text;
       return { word: text, ipa: syllable, toneId, domain: String(token.domain), phrase: token.phrase,
         pause: index === syllables.length - 1 ? token.pause : 0,
-        candidates: syllables.length === 1 ? token.readings.map(item => item.ipa) : [] };
+        candidates: syllables.length === 1 ? token.readings.map(item => item.ipa) : [],
+        entry: reading,
+        entrySyllableIndex: index,
+        entrySyllableCount: syllables.length };
     });
   });
   const result = resolved.map(item => ({ ...item, levels: '', durScale: 1, f0: undefined as DialectTone['f0'], checked: false }));

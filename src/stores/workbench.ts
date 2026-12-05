@@ -250,6 +250,7 @@ export interface SynthesizeRangeOptions {
   returnControlTrack?: boolean;
   referenceTrack?: AnnotationControlReference;
   ipaPoseSource?: AnnotationIpaPoseSource;
+  speakerProfile?: string;
   speakerWavBase64?: string | null;
   /** Start Web Audio as chunks arrive for supported long or chained synthesis. */
   streamPlay?: PlayAudioOptions;
@@ -741,7 +742,7 @@ export interface WorkbenchStore {
   toggleColorMode: (originEvent?: MouseEvent) => void;
   setPalette: (id: string) => void;
   setCustomAccent: (hex: string) => void;
-  setSurfaceStyle: (id: string) => void;
+  setSurfaceStyle: (id: string, opts?: { colorMode?: StyleColorMode; keepBackdrop?: boolean }) => void;
   setStyleColorMode: (mode: StyleColorMode) => void;
   setBackdrop: (id: BackdropId) => void;
   setBackdropColorScheme: (schemeId: string) => void;
@@ -1494,10 +1495,16 @@ function createWorkbenchStore(): WorkbenchStore {
               syll.targets.push(span);
             }
             const prevCand = span.candidates.user ?? span.candidates.default;
+            let nextLambda = prevCand?.lambda_per_s ?? 28;
+            if (p.lambda_per_s !== undefined) {
+              const lamChk = assertInRange('lambda_per_s', Number(p.lambda_per_s), 1, 120, '1/s', 'qTA 收敛速率 lambda_per_s 须在 1–120 1/s 之间');
+              if (!lamChk.ok) return { ok: false, error: lamChk.error };
+              nextLambda = lamChk.value;
+            }
             span.candidates.user = {
               m_st_per_s: mStPerS ?? prevCand?.m_st_per_s ?? 0,
               b_end_st: bEndSt ?? prevCand?.b_end_st ?? 0,
-              lambda_per_s: typeof p.lambda_per_s === 'number' ? p.lambda_per_s : (prevCand?.lambda_per_s ?? 28),
+              lambda_per_s: nextLambda,
               source: 'user',
             };
             changes.push({
@@ -1548,7 +1555,15 @@ function createWorkbenchStore(): WorkbenchStore {
             },
           };
         }
+        const seenAnchorIds = new Set<string>();
         for (const a of anchors) {
+          if (typeof a.id !== 'string' || !a.id.trim()) {
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: '发声类型锚点 id 不能为空' } };
+          }
+          if (seenAnchorIds.has(a.id)) {
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: `发声类型锚点 id 重复: ${a.id}` } };
+          }
+          seenAnchorIds.add(a.id);
           if (!(PHONATION_REGIMES as readonly string[]).includes(a.regime)) {
             return {
               ok: false,
@@ -1560,6 +1575,17 @@ function createWorkbenchStore(): WorkbenchStore {
                 hint: `未知的兼容发声类型 ${String(a.regime)}`,
               },
             };
+          }
+          const tChk = assertInRange('anchors.t_smp', a.t_smp, 0, SAMPLE_RATE_HZ * 600, 'smp');
+          if (!tChk.ok) return tChk;
+          if (!Number.isInteger(a.t_smp)) {
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.t_smp', value: a.t_smp, hint: '发声类型锚点时间 t_smp 须为非负整数采样点' } };
+          }
+          const bChk = assertInRange('anchors.blend', a.blend ?? 1, 0, 1, 'ratio');
+          if (!bChk.ok) return bChk;
+          if (a.glottis) {
+            const gChk = validateGlottisM27(a.glottis);
+            if (!gChk.ok) return gChk;
           }
           const voice = validateVoqsAnchor(a);
           if (!voice.ok) return voice;
@@ -1597,8 +1623,19 @@ function createWorkbenchStore(): WorkbenchStore {
         const clip = targetProject.clips[String(p.clip_id ?? activeClipId.value)];
         const syllId = String(p.syllable_id ?? selectedSyllableId.value);
         const segId = p.segment_id ? String(p.segment_id) : '';
-        const newEndSmp = Math.round(Number(p.end_smp));
-        const rawStartSmp = p.start_smp !== undefined ? Math.round(Number(p.start_smp)) : undefined;
+        const rawEnd = Number(p.end_smp);
+        if (!Number.isFinite(rawEnd)) {
+          return { ok: false, error: { code: 'validation_error', field: 'end_smp', value: p.end_smp, hint: 'end_smp 须为有限数值' } };
+        }
+        const newEndSmp = Math.round(rawEnd);
+        let rawStartSmp: number | undefined;
+        if (p.start_smp !== undefined) {
+          const parsedStart = Number(p.start_smp);
+          if (!Number.isFinite(parsedStart)) {
+            return { ok: false, error: { code: 'validation_error', field: 'start_smp', value: p.start_smp, hint: 'start_smp 须为有限数值' } };
+          }
+          rawStartSmp = Math.round(parsedStart);
+        }
         if (!clip || !clip.syllables[syllId]) {
           return { ok: false, error: { code: 'not_found', hint: `未找到音节 ${syllId}` } };
         }
@@ -1902,7 +1939,25 @@ function createWorkbenchStore(): WorkbenchStore {
           return { ok: false, error: { code: 'validation_error', hint: '字幕高亮颜色须为 6 位十六进制色值（如 #79aaff）' } };
         }
         const prevMode = layer.style.reveal_mode;
-        Object.assign(layer.style, p);
+        const allowedStyleKeys = [
+          'font_family',
+          'font_size_px',
+          'tilt_deg',
+          'reveal_mode',
+          'text_color',
+          'highlight_color',
+          'show_ipa',
+          'show_translation',
+          'safe_margin_px',
+          'size_jitter',
+          'angle_jitter',
+          'color_jitter',
+        ] as const;
+        for (const key of allowedStyleKeys) {
+          if (Object.hasOwn(p, key) && p[key] !== undefined) {
+            (layer.style as unknown as Record<string, unknown>)[key] = p[key];
+          }
+        }
         changes.push({ field: '字幕样式', before: prevMode, after: layer.style.reveal_mode });
         return { ok: true, changes };
       }
@@ -2318,25 +2373,28 @@ function createWorkbenchStore(): WorkbenchStore {
     syncAppearance();
   };
 
-  const setSurfaceStyle = (id: string): void => {
+  const setSurfaceStyle = (id: string, opts?: { colorMode?: StyleColorMode; keepBackdrop?: boolean }): void => {
     surfaceOpacity.value = { ...surfaceOpacity.value, [surfaceStyle.value]: { panel: glassAlpha.value, card: cardAlpha.value } };
     surfaceStyle.value = normalizeSkinId(id);
     const originalPalette = originalSurfacePaletteId(surfaceStyle.value);
-    if (styleColorMode.value === 'original' && originalPalette) {
+    const effectiveColorMode = opts?.colorMode ?? styleColorMode.value;
+    if (effectiveColorMode === 'original' && originalPalette) {
       const opacity = defaultsForStyle(surfaceStyle.value);
-      selectWorkspaceBackground(null);
       paletteId.value = originalPalette;
-      backdropId.value = baseApp.backdropId;
-      backdropColorScheme.value = baseApp.backdropColorScheme;
-      backdropCustomColors.value = [...baseApp.backdropCustomColors];
+      if (!opts?.keepBackdrop) {
+        selectWorkspaceBackground(null);
+        backdropId.value = baseApp.backdropId;
+        backdropColorScheme.value = baseApp.backdropColorScheme;
+        backdropCustomColors.value = [...baseApp.backdropCustomColors];
+        bgBlur.value = null;
+        bgVeil.value = null;
+        bgSat.value = baseApp.bgSat;
+        bgSatAuto.value = true;
+        bgCov.value = baseApp.bgCov;
+      }
       glassBlur.value = surfaceStyle.value === 'glass' ? 10 : baseApp.glassBlur;
       glassAlpha.value = opacity.panel;
       cardAlpha.value = opacity.card;
-      bgBlur.value = null;
-      bgVeil.value = null;
-      bgSat.value = baseApp.bgSat;
-      bgSatAuto.value = true;
-      bgCov.value = baseApp.bgCov;
       styleOverrides.value = {};
     } else {
       const opacity = surfaceOpacity.value[surfaceStyle.value] ?? defaultsForStyle(surfaceStyle.value);
@@ -2847,6 +2905,8 @@ function createWorkbenchStore(): WorkbenchStore {
     if (opts.signal?.aborted) return null;
     const isMainTrack = opts.cacheWaveform !== false;
     const generation = isMainTrack ? ++audioGeneration : audioGeneration;
+    // Non-main-track renders (cards, arranger voices, dictionary audition) are isolated from main-track generation resets.
+    const isStaleGeneration = () => isMainTrack && generation !== audioGeneration;
     const mode = opts.mode ?? voiceRenderMode.value;
     const audioGain = opts.audioGain ?? synthesisGainMode.value;
     const ctx = ensureAudioContext();
@@ -2943,7 +3003,7 @@ function createWorkbenchStore(): WorkbenchStore {
             releaseTract: neutralFallbackTract,
             lipWidth: DEFAULT_TRACT_EXTRAS.lip_width,
             larynxHeight: DEFAULT_TRACT_EXTRAS.larynx_height,
-          }, opts.referenceTrack, opts.ipaPoseSource, renderSpeakerF0(mode));
+          }, opts.referenceTrack, opts.ipaPoseSource, renderSpeakerF0(mode), mode);
           if (!plan.ok) {
             pushToast(plan.error.hint, 'warning');
             return null;
@@ -2954,11 +3014,13 @@ function createWorkbenchStore(): WorkbenchStore {
         body.device = 'cpu';
         const spkWav = opts.speakerWavBase64 === undefined ? customSpeakerAudioBase64.value : opts.speakerWavBase64;
         if (mode === 'neural') {
-          body.speaker_profile = speakerReferenceId.value;
+          body.speaker_profile =
+            opts.speakerProfile ??
+            (opts.speakerWavBase64 === null ? 'default-male' : speakerReferenceId.value);
           if (spkWav) body.speaker_wav_base64 = spkWav;
         }
 
-        const isCurrent = () => generation === audioGeneration && !synthController.signal.aborted
+        const isCurrent = () => !isStaleGeneration() && !synthController.signal.aborted
           && (opts.mode !== undefined || mode === voiceRenderMode.value)
           && (opts.audioGain !== undefined || audioGain === synthesisGainMode.value);
         const sampleCount = body.sample_count;
@@ -3152,7 +3214,7 @@ function createWorkbenchStore(): WorkbenchStore {
             }
             playback.finish();
             const finalPcm = fullPcm as Float32Array<ArrayBuffer> | null;
-            if (finalPcm && generation === audioGeneration) {
+            if (finalPcm && !isStaleGeneration()) {
               const assembled = ctx.createBuffer(1, finalPcm.length, sampleRate);
               assembled.copyToChannel(finalPcm, 0);
               if (audioGain === 'peak') applyPeakAudioGain(assembled);
@@ -3191,7 +3253,7 @@ function createWorkbenchStore(): WorkbenchStore {
           { ...body, audio_gain: audioGain },
           { signal: synthController.signal },
         );
-        if (generation !== audioGeneration) return null;
+        if (isStaleGeneration()) return null;
         if (synthRes.ok) {
           let arrayBuf: ArrayBuffer | null = null;
           let details: SynthesisInfo = { mode, sourceBadge: voiceRenderLabels[mode], device: mode === 'physical' ? 'cpu' : undefined };
@@ -3232,7 +3294,7 @@ function createWorkbenchStore(): WorkbenchStore {
               const symbols = json.missing_recorded_articulation.map(ipa => '[' + ipa + ']').join('、');
               pushToast(symbols + ' 暂无适用的动态参考，已按标注合成', 'warning', 4500);
             }
-            if (json.state && generation === audioGeneration) currentTractState.value = json.state;
+            if (opts.cacheWaveform !== false && json.state && generation === audioGeneration) currentTractState.value = json.state;
             if (json.wav_base64) {
               const bin = atob(json.wav_base64);
               const bytes = new Uint8Array(bin.length);
@@ -3242,7 +3304,7 @@ function createWorkbenchStore(): WorkbenchStore {
           }
           if (arrayBuf) {
             const decoded = await ctx.decodeAudioData(arrayBuf.slice(0));
-            if (generation !== audioGeneration || (!opts.mode && mode !== voiceRenderMode.value)
+            if (isStaleGeneration() || (!opts.mode && mode !== voiceRenderMode.value)
               || (!opts.audioGain && audioGain !== synthesisGainMode.value)) return null;
             generatedVoiceModes.set(decoded, mode);
             generatedGainModes.set(decoded, audioGain);
@@ -3270,7 +3332,7 @@ function createWorkbenchStore(): WorkbenchStore {
           if (resp.ok) {
             const ab = await resp.arrayBuffer();
             const decoded = await ctx.decodeAudioData(ab);
-            if (generation !== audioGeneration || (!opts.audioGain && audioGain !== synthesisGainMode.value)) return null;
+            if (isStaleGeneration() || (!opts.audioGain && audioGain !== synthesisGainMode.value)) return null;
             if (audioGain === 'peak') applyPeakAudioGain(decoded);
             generatedGainModes.set(decoded, audioGain);
             if (opts.cacheWaveform === false) return decoded;
@@ -3283,14 +3345,14 @@ function createWorkbenchStore(): WorkbenchStore {
         }
       }
 
-      if (generation !== audioGeneration || (synthController.signal.aborted && !timedOut)) return null;
+      if (isStaleGeneration() || (synthController.signal.aborted && !timedOut)) return null;
       pushToast(__APP_STATIC_WEB__
         ? voiceRenderLabels[mode] + '的浏览器运行时尚未就绪，请检查资源下载后再次试听。'
         : voiceRenderLabels[mode]+'未连接到本地引擎（8765）。引擎启动后再次点击试听即可重连。', 'warning');
       return null;
     } catch (err) {
       if (streamPlayback?.isActive()) stopPlayback();
-      if (generation !== audioGeneration) return null;
+      if (isStaleGeneration()) return null;
       if (timedOut) {
         pushToast(voiceRenderLabels[mode] + '合成请求超时（>90 秒），请缩减选区或切换设备后重试。', 'warning');
         return null;

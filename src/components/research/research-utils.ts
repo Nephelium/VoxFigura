@@ -390,7 +390,7 @@ function legacyPhoneWeight(sym: string): number {
   if ((t.vowel && t.nonSyllabic) || ['j', 'w', 'ɥ', 'ɰ'].includes(t.base)) {
     return 55 * t.lengthScale;
   }
-  if (t.unreleased) {
+  if (t.stop && t.unreleased) {
     return 52 * t.lengthScale;
   }
   if (sym.includes('ʰ') || sym.includes('ʱ')) {
@@ -515,7 +515,7 @@ export function buildSegmentsForSyllable(
       start_smp: s0,
       end_smp: s1,
       role,
-      elastic: !isStop && role === 'nucleus',
+      elastic: !isStop && (role === 'nucleus' || (role === 'coda' && (traits[idx].vowel || traits[idx].nasal || traits[idx].sonorant))),
       voiced,
       params: params19,
       lip_width: extras.lip_width,
@@ -580,7 +580,7 @@ export function replaceSegmentIpa(segment: SegmentAnchor, symbol: string, speake
     ipa: cleanSymbol,
     role: nextRole,
     voiced,
-    elastic: !stop && nextRole === 'nucleus',
+    elastic: !stop && (nextRole === 'nucleus' || (nextRole === 'coda' && (traits.vowel || traits.nasal || traits.sonorant))),
     params: [...params19],
     lip_width: extras.lip_width,
     larynx_height_cm: extras.larynx_height,

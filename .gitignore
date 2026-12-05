@@ -27,7 +27,6 @@ launcher-config.json
 /engine/model_bundle/**/*.spk.json
 /src/editions/hackathon/recordings/
 /assets/source-audio/onboarding/
-/public/onboarding/*.mp3
 /refs/
 
 # 本地推理权重、原生二进制与大型归档（严禁入库）
@@ -55,6 +54,8 @@ launcher-config.json
 # 依赖、构建产物与工具缓存
 node_modules/
 dist/
+!/src-tauri/dist/
+!/src-tauri/dist/**
 dist-public/
 dist-public-engine/
 dist-hackathon/

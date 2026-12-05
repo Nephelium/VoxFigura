@@ -166,6 +166,7 @@ export function classifySentenceLanguage(sentence: string): SentenceLanguage {
     sentence.includes('[') ||
     sentence.includes('［') ||
     sentence.includes('{') ||
+    /【[^【】]{1,24}】/u.test(sentence) ||
     EXPLICIT_IPA_MARK_RE.test(sentence)
   ) {
     return 'rule';

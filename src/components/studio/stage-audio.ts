@@ -98,7 +98,13 @@ function captureAudioState(store: WorkbenchStore, project: VcProject, activeClip
 }
 
 type StageAudioState = ReturnType<typeof captureAudioState>;
-const renderedPhrases = new Map<string, Promise<AudioBuffer>>();
+interface SharedPhraseRenderEntry {
+  promise: Promise<AudioBuffer>;
+  controller: AbortController;
+  waiters: number;
+  settled: boolean;
+}
+const renderedPhrases = new Map<string, SharedPhraseRenderEntry>();
 const fallbackTract = defaultTractParams();
 const defaultPose = tractRecordToArray19(fallbackTract);
 
@@ -170,31 +176,56 @@ async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: C
     project.id, scoped, voice, mode, audioGain, mode === 'neural' ? [device, state.speakerId] : 'cpu',
     referenceKey, referenceTrack ? null : state.poseSource, ipaPoseSetRevision.value,
   ]);
-  const cached = renderedPhrases.get(key);
-  if (cached) {
+  let entry = renderedPhrases.get(key);
+  if (entry) {
     renderedPhrases.delete(key);
-    renderedPhrases.set(key, cached);
-    return waitForAudio(cached, signal);
+    renderedPhrases.set(key, entry);
+  } else {
+    const controller = new AbortController();
+    const nextEntry: SharedPhraseRenderEntry = {
+      promise: undefined as unknown as Promise<AudioBuffer>,
+      controller,
+      waiters: 0,
+      settled: false,
+    };
+    nextEntry.promise = store.synthesizeRange({
+      annotation: true, phrase: scoped, mode, audioGain, computeDevice: device, cacheWaveform: false,
+      tractParams: fallbackTract, f0Hz: voice?.f0_ref_hz ?? 125, returnControlTrack: true, referenceTrack,
+      ipaPoseSource: referenceTrack ? undefined : state.poseSource,
+      speakerProfile: state.speakerId,
+      speakerWavBase64: state.speakerWavBase64, signal: controller.signal,
+    }).then(audio => {
+      nextEntry.settled = true;
+      if (controller.signal.aborted) throw controller.signal.reason ?? new DOMException('已取消合成', 'AbortError');
+      if (!audio) throw new Error(`「${clip.label}」未完成${voiceRenderLabels[mode]}。请检查引擎和音素设置。`);
+      return audio;
+    }).catch(error => {
+      nextEntry.settled = true;
+      if (renderedPhrases.get(key) === nextEntry) renderedPhrases.delete(key);
+      throw error;
+    });
+    renderedPhrases.set(key, nextEntry);
+    if (renderedPhrases.size > 8) {
+      const oldest = renderedPhrases.keys().next().value;
+      if (oldest !== undefined) renderedPhrases.delete(oldest);
+    }
+    entry = nextEntry;
   }
-  const job = store.synthesizeRange({
-    annotation: true, phrase: scoped, mode, audioGain, computeDevice: device, cacheWaveform: false,
-    tractParams: fallbackTract, f0Hz: voice?.f0_ref_hz ?? 125, returnControlTrack: true, referenceTrack,
-    ipaPoseSource: referenceTrack ? undefined : state.poseSource,
-    speakerWavBase64: state.speakerWavBase64, signal,
-  }).then(audio => {
-    if (signal?.aborted) throw signal.reason ?? new DOMException('已取消合成', 'AbortError');
-    if (!audio) throw new Error(`「${clip.label}」未完成${voiceRenderLabels[mode]}。请检查引擎和音素设置。`);
-    return audio;
-  }).catch(error => {
-    if (renderedPhrases.get(key) === job) renderedPhrases.delete(key);
-    throw error;
-  });
-  renderedPhrases.set(key, job);
-  if (renderedPhrases.size > 8) {
-    const oldest = renderedPhrases.keys().next().value;
-    if (oldest !== undefined) renderedPhrases.delete(oldest);
-  }
-  return waitForAudio(job, signal);
+
+  // Reference-count active callers so aborting one caller never cancels a shared in-flight render
+  // that another caller still awaits; abort upstream only when the last waiter drops out.
+  entry.waiters += 1;
+  let released = false;
+  const releaseWaiter = () => {
+    if (released) return;
+    released = true;
+    entry!.waiters = Math.max(0, entry!.waiters - 1);
+    if (entry!.waiters === 0 && !entry!.settled) {
+      entry!.controller.abort(new DOMException('已取消合成', 'AbortError'));
+      if (renderedPhrases.get(key) === entry) renderedPhrases.delete(key);
+    }
+  };
+  return waitForAudio(entry.promise, signal).finally(releaseWaiter);
 }
 
 function waitForAudio<T>(pending: Promise<T>, signal?: AbortSignal): Promise<T> {
@@ -237,6 +268,11 @@ async function resolveStageSound(
       synthesizedMotion.set(state.project, tracks);
     }
     return { buffer, sourceOriginSmp, motion };
+  }
+  if (raw.sampleRate !== SAMPLE_RATE_HZ || buffer.sampleRate !== SAMPLE_RATE_HZ) {
+    throw new Error(
+      `剪辑台拼接采样率不一致（原声 ${raw.sampleRate} Hz，合成 ${buffer.sampleRate} Hz，要求 ${SAMPLE_RATE_HZ} Hz）`,
+    );
   }
   const result = new AudioBuffer({ sampleRate: raw.sampleRate, length: raw.length, numberOfChannels: raw.numberOfChannels });
   const native = buffer.getChannelData(0);

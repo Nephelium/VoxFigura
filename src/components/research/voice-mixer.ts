@@ -431,7 +431,7 @@ export interface MixerRender {
   applied_curves: Record<string, number[]>;
   f0_shift_st: number;
   f0_target_hz?: number;
-  align_mode?: 'textgrid' | 'dtw';
+  align_mode?: 'textgrid' | 'dtw' | 'linear';
   align_info?: MixerAlignInfo;
 }
 

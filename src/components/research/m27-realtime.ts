@@ -7,9 +7,9 @@ import { VTL_PARAM_META, VTL_PARAM_ORDER } from '@/stores/workbench';
 import { M27RealtimeGain } from './m27-realtime-gain';
 import type { BrowserM27Realtime } from './browser-m27-realtime';
 
-export const REALTIME_DELAY_TARGETS_MS = [700, 800, 900, 1000] as const;
+export const REALTIME_DELAY_TARGETS_MS = [700, 800, 900, 1000, 1500, 2000] as const;
 export type RealtimeDelayTargetMs = typeof REALTIME_DELAY_TARGETS_MS[number];
-export const DEFAULT_REALTIME_DELAY_MS = 700;
+export const DEFAULT_REALTIME_DELAY_MS: RealtimeDelayTargetMs = __APP_STATIC_WEB__ ? 1500 : 800;
 
 export interface RealtimeOptions {
   includeTractGeometry: boolean;
@@ -126,15 +126,17 @@ export interface RealtimeStopResult {
 const TARGET_SR = 16000;
 const HOP_16K = 320; // 20 ms @ 16 kHz (50 Hz)
 const MIN_WINDOW_FRAMES = 12;
-const AUDIO_WINDOWS = {
+const AUDIO_WINDOWS: Record<RealtimeDelayTargetMs, { frames: number; lookahead: number; emit: number }> = {
   700: { frames: 70, lookahead: 8, emit: 10 },
   800: { frames: 85, lookahead: 12, emit: 12 },
   900: { frames: 90, lookahead: 15, emit: 12 },
   1000: { frames: 95, lookahead: 18, emit: 12 },
+  1500: { frames: 110, lookahead: 14, emit: 34 },
+  2000: { frames: 135, lookahead: 16, emit: 48 },
 };
 const GEOMETRY_WINDOW = { frames: 35, lookahead: 3, emit: 5 }; // 700 ms / 60 ms / 100 ms
-const MAX_EMIT_FRAMES = 18;
-const MAX_RING_SAMPLES = TARGET_SR * 2;
+const MAX_EMIT_FRAMES = 64;
+const MAX_RING_SAMPLES = TARGET_SR * 4;
 const MAX_RECORD_SAMPLES = TARGET_SR * 60; // 60 s recording cap
 const PLAYBACK_BUFFER_SEC = 0.120;
 const SCHEDULE_LEAD_SEC = 0.005;
@@ -768,7 +770,9 @@ export class M27RealtimeController {
 
   private dispatchAvailable(): void {
     if (!this.active || this.inFlight || performance.now() < this.backoffUntilMs) return;
-    const profile = this.options.synthesizeAudio ? AUDIO_WINDOWS[this.options.delayTargetMs] : GEOMETRY_WINDOW;
+    const profile = this.options.synthesizeAudio
+      ? (AUDIO_WINDOWS[this.options.delayTargetMs] ?? AUDIO_WINDOWS[DEFAULT_REALTIME_DELAY_MS])
+      : GEOMETRY_WINDOW;
     const partialFrame = this.capturedSamples % HOP_16K;
     const capturedFrames = Math.floor(this.capturedSamples / HOP_16K);
     const coreEndFrame = capturedFrames - profile.lookahead;
@@ -776,6 +780,19 @@ export class M27RealtimeController {
     if (capturedFrames < MIN_WINDOW_FRAMES || pendingFrames < profile.emit) return;
 
     const alignedEnd = this.ringFilled - partialFrame;
+    const maxHoldFrames = Math.min(profile.emit + 10, MAX_EMIT_FRAMES);
+    if (this.options.synthesizeAudio && profile.emit >= 20 && pendingFrames < maxHoldFrames && alignedEnd >= 3 * HOP_16K) {
+      const queuedSec = this.ctx ? this.nextPlayTime - this.ctx.currentTime : 0;
+      if (queuedSec > 0.14) {
+        const tailStart = Math.max(0, alignedEnd - (profile.lookahead + 3) * HOP_16K);
+        const tailEnd = Math.max(tailStart + 1, alignedEnd - profile.lookahead * HOP_16K);
+        let sq = 0;
+        for (let i = tailStart; i < tailEnd; i++) sq += this.ring[i] * this.ring[i];
+        const trailRms = Math.sqrt(sq / (tailEnd - tailStart));
+        if (trailRms > 0.025) return;
+      }
+    }
+
     const winFrames = Math.min(profile.frames, Math.floor(alignedEnd / HOP_16K));
     const emitFrames = Math.min(pendingFrames, MAX_EMIT_FRAMES, winFrames - profile.lookahead);
     const window = this.ring.subarray(alignedEnd - winFrames * HOP_16K, alignedEnd);
@@ -951,7 +968,8 @@ export class M27RealtimeController {
     // After an underrun, rebuild only the buffer that fits the monitoring
     // budget. An already-late result is played at the first schedulable time.
     const budgetEnd = capturedAt + this.options.delayTargetMs / 1000;
-    const bufferedStart = Math.max(earliestStart, Math.min(now + PLAYBACK_BUFFER_SEC, budgetEnd));
+    const bufferSec = this.options.delayTargetMs >= 1500 ? 0.220 : PLAYBACK_BUFFER_SEC;
+    const bufferedStart = Math.max(earliestStart, Math.min(now + bufferSec, budgetEnd));
     const coreStart = canContinue ? this.nextPlayTime : bufferedStart;
     const startAt = coreStart - overlapSec;
     const samples = floats.subarray(overlapSamples - usedOverlap);

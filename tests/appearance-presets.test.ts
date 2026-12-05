@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { backdropArtworkUrl, backdropTreatmentDefaults, backdropVeilDefault, BUILTIN_BACKDROPS, BUILTIN_SKINS, normalizeBackdropId } from '../src/styles/skin-registry';
 import { normalizePalette, originalSurfacePaletteId, paletteTokens, themeBackdropColors } from '../src/styles/themes';
+import { useWorkbenchStore } from '../src/stores/workbench';
 
 describe('workspace appearance presets', () => {
   it('loads distinct day and night artwork and thumbnails for all seven new backdrops', () => {
@@ -72,6 +73,38 @@ describe('workspace appearance presets', () => {
       expect(channels[0]).toBe(orange['--accent']);
       expect(new Set(channels).size).toBe(3);
       expect(channels.every((channel, index) => channel !== themeBackdropColors(purple)[index])).toBe(true);
+    }
+  });
+
+  it('supports switching to a surface style’s original palette without changing global styleColorMode or active backdrop', () => {
+    const store = useWorkbenchStore();
+    const prevMode = store.styleColorMode.value;
+    const prevSkin = store.surfaceStyle.value;
+    const prevPalette = store.paletteId.value;
+    const prevBackdrop = store.backdropId.value;
+    try {
+      store.setStyleColorMode('current');
+      store.setPalette('codex');
+      store.setBackdrop('neon-alley');
+
+      store.setSurfaceStyle('swiss', { colorMode: 'original', keepBackdrop: true });
+      expect(store.surfaceStyle.value).toBe('swiss');
+      expect(store.paletteId.value).toBe('surface-swiss');
+      expect(store.backdropId.value).toBe('neon-alley');
+      expect(store.styleColorMode.value).toBe('current');
+
+      store.setSurfaceStyle('clay');
+      expect(store.surfaceStyle.value).toBe('clay');
+      expect(store.paletteId.value).toBe('surface-swiss');
+
+      store.setSurfaceStyle('clay', { colorMode: 'original', keepBackdrop: true });
+      expect(store.paletteId.value).toBe('surface-clay');
+      expect(store.backdropId.value).toBe('neon-alley');
+    } finally {
+      store.setStyleColorMode(prevMode);
+      store.setSurfaceStyle(prevSkin);
+      store.setPalette(prevPalette);
+      store.setBackdrop(prevBackdrop);
     }
   });
 });

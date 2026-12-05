@@ -1,7 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CURATED_NARROW_IPA_DEMO_ID, CURATED_ZHIHU_SHOWCASE } from '@/editions/hackathon/curated-zhihu-showcase';
 import { findSourceSounds, validIpa } from '@/editions/hackathon/zhihu-content';
-import { formatSourceIpaForSynthesis } from '@/editions/hackathon/source-pronunciation';
+import { buildSourcePronunciation, formatSourceIpaForSynthesis } from '@/editions/hackathon/source-pronunciation';
+import { canSynthesizeQuickIpa } from '@/components/research/quick-ipa';
+import * as cardSession from '@/components/phonetic-card/session';
+import { hasAnyRealExperimentData } from '@/components/phonetic-card/card/playback-sources';
+import { resolveExploreCaseAudioBuffer } from '@/components/phonetic-card/card/explore-case-media';
 import {
   activeBrowserModelTasks,
   applyBrowserModelActivityEvent,
@@ -13,7 +17,7 @@ import {
   trackForegroundModelAction,
 } from '@/data/browser-model-activity';
 
-describe('ExploreZhihu pre-login default showcase & bare drag-select targets', () => {
+describe('ExploreZhihu pre-login default showcase, VoQS parsing & showcase expansion', () => {
   it('provides the narrow-IPA sample article first with auto-detected bracketed tokens', () => {
     const demo = CURATED_ZHIHU_SHOWCASE[0];
     expect(demo).toBeDefined();
@@ -38,6 +42,105 @@ describe('ExploreZhihu pre-login default showcase & bare drag-select targets', (
       expect(validIpa(bareTarget)).toBe(true);
       expect(formatSourceIpaForSynthesis(bareTarget)).toBe(bareTarget);
     }
+  });
+
+  it('detects VoQS scoped phrases and rejects fake or uppercase tags', () => {
+    const voqsText = '测试 [ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹi W}]、[{3V̤ ˈvɛɹi ˈbɹɛθi 3V̤}]、[{L̝ ˈɹeɪzd L̝}] 与无效 [PDF] [J] [{INVALID test INVALID}]。';
+    const found = findSourceSounds(voqsText).map((s) => s.ipa);
+    expect(found).toEqual([
+      'ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹi W}',
+      '{3V̤ ˈvɛɹi ˈbɹɛθi 3V̤}',
+      '{L̝ ˈɹeɪzd L̝}',
+    ]);
+
+    const clip = buildSourcePronunciation(found[0], 'JD2', 'v0', 165);
+    expect(clip.syllable_order.length).toBeGreaterThanOrEqual(4);
+    expect(clip.annotation_controls?.phonation_anchor_order.length ?? 0).toBeGreaterThan(0);
+
+    expect(validIpa('{foo bar}')).toBe(false);
+    expect(validIpa('F')).toBe(false);
+    expect(validIpa('{INVALID test INVALID}')).toBe(false);
+  });
+
+  it('ships >= 6 rich showcase articles whose detected IPA tokens all compile cleanly', () => {
+    expect(CURATED_ZHIHU_SHOWCASE.length).toBeGreaterThanOrEqual(6);
+    for (const hit of CURATED_ZHIHU_SHOWCASE) {
+      const sounds = findSourceSounds(hit.summary);
+      expect(sounds.length).toBeGreaterThanOrEqual(3);
+      for (const s of sounds) {
+        expect(validIpa(s.ipa), `${hit.id}: invalid IPA "${s.ipa}"`).toBe(true);
+        const synthInput = formatSourceIpaForSynthesis(s.ipa);
+        expect(canSynthesizeQuickIpa(synthInput), `${hit.id}: non-pulmonic "${s.ipa}"`).toBe(true);
+        const clip = buildSourcePronunciation(synthInput, 'JD2', 'v0', 165);
+        expect(clip.syllable_order.length, `${hit.id}: empty syllables for "${s.ipa}"`).toBeGreaterThan(0);
+      }
+    }
+  });
+});
+
+describe('Phonetic Card explore demo notice and dual-channel stereo fallback', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('treats active Explore case or synthesized source audio as real card preview data', () => {
+    const fakeStore = {
+      activeWorkspace: { value: 'explore' },
+      project: { value: { clips: {}, tracks: {} } },
+      activeClipId: { value: 'none' },
+      annotationAudioBuffer: { value: null },
+    } as any;
+    cardSession.exploreActiveCaseId.value = 'swan';
+    cardSession.exploreSourceAudio.value = null;
+    cardSession.exploreContrastAudio.value = null;
+    cardSession.exploreUsesSourcePose.value = false;
+
+    expect(hasAnyRealExperimentData(fakeStore, 'explore')).toBe(true);
+  });
+
+  it('produces 2-channel stereo audio (Left=suan, Right=swan) from prewarm MP3s even when recordings asset is absent', async () => {
+    class MockAudioBuffer {
+      readonly sampleRate: number;
+      readonly length: number;
+      readonly numberOfChannels: number;
+      readonly duration: number;
+      private readonly chs: Float32Array[];
+      constructor(opts: { length: number; numberOfChannels?: number; sampleRate?: number }) {
+        this.length = opts.length;
+        this.numberOfChannels = opts.numberOfChannels ?? 1;
+        this.sampleRate = opts.sampleRate ?? 48000;
+        this.duration = this.length / this.sampleRate;
+        this.chs = Array.from({ length: this.numberOfChannels }, () => new Float32Array(this.length));
+      }
+      getChannelData(c: number): Float32Array {
+        return this.chs[c];
+      }
+    }
+    class MockOfflineAudioContext {
+      constructor(_ch: number, _len: number, _sr: number) {}
+      async decodeAudioData(ab: ArrayBuffer) {
+        const tag = new TextDecoder().decode(ab);
+        const buf = new MockAudioBuffer({ length: 48000, numberOfChannels: 1, sampleRate: 48000 });
+        buf.getChannelData(0).fill(tag.includes('swan') ? 0.5 : 0.25);
+        return buf;
+      }
+    }
+
+    vi.stubGlobal('AudioBuffer', MockAudioBuffer as unknown as typeof AudioBuffer);
+    vi.stubGlobal('OfflineAudioContext', MockOfflineAudioContext as unknown as typeof OfflineAudioContext);
+    vi.stubGlobal('fetch', (async (input: string) => {
+      const label = String(input).includes('swan') ? 'swan' : 'suan';
+      return new Response(new TextEncoder().encode(label), { status: 200 });
+    }) as typeof fetch);
+
+    const stereo = await resolveExploreCaseAudioBuffer('swan', true, 0.85);
+    expect(stereo).not.toBeNull();
+    expect(stereo!.numberOfChannels).toBe(2);
+
+    const leftPeak = Math.max(...Array.from(stereo!.getChannelData(0), Math.abs));
+    const rightPeak = Math.max(...Array.from(stereo!.getChannelData(1), Math.abs));
+    expect(leftPeak).toBeGreaterThan(0.1);
+    expect(rightPeak).toBeGreaterThan(0.1);
   });
 });
 

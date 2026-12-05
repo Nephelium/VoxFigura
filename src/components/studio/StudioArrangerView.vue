@@ -4312,6 +4312,7 @@ function voiceSynthesisOptions(
       phrase: clip,
       cacheWaveform: false,
       signal,
+      speakerProfile: voiceRenderMode.value === 'neural' ? effectivePartSpeakerRefId(part) : undefined,
       speakerWavBase64: voiceRenderMode.value === 'neural' ? (speakerWavBase64 ?? null) : null,
       ipaPoseSource: warpedRef ? undefined : textPoseSource.value,
       referenceTrack: warpedRef
@@ -4818,21 +4819,21 @@ async function renderVoice(
         const oldest = syllableAudio.keys().next().value;
         if (syllableAudio.size > 24 && oldest !== undefined) syllableAudio.delete(oldest);
       }
-      await store.playAudioBuffer(cached.audio, { voiceAutoGain: true, playheadStartSmp: cached.startSmp, onEnded: ended });
+      await store.playAudioBuffer(cached.audio, { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: cached.startSmp, onEnded: ended });
       return;
     }
     const { job, startsStream } = getVoiceRender(
       part,
       timing.value,
       renderVoiceId,
-      !fromSmp ? { voiceAutoGain: true, playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent } : undefined,
+      !fromSmp ? { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent } : undefined,
     );
     const current = await job.task;
     if (!current || !isCurrent()) return;
     renderedVoice.value = current;
     if (!startsStream || !store.consumeStreamPlayed(current.audio)) {
       await store.playAudioBuffer(current.audio, {
-        voiceAutoGain: true,
+        voiceAutoGain: synthesisGainMode.value === 'peak',
         offsetSeconds: Math.max(0, fromSmp - current.clip.start_smp) / SAMPLE_RATE_HZ,
         playheadStartSmp: fromSmp,
         onEnded: ended,

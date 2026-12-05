@@ -1,11 +1,11 @@
 <script setup lang="ts">
 import { computed } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
-import NavArtwork from '@/components/common/NavArtwork.vue';
+import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
 import { activeWorkspaceBackground } from '@/data/workspace-images';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { BUILTIN_BACKDROPS, BUILTIN_SKINS, palettes } from '@/styles/skin-registry';
-import { paletteShortName } from '@/styles/themes';
+import { originalSurfacePaletteId, paletteDefinition, paletteShortName } from '@/styles/themes';
 
 const store = useWorkbenchStore();
 
@@ -29,6 +29,15 @@ const featuredPalettes = computed(() =>
 const activeSkinDesc = computed(
   () => BUILTIN_SKINS.find((s) => s.id === store.surfaceStyle.value)?.desc ?? '',
 );
+
+const activeOriginalPalette = computed(() => {
+  const originalId = originalSurfacePaletteId(store.surfaceStyle.value);
+  return originalId ? paletteDefinition(originalId) ?? null : null;
+});
+
+function selectSurfaceStyle(skinId: string): void {
+  store.setSurfaceStyle(skinId, { colorMode: 'original', keepBackdrop: true });
+}
 </script>
 
 <template>
@@ -75,9 +84,13 @@ const activeSkinDesc = computed(
         class="tsp-skin-card"
         :class="{ active: store.surfaceStyle.value === skin.id }"
         :aria-pressed="store.surfaceStyle.value === skin.id"
-        @click="store.setSurfaceStyle(skin.id)"
+        @click="selectSurfaceStyle(skin.id)"
       >
-        <NavArtwork item="appearance" :skin="skin.id" class="tsp-skin-emblem" toolbar theme-tint />
+        <SkinPreviewThumb
+          :skin-id="skin.id"
+          color-mode="original"
+          :theme-mode="store.resolvedColorMode.value"
+        />
         <span class="tsp-skin-name">
           <span>{{ skin.shortName }}</span>
           <IconSvg v-if="store.surfaceStyle.value === skin.id" name="check" :size="11" />
@@ -90,6 +103,24 @@ const activeSkinDesc = computed(
       <span class="mono muted">{{ paletteShortName(store.paletteId.value) }}</span>
     </div>
     <div class="tsp-palette-row" role="group" aria-label="主题色板">
+      <button
+        v-if="activeOriginalPalette"
+        type="button"
+        class="tsp-pal-dot"
+        :class="{ active: store.paletteId.value === activeOriginalPalette.id }"
+        :title="`当前风格原色 · ${paletteShortName(activeOriginalPalette.id)}`"
+        :aria-label="`当前风格原色 ${paletteShortName(activeOriginalPalette.id)}`"
+        @click="store.setPalette(activeOriginalPalette.id)"
+      >
+        <span
+          class="tsp-pal-core"
+          :style="{
+            background: activeOriginalPalette[store.resolvedColorMode.value][2],
+            borderColor: activeOriginalPalette[store.resolvedColorMode.value][0],
+          }"
+        />
+      </button>
+      <span v-if="activeOriginalPalette" class="tsp-pal-divider" aria-hidden="true" />
       <button
         v-for="pal in featuredPalettes"
         :key="pal.id"
@@ -197,9 +228,9 @@ const activeSkinDesc = computed(
   display: flex;
   flex-direction: column;
   align-items: center;
-  gap: 4px;
-  padding: 7px 5px 6px;
-  border-radius: var(--r-ctrl, 7px);
+  gap: 5px;
+  padding: 7px 6px 6px;
+  border-radius: var(--r-ctrl);
   border: 1px solid color-mix(in srgb, var(--border) 88%, transparent);
   background: color-mix(in srgb, var(--panel) 84%, var(--app));
   color: var(--text);
@@ -220,11 +251,6 @@ const activeSkinDesc = computed(
   background: color-mix(in srgb, var(--accent) 16%, var(--panel));
   color: var(--accent);
   box-shadow: inset 0 0 0 1px var(--accent);
-}
-
-.tsp-skin-emblem {
-  width: 24px;
-  height: 24px;
 }
 
 .tsp-skin-name {
@@ -270,6 +296,13 @@ const activeSkinDesc = computed(
   height: 100%;
   border-radius: 999px;
   border: 1px solid transparent;
+}
+
+.tsp-pal-divider {
+  width: 1px;
+  height: 14px;
+  background: var(--panel-border);
+  flex: none;
 }
 
 .tsp-custom-color {

@@ -149,6 +149,43 @@ export async function fetchOnboardingAudioFile(
   }
 }
 
+export const BUILTIN_CORPUS_SAMPLES = [
+  {
+    id: 'corpus_ljub',
+    filename: '[ljɯb. ɢʷɯʔ. daŋ. sŋ̊ʰraʔ].vcproj',
+    relativeUrl: 'onboarding/corpus-demo-ljub.vcproj',
+    label: '[ljɯb. ɢʷɯʔ. daŋ. sŋ̊ʰraʔ].vcproj',
+  },
+] as const;
+
+export async function fetchOnboardingProjectFile(
+  relativeUrl: string,
+  filename: string,
+  signal?: AbortSignal,
+): Promise<File | null> {
+  const base = (import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/');
+  const url = `${base}${relativeUrl.replace(/^\/+/, '')}`;
+  const controller = new AbortController();
+  const timeoutId = globalThis.setTimeout(() => controller.abort(), 8000);
+  const onParentAbort = () => controller.abort();
+  signal?.addEventListener('abort', onParentAbort, { once: true });
+  try {
+    const resp = await fetch(url, { signal: controller.signal });
+    if (!resp.ok) return null;
+    const contentType = resp.headers.get('content-type')?.toLowerCase() ?? '';
+    if (contentType.includes('text/html')) return null;
+    const text = await resp.text();
+    const parsed = JSON.parse(text) as { schema?: string };
+    if (parsed?.schema !== 'vocalcut/project') return null;
+    return new File([text], filename, { type: 'application/json' });
+  } catch {
+    return null;
+  } finally {
+    globalThis.clearTimeout(timeoutId);
+    signal?.removeEventListener('abort', onParentAbort);
+  }
+}
+
 export async function fetchOnboardingTextGrid(
   relativeUrl?: string,
   signal?: AbortSignal,

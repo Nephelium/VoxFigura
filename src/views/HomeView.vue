@@ -158,7 +158,6 @@ const engineBadge = computed(() => {
           </div>
         </div>
 
-        <span class="hero-sound-study" aria-hidden="true" />
         <div class="hero-actions">
           <button
             type="button"
@@ -369,15 +368,6 @@ const engineBadge = computed(() => {
   animation: vcViewFadeIn 220ms var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
 }
 
-.hero-sound-study {
-  flex: 1 1 0;
-  min-width: 0;
-  max-width: 340px;
-  height: clamp(62px, 7vh, 108px);
-  background: linear-gradient(115deg, var(--toolbar-art-outline, var(--text)), var(--toolbar-art-detail, var(--accent)) 55%, var(--bg-c2, var(--accent)));
-  mask: var(--surface-study) center / contain no-repeat;
-  pointer-events: none;
-}
 .home-stage {
   width: 100%;
   max-width: min(1520px, 100%);

@@ -262,14 +262,37 @@ export function needsContinuumAnalysis(source: WorkspaceAudio): boolean {
   return hasLegacyContinuumTrack(source) || !sourceTrajectory(source).length || missingM33;
 }
 
+function raceWithAbort<T>(promise: Promise<T>, signal?: AbortSignal): Promise<T> {
+  if (!signal) return promise;
+  if (signal.aborted) return Promise.reject(new DOMException('已取消端点分析', 'AbortError'));
+  return new Promise<T>((resolve, reject) => {
+    const onAbort = () => reject(new DOMException('已取消端点分析', 'AbortError'));
+    signal.addEventListener('abort', onAbort, { once: true });
+    promise.then(
+      (val) => {
+        signal.removeEventListener('abort', onAbort);
+        resolve(val);
+      },
+      (err) => {
+        signal.removeEventListener('abort', onAbort);
+        reject(err);
+      },
+    );
+  });
+}
+
 export function resolveContinuumSource(
   source: WorkspaceAudio,
   device: ComputeDevice,
   signal?: AbortSignal,
 ): Promise<WorkspaceAudio> {
   if (!needsContinuumAnalysis(source)) return Promise.resolve(source);
+  if (signal?.aborted) return Promise.reject(new DOMException('已取消端点分析', 'AbortError'));
   let result = analyses.get(source.file);
   if (!result) {
+    // Decouple the shared in-flight analysis from any single caller's AbortSignal so aborting one caller
+    // cannot poison or cancel a concurrent caller awaiting the same endpoint file.
+    const internalSignal = AbortSignal.timeout(180_000);
     result = (async () => {
       const input = source.analysisFile ?? source.file;
       const guideText = source.alignmentText?.trim() || undefined;
@@ -279,10 +302,9 @@ export function resolveContinuumSource(
         const analysis = await analyzeBrowserTract50Hz(
           samples,
           true,
-          signal ?? AbortSignal.timeout(90_000),
+          internalSignal,
           guideText ? { text: guideText, lang: 'auto' } : undefined,
         );
-        if (signal?.aborted) throw new DOMException('已取消端点分析', 'AbortError');
         const rows = Array.from({ length: analysis.frames }, (_, index) =>
           [...analysis.values.subarray(index * 27, (index + 1) * 27)],
         );
@@ -306,9 +328,8 @@ export function resolveContinuumSource(
         synth_mode: 'animation',
         compute_device: device,
         fps: 25,
-        signal,
+        signal: internalSignal,
       });
-      if (signal?.aborted) throw new DOMException('已取消端点分析', 'AbortError');
       if (!response.ok) throw new Error(response.error.hint);
       const { alignment, m27_50hz_pa: rows, m33_50hz_phys, m33_f0_hz, m33_voiced } = response.value;
       if (hasLegacyContinuumTrack({ ...source, m27RowsPa: rows, frames: undefined })) {
@@ -340,7 +361,7 @@ export function resolveContinuumSource(
     })().catch(error => { analyses.delete(source.file); throw error; });
     analyses.set(source.file, result);
   }
-  return result;
+  return raceWithAbort(result, signal);
 }
 
 export function endpointEffectiveDuration(source: WorkspaceAudio | null, wholeSeconds: number): number {

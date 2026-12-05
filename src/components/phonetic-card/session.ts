@@ -22,7 +22,7 @@ export const exploreCompareExtrasB = ref<TractPoseExtras>(cloneTractExtras(DEFAU
 export const exploreCompareStateA = ref<Record<string, unknown> | null>(null);
 export const exploreCompareStateB = ref<Record<string, unknown> | null>(null);
 
-// Default 1:1 (1080x1080) for single sound exploration, 16:9 (1920x1080) for dual comparison
+// Default 1:1 (1080x1080) across single and compare exploration
 export const exploreCardAutoRatio = ref<boolean>(true);
 export const exploreCardWidth = ref<number>(1080);
 export const exploreCardHeight = ref<number>(1080);
@@ -59,15 +59,10 @@ export function closeCardStudio(): void {
 
 watch(
   exploreMode,
-  (mode) => {
+  () => {
     if (!exploreCardAutoRatio.value) return;
-    if (mode === 'compare') {
-      exploreCardWidth.value = 1920;
-      exploreCardHeight.value = 1080;
-    } else {
-      exploreCardWidth.value = 1080;
-      exploreCardHeight.value = 1080;
-    }
+    exploreCardWidth.value = 1080;
+    exploreCardHeight.value = 1080;
   },
   { immediate: true },
 );

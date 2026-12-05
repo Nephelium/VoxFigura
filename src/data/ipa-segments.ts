@@ -202,6 +202,33 @@ const equivalents: Record<string, string> = {
   '˘': '\u0306',
 };
 
+/**
+ * Split a merged diphthong/triphthong token (e.g. `a̠ɪ̯`, `ɑ̟ʊ̯`, `uɘ̹̑ɪ̯`, `e̞ɛ̠̑`) into its
+ * constituent vowel+diacritic targets for duration estimation and dynamic M33 synthesis.
+ * Non-diphthong tokens return `[raw]`.
+ */
+export function splitDiphthongParts(raw: string): string[] {
+  const clean = stripDottedCirclePlaceholders(raw).trim();
+  if (!clean) return [raw];
+  const glyphs = Array.from(clean);
+  const parts: string[] = [];
+  let idx = 0;
+  while (idx < glyphs.length) {
+    const ch = glyphs[idx];
+    if (boundary.test(ch) || ch === DOTTED_CIRCLE || suffix.test(ch)) {
+      idx++;
+      continue;
+    }
+    const attached = collectSuffixes(glyphs, idx + 1);
+    parts.push(ch + attached.text);
+    idx = attached.next;
+  }
+  if (parts.length >= 2 && parts.every((part) => vowels.includes(Array.from(part)[0] ?? ''))) {
+    return parts;
+  }
+  return [raw];
+}
+
 export function normalizedPhone(raw: string): string {
   return Array.from(
     raw.replaceAll(DOTTED_CIRCLE, '').normalize('NFD').replaceAll('ç', 'ç'),
@@ -242,8 +269,15 @@ export function phoneTraits(raw: string) {
   const breathy = hasBreathy && !hasCreaky;
   const creaky = hasCreaky && !hasBreathy;
 
+  const baseChars = Array.from(base);
+  const vowelBaseCount = baseChars.filter((ch) => vowels.includes(ch)).length;
+  const isMultiVowelDiphthong = vowelBaseCount >= 2 && vowels.includes(first);
   const hasSyllabic = text.includes('\u0329');
-  const hasNonSyllabic = text.includes('\u032F');
+  let hasNonSyllabic = text.includes('\u032F');
+  if (isMultiVowelDiphthong && hasNonSyllabic) {
+    const dipParts = splitDiphthongParts(raw);
+    hasNonSyllabic = dipParts.length >= 2 && dipParts.every((part) => part.normalize('NFD').includes('\u032F'));
+  }
   const syllabic = hasSyllabic && !hasNonSyllabic;
   const nonSyllabic = hasNonSyllabic && !hasSyllabic;
 
@@ -567,7 +601,7 @@ export function parseIpaSuprasegmentals(
   const lastTraits = lastPhone ? phoneTraits(lastPhone) : null;
   const checked = Boolean(
     lastTraits &&
-      (lastTraits.unreleased ||
+      ((lastTraits.stop && lastTraits.unreleased) ||
         (phones.length >= 2 && !lastTraits.vowel && ['p', 't', 'k', 'ʔ'].includes(lastTraits.base))),
   );
 

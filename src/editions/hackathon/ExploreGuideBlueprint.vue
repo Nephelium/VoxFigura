@@ -291,7 +291,7 @@ function isHot(id: string) {
           <div class="bp-card-thumb">
             <div class="bp-thumb-head">
               <span class="bp-strong">算 vs swan</span>
-              <span class="mono muted bp-micro-txt">16:9</span>
+              <span class="mono muted bp-micro-txt">1:1</span>
             </div>
             <div class="bp-thumb-split">
               <svg viewBox="0 0 64 40" class="bp-thumb-mini-svg" aria-hidden="true">
@@ -308,7 +308,7 @@ function isHot(id: string) {
 
           <span class="btn xs bp-compact bp-full-w">
             <IconSvg name="download" :size="9" />
-            定制并导出知乎发音卡 · 16:9
+            定制并导出知乎发音卡 · 1:1
           </span>
         </div>
 

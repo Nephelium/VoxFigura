@@ -843,8 +843,6 @@ class LocalModelManager:
             # Release staging session handle before renaming on Windows
             del sess
             gc.collect()
-            tmp_path.replace(final_path)
-            sess, prov = _create_ort_session(final_path, threads=slot.threads, device=device)
         except Exception as exc:
             tmp_path.unlink(missing_ok=True)
             if isinstance(exc, ModelContractError):
@@ -852,7 +850,17 @@ class LocalModelManager:
             raise ModelContractError(f"ONNX 模型校验失败：{exc}") from exc
 
         with self._lock:
-            self._drop_sessions_locked(slot.name)
+            try:
+                # Release any open session holding final_path on Windows before replacing it
+                self._drop_sessions_locked(slot.name)
+                gc.collect()
+                tmp_path.replace(final_path)
+                sess, prov = _create_ort_session(final_path, threads=slot.threads, device=device)
+            except Exception as exc:
+                tmp_path.unlink(missing_ok=True)
+                if isinstance(exc, ModelContractError):
+                    raise
+                raise ModelContractError(f"ONNX 模型替换或加载失败：{exc}") from exc
             self._external_path[slot.name] = final_path.resolve()
             self._external_label[slot.name] = clean
             self._enabled[slot.name] = True

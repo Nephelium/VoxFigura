@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { useWorkbenchStore } from '@/stores/workbench';
 import type { PtbPoseSnapshot } from '@/components/research/ptb-physics-charts';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -19,6 +19,24 @@ let painting = false;
 let pending = false;
 let disposed = false;
 
+function gcdInt(a: number, b: number): number {
+  let x = Math.abs(Math.round(a)) || 1;
+  let y = Math.abs(Math.round(b)) || 1;
+  while (y !== 0) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x;
+}
+
+const cardRatioLabel = computed(() => {
+  const w = Math.max(1, Math.round(session.exploreCardWidth.value || 1080));
+  const h = Math.max(1, Math.round(session.exploreCardHeight.value || 1080));
+  const d = gcdInt(w, h);
+  return `${Math.round(w / d)}:${Math.round(h / d)}`;
+});
+
 function scheduleThumb(): void {
   if (collapsed.value) return;
   pending = true;
@@ -36,8 +54,11 @@ async function paintThumb(): Promise<void> {
   painting = true;
   try {
     const compare = session.exploreMode.value === 'compare';
-    const w = 480;
-    const h = 270;
+    const cardW = Math.max(360, session.exploreCardWidth.value || 1080);
+    const cardH = Math.max(360, session.exploreCardHeight.value || 1080);
+    const thumbScale = Math.min(480 / cardW, 360 / cardH);
+    const w = Math.max(180, Math.round(cardW * thumbScale));
+    const h = Math.max(180, Math.round(cardH * thumbScale));
     const pair = samplePair(session.exploreActiveCaseId.value);
     const [refA, refB] = !session.exploreUsesSourcePose.value
       ? await Promise.all([
@@ -136,6 +157,8 @@ watch(
     session.exploreUsesSourcePose,
     session.cardStudioOpen,
     () => session.exploreMode.value,
+    () => session.exploreCardWidth.value,
+    () => session.exploreCardHeight.value,
     () => session.exploreActiveCaseId.value,
     () => session.exploreWordLabel.value,
     () => session.exploreIpaLabel.value,
@@ -174,7 +197,7 @@ onBeforeUnmount(() => {
       v-if="!collapsed && !session.exploreUsesSourcePose.value && !session.exploreContrastAudio.value"
       class="muted entry-hint"
     >
-      当前为示例预览，试听文中发音可生成对应发音卡。
+      点击定制当前主题发音卡，或试听文中音标实时更新。
     </small>
     <div class="entry-cta-row">
       <button
@@ -185,7 +208,7 @@ onBeforeUnmount(() => {
       >
         <IconSvg name="grid" :size="12" />
         <span>定制并导出知乎发音卡</span>
-        <span class="mono muted entry-badge">{{ session.exploreMode.value === 'compare' ? '16:9' : '1:1' }}</span>
+        <span class="mono muted entry-badge">{{ cardRatioLabel }}</span>
       </button>
       <button
         type="button"

@@ -5,6 +5,7 @@ from dataclasses import dataclass
 from hashlib import file_digest
 from http.client import HTTPException
 from importlib.util import find_spec
+import ipaddress
 import os
 from pathlib import Path
 from shutil import disk_usage, rmtree
@@ -12,7 +13,8 @@ from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 from time import monotonic
 from typing import Any, Callable
-from urllib.request import Request, urlopen
+from urllib.parse import urlparse
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
 
 import asr_models
 from asr_models import DEFAULT_MODEL, MODELS, ModelFiles, cache_root, model_dir
@@ -56,9 +58,23 @@ def _detect_region() -> str:
         return "global"
 
 
+def _validate_download_host(raw: str) -> str:
+    parsed = urlparse(raw)
+    scheme = (parsed.scheme or "").lower()
+    host = (parsed.hostname or "").lower()
+    if parsed.username or parsed.password or not host:
+        raise ValueError("VOCALCUT_ASR_DOWNLOAD_HOST 须为合法的 HTTP(S) 主机地址且不得包含凭据")
+    if scheme == "https":
+        return raw
+    if scheme == "http" and host in ("127.0.0.1", "localhost", "::1"):
+        return raw
+    raise ValueError("VOCALCUT_ASR_DOWNLOAD_HOST 仅允许 https:// 或本机回环 http:// 地址")
+
+
 def _download_sources() -> tuple[str, tuple[DownloadSource, ...]]:
     override = os.environ.get("VOCALCUT_ASR_DOWNLOAD_HOST", "").strip().rstrip("/")
     if override:
+        override = _validate_download_host(override)
         kind = "modelscope" if "modelscope.cn" in override.lower() else "hf"
         return ("custom", (DownloadSource("custom", "指定下载源", kind, override),))
 
@@ -76,11 +92,45 @@ def _check_onnx_runtime() -> None:
         raise RuntimeError("本地 ONNX 推理运行库缺失，请检查应用运行环境")
 
 
+def _is_loopback_host(host: str) -> bool:
+    return host in ("127.0.0.1", "localhost", "::1")
+
+
+def _is_private_or_local_ip(host: str) -> bool:
+    if _is_loopback_host(host):
+        return True
+    try:
+        ip = ipaddress.ip_address(host.strip("[]"))
+        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+    except ValueError:
+        return False
+
+
+class _SafeDownloadRedirectHandler(HTTPRedirectHandler):
+    def __init__(self, allow_loopback: bool) -> None:
+        super().__init__()
+        self._allow_loopback = allow_loopback
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):  # type: ignore[override]
+        parsed = urlparse(newurl)
+        scheme = (parsed.scheme or "").lower()
+        host = (parsed.hostname or "").lower()
+        if parsed.username or parsed.password or not host:
+            raise ValueError("下载重定向目标不合法")
+        if self._allow_loopback and _is_loopback_host(host) and scheme in ("http", "https"):
+            return super().redirect_request(req, fp, code, msg, headers, newurl)
+        if scheme != "https" or _is_private_or_local_ip(host):
+            raise ValueError(f"拒绝不安全的下载重定向目标: {scheme}://{host}")
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _fetch_file(url: str, target: Path, max_bytes: int, progress: Callable[[int], None]) -> None:
     deadline = monotonic() + 7200
     total = 0
+    initial_host = (urlparse(url).hostname or "").lower()
+    opener = build_opener(_SafeDownloadRedirectHandler(allow_loopback=_is_loopback_host(initial_host)))
     req = Request(url, headers={"User-Agent": USER_AGENT})
-    with urlopen(req, timeout=20) as response, target.open("wb") as stream:
+    with opener.open(req, timeout=20) as response, target.open("wb") as stream:
         while chunk := response.read(256 * 1024):
             total += len(chunk)
             if total > max_bytes or monotonic() > deadline:

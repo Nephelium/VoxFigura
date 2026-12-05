@@ -3,6 +3,9 @@ import type { StageAudioTrack } from '@/components/studio/nle-timeline';
 import type { Instrument } from '@/components/studio/instrument-voices';
 import type { InstrumentRegion } from '@/components/studio/arranger-audio';
 import type { Clip, TextGridDocument } from '@vocalcut/core';
+import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
+import type { LexiconLang, UserLexiconEntry } from './user-lexicon';
+import type { ManagedDictionaryKind } from './dictionary-registry';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 export const arrangerReturn = ref<{clipId:string;partId:string}|null>(null);
@@ -33,6 +36,54 @@ export function sendTextToSynthesis(handoff: PendingSynthesisHandoff): void {
   pendingSynthesisText.value = { ...handoff };
   const store = useWorkbenchStore();
   store.researchTab.value = 'main';
+  store.setWorkspace('research');
+}
+
+export interface DictionaryEntryEditTarget {
+  sourceId: string;
+  sourceName: string;
+  sourceKind: ManagedDictionaryKind;
+  rowId: string;
+  word: string;
+  ipa: string;
+  tone?: string;
+  note?: string;
+  language?: LexiconLang;
+  standard?: string;
+  syllableIndex?: number;
+  syllableCount?: number;
+  dialectProfile?: SavedDialect;
+  entry?: UserLexiconEntry;
+  dialectEntry?: DialectLexiconEntry;
+}
+
+export const pendingDictionaryEntryHandoff = shallowRef<DictionaryEntryEditTarget | null>(null);
+export const activeDictionaryEntryTarget = shallowRef<DictionaryEntryEditTarget | null>(null);
+
+export function sendDictionaryEntryToSynthesis(target: DictionaryEntryEditTarget): void {
+  const cloned: DictionaryEntryEditTarget = {
+    ...target,
+    dialectProfile: target.dialectProfile ? JSON.parse(JSON.stringify(target.dialectProfile)) : undefined,
+    entry: target.entry ? JSON.parse(JSON.stringify(target.entry)) : undefined,
+    dialectEntry: target.dialectEntry ? JSON.parse(JSON.stringify(target.dialectEntry)) : undefined,
+  };
+  pendingDictionaryEntryHandoff.value = cloned;
+  activeDictionaryEntryTarget.value = cloned;
+  const store = useWorkbenchStore();
+  store.researchTab.value = 'main';
+  store.setWorkspace('research');
+}
+
+export function openPronunciationDictionaryManager(dictionaryId?: string): void {
+  if (dictionaryId) {
+    try {
+      localStorage.setItem('vocalcut.pronunciation.active', dictionaryId);
+    } catch {
+      // Ignore storage failures when switching workspace tab.
+    }
+  }
+  const store = useWorkbenchStore();
+  store.researchTab.value = 'dialect';
   store.setWorkspace('research');
 }
 

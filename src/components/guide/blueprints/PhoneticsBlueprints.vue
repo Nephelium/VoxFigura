@@ -367,9 +367,6 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('tract-live')"
           >
             <span class="bp-badge">5</span>
-            <span class="btn xs"><IconSvg name="play" :size="8" />/V/ 1s</span>
-            <span class="btn xs">/Ca/</span>
-            <span class="btn xs">/aCa/</span>
             <div class="seg bp-seg">
               <span class="bp-seg-item is-on">浊</span>
               <span class="bp-seg-item">清</span>

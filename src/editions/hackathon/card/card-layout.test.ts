@@ -63,7 +63,7 @@ describe('Zhihu Pronunciation Card Split-Tree & Author Credit', () => {
     expect([dualAxis.rows, dualAxis.columns, dualAxis.positions.length]).toEqual([4, 16, 64]);
   });
 
-  it('defaults to 1:1 (1080x1080) in single mode and 16:9 (1920x1080) in compare mode', async () => {
+  it('defaults to 1:1 (1080x1080) in both single and compare modes', async () => {
     session.exploreCardAutoRatio.value = true;
     session.exploreMode.value = 'single';
     await Promise.resolve();
@@ -71,7 +71,7 @@ describe('Zhihu Pronunciation Card Split-Tree & Author Credit', () => {
 
     session.exploreMode.value = 'compare';
     await Promise.resolve();
-    expect([session.exploreCardWidth.value, session.exploreCardHeight.value]).toEqual([1920, 1080]);
+    expect([session.exploreCardWidth.value, session.exploreCardHeight.value]).toEqual([1080, 1080]);
   });
 
   it('formats official Zhihu watermark signature without spaces and never leaks brand watermark', () => {

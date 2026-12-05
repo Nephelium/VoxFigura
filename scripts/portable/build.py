@@ -85,6 +85,7 @@ FORBIDDEN_CONTEST_SERVER_FILES = frozenset({
     "server/repo-knowledge.mjs",
     "server/zhihu-cli.mjs",
     "server/zhihu-author-defaults.mjs",
+    "server/zhihu-oauth.mjs",
 })
 def server_files(edition: str) -> frozenset[str]:
     if edition == "hackathon":

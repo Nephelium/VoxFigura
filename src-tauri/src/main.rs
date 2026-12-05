@@ -63,6 +63,7 @@ fn open_external_url(url: String) -> Result<(), String> {
                     | "zhuanlan.zhihu.com"
                     | "developer.zhihu.com"
                     | "oauth.zhihu.com"
+                    | "openapi.zhihu.com"
             )
         )
         || !parsed.username().is_empty()
@@ -530,6 +531,16 @@ fn parse_lock_prefix(name: &str) -> Option<&str> {
     }
 }
 
+fn try_acquire_lock(lock_path: &Path) -> Option<File> {
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .write(true)
+        .share_mode(0)
+        .open(lock_path)
+        .ok()
+}
+
 fn is_lock_held(lock_path: &Path) -> bool {
     match fs::symlink_metadata(lock_path) {
         Ok(m) if m.is_file() && !m.file_type().is_symlink() => {}
@@ -693,16 +704,24 @@ fn run_startup_cache_maintenance(bundle: &PreparedBundle) {
                 }
             } else if let Some(prefix) = parse_incomplete_prefix(&name) {
                 let lock = root.join(format!("{prefix}.lock"));
-                if !is_lock_held(&lock) {
+                if let Some(guard) = try_acquire_lock(&lock) {
                     let _ = if meta.is_dir() {
                         fs::remove_dir_all(&path)
                     } else {
                         fs::remove_file(&path)
                     };
+                    drop(guard);
                     try_remove_unlocked_lock(&lock);
                 }
             } else if meta.is_dir() && is_temp_unpack_name(&name) {
-                let _ = fs::remove_dir_all(&path);
+                let sibling_lock = root.join(format!("{name}.lock"));
+                if let Some(guard) = try_acquire_lock(&sibling_lock) {
+                    if !is_lock_held(&path.join(".extracting.lock")) {
+                        let _ = fs::remove_dir_all(&path);
+                    }
+                    drop(guard);
+                    try_remove_unlocked_lock(&sibling_lock);
+                }
             }
         }
     }
@@ -710,11 +729,12 @@ fn run_startup_cache_maintenance(bundle: &PreparedBundle) {
     stale_versions.sort_by(|a, b| b.3.cmp(&a.3));
     for (root, path, name, _) in stale_versions.into_iter().skip(keep_extra_stale) {
         let lock = root.join(format!("{name}.lock"));
-        if is_lock_held(&lock) {
-            continue;
-        }
-        if fs::remove_dir_all(&path).is_ok() {
-            try_remove_unlocked_lock(&lock);
+        if let Some(guard) = try_acquire_lock(&lock) {
+            let removed = fs::remove_dir_all(&path).is_ok();
+            drop(guard);
+            if removed {
+                try_remove_unlocked_lock(&lock);
+            }
         }
     }
 
@@ -769,7 +789,11 @@ fn prepare_bundle(mut on_status: impl FnMut(&str)) -> Result<PreparedBundle, Str
     }
 
     on_status("首次启动，正在校验并解压本地声道运行环境与模型…");
-    let scratch = root.join(format!(".u-{}", unique_suffix()));
+    let scratch_name = format!(".u-{}", unique_suffix());
+    let scratch_lock_path = root.join(format!("{scratch_name}.lock"));
+    // Acquire sibling exclusive lock BEFORE creating `.u-*` so concurrent cache cleaners cannot race it.
+    let scratch_lock = acquire_lock(&scratch_lock_path)?;
+    let scratch = root.join(&scratch_name);
     fs::create_dir_all(&scratch).map_err(|e| format!("无法创建临时解压目录: {e}"))?;
 
     let result = (|| -> Result<PathBuf, String> {
@@ -822,6 +846,8 @@ fn prepare_bundle(mut on_status: impl FnMut(&str)) -> Result<PreparedBundle, Str
     })();
 
     let _ = fs::remove_dir_all(&scratch);
+    drop(scratch_lock);
+    let _ = fs::remove_file(&scratch_lock_path);
     result.map(|dir| PreparedBundle {
         app_dir: dir,
         cache_root: root,

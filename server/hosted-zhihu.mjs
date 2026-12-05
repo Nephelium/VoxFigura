@@ -1,9 +1,11 @@
 import http from 'node:http';
 import { handleContestRequest } from './contest-routes.mjs';
 import { sendJson } from './proxy.mjs';
+import { hasAuthorizedOAuthSession } from './zhihu-oauth.mjs';
 
 // Public website surface. The desktop engine, file access, encoding and local
 // credentials belong to the local application, outside of this HTTP service.
+process.env.VOCALCUT_DISABLE_LOCAL_ZHIHU_CLI = '1';
 const DEFAULT_ORIGINS = 'https://www.phonetictoolbox.com,https://phonetictoolbox.com';
 const allowedOrigins = new Set(
   (process.env.HOSTED_ORIGINS || DEFAULT_ORIGINS)
@@ -16,6 +18,13 @@ const routes = new Map([
   ['search', ['GET']], ['profile', ['GET']], ['random', ['GET', 'POST']],
   ['hot', ['GET']], ['recommendations', ['GET']], ['answers', ['GET']],
   ['content-detail', ['GET']], ['zhida', ['POST']], ['quota', ['GET']],
+  ['oauth/status', ['GET']], ['oauth/login', ['GET']], ['oauth/callback', ['GET']],
+  ['oauth/logout', ['POST']], ['oauth/user-data', ['GET']],
+]);
+// Explicit allowlist of routes that may use the hosted server Access Secret for an OAuth-authenticated user.
+// Excludes `quota` (server secret telemetry) and `zhida` (requires caller's personal BYOK Access Secret).
+const oauthServerEligibleRoutes = new Set([
+  'search', 'random', 'hot', 'recommendations', 'answers', 'content-detail',
 ]);
 
 function extractZhihuRouteName(pathname) {
@@ -41,11 +50,35 @@ const server = http.createServer(async (req, res) => {
     }
     const reqOrigin = req.headers.origin;
     const fetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
-    // Exempt future OAuth redirect callback (`oauth/callback`) from cross-site block when integrated.
-    const isOAuthCallback = req.method === 'GET' && name === 'oauth/callback';
+    const fetchMode = String(req.headers['sec-fetch-mode'] || '').trim().toLowerCase();
+    const fetchDest = String(req.headers['sec-fetch-dest'] || '').trim().toLowerCase();
+    const isTopLevelNav = (!fetchMode || fetchMode === 'navigate') && (!fetchDest || fetchDest === 'document');
+    let trustedCrossSiteLoginReferer = false;
+    if (name === 'oauth/login' && fetchSite === 'cross-site') {
+      const rawRef = String(req.headers.referer || '').trim();
+      if (rawRef) {
+        try {
+          const refOrigin = new URL(rawRef).origin;
+          const refHost = new URL(rawRef).hostname.toLowerCase();
+          trustedCrossSiteLoginReferer =
+            allowedOrigins.has(refOrigin) ||
+            refHost.endsWith('.github.io') ||
+            refHost === 'localhost' ||
+            refHost === '127.0.0.1';
+        } catch {
+          trustedCrossSiteLoginReferer = false;
+        }
+      }
+    }
+    // Exempt OAuth top-level document navigations: callback from Zhihu, and login only from trusted frontend referers when cross-site.
+    const isOAuthNavigation =
+      req.method === 'GET' &&
+      isTopLevelNav &&
+      (name === 'oauth/callback' || (name === 'oauth/login' && (fetchSite !== 'cross-site' || trustedCrossSiteLoginReferer)));
+    const isOAuthRoute = name.startsWith('oauth/');
     if (
-      (!isOAuthCallback && reqOrigin && !allowedOrigins.has(reqOrigin)) ||
-      (!isOAuthCallback && fetchSite === 'cross-site')
+      (reqOrigin && !allowedOrigins.has(reqOrigin)) ||
+      (!isOAuthNavigation && fetchSite === 'cross-site')
     ) {
       return sendJson(res, 403, { ok: false, code: 'ORIGIN_DENIED' });
     }
@@ -55,7 +88,9 @@ const server = http.createServer(async (req, res) => {
         return sendJson(res, 415, { ok: false, code: 'UNSUPPORTED_MEDIA_TYPE' });
       }
     }
-    if (name !== 'profile' && !isOAuthCallback && !req.headers['x-zhihu-byok-secret']?.trim()) {
+    const hasOAuthWithServerSecret = hasAuthorizedOAuthSession(req) && Boolean(String(process.env.ZHIHU_ACCESS_SECRET || '').trim());
+    const allowServerSecretViaOAuth = hasOAuthWithServerSecret && oauthServerEligibleRoutes.has(name);
+    if (name !== 'profile' && !isOAuthRoute && !allowServerSecretViaOAuth && !req.headers['x-zhihu-byok-secret']?.trim()) {
       return sendJson(res, name === 'zhida' ? 401 : 200, { ok: false, code: 'NO_SECRET', hint: '请先填写本人的知乎 Access Secret。' });
     }
     if (url.pathname.startsWith('/voxfigura/app/api/zhihu/')) {

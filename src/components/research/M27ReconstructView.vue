@@ -214,11 +214,11 @@ const staticWebRealtime = __APP_STATIC_WEB__;
 const liveActive = ref(false);
 const liveStarting = ref(false);
 const liveTractGeometry = ref(true);
-const liveHead3D = ref(false);
+const liveHead3D = ref(true);
 const liveCameraEnabled = ref(true);
 const liveCameraId = ref('');
 const liveUseTimbreModel = ref(true);
-const liveSynthAudio = ref(!__APP_STATIC_WEB__);
+const liveSynthAudio = ref(true);
 const liveDelayStorageKey = 'vocalcut.reconstruction.liveDelayTargetMs';
 function readLiveDelayTarget(): RealtimeDelayTargetMs {
   try {
@@ -4031,7 +4031,11 @@ onBeforeUnmount(() => {
                 @update:model-value="(v) => (liveDelayTargetMs = Number(v) as RealtimeDelayTargetMs)"
               />
             </label>
-            <small id="m27-live-delay-tip" class="live-rt-tip muted">默认目标 0.7 秒。实际延迟以运行中的「监听延迟」为准。</small>
+            <small id="m27-live-delay-tip" class="live-rt-tip muted">
+              {{ staticWebRealtime
+                ? '网页默认 1.5 秒分块以兼顾流畅度与音质；调大至 2.0 秒可进一步减少切块与重缓冲。'
+                : '默认目标 0.8 秒（可调 0.7–2.0 秒分块）；更大窗口可减少切块边界并提升连贯度。' }}
+            </small>
           </div>
           <button
             type="button"
@@ -4072,7 +4076,7 @@ onBeforeUnmount(() => {
             </span>
           </div>
           <small v-else class="live-rt-tip muted">
-            <template v-if="staticWebRealtime">网页默认实时显示轨迹和声道轮廓。启用合成监听后，实际延迟、重缓冲和跳过输入取决于设备负载。</template>
+            <template v-if="staticWebRealtime">纯网页版支持在浏览器内实时追踪声道轨迹与轮廓；启用合成监听后，实际延迟与滑窗节奏取决于当前设备负载。</template>
             <template v-else>纯 ONNX 本地滑窗推理；开启实时音频建议佩戴耳机防回声。默认停止后不留存录音，需要载入语谱图时请勾选「保留实时录音」。</template>
           </small>
           <small v-if="liveError" class="live-rt-err" role="alert">{{ liveError }}</small>

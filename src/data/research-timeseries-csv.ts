@@ -112,6 +112,7 @@ export interface AnnotationTimeSeriesOptions {
   fallbackLipWidth?: number;
   fallbackLarynxHeight?: number;
   pointsPerSegment?: number;
+  synthMode?: 'neural' | 'physical';
 }
 
 export function annotationExportPlan(opts: Omit<AnnotationTimeSeriesOptions, 'mode'>) {
@@ -138,7 +139,7 @@ export function annotationExportPlan(opts: Omit<AnnotationTimeSeriesOptions, 'mo
       releaseTract: defaultTract19,
       lipWidth: opts.fallbackLipWidth ?? 1.0,
       larynxHeight: opts.fallbackLarynxHeight ?? 0.0,
-    }, opts.reference, undefined, opts.speakerBaseF0Hz,
+    }, opts.reference, undefined, opts.speakerBaseF0Hz, opts.synthMode,
   );
 }
 
@@ -346,6 +347,30 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
   if (rangeError) return { ok: false, hint: rangeError };
   const { sylTier: wordTier, phoneTier } = alignmentTiers(opts.textGrid);
   const animFrames = (opts.anim as unknown as { frames?: Array<Record<string, unknown>> } | null)?.frames ?? [];
+  const animFps = typeof opts.anim?.fps === 'number' && opts.anim.fps > 0 ? opts.anim.fps : 50;
+
+  const findAnimFrameAt = (tSec: number): Record<string, unknown> | undefined => {
+    if (!animFrames.length) return undefined;
+    const firstT = animFrames[0]?.t;
+    if (typeof firstT === 'number' && Number.isFinite(firstT)) {
+      let lo = 0;
+      let hi = animFrames.length - 1;
+      while (lo < hi) {
+        const mid = (lo + hi) >> 1;
+        const mt = Number(animFrames[mid]?.t ?? mid / animFps);
+        if (mt < tSec) lo = mid + 1;
+        else hi = mid;
+      }
+      if (lo > 0) {
+        const tCur = Number(animFrames[lo]?.t ?? lo / animFps);
+        const tPrev = Number(animFrames[lo - 1]?.t ?? (lo - 1) / animFps);
+        if (Math.abs(tSec - tPrev) < Math.abs(tCur - tSec)) return animFrames[lo - 1];
+      }
+      return animFrames[lo];
+    }
+    const idx = Math.min(animFrames.length - 1, Math.max(0, Math.round(tSec * animFps)));
+    return animFrames[idx];
+  };
 
   const findInterval = (intervals: readonly TextGridInterval[] | undefined, tSec: number) => {
     if (!intervals?.length) return undefined;
@@ -359,9 +384,11 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
   const appendAtTimeSec = (tSec: number, explicitPhone?: { iv: TextGridInterval; idx: number }, explicitUPhone?: number) => {
     const framePos = Math.max(0, Math.min(rows50HzPa.length - 1, tSec * 50));
     const row27 = interpolateVector(rows50HzPa, framePos);
+    const af = findAnimFrameAt(tSec);
     const tract19 = Array<number>(19).fill(0);
-    tract19[14] = JD2_NEUTRAL_ROOT[0];
-    tract19[15] = JD2_NEUTRAL_ROOT[1];
+    const lmArr = Array.isArray(af?.lm) ? (af.lm as number[]) : null;
+    tract19[14] = lmArr && Number.isFinite(lmArr[6]) ? lmArr[6] : JD2_NEUTRAL_ROOT[0];
+    tract19[15] = lmArr && Number.isFinite(lmArr[7]) ? lmArr[7] : JD2_NEUTRAL_ROOT[1];
     M27_TRACT17_TO_19_INDEX.forEach((col19, idx17) => {
       tract19[col19] = row27[idx17] ?? 0;
     });
@@ -387,8 +414,6 @@ export function buildM27ReconstructionTimeSeriesCsv(opts: M27TimeSeriesOptions):
         ? Math.max(0, Math.min(1, (tSec - pHit.iv.xmin) / Math.max(1e-6, pHit.iv.xmax - pHit.iv.xmin)))
         : null;
 
-    const animIdx = Math.min(animFrames.length - 1, Math.max(0, Math.round(framePos)));
-    const af = animFrames[animIdx];
     const amin = typeof af?.amin_cm2 === 'number' ? af.amin_cm2 : typeof af?.oral_min_area_cm2 === 'number' ? af.oral_min_area_cm2 : null;
     const fArr = Array.isArray(af?.formants_hz) ? (af.formants_hz as number[]) : null;
 

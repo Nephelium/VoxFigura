@@ -7,7 +7,7 @@ import {
   type SegmentAnchor,
   type StopTiming,
 } from '@vocalcut/core';
-import { nasalPoseIpa, phoneTraits } from './ipa-segments';
+import { nasalPoseIpa, phoneTraits, splitDiphthongParts } from './ipa-segments';
 
 export const speechDurationScale = { slow: 1.7, medium: 1, fast: 0.58 } as const;
 export type SpeechRate = keyof typeof speechDurationScale;
@@ -214,11 +214,30 @@ export function speechPhoneDurations(
     const first = phone.base[0] ?? '';
     let durationMs = 100;
     if (phone.vowel && !phone.nonSyllabic) {
-      durationMs = /^[əɐɘɵɚ]/u.test(first) ? 130
-        : /^[iyɨʉɯuɪʏʊ]/u.test(first) ? 165
-        : /^[aɑɒæɶ]/u.test(first) ? 220 : 185;
-      if (Array.from(phone.base).length > 1 && !/[˞]/u.test(phones[index])) durationMs += 28;
-      if (right && !right.vowel && lastVowel > index + 1) durationMs *= 0.72;
+      const dipParts = splitDiphthongParts(phones[index]);
+      if (dipParts.length >= 2) {
+        const sumMs = dipParts.reduce((acc, part) => {
+          const pt = phoneTraits(part);
+          const f = pt.base[0] ?? '';
+          const baseMs = pt.nonSyllabic
+            ? 115
+            : /^[əɐɘɵɚ]/u.test(f)
+              ? 130
+              : /^[iyɨʉɯuɪʏʊ]/u.test(f)
+                ? 165
+                : /^[aɑɒæɶ]/u.test(f)
+                  ? 220
+                  : 185;
+          return acc + baseMs * pt.lengthScale;
+        }, 0);
+        durationMs = Math.round(sumMs * 0.85);
+      } else {
+        durationMs = /^[əɐɘɵɚ]/u.test(first) ? 130
+          : /^[iyɨʉɯuɪʏʊ]/u.test(first) ? 165
+          : /^[aɑɒæɶ]/u.test(first) ? 220 : 185;
+        if (Array.from(phone.base).length > 1 && !/[˞]/u.test(phones[index])) durationMs += 28;
+        if (right && !right.vowel && lastVowel > index + 1) durationMs *= 0.72;
+      }
     } else if (phone.stop) {
       if (phone.unreleased) durationMs = intervocalic ? 69 : 43;
       else if (phone.affricate) {

@@ -653,4 +653,157 @@ describe('VocalCut Core Kernel Tests', () => {
     const status = await transport.probeBackend();
     expect(status.backend).toBe('prewarm-fallback');
   });
+
+  it('10. CommandBus 严格校验 lambda_per_s、trim 整数范围、clip.delete 轨索引清理与 subtitle.style color_jitter', () => {
+    const project = makeStarterProject();
+    const bus = new CommandBus(project);
+
+    // f0.set_targets allows lambda_per_s up to 120 and rejects > 120
+    const okLambda = bus.execute({
+      op: 'f0.set_targets',
+      args: {
+        targets: [{ syllable_id: 'sy_0001', m_st_per_s: 2, b_end_st: 0, lambda_per_s: 120 }],
+      },
+    });
+    expect(okLambda.ok).toBe(true);
+    const badLambda = bus.execute({
+      op: 'f0.set_targets',
+      args: {
+        targets: [{ syllable_id: 'sy_0001', m_st_per_s: 2, b_end_st: 0, lambda_per_s: 121 }],
+      },
+    });
+    expect(badLambda.ok).toBe(false);
+
+    // subtitle.style preserves color_jitter on a subtitle visual layer
+    const addSub = bus.execute({
+      op: 'visual.add_layer',
+      args: { layer: { id: 'sub_1', kind: 'subtitle', visible: true, z: 10 } },
+    });
+    expect(addSub.ok).toBe(true);
+    const styleRes = bus.execute({
+      op: 'subtitle.style',
+      args: { layer_id: 'sub_1', font_size_px: 42, color_jitter: 0.35 },
+    });
+    expect(styleRes.ok).toBe(true);
+    expect(bus.getProject().layers.sub_1?.style?.color_jitter).toBe(0.35);
+
+    // clip.edit trim & move reject non-integer bounds; phonation.set_anchors rejects float t_smp and accepts up to 600s;
+    // f0.draw rejects negative transition_ms; visual.set_keys rejects prototype pollution keys
+    const badTrim = bus.execute({
+      op: 'clip.edit',
+      args: { clip_id: 'cl_v1', action: 'trim', start_smp: 12.5, end_smp: 24000 },
+    });
+    expect(badTrim.ok).toBe(false);
+    expect(bus.execute({ op: 'clip.edit', args: { clip_id: 'cl_v1', action: 'move', to_smp: 10.5 } }).ok).toBe(false);
+    expect(
+      bus.execute({
+        op: 'phonation.set_anchors',
+        args: { anchors: [{ id: 'a_float', t_smp: 12.5, regime: 'modal', blend: 1 }] },
+      }).ok,
+    ).toBe(false);
+    expect(
+      bus.execute({
+        op: 'phonation.set_anchors',
+        args: { anchors: [{ id: 'a_long', t_smp: SAMPLE_RATE_HZ * 120, regime: 'breathy', blend: 0.7 }] },
+      }).ok,
+    ).toBe(true);
+    expect(
+      bus.execute({
+        op: 'f0.draw',
+        args: {
+          mode: 'pin',
+          transition_ms: -5,
+          points: [{ t_smp: 0, f0_hz: 200 }, { t_smp: 4800, f0_hz: 220 }],
+        },
+      }).ok,
+    ).toBe(false);
+    expect(
+      bus.execute({
+        op: 'visual.set_keys',
+        args: { layer_id: 'sub_1', prop: '__proto__', keys: [] },
+      }).ok,
+    ).toBe(false);
+
+    // clip.edit delete cleans both project.clip_order and tracks[*].clip_order
+    const delRes = bus.execute({
+      op: 'clip.edit',
+      args: { clip_id: 'cl_v1', action: 'delete' },
+    });
+    expect(delRes.ok).toBe(true);
+    expect(bus.getProject().clip_order).not.toContain('cl_v1');
+    expect(bus.getProject().tracks.tr_art.clip_order).not.toContain('cl_v1');
+  });
+
+  it('11. retime() scales nucleus and coda nasal/sonorants proportionally while preserving onset until the 50% rhyme knee', () => {
+    const project = makeStarterProject();
+    const s = 48; // samples per ms at 48 kHz
+    const clip = project.clips.cl_v1;
+    const syl = clip.syllables.sy_0001;
+    syl.text = 'tan';
+    syl.ipa = ['t', 'a', 'n'];
+    syl.nucleus_index = 1;
+    syl.start_smp = 0;
+    syl.end_smp = 360 * s;
+    syl.segments = [
+      { id: 'sg_t', ipa: 't', role: 'onset', start_smp: 0, end_smp: 80 * s, voiced: false, elastic: false },
+      { id: 'sg_a', ipa: 'a', role: 'nucleus', start_smp: 80 * s, end_smp: 240 * s, voiced: true, elastic: true },
+      { id: 'sg_n', ipa: 'n', role: 'coda', start_smp: 240 * s, end_smp: 360 * s, voiced: true, elastic: true },
+    ];
+    clip.syllables.sy_0002.start_smp = 360 * s;
+    clip.syllables.sy_0002.end_smp = 720 * s;
+
+    // Stretch whole syllable 360 ms -> 500 ms: onset stays 80 ms, a (160) & n (120) scale proportionally 4:3 to 240 + 180 ms
+    const stretched = retime(clip, {
+      clip_id: 'cl_v1',
+      syllable_id: 'sy_0001',
+      new_start_smp: 0,
+      new_end_smp: 500 * s,
+    });
+    expect(stretched.ok).toBe(true);
+    if (!stretched.ok) throw new Error(stretched.error.hint);
+    const stSegs = stretched.value.clip.syllables.sy_0001.segments;
+    expect(stSegs.map((seg) => seg.end_smp - seg.start_smp)).toEqual([80 * s, 240 * s, 180 * s]);
+    expect(stretched.value.warnings).toEqual([]);
+
+    // Moderate shrink 360 ms -> 260 ms (above 80 + 80 + 60 = 220 ms knee): onset stays 80 ms, a & n scale 4:3 (~102.86 ms & ~77.14 ms)
+    const shrunk = retime(clip, {
+      clip_id: 'cl_v1',
+      syllable_id: 'sy_0001',
+      new_start_smp: 0,
+      new_end_smp: 260 * s,
+    });
+    expect(shrunk.ok).toBe(true);
+    if (!shrunk.ok) throw new Error(shrunk.error.hint);
+    const shSegs = shrunk.value.clip.syllables.sy_0001.segments;
+    const shDurs = shSegs.map((seg) => seg.end_smp - seg.start_smp);
+    expect(shDurs[0]).toBe(80 * s);
+    expect(shDurs.reduce((acc, d) => acc + d, 0)).toBe(260 * s);
+    expect(Math.abs(shDurs[1] / shDurs[2] - 4 / 3)).toBeLessThan(0.01);
+
+    // Tight shrink 360 ms -> 180 ms (below 220 ms knee): smoothly compresses t, a, n together instead of crushing a
+    const tight = retime(clip, {
+      clip_id: 'cl_v1',
+      syllable_id: 'sy_0001',
+      new_start_smp: 0,
+      new_end_smp: 180 * s,
+    });
+    expect(tight.ok).toBe(true);
+    if (!tight.ok) throw new Error(tight.error.hint);
+    const tiDurs = tight.value.clip.syllables.sy_0001.segments.map((seg) => seg.end_smp - seg.start_smp);
+    expect(tiDurs.reduce((acc, d) => acc + d, 0)).toBe(180 * s);
+    expect(tiDurs[0]).toBeLessThan(80 * s);
+    expect(tiDurs[1]).toBeGreaterThan(50 * s);
+    expect(tiDurs[2]).toBeGreaterThan(35 * s);
+    expect(tight.value.warnings.length).toBeGreaterThan(0);
+
+    // Below rigid floor (15 + 20 + 20 = 55 ms) must reject with rigid_floor
+    const tooShort = retime(clip, {
+      clip_id: 'cl_v1',
+      syllable_id: 'sy_0001',
+      new_start_smp: 0,
+      new_end_smp: 40 * s,
+    });
+    expect(tooShort.ok).toBe(false);
+    if (!tooShort.ok) expect(tooShort.error.code).toBe('rigid_floor');
+  });
 });

@@ -1705,10 +1705,15 @@ function reportReady(): void {
 
 onMounted(async () => {
   try {
-    cameraList.value = await listCameraDevices();
+    cameraList.value = await listCameraDevices().catch(() => []);
     if (disposed) return;
     await initThreeStage();
     await syncCameraCapture();
+  } catch (err) {
+    if (!disposed) {
+      cameraNotice.value = err instanceof Error ? err.message : '三维透视视口初始化失败，请确认浏览器已启用 WebGL';
+      if (cameraStatus.value === 'starting') cameraStatus.value = 'fallback';
+    }
   } finally {
     if (cameraStatus.value !== 'starting') reportReady();
   }

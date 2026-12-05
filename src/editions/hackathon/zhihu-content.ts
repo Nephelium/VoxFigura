@@ -1,4 +1,5 @@
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
+import { parseVoqsScopedText } from '@/data/voqs-parser';
 import { findMathSpans, makeMathElement, preserveZhihuEquations } from './explore-math';
 import { readZhihuAuthorIdentity, type ZhihuAuthorIdentity } from './zhihu-author-identity.mjs';
 
@@ -101,11 +102,18 @@ export type SourceSound = { start: number; text: string; ipa: string; inferred?:
 export type ModelSound = { quote: string; ipa: string };
 
 const ipaBody = /^[\p{Script=Latin}\p{M}ɐ-ʯʰ-˿꜒-ꜟʘǀǁǂǃβθχᶿᵡ¹²³⁴⁵⁶⁷⁸⁹⁰0-9.·‿↗↘↑↓,|‖()\-–⁻→ \t]+$/u;
-const markedIpa = /\[([^\[\]\r\n]{1,120})\]|(?<![\w/:])\/\/([^/\r\n]{1,120})\/\/(?![\w/])|(?<![\w/:])\/([^/\r\n]{1,120})\/(?![\w/])/gu;
+const markedIpa = /\[([^\[\]\r\n]{1,240})\]|(?<![\w/:])\/\/([^/\r\n]{1,240})\/\/(?![\w/])|(?<![\w/:])\/([^/\r\n]{1,240})\/(?![\w/])/gu;
 // Standard IPA uses no Unicode uppercase letters (small capitals like ᴀ/ɪ/ɴ are category Ll);
 // rejecting uppercase letters & leading digits filters out GB/T 7714 tags ([J]/[D]/[M]/[A]/[C]),
 // acronyms ([PDF]/[F1]/[VOT]), Roman numerals ([I]/[IV]), and indexed notes ([1a]).
 const nonIpaAutoToken = /\p{Lu}|^[0-9]/u;
+
+export function stripVoqsTagsForPreview(raw: string): string {
+  const text = raw.trim();
+  if (!text.includes('{') && !text.includes('}')) return text;
+  const parsed = parseVoqsScopedText(`[${text}]`);
+  return parsed.plainText.replace(/[\[\]［］]/gu, ' ').replace(/\s+/g, ' ').trim();
+}
 
 /**
  * Normalize dialectology tone-sandhi notation (e.g. `si²¹³-³³ kan⁵⁵` -> `si³³ kan⁵⁵`)
@@ -121,11 +129,25 @@ export function normalizeSourceIpa(raw: string): string {
 }
 
 export function validIpa(ipa: string): boolean {
-  if (!ipa || ipa.length > 120 || !ipaBody.test(ipa) || nonIpaAutoToken.test(ipa)) return false;
-  const normalized = normalizeSourceIpa(ipa);
+  if (!ipa || ipa.length > 240) return false;
+  let plain = ipa.trim();
+  if (plain.includes('{') || plain.includes('}')) {
+    if (!plain.includes('{') || !plain.includes('}')) return false;
+    try {
+      const parsed = parseVoqsScopedText(`[${plain}]`);
+      if (parsed.skippedSymbols.length > 0 || !parsed.chunks.some((c) => c.state !== null)) {
+        return false;
+      }
+      plain = parsed.plainText.replace(/[\[\]［］]/gu, ' ').replace(/\s+/g, ' ').trim();
+    } catch {
+      return false;
+    }
+  }
+  if (!plain || !ipaBody.test(plain) || nonIpaAutoToken.test(plain)) return false;
+  const normalized = normalizeSourceIpa(plain);
   if (!normalized) return false;
   const phones = splitIpaToPhonemes(normalized);
-  return phones.length > 0 && phones.length <= 40 &&
+  return phones.length > 0 && phones.length <= 80 &&
     phones.every(phone => /^[\p{Script=Latin}ɐ-ʯʘǀǁǂǃβθχ]/u.test(phone));
 }
 
@@ -143,7 +165,7 @@ export function readModelSounds(output: string, source: string): ModelSound[] {
     if (!item || typeof item.quote !== 'string' || typeof item.ipa !== 'string') continue;
     const quote = item.quote.trim();
     const ipa = item.ipa.trim().replace(/^(?:\[|\/{1,2})|(?:\]|\/{1,2})$/g, '').trim();
-    if (!quote || quote.length > 124 || !source.includes(quote) || !validIpa(ipa)) continue;
+    if (!quote || quote.length > 244 || !source.includes(quote) || !validIpa(ipa)) continue;
     // Keep an explicit transcription together even if a model quotes only one of its phones.
     if (!/^(?:\[|\/{1,2})/u.test(quote) && !outsideTranscriptions.some(part => part.includes(quote))) continue;
     if (!unique.has(quote)) unique.set(quote, { quote, ipa });
@@ -156,7 +178,7 @@ export function findSourceSounds(text: string): SourceSound[] {
   const found: SourceSound[] = [];
   for (const match of text.matchAll(markedIpa)) {
     const ipa = (match[1] ?? match[2] ?? match[3]).trim();
-    if (!nonIpaAutoToken.test(ipa) && validIpa(ipa)) found.push({ start: match.index, text: match[0], ipa });
+    if (validIpa(ipa)) found.push({ start: match.index, text: match[0], ipa });
   }
   return found;
 }

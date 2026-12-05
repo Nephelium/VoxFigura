@@ -38,7 +38,7 @@ const SECRET_PATTERNS = [
   {
     rule: 'env_secret',
     regex:
-      /\b(?:ZHIHU_ACCESS_SECRET|LLM_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY)\s*=\s*["']?(?!your_|replace_|example|<|\$\{|process\.env)([A-Za-z0-9_./+=-]{12,})["']?/,
+      /\b(?:ZHIHU_ACCESS_SECRET|ZHIHU_OAUTH_APP_KEY|LLM_API_KEY|OPENAI_API_KEY|DEEPSEEK_API_KEY)\s*=\s*["']?(?!your_|replace_|example|<|\$\{|process\.env)([A-Za-z0-9_./+=-]{12,})["']?/,
     message: 'Hardcoded secret assignment detected',
   },
 ];

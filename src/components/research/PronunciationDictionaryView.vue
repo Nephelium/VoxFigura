@@ -4,7 +4,8 @@ import CustomSelect, { type SelectOption } from '@/components/common/CustomSelec
 import IconSvg from '@/components/common/IconSvg.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
-import { mandarinDictionaryOptions, type DictionaryRow } from '@/data/pronunciation-dictionaries';
+import { ROUTED_LANGUAGE_LABELS } from '@/data/dictionary-registry';
+import { mandarinDictionaryOptions, sameDictionaryIpa, type DictionaryRow } from '@/data/pronunciation-dictionaries';
 import DialectStudioView from './DialectStudioView.vue';
 import { usePronunciationDictionaries } from './use-pronunciation-dictionaries';
 import { usePronunciationColumns } from './use-pronunciation-columns';
@@ -18,6 +19,9 @@ const {
   nameDialog, beginCreate, beginRename, submitName, copyDictionary, useSelectedBook,
   deletion, beginDelete, confirmDelete, exportDictionary,
   tableImport, importError, downloadImportExample, cancelTableImport, importFile, submitTableImport,
+  auditionState, playRowAudition, editRowInSynthesis, rowHasSavedProsody, clearDraftSavedProsody,
+  callAliasInput, directCallAliases, routedLanguages, callAliasConflict,
+  submitCallAlias, deleteCallAlias, removeLanguageAlias, restoreLanguageAliases,
 } = usePronunciationDictionaries();
 
 const tool = ref<InstanceType<typeof DialectStudioView>>();
@@ -51,10 +55,11 @@ const variantOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
   (draft.value?.row?.variants ?? []).map(variant => ({ value: variant, label: variant })),
 );
 
-const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'ipa'>> = [
+const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'yue' | 'ipa'>> = [
   { value: 'zh', label: '汉语' },
   { value: 'en', label: '英语' },
   { value: 'ja', label: '日语' },
+  { value: 'yue', label: '粤语' },
   { value: 'ipa', label: '直接 IPA' },
 ];
 
@@ -101,13 +106,56 @@ const editorHeading = computed(() => {
   return draft.value.row?.word || '编辑词条';
 });
 
-function activateRow(event: MouseEvent, row: DictionaryRow) {
+function activateRow(event: MouseEvent | KeyboardEvent, row: DictionaryRow) {
   const selection = window.getSelection();
-  if (event.detail && selection && !selection.isCollapsed &&
+  if (event instanceof MouseEvent && event.detail && selection && !selection.isCollapsed &&
     (event.currentTarget as HTMLElement).contains(selection.anchorNode)) return;
   openEntry(row);
   editorTab.value = 'entry';
 }
+
+function isRowAuditioning(rowId: string, mode: 'syllable' | 'flow'): boolean {
+  return auditionState.value?.rowId === rowId && auditionState.value?.mode === mode;
+}
+
+const activeDraftRow = computed<DictionaryRow | undefined>(() => {
+  const entry = draft.value;
+  if (!entry) return undefined;
+  const ipa = draftPreviewIpa.value || entry.ipa.trim();
+  if (!ipa) return entry.row;
+  const ipaChanged = Boolean(entry.row && !sameDictionaryIpa(ipa, entry.row.ipa));
+  const cleanTone = entry.tone.trim();
+  const baseRow = entry.row
+    ? {
+        ...entry.row,
+        ...(ipaChanged
+          ? {
+              entry: entry.row.entry
+                ? {
+                    ...entry.row.entry,
+                    ipaJoined: ipa,
+                    ipaPhones: [],
+                    entryProsody: undefined,
+                    f0Contour: undefined,
+                    segmentRatios: undefined,
+                    segmentPoses: undefined,
+                  }
+                : undefined,
+              dialectEntry: entry.row.dialectEntry
+                ? { ...entry.row.dialectEntry, ipa, prosody: undefined }
+                : undefined,
+            }
+          : {}),
+      }
+    : { id: 'draft', word: entry.word.trim() || '新词条', ipa };
+  return {
+    ...baseRow,
+    word: entry.word.trim() || entry.row?.word || '新词条',
+    ipa,
+    tone: cleanTone || undefined,
+    note: entry.note.trim() || undefined,
+  };
+});
 
 async function startCreate(kind: 'personal' | 'dialect') {
   if (nameDialog.value?.kind !== kind) beginCreate(kind);
@@ -229,17 +277,27 @@ function submitImportAndClose() {
           @search="!query && applySearch()" />
         <button class="btn xs" type="submit">搜索</button>
       </form>
-      <div class="pd-list-heading" aria-hidden="true"><span>字词</span><span>读音 IPA</span></div>
+      <div class="pd-list-heading" aria-hidden="true"><span>字词</span><span>读音 IPA</span><span class="pd-list-heading-actions">试听 / 合成</span></div>
       <div class="p-body pd-scroll pd-rows" :aria-busy="loading">
         <p v-if="loading" class="pd-empty muted" role="status">正在载入本地字典…</p>
         <p v-else-if="catalogError" class="pd-empty" role="alert">{{ catalogError }}</p>
         <p v-else-if="!visibleRows.length" class="pd-empty muted">{{ filteredKeys.length ? '本页没有可显示的读音' : '没有匹配的词条' }}</p>
-        <button v-for="row in visibleRows" :key="row.id" type="button" class="pd-row selectable"
-          :aria-pressed="draft?.row?.id === row.id" :class="{ selected: draft?.row?.id === row.id }"
-          @click="activateRow($event, row)">
+        <div
+          v-for="row in visibleRows"
+          :key="row.id"
+          role="button"
+          tabindex="0"
+          class="pd-row selectable"
+          :aria-pressed="draft?.row?.id === row.id"
+          :class="{ selected: draft?.row?.id === row.id }"
+          @click="activateRow($event, row)"
+          @keydown.enter.self.prevent="activateRow($event, row)"
+          @keydown.space.self.prevent="activateRow($event, row)"
+        >
           <span class="pd-row-word">
             <strong>{{ row.word }}</strong>
             <small v-if="row.entry?.syllableIndex !== undefined">第 {{ row.entry.syllableIndex + 1 }} 音节</small>
+            <small v-else-if="rowHasSavedProsody(row)" class="pd-prosody-flag" title="已保存基频趋势、时间比例等试听状态">已存韵律</small>
           </span>
           <span class="pd-row-pronunciation">
             <span class="ipa notranslate" translate="no">{{ row.ipa }}</span>
@@ -247,7 +305,40 @@ function submitImportAndClose() {
               {{ row.entry?.standard || row.tone || ((row.variants?.length ?? 0) + ' 种读音') }}
             </small>
           </span>
-        </button>
+          <span class="pd-row-actions" @click.stop>
+            <button
+              type="button"
+              class="btn xs pd-row-act"
+              :class="{ active: isRowAuditioning(row.id, 'syllable') }"
+              :title="isRowAuditioning(row.id, 'syllable') ? '停止试听' : '单音节试听（各音节一字一顿）'"
+              :aria-label="`单音节试听 ${row.word}`"
+              @click="playRowAudition(row, 'syllable', currentDialectDraft())"
+            >
+              <IconSvg :name="isRowAuditioning(row.id, 'syllable') ? 'stop' : 'play'" :size="10" />
+              <span>单音</span>
+            </button>
+            <button
+              type="button"
+              class="btn xs pd-row-act"
+              :class="{ active: isRowAuditioning(row.id, 'flow') }"
+              :title="isRowAuditioning(row.id, 'flow') ? '停止试听' : '语流试听（所有音节连贯读出）'"
+              :aria-label="`语流试听 ${row.word}`"
+              @click="playRowAudition(row, 'flow', currentDialectDraft())"
+            >
+              <IconSvg :name="isRowAuditioning(row.id, 'flow') ? 'stop' : 'volume'" :size="10" />
+              <span>语流</span>
+            </button>
+            <button
+              type="button"
+              class="btn xs icon-only pd-row-act"
+              title="跳转到语音合成页面编辑并可回存试听状态"
+              :aria-label="`在语音合成页面编辑 ${row.word}`"
+              @click="editRowInSynthesis(row, currentDialectDraft())"
+            >
+              <IconSvg name="external-link" :size="11" />
+            </button>
+          </span>
+        </div>
       </div>
       <footer class="pd-pagination">
         <button class="btn xs" type="button" :disabled="page === 0" @click="page--">上一页</button>
@@ -280,6 +371,48 @@ function submitImportAndClose() {
         <div class="pd-reading selectable">
           <strong>{{ editorHeading }}</strong>
           <span v-if="draftPreviewIpa" class="ipa notranslate" translate="no">[{{ draftPreviewIpa }}]</span>
+          <div v-if="activeDraftRow && draftPreviewIpa" class="pd-actions pd-reading-actions">
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: isRowAuditioning(activeDraftRow.id, 'syllable') }"
+              title="各音节之间一字一顿朗读"
+              @click="playRowAudition(activeDraftRow, 'syllable', currentDialectDraft())"
+            >
+              <IconSvg :name="isRowAuditioning(activeDraftRow.id, 'syllable') ? 'stop' : 'play'" :size="10" />
+              <span>单音节试听</span>
+            </button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: isRowAuditioning(activeDraftRow.id, 'flow') }"
+              title="所有音节连贯读出"
+              @click="playRowAudition(activeDraftRow, 'flow', currentDialectDraft())"
+            >
+              <IconSvg :name="isRowAuditioning(activeDraftRow.id, 'flow') ? 'stop' : 'volume'" :size="10" />
+              <span>语流试听</span>
+            </button>
+            <button
+              type="button"
+              class="btn xs primary"
+              title="跳转到语音合成页面微调基频趋势、时间比例与声道构型后存回词条"
+              @click="editRowInSynthesis(activeDraftRow, currentDialectDraft())"
+            >
+              <IconSvg name="external-link" :size="10" />
+              <span>去语音合成编辑</span>
+            </button>
+          </div>
+          <div v-if="draft.row && rowHasSavedProsody(draft.row)" class="pd-prosody-summary">
+            <span class="pd-prosody-flag">已保存试听状态（基频趋势 / 时间比例）</span>
+            <button
+              v-if="isEditable && !builtinEditing"
+              type="button"
+              class="btn xs"
+              @click="clearDraftSavedProsody(currentDialectDraft())"
+            >
+              清除已存韵律
+            </button>
+          </div>
         </div>
 
         <div v-if="!builtinEditing && !batchMode" class="pd-section">
@@ -433,6 +566,73 @@ function submitImportAndClose() {
             <button type="button" class="btn xs" @click="deletion = undefined">取消</button>
           </div>
         </section>
+        <section class="pd-inline pd-alias-box" aria-label="输入栏调用方式">
+          <div class="pd-alias-head">
+            <strong>输入栏调用方式</strong>
+            <span class="muted">用【…】在语音合成页显式指定本词典</span>
+          </div>
+          <div class="pd-alias-chips">
+            <span v-for="alias in directCallAliases" :key="'custom:' + alias" class="pd-alias-chip">
+              <span>【{{ alias }}】</span>
+              <button
+                type="button"
+                class="btn xs icon-only pd-alias-del"
+                :aria-label="`移除调用方式【${alias}】`"
+                :title="`移除调用方式【${alias}】`"
+                @click="deleteCallAlias(alias)"
+              >
+                <IconSvg name="close" :size="10" />
+              </button>
+            </span>
+            <span v-if="!directCallAliases.length && !routedLanguages.length" class="muted">
+              暂未绑定专属调用标签，可在下方添加（如输入「粤语」即可用【粤语】调用）
+            </span>
+          </div>
+          <div v-for="item in routedLanguages" :key="'lang:' + item.lang" class="pd-alias-lang-row">
+            <div class="pd-alias-lang-head">
+              <span class="muted">当前作为「{{ ROUTED_LANGUAGE_LABELS[item.lang] }}」默认词典</span>
+              <button
+                type="button"
+                class="btn xs"
+                title="恢复该语言的默认调用标签"
+                @click="restoreLanguageAliases(item.lang)"
+              >
+                恢复默认
+              </button>
+            </div>
+            <div class="pd-alias-chips">
+              <span v-for="alias in item.aliases" :key="`${item.lang}:${alias}`" class="pd-alias-chip pd-alias-chip-default">
+                <span>【{{ alias }}】</span>
+                <button
+                  type="button"
+                  class="btn xs icon-only pd-alias-del"
+                  :aria-label="`移除默认调用方式【${alias}】`"
+                  :title="`移除默认调用方式【${alias}】`"
+                  @click="removeLanguageAlias(item.lang, alias)"
+                >
+                  <IconSvg name="close" :size="10" />
+                </button>
+              </span>
+            </div>
+          </div>
+          <form class="pd-alias-form" @submit.prevent="submitCallAlias">
+            <input
+              v-model="callAliasInput"
+              type="text"
+              class="inp"
+              maxlength="28"
+              placeholder="输入调用文字，如 粤语 / 潮汕 / 个人汉语"
+              aria-label="新增调用方式文字"
+            />
+            <button type="submit" class="btn xs primary" :disabled="!callAliasInput.trim()">
+              添加【…】
+            </button>
+          </form>
+          <p v-if="callAliasConflict" class="pd-alias-conflict">
+            「【{{ callAliasInput.trim().replace(/^【|】$/gu, '') }}】」当前指向「{{ callAliasConflict.label }}」，点击添加后将改绑到本词典。
+          </p>
+        </section>
+
         <template v-if="dialect">
           <p v-if="source.kind === 'dialect'" class="pd-target muted">可在语音合成和编曲的词典菜单选用。</p>
           <DialectStudioView
@@ -619,11 +819,60 @@ function submitImportAndClose() {
 
 .pd-search { display: grid; grid-template-columns: minmax(92px, auto) minmax(0, 1fr) auto; gap: 5px; padding: 8px; align-items: center; }
 .pd-search .inp { min-width: 0; width: 100%; }
-.pd-list-heading, .pd-row { display: grid; grid-template-columns: minmax(0, .88fr) minmax(0, 1.12fr); align-items: center; gap: 8px; }
+.pd-list-heading, .pd-row { display: grid; grid-template-columns: minmax(0, .72fr) minmax(0, 1fr) auto; align-items: center; gap: 6px; }
 .pd-list-heading { padding: 5px 11px; color: var(--muted); border-bottom: 1px solid var(--panel-border); }
+.pd-list-heading-actions { text-align: right; white-space: nowrap; }
 .pd-rows { flex: 1; padding: 4px 6px; }
 .pd-row { width: 100%; padding: 6px 5px; min-height: 36px; border-radius: 0; border-bottom-color: var(--panel-border); }
 .pd-row-word, .pd-row-pronunciation { display: grid; gap: 2px; min-width: 0; overflow-wrap: anywhere; }
+.pd-row-actions { display: inline-flex; align-items: center; gap: 3px; justify-self: end; flex-shrink: 0; }
+.pd-row-act { padding: 2px 5px; white-space: nowrap; }
+.pd-prosody-flag {
+  display: inline-flex;
+  align-items: center;
+  width: fit-content;
+  padding: 0 5px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 40%, var(--panel-border));
+  background: color-mix(in srgb, var(--selected) 70%, transparent);
+  color: var(--accent);
+  font-size: 0.75rem;
+}
+.pd-reading-actions { margin-top: 4px; }
+.pd-prosody-summary { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px; margin-top: 4px; }
+.pd-alias-box { gap: 6px; }
+.pd-alias-head, .pd-alias-lang-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 4px 8px; }
+.pd-alias-head .muted, .pd-alias-lang-head .muted { font-size: 0.8rem; }
+.pd-alias-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.pd-alias-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 1px 4px 1px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid color-mix(in srgb, var(--accent) 45%, var(--panel-border));
+  background: var(--selected);
+  color: var(--text);
+  font-size: 0.82rem;
+}
+.pd-alias-chip-default {
+  border-color: var(--panel-border);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+}
+.btn.xs.icon-only.pd-alias-del {
+  min-height: 16px;
+  min-width: 16px;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border-color: transparent;
+  background: transparent;
+  box-shadow: none;
+}
+.pd-alias-lang-row { display: grid; gap: 4px; padding-top: 4px; border-top: 1px dashed var(--panel-border); }
+.pd-alias-form { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 5px; align-items: center; }
+.pd-alias-form .inp { width: 100%; min-width: 0; }
+.pd-alias-conflict { margin: 0; color: var(--warning); font-size: 0.8rem; line-height: 1.35; }
 .pd-row-word > strong, .pd-row-pronunciation > .ipa, .pd-reading { cursor: text; }
 .pd-row small { color: var(--muted); }
 .pd-pagination { flex: none; padding: 7px 8px; border-top: 1px solid var(--panel-border); display: flex; justify-content: space-between; align-items: center; gap: 6px; }

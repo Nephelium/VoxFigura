@@ -146,6 +146,140 @@ export interface ResolvedVoqsM33Source {
   isVoicelessTarget: boolean;
 }
 
+export interface CreakyRegisterSpec {
+  presetId: 'creaky' | 'creak' | 'whispery_creaky' | 'creaky_falsetto' | 'whispery_creaky_falsetto';
+  /** Calibrated neural M33 target median F0 (Hz), aligned with VoiceMixer `_BUILTIN_PRESET_TEMPLATES`. */
+  f0TargetHz: number;
+  /** VTL 2.4 physical target median F0 (Hz), safely above the 40 Hz hardware bound. */
+  physicalF0TargetHz: number;
+  /** Lower F0 footroom (Hz) for semitone excursion compression in neural mode. */
+  floorHz: number;
+  /** Lower F0 footroom (Hz) for semitone excursion compression in VTL physical mode (>= 40 Hz). */
+  physicalFloorHz: number;
+  /** Upper F0 ceiling (Hz) for semitone excursion compression in neural mode. */
+  ceilHz: number;
+  /** Upper F0 ceiling (Hz) for semitone excursion compression in VTL physical mode. */
+  physicalCeilHz: number;
+  /** True when the preset pulls pitch down into low creak register (false for falsetto creak F̰ / F̰̣). */
+  lowersRegister: boolean;
+  /** Default VoiceMixer `creak_irregularity = 0.30` SHIM floor (%). */
+  shimmerFloorPct: number;
+  /** Organic 50 Hz slow F0 pulse drift ratio. */
+  f0JitterRatio: number;
+  /** Organic 50 Hz slow PR pulse modulation ratio. */
+  prPulseRatio: number;
+}
+
+const CREAKY_VOICE_SPEC: CreakyRegisterSpec = {
+  presetId: 'creaky',
+  f0TargetHz: 66,
+  physicalF0TargetHz: 66,
+  floorHz: 44,
+  physicalFloorHz: 44,
+  ceilHz: 92,
+  physicalCeilHz: 92,
+  lowersRegister: true,
+  shimmerFloorPct: 10.5,
+  f0JitterRatio: 0.08,
+  prPulseRatio: 0.18,
+};
+
+const CREAK_SPEC: CreakyRegisterSpec = {
+  presetId: 'creak',
+  f0TargetHz: 34,
+  physicalF0TargetHz: 44,
+  floorHz: 27.2,
+  physicalFloorHz: 40,
+  ceilHz: 48,
+  physicalCeilHz: 58,
+  lowersRegister: true,
+  shimmerFloorPct: 10.5,
+  f0JitterRatio: 0.12,
+  prPulseRatio: 0.28,
+};
+
+const WHISPERY_CREAKY_SPEC: CreakyRegisterSpec = {
+  presetId: 'whispery_creaky',
+  f0TargetHz: 60,
+  physicalF0TargetHz: 60,
+  floorHz: 42,
+  physicalFloorHz: 42,
+  ceilHz: 84,
+  physicalCeilHz: 84,
+  lowersRegister: true,
+  shimmerFloorPct: 10.5,
+  f0JitterRatio: 0.09,
+  prPulseRatio: 0.16,
+};
+
+const CREAKY_FALSETTO_SPEC: CreakyRegisterSpec = {
+  presetId: 'creaky_falsetto',
+  f0TargetHz: 340,
+  physicalF0TargetHz: 340,
+  floorHz: 180,
+  physicalFloorHz: 180,
+  ceilHz: 600,
+  physicalCeilHz: 600,
+  lowersRegister: false,
+  shimmerFloorPct: 10.5,
+  f0JitterRatio: 0.05,
+  prPulseRatio: 0.12,
+};
+
+const WHISPERY_CREAKY_FALSETTO_SPEC: CreakyRegisterSpec = {
+  presetId: 'whispery_creaky_falsetto',
+  f0TargetHz: 310,
+  physicalF0TargetHz: 310,
+  floorHz: 180,
+  physicalFloorHz: 180,
+  ceilHz: 600,
+  physicalCeilHz: 600,
+  lowersRegister: false,
+  shimmerFloorPct: 10.5,
+  f0JitterRatio: 0.05,
+  prPulseRatio: 0.12,
+};
+
+export function resolveCreakyRegisterSpec(
+  anchorOrSymbol: Pick<PhonationAnchor, 'regime' | 'voqs'> | string | undefined,
+): CreakyRegisterSpec | null {
+  if (!anchorOrSymbol) return null;
+  const rawSym = typeof anchorOrSymbol === 'string' ? anchorOrSymbol : anchorOrSymbol.voqs?.symbol;
+  if (rawSym) {
+    const nfd = normalize(rawSym.trim());
+    if (nfd === 'C' || nfd === 'C!') return CREAK_SPEC;
+    const hasTildeBelow = nfd.includes('\u0330');
+    const hasDotBelow = nfd.includes('\u0323');
+    if (hasTildeBelow && nfd.startsWith('F')) {
+      return hasDotBelow ? WHISPERY_CREAKY_FALSETTO_SPEC : CREAKY_FALSETTO_SPEC;
+    }
+    if (hasTildeBelow && nfd.startsWith('V')) {
+      return hasDotBelow ? WHISPERY_CREAKY_SPEC : CREAKY_VOICE_SPEC;
+    }
+    return null;
+  }
+  if (typeof anchorOrSymbol !== 'string' && anchorOrSymbol.regime === 'creaky') {
+    return CREAKY_VOICE_SPEC;
+  }
+  return null;
+}
+
+/**
+ * Calibrated 14-dim M33 source vector for segment-level IPA creaky diacritic `◌̰` (e.g. `[a̰]`),
+ * matching VoiceMixer `creaky` (V̰) with default `creak_irregularity = 0.30` shimmer floor (10.5%).
+ */
+export function resolveDiacriticCreakyM33Source14(): ResolvedVoqsM33Source {
+  const base = voqsProfile('V̰')?.m33_source14
+    ?? [780, 0.03, 0.028, 0.004, 1.58, 0.84, 10.0, 0.38, 0.24, 0.01, 0.0, -0.25, 1.5, 0.0];
+  const source14 = [...base];
+  source14[12] = Math.max(source14[12], CREAKY_VOICE_SPEC.shimmerFloorPct);
+  return {
+    source14: source14.map((v) => Math.round(v * 10000) / 10000),
+    hyDeltaCm: 0,
+    isVoicelessTarget: false,
+  };
+}
+
 /**
  * Resolve native 14-dim M33 phonation vector [PR(Pa), XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM, LH]
  * and optional coupled hyoid-height delta for any timeline PhonationAnchor (including degree blends 1/2/3 and L̝/L̞).
@@ -163,8 +297,13 @@ export function resolveAnchorM33Source14(
   const isModalOnly = profile.symbol === 'V' && !(anchor.larynx_height_cm !== undefined && Math.abs(anchor.larynx_height_cm) > 1e-4);
   if (isModalOnly) return null;
 
+  const creakSpec = resolveCreakyRegisterSpec(profile.symbol);
+  const effectiveTarget14 = creakSpec
+    ? target14.map((val, i) => (i === 12 ? Math.max(val, creakSpec.shimmerFloorPct) : val))
+    : target14;
+
   const isHeightOnly = profile.group === 'height';
-  const source14 = target14.map((val, i) =>
+  const source14 = effectiveTarget14.map((val, i) =>
     isHeightOnly ? val : MODAL_M33_SOURCE14[i] + (val - MODAL_M33_SOURCE14[i]) * blend,
   );
 

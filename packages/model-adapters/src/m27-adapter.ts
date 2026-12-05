@@ -128,7 +128,7 @@ export interface M27ReconstructResponse {
   provenance: {
     inversion_note: '反演轨迹为 Vox2Tract-Lite M27 模型候选解释，非实测器官运动';
     physical_badge: '物理管段重合成 (VTL 2.4)';
-    neural_badge?: '神经声码器渲染 (Tract2Vox-Lite HiFiGAN)';
+    neural_badge?: '神经声码器渲染 (Tract2Vox-Lite ONNX)';
   };
 }
 
@@ -158,7 +158,7 @@ export interface M27ResynthesizeResponse {
   neural_16k_wav_base64?: string;
   voice_profile?: BuiltInSpeakerProfile;
   tract_glottis_anim?: M27TrajectoryAnim;
-  source_badge: '物理管段通道 (VTL 2.4)' | '神经声码器渲染 (Tract2Vox-Lite HiFiGAN)' | '物理 + 神经双通道对比';
+  source_badge: '物理管段通道 (VTL 2.4)' | '神经声码器渲染 (Tract2Vox-Lite ONNX)' | '物理 + 神经双通道对比';
 }
 
 const KNOWN_TOOL_ERROR_CODES = new Set<CoreErrorCode>([
@@ -175,10 +175,18 @@ const KNOWN_TOOL_ERROR_CODES = new Set<CoreErrorCode>([
   'model_unavailable',
 ]);
 
+const ADAPTER_ERROR_ALIASES: Record<string, CoreErrorCode> = {
+  model_unloaded: 'model_unavailable',
+  engine_busy: 'device_unavailable',
+};
+
 function normalizeAdapterError(raw: Partial<CoreErrorDetail> | undefined, defaultField: string, defaultHint: string): CoreErrorDetail {
-  const code = raw?.code && KNOWN_TOOL_ERROR_CODES.has(raw.code as CoreErrorCode)
-    ? (raw.code as CoreErrorCode)
-    : 'validation_error';
+  const rawCode = raw?.code as string | undefined;
+  const code: CoreErrorCode = rawCode && KNOWN_TOOL_ERROR_CODES.has(rawCode as CoreErrorCode)
+    ? (rawCode as CoreErrorCode)
+    : rawCode && ADAPTER_ERROR_ALIASES[rawCode]
+      ? ADAPTER_ERROR_ALIASES[rawCode]
+      : 'validation_error';
   return {
     code,
     field: raw?.field ?? defaultField,

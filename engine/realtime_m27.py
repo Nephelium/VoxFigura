@@ -33,12 +33,13 @@ from onnx_inference import (
     load_speaker_profile_embedding,
     run_vox2tract_chunk,
 )
-from validation import validate_scalar_range, validation_error
+from validation import out_of_range_error, validate_scalar_range, validation_error
 
 SAMPLE_RATE_16K = 16000
 HOP_16K = 320  # 20 ms @ 16 kHz (50 Hz control grid)
 LIVE_AUDIO_OVERLAP_16K = 240  # 15 ms @ 16 kHz crossfade overlap
-MAX_LIVE_WINDOW_SAMPLES = SAMPLE_RATE_16K * 2  # <= 2.0 s sliding window cap
+MAX_LIVE_WINDOW_SAMPLES = SAMPLE_RATE_16K * 3  # <= 3.0 s sliding window cap
+MAX_EMIT_FRAMES = 64
 MAX_LOOKAHEAD_FRAMES = 20
 VOCODER_BASE_LEFT_CONTEXT_FRAMES = 10
 VOCODER_MAX_LEFT_CONTEXT_FRAMES = 28
@@ -525,11 +526,10 @@ class RealtimeM27Service:
         if warmup:
             warmup_frames = payload.get("warmup_window_frames", 85 if synthesize_audio else 35)
             max_window_frames = MAX_LIVE_WINDOW_SAMPLES // HOP_16K
-            if type(warmup_frames) is not int or not 12 <= warmup_frames <= max_window_frames:
-                return {"ok": False, "error": {
-                    "code": "out_of_range",
-                    "hint": f"warmup_window_frames 须为 12–{max_window_frames} 之间的整数",
-                }}
+            if type(warmup_frames) is not int:
+                return validation_error("warmup_window_frames", f"warmup_window_frames 须为 12–{max_window_frames} 之间的整数")
+            if not 12 <= warmup_frames <= max_window_frames:
+                return out_of_range_error("warmup_window_frames", warmup_frames, 12, max_window_frames, "frames")
             t = np.arange(warmup_frames * HOP_16K, dtype=np.float32) / SAMPLE_RATE_16K
             wav_16k = 0.12 * np.sin(2.0 * np.pi * 160.0 * t)
         else:
@@ -541,23 +541,35 @@ class RealtimeM27Service:
             except Exception:
                 return {"ok": False, "error": {"code": "validation_error", "hint": "pcm16le_base64 解码失败"}}
             if len(raw) < 4 * HOP_16K * 2 or len(raw) > MAX_LIVE_WINDOW_SAMPLES * 2 or len(raw) % 2:
-                return {"ok": False, "error": {"code": "validation_error", "hint": "实时音频窗长度须为 80 ms–2.0 s 的 16 kHz 16-bit PCM"}}
+                return {"ok": False, "error": {"code": "validation_error", "hint": "实时音频窗长度须为 80 ms–3.0 s 的 16 kHz 16-bit PCM"}}
             wav_16k = np.frombuffer(raw, dtype="<i2").astype(np.float32) / 32768.0
         n_frames = len(wav_16k) // HOP_16K
         wav_16k = np.ascontiguousarray(wav_16k[: n_frames * HOP_16K], dtype=np.float32)
 
-        emit_frames = int(payload.get("emit_frames", 5))
-        lookahead_frames = int(payload.get("lookahead_frames", 3))
-        if not 1 <= emit_frames <= 30:
-            return {"ok": False, "error": {"code": "out_of_range", "hint": "emit_frames 须在 1–30 之间"}}
-        if not 0 <= lookahead_frames <= MAX_LOOKAHEAD_FRAMES:
-            return {"ok": False, "error": {"code": "out_of_range", "hint": f"lookahead_frames 须在 0–{MAX_LOOKAHEAD_FRAMES} 之间"}}
+        raw_emit_frames = payload.get("emit_frames", 5)
+        if type(raw_emit_frames) is not int:
+            return validation_error("emit_frames", f"emit_frames 须为 1–{MAX_EMIT_FRAMES} 之间的整数")
+        if not 1 <= raw_emit_frames <= MAX_EMIT_FRAMES:
+            return out_of_range_error("emit_frames", raw_emit_frames, 1, MAX_EMIT_FRAMES, "frames")
+        emit_frames = raw_emit_frames
+
+        raw_lookahead_frames = payload.get("lookahead_frames", 3)
+        if type(raw_lookahead_frames) is not int:
+            return validation_error("lookahead_frames", f"lookahead_frames 须为 0–{MAX_LOOKAHEAD_FRAMES} 之间的整数")
+        if not 0 <= raw_lookahead_frames <= MAX_LOOKAHEAD_FRAMES:
+            return out_of_range_error("lookahead_frames", raw_lookahead_frames, 0, MAX_LOOKAHEAD_FRAMES, "frames")
+        lookahead_frames = raw_lookahead_frames
 
         include_tract_geometry = bool(payload.get("include_tract_geometry", True))
         include_tract_3d = bool(payload.get("include_tract_3d", False))
         include_tract_3d_topology = bool(payload.get("include_tract_3d_topology", False))
         use_timbre_model = bool(payload.get("use_timbre_model", True))
-        fps = max(10, min(50, int(payload.get("fps", 25))))
+        raw_fps = payload.get("fps", 25)
+        if type(raw_fps) is not int:
+            return validation_error("fps", "fps 须为 10–50 之间的整数")
+        if not 10 <= raw_fps <= 50:
+            return out_of_range_error("fps", raw_fps, 10, 50, "fps")
+        fps = raw_fps
         session_id = str(payload.get("session_id") or "default")[:64]
         speaker_key = str(payload.get("speaker_key") or "").strip()
         speaker_wav_b64 = str(payload.get("speaker_wav_base64") or "").strip()

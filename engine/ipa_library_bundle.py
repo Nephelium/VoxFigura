@@ -97,6 +97,8 @@ def _key(entries, video, audio_gain='peak'):
 
 
 def _snapshot(video, entries, audio_gain='peak'):
+    if audio_gain not in ('peak', 'original'):
+        raise ValueError('audio_gain 须为 peak 或 original')
     key = _key(entries, video, audio_gain)
     path = CACHE / (('video-' if video else 'audio-') + audio_gain + '-' + key + '.zip')
     job = _Job(video, audio_gain, key, path, len(entries))

@@ -144,8 +144,8 @@ const folderOnnxInputRef = ref<HTMLInputElement | null>(null);
 const pendingMountSlotName = ref<string | null>(null);
 
 const CORE_MODEL_NAME_SET = new Set(LOCAL_MODEL_SPECS.map((s) => s.name));
-const MERGED_ALIGNER_TOOLTIP =
-  'Vox2Align-Lite v2 已合并至 Vox2Tract-Lite（Vox2TractAlign v4 联合模型），普通话与英语的声道反演和强制对齐已由单模型直接完成，默认无需装载。\n如需针对其他语言或方言文本进行对齐，可自行训练兼容 ONNX 对齐模型并点击「换模」挂载，启用后将自动接管对齐。';
+const OPTIONAL_SLOT_TOOLTIP =
+  '该槽位为可选扩展槽位，默认无需装载；如需针对其他语种或方言挂载自训兼容 ONNX 模型，可点击「换模」启用。';
 
 async function checkLocalModels(): Promise<void> {
   if (staticWeb) return;
@@ -397,9 +397,9 @@ const mergedModelCards = computed(() => {
       dtypeLabel: live?.dtype_detail ?? spec.precision,
       loadMs: live?.load_ms ?? null,
       optionalFallbackHint: isMergedOptional
-        ? '已合并至 Vox2Tract-Lite（默认免装载）；悬停查看详情，支持自训其他语种/方言对齐模型后在此换模。'
+        ? (live?.optional_fallback_hint ?? '可选扩展槽位（默认免装载）；支持点击「换模」挂载兼容 ONNX 权重。')
         : (live?.optional_fallback_hint ?? ''),
-      cardTooltip: isMergedOptional ? MERGED_ALIGNER_TOOLTIP : '',
+      cardTooltip: isMergedOptional ? OPTIONAL_SLOT_TOOLTIP : '',
       contractSummary: live?.contract_summary ?? '',
     };
   });

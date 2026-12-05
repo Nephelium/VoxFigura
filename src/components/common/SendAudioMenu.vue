@@ -248,11 +248,12 @@ onBeforeUnmount(() => {
 
 .send-audio-popover {
   z-index: var(--z-modal);
+  zoom: var(--page-scale);
   display: flex;
   flex-direction: column;
   gap: 2px;
   padding: 5px;
-  max-height: min(420px, calc(100vh - 24px));
+  max-height: min(420px, calc(100vh / var(--page-scale) - 24px));
   overflow-y: auto;
   background: var(--popover-bg);
   border: var(--border-w) solid color-mix(in srgb, var(--violet) 26%, var(--panel-border));

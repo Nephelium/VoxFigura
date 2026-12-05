@@ -79,11 +79,15 @@ function inspectPngConcat(buffer, format, maxFrames, expectedDims = null) {
 
 function runFfmpegToFile(args, signal) {
   return new Promise((resolve, reject) => {
-    const child = spawn(process.env.VOCALCUT_FFMPEG || 'ffmpeg', ['-hide_banner', '-loglevel', 'error', '-y', ...args], {
-      windowsHide: true,
-      stdio: ['ignore', 'ignore', 'ignore'],
-      signal,
-    });
+    const child = spawn(
+      process.env.VOCALCUT_FFMPEG || 'ffmpeg',
+      ['-hide_banner', '-loglevel', 'error', '-protocol_whitelist', 'file,pipe', '-y', ...args],
+      {
+        windowsHide: true,
+        stdio: ['ignore', 'ignore', 'ignore'],
+        signal,
+      },
+    );
     child.once('error', reject);
     child.once('close', (code) => (code === 0 ? resolve() : reject(new Error('ffmpeg exited with ' + code))));
   });
@@ -164,6 +168,7 @@ export async function handleCardEncoding(req, res, url) {
     return sendJson(res, 400, { hint: '请选择 MP4 或 GIF 并提交 PNG 帧序列。' });
   }
   if (Number(req.headers['content-length']) > MAX_REQUEST_BYTES) {
+    res.setHeader('Connection', 'close');
     req.resume();
     return sendJson(res, 413, { hint: '发音卡帧序列超过 64 MB，请使用分批导出或降低尺寸。' });
   }
@@ -181,6 +186,7 @@ export async function handleCardEncoding(req, res, url) {
     for await (const chunk of req.iterator({ destroyOnReturn: false })) {
       bytes += chunk.length;
       if (bytes > MAX_REQUEST_BYTES) {
+        res.setHeader('Connection', 'close');
         req.resume();
         return sendJson(res, 413, { hint: '发音卡帧序列超过 64 MB，请降低导出尺寸。' });
       }
@@ -227,6 +233,9 @@ async function disposeCardJob(id, job) {
   } catch {
     // ignore
   }
+  if (job.ffmpegPromise) {
+    await job.ffmpegPromise.catch(() => {});
+  }
   await rm(job.dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 120 });
 }
 
@@ -242,12 +251,21 @@ function renewCardJob(id, job) {
   job.timer.unref?.();
 }
 
+const MAX_JOB_TOTAL_BYTES = 256 * 1024 * 1024;
+
+class CardBodyTooLargeError extends Error {
+  constructor(message = '请求体超过上限') {
+    super(message);
+    this.name = 'CardBodyTooLargeError';
+  }
+}
+
 function byteLimitTransform(maxBytes) {
   let seen = 0;
   return new Transform({
     transform(chunk, _enc, cb) {
       seen += chunk.length;
-      cb(seen > maxBytes ? new Error('请求体超过上限') : null, chunk);
+      cb(seen > maxBytes ? new CardBodyTooLargeError('请求体超过上限') : null, chunk);
     },
   });
 }
@@ -303,11 +321,13 @@ export async function handleCardJobRequest(req, res, url) {
       framesStream,
       getStreamError: () => framesStreamError,
       frameCount: 0,
+      totalBytes: 0,
       width: 0,
       height: 0,
       busy: false,
       timer: undefined,
       abortController: null,
+      ffmpegPromise: null,
     };
     cardJobs.set(id, job);
     renewCardJob(id, job);
@@ -343,17 +363,27 @@ export async function handleCardJobRequest(req, res, url) {
   clearTimeout(job.timer);
   try {
     if (action === 'frames') {
+      if (Number(req.headers['content-length']) > MAX_REQUEST_BYTES) {
+        res.setHeader('Connection', 'close');
+        req.resume();
+        return sendJson(res, 413, { hint: '单批帧体积超过 64 MB。' });
+      }
       const chunks = [];
       let bytes = 0;
-      for await (const chunk of req) {
+      for await (const chunk of req.iterator({ destroyOnReturn: false })) {
         bytes += chunk.length;
         if (bytes > MAX_REQUEST_BYTES) {
+          res.setHeader('Connection', 'close');
           req.resume();
           return sendJson(res, 413, { hint: '单批帧体积超过 64 MB。' });
         }
         chunks.push(chunk);
       }
       const batchBuf = Buffer.concat(chunks);
+      if (job.totalBytes + batchBuf.length > MAX_JOB_TOTAL_BYTES) {
+        res.setHeader('Connection', 'close');
+        return sendJson(res, 413, { hint: '动态卡片累计帧体积超过 256 MB 上限，请降低分辨率或缩短时长。' });
+      }
       const dims = job.width > 0 ? { width: job.width, height: job.height } : null;
       const info = inspectPngConcat(batchBuf, job.format, MAX_JOB_FRAMES - job.frameCount, dims);
       if (!info) {
@@ -368,6 +398,7 @@ export async function handleCardJobRequest(req, res, url) {
       job.width = info.width;
       job.height = info.height;
       job.frameCount += info.count;
+      job.totalBytes += batchBuf.length;
       return sendJson(res, 200, { ok: true, frames: job.frameCount });
     }
 
@@ -393,6 +424,12 @@ export async function handleCardJobRequest(req, res, url) {
     const withSound = job.format === 'mp4' && url.searchParams.get('sound') === '1';
     const wavPath = join(job.dir, 'audio.wav');
     if (withSound) {
+      if (Number(req.headers['content-length']) > MAX_REQUEST_BYTES) {
+        res.setHeader('Connection', 'close');
+        req.resume();
+        await disposeCardJob(id, job);
+        return sendJson(res, 413, { hint: '附带的发声音频超过 64 MB 上限。' });
+      }
       await pipeline(req, byteLimitTransform(MAX_REQUEST_BYTES), createWriteStream(wavPath));
       if (!(await verifyWaveHeader(wavPath))) {
         await disposeCardJob(id, job);
@@ -424,7 +461,7 @@ export async function handleCardJobRequest(req, res, url) {
           String(job.fps),
           '-i',
           job.rawFramesPath,
-          ...(withSound ? ['-i', wavPath] : ['-an']),
+          ...(withSound ? ['-f', 'wav', '-i', wavPath, '-map', '0:v:0', '-map', '1:a:0'] : ['-an']),
           '-c:v',
           'libx264',
           '-threads',
@@ -440,7 +477,9 @@ export async function handleCardJobRequest(req, res, url) {
           '+faststart',
           outPath,
         ];
-        await runFfmpegToFile(ffArgs, cancellation.signal);
+        const ffRun = runFfmpegToFile(ffArgs, cancellation.signal);
+        job.ffmpegPromise = ffRun;
+        await ffRun;
       } else {
         const ffArgs = [
           '-f',
@@ -459,12 +498,15 @@ export async function handleCardJobRequest(req, res, url) {
           '0',
           outPath,
         ];
-        await runFfmpegToFile(ffArgs, cancellation.signal);
+        const ffRun = runFfmpegToFile(ffArgs, cancellation.signal);
+        job.ffmpegPromise = ffRun;
+        await ffRun;
       }
     } finally {
       clearTimeout(encodeTimeout);
       res.off('close', onClose);
       job.abortController = null;
+      job.ffmpegPromise = null;
     }
 
     const { size } = await stat(outPath);
@@ -482,6 +524,11 @@ export async function handleCardJobRequest(req, res, url) {
   } catch (error) {
     await disposeCardJob(id, job).catch(() => {});
     if (!res.headersSent && !res.destroyed) {
+      if (error instanceof CardBodyTooLargeError) {
+        res.setHeader('Connection', 'close');
+        req.resume();
+        return sendJson(res, 413, { hint: '动态发音卡请求体超过大小上限。' });
+      }
       return sendJson(res, 503, {
         hint:
           error?.code === 'ENOENT'

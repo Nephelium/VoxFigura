@@ -10,6 +10,7 @@ import hashlib
 import threading
 import time
 from typing import Any, Dict, Iterator, List, Optional, Sequence, Tuple
+import weakref
 
 import numpy as np
 from scipy.signal import resample_poly
@@ -42,6 +43,28 @@ VOCODER_ALIGN_MAX_LAG_16K = 64      # +/- 4 ms pitch-period cross-correlation se
 VOCODER_XFADE_SAMPLES_24K = 480     # 20 ms @ 24 kHz crossfade on non-silence cuts
 VOCODER_ALIGN_MAX_LAG_24K = 96      # +/- 4 ms pitch-period cross-correlation search
 STREAM_OVERLAP_SAMPLES_48K = 480    # 10 ms @ 48 kHz overlap for non-silence stream cuts
+
+_SESSION_LOCKS_GUARD = threading.Lock()
+_SESSION_LOCKS: weakref.WeakKeyDictionary[Any, threading.Lock] = weakref.WeakKeyDictionary()
+_SESSION_LOCKS_FALLBACK: Dict[int, threading.Lock] = {}
+
+
+def _get_session_lock(sess: Any) -> threading.Lock:
+    """Return a persistent per-InferenceSession lock shared across concurrent requests."""
+    with _SESSION_LOCKS_GUARD:
+        try:
+            lock = _SESSION_LOCKS.get(sess)
+            if lock is None:
+                lock = threading.Lock()
+                _SESSION_LOCKS[sess] = lock
+            return lock
+        except TypeError:
+            sid = id(sess)
+            lock = _SESSION_LOCKS_FALLBACK.get(sid)
+            if lock is None:
+                lock = threading.Lock()
+                _SESSION_LOCKS_FALLBACK[sid] = lock
+            return lock
 
 SILENCE_PR_DPA_THRESHOLD = 15.0     # <= 1.5 Pa considered silence valley
 MIN_SILENCE_RUN_FRAMES = 4          # >= 80 ms clean pause for sentence-level caching
@@ -931,13 +954,13 @@ def synthesize_tract2vox_chunked(
             "Tract2Vox-Lite", min(PARALLEL_CHUNK_WORKERS, len(misses)), device=device
         )
         workers_used = len(worker_sessions)
-        sess_locks = [threading.Lock() for _ in worker_sessions]
 
         def _worker_task(item_idx_in_misses: int, item: Tuple[int, ChunkSpec, int, int, int, int, str]) -> Tuple[int, ChunkSpec, np.ndarray, int, int]:
             idx, ch, ctx_l, ctx_r, sl_a, sl_b, key = item
             slot_i = item_idx_in_misses % len(worker_sessions)
-            with sess_locks[slot_i]:
-                wav = _exec_slice(worker_sessions[slot_i], sl_a, sl_b)
+            sess_obj = worker_sessions[slot_i]
+            with _get_session_lock(sess_obj):
+                wav = _exec_slice(sess_obj, sl_a, sl_b)
             _VOCODER_CACHE.put(key, wav)
             return idx, ch, wav, ctx_l, ctx_r
 
@@ -948,7 +971,8 @@ def synthesize_tract2vox_chunked(
                 results[idx] = (ch, wav, ctx_l, ctx_r)
     else:
         for idx, ch, ctx_l, ctx_r, sl_a, sl_b, key in misses:
-            wav = _exec_slice(primary_sess, sl_a, sl_b)
+            with _get_session_lock(primary_sess):
+                wav = _exec_slice(primary_sess, sl_a, sl_b)
             _VOCODER_CACHE.put(key, wav)
             results[idx] = (ch, wav, ctx_l, ctx_r)
 
@@ -1054,9 +1078,8 @@ def iter_tract2vox_chunks_48k_stream(
         if use_parallel
         else [primary_sess]
     )
-    sess_locks = [threading.Lock() for _ in worker_sessions]
 
-    def _compute_one(ch: ChunkSpec, worker_idx: int) -> Tuple[np.ndarray, int, bool, float]:
+    def _compute_one(ch: ChunkSpec, sess_obj: Any) -> Tuple[np.ndarray, int, bool, float]:
         t_ch = time.perf_counter()
         abs_a = lead_frames + ch.start_frame
         abs_b = lead_frames + ch.end_frame
@@ -1074,16 +1097,15 @@ def iter_tract2vox_chunks_48k_stream(
         expected_len = (sl_b - sl_a) * hop_samples
         if cached is not None and len(cached) == expected_len:
             return cached, ctx_l, True, round((time.perf_counter() - t_ch) * 1000.0, 1)
-        slot_i = worker_idx % len(worker_sessions)
-        with sess_locks[slot_i]:
+        with _get_session_lock(sess_obj):
             if use_m33:
                 assert nsf_params is not None and m33_n_all is not None and f0_all is not None and v_all is not None
                 wav_nat = synthesize_tract2vox_m33_24k_session(
-                    worker_sessions[slot_i], nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl, seed=seed
+                    sess_obj, nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl, seed=seed
                 )
             else:
                 m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)
-                wav_nat = _run_vocoder_slice(worker_sessions[slot_i], m_sl, s_sl, seed=seed)
+                wav_nat = _run_vocoder_slice(sess_obj, m_sl, s_sl, seed=seed)
         _VOCODER_CACHE.put(key, wav_nat)
         return wav_nat, ctx_l, False, round((time.perf_counter() - t_ch) * 1000.0, 1)
 
@@ -1095,18 +1117,22 @@ def iter_tract2vox_chunks_48k_stream(
         "cut_reasons": [ch.cut_reason for ch in chunks],
     }
 
-    pool = ThreadPoolExecutor(max_workers=len(worker_sessions)) if len(chunks) > 1 else None
+    # Reserve worker_sessions[0] exclusively for Chunk 0 so TTFA is never blocked by background work.
+    bg_sessions = worker_sessions[1:]
+    pool = ThreadPoolExecutor(max_workers=len(bg_sessions)) if (len(chunks) > 1 and len(bg_sessions) > 0) else None
     bg_futures: Dict[int, Any] = {}
     try:
         if pool is not None:
             for i in range(1, len(chunks)):
-                bg_futures[i] = pool.submit(_compute_one, chunks[i], i)
+                bg_futures[i] = pool.submit(_compute_one, chunks[i], bg_sessions[(i - 1) % len(bg_sessions)])
 
         for i, ch in enumerate(chunks):
             if i == 0:
-                wav_nat, ctx_l, hit, ms = _compute_one(ch, 0)
-            else:
+                wav_nat, ctx_l, hit, ms = _compute_one(ch, worker_sessions[0])
+            elif i in bg_futures:
                 wav_nat, ctx_l, hit, ms = bg_futures[i].result()
+            else:
+                wav_nat, ctx_l, hit, ms = _compute_one(ch, worker_sessions[0])
 
             wav48_full = resample_poly(wav_nat.astype(np.float64), upsample_factor, 1).astype(np.float32)
             base_s0 = ctx_l * HOP_48K

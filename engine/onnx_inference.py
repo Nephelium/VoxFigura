@@ -144,7 +144,7 @@ def apply_unreleased_zero_pressure_200hz(
         if role not in ("closure", "hold", "normal") or ("\u031a" not in seg.ipa):
             continue
         val_d = validate_ipa_diacritics(seg.ipa)
-        if "\u031a" in val_d["ignored_diacritics"]:  # type: ignore[operator]
+        if ("\u031a" in val_d["ignored_diacritics"]) or str(val_d.get("base", "")) in {"m", "ɱ", "n", "ɳ", "ɲ", "ŋ", "ɴ"}:  # type: ignore[operator]
             continue
         i0 = max(0, min(n200, int(round(seg.start_sec / 0.005))))
         i1 = max(i0 + 1, min(n200, int(round(seg.end_sec / 0.005))))

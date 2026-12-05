@@ -219,6 +219,9 @@ export function measureVowelFormantTrack(
   rows: readonly (readonly number[])[],
   signal?: AbortSignal,
 ): Promise<VowelTrackMeasurements> {
+  if (__APP_STATIC_WEB__) {
+    return Promise.reject(new Error('在线体验版暂不支持服务端动态元音共振峰轨迹测量'));
+  }
   const key = `${speaker}:${symbol}:${cacheId}`;
   const existing = trackCache.get(key);
   if (existing) return existing;
@@ -283,12 +286,28 @@ export interface SpeakerVowelSpace {
 
 const speakerSpaceCache = new Map<string, Promise<SpeakerVowelSpace>>();
 
+function fingerprintSpeakerWavB64(b64: string): string {
+  const len = b64.length;
+  const mid = len >> 1;
+  // Combine FNV-1a sampled hash across the payload with head/mid/tail slices so distinct WAVs with identical headers never collide.
+  let h = 0x811c9dc5;
+  const step = Math.max(1, Math.floor(len / 512));
+  for (let i = 0; i < len; i += step) {
+    h ^= b64.charCodeAt(i);
+    h = Math.imul(h, 0x01000193) >>> 0;
+  }
+  return `${len}:${h.toString(16)}:${b64.slice(44, 68)}:${b64.slice(mid, mid + 24)}:${b64.slice(Math.max(0, len - 24))}`;
+}
+
 export function fetchSpeakerVowelSpace(
   speakerId: string,
   speakerWavBase64?: string | null,
   signal?: AbortSignal,
 ): Promise<SpeakerVowelSpace> {
-  const key = `${speakerId}:${speakerWavBase64 ? speakerWavBase64.length : 0}:${speakerWavBase64 ? speakerWavBase64.slice(0, 24) : 'default'}`;
+  if (__APP_STATIC_WEB__) {
+    return Promise.reject(new Error('在线体验版暂不支持服务端声纹元音空间标定'));
+  }
+  const key = `${speakerId}:${speakerWavBase64 ? fingerprintSpeakerWavB64(speakerWavBase64) : 'default'}`;
   const existing = speakerSpaceCache.get(key);
   if (existing) return existing;
   const req = (async () => {

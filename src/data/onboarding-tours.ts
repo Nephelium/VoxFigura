@@ -32,6 +32,10 @@ export interface TourStepAction {
 export interface TourStep {
   id: string;
   selector?: string | readonly string[];
+  extraSelectors?: readonly string[];
+  allowPageInteraction?: boolean;
+  onEnterActionId?: string;
+  onLeaveActionId?: string;
   title: string;
   body: string;
   tip?: string;
@@ -119,16 +123,37 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
       },
       {
         id: 'main-files',
-        selector: ['[data-tour="main-file-tools"]', '[data-tour="main-files"]'],
-        title: '打开文件与左侧语料目录抽屉',
-        body: '单个录音或 TextGrid 直接点「打开文件」载入。管理成批文件夹时点「语料目录」展开抽屉，拖到下方时间轴即上轨。',
-        tip: '按 Esc 可快速收起抽屉，平时收起不占画布空间。',
-        placement: 'bottom',
+        selector: ['#rm-corpus-drawer', '[data-tour="main-file-tools"]', '[data-tour="main-files"]'],
+        extraSelectors: ['[data-tour="main-timeline"]'],
+        allowPageInteraction: true,
+        onEnterActionId: 'main-open-corpus-drawer',
+        onLeaveActionId: 'main-close-corpus-drawer',
+        title: '语料目录：拖入内置示例到时间轴',
+        body: '左侧「语料目录」已默认内置示例工程 [ljɯb. ɢʷɯʔ. daŋ. sŋ̊ʰraʔ].vcproj。按住它直接拖到下方时间轴松手即可上轨，也可点下方按钮一键载入。',
+        tip: '引导卡片已避开左侧抽屉与下方时间轴，可直接拖拽体验。',
+        placement: 'right',
         padding: 8,
         action: {
-          id: 'main-toggle-corpus-drawer',
-          label: '展开 / 收起语料目录抽屉',
+          id: 'main-load-builtin-corpus',
+          label: '一键载入内置示例语料',
           icon: 'folder-open',
+        },
+      },
+      {
+        id: 'main-corpus-play',
+        selector: '[data-tour="main-play-btn"]',
+        extraSelectors: ['[data-tour="main-timeline"]'],
+        allowPageInteraction: true,
+        onEnterActionId: 'main-close-corpus-drawer',
+        title: '点击播放：合成试听已上轨语料',
+        body: '语料上轨后，点击左下角「播放」即可神经合成试听，并联动观看上方声道口型与四联声学图；若尚未拖入，点下方按钮可一键载入并试听。',
+        tip: '也支持拖动时间轴边界、双击音素修改或按 Space 随时播停。',
+        placement: 'top',
+        padding: 8,
+        action: {
+          id: 'main-play-corpus-demo',
+          label: '合成并试听示例语料',
+          icon: 'play',
         },
       },
       {

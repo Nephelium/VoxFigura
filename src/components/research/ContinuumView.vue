@@ -44,7 +44,7 @@ import {
 } from './continuum-media';
 import { createContinuumPlayback, type ContinuumPlaybackPart } from './continuum-playback';
 import { useContinuumViewport } from './continuum-viewport';
-import { paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-geometry';
+import { loadReferenceGeometry, paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-geometry';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels } from '@/data/voice-renderer';
 import { triggerDownload } from '@/components/modals/download';
 import { studioAudioContext } from '@/components/studio/studio-media';
@@ -227,18 +227,59 @@ const audioB = computed(() =>
 );
 const userAudioA = computed(() => (srcA.value === 'audio' ? received.A : null));
 const userAudioB = computed(() => (srcB.value === 'audio' ? received.B : null));
+const presetSamplesLoading = ref(
+  (srcA.value === 'preset' && !presetAudioCache[presetA.value]) ||
+    (srcB.value === 'preset' && !presetAudioCache[presetB.value]),
+);
 
 async function preloadPresetSyllableSamples(signal?: AbortSignal): Promise<void> {
-  await Promise.all(
-    PRESET_ENDPOINT_DEFS.map(async (def) => {
-      if (presetAudioCache[def.id]) return;
-      const res = await fetchOnboardingAudioFile(def.sample.relativeUrl, def.sample.filename, signal);
-      if (!mounted || signal?.aborted || !res.ok) return;
-      if (!presetAudioCache[def.id]) {
-        presetAudioCache[def.id] = { file: res.file, label: def.label };
-      }
-    }),
-  );
+  const missing = PRESET_ENDPOINT_DEFS.some((def) => !presetAudioCache[def.id]);
+  if (!missing) {
+    presetSamplesLoading.value = false;
+    return;
+  }
+  presetSamplesLoading.value = true;
+  try {
+    await Promise.all(
+      PRESET_ENDPOINT_DEFS.map(async (def) => {
+        if (presetAudioCache[def.id]) return;
+        const prewarmId = def.sample.filename.replace(/\.mp3$/i, '');
+        const [res, clip] = await Promise.all([
+          fetchOnboardingAudioFile(def.sample.relativeUrl, def.sample.filename, signal),
+          loadReferenceGeometry(prewarmId).catch(() => null),
+        ]);
+        if (!mounted || signal?.aborted || !res.ok) return;
+        if (!presetAudioCache[def.id]) {
+          const geoFrames = clip?.geometry_frames ?? [];
+          const maxT = Math.max(0.01, geoFrames.at(-1)?.t_s ?? 0);
+          const frames = geoFrames
+            .filter((gf) => validPose(gf.params))
+            .map((gf, idx) => ({
+              u: maxT > 0 ? Math.max(0, Math.min(1, gf.t_s / maxT)) : idx / Math.max(1, geoFrames.length - 1),
+              params: gf.params.map((v, col) => ((col === 16 || col === 17) ? Math.max(0, v) : v)),
+            }));
+          const m27RowsPa = geoFrames
+            .filter((gf) => validPose(gf.params))
+            .map((gf) => [
+              ...gf.params.slice(0, 14),
+              Math.max(0, gf.params[16]),
+              Math.max(0, gf.params[17]),
+              gf.params[18],
+              Number.isFinite(gf.f0_hz) && (gf.f0_hz ?? 0) > 0 ? gf.f0_hz! : def.f0Hz,
+              Number.isFinite(gf.pressure_pa) ? gf.pressure_pa! : 0,
+              ...(Array.isArray(gf.glottis) && gf.glottis.length >= 8
+                ? gf.glottis.slice(0, 8)
+                : [0, 0, 0.12, 0, 0, 0, 0, 0]),
+            ]);
+          presetAudioCache[def.id] = frames.length
+            ? { file: res.file, label: def.label, frames, ...(m27RowsPa.length ? { m27RowsPa } : {}) }
+            : { file: res.file, label: def.label };
+        }
+      }),
+    );
+  } finally {
+    if (!signal?.aborted) presetSamplesLoading.value = false;
+  }
 }
 const cleaningSide = ref<'A' | 'B' | null>(null);
 
@@ -754,7 +795,13 @@ const realContoursByKey = ref<Record<string, BatchContourCellData>>({});
 const formantTracksByKey = shallowRef<Record<string, FormantTrackPoint[]>>({});
 const endpointADynamicContours = shallowRef<DynamicContourSample[]>([]);
 const endpointBDynamicContours = shallowRef<DynamicContourSample[]>([]);
-const isDynamicContinuum = computed(() => Boolean(audioA.value || audioB.value));
+const isDynamicContinuum = computed(() =>
+  Boolean(
+    audioA.value ||
+      audioB.value ||
+      (presetSamplesLoading.value && (srcA.value === 'preset' || srcB.value === 'preset')),
+  ),
+);
 const contoursSource = ref<'loading' | 'vtl-hd' | 'fallback'>('loading');
 const contoursError = ref('');
 const recoveringEndpoints = computed(
@@ -927,6 +974,16 @@ function resolveEndpoint(
   }
   const found = presetEndpoints.value.find((p) => p.id === presetId) ?? presetEndpoints.value[0];
   const cachedAudio = presetAudioCache[found.id];
+  if (!cachedAudio && presetSamplesLoading.value) {
+    return {
+      label: found.label,
+      ipa: found.ipa,
+      params: { ...found.pose },
+      extras: cloneTractExtras(found.extras),
+      f0Hz: found.f0Hz,
+      ready: false,
+    };
+  }
   const rep = cachedAudio ? representativeContinuumPose(cachedAudio) : null;
   return {
     label: found.label,
@@ -1372,7 +1429,8 @@ async function fetchBatchHdContours(): Promise<void> {
           if (presetAudioCache[presetKey] === source) presetAudioCache[presetKey] = updated;
         }
       }
-      return;
+      await nextTick();
+      if (signal.aborted || seq !== batchReqSeq) return;
     }
     const cells = matrixCells.value;
     if (!cells.length) return;
@@ -1464,8 +1522,12 @@ const geometryDepsKey = computed(() => {
     eA: endpointA.value.extras,
     pB: endpointB.value.params,
     eB: endpointB.value.extras,
-    aFile: audioA.value ? `${audioA.value.file.name}:${audioA.value.file.size}:${audioA.value.frames?.length ?? 0}` : null,
-    bFile: audioB.value ? `${audioB.value.file.name}:${audioB.value.file.size}:${audioB.value.frames?.length ?? 0}` : null,
+    aFile: audioA.value
+      ? `${audioA.value.file.name}:${audioA.value.file.size}:${audioA.value.frames?.length ?? 0}:${audioA.value.m33Rows?.length ?? 0}`
+      : null,
+    bFile: audioB.value
+      ? `${audioB.value.file.name}:${audioB.value.file.size}:${audioB.value.frames?.length ?? 0}:${audioB.value.m33Rows?.length ?? 0}`
+      : null,
     cols: columns.value,
     rows: rows.value,
     mixAxesKey,
@@ -1530,7 +1592,9 @@ const rendered = continuumPersisted.rendered;
 const cachedKeys = ref<Set<string>>(new Set(rendered.keys()));
 const renderedWavMeta = ref<Record<string, WavHeaderSummary & { filename: string }>>(continuumPersisted.renderedWavMeta);
 const rendering = ref('');
-const controlsBusy = computed(() => Boolean(rendering.value || recoveringEndpoints.value || axisError.value || !endpointsReady.value));
+const controlsBusy = computed(() =>
+  Boolean(rendering.value || recoveringEndpoints.value || presetSamplesLoading.value || axisError.value || !endpointsReady.value),
+);
 const renderVersion = ref(0);
 const lastSequenceAudio = shallowRef<AudioBuffer | null>(continuumPersisted.lastSequenceAudio);
 const lastSequenceParts = shallowRef<Array<{ key: string; start_s: number; end_s: number }> | undefined>(
@@ -1685,19 +1749,49 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
         ) {
           n50 = resolvedB.m33Rows.length;
         }
+        const MODAL_M33_SOURCE14: readonly number[] = [
+          1072, 0.06, 0.05, 0.035, 1.35, 0.55, 15, 0, 0.15, 0.15, 0.04, 0, 12, 0,
+        ];
+        const profileA = voqsProfile(regimeA.value);
+        const profileB = voqsProfile(regimeB.value);
+        const m33Source14A =
+          (takeA.value?.m33_source14?.length === 14 ? takeA.value.m33_source14 : profileA?.m33_source14) ?? MODAL_M33_SOURCE14;
+        const m33Source14B =
+          (takeB.value?.m33_source14?.length === 14 ? takeB.value.m33_source14 : profileB?.m33_source14) ?? MODAL_M33_SOURCE14;
+        const blendedM33Source14 =
+          phonation !== null
+            ? m33Source14A.map((v, idx) => mix(v, m33Source14B[idx] ?? v, phonation))
+            : MODAL_M33_SOURCE14;
+        const blendedHyDeltaCm =
+          phonation !== null
+            ? mix(profileA?.hy_delta_cm ?? 0, profileB?.hy_delta_cm ?? 0, phonation)
+            : 0;
         const m33ToTract19 = (m: readonly number[]): number[] => [
           m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9],
           m[10], m[11], m[12], m[13], m[17], m[18], m[14], m[15], m[16],
         ];
+        // Map static endpoint to calibrated 33-dim M33 space (dim 27 is DP [0..1], dim 28 is SKEW [-0.5..0.5], never M27 PS).
         const staticToM33 = (pose19: number[], f0Hz: number, prPa: number, gl8: number[]) => ({
           m33: [
             pose19[0], pose19[1], pose19[2], pose19[3], pose19[4], pose19[5], pose19[6], pose19[7],
             pose19[8], pose19[9], pose19[10], pose19[11], pose19[12], pose19[13],
-            pose19[16], pose19[17], pose19[18], pose19[14], pose19[15], 0,
-            prPa, gl8[0], gl8[1], gl8[2], gl8[3], gl8[4], gl8[6], gl8[5], 0.15, 0.15, 0, 0, gl8[7],
+            pose19[16], pose19[17], pose19[18], pose19[14], pose19[15], blendedM33Source14[13] ?? 0,
+            prPa,
+            blendedM33Source14[1] ?? gl8[0],
+            blendedM33Source14[2] ?? gl8[1],
+            blendedM33Source14[3] ?? gl8[2],
+            blendedM33Source14[4] ?? gl8[3],
+            blendedM33Source14[5] ?? gl8[4],
+            blendedM33Source14[6] ?? gl8[6],
+            blendedM33Source14[7] ?? 0,
+            blendedM33Source14[8] ?? 0.15,
+            blendedM33Source14[9] ?? 0.15,
+            blendedM33Source14[10] ?? 0,
+            blendedM33Source14[11] ?? 0,
+            blendedM33Source14[12] ?? gl8[7],
           ],
           f0Hz,
-          voiced: prPa > 5 && gl8[4] > 0.12 ? 1 : 0,
+          voiced: prPa > 5 && (blendedM33Source14[5] ?? gl8[4]) > 0.12 ? 1 : 0,
         });
         const hasTractLocksOrAxis =
           lockLips.value ||
@@ -1745,17 +1839,24 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
             row33[17] = adj19[14];
             row33[18] = adj19[15];
           }
+          const origPr = row33[20];
           if (phonation !== null) {
-            row33[20] = cell.pressurePa ?? gl.pr_pa;
-            row33[21] = gl.xb_cm;
-            row33[22] = gl.xt_cm;
-            row33[23] = gl.ca_cm2;
-            row33[24] = gl.lag_rad;
-            row33[25] = gl.ra;
-            row33[26] = gl.fl;
-            row33[27] = gl.ps;
-            row33[32] = gl.shim;
-          } else if (cell.pressurePa !== null) {
+            // Preserve silence frames on dynamic recordings (never leak pressure or aspiration noise into <= 5 Pa frames).
+            if (origPr <= 5.0) {
+              row33[20] = 0;
+              row33[30] = 0;
+            } else {
+              row33[20] = cell.pressurePa ?? blendedM33Source14[0];
+              for (let sIdx = 1; sIdx < 13; sIdx++) {
+                row33[20 + sIdx] = blendedM33Source14[sIdx];
+              }
+            }
+            const lhTarget = (blendedM33Source14[13] ?? 0) + (cell.extras?.larynx_height ?? 0);
+            row33[19] = Math.max(-1, Math.min(1, lhTarget));
+            if (Math.abs(blendedHyDeltaCm) > 1e-5) {
+              row33[1] = Math.max(-6.0, Math.min(-3.5, row33[1] + blendedHyDeltaCm));
+            }
+          } else if (cell.pressurePa !== null && origPr > 5.0) {
             row33[20] = cell.pressurePa;
           }
 
@@ -1812,12 +1913,20 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
           nextM33.push(row33);
           nextM33F0.push(frameF0);
           nextM33Voiced.push(frameVoiced);
+          const m27Ps =
+            phonation !== null
+              ? gl.ps
+              : mix(
+                  sourceControls(resolvedA, wholeA, atA)?.[24] ?? gl.ps,
+                  sourceControls(resolvedB, wholeB, atB)?.[24] ?? gl.ps,
+                  alpha,
+                );
           nextRows27.push([
             row33[0], row33[1], row33[2], row33[3], row33[4], row33[5], row33[6], row33[7],
             row33[8], row33[9], row33[10], row33[11], row33[12], row33[13], row33[14], row33[15], row33[16],
             frameF0,
             row33[20],
-            row33[21], row33[22], row33[23], row33[24], row33[25], row33[27], row33[26], row33[32],
+            row33[21], row33[22], row33[23], row33[24], row33[25], m27Ps, row33[26], row33[32],
           ]);
         }
         if (m33Valid && nextM33.length === n50) {
@@ -1850,7 +1959,9 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
             sample_count: n50 * 960,
             audio_gain: 'original',
             predict_articulation: false,
-            ...(speakerRef ? { speaker_ref_wav_base64: await blobToBase64(speakerRef) } : {}),
+            ...(speakerRef
+              ? { speaker_ref_wav_base64: await blobToBase64(speakerRef) }
+              : { speaker_profile: 'default-male' }),
           },
           studioAudioContext(),
           signal,
@@ -2077,8 +2188,18 @@ function handleKeydown(event: KeyboardEvent): void {
 
 onMounted(() => {
   void preloadPtbIpaPresets(activeSpeaker.value);
-  void preloadPresetSyllableSamples();
-  if (endpointsReady.value && !axisError.value) void fetchBatchHdContours();
+  const initialGeomKey = geometryDepsKey.value;
+  void preloadPresetSyllableSamples().then(() => {
+    if (
+      mounted &&
+      endpointsReady.value &&
+      !axisError.value &&
+      geometryDepsKey.value === initialGeomKey &&
+      !Object.keys(realContoursByKey.value).length
+    ) {
+      scheduleBatchContoursFetch();
+    }
+  });
   window.addEventListener('vocalcut:tour-action', handleContinuumTourAction);
   window.addEventListener('keydown', handleKeydown);
 });
@@ -2090,6 +2211,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('keydown', handleKeydown);
   continuumTourAbort?.abort();
   continuumTourAbort = null;
+  cellAbort?.abort();
+  cellAbort = null;
   batchReqSeq++;
   batchAbort?.abort();
   window.clearTimeout(batchDebounceTimer);

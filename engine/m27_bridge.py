@@ -739,15 +739,7 @@ class M27Bridge:
                 m33_core[zero_pr_50, 30] = 0.0
             m33_core = np.clip(m33_core, M33_MIN, M33_MAX).astype(np.float32)
 
-        m33_lead = np.repeat(m33_core[:1], lead_n, axis=0)
-        m33_tail = np.repeat(m33_core[-1:], tail_n, axis=0)
-        m33_lead[:, 20] = m33_tail[:, 20] = 0.0
-        m33_lead[:, 30] = m33_tail[:, 30] = 0.0
-        m33_norm_full = normalize_m33(np.concatenate((m33_lead, m33_core, m33_tail), axis=0))
-
         f0_core = np.asarray(raw_m33_f0 if raw_m33_f0 is not None else rows_50[:, 17], dtype=np.float32).reshape(-1)
-        f0_hz_full = np.concatenate((np.repeat(f0_core[:1], lead_n), f0_core, np.repeat(f0_core[-1:], tail_n))).astype(np.float32)
-
         v_core = np.asarray(
             raw_m33_voiced
             if raw_m33_voiced is not None
@@ -756,6 +748,23 @@ class M27Bridge:
         ).reshape(-1)
         if from_reference:
             v_core = np.where(rows_50[:, 18] <= 0.0, 0.0, v_core).astype(np.float32)
+            raw_voqs_s14_ref = payload.get("voqs_m33_source14_50hz")
+            if raw_voqs_s14_ref is not None:
+                _, s14_mask_ref, s14_err_ref = validate_voqs_m33_source14_50hz(raw_voqs_s14_ref, len(rows_50))
+                if s14_err_ref is None and s14_mask_ref is not None:
+                    creak_ref_mask = s14_mask_ref & (rows_50[:, 18] > 0.0) & (m33_core[:, 27] > 0.08)
+                    if np.any(creak_ref_mask):
+                        from m33_voice_morph import apply_creak_irregularity_to_synthesis_50hz
+
+                        m33_core, f0_core = apply_creak_irregularity_to_synthesis_50hz(
+                            m33_core, f0_core, v_core, creak_ref_mask, fps=50.0,
+                        )
+        m33_lead = np.repeat(m33_core[:1], lead_n, axis=0)
+        m33_tail = np.repeat(m33_core[-1:], tail_n, axis=0)
+        m33_lead[:, 20] = m33_tail[:, 20] = 0.0
+        m33_lead[:, 30] = m33_tail[:, 30] = 0.0
+        m33_norm_full = normalize_m33(np.concatenate((m33_lead, m33_core, m33_tail), axis=0))
+        f0_hz_full = np.concatenate((np.repeat(f0_core[:1], lead_n), f0_core, np.repeat(f0_core[-1:], tail_n))).astype(np.float32)
         voiced_full = np.concatenate((np.zeros(lead_n, dtype=np.float32), v_core, np.zeros(tail_n, dtype=np.float32))).astype(np.float32)
         return m33_norm_full, f0_hz_full, voiced_full
 
@@ -889,34 +898,6 @@ class M27Bridge:
                         if type(lo) is int and type(hi) is int:
                             protected |= (centers >= lo) & (centers < hi)
                 preserve_stop_transients(rows_50, rows[:count], spans, factor, protected)
-            neural_trill_spans: List[Tuple[float, float, str]] = []
-            for item in (payload.get("trill_spans") or []):
-                if isinstance(item, (list, tuple)) and len(item) == 3:
-                    pl = resolve_trill_place(str(item[2]))
-                    if pl and float(item[1]) > float(item[0]):
-                        neural_trill_spans.append((float(item[0]), float(item[1]), pl))
-                elif isinstance(item, dict):
-                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
-                    if pl and float(item.get("end_s", 0)) > float(item.get("start_s", 0)):
-                        neural_trill_spans.append((float(item["start_s"]), float(item["end_s"]), pl))
-            if not neural_trill_spans and isinstance(payload.get("articulation_spans"), list):
-                for sp in payload["articulation_spans"]:
-                    if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
-                        pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
-                        a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
-                        if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
-                            neural_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
-            if neural_trill_spans:
-                rows_50 = apply_trill_to_m27(rows_50, neural_trill_spans, 50.0, modulate_aerodynamics_50hz=True)
-            elif factor > 1:
-                for ctl_col in (5, 6, 11):
-                    ptp = np.ptp(grouped[:, :, ctl_col], axis=1)
-                    osc = np.flatnonzero(ptp >= 0.25)
-                    if osc.size >= 3:
-                        for k_idx, g_idx in enumerate(osc):
-                            rows_50[g_idx, ctl_col] = (
-                                np.max(grouped[g_idx, :, ctl_col]) if k_idx % 2 == 0 else np.min(grouped[g_idx, :, ctl_col])
-                            )
             neural_trill_spans: List[Tuple[float, float, str]] = []
             for item in (payload.get("trill_spans") or []):
                 if isinstance(item, (list, tuple)) and len(item) == 3:
@@ -1100,6 +1081,17 @@ class M27Bridge:
                 return
         if payload.get("lip_shape_frames") is not None:
             err = validate_shape_frames(payload["lip_shape_frames"], count, field="lip_shape_frames")
+            if err:
+                yield err
+                return
+        expected_50_len = (count + (step_hz // 50) - 1) // (step_hz // 50)
+        if payload.get("voqs_m33_source14_50hz") is not None:
+            _, _, err = validate_voqs_m33_source14_50hz(payload["voqs_m33_source14_50hz"], expected_50_len)
+            if err:
+                yield err
+                return
+        if payload.get("voqs_hy_delta_50hz") is not None:
+            _, err = validate_voqs_hy_delta_50hz(payload["voqs_hy_delta_50hz"], expected_50_len)
             if err:
                 yield err
                 return
@@ -1657,8 +1649,9 @@ class M27Bridge:
                 return validation_error("m33_voiced", "m33_voiced 须为等长有限值数组")
             if not isinstance(raw_m33_v, list) or len(cand_v) != len(arr_pa) or not np.all(np.isfinite(cand_v)):
                 return validation_error("m33_voiced", f"m33_voiced 须为长度 {len(arr_pa)} 的有限值数组")
-            if np.any((cand_v < -CONTROL_TOL) | (cand_v > 1.0 + CONTROL_TOL)):
-                return out_of_range_error("m33_voiced", float(cand_v[0]), 0.0, 1.0, "ratio")
+            bad_mask = (cand_v < -CONTROL_TOL) | (cand_v > 1.0 + CONTROL_TOL)
+            if np.any(bad_mask):
+                return out_of_range_error("m33_voiced", float(cand_v[bad_mask][0]), 0.0, 1.0, "ratio")
             m33_voiced = np.clip(cand_v, 0.0, 1.0)
         if m33_f0_hz is not None:
             voiced_mask = (m33_voiced > 0.5) if m33_voiced is not None else np.ones(len(arr_pa), dtype=bool)

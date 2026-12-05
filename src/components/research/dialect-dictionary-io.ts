@@ -1,5 +1,6 @@
 import { createIpaPoseSet, ipaPoseSets, RECORDED_IPA_SET_ID, selectIpaPoseSet, selectedIpaPoseSetId } from '@/data/ipa-pose-sets';
 import type { DialectLexiconEntry, SavedDialect } from '@/data/dialect-user-library';
+import { sanitizeSavedEntryProsody } from '@/data/lexicon-prosody';
 import { validatedDialectPitchRange } from '@/data/pronunciation-dictionaries';
 import { poseOverridesForSet, saveCustomIpaPose } from './research-utils';
 
@@ -37,6 +38,17 @@ function isDialectRow(value: unknown): value is DialectLexiconEntry {
     && (row.tone === undefined || typeof row.tone === 'string');
 }
 
+function normalizeDialectRow(row: DialectLexiconEntry): DialectLexiconEntry {
+  const prosody = row.prosody !== undefined ? sanitizeSavedEntryProsody(row.prosody) : undefined;
+  return {
+    text: row.text,
+    ipa: row.ipa,
+    note: row.note,
+    ...(row.tone ? { tone: row.tone } : {}),
+    ...(prosody ? { prosody } : {}),
+  };
+}
+
 export function parseDialectDictionary(raw: unknown): Omit<SavedDialect, 'id'> {
   const data = raw as Partial<SavedDialect> & {
     format?: string;
@@ -50,16 +62,20 @@ export function parseDialectDictionary(raw: unknown): Omit<SavedDialect, 'id'> {
       && typeof r.trig === 'string' && typeof r.out === 'string')) throw new Error('无效的 VoxFigura 方言字典');
   let lexicon: DialectLexiconEntry[];
   if (Array.isArray(data.lexicon) && data.lexicon.every(isDialectRow)) {
-    lexicon = data.lexicon;
+    lexicon = data.lexicon.map(normalizeDialectRow);
   } else if (data.phrases && typeof data.phrases === 'object' && Object.values(data.phrases)
     .every(value => Array.isArray(value) && value.length === 2 && value.every(cell => typeof cell === 'string'))) {
     lexicon = Object.entries(data.phrases as Record<string, [string, string]>).map(([text, [ipa, note]]) => ({ text, ipa, note }));
   } else {
     throw new Error('字典词条格式无效');
   }
+  const callAliases = Array.isArray(data.callAliases) && data.callAliases.every(item => typeof item === 'string')
+    ? data.callAliases.map(item => item.trim()).filter(Boolean)
+    : undefined;
   return {
     base: typeof data.base === 'string' ? data.base : 'new', name: data.name, tones: data.tones, sandhi: data.sandhi,
     lexicon, pitchRangeHz: validatedDialectPitchRange(data.pitchRangeHz), poseSetId: restorePoseLibrary(data.poseSetId, data.poseLibrary),
+    ...(callAliases?.length ? { callAliases } : {}),
   };
 }
 

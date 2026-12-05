@@ -819,6 +819,90 @@ def _shift_f0_register_m33(
     return shifted, float(12.0 * np.median(applied_octaves[ref_frames])), round(effective_target_hz, 1)
 
 
+def apply_creak_irregularity_to_synthesis_50hz(
+    m33_phys: np.ndarray,
+    f0_hz: np.ndarray,
+    voiced: np.ndarray,
+    creak_mask_50hz: np.ndarray,
+    *,
+    fps: float = 50.0,
+    f0_range_hz: Tuple[float, float] = (F0_WIDE_MIN, F0_WIDE_MAX),
+) -> Tuple[np.ndarray, np.ndarray]:
+    """Apply VoiceMixer-aligned organic low-frequency glottal pulse modulation (F0 drift + PR pulse + SHIM floor)
+    to 50 Hz neural synthesis frames marked creaky (`C`, `V̰`, `V̰̣`, `F̰`, `F̰̣`, or IPA diacritic `◌̰`).
+    """
+    phys = np.asarray(m33_phys, dtype=np.float32).copy()
+    f0 = np.asarray(f0_hz, dtype=np.float32).reshape(-1).copy()
+    v = np.asarray(voiced, dtype=np.float32).reshape(-1)
+    mask = np.asarray(creak_mask_50hz, dtype=bool).reshape(-1)
+    n_frames = len(phys)
+    if n_frames == 0 or not np.any(mask):
+        return phys, f0
+
+    dp = phys[:, M33_INDEX["DP"]].astype(np.float64)
+    pr = phys[:, M33_INDEX["PR"]].astype(np.float64)
+    reg = phys[:, M33_INDEX["REG"]].astype(np.float64)
+    asp_g = phys[:, M33_INDEX["ASP_G"]].astype(np.float64)
+    active = mask & (dp > 0.08) & (pr > 30.0) & (v > 0.25) & (f0 > 1.0)
+    if not np.any(active):
+        return phys, f0
+
+    # Per-frame preset-matched jitter/PR pulse ratios mirroring `_BUILTIN_PRESET_TEMPLATES` at default irreg=0.30
+    is_falsetto_creak = reg > 0.35
+    is_whispery_creak = (~is_falsetto_creak) & (asp_g > 0.30)
+    is_deep_creak = (~is_falsetto_creak) & (~is_whispery_creak) & ((f0 < 50.0) | (dp >= 0.45))
+
+    f0_jit_ratio = np.where(
+        is_falsetto_creak,
+        0.05,
+        np.where(is_whispery_creak, 0.09, np.where(is_deep_creak, 0.12, 0.08)),
+    )
+    pr_pls_ratio = np.where(
+        is_falsetto_creak,
+        0.12,
+        np.where(is_whispery_creak, 0.16, np.where(is_deep_creak, 0.28, 0.18)),
+    )
+    ref_dp = np.where(
+        is_falsetto_creak,
+        0.36,
+        np.where(is_whispery_creak, 0.56, np.where(is_deep_creak, 0.52, 0.38)),
+    )
+
+    creak_w = np.where(active, np.clip(dp / np.maximum(ref_dp, 1e-3), 0.0, 1.0), 0.0)
+    j_gate = creak_w * np.clip(v.astype(np.float64) / 0.75, 0.0, 1.0)
+
+    # Ensure VoiceMixer default creak SHIM floor (10.5% scaled by creak weight) on active creaky frames
+    shim_floor = (0.8 + (10.5 - 0.8) * creak_w).astype(np.float32)
+    phys[:, M33_INDEX["SHIM"]] = np.where(
+        active,
+        np.maximum(phys[:, M33_INDEX["SHIM"]], shim_floor),
+        phys[:, M33_INDEX["SHIM"]],
+    )
+
+    t_sec = np.arange(n_frames, dtype=np.float64) / float(fps)
+    f0_wave = (
+        0.50 * np.sin(2.0 * np.pi * 17.3 * t_sec + 0.4)
+        + 0.32 * np.sin(2.0 * np.pi * 11.1 * t_sec + 1.9)
+        + 0.18 * np.sin(2.0 * np.pi * 5.7 * t_sec + 3.1)
+    )
+    pr_wave = (
+        0.55 * np.sin(2.0 * np.pi * 13.7 * t_sec + 1.1)
+        + 0.30 * np.sin(2.0 * np.pi * 8.3 * t_sec + 2.5)
+        + 0.15 * np.sin(2.0 * np.pi * 4.9 * t_sec + 0.2)
+    )
+    lo_j, hi_j = f0_range_hz
+    f0_next = f0.astype(np.float64) * np.exp(j_gate * f0_jit_ratio * f0_wave)
+    f0_out = np.where(active, np.clip(f0_next, lo_j, hi_j), f0).astype(np.float32)
+
+    pr_mod = np.clip(1.0 + j_gate * pr_pls_ratio * pr_wave, 0.35, 1.35)
+    phys[:, M33_INDEX["PR"]] = np.where(
+        active,
+        np.clip(pr * pr_mod, 0.0, 1600.0),
+        pr,
+    ).astype(np.float32)
+    return phys, f0_out
+
+
 def apply_m33_preset_phonation_morph(
     m33_norm: np.ndarray,
     f0_hz: np.ndarray,
@@ -892,11 +976,13 @@ def apply_m33_preset_phonation_morph(
             # Give manual PR slider strong, direct authority while still preserving silence frames
             pr_mod_ratio = max(pr_mod_ratio, 0.85)
         if target_pr <= 120.0:
-            # Very low manual PR: directly attenuate active PR toward target_pr
-            phys_out[:, M33_INDEX["PR"]] = np.clip(
-                (1.0 - w_eff * pr_mod_ratio) * phys_in[:, M33_INDEX["PR"]] + (w_eff * pr_mod_ratio) * target_pr,
-                0.0,
-                1600.0,
+            # Very low manual PR: directly attenuate active PR toward target_pr while keeping silent frames at 0 Pa
+            src_pr = phys_in[:, M33_INDEX["PR"]]
+            blended_pr = (1.0 - w_eff * pr_mod_ratio) * src_pr + (w_eff * pr_mod_ratio) * target_pr
+            phys_out[:, M33_INDEX["PR"]] = np.where(
+                src_pr > 5.0,
+                np.clip(np.minimum(src_pr, blended_pr), 0.0, 1600.0),
+                src_pr,
             )
         else:
             pr_ratio = float(np.clip(target_pr / modal_pr, 0.15, 1.85))

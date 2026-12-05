@@ -3,9 +3,11 @@ import { readFileSync } from 'node:fs';
 import {
   combineIpaDiacritic,
   normalizedPhone,
+  parseIpaSuprasegmentals,
   phoneTraits,
   poseLookupIpa,
   resolveVoicingCounterpart,
+  splitDiphthongParts,
   splitPhoneNotation,
   usesTrialReferenceTrajectory,
   writtenToneLevels,
@@ -396,5 +398,83 @@ describe('JD2 conditioned posture', () => {
     const tPose = resolvePtbIpaPose('t', 'JD2');
     expect(dfPose.isFallback).toBe(false);
     expect(dfPose.params19).toEqual(tPose.params19);
+  });
+
+  it('treats narrow falling and rising diphthongs as syllabic nuclei, distinguishes unreleased nasals from stops, and propagates language per span', async () => {
+    expect(await preloadPtbIpaPresets('JD2')).toBe(true);
+
+    expect(phoneTraits('a̠ɪ̯').nonSyllabic).toBe(false);
+    expect(phoneTraits('i̯a').nonSyllabic).toBe(false);
+    expect(phoneTraits('ɪ̯').nonSyllabic).toBe(true);
+
+    expect(splitDiphthongParts('a̠ɪ̯')).toEqual(['a̠', 'ɪ̯']);
+    expect(splitDiphthongParts('uɘ̹̑ɪ̯')).toEqual(['u', 'ɘ̹̑', 'ɪ̯']);
+    expect(splitDiphthongParts('tʰ')).toEqual(['tʰ']);
+
+    expect(parseIpaSuprasegmentals('a̠n̚˥').checked).toBe(false);
+    expect(parseIpaSuprasegmentals('jɐt̚⁵').checked).toBe(true);
+
+    const dipDur = speechPhoneDurations(['a̠ɪ̯'])[0];
+    expect(dipDur).toBeGreaterThanOrEqual(240);
+    expect(dipDur).toBeLessThanOrEqual(340);
+
+    const store = useWorkbenchStore();
+    const neutral = resolvePtbIpaPose('ə').params19;
+    const endSmp = msToSamples(240);
+    const clip = {
+      id: 'dip_ja',
+      kind: 'phrase' as const,
+      voice_id: store.activeVoiceId.value,
+      source: { lyrics: 'かが', lang: 'ja' as const },
+      start_smp: 0,
+      end_smp: endSmp,
+      syllable_order: ['s0', 's1'],
+      syllables: {
+        s0: {
+          id: 's0',
+          text: 'か',
+          ipa: ['k', 'a̠ɪ̯'],
+          nucleus_index: 1,
+          segments: buildSegmentsForSyllable('s0', ['k', 'a̠ɪ̯'], 0, msToSamples(120), 'JD2'),
+          start_smp: 0,
+          end_smp: msToSamples(120),
+          anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+          targets: [],
+          overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+        },
+        s1: {
+          id: 's1',
+          text: 'が',
+          ipa: ['ɡ', 'a'],
+          nucleus_index: 1,
+          segments: buildSegmentsForSyllable('s1', ['ɡ', 'a'], msToSamples(120), endSmp, 'JD2'),
+          start_smp: msToSamples(120),
+          end_smp: endSmp,
+          anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+          targets: [],
+          overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+        },
+      },
+    };
+    const res = buildAnnotationSynthesis(
+      store.project.value,
+      clip,
+      [],
+      0,
+      endSmp,
+      { f0Hz: 140, tract: neutral, releaseTract: neutral, lipWidth: 1, larynxHeight: 0 },
+      undefined,
+      'model',
+    );
+    expect(res.ok).toBe(true);
+    if (res.ok && 'articulation_spans' in res.value) {
+      expect(res.value.lang).toBe('ja');
+      const aSpanIdx = res.value.articulation_spans.findIndex((sp) => sp.ipa === 'a̠');
+      expect(aSpanIdx).toBeGreaterThanOrEqual(0);
+      expect(res.value.articulation_spans[aSpanIdx + 1]?.ipa).toBe('ɪ̯');
+      expect(res.value.articulation_spans[aSpanIdx]?.phase).toBe('normal');
+      expect(res.value.articulation_spans[aSpanIdx + 1]?.phase).toBe('normal');
+      expect(res.value.articulation_spans.every((sp) => sp.lang === 'ja')).toBe(true);
+    }
   });
 });

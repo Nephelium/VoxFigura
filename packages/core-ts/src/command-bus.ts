@@ -499,7 +499,7 @@ export function applySemanticCommand(
           if (!hzChk.ok) return hzChk;
         }
         const lam = item.lambda_per_s ?? 60;
-        const lamChk = assertInRange('lambda_per_s', lam, 5, 160, '1/s');
+        const lamChk = assertInRange('lambda_per_s', lam, 1, 120, '1/s');
         if (!lamChk.ok) return lamChk;
 
         const src = item.source ?? 'user';
@@ -535,9 +535,24 @@ export function applySemanticCommand(
           return fail({ code: 'validation_error', field: 'points', hint: '钉住曲线至少需要 2 个点' });
         }
         for (const pt of points) {
+          if (!Number.isInteger(pt.t_smp) || pt.t_smp < 0) {
+            return fail({
+              code: 'out_of_range',
+              field: 'points.t_smp',
+              value: pt.t_smp,
+              allowed: { min: 0, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
+              hint: '钉住曲线时间点 t_smp 须为非负整数采样点',
+            });
+          }
           const r = assertValidF0Hz('points.f0_hz', pt.f0_hz);
           if (!r.ok) return r;
         }
+        const transMs = Number(args.transition_ms ?? 30);
+        const exitMs = Number(args.exit_fit_ms ?? 35);
+        const transChk = assertInRange('transition_ms', transMs, 0, 5000, 'ms');
+        if (!transChk.ok) return transChk;
+        const exitChk = assertInRange('exit_fit_ms', exitMs, 0, 5000, 'ms');
+        if (!exitChk.ok) return exitChk;
         next.f0_pins = next.f0_pins ?? [];
         const sorted = [...points].sort((a, b) => a.t_smp - b.t_smp);
         next.f0_pins.push({
@@ -545,8 +560,8 @@ export function applySemanticCommand(
           start_smp: sorted[0].t_smp,
           end_smp: sorted[sorted.length - 1].t_smp,
           points: sorted,
-          transition_ms: Number(args.transition_ms ?? 30),
-          exit_fit_ms: Number(args.exit_fit_ms ?? 35),
+          transition_ms: transMs,
+          exit_fit_ms: exitMs,
           snap_entry: Boolean(args.snap_entry),
         });
       } else {
@@ -565,11 +580,14 @@ export function applySemanticCommand(
           const rs = assertInRange('points.st', pt.st, -24, 24, 'st');
           if (!rs.ok) return rs;
         }
+        const featherMs = Number(args.feather_ms ?? 30);
+        const fChk = assertInRange('feather_ms', featherMs, 0, 5000, 'ms');
+        if (!fChk.ok) return fChk;
         owner.syllable.overrides.f0_resid.push({
           id: String(args.id ?? `res_${next.revision + 1}`),
           span_id: owner.syllable.id,
           points: cloneJson(points),
-          feather_ms: Number(args.feather_ms ?? 30),
+          feather_ms: featherMs,
         });
         dirty = dirtyFromSpan(owner.clip.id, owner.syllable.start_smp, owner.syllable.end_smp, fps);
       }
@@ -693,6 +711,12 @@ export function applySemanticCommand(
       const nextOrder: string[] = [];
       const nextMap: Record<string, PhonationAnchor> = {};
       for (const anc of anchors) {
+        if (typeof anc.id !== 'string' || !anc.id.trim()) {
+          return fail({ code: 'validation_error', field: 'anchors.id', value: anc.id, hint: '发声类型锚点 id 不能为空' });
+        }
+        if (Object.hasOwn(nextMap, anc.id)) {
+          return fail({ code: 'validation_error', field: 'anchors.id', value: anc.id, hint: `发声类型锚点 id 重复: ${anc.id}` });
+        }
         if (!isPhonationRegime(anc.regime)) {
           return fail({
             code: 'validation_error',
@@ -702,8 +726,15 @@ export function applySemanticCommand(
             hint: `不支持的离散发声类型 ${anc.regime}`,
           });
         }
-        const tChk = assertInRange('anchors.t_smp', anc.t_smp, 0, SAMPLE_RATE_HZ * 60, 'smp');
-        if (!tChk.ok) return tChk;
+        if (!Number.isInteger(anc.t_smp) || anc.t_smp < 0 || anc.t_smp > SAMPLE_RATE_HZ * 600) {
+          return fail({
+            code: 'out_of_range',
+            field: 'anchors.t_smp',
+            value: anc.t_smp,
+            allowed: { min: 0, max: SAMPLE_RATE_HZ * 600, unit: 'smp' },
+            hint: '发声态锚点 t_smp 须为 [0, 600 s] 范围内的整数采样点',
+          });
+        }
         const bChk = assertInRange('anchors.blend', anc.blend ?? 1, 0, 1, 'ratio');
         if (!bChk.ok) return bChk;
         if (anc.glottis) {
@@ -804,8 +835,15 @@ export function applySemanticCommand(
       }
       if (action === 'move') {
         const toSmp = Number(args.to_smp ?? args.at_smp ?? clip.start_smp);
-        const chk = assertInRange('to_smp', toSmp, 0, SAMPLE_RATE_HZ * 600, 'smp');
-        if (!chk.ok) return chk;
+        if (!Number.isInteger(toSmp) || toSmp < 0 || toSmp > SAMPLE_RATE_HZ * 600) {
+          return fail({
+            code: 'out_of_range',
+            field: 'to_smp',
+            value: toSmp,
+            allowed: { min: 0, max: SAMPLE_RATE_HZ * 600, unit: 'smp' },
+            hint: '移动目标位置 to_smp 须为 [0, 600 s] 范围内的整数采样点',
+          });
+        }
         const delta = toSmp - clip.start_smp;
         clip.start_smp += delta;
         clip.end_smp += delta;
@@ -826,8 +864,23 @@ export function applySemanticCommand(
       } else if (action === 'trim') {
         const newStart = args.start_smp !== undefined ? Number(args.start_smp) : clip.start_smp;
         const newEnd = args.end_smp !== undefined ? Number(args.end_smp) : clip.end_smp;
-        if (newEnd <= newStart) {
-          return fail({ code: 'out_of_range', field: 'end_smp', value: newEnd, hint: '裁剪后 end_smp 必须大于 start_smp' });
+        if (!Number.isInteger(newStart) || newStart < 0) {
+          return fail({
+            code: 'out_of_range',
+            field: 'start_smp',
+            value: newStart,
+            allowed: { min: 0, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
+            hint: '裁剪起点 start_smp 须为非负整数采样点',
+          });
+        }
+        if (!Number.isInteger(newEnd) || newEnd <= newStart) {
+          return fail({
+            code: 'out_of_range',
+            field: 'end_smp',
+            value: newEnd,
+            allowed: { min: newStart + 1, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
+            hint: '裁剪终点 end_smp 须为大于 start_smp 的整数采样点',
+          });
         }
         clip.start_smp = newStart;
         clip.end_smp = newEnd;
@@ -836,6 +889,11 @@ export function applySemanticCommand(
         dirty = dirtyFromSpan(clipId, clip.start_smp, clip.end_smp, fps);
         delete next.clips[clipId];
         next.clip_order = next.clip_order.filter((id) => id !== clipId);
+        for (const track of Object.values(next.tracks)) {
+          if (Array.isArray(track.clip_order)) {
+            track.clip_order = track.clip_order.filter((id) => id !== clipId);
+          }
+        }
       } else if (action === 'switch_variant') {
         const variant = String(args.variant ?? 'synth') as Clip['active_variant'];
         clip.active_variant = variant;
@@ -863,6 +921,9 @@ export function applySemanticCommand(
         return fail({ code: 'not_found', field: 'layer_id', value: layerId, hint: `未找到视觉图层 ${layerId}` });
       }
       const prop = String(args.prop ?? 'scale');
+      if (prop === '__proto__' || prop === 'constructor' || prop === 'prototype') {
+        return fail({ code: 'validation_error', field: 'prop', value: prop, hint: '非法的关键帧属性名' });
+      }
       const keys = (args.keys ?? []) as VisualLayerKeyframe[];
       layer.keys = layer.keys ?? {};
       layer.keys[prop] = cloneJson(keys);
@@ -876,6 +937,9 @@ export function applySemanticCommand(
         return fail({ code: 'not_found', field: 'layer_id', value: layerId, hint: `未找到视觉图层 ${layerId}` });
       }
       const prop = String(args.prop ?? 'scale');
+      if (prop === '__proto__' || prop === 'constructor' || prop === 'prototype') {
+        return fail({ code: 'validation_error', field: 'prop', value: prop, hint: '非法的关键帧属性名' });
+      }
       const pulse = Number(args.pulse ?? 0.04);
       const decayMs = Number(args.decay_ms ?? 120);
       layer.keys = layer.keys ?? {};
@@ -902,6 +966,7 @@ export function applySemanticCommand(
         safe_margin_px: stylePatch.safe_margin_px ?? layer.style?.safe_margin_px ?? [96, 54],
         size_jitter: stylePatch.size_jitter ?? layer.style?.size_jitter,
         angle_jitter: stylePatch.angle_jitter ?? layer.style?.angle_jitter,
+        color_jitter: stylePatch.color_jitter ?? layer.style?.color_jitter,
       };
       break;
     }

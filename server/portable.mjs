@@ -17,6 +17,7 @@ const mime = {
   '.gif': 'image/gif', '.ico': 'image/x-icon', '.txt': 'text/plain',
   '.ttf': 'font/ttf', '.woff': 'font/woff', '.woff2': 'font/woff2',
   '.wav': 'audio/wav', '.mp3': 'audio/mpeg', '.ogg': 'audio/ogg', '.mp4': 'video/mp4',
+  '.vcproj': 'application/json', '.textgrid': 'text/plain; charset=utf-8',
 };
 
 async function serveStatic(req, res, url) {

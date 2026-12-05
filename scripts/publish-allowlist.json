@@ -45,7 +45,8 @@
     "docs/specs/01-design-spec.md",
     "docs/specs/02-ui-spec.md",
     "docs/media/continuum-neural-demo.gif",
-    "docs/media/continuum-neural-demo.mp4"
+    "docs/media/continuum-neural-demo.mp4",
+    "docs/media/card-demo-ipa-animated.gif"
   ],
   "allowedDocsImageDirs": [
     {
@@ -59,7 +60,8 @@
   ],
   "htmlAllowlistExact": [
     "index.html",
-    "packages/vocal-tract-view/demo.html"
+    "packages/vocal-tract-view/demo.html",
+    "src-tauri/dist/index.html"
   ],
   "blockedExtensions": [
     ".pdf",

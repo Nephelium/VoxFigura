@@ -240,21 +240,28 @@ export function recordingTractParams(row: readonly number[]) {
 }
 
 export async function fetchRecordingLimits(): Promise<RecordingLimits> {
+  if (__APP_STATIC_WEB__) {
+    throw new Error('在线体验版暂不支持录音关键帧服务端修订，请使用 Windows 桌面版');
+  }
   const response = await fetch('/api/models/ipa-recording-edits/limits', { signal: AbortSignal.timeout(10000) });
-  const data = await response.json();
-  if (!response.ok || !data.ok || data.fps !== IPA_RECORDING_HZ || data.fields?.length !== 27) throw new Error('关键帧参数范围暂不可用');
+  if (!response.ok) throw new Error('关键帧参数范围暂不可用');
+  const data = await response.json().catch(() => null);
+  if (!data?.ok || data.fps !== IPA_RECORDING_HZ || data.fields?.length !== 27) throw new Error('关键帧参数范围暂不可用');
   return data as RecordingLimits;
 }
 
 export async function renderRecordingRevision(recording: string, keyframes: RecordingKeyframe[], mode: 'neural' | 'physical',
   device: 'cpu' | 'cuda', signal: AbortSignal): Promise<RecordingRevision> {
+  if (__APP_STATIC_WEB__) {
+    throw new Error('在线体验版暂不支持录音关键帧服务端重合成，请使用 Windows 桌面版');
+  }
   const response = await fetch('/api/models/ipa-recording-edits/render', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.any([signal, AbortSignal.timeout(120000)]),
     body: JSON.stringify({ recording_id: recording, keyframes, mode, device, audio_gain: synthesisGainMode.value }),
   });
-  const data = await response.json();
-  if (!response.ok || !data.ok) throw new Error(data.error?.hint ?? '本地修订重合成失败');
+  const data = await response.json().catch(() => null);
+  if (!response.ok || !data?.ok) throw new Error(data?.error?.hint ?? '本地修订重合成失败');
   const wave = Uint8Array.from(atob(data.wav_base64), value => value.charCodeAt(0));
   return { animation: data.animation, m27_50hz_pa: data.m27_50hz_pa, mode: data.mode,
     audio: new Blob([wave], { type: 'audio/wav' }) };

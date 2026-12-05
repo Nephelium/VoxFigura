@@ -617,6 +617,48 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         feat_s, ok_s = feat_checked_fn(sym_s)
         return bool(ok_s and feat_s[2] >= 0.5 and feat_s[13] >= 0.5)
 
+    def _is_oral_stop_requiring_velic_seal(
+        sym_s: str,
+        role_s: str,
+        feat_s: np.ndarray,
+        ok_s: bool,
+        span_lang_s: str,
+        req_lang_s: str,
+        prev_sil_or_start: bool,
+    ) -> bool:
+        import unicodedata as _ud
+
+        if role_s == "silence" or sym_s == "sil" or role_s == "nasal_release":
+            return False
+        s_nfd = _ud.normalize("NFD", sym_s)
+        if "\u0303" in s_nfd or "ⁿ" in sym_s:
+            return False
+        if ok_s and float(feat_s[13]) >= 0.5:
+            return False
+        is_stop_or_affricate = (
+            role_s in ("closure", "release", "aspiration")
+            or (ok_s and (float(feat_s[10]) >= 0.5 or float(feat_s[12]) >= 0.5))
+        )
+        if not is_stop_or_affricate:
+            return False
+        eff_lang = (span_lang_s or req_lang_s).strip().lower()
+        is_ja = eff_lang in ("ja", "jp", "jpn", "japanese")
+        is_intervocalic_velar_g = (
+            is_ja
+            and not prev_sil_or_start
+            and ok_s
+            and float(feat_s[10]) >= 0.5
+            and float(feat_s[8]) >= 0.8
+            and float(feat_s[9]) < 0.1
+            and float(feat_s[12]) < 0.5
+            and float(feat_s[17]) >= 0.5
+        )
+        return not is_intervocalic_velar_g
+
+    req_lang = str(payload.get("lang") or "").strip().lower()
+    oral_stop_velic_200 = np.zeros(size, dtype=bool)
+    bell_vo_override_200 = np.zeros(size, dtype=bool)
+
     def predict_area(tract):
         if not LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
             arr_t = np.asarray(tract, dtype=np.float32)
@@ -674,6 +716,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             assert parsed_edit is not None
             if a < b:
                 bell_overlays.append((a, b, float(u_raw), parsed_edit, span_idx))
+                if 7 in parsed_edit["m27_target"] or 7 in parsed_edit["m27_delta"]:
+                    bell_vo_override_200[a:b] = True
 
         active_diacs = set() if silent else _active_articulatory_diacritics(symbol)
         features, matched = feat_checked_fn(symbol) if not silent else (np.zeros(ipa_phon_dim, dtype=np.float32), False)
@@ -745,6 +789,19 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         next_silent = _span_is_silent(span_idx + 1)
         same_prev = (span_idx > 0) and (str(spans[span_idx - 1].get("ipa", "")) == symbol)
         same_next = (span_idx + 1 < len(spans)) and (str(spans[span_idx + 1].get("ipa", "")) == symbol)
+        prev_non_same_idx = span_idx - 1
+        while prev_non_same_idx >= 0 and str(spans[prev_non_same_idx].get("ipa", "")) == symbol:
+            prev_non_same_idx -= 1
+        prev_sil_or_start = prev_non_same_idx < 0 or _span_is_silent(prev_non_same_idx)
+        span_lang = str(span.get("lang") or "")
+        if (
+            not silent
+            and not pose_locked
+            and not is_ref_anchor
+            and a < b
+            and _is_oral_stop_requiring_velic_seal(symbol, role, features, matched, span_lang, req_lang, prev_sil_or_start)
+        ):
+            oral_stop_velic_200[a:b] = True
 
         if span_uses_custom and not silent and not pose_locked and not has_bell_edit and not is_ref_anchor:
             selected = None
@@ -984,6 +1041,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         from kf_ipa_synth.phonetics import ipa_to_phon_features_32, resolve_voicing_counterpart
         from m33_onnx_runtime import (
             _M33_COLLISION_FORCE_REF_DYN,
+            _has_active_creaky_diacritic,
             compute_m33_organ_mask_20,
             denormalize_m33,
             has_phonation_diacritics,
@@ -1082,6 +1140,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 except Exception:
                     ref_m33_v_50 = None
         seg_voiced_50 = np.zeros(n_50, dtype=np.float32)
+        creak_diac_50 = np.zeros(n_50, dtype=bool)
 
         def _bell_env(length: int, peak: float, edge: float) -> np.ndarray:
             if length <= 1:
@@ -1252,6 +1311,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
                         src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
                         deferred_src_pins.append((s0, s1, src_13, np.broadcast_to(bell_s, (span, 13)).copy()))
+                        if seg.is_voiced and _has_active_creaky_diacritic(seg.ipa):
+                            creak_diac_50[s0:s1] = True
 
                     # Protect voiceless aspirated stop/affricate release when NOT followed by a vowel
                     # (e.g. standalone `[pʰ tʰ kʰ]` or `[pʰtʰkʰ]`): keep crisp airflow PR & ASP_G so
@@ -1276,6 +1337,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                             asp_mask[:, 10] = 0.65
                             deferred_src_pins.append((s0, s1, asp_src_13, asp_mask))
 
+        oral_stop_velic_50 = oral_stop_velic_200[sample] & (~bell_vo_override_200[sample]) & (locks[sample, 7] <= 1e-3)
+        if np.any(oral_stop_velic_50):
+            raw_base_33[oral_stop_velic_50, 7] = np.float32(-1.0)
+
         # v4 (`cond_108`) uses exact Xu Yi 3rd-order critically damped asynchronous qTA (high ballistic closure stiffness);
         # legacy v3 (`cond_104`) retains its 3-frame box filter for exact checkpoint parity.
         if ipa_cond_dim == 108:
@@ -1292,8 +1357,15 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             x_base_33[s0:s1, :20] = np.where(active_org, target_20, x_base_33[s0:s1, :20])
             pin_m33[s0:s1, :20] = np.maximum(pin_m33[s0:s1, :20], pin_2d)
 
+        # Keep non-nasal oral stops/affricates velic-sealed before IPA2Tract-Lite inference (Japanese intervocalic /g/ excluded)
+        if np.any(oral_stop_velic_50):
+            x_base_33[oral_stop_velic_50, 7] = np.float32(-1.0)
+            pin_m33[oral_stop_velic_50, 7] = np.maximum(pin_m33[oral_stop_velic_50, 7], np.float32(0.95))
+
         # Apply segment-level phonation diacritic source pins on spans without outer user VoQS locks
         vo_lk_50 = locks[sample, 19:].max(axis=1)
+        if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+            vo_lk_50 = np.maximum(vo_lk_50, voqs_s14_mask.astype(np.float64))
         for s0, s1, src_13, pin_13 in deferred_src_pins:
             free_voqs = (vo_lk_50[s0:s1] <= 1e-3)[:, None]
             if np.any(free_voqs):
@@ -1302,6 +1374,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
         # Pin user/VoQS phonation & pressure locks cleanly onto M33 native source dims (20..32)
         pr_lk_50 = locks[sample, 18]
+        if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+            pr_lk_50 = np.maximum(pr_lk_50, voqs_s14_mask.astype(np.float64))
         if np.any(pr_lk_50 > 1e-3):
             w_p = pr_lk_50.astype(np.float32)
             x_base_33[:, 20] = (1.0 - w_p) * x_base_33[:, 20] + w_p * raw_m33_norm_50[:, 20]
@@ -1400,6 +1474,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             )
         generated = denormalize_m27(kf26_and_f0_to_m27(output_26, f0))
     generated = _enforce_release_modes_50hz(generated, segments, roles, centers / hz)
+    seal_velic_200 = oral_stop_velic_200 & (~bell_vo_override_200) & (locks[:, 7] <= 1e-3) & (~reference_covered_200)
+    if reference_inpaint and keep_ref_200 is not None:
+        seal_velic_200 &= keep_ref_200 < 0.99
+    seal_velic_50 = seal_velic_200[sample]
+    if np.any(seal_velic_50):
+        generated[seal_velic_50, 7] = np.minimum(generated[seal_velic_50, 7], -0.09)
 
     leading_sil_sec = 0.0
     for seg in segments:
@@ -1552,6 +1632,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_200[zero_pr_200, 18] = 0.0
         rows_50[zero_pr_50, 18] = 0.0
 
+    if np.any(seal_velic_200):
+        rows_200[seal_velic_200, 7] = np.minimum(rows_200[seal_velic_200, 7], -0.09)
+    if np.any(seal_velic_50):
+        rows_50[seal_velic_50, 7] = np.minimum(rows_50[seal_velic_50, 7], -0.09)
+
     result = tract_arr.copy()
     result[:, indices] = rows_200[:, :17]
     for a, b, u0, parsed_edit, _ in bell_overlays:
@@ -1632,6 +1717,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             hy_w = np.where(~zero_pr_50, np.maximum(vo_lk, (np.abs(voqs_hy_delta_50) > 1e-4).astype(np.float32)), np.float32(0.0))
             m33_final[:, 1] = np.clip(m33_final[:, 1] + hy_w * voqs_hy_delta_50, M33_MIN[1], M33_MAX[1])
         pr_lk_final = locks[sample, 18].astype(np.float32)
+        if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+            pr_lk_final = np.maximum(pr_lk_final, voqs_s14_mask.astype(np.float32))
         if np.any(pr_lk_final > 1e-3):
             pr_auth = np.clip(rows_50[:, 18] / 10.0, 0.0, 1600.0).astype(np.float32)
             if voqs_s14_arr is not None and voqs_s14_mask is not None and np.any(voqs_s14_mask):
@@ -1644,8 +1731,19 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             voiced_50_final[m33_unv_clean_50] = 0.0
             if ipa_cond_dim == 108:
                 m33_final[m33_unv_clean_50, 25] = np.minimum(m33_final[m33_unv_clean_50, 25], np.float32(-0.04))
+        if np.any(seal_velic_50):
+            m33_final[seal_velic_50, 7] = np.minimum(m33_final[seal_velic_50, 7], np.float32(-0.09))
         m33_final = np.clip(m33_final, M33_MIN, M33_MAX).astype(np.float32)
         voiced_50_final[zero_pr_50] = 0.0
+        if payload.get("synth_mode", "physical") == "neural":
+            s14_creak_mask = voqs_s14_mask if voqs_s14_mask is not None else np.zeros(len(sample), dtype=bool)
+            creak_mod_mask_50 = (~zero_pr_50) & (m33_final[:, 27] > 0.08) & (creak_diac_50 | s14_creak_mask)
+            if np.any(creak_mod_mask_50):
+                from m33_voice_morph import apply_creak_irregularity_to_synthesis_50hz
+
+                m33_final, f0_50_final = apply_creak_irregularity_to_synthesis_50hz(
+                    m33_final, f0_50_final, voiced_50_final, creak_mod_mask_50, fps=50.0,
+                )
         m33_extras = {
             "_m33_50hz_phys": m33_final,
             "_m33_50hz_f0": f0_50_final,

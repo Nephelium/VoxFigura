@@ -10,9 +10,9 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import { getProtectedIpaPose, getUserModifiedIpaPose, isUserModifiedIpaPose } from '@/data/ipa-pose-sets';
-import { resolveAnchorM33Source14 } from '@/data/voqs-library';
+import { resolveAnchorM33Source14, resolveDiacriticCreakyM33Source14, voqsProfile } from '@/data/voqs-library';
 import { getFullPoseForIpa } from './research-utils';
-import { nasalPoseIpa, phoneTraits, poseLookupIpa, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
+import { nasalPoseIpa, phoneTraits, poseLookupIpa, splitDiphthongParts, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { segmentVoicingStartSmp } from '@/data/speech-timing';
 import { absolutePianoNotes, evaluateControlPitch, isArrangedNote } from './control-pitch';
 import { interpolateTrackFrame, stopPhaseBoundaries, type AnnotationTractFrame } from './annotation-edit';
@@ -437,6 +437,7 @@ export function buildAnnotationSynthesis(
   reference?: AnnotationControlReference,
   poseSource?: AnnotationIpaPoseSource,
   speakerBaseF0Hz?: number,
+  synthMode?: 'neural' | 'physical',
 ) {
   const stepHz = 200;
   const stepSmp = SAMPLE_RATE_HZ / stepHz;
@@ -448,6 +449,7 @@ export function buildAnnotationSynthesis(
   const speechRegisterRatio = referenceRegisterRatio(referenceHz, speakerBaseF0Hz, reference);
   const pitch = evaluateControlPitch(project, syllables, clip.end_smp, referenceHz, true, false, anchors, {
     speechRegisterRatio,
+    synthMode,
   });
   if (!pitch.ok) return pitch;
   const fixedNotes = absolutePianoNotes(syllables, referenceHz);
@@ -505,6 +507,10 @@ export function buildAnnotationSynthesis(
     (reference?.m27RowsPa?.length ? Math.round((reference.m27RowsPa.length / 50) * SAMPLE_RATE_HZ) : clipDuration);
   const mapReferencePosition = buildPiecewiseReferenceMapper(clip, reference, referenceDuration);
   const hasAnyExplicitVoqs = anchors.some((a) => isExplicitNonModalAnchor(a));
+  const hasAnyDiacriticCreaky = phones.some(
+    (phone) => phone.role !== 'rest' && phone.voiced !== false && phoneTraits(phone.ipa).creaky,
+  );
+  const hasAnyM33Source = hasAnyExplicitVoqs || hasAnyDiacriticCreaky;
   const voqsM33Frames200: Array<{ source14: number[]; hyDeltaCm: number } | null> = [];
 
   const payload = {
@@ -680,17 +686,47 @@ export function buildAnnotationSynthesis(
     glottis[6] = Math.max(payload.flutter, glottis[6]);
     glottis[7] = Math.max(payload.shimmer, glottis[7]);
     payload.glottis_frames.push(glottis);
-    if (hasAnyExplicitVoqs) {
-      const resolvedM33 = voiceLocked && allowsSource ? resolveAnchorM33Source14(active) : null;
-      if (resolvedM33 && (resolvedM33.isVoicelessTarget || voicingOn)) {
-        const s14 = [...resolvedM33.source14];
+    if (hasAnyM33Source) {
+      const resolvedVoqs = voiceLocked && allowsSource ? resolveAnchorM33Source14(active) : null;
+      const isHeightOnlyVoqs = Boolean(
+        voiceLocked &&
+          active &&
+          active.regime === 'modal' &&
+          (!active.voqs?.symbol || voqsProfile(active.voqs.symbol)?.group === 'height'),
+      );
+      const isCreakyDiacriticPhone = Boolean(
+        allowsSource && voicingOn && phone && phone.role !== 'rest' && phoneTraits(phone.ipa).creaky,
+      );
+      if (resolvedVoqs && !isHeightOnlyVoqs && (resolvedVoqs.isVoicelessTarget || voicingOn)) {
+        const s14 = [...resolvedVoqs.source14];
         // Respect authored singing pressure and global flutter/shimmer floor
         if (isSingingClip && pressureLocked && syllable) {
           s14[0] = payload.pressure_pa[payload.pressure_pa.length - 1];
         }
         s14[6] = Math.max(s14[6], payload.flutter);
         s14[12] = Math.max(s14[12], payload.shimmer);
-        voqsM33Frames200.push({ source14: s14, hyDeltaCm: resolvedM33.hyDeltaCm });
+        voqsM33Frames200.push({ source14: s14, hyDeltaCm: resolvedVoqs.hyDeltaCm });
+      } else if (isCreakyDiacriticPhone) {
+        const diacCreaky = resolveDiacriticCreakyM33Source14();
+        const s14 = [...diacCreaky.source14];
+        if (resolvedVoqs && isHeightOnlyVoqs) {
+          // Preserve larynx height L̝ / L̞ alongside segment-level creaky diacritic ◌̰
+          s14[13] = resolvedVoqs.source14[13];
+        }
+        if (isSingingClip && pressureLocked && syllable) {
+          s14[0] = payload.pressure_pa[payload.pressure_pa.length - 1];
+        }
+        s14[6] = Math.max(s14[6], payload.flutter);
+        s14[12] = Math.max(s14[12], payload.shimmer);
+        voqsM33Frames200.push({ source14: s14, hyDeltaCm: resolvedVoqs?.hyDeltaCm ?? 0 });
+      } else if (resolvedVoqs && (resolvedVoqs.isVoicelessTarget || voicingOn)) {
+        const s14 = [...resolvedVoqs.source14];
+        if (isSingingClip && pressureLocked && syllable) {
+          s14[0] = payload.pressure_pa[payload.pressure_pa.length - 1];
+        }
+        s14[6] = Math.max(s14[6], payload.flutter);
+        s14[12] = Math.max(s14[12], payload.shimmer);
+        voqsM33Frames200.push({ source14: s14, hyDeltaCm: resolvedVoqs.hyDeltaCm });
       } else {
         voqsM33Frames200.push(null);
       }
@@ -703,12 +739,17 @@ export function buildAnnotationSynthesis(
     payload.manual_root_frames.push(extras?.manual_root ?? phone?.manual_root ?? false);
   }
 
+  const clipLang = clip.source?.lang;
   const frameAt = (sample: number) =>
     Math.max(0, Math.min(payload.f0_hz.length, Math.ceil((sample - startSmp) / stepSmp)));
   const minPlaceholderReleaseSmp = msToSamples(2);
   const rawSpans = syllables
     .flatMap((syllable) =>
       syllable.segments.flatMap((phone) => {
+        const spanLang =
+          clipLang === 'ja' || /[\u3040-\u30FF]/u.test(syllable.text ?? '')
+            ? 'ja'
+            : clipLang;
         const stop = stopPhaseBoundaries(phone);
         const poseProtected = protectedPoses.has(phone.id);
         const protectedPhone = poseProtected ? {
@@ -733,7 +774,7 @@ export function buildAnnotationSynthesis(
           authoredPoseIds.has(phone.id)
             ? phone.params
             : (liveProtectedPose ?? liveUserModifiedPose ?? phone.params);
-        const makeSpan = (start: number, end: number, phase: string, voiced: boolean) => {
+        const makeSpan = (start: number, end: number, phase: string, voiced: boolean, ipaOverride?: string) => {
           const start_frame = frameAt(start);
           const end_frame = frameAt(end);
           const start_sample = Math.max(0, start - startSmp);
@@ -766,9 +807,10 @@ export function buildAnnotationSynthesis(
               end_frame,
               start_sample,
               end_sample,
-              ipa: poseLookupIpa(phone.ipa),
+              ipa: ipaOverride ?? poseLookupIpa(phone.ipa),
               phase,
               voiced,
+              ...(spanLang && phase !== 'silence' ? { lang: spanLang } : {}),
               locked,
               ...(isRefAnchor ? { reference_anchor: true } : {}),
               pose_protected: poseProtected,
@@ -782,13 +824,33 @@ export function buildAnnotationSynthesis(
           ];
         };
         if (phone.role === 'rest') return makeSpan(phone.start_smp, phone.end_smp, 'silence', false);
-        if (!stop)
+        if (!stop) {
+          const voiced = controlledVoicing.get(phone.id)?.nasal || phone.voiced;
+          if (phone.role !== 'aspiration' && phoneUsesModel && !useReference) {
+            const dipParts = splitDiphthongParts(phone.ipa);
+            if (dipParts.length >= 2 && (phone.end_smp - phone.start_smp) >= msToSamples(40)) {
+              const weights = dipParts.map((part) => (phoneTraits(part).nonSyllabic ? 1.0 : 1.5));
+              const wSum = weights.reduce((a, b) => a + b, 0) || dipParts.length;
+              const totalSegSmp = phone.end_smp - phone.start_smp;
+              let dipCursor = phone.start_smp;
+              return dipParts.flatMap((part, dIdx) => {
+                const segEnd =
+                  dIdx === dipParts.length - 1
+                    ? phone.end_smp
+                    : Math.min(phone.end_smp - (dipParts.length - 1 - dIdx), dipCursor + Math.max(1, Math.round((totalSegSmp * weights[dIdx]) / wSum)));
+                const out = makeSpan(dipCursor, segEnd, 'normal', voiced, poseLookupIpa(part));
+                dipCursor = segEnd;
+                return out;
+              });
+            }
+          }
           return makeSpan(
             phone.start_smp,
             phone.end_smp,
             phone.role === 'aspiration' ? 'aspiration' : 'normal',
-            controlledVoicing.get(phone.id)?.nasal || phone.voiced,
+            voiced,
           );
+        }
         const closureEnd = traits.unreleased ? phone.end_smp : stop.releaseStart;
         const prevoice = controlledVoicing.get(phone.id)?.start;
         const closureSpans = prevoice === undefined
@@ -973,7 +1035,7 @@ export function buildAnnotationSynthesis(
         voqs_hy_delta_50hz?: number[];
       }
     | undefined;
-  if (hasAnyExplicitVoqs && voqsM33Frames200.length === payload.f0_hz.length) {
+  if (hasAnyM33Source && voqsM33Frames200.length === payload.f0_hz.length) {
     const factor = Math.max(1, Math.round(stepHz / 50));
     const total200 = payload.f0_hz.length;
     const n50 = Math.ceil(total200 / factor);
@@ -1009,6 +1071,7 @@ export function buildAnnotationSynthesis(
           ...payload,
           ...(referenceM33Payload ?? {}),
           ...(voqsM33Payload ?? {}),
+          ...(clipLang ? { lang: clipLang } : {}),
           predict_articulation: true,
           ...(canInpaintReference && inpaintSpans.length > 0
             ? { reference_inpaint: true, inpaint_spans: inpaintSpans }

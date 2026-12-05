@@ -7,10 +7,10 @@ if (!['public', 'hackathon', 'friends'].includes(edition)) throw new Error('Choo
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const output = process.argv[3] ? resolve(process.argv[3]) : fileURLToPath(new URL('../dist-' + edition + '/', import.meta.url));
 const textFormats = new Set(['.html', '.js', '.mjs', '.json', '.css', '.svg', '.txt', '.dict']);
-const brand = /知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b|zhihu[./_-]/i;
-const zhihuCredentialLeak = /X-Zhihu-BYOK-Secret|zhihu-keyword|ZHIHU_ACCESS_SECRET|zhihu_search|zhihu-author-identity|developer\.zhihu\.com/i;
-const explorationBundle = /(?:ExploreLabView|ExploreExport|KanshanCompanion)-/;
-const contestServerLeak = /\b(?:contest-routes|hosted-zhihu|repo-knowledge|zhihu-cli|zhihu-author-defaults)\.mjs\b/i;
+const brand = /知乎|刘看山|kanshan|zhida[-_]|zhihu/i;
+const zhihuCredentialLeak = /X-Zhihu-BYOK-Secret|zhihu-keyword|ZHIHU_ACCESS_SECRET|ZHIHU_OAUTH_APP_ID|ZHIHU_OAUTH_APP_KEY|ZHIHU_OAUTH_REDIRECT_URI|ZHIHU_OAUTH_POST_LOGIN_URL|ZHIHU_OAUTH_COOKIE_PATH|zhihu_search|zhihu-author-identity|developer\.zhihu\.com|openapi\.zhihu\.com/i;
+const explorationBundle = /(?:ExploreLabView|ExploreExport|ExploreZhihuPanel|KanshanCompanion)-/;
+const contestServerLeak = /\b(?:contest-routes|hosted-zhihu|repo-knowledge|zhihu-cli|zhihu-author-defaults|zhihu-oauth)\.mjs\b/i;
 
 // Explicit allowlist of hackathon modules intentionally shared by the public edition.
 const PUBLIC_ALLOWED_HACKATHON_IMPORTS = new Set([

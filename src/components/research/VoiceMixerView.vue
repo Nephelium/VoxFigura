@@ -478,6 +478,7 @@ const statusBanner = computed(() => {
     }
     if (res.align_mode === 'dtw') parts.push('DTW 对齐');
     if (res.align_mode === 'textgrid') parts.push('边界锚点对齐');
+    if (res.align_mode === 'linear') parts.push('线性时间对齐');
     if (res.f0_target_hz) parts.push(`F0 目标约 ${res.f0_target_hz} Hz`);
     else parts.push(res.f0_shift_st ? `F0 联动 ${formatSemitoneShift(res.f0_shift_st)}` : 'F0 保持原样');
     return { kind: 'ok' as const, text: `合成完成：${parts.join(' · ')}` };

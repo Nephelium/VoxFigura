@@ -25,7 +25,7 @@ import VocalTractViewport from '@/components/common/VocalTractViewport.vue';
 import TransferFunctionChart from '@/components/explore/TransferFunctionChart.vue';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
 import { sendTextToSynthesis } from '@/data/workspace-transfer';
-import { normalizeSourceIpa } from './zhihu-content';
+import { normalizeSourceIpa, stripVoqsTagsForPreview } from './zhihu-content';
 import { voiceRenderLabels } from '@/data/voice-renderer';
 import { samplePair } from '@/components/phonetic-card/samples';
 import { EXPLORE_CASES, EXPLORE_DEMO_NOTES, type ExploreCase, type ExplorePose } from './cases';
@@ -448,7 +448,7 @@ function selectExploreCase(idx: number): void {
 }
 
 async function selectSourceSoundA(ipa: string, label: string): Promise<void> {
-  const phones = splitIpaToPhonemes(normalizeSourceIpa(ipa));
+  const phones = splitIpaToPhonemes(normalizeSourceIpa(stripVoqsTagsForPreview(ipa)));
   if (!phones.length) return;
   const sound: SourceSoundState = { ipa, phones };
   session.exploreSourceAudio.value = null;
@@ -467,7 +467,7 @@ async function selectSourceSoundA(ipa: string, label: string): Promise<void> {
 }
 
 async function selectSourceSoundB(ipa: string, _label: string): Promise<void> {
-  const phones = splitIpaToPhonemes(normalizeSourceIpa(ipa));
+  const phones = splitIpaToPhonemes(normalizeSourceIpa(stripVoqsTagsForPreview(ipa)));
   if (!phones.length) return;
   await audio.auditionSource({ ipa, phones }, true, 'B');
 }

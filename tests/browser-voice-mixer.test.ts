@@ -1,0 +1,192 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { MixerAnalysis, MixerPreset, MixerRender } from '@/components/research/voice-mixer';
+
+const capturedSynthPayloads: Array<{
+  tract_frames: number[][];
+  f0_hz: number[];
+  pressure_pa: number[];
+  glottis_frames: number[][];
+}> = [];
+
+let queuedAnalysisRows: Array<{ rows27: number[][]; f0Hz: Array<number | null> }> = [];
+
+vi.mock('@/data/browser-audio-analysis', () => ({
+  decodeBrowserAnalysisAudio: vi.fn(async () => new Float32Array(1600)),
+  analyzeBrowserTract50Hz: vi.fn(async () => {
+    const next = queuedAnalysisRows.shift();
+    if (!next) throw new Error('No queued mock analysis rows');
+    const values = new Float32Array(next.rows27.length * 27);
+    next.rows27.forEach((row, i) => values.set(row, i * 27));
+    return { frames: next.rows27.length, values, f0Hz: next.f0Hz };
+  }),
+}));
+
+vi.mock('@/data/browser-synthesis', () => ({
+  synthesizeBrowserDense: vi.fn(async (payload: {
+    tract_frames: number[][];
+    f0_hz: number[];
+    pressure_pa: number[];
+    glottis_frames: number[][];
+  }) => {
+    capturedSynthPayloads.push(payload);
+    const pcm = new Float32Array(480);
+    return {
+      buffer: {
+        sampleRate: 48000,
+        length: pcm.length,
+        getChannelData: () => pcm,
+      } as unknown as AudioBuffer,
+    };
+  }),
+}));
+
+function makeFrame(opts: { ttx?: number; f0?: number; pr?: number; ra?: number }): number[] {
+  const row = new Array<number>(27).fill(0);
+  row[11] = opts.ttx ?? 1.2; // TTX (tongue_tip)
+  row[17] = opts.f0 ?? 180;
+  row[18] = opts.pr ?? 900;
+  row[19] = 0.02;
+  row[20] = 0.02;
+  row[21] = 0.05;
+  row[22] = 0.5;
+  row[23] = opts.ra ?? 0.6;
+  row[24] = 0;
+  row[25] = 0;
+  row[26] = 0;
+  return row;
+}
+
+describe('browser voice mixer physics and preset sync', () => {
+  const storage = new Map<string, string>();
+
+  beforeEach(() => {
+    capturedSynthPayloads.length = 0;
+    queuedAnalysisRows = [];
+    storage.clear();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => storage.get(k) ?? null,
+      setItem: (k: string, v: string) => storage.set(k, v),
+      removeItem: (k: string) => storage.delete(k),
+    });
+    vi.stubGlobal(
+      'OfflineAudioContext',
+      class FakeOfflineAudioContext {
+        sampleRate: number;
+        length: number;
+        constructor(_ch: number, length: number, sampleRate: number) {
+          this.length = length;
+          this.sampleRate = sampleRate;
+        }
+      },
+    );
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('keeps silent frames at 0 Pa, couples F0 smoothly across voicing gate, and syncs source9 on update_preset', async () => {
+    const { browserMixerRequest } = await import('@/data/browser-voice-mixer');
+    // 6 frames: frames 0..1 silent (pr=0), frames 2..5 voiced (pr=900, f0=180)
+    const rows27 = [
+      makeFrame({ pr: 0, f0: 0, ra: 0 }),
+      makeFrame({ pr: 0, f0: 0, ra: 0 }),
+      makeFrame({ pr: 900, f0: 180, ra: 0.7 }),
+      makeFrame({ pr: 900, f0: 180, ra: 0.7 }),
+      makeFrame({ pr: 900, f0: 180, ra: 0.7 }),
+      makeFrame({ pr: 900, f0: 180, ra: 0.7 }),
+    ];
+    queuedAnalysisRows.push({
+      rows27,
+      f0Hz: [null, null, 180, 180, 180, 180],
+    });
+
+    const analyzed = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({
+      action: 'analyze',
+      wav_base64: btoa('RIFF'),
+    });
+    expect(analyzed.ok).toBe(true);
+
+    // Render with falsetto preset (+7 st F0 coupling) and constant weight 1.0
+    const rendered = await browserMixerRequest<MixerRender & { ok: boolean }>({
+      action: 'render_preset',
+      clip_id: analyzed.clip_id,
+      preset_id: 'falsetto',
+      knots: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+      f0_coupling: true,
+      f0_shift_semitones: 7,
+      voicing_gate: true,
+      smooth_ms: 0,
+    });
+    expect(rendered.ok).toBe(true);
+    // First payload is the morphed render, second is the baseline
+    const morphed = capturedSynthPayloads[0];
+    expect(morphed.pressure_pa[0]).toBe(0);
+    expect(morphed.pressure_pa[1]).toBe(0);
+    expect(morphed.pressure_pa[4]).toBeGreaterThan(0);
+    // Frame 2 is near silence->voiced transition so voicedGate is intermediate (0 < g < 1);
+    // F0 should shift smoothly proportionally rather than staying unshifted or jumping abruptly.
+    expect(morphed.f0_hz[2]).toBeGreaterThan(180);
+    expect(morphed.f0_hz[4]).toBeGreaterThan(morphed.f0_hz[2]);
+
+    // save_preset + update_preset keeps source9_phys_pa synchronized with source14_phys_pa
+    const saved = await browserMixerRequest<{ ok: boolean; preset: MixerPreset }>({
+      action: 'save_preset',
+      label: '测试自定义预设',
+      source14_phys_pa: [800, 0.05, 0.04, 0.06, 0.9, 0.4, 20, 0, 0.1, 0, 0, 0, 12, 0],
+    });
+    expect(saved.preset.source9_phys_pa?.[0]).toBe(800);
+    const updated = await browserMixerRequest<{ ok: boolean; preset: MixerPreset }>({
+      action: 'update_preset',
+      preset_id: saved.preset.id,
+      source14_phys_pa: [1150, 0.08, 0.07, 0.09, 1.1, 0.5, 35, 0, -0.25, 0, 0, 0, 18, 0],
+    });
+    expect(updated.preset.source9_phys_pa?.[0]).toBe(1150);
+    expect(updated.preset.source9_phys_pa?.[7]).toBe(35);
+    expect(updated.preset.source9_phys_pa?.[8]).toBe(18);
+  });
+
+  it('uses speechGate for articulatory groups and voicedGate for glottis in render_dual without leaking pressure into silence', async () => {
+    const { browserMixerRequest } = await import('@/data/browser-voice-mixer');
+    // Clip A: frame 0 silent, frames 1..3 voiceless fricative (high PR=800, low RA=0.02, f0=null)
+    const rowsA = [
+      makeFrame({ ttx: 1.0, pr: 0, f0: 0, ra: 0 }),
+      makeFrame({ ttx: 1.0, pr: 800, f0: 0, ra: 0.02 }),
+      makeFrame({ ttx: 1.0, pr: 800, f0: 0, ra: 0.02 }),
+      makeFrame({ ttx: 1.0, pr: 800, f0: 0, ra: 0.02 }),
+    ];
+    // Clip B: high tongue tip (TTX=2.6) and high RA=0.9
+    const rowsB = [
+      makeFrame({ ttx: 2.6, pr: 1100, f0: 220, ra: 0.9 }),
+      makeFrame({ ttx: 2.6, pr: 1100, f0: 220, ra: 0.9 }),
+      makeFrame({ ttx: 2.6, pr: 1100, f0: 220, ra: 0.9 }),
+      makeFrame({ ttx: 2.6, pr: 1100, f0: 220, ra: 0.9 }),
+    ];
+    queuedAnalysisRows.push({ rows27: rowsA, f0Hz: [null, null, null, null] });
+    queuedAnalysisRows.push({ rows27: rowsB, f0Hz: [220, 220, 220, 220] });
+
+    const clipA = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({ action: 'analyze', wav_base64: btoa('RIFF') });
+    const clipB = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({ action: 'analyze', wav_base64: btoa('RIFF') });
+
+    const dual = await browserMixerRequest<MixerRender & { ok: boolean }>({
+      action: 'render_dual',
+      clip_id: clipA.clip_id,
+      source_id: clipB.clip_id,
+      curves: {
+        tongue_jaw: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+        glottis: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+        f0_pr: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+      },
+      voicing_gate: true,
+      smooth_ms: 0,
+    });
+    expect(dual.ok).toBe(true);
+    const morphed = capturedSynthPayloads[0];
+    // Silent frame 0 must keep 0 Pa
+    expect(morphed.pressure_pa[0]).toBe(0);
+    // Voiceless speech frame 2: tongue_tip (tract col 11) should morph strongly toward B (2.6) via speechGate,
+    // while glottis RA (glottis col 4 = row col 23) stays near A (0.02) because voicedGate is near 0!
+    expect(morphed.tract_frames[2][11]).toBeGreaterThan(2.2);
+    expect(morphed.glottis_frames[2][4]).toBeLessThan(0.2);
+  });
+});

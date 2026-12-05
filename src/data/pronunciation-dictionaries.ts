@@ -3,7 +3,7 @@ import {
   mappingStandards, normalizeJapaneseWord, variantsFor, type MappingStandard,
 } from '@vocalcut/g2p';
 import { DIALECT_PACKS } from './dialect-packs';
-import type { SavedDialect } from './dialect-user-library';
+import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
 import { isValidSpeakerPitchRange } from './dialect-exchange';
 import { parseIpaSuprasegmentals, splitPhoneNotation, stripIpaToneDiacritics } from './ipa-segments';
 import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserLexiconEntry, type UserLexiconBook } from './user-lexicon';
@@ -26,6 +26,7 @@ export interface DictionaryRow {
   note?: string;
   tone?: string;
   entry?: UserLexiconEntry;
+  dialectEntry?: DialectLexiconEntry;
 }
 
 export interface BuiltinDictionary {
@@ -107,7 +108,11 @@ export function validatedDialectPitchRange(range: unknown): [number, number] | u
 const separators = /([\s.·]+)/u;
 const leadingMarks = /^[ˈˌꜛꜜ]+/u;
 const trailingTone = /(?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+)?(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+\))?‿?$/u;
-const bareIpa = (ipa: string) => ipa.trim().replace(/^[\[［/]+|[\]］/]+$/gu, '').trim();
+export const bareIpa = (ipa: string) => ipa.trim().replace(/^[\[［/]+|[\]］/]+$/gu, '').trim();
+
+export function sameDictionaryIpa(left: string, right: string): boolean {
+  return bareIpa(left) === bareIpa(right);
+}
 
 export function dictionaryIpaUnits(ipa: string): string[] {
   return bareIpa(ipa).split(separators).filter((part, index) => index % 2 === 0 && part !== '');
@@ -171,6 +176,15 @@ export function personalEntryForReading(
   if (previous?.ipaPhones.length === ipaPhones.length) {
     entry.segmentRatios = previous.segmentRatios;
     if (previous.segmentPoses?.every((pose, i) => pose.ipa === ipaPhones[i])) entry.segmentPoses = previous.segmentPoses;
+    if (previous.f0Contour?.length) {
+      entry.f0Contour = previous.f0Contour;
+      entry.f0RefHz = previous.f0RefHz;
+    }
+    if (previous.pressure?.length) entry.pressure = previous.pressure;
+    if (previous.phonation?.length) entry.phonation = previous.phonation;
+  }
+  if (previous?.entryProsody && clean === previous.ipaJoined) {
+    entry.entryProsody = previous.entryProsody;
   }
   return entry;
 }

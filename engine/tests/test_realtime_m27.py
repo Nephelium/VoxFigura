@@ -492,6 +492,55 @@ class TestRealtimeM27Service(unittest.TestCase):
         self.assertGreater(float(np.mean(cf_rows[:, 25])), 12.0)
         self.assertNotIn("torch", sys.modules)
 
+    def test_09_emit_frames_48_and_strict_range_validation(self) -> None:
+        # 48-frame emit window (~960 ms) used by ultra-quality live voice conversion must succeed
+        pcm_b64 = _make_speech_like_pcm16_b64(seconds=2.7, f0=172.0, amp=0.24)
+        res_48 = self.svc.step({
+            "session_id": "test_emit_48",
+            "pcm16le_base64": pcm_b64,
+            "emit_frames": 48,
+            "lookahead_frames": 4,
+            "include_tract_geometry": False,
+            "use_timbre_model": False,
+            "synthesize_audio": False,
+        })
+        self.assertTrue(res_48["ok"], res_48)
+        self.assertEqual(res_48["emit_frames"], 48)
+
+        warm_48 = self.svc.step({
+            "warmup": True,
+            "warmup_window_frames": 135,
+            "emit_frames": 48,
+            "include_tract_geometry": False,
+            "use_timbre_model": False,
+            "synthesize_audio": False,
+        })
+        self.assertTrue(warm_48["ok"], warm_48)
+
+        # Out-of-range fps and emit_frames must be rejected without silent clamping
+        bad_fps = self.svc.step({
+            "warmup": True,
+            "fps": 120,
+        })
+        self.assertFalse(bad_fps["ok"])
+        self.assertEqual(bad_fps["error"]["code"], "out_of_range")
+        self.assertEqual(bad_fps["error"]["field"], "fps")
+
+        bad_emit = self.svc.step({
+            "warmup": True,
+            "emit_frames": 65,
+        })
+        self.assertFalse(bad_emit["ok"])
+        self.assertEqual(bad_emit["error"]["code"], "out_of_range")
+        self.assertEqual(bad_emit["error"]["field"], "emit_frames")
+
+        bad_type = self.svc.step({
+            "warmup": True,
+            "emit_frames": True,
+        })
+        self.assertFalse(bad_type["ok"])
+        self.assertEqual(bad_type["error"]["code"], "validation_error")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -320,6 +320,10 @@ def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]
         body = get_http(address, route, status=status)
         if edition == "hackathon":
             require(json.loads(body)["code"] == "INVALID_QUERY", f"Missing contest handler: {route}")
+    oauth_status = 200 if edition == "hackathon" else 404
+    oauth_body = get_http(address, "/api/zhihu/oauth/status", status=oauth_status)
+    if edition == "hackathon":
+        require(json.loads(oauth_body).get("ok") is True, "Missing Zhihu OAuth status handler")
     get_http(address, "/api/health", status=403, headers={"Origin": "https://example.org"})
     get_http(address, "/bundle-manifest.json", status=404)
 

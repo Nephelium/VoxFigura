@@ -577,6 +577,8 @@ class DenseEngineManager:
             is_3d = not speaker.endswith("-2D")
             prev_pert = dict(eng.perturbation) if isinstance(eng.perturbation, dict) else None
             prev_flutter = float(eng.flutter)
+            prev_manual_root = bool(getattr(eng, "manual_root", False))
+            prev_section_count = eng.section_count if is_3d else None
             if is_3d:
                 target_sc = DEFAULT_SECTIONS if section_count is None else section_count
                 if target_sc != eng.section_count:
@@ -586,9 +588,9 @@ class DenseEngineManager:
                 yield eng
             finally:
                 try:
-                    eng.set_manual_root(False)
-                    if is_3d and eng.section_count != DEFAULT_SECTIONS:
-                        eng.set_section_count(DEFAULT_SECTIONS)
+                    eng.set_manual_root(prev_manual_root)
+                    if is_3d and prev_section_count is not None and eng.section_count != prev_section_count:
+                        eng.set_section_count(prev_section_count)
                     eng.configure_perturbation(prev_pert, restart=True)
                     eng.flutter = prev_flutter
                 except Exception:
@@ -656,9 +658,11 @@ class DenseEngineManager:
             eng, lock = worker
             out_pairs: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []
             with self._acquire_lock(lock, speaker):
+                orig_manual_root = bool(getattr(eng, "manual_root", False))
+                orig_section_count = eng.section_count if is_3d else None
                 if is_3d and target_sc is not None and eng.section_count != target_sc:
                     eng.set_section_count(target_sc)
-                prev_mr: Optional[bool] = None
+                prev_mr: Optional[bool] = orig_manual_root
                 try:
                     for key, tract19, lw, lh, ts, ls, mr in part:
                         if mr != prev_mr:
@@ -671,9 +675,10 @@ class DenseEngineManager:
                         out_pairs.append((key, frozen))
                 finally:
                     try:
-                        eng.set_manual_root(False)
-                        if is_3d and eng.section_count != DEFAULT_SECTIONS:
-                            eng.set_section_count(DEFAULT_SECTIONS)
+                        if bool(getattr(eng, "manual_root", False)) != orig_manual_root:
+                            eng.set_manual_root(orig_manual_root)
+                        if is_3d and orig_section_count is not None and eng.section_count != orig_section_count:
+                            eng.set_section_count(orig_section_count)
                     except Exception:
                         pass
             return out_pairs
@@ -2330,7 +2335,7 @@ class DenseEngineManager:
                         out_map[ci] = sfut.result()
             return out_map, rth, rtc
 
-        if remaining_missed:
+        if remaining_missed and len(workers_pool) > 1:
             bg_pool = ThreadPoolExecutor(max_workers=1)
             bg_prep_fut = bg_pool.submit(_bg_prepare_and_run)
 
@@ -2372,9 +2377,12 @@ class DenseEngineManager:
                 return pcm16.tobytes(), n_valid
 
             for ci in range(len(chunks)):
-                if ci > 0 and cached_pcms[ci] is None and bg_prep_fut is not None:
-                    bg_map, rth, rtc = bg_prep_fut.result()
-                    bg_prep_fut = None
+                if ci > 0 and cached_pcms[ci] is None:
+                    if bg_prep_fut is not None:
+                        bg_map, rth, rtc = bg_prep_fut.result()
+                        bg_prep_fut = None
+                    else:
+                        bg_map, rth, rtc = _bg_prepare_and_run()
                     tube_hits_total += rth
                     tube_comp_total += rtc
                     for k_ci, v_pcm in bg_map.items():

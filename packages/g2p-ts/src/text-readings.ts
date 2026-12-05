@@ -34,6 +34,7 @@ export {
   type ProsodyLangHint,
 } from './text-tokens.ts';
 import {reviewKana,type KanaLexicon} from './kana-readings.ts';
+import {normalizeJapaneseWord} from './japanese-dictionary.ts';
 import {reviewRomajiWord,romajiToHiragana} from './romaji-readings.ts';
 import {
   cantoneseHanziChoices,
@@ -80,6 +81,8 @@ export interface ReviewTextOptions {
   jaKanji?: ReadonlyMap<string, readonly JapaneseKanjiSegment[]>;
   /** Offline Cantonese Jyutping character & polyphone lexicon from `loadCantoneseDictionary()`. */
   yueLexicon?: CantoneseLexicon;
+  /** Optional per-language personal lexicon buckets to isolate zh/en/ja/yue overrides cleanly. */
+  personalByLang?: Partial<Record<'zh' | 'en' | 'ja' | 'yue', Lexicon>>;
 }
 
 const key=(word:string)=>word.normalize('NFC').toLowerCase().replace(/’/gu,"'").trim().replace(/\s+/gu,' ');
@@ -503,14 +506,64 @@ export function reviewText(
     return clean.at(-1);
   }
 
-  const phraseIndex=new Map<string,{parts:string[];choices:string[]}[]>();
-  for(const [word,choices] of personal){
-    const parts=tokens(word).map(key);if(!parts.length||parts.some(p=>pauseMark.test(p)))continue;
-    const list=phraseIndex.get(parts[0])??[];list.push({parts,choices});phraseIndex.set(parts[0],list);
-  }
-  for(const list of phraseIndex.values())list.sort((a,b)=>b.parts.length-a.parts.length);
+  type PersonalBucketKey = 'zh' | 'en' | 'ja' | 'yue';
+  type PhraseEntry = { parts: string[]; choices: string[] };
+  const normPersonalPart = (part: string, isJa: boolean): string => {
+    if (isJa) {
+      const hira = normalizeJapaneseWord(part);
+      if (hira) return hira;
+    }
+    return key(part);
+  };
+  const buildPhraseIndex = (lex: Lexicon | undefined, isJa: boolean): Map<string, PhraseEntry[]> => {
+    const idx = new Map<string, PhraseEntry[]>();
+    if (!lex?.size) return idx;
+    for (const [word, choices] of lex) {
+      if (startsIpa(word)) continue;
+      let rawParts: string[];
+      try {
+        rawParts = mixedSpeechTokens(word);
+      } catch {
+        rawParts = tokens(word);
+      }
+      const parts = rawParts.map((p) => normPersonalPart(p, isJa)).filter(Boolean);
+      if (!parts.length || parts.some((p) => pauseMark.test(p))) continue;
+      const list = idx.get(parts[0]) ?? [];
+      list.push({ parts, choices });
+      idx.set(parts[0], list);
+    }
+    for (const list of idx.values()) list.sort((a, b) => b.parts.length - a.parts.length);
+    return idx;
+  };
+  const hasPersonalByLang = Boolean(options?.personalByLang);
+  const phraseIndexByLang: Partial<Record<PersonalBucketKey, Map<string, PhraseEntry[]>>> = hasPersonalByLang
+    ? {
+        zh: buildPhraseIndex(options?.personalByLang?.zh, false),
+        en: buildPhraseIndex(options?.personalByLang?.en, false),
+        ja: buildPhraseIndex(options?.personalByLang?.ja, true),
+        yue: buildPhraseIndex(options?.personalByLang?.yue, false),
+      }
+    : {};
+  const fallbackPhraseIndex = hasPersonalByLang ? new Map<string, PhraseEntry[]>() : buildPhraseIndex(personal, true);
   const words=typeof text==='string'?mixedSpeechTokens(text, { preserveSpacePause: true }):text;
   const hasLatinContext = words.some((w) => !startsIpa(w) && /\p{Script=Latin}/u.test(w));
+
+  const findPersonalInIndex = (
+    idx: Map<string, PhraseEntry[]> | undefined,
+    startIndex: number,
+    isJa: boolean,
+    predicate?: (e: PhraseEntry) => boolean,
+  ): PhraseEntry | undefined => {
+    if (!idx?.size) return undefined;
+    const headKey = normPersonalPart(words[startIndex], isJa);
+    return idx
+      .get(headKey)
+      ?.find(
+        (e) =>
+          (!predicate || predicate(e)) &&
+          e.parts.every((p, j) => words[startIndex + j] !== undefined && normPersonalPart(words[startIndex + j], isJa) === p),
+      );
+  };
 
   for(let i=0;i<words.length;i++){
     const word=words[i];
@@ -542,6 +595,85 @@ export function reviewText(
         ...(hint ? { prosodyLangHint: hint } : {}),
       });
       continue;
+    }
+    const normalized = key(word);
+    // Personal lexicon overrides take precedence over built-in dictionaries (isolated by language bucket when provided).
+    if (!pauseMark.test(word) && word !== '/' && word !== '／' && !/^\d+$/u.test(word)) {
+      let personalEntry: PhraseEntry | undefined;
+      let matchedBucketLang: PersonalBucketKey | undefined;
+      if (hasPersonalByLang) {
+        if (/^\p{Script=Latin}/u.test(word)) {
+          personalEntry = findPersonalInIndex(phraseIndexByLang.en, i, false);
+          if (personalEntry) matchedBucketLang = 'en';
+        } else if (isKanaRun(word)) {
+          personalEntry = findPersonalInIndex(phraseIndexByLang.ja, i, true);
+          if (personalEntry) matchedBucketLang = 'ja';
+        } else if (/^\p{Script=Han}$/u.test(word) || word === '々') {
+          if (prefersJaHanzi()) {
+            personalEntry = findPersonalInIndex(phraseIndexByLang.ja, i, true);
+            if (personalEntry) matchedBucketLang = 'ja';
+          } else if (prefersYueHanzi()) {
+            personalEntry = findPersonalInIndex(phraseIndexByLang.yue, i, false);
+            if (personalEntry) matchedBucketLang = 'yue';
+          } else {
+            // In mixed text without an explicit `【日语】` tag, allow Kanji+Kana personal phrases (e.g. `食べる`) to match `ja` first.
+            const nextTok = words[i + 1];
+            if (nextTok && isKanaRun(nextTok)) {
+              personalEntry = findPersonalInIndex(phraseIndexByLang.ja, i, true, (e) => e.parts.length >= 2);
+              if (personalEntry) matchedBucketLang = 'ja';
+            }
+            if (!personalEntry) {
+              personalEntry = findPersonalInIndex(phraseIndexByLang.zh, i, false);
+              if (personalEntry) matchedBucketLang = 'zh';
+            }
+          }
+        }
+      } else {
+        personalEntry = findPersonalInIndex(fallbackPhraseIndex, i, true);
+      }
+      if (personalEntry) {
+        const matched = words.slice(i, i + personalEntry.parts.length);
+        const allHan = matched.every((s) => /^\p{Script=Han}$/u.test(s));
+        const allLatin = matched.every((s) => /^\p{Script=Latin}/u.test(s));
+        const allJa = matched.every((s) => isKanaRun(s) || /^\p{Script=Han}$/u.test(s) || s === '々') && matched.some((s) => isKanaRun(s));
+        const language: ReadingRow['language'] =
+          matchedBucketLang ??
+          (allLatin
+            ? 'en'
+            : allJa
+              ? 'ja'
+              : allHan
+                ? (activeLangTag === 'yue' ? 'yue' : activeLangTag === 'ja' ? 'ja' : 'zh')
+                : undefined);
+        const joinedWord = matched.join(allHan || allJa ? '' : ' ');
+        const primaryIpa = personalEntry.choices[0] ?? '';
+        if (language === 'en' && splitEn && primaryIpa.includes('.')) {
+          const sylParts = primaryIpa.split('.').filter(Boolean);
+          const labels = splitEnglishWordDisplay(joinedWord, sylParts.length);
+          sylParts.forEach((sIpa, sIdx) => {
+            row(labels[sIdx] ?? joinedWord, [sIpa], 'en', { sourceWord: joinedWord, syllableIndex: sIdx, syllableCount: sylParts.length });
+          });
+        } else if (
+          (language === 'zh' || language === 'ja' || language === 'yue') &&
+          [...joinedWord].length > 1 &&
+          /\s+/u.test(primaryIpa.trim())
+        ) {
+          const sylParts = primaryIpa.trim().split(/\s+/u).filter(Boolean);
+          const chars = [...joinedWord];
+          if (sylParts.length > 1) {
+            sylParts.forEach((sIpa, sIdx) => {
+              const label = chars.length === sylParts.length ? chars[sIdx] : joinedWord;
+              row(label, [sIpa], language, { sourceWord: joinedWord, syllableIndex: sIdx, syllableCount: sylParts.length });
+            });
+          } else {
+            row(joinedWord, personalEntry.choices, language);
+          }
+        } else {
+          row(joinedWord, personalEntry.choices, language);
+        }
+        i += personalEntry.parts.length - 1;
+        continue;
+      }
     }
     // Contiguous Japanese Kanji+Kana run resolved offline via `ja-accent-v1` when Japanese is selected.
     if (prefersJaHanzi() && jaKanji?.size && (/^\p{Script=Han}$/u.test(word) || word === '々' || isKanaRun(word))) {
@@ -616,23 +748,6 @@ export function reviewText(
       continue;
     }
 
-    const normalized=key(word);
-    const entry=phraseIndex.get(normalized)?.find(e=>e.parts.every((p,j)=>words[i+j]!==undefined&&key(words[i+j])===p));
-    if(entry){
-      const matched=words.slice(i,i+entry.parts.length);
-      const language=matched.every(s=>/^\p{Script=Latin}/u.test(s))?'en':matched.every(s=>/^\p{Script=Han}$/u.test(s))?'zh':undefined;
-      const joinedWord = matched.join(matched.every(s=>/^\p{Script=Han}$/u.test(s))?'':' ');
-      if (language === 'en' && splitEn && entry.choices[0]?.includes('.')) {
-        const sylParts = entry.choices[0].split('.').filter(Boolean);
-        const labels = splitEnglishWordDisplay(joinedWord, sylParts.length);
-        sylParts.forEach((sIpa, sIdx) => {
-          row(labels[sIdx] ?? joinedWord, [sIpa], 'en', { sourceWord: joinedWord, syllableIndex: sIdx, syllableCount: sylParts.length });
-        });
-      } else {
-        row(joinedWord, entry.choices, language);
-      }
-      i+=entry.parts.length-1;continue;
-    }
     if (word === '/' || word === '／') {
       const previous = rows.at(-1);
       if (previous && !previous.linkedToNext) {

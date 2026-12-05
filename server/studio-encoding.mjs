@@ -167,12 +167,19 @@ async function receiveFrames(req, res, url, job) {
     req.resume();
     return json(res, 409, { hint: '视频帧批次顺序错误' });
   }
+  if (Number(req.headers['content-length']) > MAX_FRAME_BATCH_BYTES) {
+    res.setHeader('Connection', 'close');
+    req.resume();
+    return json(res, 413, { hint: '帧批次过大' });
+  }
   const chunks = [];
   let size = 0;
   try {
-    for await (const data of req) {
+    for await (const data of req.iterator({ destroyOnReturn: false })) {
       size += data.length;
       if (size > MAX_FRAME_BATCH_BYTES) {
+        res.setHeader('Connection', 'close');
+        req.resume();
         json(res, 413, { hint: '帧批次过大' });
         return;
       }

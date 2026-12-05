@@ -31,6 +31,7 @@ from scipy.signal import correlate, find_peaks, lfilter
 import onnx_frontends as ofr
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
+M33_BUNDLE_ROOT = REPO_ROOT / "engine" / "model_bundle" / "models"
 M33_CKPT_ROOT = REPO_ROOT / "experiments" / "m33_v2" / "outputs" / "checkpoints"
 M33_V1_ROOT = REPO_ROOT / ".cache" / "custom-models" / "m33_v1"
 M33_CUSTOM_ROOT = REPO_ROOT / ".cache" / "custom-models" / "m33"
@@ -1049,10 +1050,12 @@ def find_vocoder_nsf_sidecar(voc_path: Optional[Path]) -> Optional[Path]:
         resolved = voc_path.resolve()
         for root in (M33_V1_ROOT, M33_CKPT_ROOT, M33_CUSTOM_ROOT):
             if root.exists() and resolved.is_relative_to(root.resolve()):
-                return _first_existing((M33_V1_ROOT / "tract2vox_m33_24k_nsf_params.json",))
+                hit = _first_existing((M33_V1_ROOT / "tract2vox_m33_24k_nsf_params.json",))
+                if hit is not None:
+                    return hit
     except Exception:
         pass
-    return None
+    return _first_existing((M33_BUNDLE_ROOT / "Tract2Vox-Lite" / "tract2vox_m33_24k_nsf_params.json",))
 
 
 _M33_SIG_CACHE: Dict[Tuple[str, int, Tuple[str, ...]], bool] = {}
@@ -1705,6 +1708,7 @@ def load_vox2align_m33_vocab(onnx_path: Optional[Path] = None) -> Dict[str, Any]
         M33_CKPT_ROOT / "vox2align_m33_v3_robust" / "vox2align_m33_vocab.json",
         M33_CKPT_ROOT / "vox2align_m33_v2_strict" / "vox2align_m33_vocab.json",
         M33_CKPT_ROOT / "vox2align_m33" / "vox2align_m33_vocab.json",
+        M33_BUNDLE_ROOT / "Vox2Align-Lite" / "vox2align_m33_vocab.json",
     ))
     p = _first_existing(cands)
     if p is None:
@@ -1772,6 +1776,7 @@ def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]
         M33_CKPT_ROOT / "ipa2tract_m33_v4_qta" / "canonical_m33_poses_narrow.json",
         M33_CKPT_ROOT / "ipa2tract_m33_v3_strict" / "canonical_m33_poses_narrow.json",
         M33_CKPT_ROOT / "ipa2tract_m33" / "canonical_m33_poses_narrow.json",
+        M33_BUNDLE_ROOT / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json",
     ))
     p = _first_existing(cands)
     if p is None:
@@ -1834,6 +1839,7 @@ def load_ref_dynamic_m33_bank(onnx_path: Optional[Path] = None) -> Optional[Dict
         M33_V1_ROOT / "ref_dynamic_m33_bank.json",
         M33_CKPT_ROOT / "ipa2tract_m33_v4_qta" / "ref_dynamic_m33_bank.json",
         M33_CKPT_ROOT / "ipa2tract_m33_v3_strict" / "ref_dynamic_m33_bank.json",
+        M33_BUNDLE_ROOT / "IPA2Tract-Lite" / "ref_dynamic_m33_bank.json",
     ))
     p = _first_existing(cands)
     if p is None:
@@ -1975,6 +1981,27 @@ _M33_LOOKUP_ALIASES: Dict[str, str] = {
     for k, v in _M33_LOOKUP_ALIASES_RAW.items()
 }
 
+# Calibrated V5-Hybrid-TD-FIR creaky voice (V̰ / ◌̰) 13D G2019 source vector
+# [PR(Pa), XB, XT, CA, LAG, RA, FL(%), DP, SKEW, REG, ASP_G, ASP_TILT, SHIM(%)],
+# matching `m33_voqs_presets.json["presets"]["creaky"]` + VoiceMixer default SHIM floor (10.5%).
+_CALIBRATED_CREAKY_SOURCE13 = np.array(
+    [780.0, 0.030, 0.028, 0.004, 1.58, 0.84, 10.0, 0.38, 0.24, 0.01, 0.00, -0.25, 10.5],
+    dtype=np.float32,
+)
+
+
+def _has_active_creaky_diacritic(ipa_sym: str) -> bool:
+    import unicodedata
+    s = unicodedata.normalize("NFD", (ipa_sym or "").strip())
+    if "\u0330" not in s or "\u0324" in s:
+        return False
+    from onnx_inference import ensure_pure_numpy_imports
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.phonetics import validate_ipa_diacritics
+    val = validate_ipa_diacritics(s)
+    ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
+    return "\u0330" not in ignored
+
 
 def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
     """Apply Place x Manner x DAC 27D articulatory diacritic rules plus native M33 TRX/TRY/LH & 13D glottis rules."""
@@ -2064,11 +2091,8 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[28] = min(float(out[28]), 0.0)
         out[30] = max(float(out[30]), 0.45)
         out[31] = min(float(out[31]), -0.15)
-    if _active("\u0330"):  # creaky (̰)
-        out[27] = max(float(out[27]), 0.55)
-        out[28] = max(float(out[28]), 0.25)
-        out[29] = min(float(out[29]), 0.10)
-        out[32] = max(float(out[32]), 60.0)
+    if _active("\u0330"):  # creaky (̰): use calibrated V5-Hybrid-TD-FIR creaky voice source (matching VoiceMixer `creaky`)
+        out[20:33] = _CALIBRATED_CREAKY_SOURCE13
     if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊)
         out[25] = 0.0
         out[30] = max(float(out[30]), 0.28)
@@ -2120,15 +2144,25 @@ def lookup_canonical_m33_pose_norm(
             if cand and cand in aspirations:
                 return aspirations[cand].copy()
     poses = bank["poses_norm"]
+    direct_hit: Optional[np.ndarray] = None
     if s_raw in poses:
-        return poses[s_raw].copy()
-    if s_nfc in poses:
-        return poses[s_nfc].copy()
-    if s_clean in poses:
-        return poses[s_clean].copy()
-    aliased = _M33_LOOKUP_ALIASES.get(s_clean)
-    if aliased and aliased in poses:
-        return poses[aliased].copy()
+        direct_hit = poses[s_raw].copy()
+    elif s_nfc in poses:
+        direct_hit = poses[s_nfc].copy()
+    elif s_clean in poses:
+        direct_hit = poses[s_clean].copy()
+    else:
+        aliased = _M33_LOOKUP_ALIASES.get(s_clean)
+        if aliased and aliased in poses:
+            direct_hit = poses[aliased].copy()
+    if direct_hit is not None:
+        # Canonical bank entries for creaky vowels (e.g. a̰, ḛ, o̰) carry near-modal DP (~0.01) from corpus medians;
+        # keep their 20D supraglottal tract geometry while aligning the 13D glottal source with calibrated VoiceMixer `creaky`.
+        if not is_closure and not is_aspiration and _has_active_creaky_diacritic(s_clean):
+            phys33 = denormalize_m33(direct_hit)
+            phys33[20:33] = _CALIBRATED_CREAKY_SOURCE13
+            return normalize_m33(phys33)
+        return direct_hit
 
     # Strip diacritics to locate base pose, then apply full 33D physical diacritic rules!
     base = strip_ipa_diacritics(s_clean)

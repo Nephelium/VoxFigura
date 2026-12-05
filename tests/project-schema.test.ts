@@ -83,5 +83,10 @@ describe('schema/project.schema.json contract synchronization', () => {
     });
     expect(imported.ok).toBe(false);
     if (!imported.ok) expect(imported.error.code).toBe('out_of_range');
+
+    // Enforce JSON Schema `pattern` constraint (e.g. hex color in subtitle style)
+    const patternSchema: JsonSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
+    expect(validateAgainstSchema(patternSchema, patternSchema, '#1a2b3c')).toEqual([]);
+    expect(validateAgainstSchema(patternSchema, patternSchema, 'not-a-hex').length).toBeGreaterThan(0);
   });
 });

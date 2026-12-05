@@ -486,7 +486,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 if audio_gain not in ("peak", "original"):
                     self._send_json(400, {"ok": False, "hint": "音量模式应为自动增益或原始电平"})
                     return
-                raw = self._read_exact_body(max_bytes=MAX_EXTERNAL_ONNX_BYTES)
+                raw = self._read_exact_body(max_bytes=MAX_BODY_BYTES)
                 if len(raw) < 44:
                     raise ValueError("缺少 WAV 音频")
                 self._send_bytes(200, denoise(raw, audio_gain=audio_gain), "audio/wav")
@@ -646,7 +646,9 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
 
                 try:
                     result = render_revision(payload, M27_BRIDGE)
-                    self._send_json(200 if result.get("ok") else 400, result)
+                    self._send_json(_status_for_result(result, default_ok=False), result)
+                except ModelUnloadedError as exc:
+                    self._send_json(503, {"ok": False, "hint": exc.hint, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}})
                 except FrameEditError as exc:
                     self._send_json(400, {"ok": False, "error": exc.detail})
                 return
@@ -763,7 +765,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 except (FileNotFoundError, ImportError):
                     self._send_json(503, {"ok": False, "error": {"code": "model_unavailable", "hint": "高音试听需要本机 VTL 2.4 与 JD2 资源"}})
                     return
-                self._send_json(200 if res.get("ok") else 400, res)
+                self._send_json(_status_for_result(res, default_ok=False), res)
                 return
 
             if path == "/vtl/pose":
@@ -820,6 +822,10 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     return
 
                 if first is None or not first.get("ok"):
+                    try:
+                        gen.close()
+                    except Exception:
+                        pass
                     status = _status_for_result(first, default_ok=False)
                     self._send_json(status, first or {"ok": False, "error": {"code": "validation_error", "hint": "流式合成未产生输出"}})
                     return
@@ -847,7 +853,21 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     self.wfile.write(b"0\r\n\r\n")
                     self.wfile.flush()
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
-                    pass
+                    self.close_connection = True
+                except Exception as exc:
+                    try:
+                        err_code = exc.code if isinstance(exc, ModelUnloadedError) else "stream_error"
+                        err_hint = exc.hint if isinstance(exc, ModelUnloadedError) else (str(exc) or "流式合成中途失败")
+                        _emit_ndjson({"ok": False, "type": "error", "error": {"code": err_code, "hint": err_hint}})
+                        self.wfile.write(b"0\r\n\r\n")
+                        self.wfile.flush()
+                    except Exception:
+                        self.close_connection = True
+                finally:
+                    try:
+                        gen.close()
+                    except Exception:
+                        pass
                 return
 
             if path == "/vtl/synthesize":

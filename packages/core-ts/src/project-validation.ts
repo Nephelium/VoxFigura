@@ -11,6 +11,7 @@ export type JsonSchema = {
   maximum?: number;
   exclusiveMinimum?: number;
   minLength?: number;
+  pattern?: string;
   minItems?: number;
   maxItems?: number;
   items?: JsonSchema;
@@ -58,8 +59,13 @@ export function validateAgainstSchema(root: JsonSchema, rawSchema: JsonSchema, v
     }
   }
 
-  if (typeof value === 'string' && schema.minLength !== undefined && value.length < schema.minLength) {
-    errors.push(`${path}: string length ${value.length} < minLength ${schema.minLength}`);
+  if (typeof value === 'string') {
+    if (schema.minLength !== undefined && value.length < schema.minLength) {
+      errors.push(`${path}: string length ${value.length} < minLength ${schema.minLength}`);
+    }
+    if (schema.pattern !== undefined && !(new RegExp(schema.pattern).test(value))) {
+      errors.push(`${path}: string ${JSON.stringify(value)} does not match pattern ${schema.pattern}`);
+    }
   }
 
   if (typeof value === 'number') {

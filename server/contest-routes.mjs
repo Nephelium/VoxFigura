@@ -1,7 +1,8 @@
-import { readBody, sendJson } from './proxy.mjs';
+import { BodyTooLargeError, readBody, sendJson } from './proxy.mjs';
 import { handleCardRequest } from './card-encoding.mjs';
 import { handleRepoRead, handleRepoSearch } from './repo-knowledge.mjs';
 import { canReuseLocalZhihu, readLocalZhihu } from './zhihu-cli.mjs';
+import { getOAuthToken, handleZhihuOAuthRequest } from './zhihu-oauth.mjs';
 
 import { applyZhihuAuthorDefaults, readZhihuAuthorDefaults } from './zhihu-author-defaults.mjs';
 import { readZhihuAuthorIdentity, zhihuProfileUrl } from '../src/editions/hackathon/zhihu-author-identity.mjs';
@@ -74,7 +75,7 @@ function createRequestAbort(res) {
   return controller.signal;
 }
 
-async function fetchZhihuJson(pathWithQuery, secret, signal) {
+async function fetchZhihuJson(pathWithQuery, secret, signal, oauthToken = '') {
   if (!secret) {
     return {
       ok: false,
@@ -90,17 +91,21 @@ async function fetchZhihuJson(pathWithQuery, secret, signal) {
   const reqSignal = signal
     ? AbortSignal.any([signal, AbortSignal.timeout(18000)])
     : AbortSignal.timeout(18000);
+  const headers = {
+    Authorization: `Bearer ${secret}`,
+    'X-Request-Timestamp': ts,
+    Accept: 'application/json',
+    'Content-Type': 'application/json',
+  };
+  if (oauthToken) {
+    headers['X-OAuth-Token'] = oauthToken;
+  }
   try {
     const upstream = await fetch(`${ZHIHU_API_ROOT}${pathWithQuery}`, {
       method: 'GET',
       redirect: 'error',
       signal: reqSignal,
-      headers: {
-        Authorization: `Bearer ${secret}`,
-        'X-Request-Timestamp': ts,
-        Accept: 'application/json',
-        'Content-Type': 'application/json',
-      },
+      headers,
     });
     const text = await upstream.text();
     let json = null;
@@ -110,11 +115,12 @@ async function fetchZhihuJson(pathWithQuery, secret, signal) {
       return { ok: false, code: 'INVALID_RESPONSE' };
     }
     const apiCode = json?.Code ?? json?.code ?? json?.error?.code;
-    if (upstream.status === 429 || apiCode === 30001 || String(apiCode) === '30001') {
+    if (upstream.status === 429 || String(apiCode) === '30001' || String(apiCode) === '30002') {
+      const numericCode = String(apiCode) === '30002' ? 30002 : 30001;
       return {
         ok: false,
         fallback: true,
-        code: 30001,
+        code: numericCode,
         message: '知乎开放平台接口达到频率或当日配额限制',
       };
     }
@@ -210,7 +216,11 @@ async function handleZhihuRandom(req, res) {
     try {
       personal = JSON.parse(await readBody(req, 64 * 1024));
       if (!personal || typeof personal !== 'object' || Array.isArray(personal)) throw new Error('Invalid preferences');
-    } catch {
+    } catch (err) {
+      if (err instanceof BodyTooLargeError) {
+        res.setHeader('Connection', 'close');
+        return sendJson(res, 413, { ok: false, code: 'BODY_TOO_LARGE' });
+      }
       return sendJson(res, 400, { ok: false, code: 'INVALID_PREFERENCES' });
     }
   }
@@ -281,33 +291,40 @@ async function handleZhihuHot(req, res) {
 async function handleZhihuRecommendations(req, res, urlObj) {
   const q = (urlObj.searchParams.get('q') || '').trim();
   const count = Math.min(20, Math.max(1, Math.trunc(Number(urlObj.searchParams.get('count'))) || 10));
-  if (!q) {
-    return sendJson(res, 400, { ok: false, error: { code: 'validation_error', hint: '主题推荐 Query 不可为空' } });
+  if (!q || q.length > 320 || /[\u0000-\u001f\u007f]/u.test(q)) {
+    return sendJson(res, 400, { ok: false, error: { code: 'validation_error', hint: '主题推荐 Query 须为 1–320 字符且不含控制字符' } });
   }
+  // Personalized recommendations under /api/v1/user/* require BYOK or an authorized OAuth session with an Access Secret,
+  // and must never be placed in the shared cross-user TTL cache.
   const { secret, isByok } = resolveZhihuSecret(req);
+  const oauthToken = getOAuthToken(req);
+  if (!isByok && !(oauthToken && secret)) {
+    return sendJson(res, 200, { ok: false, code: 'NO_SECRET' });
+  }
   const signal = createRequestAbort(res);
-  const cacheKey = `rec:${q}:${count}`;
-  if (!isByok) {
-    const cached = cacheGet(cacheKey);
-    if (cached) return sendJson(res, 200, { ...cached, cached: true });
-  }
   const apiPath = `/api/v1/user/question_recommendations?Query=${encodeURIComponent(q)}&Count=${count}`;
-  const result = await fetchZhihuJson(apiPath, secret, signal);
+  const result = await fetchZhihuJson(apiPath, secret, signal, oauthToken);
   if (signal.aborted || res.destroyed) return;
-  if (result.ok && !isByok) {
-    cacheSet(cacheKey, result, 30 * 60 * 1000);
-  }
   return sendJson(res, 200, result);
 }
 
 async function handleZhihuAnswers(req, res, urlObj) {
   const questionUrl = (urlObj.searchParams.get('questionUrl') || '').trim();
   const offset = Math.max(0, Number(urlObj.searchParams.get('offset') || 0));
-  if (!/^https:\/\/(?:www\.)?zhihu\.com\/question\/\d+\/?(?:\?[^#]*)?(?:#.*)?$/.test(questionUrl)
+  if (questionUrl.length > 512
+      || !/^https:\/\/(?:www\.)?zhihu\.com\/question\/\d+\/?(?:\?[^#]*)?(?:#.*)?$/.test(questionUrl)
       || !Number.isSafeInteger(offset)) {
     return sendJson(res, 400, { ok: false, error: { code: 'validation_error', hint: '请填写知乎问题链接和有效分页偏移' } });
   }
   const { secret, isByok } = resolveZhihuSecret(req);
+  if (!secret) {
+    return sendJson(res, 200, {
+      ok: false,
+      fallback: true,
+      code: 'NO_SECRET',
+      message: '可在探索面板输入个人 Access Secret，或在启动服务时设置 ZHIHU_ACCESS_SECRET',
+    });
+  }
   const signal = createRequestAbort(res);
   const preferences = await readZhihuAuthorDefaults();
   if (signal.aborted || res.destroyed) return;
@@ -327,15 +344,17 @@ async function handleZhihuAnswers(req, res, urlObj) {
 
 async function handleZhihuContentDetail(req, res, urlObj) {
   const contentUrl = (urlObj.searchParams.get('contentUrl') || '').trim();
-  if (!/^https:\/\/(?:(?:www\.)?zhihu\.com\/(?:question\/\d+\/answer|answer)\/\d+|zhuanlan\.zhihu\.com\/p\/\d+)\/?(?:\?[^#]*)?(?:#.*)?$/.test(contentUrl)) {
+  if (contentUrl.length > 512
+      || !/^https:\/\/(?:(?:www\.)?zhihu\.com\/(?:question\/\d+\/answer|answer)\/\d+|zhuanlan\.zhihu\.com\/p\/\d+)\/?(?:\?[^#]*)?(?:#.*)?$/.test(contentUrl)) {
     return sendJson(res, 400, { ok: false, error: { code: 'validation_error', hint: '请填写知乎回答或文章链接' } });
   }
-  // Author-owned content always requires the caller's credential.
+  // Author-owned content requires either the caller's BYOK credential or an authorized OAuth session with an Access Secret.
   const { secret, isByok } = resolveZhihuSecret(req);
-  if (!isByok) return sendJson(res, 200, { ok: false, code: 'NO_SECRET' });
+  const oauthToken = getOAuthToken(req);
+  if (!isByok && !(oauthToken && secret)) return sendJson(res, 200, { ok: false, code: 'NO_SECRET' });
   const signal = createRequestAbort(res);
   const apiPath = `/api/v1/user/content_detail?ContentUrl=${encodeURIComponent(contentUrl)}`;
-  const result = await fetchZhihuJson(apiPath, secret, signal);
+  const result = await fetchZhihuJson(apiPath, secret, signal, oauthToken);
   if (signal.aborted || res.destroyed) return;
   return sendJson(res, 200, result);
 }
@@ -376,7 +395,7 @@ async function handleZhidaChat(req, res) {
     });
     const data = await upstream.json().catch(() => null);
     const code = data?.error?.code ?? data?.Code;
-    if (upstream.status === 429 || String(code) === '30001') {
+    if (upstream.status === 429 || String(code) === '30001' || String(code) === '30002') {
       return sendJson(res, 429, { hint: '知乎直答已达到频率或额度上限，请查看个人中心的用量统计。' });
     }
     if ([401, 403].includes(upstream.status) || code === 'model_not_found') {
@@ -420,6 +439,7 @@ export function handleContestRequest(req, res, urlObj) {
   const path = urlObj.pathname;
   if (req.method === 'GET' && path === '/api/explore/repo-search') return handleRepoSearch(req, res, urlObj);
   if (req.method === 'GET' && path === '/api/explore/repo-read') return handleRepoRead(req, res, urlObj);
+  if (path.startsWith('/api/zhihu/oauth/')) return handleZhihuOAuthRequest(req, res, urlObj);
   if (req.method === 'GET' && path === '/api/zhihu/search') return handleZhihuSearch(req, res, urlObj);
   if (req.method === 'GET' && path === '/api/zhihu/profile') return handleZhihuProfile(res, urlObj);
   if ((req.method === 'GET' || req.method === 'POST') && path === '/api/zhihu/random') return handleZhihuRandom(req, res);

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { lstat, mkdir, open, readdir, readFile, rm, rmdir, stat, statfs, unlink, writeFile } from 'node:fs/promises';
+import { lstat, mkdir, open, readdir, readFile, rename, rm, rmdir, stat, statfs, unlink, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, normalize, parse, resolve } from 'node:path';
 
 const MAX_BODY_BYTES = 32 * 1024;
@@ -12,6 +12,7 @@ const VERSION_DIR_RE = /^(public|hackathon|friends)-[0-9a-f]{8,}$/i;
 const INCOMPLETE_RE = /^((?:public|hackathon|friends)-[0-9a-f]{8,})\.incomplete-[A-Za-z0-9-]+$/i;
 const TEMP_UNPACK_RE = /^\.u-[A-Za-z0-9-]+$/;
 const LOCK_FILE_RE = /^((?:public|hackathon|friends)-[0-9a-f]{8,})\.lock$/i;
+const TEMP_LOCK_FILE_RE = /^\.u-[A-Za-z0-9-]+\.lock$/;
 const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f]/;
 
 const EDITION_LABELS = {
@@ -44,11 +45,19 @@ function assertJsonContentType(req) {
 
 export async function readJsonBody(req) {
   assertJsonContentType(req);
+  const declared = Number(req.headers['content-length'] || 0);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    req.resume();
+    throw Object.assign(new Error('请求体过大'), { status: 413 });
+  }
   const chunks = [];
   let total = 0;
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     total += chunk.length;
-    if (total > MAX_BODY_BYTES) throw Object.assign(new Error('请求体过大'), { status: 413 });
+    if (total > MAX_BODY_BYTES) {
+      req.resume();
+      throw Object.assign(new Error('请求体过大'), { status: 413 });
+    }
     chunks.push(chunk);
   }
   const text = Buffer.concat(chunks).toString('utf8').trim();
@@ -329,10 +338,13 @@ export async function classifyCacheEntry({
   }
 
   if (isDirectory && TEMP_UNPACK_RE.test(name)) {
-    return { skip: false, kind: 'temp', active: false, locked: false, removable: true };
+    const locked =
+      (await isLockFileHeld(join(rootDir, `${name}.lock`))) ||
+      (await isLockFileHeld(join(fullPath, '.extracting.lock')));
+    return { skip: false, kind: 'temp', active: false, locked, removable: !locked };
   }
 
-  const lockMatch = !isDirectory ? LOCK_FILE_RE.exec(name) : null;
+  const lockMatch = !isDirectory ? (LOCK_FILE_RE.exec(name) || TEMP_LOCK_FILE_RE.exec(name)) : null;
   if (lockMatch) {
     const locked = await isLockFileHeld(fullPath);
     return {
@@ -872,6 +884,7 @@ export async function handlePortableCacheRequest(req, res, url) {
     try {
       body = await readJsonBody(req);
     } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
       sendJson(res, error.status || 400, { ok: false, hint: error.message || '请求格式无效' });
       return true;
     }
@@ -916,6 +929,7 @@ export async function handlePortableCacheRequest(req, res, url) {
     try {
       body = await readJsonBody(req);
     } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
       sendJson(res, error.status || 400, { ok: false, hint: error.message || '请求格式无效' });
       return true;
     }
@@ -946,6 +960,7 @@ export async function handlePortableCacheRequest(req, res, url) {
     try {
       body = await readJsonBody(req);
     } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
       sendJson(res, error.status || 400, { ok: false, hint: error.message || '请求格式无效' });
       return true;
     }
@@ -1005,6 +1020,7 @@ export async function handlePortableCacheRequest(req, res, url) {
     try {
       body = await readJsonBody(req);
     } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
       sendJson(res, error.status || 400, { ok: false, hint: error.message || '请求格式无效' });
       return true;
     }
@@ -1067,6 +1083,7 @@ export async function handlePortableCacheRequest(req, res, url) {
     try {
       body = await readJsonBody(req);
     } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
       sendJson(res, error.status || 400, { ok: false, hint: error.message || '请求格式无效' });
       return true;
     }
@@ -1142,21 +1159,69 @@ export async function handlePortableCacheRequest(req, res, url) {
         continue;
       }
       try {
-        await rm(entry.path, { recursive: true, force: true });
+        if (recheck.subkind === 'lock_file' || !info.isDirectory()) {
+          await unlink(entry.path);
+        } else {
+          // Stage directory under an allowlist-recognized temp/incomplete name before recursive deletion:
+          // on Windows rename fails atomically if another instance holds any open handle inside the directory,
+          // and if deletion is interrupted mid-way the staged name remains cleanable (never orphaned as foreign).
+          let lockPrefix = '';
+          let stageName = '';
+          const suffix = `del-${process.pid}-${Date.now()}`;
+          if (recheck.kind === 'stale_version') {
+            lockPrefix = entry.name;
+            stageName = `${entry.name}.incomplete-${suffix}`;
+          } else if (recheck.kind === 'incomplete') {
+            const m = INCOMPLETE_RE.exec(entry.name);
+            lockPrefix = m ? m[1] : '';
+            stageName = lockPrefix ? `${lockPrefix}.incomplete-${suffix}` : '';
+          } else if (recheck.kind === 'temp') {
+            stageName = `.u-${suffix}`;
+          }
+          let deletePath = entry.path;
+          if (stageName) {
+            const stagedPath = join(entry.rootDir, stageName);
+            try {
+              await rename(entry.path, stagedPath);
+              deletePath = stagedPath;
+            } catch (renameErr) {
+              if (renameErr && (renameErr.code === 'EPERM' || renameErr.code === 'EBUSY' || renameErr.code === 'EACCES')) {
+                skippedLocked.push(entry.name);
+                continue;
+              }
+              throw renameErr;
+            }
+          }
+          // Re-check companion lock after staging so a concurrent launcher cannot slip in during rename.
+          const postLockPath = lockPrefix
+            ? join(entry.rootDir, `${lockPrefix}.lock`)
+            : recheck.kind === 'temp'
+              ? join(entry.rootDir, `${entry.name}.lock`)
+              : '';
+          if (postLockPath && (await isLockFileHeld(postLockPath))) {
+            if (deletePath !== entry.path) {
+              await rename(deletePath, entry.path).catch(() => {});
+            }
+            skippedLocked.push(entry.name);
+            continue;
+          }
+          await rm(deletePath, { recursive: true, force: true });
+        }
         removedCount += 1;
         freedBytes += entry.sizeBytes;
         removedEntries.push({ name: entry.name, path: entry.path, sizeBytes: entry.sizeBytes });
 
-        // Clean companion unlocked .lock file when removing a stale or incomplete bundle directory.
-        let lockPrefix = '';
+        // Clean companion unlocked .lock file when removing a stale, incomplete, or temp unpack directory.
+        let companionLock = '';
         if (recheck.kind === 'stale_version') {
-          lockPrefix = entry.name;
+          companionLock = join(entry.rootDir, `${entry.name}.lock`);
         } else if (recheck.kind === 'incomplete') {
           const m = INCOMPLETE_RE.exec(entry.name);
-          if (m) lockPrefix = m[1];
+          if (m) companionLock = join(entry.rootDir, `${m[1]}.lock`);
+        } else if (recheck.kind === 'temp' && recheck.subkind !== 'lock_file') {
+          companionLock = join(entry.rootDir, `${entry.name}.lock`);
         }
-        if (lockPrefix) {
-          const companionLock = join(entry.rootDir, `${lockPrefix}.lock`);
+        if (companionLock) {
           const companionKey = normalize(resolve(companionLock)).toLowerCase();
           if (!targetPathSet.has(companionKey) && (await isRegularFile(companionLock))) {
             const held = await isLockFileHeld(companionLock);
@@ -1211,6 +1276,7 @@ export async function handlePortableCacheRequest(req, res, url) {
     try {
       body = await readJsonBody(req);
     } catch (error) {
+      if (error.status === 413) res.setHeader('Connection', 'close');
       sendJson(res, error.status || 400, { ok: false, hint: error.message || '请求格式无效' });
       return true;
     }

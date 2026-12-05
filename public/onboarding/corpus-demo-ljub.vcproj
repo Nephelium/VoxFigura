@@ -1,0 +1,1988 @@
+{
+  "schema": "vocalcut/project",
+  "schema_version": 1,
+  "revision": 15,
+  "id": "proj_untitled",
+  "name": "未命名工程",
+  "settings": {
+    "sample_rate_hz": 48000,
+    "fps": 60,
+    "size_px": [
+      1920,
+      1080
+    ],
+    "tempo_map": [
+      {
+        "tick": 0,
+        "bpm": 92
+      }
+    ],
+    "ppq": 480,
+    "time_signature": [
+      4,
+      4
+    ],
+    "default_lead_policy": "nucleus_on_beat",
+    "compute_device": "wasm-cpu"
+  },
+  "voice_order": [
+    "voice_lead"
+  ],
+  "voices": {
+    "voice_lead": {
+      "id": "voice_lead",
+      "speaker": "JD2",
+      "dimension": "3d",
+      "geometry": "m10/r21",
+      "sections": 65,
+      "preset_pack": {
+        "id": "factory-jd2-r21",
+        "sha256": "factory"
+      },
+      "f0_ref_hz": 165,
+      "range_st": [
+        -14,
+        16
+      ],
+      "seed": 20261122
+    }
+  },
+  "asset_order": [],
+  "assets": {},
+  "track_order": [
+    "trk_tg",
+    "trk_art",
+    "trk_phon",
+    "trk_f0",
+    "trk_ps",
+    "trk_audio",
+    "trk_v0",
+    "trk_v1",
+    "trk_v2",
+    "trk_v3"
+  ],
+  "tracks": {
+    "trk_tg": {
+      "id": "trk_tg",
+      "kind": "textgrid",
+      "voice_id": "voice_lead",
+      "tiers": [
+        "syllable",
+        "phone"
+      ],
+      "clip_order": [
+        "clip_phrase_1"
+      ],
+      "height_px": 48
+    },
+    "trk_art": {
+      "id": "trk_art",
+      "kind": "articulation",
+      "voice_id": "voice_lead",
+      "height_px": 28
+    },
+    "trk_phon": {
+      "id": "trk_phon",
+      "kind": "phonation",
+      "voice_id": "voice_lead",
+      "height_px": 46,
+      "expanded": false
+    },
+    "trk_f0": {
+      "id": "trk_f0",
+      "kind": "f0",
+      "voice_id": "voice_lead",
+      "height_px": 56,
+      "expanded": false
+    },
+    "trk_ps": {
+      "id": "trk_ps",
+      "kind": "pressure",
+      "voice_id": "voice_lead",
+      "height_px": 34
+    },
+    "trk_audio": {
+      "id": "trk_audio",
+      "kind": "audio",
+      "voice_id": "voice_lead",
+      "gain_db": 0,
+      "height_px": 38
+    },
+    "trk_v0": {
+      "id": "trk_v0",
+      "kind": "visual",
+      "layer_order": [
+        "layer_v0_bg"
+      ],
+      "height_px": 28
+    },
+    "trk_v1": {
+      "id": "trk_v1",
+      "kind": "visual",
+      "layer_order": [
+        "layer_v1_tract"
+      ],
+      "height_px": 28
+    },
+    "trk_v2": {
+      "id": "trk_v2",
+      "kind": "visual",
+      "layer_order": [
+        "layer_v2_sprite"
+      ],
+      "height_px": 28
+    },
+    "trk_v3": {
+      "id": "trk_v3",
+      "kind": "subtitle",
+      "layer_order": [
+        "layer_v3_sub"
+      ],
+      "height_px": 28
+    }
+  },
+  "clip_order": [
+    "clip_phrase_1",
+    "clip_arranger_1"
+  ],
+  "clips": {
+    "clip_phrase_1": {
+      "id": "clip_phrase_1",
+      "kind": "phrase",
+      "voice_id": "voice_lead",
+      "start_smp": 0,
+      "end_smp": 100519,
+      "variants": [
+        "synth"
+      ],
+      "active_variant": "synth",
+      "source": {
+        "lyrics": "[ljɯb. ɢʷɯʔ. daŋ. sŋ̊ʰraʔ]",
+        "lang": "mixed",
+        "transcription": "UntPhesoca宽"
+      },
+      "syllable_order": [
+        "syl_01",
+        "syl_02",
+        "syl_03",
+        "syl_04"
+      ],
+      "syllables": {
+        "syl_01": {
+          "id": "syl_01",
+          "text": "[ljɯb]",
+          "ipa": [
+            "l",
+            "j",
+            "ɯ",
+            "b"
+          ],
+          "nucleus_index": 2,
+          "start_smp": 0,
+          "end_smp": 19488,
+          "anchor": {
+            "policy": "nucleus_on_beat",
+            "lead_ms": 70,
+            "bias_ms": 0
+          },
+          "segments": [
+            {
+              "id": "syl_01_seg_0",
+              "ipa": "l",
+              "start_smp": 0,
+              "end_smp": 5671,
+              "role": "onset",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.3340349793434143,
+                -4.774225234985352,
+                -0.057032495737075806,
+                -5.033595085144043,
+                0.17059004306793213,
+                0.6100602149963379,
+                0.39450499415397644,
+                -0.06311998516321182,
+                0.03408002853393555,
+                -2.263279914855957,
+                4.597650051116943,
+                -0.31836509704589844,
+                1.9947199821472168,
+                -0.25672006607055664,
+                0,
+                0,
+                0.23274001479148865,
+                0.08651000261306763,
+                -0.06338000297546387
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_01_seg_1",
+              "ipa": "j",
+              "start_smp": 5671,
+              "end_smp": 9632,
+              "role": "onset",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.38578000664711,
+                -5.168749809265137,
+                -0.06139498949050903,
+                -4.008970260620117,
+                0.17991995811462402,
+                0.4784200191497803,
+                0.36299002170562744,
+                -0.08750400692224503,
+                2.1683449745178223,
+                -0.9215800762176514,
+                4.289850234985352,
+                -0.4373025894165039,
+                2.994119644165039,
+                1.063079833984375,
+                0,
+                0,
+                0.18926000595092773,
+                0.12024000287055969,
+                0.15459001064300537
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_01_seg_2",
+              "ipa": "ɯ",
+              "start_smp": 9632,
+              "end_smp": 17058,
+              "role": "nucleus",
+              "elastic": true,
+              "voiced": true,
+              "params": [
+                0.4450699985027313,
+                -5.582025051116943,
+                -0.032499998807907104,
+                -3.498039722442627,
+                0.12756001949310303,
+                0.6928601264953613,
+                0.5664049983024597,
+                -0.09997601807117462,
+                0.09998512268066406,
+                -1.0400400161743164,
+                3.039060115814209,
+                -1.5244051218032837,
+                2.2421951293945312,
+                0.987799882888794,
+                0,
+                0,
+                0.2888199985027313,
+                0.05008000135421753,
+                0.049989938735961914
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_01_seg_3",
+              "ipa": "b",
+              "start_smp": 17058,
+              "end_smp": 19488,
+              "role": "coda",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.4383549988269806,
+                -5.140625,
+                -0.06542998552322388,
+                -4.722655296325684,
+                -0.11133003234863281,
+                -0.24806010723114014,
+                0.4379900097846985,
+                -0.06561598926782608,
+                0.6906797885894775,
+                -1.8828200101852417,
+                3.5859298706054688,
+                -0.5883874893188477,
+                2.5429649353027344,
+                -0.3554799556732178,
+                0,
+                0,
+                0.2543950080871582,
+                0.09375,
+                0.04163002967834473
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "stop_timing": {
+                "closure_ms": 42.625,
+                "release_ms": 8,
+                "aspiration_ms": 0,
+                "vot_ms": -32,
+                "auto_generated": true
+              }
+            }
+          ],
+          "targets": [
+            {
+              "id": "syl_01_t0",
+              "span_id": "syl_01",
+              "start_smp": 0,
+              "end_smp": 19488,
+              "voiced": true,
+              "candidates": {
+                "default": {
+                  "m_st_per_s": 0,
+                  "b_end_st": -1,
+                  "lambda_per_s": 36,
+                  "source": "default"
+                }
+              }
+            }
+          ],
+          "overrides": {
+            "poses": [],
+            "f0_resid": [],
+            "pressure": [
+              {
+                "u": 0,
+                "pressure_pa": 640
+              },
+              {
+                "u": 0.35,
+                "pressure_pa": 840
+              },
+              {
+                "u": 0.85,
+                "pressure_pa": 760
+              },
+              {
+                "u": 1,
+                "pressure_pa": 500
+              }
+            ],
+            "glottis": [
+              {
+                "u0": 0,
+                "u1": 1,
+                "preset": "modal",
+                "blend": 1
+              }
+            ]
+          }
+        },
+        "syl_02": {
+          "id": "syl_02",
+          "text": "[ɢʷɯʔ]",
+          "ipa": [
+            "ɢʷ",
+            "ɯ",
+            "ʔ"
+          ],
+          "nucleus_index": 1,
+          "start_smp": 23680,
+          "end_smp": 41056,
+          "anchor": {
+            "policy": "nucleus_on_beat",
+            "lead_ms": 70,
+            "bias_ms": 0
+          },
+          "segments": [
+            {
+              "id": "syl_02_seg_0",
+              "ipa": "ɢʷ",
+              "start_smp": 23680,
+              "end_smp": 27494,
+              "role": "onset",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.724120020866394,
+                -5.234375,
+                -0.04998749494552612,
+                -4.804695129394531,
+                0.8799500465393066,
+                0.3399999141693115,
+                1,
+                -0.09997601807117462,
+                -0.8710899353027344,
+                -0.5659198760986328,
+                3.09375,
+                -1.1035174131393433,
+                -0.37500739097595215,
+                1.8798799514770508,
+                0,
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "stop_timing": {
+                "closure_ms": 66.45833333333334,
+                "release_ms": 13,
+                "aspiration_ms": 0,
+                "vot_ms": -36,
+                "auto_generated": true
+              }
+            },
+            {
+              "id": "syl_02_seg_1",
+              "ipa": "ɯ",
+              "start_smp": 27494,
+              "end_smp": 39149,
+              "role": "nucleus",
+              "elastic": true,
+              "voiced": true,
+              "params": [
+                0.4450699985027313,
+                -5.582025051116943,
+                -0.032499998807907104,
+                -3.498039722442627,
+                0.12756001949310303,
+                0.6928601264953613,
+                0.5664049983024597,
+                -0.09997601807117462,
+                0.09998512268066406,
+                -1.0400400161743164,
+                3.039060115814209,
+                -1.5244051218032837,
+                2.2421951293945312,
+                0.987799882888794,
+                0,
+                0,
+                0.2888199985027313,
+                0.05008000135421753,
+                0.049989938735961914
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_02_seg_2",
+              "ipa": "ʔ",
+              "start_smp": 39149,
+              "end_smp": 41056,
+              "role": "coda",
+              "elastic": false,
+              "voiced": false,
+              "params": [
+                0.2863749861717224,
+                -4.5859375,
+                -0.09399500489234924,
+                -4.827164649963379,
+                -0.03978997468948364,
+                0.7369298934936523,
+                0.4392699897289276,
+                -0.024991989135742188,
+                0.5810599327087402,
+                -1.813480019569397,
+                3.635730028152466,
+                -0.6455049514770508,
+                2.232409954071045,
+                -0.4140801429748535,
+                0,
+                0,
+                0.2539049983024597,
+                0.11230498552322388,
+                0.07714998722076416
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "stop_timing": {
+                "closure_ms": 33.72916666666667,
+                "release_ms": 1,
+                "aspiration_ms": 0,
+                "vot_ms": 1,
+                "auto_generated": true
+              }
+            }
+          ],
+          "targets": [
+            {
+              "id": "syl_02_t0",
+              "span_id": "syl_02",
+              "start_smp": 23680,
+              "end_smp": 41056,
+              "voiced": true,
+              "candidates": {
+                "default": {
+                  "m_st_per_s": 0,
+                  "b_end_st": -1,
+                  "lambda_per_s": 36,
+                  "source": "default"
+                }
+              }
+            }
+          ],
+          "overrides": {
+            "poses": [],
+            "f0_resid": [],
+            "pressure": [
+              {
+                "u": 0,
+                "pressure_pa": 640
+              },
+              {
+                "u": 0.35,
+                "pressure_pa": 840
+              },
+              {
+                "u": 0.85,
+                "pressure_pa": 760
+              },
+              {
+                "u": 1,
+                "pressure_pa": 500
+              }
+            ],
+            "glottis": [
+              {
+                "u0": 0,
+                "u1": 1,
+                "preset": "modal",
+                "blend": 1
+              }
+            ]
+          }
+        },
+        "syl_03": {
+          "id": "syl_03",
+          "text": "[daŋ]",
+          "ipa": [
+            "d",
+            "a",
+            "ŋ"
+          ],
+          "nucleus_index": 1,
+          "start_smp": 45744,
+          "end_smp": 61784,
+          "anchor": {
+            "policy": "nucleus_on_beat",
+            "lead_ms": 70,
+            "bias_ms": 0
+          },
+          "segments": [
+            {
+              "id": "syl_03_seg_0",
+              "ipa": "d",
+              "start_smp": 45744,
+              "end_smp": 47431,
+              "role": "onset",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.29833999276161194,
+                -5.067387580871582,
+                -0.07422000169754028,
+                -4.1406402587890625,
+                0.15161001682281494,
+                0.630850076675415,
+                0.46636998653411865,
+                -0.08435201644897461,
+                1.8945398330688477,
+                -1.8359400033950806,
+                4.314450263977051,
+                0.3193325996398926,
+                2.677722454071045,
+                -0.17967987060546875,
+                0,
+                0,
+                0.2138650119304657,
+                0.09716999530792236,
+                0.04668998718261719
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "stop_timing": {
+                "closure_ms": 25.145833333333336,
+                "release_ms": 10,
+                "aspiration_ms": 0,
+                "vot_ms": -25.145833333333336,
+                "auto_generated": true
+              }
+            },
+            {
+              "id": "syl_03_seg_1",
+              "ipa": "a",
+              "start_smp": 47431,
+              "end_smp": 53259,
+              "role": "nucleus",
+              "elastic": true,
+              "voiced": true,
+              "params": [
+                0.23508501052856445,
+                -4.419924736022949,
+                -0.06743749976158142,
+                -6.089055061340332,
+                -0.11229997873306274,
+                1.4920001029968262,
+                0.3250250220298767,
+                0.3800560235977173,
+                0.6535449028015137,
+                -2.0406198501586914,
+                3.488490104675293,
+                -1.3488174676895142,
+                2.4921875,
+                -0.755040168762207,
+                0,
+                0,
+                0.2961899936199188,
+                0.11805999279022217,
+                0.118630051612854
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_03_seg_2",
+              "ipa": "ŋ",
+              "start_smp": 53259,
+              "end_smp": 61784,
+              "role": "coda",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.24687498807907104,
+                -4.639062404632568,
+                -0.0546875,
+                -3.808384895324707,
+                0.13710999488830566,
+                0.43974995613098145,
+                0.4076150059700012,
+                0.29252803325653076,
+                1.1290202140808105,
+                -0.33906006813049316,
+                4.142970085144043,
+                -0.5678725242614746,
+                2.618727207183838,
+                0.9093599319458008,
+                0,
+                0,
+                0.15468499064445496,
+                0.07655999064445496,
+                0.04545998573303223
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            }
+          ],
+          "targets": [
+            {
+              "id": "syl_03_t0",
+              "span_id": "syl_03",
+              "start_smp": 45744,
+              "end_smp": 61784,
+              "voiced": true,
+              "candidates": {
+                "default": {
+                  "m_st_per_s": 0,
+                  "b_end_st": -1,
+                  "lambda_per_s": 36,
+                  "source": "default"
+                }
+              }
+            }
+          ],
+          "overrides": {
+            "poses": [],
+            "f0_resid": [],
+            "pressure": [
+              {
+                "u": 0,
+                "pressure_pa": 640
+              },
+              {
+                "u": 0.35,
+                "pressure_pa": 840
+              },
+              {
+                "u": 0.85,
+                "pressure_pa": 760
+              },
+              {
+                "u": 1,
+                "pressure_pa": 500
+              }
+            ],
+            "glottis": [
+              {
+                "u0": 0,
+                "u1": 1,
+                "preset": "modal",
+                "blend": 1
+              }
+            ]
+          }
+        },
+        "syl_04": {
+          "id": "syl_04",
+          "text": "[sŋ̊ʰraʔ]",
+          "ipa": [
+            "s",
+            "ŋ̊ʰ",
+            "r",
+            "a",
+            "ʔ"
+          ],
+          "nucleus_index": 3,
+          "start_smp": 67103,
+          "end_smp": 95759,
+          "anchor": {
+            "policy": "nucleus_on_beat",
+            "lead_ms": 70,
+            "bias_ms": 0
+          },
+          "segments": [
+            {
+              "id": "syl_04_seg_0",
+              "ipa": "s",
+              "start_smp": 67103,
+              "end_smp": 74779,
+              "role": "onset",
+              "elastic": false,
+              "voiced": false,
+              "params": [
+                0.2735850214958191,
+                -4.791412353515625,
+                -0.05648249387741089,
+                -3.538290023803711,
+                0.018800020217895508,
+                0.5490100383758545,
+                0.5365700125694275,
+                -0.08623199909925461,
+                0.7202548980712891,
+                -1.875580072402954,
+                4.678140163421631,
+                -0.4704124927520752,
+                2.3586173057556152,
+                -0.19752001762390137,
+                0,
+                0,
+                0.20561501383781433,
+                0.11218500137329102,
+                0.360990047454834
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_04_seg_1",
+              "ipa": "ŋ̊ʰ",
+              "start_smp": 74779,
+              "end_smp": 80683,
+              "role": "onset",
+              "elastic": false,
+              "voiced": false,
+              "params": [
+                0.24687498807907104,
+                -4.639062404632568,
+                -0.0546875,
+                -3.808384895324707,
+                0.13710999488830566,
+                0.43974995613098145,
+                0.4076150059700012,
+                0.29252806305885315,
+                1.1290202140808105,
+                -0.33906006813049316,
+                4.142970085144043,
+                -0.5678725242614746,
+                2.618727207183838,
+                0.9093599319458008,
+                0,
+                0,
+                0.15468499064445496,
+                0.07655999064445496,
+                0.04545998573303223
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_04_seg_2",
+              "ipa": "r",
+              "start_smp": 80683,
+              "end_smp": 86036,
+              "role": "onset",
+              "elastic": false,
+              "voiced": true,
+              "params": [
+                0.2272999882698059,
+                -4.6458001136779785,
+                0,
+                -3.269209861755371,
+                0.07179999351501465,
+                0.9937000274658203,
+                0.800000011920929,
+                -0.10000000149011612,
+                1.6893000602722168,
+                -2.476300001144409,
+                4.755690097808838,
+                -0.45000743865966797,
+                2.538879871368408,
+                0.011879920959472656,
+                0,
+                0,
+                0.20640000700950623,
+                0.03839999437332153,
+                0
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_04_seg_3",
+              "ipa": "a",
+              "start_smp": 86036,
+              "end_smp": 94696,
+              "role": "nucleus",
+              "elastic": true,
+              "voiced": true,
+              "params": [
+                0.23508501052856445,
+                -4.419924736022949,
+                -0.06743749976158142,
+                -6.089055061340332,
+                -0.11229997873306274,
+                1.4920001029968262,
+                0.3250250220298767,
+                0.3800560235977173,
+                0.6535449028015137,
+                -2.0406198501586914,
+                3.488490104675293,
+                -1.3488174676895142,
+                2.4921875,
+                -0.755040168762207,
+                0,
+                0,
+                0.2961899936199188,
+                0.11805999279022217,
+                0.118630051612854
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ]
+            },
+            {
+              "id": "syl_04_seg_4",
+              "ipa": "ʔ",
+              "start_smp": 94696,
+              "end_smp": 95759,
+              "role": "coda",
+              "elastic": false,
+              "voiced": false,
+              "params": [
+                0.2863749861717224,
+                -4.5859375,
+                -0.09399500489234924,
+                -4.827164649963379,
+                -0.03978997468948364,
+                0.7369298934936523,
+                0.4392699897289276,
+                -0.024991989135742188,
+                0.5810599327087402,
+                -1.813480019569397,
+                3.635730028152466,
+                -0.6455049514770508,
+                2.232409954071045,
+                -0.4140801429748535,
+                0,
+                0,
+                0.2539049983024597,
+                0.11230498552322388,
+                0.07714998722076416
+              ],
+              "lip_width": 1,
+              "larynx_height_cm": 0,
+              "manual_root": false,
+              "tongue_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "lip_shape": [
+                0,
+                0,
+                0,
+                0
+              ],
+              "stop_timing": {
+                "closure_ms": 18.145833333333332,
+                "release_ms": 1,
+                "aspiration_ms": 0,
+                "vot_ms": 1,
+                "auto_generated": true
+              }
+            }
+          ],
+          "targets": [
+            {
+              "id": "syl_04_t0",
+              "span_id": "syl_04",
+              "start_smp": 67103,
+              "end_smp": 95759,
+              "voiced": true,
+              "candidates": {
+                "default": {
+                  "m_st_per_s": 0,
+                  "b_end_st": -1,
+                  "lambda_per_s": 36,
+                  "source": "default"
+                }
+              }
+            }
+          ],
+          "overrides": {
+            "poses": [],
+            "f0_resid": [],
+            "pressure": [
+              {
+                "u": 0,
+                "pressure_pa": 640
+              },
+              {
+                "u": 0.35,
+                "pressure_pa": 840
+              },
+              {
+                "u": 0.85,
+                "pressure_pa": 760
+              },
+              {
+                "u": 1,
+                "pressure_pa": 500
+              }
+            ],
+            "glottis": [
+              {
+                "u0": 0,
+                "u1": 1,
+                "preset": "modal",
+                "blend": 1
+              }
+            ]
+          }
+        }
+      }
+    },
+    "clip_arranger_1": {
+      "id": "clip_arranger_1",
+      "kind": "phrase",
+      "voice_id": "voice_lead",
+      "start_smp": 0,
+      "end_smp": 0,
+      "variants": [
+        "synth"
+      ],
+      "active_variant": "synth",
+      "syllable_order": [],
+      "syllables": {}
+    }
+  },
+  "layer_order": [
+    "layer_v0_bg",
+    "layer_v1_tract",
+    "layer_v2_sprite",
+    "layer_v3_sub"
+  ],
+  "layers": {
+    "layer_v0_bg": {
+      "id": "layer_v0_bg",
+      "kind": "background",
+      "z_index": 0,
+      "visible": true
+    },
+    "layer_v1_tract": {
+      "id": "layer_v1_tract",
+      "kind": "tract",
+      "z_index": 10,
+      "visible": true,
+      "keys": {
+        "transform": [
+          {
+            "t_smp": 0,
+            "x": 50,
+            "y": 46,
+            "scale": 1,
+            "opacity": 1
+          }
+        ]
+      }
+    },
+    "layer_v2_sprite": {
+      "id": "layer_v2_sprite",
+      "kind": "sprite",
+      "z_index": 20,
+      "visible": true,
+      "keys": {
+        "transform": [
+          {
+            "t_smp": 0,
+            "x": 84,
+            "y": 74,
+            "scale": 0.9,
+            "opacity": 1
+          }
+        ]
+      }
+    },
+    "layer_v3_sub": {
+      "id": "layer_v3_sub",
+      "kind": "subtitle",
+      "z_index": 30,
+      "visible": true,
+      "style": {
+        "font_family": "PTBIPAPlus",
+        "font_size_px": 34,
+        "tilt_deg": 0,
+        "reveal_mode": "char_by_char",
+        "text_color": "#eef2ff",
+        "highlight_color": "#79aaff",
+        "show_ipa": true,
+        "show_translation": false,
+        "safe_margin_px": [
+          96,
+          54
+        ]
+      }
+    }
+  },
+  "phonation_anchor_order": [],
+  "phonation_anchors": {},
+  "f0_pins": [
+    {
+      "id": "pin_0a4d77c9-a690-4c93-b04a-ae77618c6a02_L",
+      "start_smp": 0,
+      "end_smp": 7040,
+      "points": [
+        {
+          "t_smp": 0,
+          "f0_hz": 173.7
+        },
+        {
+          "t_smp": 615,
+          "f0_hz": 174.3
+        },
+        {
+          "t_smp": 1162,
+          "f0_hz": 174.3
+        },
+        {
+          "t_smp": 1845,
+          "f0_hz": 175.5
+        },
+        {
+          "t_smp": 2529,
+          "f0_hz": 174.9
+        },
+        {
+          "t_smp": 3076,
+          "f0_hz": 173.2
+        },
+        {
+          "t_smp": 3759,
+          "f0_hz": 171.5
+        },
+        {
+          "t_smp": 4306,
+          "f0_hz": 169.8
+        },
+        {
+          "t_smp": 4853,
+          "f0_hz": 168.1
+        },
+        {
+          "t_smp": 5400,
+          "f0_hz": 167
+        },
+        {
+          "t_smp": 5947,
+          "f0_hz": 165.9
+        },
+        {
+          "t_smp": 6493,
+          "f0_hz": 165.4
+        },
+        {
+          "t_smp": 7040,
+          "f0_hz": 164.9
+        }
+      ],
+      "transition_ms": 30,
+      "exit_fit_ms": 35
+    },
+    {
+      "id": "pin_0a4d77c9-a690-4c93-b04a-ae77618c6a02_R_L",
+      "start_smp": 19343,
+      "end_smp": 27241,
+      "points": [
+        {
+          "t_smp": 19343,
+          "f0_hz": 143.7
+        },
+        {
+          "t_smp": 23687,
+          "f0_hz": 173.7
+        },
+        {
+          "t_smp": 24302,
+          "f0_hz": 174.3
+        },
+        {
+          "t_smp": 24849,
+          "f0_hz": 174.9
+        },
+        {
+          "t_smp": 25464,
+          "f0_hz": 175.5
+        },
+        {
+          "t_smp": 26079,
+          "f0_hz": 176
+        },
+        {
+          "t_smp": 26694,
+          "f0_hz": 177.2
+        },
+        {
+          "t_smp": 27241,
+          "f0_hz": 177.8
+        }
+      ],
+      "transition_ms": 30,
+      "exit_fit_ms": 35
+    },
+    {
+      "id": "pin_0a4d77c9-a690-4c93-b04a-ae77618c6a02_R_R",
+      "start_smp": 45785,
+      "end_smp": 102878,
+      "points": [
+        {
+          "t_smp": 45785,
+          "f0_hz": 179.5
+        },
+        {
+          "t_smp": 46085,
+          "f0_hz": 180.1
+        },
+        {
+          "t_smp": 46423,
+          "f0_hz": 181.9
+        },
+        {
+          "t_smp": 46762,
+          "f0_hz": 182.5
+        },
+        {
+          "t_smp": 47100,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 47437,
+          "f0_hz": 184.3
+        },
+        {
+          "t_smp": 47692,
+          "f0_hz": 184.9
+        },
+        {
+          "t_smp": 48010,
+          "f0_hz": 184.9
+        },
+        {
+          "t_smp": 48265,
+          "f0_hz": 185.5
+        },
+        {
+          "t_smp": 48552,
+          "f0_hz": 185.5
+        },
+        {
+          "t_smp": 48807,
+          "f0_hz": 185.5
+        },
+        {
+          "t_smp": 49126,
+          "f0_hz": 185.5
+        },
+        {
+          "t_smp": 49444,
+          "f0_hz": 184.9
+        },
+        {
+          "t_smp": 49731,
+          "f0_hz": 184.3
+        },
+        {
+          "t_smp": 49986,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 50241,
+          "f0_hz": 183.1
+        },
+        {
+          "t_smp": 50496,
+          "f0_hz": 182.5
+        },
+        {
+          "t_smp": 50783,
+          "f0_hz": 181.9
+        },
+        {
+          "t_smp": 51038,
+          "f0_hz": 181.3
+        },
+        {
+          "t_smp": 51292,
+          "f0_hz": 180.7
+        },
+        {
+          "t_smp": 51579,
+          "f0_hz": 180.1
+        },
+        {
+          "t_smp": 51866,
+          "f0_hz": 179.5
+        },
+        {
+          "t_smp": 52121,
+          "f0_hz": 178.9
+        },
+        {
+          "t_smp": 52408,
+          "f0_hz": 178.9
+        },
+        {
+          "t_smp": 52694,
+          "f0_hz": 177.8
+        },
+        {
+          "t_smp": 52981,
+          "f0_hz": 176
+        },
+        {
+          "t_smp": 53278,
+          "f0_hz": 175.5
+        },
+        {
+          "t_smp": 53893,
+          "f0_hz": 173.7
+        },
+        {
+          "t_smp": 54440,
+          "f0_hz": 172.6
+        },
+        {
+          "t_smp": 54987,
+          "f0_hz": 172
+        },
+        {
+          "t_smp": 55602,
+          "f0_hz": 170.9
+        },
+        {
+          "t_smp": 56149,
+          "f0_hz": 169.2
+        },
+        {
+          "t_smp": 56764,
+          "f0_hz": 167.6
+        },
+        {
+          "t_smp": 57516,
+          "f0_hz": 165.4
+        },
+        {
+          "t_smp": 58063,
+          "f0_hz": 163.8
+        },
+        {
+          "t_smp": 58883,
+          "f0_hz": 161.7
+        },
+        {
+          "t_smp": 59430,
+          "f0_hz": 159.6
+        },
+        {
+          "t_smp": 59977,
+          "f0_hz": 157
+        },
+        {
+          "t_smp": 60523,
+          "f0_hz": 154.9
+        },
+        {
+          "t_smp": 61070,
+          "f0_hz": 152.9
+        },
+        {
+          "t_smp": 61754,
+          "f0_hz": 150.4
+        },
+        {
+          "t_smp": 67223,
+          "f0_hz": 172.6
+        },
+        {
+          "t_smp": 67472,
+          "f0_hz": 148.9
+        },
+        {
+          "t_smp": 67556,
+          "f0_hz": 158
+        },
+        {
+          "t_smp": 67770,
+          "f0_hz": 175.5
+        },
+        {
+          "t_smp": 68019,
+          "f0_hz": 148
+        },
+        {
+          "t_smp": 68103,
+          "f0_hz": 163.8
+        },
+        {
+          "t_smp": 68317,
+          "f0_hz": 177.8
+        },
+        {
+          "t_smp": 68565,
+          "f0_hz": 147
+        },
+        {
+          "t_smp": 68718,
+          "f0_hz": 168.1
+        },
+        {
+          "t_smp": 69069,
+          "f0_hz": 180.1
+        },
+        {
+          "t_smp": 69112,
+          "f0_hz": 146
+        },
+        {
+          "t_smp": 69615,
+          "f0_hz": 180.1
+        },
+        {
+          "t_smp": 69659,
+          "f0_hz": 150.9
+        },
+        {
+          "t_smp": 70230,
+          "f0_hz": 181.3
+        },
+        {
+          "t_smp": 70846,
+          "f0_hz": 177.2
+        },
+        {
+          "t_smp": 71392,
+          "f0_hz": 174.3
+        },
+        {
+          "t_smp": 71939,
+          "f0_hz": 170.9
+        },
+        {
+          "t_smp": 72486,
+          "f0_hz": 168.7
+        },
+        {
+          "t_smp": 73033,
+          "f0_hz": 165.9
+        },
+        {
+          "t_smp": 73716,
+          "f0_hz": 163.8
+        },
+        {
+          "t_smp": 74332,
+          "f0_hz": 161.1
+        },
+        {
+          "t_smp": 74878,
+          "f0_hz": 160.1
+        },
+        {
+          "t_smp": 75425,
+          "f0_hz": 159
+        },
+        {
+          "t_smp": 75972,
+          "f0_hz": 157.5
+        },
+        {
+          "t_smp": 76587,
+          "f0_hz": 157
+        },
+        {
+          "t_smp": 77134,
+          "f0_hz": 156.4
+        },
+        {
+          "t_smp": 77817,
+          "f0_hz": 155.9
+        },
+        {
+          "t_smp": 78364,
+          "f0_hz": 155.9
+        },
+        {
+          "t_smp": 78979,
+          "f0_hz": 155.9
+        },
+        {
+          "t_smp": 79526,
+          "f0_hz": 155.4
+        },
+        {
+          "t_smp": 80073,
+          "f0_hz": 154.9
+        },
+        {
+          "t_smp": 80688,
+          "f0_hz": 154.9
+        },
+        {
+          "t_smp": 81235,
+          "f0_hz": 155.9
+        },
+        {
+          "t_smp": 81850,
+          "f0_hz": 157.5
+        },
+        {
+          "t_smp": 82465,
+          "f0_hz": 160.1
+        },
+        {
+          "t_smp": 83012,
+          "f0_hz": 161.7
+        },
+        {
+          "t_smp": 83559,
+          "f0_hz": 163.8
+        },
+        {
+          "t_smp": 84174,
+          "f0_hz": 165.9
+        },
+        {
+          "t_smp": 84721,
+          "f0_hz": 168.1
+        },
+        {
+          "t_smp": 85473,
+          "f0_hz": 170.4
+        },
+        {
+          "t_smp": 86020,
+          "f0_hz": 172.6
+        },
+        {
+          "t_smp": 86635,
+          "f0_hz": 174.3
+        },
+        {
+          "t_smp": 87182,
+          "f0_hz": 175.5
+        },
+        {
+          "t_smp": 87728,
+          "f0_hz": 177.2
+        },
+        {
+          "t_smp": 88549,
+          "f0_hz": 178.4
+        },
+        {
+          "t_smp": 89164,
+          "f0_hz": 180.1
+        },
+        {
+          "t_smp": 89779,
+          "f0_hz": 181.3
+        },
+        {
+          "t_smp": 90394,
+          "f0_hz": 182.5
+        },
+        {
+          "t_smp": 90941,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 91556,
+          "f0_hz": 184.3
+        },
+        {
+          "t_smp": 92171,
+          "f0_hz": 185.5
+        },
+        {
+          "t_smp": 92923,
+          "f0_hz": 187.3
+        },
+        {
+          "t_smp": 93607,
+          "f0_hz": 188
+        },
+        {
+          "t_smp": 94290,
+          "f0_hz": 189.2
+        },
+        {
+          "t_smp": 94837,
+          "f0_hz": 191.1
+        },
+        {
+          "t_smp": 95384,
+          "f0_hz": 192.3
+        },
+        {
+          "t_smp": 100690,
+          "f0_hz": 192.9
+        },
+        {
+          "t_smp": 101237,
+          "f0_hz": 192.3
+        },
+        {
+          "t_smp": 101784,
+          "f0_hz": 191.7
+        },
+        {
+          "t_smp": 102331,
+          "f0_hz": 189.8
+        },
+        {
+          "t_smp": 102878,
+          "f0_hz": 188
+        }
+      ],
+      "transition_ms": 30,
+      "exit_fit_ms": 35
+    },
+    {
+      "id": "pin_e6238308-f1bc-487c-af88-f1cc27816a2e",
+      "start_smp": 7557,
+      "end_smp": 19284,
+      "points": [
+        {
+          "t_smp": 7557,
+          "f0_hz": 163.9
+        },
+        {
+          "t_smp": 8047,
+          "f0_hz": 164.4
+        },
+        {
+          "t_smp": 8538,
+          "f0_hz": 164.4
+        },
+        {
+          "t_smp": 9029,
+          "f0_hz": 164.4
+        },
+        {
+          "t_smp": 9520,
+          "f0_hz": 164.4
+        },
+        {
+          "t_smp": 10010,
+          "f0_hz": 163.9
+        },
+        {
+          "t_smp": 10550,
+          "f0_hz": 162.9
+        },
+        {
+          "t_smp": 11041,
+          "f0_hz": 162.4
+        },
+        {
+          "t_smp": 11531,
+          "f0_hz": 162.4
+        },
+        {
+          "t_smp": 12022,
+          "f0_hz": 160.9
+        },
+        {
+          "t_smp": 12513,
+          "f0_hz": 159.9
+        },
+        {
+          "t_smp": 13053,
+          "f0_hz": 159.5
+        },
+        {
+          "t_smp": 13592,
+          "f0_hz": 158.5
+        },
+        {
+          "t_smp": 14132,
+          "f0_hz": 157.5
+        },
+        {
+          "t_smp": 14623,
+          "f0_hz": 156.5
+        },
+        {
+          "t_smp": 15114,
+          "f0_hz": 155.6
+        },
+        {
+          "t_smp": 15653,
+          "f0_hz": 154.6
+        },
+        {
+          "t_smp": 16144,
+          "f0_hz": 153.7
+        },
+        {
+          "t_smp": 16684,
+          "f0_hz": 152.2
+        },
+        {
+          "t_smp": 17273,
+          "f0_hz": 150.8
+        },
+        {
+          "t_smp": 17763,
+          "f0_hz": 149.9
+        },
+        {
+          "t_smp": 18303,
+          "f0_hz": 148.5
+        },
+        {
+          "t_smp": 18794,
+          "f0_hz": 147.6
+        },
+        {
+          "t_smp": 19284,
+          "f0_hz": 146.3
+        }
+      ],
+      "transition_ms": 30,
+      "exit_fit_ms": 35
+    },
+    {
+      "id": "pin_0b103e92-0a6c-4263-8c04-9851510a7f26",
+      "start_smp": 27823,
+      "end_smp": 43672,
+      "points": [
+        {
+          "t_smp": 27823,
+          "f0_hz": 176.5
+        },
+        {
+          "t_smp": 28412,
+          "f0_hz": 176.5
+        },
+        {
+          "t_smp": 28903,
+          "f0_hz": 176.5
+        },
+        {
+          "t_smp": 29393,
+          "f0_hz": 176.5
+        },
+        {
+          "t_smp": 29933,
+          "f0_hz": 177.1
+        },
+        {
+          "t_smp": 30424,
+          "f0_hz": 177.1
+        },
+        {
+          "t_smp": 30914,
+          "f0_hz": 177.6
+        },
+        {
+          "t_smp": 31454,
+          "f0_hz": 177.6
+        },
+        {
+          "t_smp": 31945,
+          "f0_hz": 177.6
+        },
+        {
+          "t_smp": 32436,
+          "f0_hz": 177.6
+        },
+        {
+          "t_smp": 32926,
+          "f0_hz": 177.6
+        },
+        {
+          "t_smp": 33466,
+          "f0_hz": 177.6
+        },
+        {
+          "t_smp": 33957,
+          "f0_hz": 178.7
+        },
+        {
+          "t_smp": 34447,
+          "f0_hz": 179.8
+        },
+        {
+          "t_smp": 34938,
+          "f0_hz": 180.4
+        },
+        {
+          "t_smp": 35527,
+          "f0_hz": 181.5
+        },
+        {
+          "t_smp": 36018,
+          "f0_hz": 182.6
+        },
+        {
+          "t_smp": 36508,
+          "f0_hz": 183.2
+        },
+        {
+          "t_smp": 36999,
+          "f0_hz": 183.2
+        },
+        {
+          "t_smp": 37490,
+          "f0_hz": 183.2
+        },
+        {
+          "t_smp": 37980,
+          "f0_hz": 183.2
+        },
+        {
+          "t_smp": 38569,
+          "f0_hz": 183.2
+        },
+        {
+          "t_smp": 39158,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 39747,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 40336,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 40827,
+          "f0_hz": 183.7
+        },
+        {
+          "t_smp": 43672,
+          "f0_hz": 183.2
+        }
+      ],
+      "transition_ms": 30,
+      "exit_fit_ms": 35
+    }
+  ],
+  "render": {
+    "container": "webm",
+    "video": "vp9",
+    "audio": "opus",
+    "safe_margin_px": [
+      96,
+      54
+    ],
+    "max_width_px": 1920,
+    "max_height_px": 1080
+  }
+}

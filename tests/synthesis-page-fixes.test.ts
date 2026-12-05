@@ -1457,4 +1457,135 @@ describe('research timeline layout stability and header alignment', () => {
     expect(exactTicks.at(-1)?.sec).toBe(1.0);
     expect(exactTicks.at(-1)?.x).toBeLessThanOrEqual(exactMetrics.timelineWidthPx - 2);
   });
+
+  it('aligns creaky diacritic [a̰] and VoQS {C}/{V̰} F0 semitone register and M33 source14 with VoiceMixer', async () => {
+    const { parseVoqsScopedText, buildPhonationAnchorsFromVoqsSyllables } = await import('@/data/voqs-parser');
+    const project = createInitialProject();
+    const totalSmp = msToSamples(450);
+    const makeSyl = (id: string, ipa: string, start: number, end: number) => ({
+      id,
+      text: `[${ipa}]`,
+      ipa: [ipa],
+      nucleus_index: 0,
+      start_smp: start,
+      end_smp: end,
+      anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+      segments: [
+        {
+          id: `${id}_seg`,
+          ipa,
+          start_smp: start,
+          end_smp: end,
+          role: 'nucleus' as const,
+          elastic: true,
+          voiced: true,
+        },
+      ],
+      targets: [
+        {
+          id: `${id}_t0`,
+          span_id: id,
+          start_smp: start,
+          end_smp: end,
+          voiced: true,
+          candidates: { default: { m_st_per_s: 0, b_end_st: 0, lambda_per_s: 36, source: 'default' as const } },
+        },
+      ],
+      overrides: { poses: [], pressure: [], f0_resid: [], glottis: [] },
+    });
+    const fallback = {
+      f0Hz: 165,
+      tract: tractRecordToArray19(defaultTractParams()),
+      releaseTract: tractRecordToArray19(defaultTractParams()),
+      lipWidth: 1,
+      larynxHeight: 0,
+    };
+
+    // 1. Standalone IPA diacritic [a̰]: drops to ~66 Hz and emits calibrated VoiceMixer creaky source14
+    const clipDiac = {
+      id: 'c_diac',
+      kind: 'phrase' as const,
+      voice_id: project.voice_order[0],
+      start_smp: 0,
+      end_smp: totalSmp,
+      syllable_order: ['s1'],
+      syllables: { s1: makeSyl('s1', 'a̰', 0, totalSmp) },
+    };
+    const planDiac = buildAnnotationSynthesis(project, clipDiac, [], 0, totalSmp, fallback, undefined, 'model', 220, 'neural');
+    expect(planDiac.ok).toBe(true);
+    if (planDiac.ok) {
+      const midF0 = planDiac.value.f0_hz[Math.floor(planDiac.value.f0_hz.length / 2)];
+      expect(midF0).toBeCloseTo(66, 0);
+      expect(planDiac.value.f0_hz.at(-1)!).toBeCloseTo(66, 0);
+      const s14List = 'voqs_m33_source14_50hz' in planDiac.value ? planDiac.value.voqs_m33_source14_50hz : undefined;
+      expect(s14List?.length).toBeGreaterThan(0);
+      const midS14 = s14List![Math.floor(s14List!.length / 2)]!;
+      expect(midS14[0]).toBeCloseTo(780, 1); // PR
+      expect(midS14[7]).toBeCloseTo(0.38, 3); // DP
+      expect(midS14[12]).toBeCloseTo(10.5, 1); // SHIM floor from VoiceMixer default irreg=0.30
+    }
+
+    // 2. Standalone VoQS [{C a C}] (default degree 2, blend=0.70): hits ~34 Hz in neural mode and >=40 Hz in VTL physical mode
+    const parsedC = parseVoqsScopedText('[{C a C}]');
+    const cChunk = parsedC.chunks.find((c) => c.text.includes('a'))!;
+    const anchorsC = buildPhonationAnchorsFromVoqsSyllables([
+      { syllableId: 's1', startSmp: 0, endSmp: totalSmp, state: cChunk.state },
+    ]);
+    const clipC = {
+      id: 'c_voqs',
+      kind: 'phrase' as const,
+      voice_id: project.voice_order[0],
+      start_smp: 0,
+      end_smp: totalSmp,
+      syllable_order: ['s1'],
+      syllables: { s1: makeSyl('s1', 'a', 0, totalSmp) },
+    };
+    const planCNeural = buildAnnotationSynthesis(project, clipC, anchorsC, 0, totalSmp, fallback, undefined, 'model', 220, 'neural');
+    expect(planCNeural.ok).toBe(true);
+    if (planCNeural.ok) {
+      const midF0 = planCNeural.value.f0_hz[Math.floor(planCNeural.value.f0_hz.length / 2)];
+      expect(midF0).toBeCloseTo(34, 0);
+      // Trailing restore anchor at endSmp must not cause a pitch spike back to modal in the final frames
+      expect(planCNeural.value.f0_hz.at(-1)!).toBeCloseTo(34, 0);
+      const s14List = 'voqs_m33_source14_50hz' in planCNeural.value ? planCNeural.value.voqs_m33_source14_50hz : undefined;
+      const midS14 = s14List![Math.floor(s14List!.length / 2)]!;
+      expect(midS14[7]).toBeGreaterThan(0.35); // DP
+      expect(midS14[12]).toBeGreaterThan(7.0); // SHIM lifted toward 10.5%
+    }
+    const planCPhysical = buildAnnotationSynthesis(project, clipC, anchorsC, 0, totalSmp, fallback, undefined, 'model', 165, 'physical');
+    expect(planCPhysical.ok).toBe(true);
+    if (planCPhysical.ok) {
+      expect(Math.min(...planCPhysical.value.f0_hz)).toBeGreaterThanOrEqual(40);
+      const midF0 = planCPhysical.value.f0_hz[Math.floor(planCPhysical.value.f0_hz.length / 2)];
+      expect(midF0).toBeCloseTo(44, 0);
+    }
+
+    // 3. Wide multi-tone contour inside {C ... C} preserves proportional semitone ordering inside creak range
+    const wideProj = createInitialProject();
+    wideProj.f0_pins = [
+      {
+        id: 's1_prosody-wide-creak',
+        start_smp: 0,
+        end_smp: totalSmp,
+        transition_ms: 0,
+        exit_fit_ms: 0,
+        points: [
+          { t_smp: 0, f0_hz: 240 },
+          { t_smp: Math.round(totalSmp * 0.5), f0_hz: 160 },
+          { t_smp: totalSmp, f0_hz: 95 },
+        ],
+      },
+    ];
+    const widePitch = evaluateControlPitch(wideProj, [makeSyl('s1', 'a', 0, totalSmp)], totalSmp, 165, true, false, anchorsC, {
+      synthMode: 'neural',
+    });
+    expect(widePitch.ok).toBe(true);
+    if (widePitch.ok) {
+      const f0s = widePitch.value.f0_hz;
+      expect(f0s[0]).toBeGreaterThan(f0s[Math.floor(f0s.length / 2)]);
+      expect(f0s[Math.floor(f0s.length / 2)]).toBeGreaterThan(f0s.at(-1)!);
+      expect(Math.min(...f0s)).toBeGreaterThanOrEqual(27.0);
+      expect(Math.max(...f0s)).toBeLessThanOrEqual(48.5);
+    }
+  });
 });

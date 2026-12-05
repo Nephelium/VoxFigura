@@ -239,7 +239,12 @@ function lerpExtras(a: TractPoseExtras, b: TractPoseExtras, alpha: number): Trac
 
 export function hasAnyRealExperimentData(store: WorkbenchStore, contextSource?: string): boolean {
   if (contextSource === 'explore' && store.activeWorkspace.value === 'explore') {
-    return Boolean(session.exploreSourceAudio.value);
+    return Boolean(
+      session.exploreSourceAudio.value ||
+      session.exploreContrastAudio.value ||
+      session.exploreUsesSourcePose.value ||
+      session.exploreActiveCaseId.value,
+    );
   }
   const syn = panelSnapshots.synthesis.value;
   const activeClip = syn?.clip ?? store.project.value.clips[store.activeClipId.value] ?? null;
@@ -279,6 +284,9 @@ export function hasAnyRealExperimentData(store: WorkbenchStore, contextSource?: 
   if (Array.isArray(savedNle) && savedNle.length > 0) {
     return true;
   }
+  if (session.exploreSourceAudio.value || session.exploreContrastAudio.value) {
+    return true;
+  }
   return false;
 }
 
@@ -306,10 +314,15 @@ export function listAvailablePlaybackSources(store: WorkbenchStore): CardPlaybac
   const ipaDur = ipa?.recordingDuration_s || (ipa?.m27RowsPa?.length ? ipa.m27RowsPa.length / 50 : 1.6);
 
   const isCompare = session.exploreMode.value === 'compare';
-  const exploreUseCaseMedia = !session.exploreUsesSourcePose.value;
+  const exploreUseCaseMedia = !session.exploreUsesSourcePose.value && (!isCompare || !session.exploreContrastAudio.value);
   const exploreNatDur = exploreUseCaseMedia
     ? exploreCaseNaturalDurationSec(session.exploreActiveCaseId.value, isCompare)
-    : (session.exploreSourceAudio.value?.duration ?? 2) + (isCompare ? session.exploreContrastAudio.value?.duration ?? 0 : 0);
+    : !session.exploreUsesSourcePose.value
+      ? Math.max(
+          exploreCaseNaturalDurationSec(session.exploreActiveCaseId.value, false),
+          isCompare ? session.exploreContrastAudio.value?.duration ?? 0 : 0,
+        )
+      : (session.exploreSourceAudio.value?.duration ?? 2) + (isCompare ? session.exploreContrastAudio.value?.duration ?? 0 : 0);
 
   return [
     {
@@ -890,6 +903,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
           clipId: clip.id,
           phrase: clip,
           ipaPoseSource: textPoseSource.value,
+          cacheWaveform: false,
           signal,
         });
       }
@@ -900,6 +914,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
         tractParams: store.currentTractParams.value,
         glottis: store.currentGlottisParams.value,
         durationMs: Math.round(rangeDuration_s * 1000),
+        cacheWaveform: false,
         signal,
       });
       alreadySliced = true;
@@ -920,6 +935,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
         tractParams: store.currentTractParams.value,
         glottis: store.currentGlottisParams.value,
         durationMs: Math.round(rangeDuration_s * 1000),
+        cacheWaveform: false,
         signal,
       });
       alreadySliced = true;
@@ -953,6 +969,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
         tractParams: store.currentTractParams.value,
         glottis: { ...glottis, f0_hz: shiftedRes.value },
         durationMs: Math.round(rangeDuration_s * 1000),
+        cacheWaveform: false,
         signal,
       });
       alreadySliced = true;
@@ -974,7 +991,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
       } else {
         const slotSec = rangeDuration_s / cells.length;
         const gapSec = Math.min(0.04, slotSec * 0.12);
-        const perCellMs = Math.round((slotSec - gapSec) * 1000);
+        const perCellMs = Math.max(40, Math.round((slotSec - gapSec) * 1000));
         const parts: AudioBuffer[] = [];
         for (const cell of cells) {
           if (signal?.aborted) return null;
@@ -985,6 +1002,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
             tractExtras: cell.extras,
             glottis: { ...glottis, f0_hz: cell.f0_hz },
             durationMs: perCellMs,
+            cacheWaveform: false,
             signal,
           });
           if (!buf) return null;
@@ -992,14 +1010,15 @@ export async function resolvePlaybackAudioBuffer(opts: {
         }
         if (parts.length > 0) {
           const sr = parts[0].sampleRate;
-          const total = Math.round(rangeDuration_s * sr);
+          const total = Math.max(1, Math.round(rangeDuration_s * sr));
           const joined = new AudioBuffer({ length: total, numberOfChannels: 1, sampleRate: sr });
           const channel = joined.getChannelData(0);
           parts.forEach((p, idx) => {
-            const start = Math.round(idx * slotSec * sr);
-            const end = Math.round(((idx + 1) * slotSec - gapSec) * sr);
+            const start = Math.max(0, Math.min(total, Math.round(idx * slotSec * sr)));
+            const end = Math.max(start, Math.min(total, Math.round(((idx + 1) * slotSec - gapSec) * sr)));
             const source = p.getChannelData(0);
-            const length = Math.min(end - start, source.length);
+            const length = Math.min(end - start, source.length, total - start);
+            if (length <= 0) return;
             channel.set(source.subarray(0, length), start);
             if (length < source.length) {
               const fade = Math.min(length, Math.round(sr * 0.008));
@@ -1034,6 +1053,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
             startSmp: s0,
             endSmp: s1,
             ipaPoseSource: textPoseSource.value,
+            cacheWaveform: false,
             signal,
           });
           if (fullBuffer) alreadySliced = true;
@@ -1057,6 +1077,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
         tractParams: targetParams,
         glottis: store.currentGlottisParams.value,
         durationMs: Math.round(rangeDuration_s * 1000),
+        cacheWaveform: false,
         signal,
       });
       alreadySliced = true;
@@ -1080,14 +1101,43 @@ export async function resolvePlaybackAudioBuffer(opts: {
         fullBuffer = await mix.startRendering();
       }
     } else if (!session.exploreUsesSourcePose.value) {
-      const caseAudio = await resolveExploreCaseAudioBuffer(
-        session.exploreActiveCaseId.value,
-        isCompare,
-        rangeDuration_s,
-      );
-      if (caseAudio) {
-        fullBuffer = caseAudio;
-        alreadySliced = true;
+      if (isCompare && session.exploreContrastAudio.value) {
+        const [caseMono, other] = await Promise.all([
+          resolveExploreCaseAudioBuffer(session.exploreActiveCaseId.value, false, rangeDuration_s),
+          Promise.resolve(session.exploreContrastAudio.value),
+        ]);
+        if (caseMono && other) {
+          const sr = caseMono.sampleRate;
+          const outLen = Math.max(caseMono.length, Math.round((other.length / other.sampleRate) * sr));
+          const stereo = new AudioBuffer({ length: outLen, numberOfChannels: 2, sampleRate: sr });
+          stereo.getChannelData(0).set(caseMono.getChannelData(0), 0);
+          const rightSrc = other.getChannelData(0);
+          if (other.sampleRate === sr) {
+            stereo.getChannelData(1).set(rightSrc, 0);
+          } else {
+            const rightDst = stereo.getChannelData(1);
+            const ratio = other.sampleRate / sr;
+            const n = Math.min(outLen, Math.floor(rightSrc.length / ratio));
+            for (let i = 0; i < n; i++) {
+              rightDst[i] = rightSrc[Math.min(rightSrc.length - 1, Math.round(i * ratio))];
+            }
+          }
+          fullBuffer = stereo;
+          alreadySliced = true;
+        } else {
+          fullBuffer = caseMono ?? other;
+          alreadySliced = true;
+        }
+      } else {
+        const caseAudio = await resolveExploreCaseAudioBuffer(
+          session.exploreActiveCaseId.value,
+          isCompare,
+          rangeDuration_s,
+        );
+        if (caseAudio) {
+          fullBuffer = caseAudio;
+          alreadySliced = true;
+        }
       }
     }
     if (!fullBuffer) {
@@ -1099,6 +1149,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
             tractParams: session.exploreComparePoseA.value,
             glottis: store.currentGlottisParams.value,
             durationMs: halfMs,
+            cacheWaveform: false,
             signal,
           }),
           store.synthesizeRange({
@@ -1106,6 +1157,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
             tractParams: session.exploreComparePoseB.value,
             glottis: store.currentGlottisParams.value,
             durationMs: halfMs,
+            cacheWaveform: false,
             signal,
           }),
         ]);
@@ -1125,6 +1177,7 @@ export async function resolvePlaybackAudioBuffer(opts: {
           tractParams: store.currentTractParams.value,
           glottis: store.currentGlottisParams.value,
           durationMs: Math.round(rangeDuration_s * 1000),
+          cacheWaveform: false,
           signal,
         });
         alreadySliced = true;

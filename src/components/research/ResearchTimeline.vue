@@ -29,7 +29,7 @@ import { getCurrentPageScale } from '@/styles/skin-registry';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { sendWorkspaceAudio } from '@/data/workspace-transfer';
 import { textPoseSource } from '@/data/ipa-pose-source';
-import { synthesisGainMode } from '@/data/voice-renderer';
+import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { evaluateControlPitch, setUnmarkedIpaPitchMode, unmarkedIpaPitchMode } from './control-pitch';
 import { isSegmentVoicedAt } from '@/data/speech-timing';
 import { buildF0CurvePaths, type F0CurvePoint } from './f0-curve-paths';
@@ -2368,7 +2368,10 @@ const effectiveSyllablesForF0 = computed(() => {
 const registerOptions = computed(() => {
   const clip = activeClip.value;
   const reference = clip && referenceForClip(store.project.value, clip, store.annotationTractFrames.value);
-  return { speechRegisterRatio: referenceRegisterRatio(fRefHz.value, renderSpeakerF0(), reference) };
+  return {
+    speechRegisterRatio: referenceRegisterRatio(fRefHz.value, renderSpeakerF0(), reference),
+    synthMode: voiceRenderMode.value,
+  };
 });
 const f0RuleEval = computed(() => {
   if (showF0Pins.value || !(store.project.value.f0_pins?.length)) return null;

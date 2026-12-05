@@ -187,13 +187,16 @@ export function initializeSpeakerReferences(): Promise<void> {
       if (id === DEFAULT_FEMALE_SPEAKER_ID) {
         if (__APP_STATIC_WEB__) {
           selected.value = { id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64: '', medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ };
-          return;
+        } else {
+          try {
+            const wavBase64 = await loadBuiltinFemaleWav();
+            selected.value = { id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64, medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ };
+            void prepareRealtimeSpeakerReference(wavBase64, AbortSignal.timeout(8000)).catch(() => {});
+          } catch { /* Fallback to default male if asset missing */ }
         }
-        try {
-          const wavBase64 = await loadBuiltinFemaleWav();
-          selected.value = { id: DEFAULT_FEMALE_SPEAKER_ID, wavBase64, medianF0Hz: DEFAULT_FEMALE_SPEAKER_F0_HZ };
-          void prepareRealtimeSpeakerReference(wavBase64, AbortSignal.timeout(8000)).catch(() => {});
-        } catch { /* Fallback to default male if asset missing */ }
+        if (await resolveCustomSpeakerSupport()) {
+          await loadReconstructionVoices();
+        }
         return;
       }
       if (!(await resolveCustomSpeakerSupport())) return;

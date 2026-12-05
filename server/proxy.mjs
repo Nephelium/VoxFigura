@@ -11,6 +11,7 @@ const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEV_ENGINE_TOKEN_PATH = join(REPO_ROOT, '.cache', 'local-engine.token');
 const ENGINE_BASE_URL = (process.env.TENSORTRACT_API_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
+const MAX_MOUNT_BINARY_BYTES = 256 * 1024 * 1024;
 const MAX_AI_CHAT_BYTES = 20 * 1024 * 1024;
 const MAX_DEEPSEEK_AUDIO_BYTES = 8 * 1024 * 1024;
 const DEEPSEEK_ASR_ENDPOINT = 'https://api.deepseek.com/v1/tools/asr';
@@ -47,7 +48,7 @@ const VISION_UNSUPPORTED_HINT =
 const VISION_UNSUPPORTED_RE =
   /image_url|image\s*input|vision|multimodal|multi-modal|does\s+not\s+support\s+image|not\s+support.*image|unsupported.*(?:image|content|media|modality)|expected\s+(?:a\s+)?string|must\s+be\s+a\s+string|str\s+type\s+expected|unknown\s+variant|不支持.*(?:图|视觉|多模态)/i;
 
-class BodyTooLargeError extends Error {
+export class BodyTooLargeError extends Error {
   constructor() {
     super('Request body exceeds 64 MiB limit');
   }
@@ -110,7 +111,7 @@ function isJsonWriteRoute(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   if (pathname.startsWith('/api/portable/cache/')) return true;
   if (pathname === '/api/ai/chat') return true;
-  if (pathname === '/api/zhihu/random' || pathname === '/api/zhihu/zhida') return true;
+  if (pathname === '/api/zhihu/random' || pathname === '/api/zhihu/zhida' || pathname === '/api/zhihu/oauth/logout') return true;
   if (/^\/api\/(vtl|m27|models)\//.test(pathname)) {
     return !BINARY_ENGINE_ROUTES.has(pathname);
   }
@@ -125,14 +126,24 @@ export function validateProxyRequest(req, pathname, { expectedOrigin, listenPort
   const hostHeader = req.headers.host;
   const origin = req.headers.origin;
   const secFetchSite = String(req.headers['sec-fetch-site'] || '').trim().toLowerCase();
+  const secFetchMode = String(req.headers['sec-fetch-mode'] || '').trim().toLowerCase();
+  const secFetchDest = String(req.headers['sec-fetch-dest'] || '').trim().toLowerCase();
   const method = String(req.method || 'GET').toUpperCase();
   const isApi = pathname.startsWith('/api/');
   const isStateChanging = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 
+  // Local proxy only exempts Zhihu's cross-site redirect back to /oauth/callback (top-level document navigation);
+  // /oauth/login is initiated from our own local workbench (same-origin / same-site).
+  const isOAuthNavigation =
+    method === 'GET' &&
+    pathname === '/api/zhihu/oauth/callback' &&
+    (!secFetchMode || secFetchMode === 'navigate') &&
+    (!secFetchDest || secFetchDest === 'document');
+
   if (expectedOrigin) {
     if ('http://' + hostHeader !== expectedOrigin ||
         (origin && origin !== expectedOrigin) ||
-        (isApi && secFetchSite === 'cross-site')) {
+        (isApi && !isOAuthNavigation && secFetchSite === 'cross-site')) {
       return { ok: false, status: 403, code: 'forbidden_origin', hint: '请求须来自本机工作台' };
     }
   } else {
@@ -144,7 +155,7 @@ export function validateProxyRequest(req, pathname, { expectedOrigin, listenPort
       return { ok: false, status: 403, code: 'forbidden_host', hint: '请求 Host 不在本地允许白名单内' };
     }
     if (isApi) {
-      if (secFetchSite === 'cross-site') {
+      if (!isOAuthNavigation && secFetchSite === 'cross-site') {
         return { ok: false, status: 403, code: 'forbidden_cross_site', hint: '禁止跨站访问本地工作台接口' };
       }
       if (origin !== undefined && !isAllowedDevOrigin(origin, effectivePort)) {
@@ -268,13 +279,17 @@ export function sendJson(res, status, data) {
 export async function readBody(req, maxBytes = MAX_BODY_BYTES) {
   const declared = Number(req.headers['content-length'] || 0);
   if (Number.isFinite(declared) && declared > maxBytes) {
+    req.resume();
     throw new BodyTooLargeError();
   }
   const chunks = [];
   let total = 0;
-  for await (const chunk of req) {
+  for await (const chunk of req.iterator({ destroyOnReturn: false })) {
     total += chunk.length;
-    if (total > maxBytes) throw new BodyTooLargeError();
+    if (total > maxBytes) {
+      req.resume();
+      throw new BodyTooLargeError();
+    }
     chunks.push(chunk);
   }
   return Buffer.concat(chunks, total);
@@ -341,6 +356,7 @@ async function handleAiChat(req, res) {
     payload = JSON.parse((await readBody(req, MAX_AI_CHAT_BYTES)).toString('utf8'));
   } catch (err) {
     if (err instanceof BodyTooLargeError) {
+      res.setHeader('Connection', 'close');
       const hint = '对话请求体过大（超过 20 MB），请减少附加图片数量或缩短内容';
       return sendJson(res, 413, { ok: false, hint, error: { code: 'payload_too_large', hint } });
     }
@@ -420,7 +436,10 @@ async function handleDeepSeekAsr(req, res) {
     wav = await readBody(req, MAX_DEEPSEEK_AUDIO_BYTES);
   } catch (error) {
     if (res.destroyed) return;
-    if (error instanceof BodyTooLargeError) return fail(413, deepSeekAsrErrorHints[413]);
+    if (error instanceof BodyTooLargeError) {
+      res.setHeader('Connection', 'close');
+      return fail(413, deepSeekAsrErrorHints[413]);
+    }
     return fail(400, '录音上传未完成，请重试');
   }
   if (wav.length <= 44 || wav.toString('ascii', 0, 4) !== 'RIFF' || wav.toString('ascii', 8, 12) !== 'WAVE') {
@@ -469,8 +488,9 @@ async function handleEngineProxy(req, res, urlObj) {
   }, timeoutMs);
   const targetPath = urlObj.pathname.replace(/^\/api/, '') + urlObj.search;
   const targetUrl = `${ENGINE_BASE_URL}${targetPath}`;
+  const maxBodyBytes = urlObj.pathname === '/api/models/local/mount-binary' ? MAX_MOUNT_BINARY_BYTES : MAX_BODY_BYTES;
   try {
-    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req);
+    const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req, maxBodyBytes);
     const headers = {};
     if (body) headers['Content-Type'] = req.headers['content-type'] || 'application/json';
     const engineToken = resolveEngineToken();
@@ -506,9 +526,11 @@ async function handleEngineProxy(req, res, urlObj) {
       return;
     }
     if (err instanceof BodyTooLargeError) {
+      res.setHeader('Connection', 'close');
+      const limitMiB = Math.round(maxBodyBytes / (1024 * 1024));
       return sendJson(res, 413, {
         ok: false,
-        error: { code: 'payload_too_large', hint: '请求体超过 64 MiB 上限，请缩减片段长度或分段处理' },
+        error: { code: 'payload_too_large', hint: `请求体超过 ${limitMiB} MiB 上限，请缩减片段长度或分段处理` },
       });
     }
     if (timedOut) {

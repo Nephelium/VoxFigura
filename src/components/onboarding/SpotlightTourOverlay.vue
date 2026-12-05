@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import TourAppearancePicker from '@/components/onboarding/TourAppearancePicker.vue';
+import TourDisableAllModal from '@/components/onboarding/TourDisableAllModal.vue';
 import type { TourPlacement } from '@/data/onboarding-tours';
 import { useOnboardingStore } from '@/stores/onboarding';
 import { useWorkbenchStore } from '@/stores/workbench';
@@ -40,8 +41,10 @@ const cardSize = ref({ w: 368, h: 250 });
 const hasTarget = ref(false);
 const targetBox = ref<SpotBox | null>(null);
 const animBox = ref<SpotBox | null>(null);
+const extraBoxes = ref<SpotBox[]>([]);
 const completedActions = ref<Record<string, boolean>>({});
 const pulseHint = ref(false);
+const confirmDisableAllOpen = ref(false);
 
 let targetEl: HTMLElement | null = null;
 let resizeObserver: ResizeObserver | null = null;
@@ -51,6 +54,8 @@ let measureRaf = 0;
 let settleTimer = 0;
 let pulseTimer = 0;
 let retryFindTimer = 0;
+let enterActionTimer = 0;
+let lastActiveStep: { pageId: string; id: string; onLeaveActionId?: string } | null = null;
 
 function prefersReducedMotion(): boolean {
   return typeof window !== 'undefined' && window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
@@ -138,10 +143,20 @@ function updateTargetRect(animateMove: boolean): void {
     hasTarget.value = false;
     targetBox.value = null;
     animBox.value = null;
+    extraBoxes.value = [];
     targetEl = null;
     resizeObserver?.disconnect();
     return;
   }
+
+  const nextExtras: SpotBox[] = [];
+  for (const sel of curStep.extraSelectors ?? []) {
+    const extraEl = resolveTargetElement(sel);
+    if (extraEl) {
+      nextExtras.push(clampRectToViewport(extraEl.getBoundingClientRect(), curStep.padding ?? 8));
+    }
+  }
+  extraBoxes.value = nextExtras;
 
   const el = resolveTargetElement(curStep.selector);
   if (el !== targetEl) {
@@ -283,43 +298,81 @@ const cardStyle = computed(() => {
     top: spaceTop >= ch + gap,
   };
 
+  const overlapsExtra = (lx: number, ty: number): number => {
+    let area = 0;
+    for (const eb of extraBoxes.value) {
+      const ox = Math.max(0, Math.min(lx + cw, eb.x + eb.w) - Math.max(lx, eb.x));
+      const oy = Math.max(0, Math.min(ty + ch, eb.y + eb.h) - Math.max(ty, eb.y));
+      area += ox * oy;
+    }
+    return area;
+  };
+
+  const posForDir = (dir: 'right' | 'left' | 'bottom' | 'top' | 'center'): { left: number; top: number } => {
+    let lx = (vw - cw) / 2;
+    let ty = (vh - ch) / 2;
+    if (dir === 'right') {
+      lx = b.x + b.w + gap;
+      ty = b.y + Math.min(18, Math.max(0, (b.h - ch) / 2));
+    } else if (dir === 'left') {
+      lx = b.x - cw - gap;
+      ty = b.y + Math.min(18, Math.max(0, (b.h - ch) / 2));
+    } else if (dir === 'bottom') {
+      lx = b.x + (b.w - cw) / 2;
+      ty = b.y + b.h + gap;
+    } else if (dir === 'top') {
+      lx = b.x + (b.w - cw) / 2;
+      ty = b.y - ch - gap;
+    }
+    lx = Math.max(margin, Math.min(vw - cw - margin, lx));
+    ty = Math.max(margin, Math.min(vh - ch - margin, ty));
+    // If overlapping an extra spotlight box (e.g. bottom timeline), nudge vertically above it if space permits
+    if (extraBoxes.value.length > 0 && overlapsExtra(lx, ty) > 0) {
+      for (const eb of extraBoxes.value) {
+        const aboveTop = Math.max(margin, eb.y - ch - gap);
+        if (aboveTop + ch <= eb.y - 4 && overlapsExtra(lx, aboveTop) < overlapsExtra(lx, ty)) {
+          ty = aboveTop;
+        }
+      }
+    }
+    return { left: lx, top: ty };
+  };
+
+  const spaceMap = { right: spaceRight, left: spaceLeft, bottom: spaceBottom, top: spaceTop };
   let chosen: 'right' | 'left' | 'bottom' | 'top' | 'center';
   if (pref !== 'auto' && fits[pref]) {
-    chosen = pref;
+    const prefPos = posForDir(pref);
+    if (overlapsExtra(prefPos.left, prefPos.top) === 0) {
+      chosen = pref;
+    } else {
+      const alt = (['right', 'top', 'left', 'bottom'] as const).find(
+        (d) => fits[d] && overlapsExtra(posForDir(d).left, posForDir(d).top) === 0,
+      );
+      chosen = alt ?? pref;
+    }
   } else {
     const ordered: Array<'right' | 'left' | 'bottom' | 'top'> = ['right', 'bottom', 'left', 'top'];
     const fitting = ordered.filter((dir) => fits[dir]);
     if (fitting.length > 0) {
-      const spaceMap = { right: spaceRight, left: spaceLeft, bottom: spaceBottom, top: spaceTop };
-      fitting.sort((a, z) => spaceMap[z] - spaceMap[a]);
+      fitting.sort((a, z) => {
+        const oa = overlapsExtra(posForDir(a).left, posForDir(a).top);
+        const oz = overlapsExtra(posForDir(z).left, posForDir(z).top);
+        if (oa !== oz) return oa - oz;
+        return spaceMap[z] - spaceMap[a];
+      });
       chosen = fitting[0];
     } else {
-      // Pick the direction with maximum space even if tight
-      const spaceMap = { right: spaceRight, left: spaceLeft, bottom: spaceBottom, top: spaceTop };
-      ordered.sort((a, z) => spaceMap[z] - spaceMap[a]);
+      ordered.sort((a, z) => {
+        const oa = overlapsExtra(posForDir(a).left, posForDir(a).top);
+        const oz = overlapsExtra(posForDir(z).left, posForDir(z).top);
+        if (oa !== oz) return oa - oz;
+        return spaceMap[z] - spaceMap[a];
+      });
       chosen = spaceMap[ordered[0]] > 120 ? ordered[0] : 'center';
     }
   }
 
-  let left = (vw - cw) / 2;
-  let top = (vh - ch) / 2;
-
-  if (chosen === 'right') {
-    left = b.x + b.w + gap;
-    top = b.y + Math.min(18, Math.max(0, (b.h - ch) / 2));
-  } else if (chosen === 'left') {
-    left = b.x - cw - gap;
-    top = b.y + Math.min(18, Math.max(0, (b.h - ch) / 2));
-  } else if (chosen === 'bottom') {
-    left = b.x + (b.w - cw) / 2;
-    top = b.y + b.h + gap;
-  } else if (chosen === 'top') {
-    left = b.x + (b.w - cw) / 2;
-    top = b.y - ch - gap;
-  }
-
-  left = Math.max(margin, Math.min(vw - cw - margin, left));
-  top = Math.max(margin, Math.min(vh - ch - margin, top));
+  const { left, top } = posForDir(chosen);
 
   return {
     left: `${Math.round(left)}px`,
@@ -375,6 +428,24 @@ function runStepAction(): void {
   );
 }
 
+function openDisableAllConfirm(): void {
+  confirmDisableAllOpen.value = true;
+}
+
+function closeDisableAllConfirm(): void {
+  confirmDisableAllOpen.value = false;
+}
+
+function confirmDisableAllAuto(): void {
+  confirmDisableAllOpen.value = false;
+  onboarding.disableAllAutoAndClose();
+  workbench.pushToast(
+    '已关闭全站首次操作指引，随时可在右上角「帮助与关于」中点击「重播本页操作指引」',
+    'info',
+    3600,
+  );
+}
+
 function isEditingElement(target: EventTarget | null): boolean {
   if (!(target instanceof HTMLElement)) return false;
   const tag = target.tagName;
@@ -383,6 +454,14 @@ function isEditingElement(target: EventTarget | null): boolean {
 
 function onTourKeyDown(e: KeyboardEvent): void {
   if (!onboarding.isActive.value) return;
+  if (confirmDisableAllOpen.value) {
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      e.stopPropagation();
+      closeDisableAllConfirm();
+    }
+    return;
+  }
   if (e.key === 'Escape') {
     e.preventDefault();
     e.stopPropagation();
@@ -399,17 +478,63 @@ function onTourKeyDown(e: KeyboardEvent): void {
   }
 }
 
+function flushPreviousLeaveAction(nextStepId: string | undefined): void {
+  if (!lastActiveStep) return;
+  const prev = lastActiveStep;
+  lastActiveStep = null;
+  if (prev.onLeaveActionId && prev.id !== nextStepId) {
+    window.dispatchEvent(
+      new CustomEvent('vocalcut:tour-action', {
+        detail: {
+          actionId: prev.onLeaveActionId,
+          pageId: prev.pageId,
+          stepId: prev.id,
+          done: () => {},
+        },
+      }),
+    );
+  }
+}
+
 watch(
   () => [onboarding.activePageId.value, onboarding.activeStepIndex.value],
   ([pageId]) => {
-    if (!pageId) {
+    window.clearTimeout(enterActionTimer);
+    const curStep = pageId ? step.value : undefined;
+    flushPreviousLeaveAction(curStep?.id);
+    if (!pageId || !curStep) {
       stopAnim();
       hasTarget.value = false;
       targetBox.value = null;
       animBox.value = null;
+      extraBoxes.value = [];
       targetEl = null;
       resizeObserver?.disconnect();
       return;
+    }
+    lastActiveStep = { pageId: String(pageId), id: curStep.id, onLeaveActionId: curStep.onLeaveActionId };
+    if (curStep.onEnterActionId) {
+      const stepIdAtDispatch = curStep.id;
+      let synced = false;
+      const syncNow = () => {
+        if (synced) return;
+        synced = true;
+        window.clearTimeout(enterActionTimer);
+        if (onboarding.isActive.value && step.value?.id === stepIdAtDispatch) {
+          void syncStepFocus(true);
+        }
+      };
+      window.dispatchEvent(
+        new CustomEvent('vocalcut:tour-action', {
+          detail: {
+            actionId: curStep.onEnterActionId,
+            pageId,
+            stepId: curStep.id,
+            done: syncNow,
+          },
+        }),
+      );
+      enterActionTimer = window.setTimeout(syncNow, 180);
     }
     void syncStepFocus(true);
   },
@@ -420,6 +545,7 @@ watch(
   () => onboarding.activePageId.value,
   () => {
     completedActions.value = {};
+    confirmDisableAllOpen.value = false;
   },
 );
 
@@ -442,11 +568,13 @@ watch(cardEl, (el, prev) => {
 });
 
 onBeforeUnmount(() => {
+  flushPreviousLeaveAction(undefined);
   stopAnim();
   if (measureRaf) cancelAnimationFrame(measureRaf);
   window.clearTimeout(settleTimer);
   window.clearTimeout(pulseTimer);
   window.clearTimeout(retryFindTimer);
+  window.clearTimeout(enterActionTimer);
   resizeObserver?.disconnect();
   cardResizeObserver?.disconnect();
   window.removeEventListener('resize', scheduleMeasure);
@@ -483,7 +611,18 @@ onBeforeUnmount(() => {
                 :height="animBox.h"
                 :rx="animBox.r"
                 :ry="animBox.r"
-                fill="#000000"
+                fill="black"
+              />
+              <rect
+                v-for="(eb, eidx) in extraBoxes"
+                :key="eidx"
+                :x="eb.x"
+                :y="eb.y"
+                :width="eb.w"
+                :height="eb.h"
+                :rx="eb.r"
+                :ry="eb.r"
+                fill="black"
               />
             </mask>
             <radialGradient v-if="animBox" id="vc-tour-ambient-glow" cx="50%" cy="50%" r="50%">
@@ -503,21 +642,36 @@ onBeforeUnmount(() => {
           />
         </svg>
 
-        <!-- 4 Transparent Blockers Around Spotlight Hole (Hole Remains Interactive) -->
-        <div
-          v-for="(rect, idx) in blockerRects"
-          :key="idx"
-          class="vc-tour-blocker"
-          :style="rect"
-          aria-hidden="true"
-          @click="triggerBlockerHint"
-        />
+        <!-- 4 Transparent Blockers Around Spotlight Hole (Omitted when allowPageInteraction is true) -->
+        <template v-if="!step.allowPageInteraction">
+          <div
+            v-for="(rect, idx) in blockerRects"
+            :key="idx"
+            class="vc-tour-blocker"
+            :style="rect"
+            aria-hidden="true"
+            @click="triggerBlockerHint"
+          />
+        </template>
 
         <!-- Soft Accent Halo Border Around Spotlight Cutout -->
         <div
           v-if="animBox && spotStyle"
           class="vc-tour-spot-glow"
           :style="spotStyle"
+          aria-hidden="true"
+        />
+        <div
+          v-for="(eb, eidx) in extraBoxes"
+          :key="'eg-' + eidx"
+          class="vc-tour-spot-glow"
+          :style="{
+            left: `${eb.x}px`,
+            top: `${eb.y}px`,
+            width: `${eb.w}px`,
+            height: `${eb.h}px`,
+            borderRadius: `${eb.r}px`,
+          }"
           aria-hidden="true"
         />
 
@@ -583,48 +737,68 @@ onBeforeUnmount(() => {
           </div>
 
           <footer class="vc-tour-footer">
-            <div class="vc-tour-dots" role="tablist" aria-label="指引步骤">
-              <button
-                v-for="(item, idx) in tour.steps"
-                :key="item.id"
-                type="button"
-                class="vc-tour-dot"
-                :class="{ active: idx === stepIndex, passed: idx < stepIndex }"
-                :aria-label="`第 ${idx + 1} 步：${item.title}`"
-                :aria-selected="idx === stepIndex"
-                @click="onboarding.goToStep(idx)"
-              />
+            <div class="vc-tour-footer-main">
+              <div class="vc-tour-dots" role="tablist" aria-label="指引步骤">
+                <button
+                  v-for="(item, idx) in tour.steps"
+                  :key="item.id"
+                  type="button"
+                  class="vc-tour-dot"
+                  :class="{ active: idx === stepIndex, passed: idx < stepIndex }"
+                  :aria-label="`第 ${idx + 1} 步：${item.title}`"
+                  :aria-selected="idx === stepIndex"
+                  @click="onboarding.goToStep(idx)"
+                />
+              </div>
+
+              <div class="vc-tour-nav">
+                <button
+                  v-if="stepIndex > 0"
+                  type="button"
+                  class="btn xs"
+                  @click="onboarding.prevStep()"
+                >
+                  <IconSvg name="chevron-left" :size="12" />
+                  <span>上一步</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn xs primary"
+                  @click="onboarding.nextStep()"
+                >
+                  <span>{{ isLastStep ? '完成指引' : (step.nextLabel ?? '下一步') }}</span>
+                  <IconSvg :name="isLastStep ? 'check' : 'chevron-right'" :size="12" />
+                </button>
+              </div>
             </div>
 
-            <div class="vc-tour-nav">
+            <div class="vc-tour-footer-quiet">
               <button
                 type="button"
-                class="vc-tour-mute-btn"
-                title="关闭所有页面首次进入自动弹出，可在设置中心重新开启"
-                @click="onboarding.disableAutoAndClose()"
+                class="vc-tour-quiet-action"
+                title="仅关闭本页首次进入自动弹出，其他未访问模块仍会默认指引；可在右上角帮助与关于或设置中随时重播"
+                @click="onboarding.disableCurrentPageAutoAndClose()"
               >
-                不再自动弹出
+                本页不再弹出
               </button>
-              <button
-                v-if="stepIndex > 0"
-                type="button"
-                class="btn xs"
-                @click="onboarding.prevStep()"
-              >
-                <IconSvg name="chevron-left" :size="12" />
-                <span>上一步</span>
-              </button>
+              <span class="vc-tour-quiet-sep" aria-hidden="true">·</span>
               <button
                 type="button"
-                class="btn xs primary"
-                @click="onboarding.nextStep()"
+                class="vc-tour-quiet-action is-global"
+                title="关闭全站所有模块的首次自动弹出（需二次确认）"
+                @click="openDisableAllConfirm"
               >
-                <span>{{ isLastStep ? '完成指引' : (step.nextLabel ?? '下一步') }}</span>
-                <IconSvg :name="isLastStep ? 'check' : 'chevron-right'" :size="12" />
+                关闭全站所有指引
               </button>
             </div>
           </footer>
         </section>
+
+        <TourDisableAllModal
+          :open="confirmDisableAllOpen"
+          @cancel="closeDisableAllConfirm"
+          @confirm="confirmDisableAllAuto"
+        />
       </div>
     </Transition>
   </Teleport>
@@ -850,11 +1024,17 @@ onBeforeUnmount(() => {
 
 .vc-tour-footer {
   display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding-top: 8px;
+  border-top: 1px solid var(--panel-border);
+}
+
+.vc-tour-footer-main {
+  display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding-top: 8px;
-  border-top: 1px solid var(--panel-border);
 }
 
 .vc-tour-dots {
@@ -889,20 +1069,42 @@ onBeforeUnmount(() => {
   gap: 6px;
 }
 
-.vc-tour-mute-btn {
+.vc-tour-footer-quiet {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 4px;
+  padding-top: 5px;
+  border-top: 1px dashed color-mix(in srgb, var(--panel-border) 72%, transparent);
+}
+
+.vc-tour-quiet-sep {
+  font-size: 0.78rem;
+  color: color-mix(in srgb, var(--muted) 64%, transparent);
+  user-select: none;
+}
+
+.vc-tour-quiet-action {
   border: 0;
-  padding: 3px 5px;
-  border-radius: 5px;
+  padding: 2px 6px;
+  border-radius: var(--r-ctrl);
   background: transparent;
   color: var(--muted);
   font-size: 0.78rem;
   cursor: pointer;
   white-space: nowrap;
+  transition: background-color var(--dur-fast) ease, color var(--dur-fast) ease;
 }
 
-.vc-tour-mute-btn:hover {
+.vc-tour-quiet-action:hover {
   color: var(--text);
   background: var(--selected);
+}
+
+.vc-tour-quiet-action.is-global:hover {
+  color: var(--danger);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
 }
 
 .vc-tour-fade-enter-active,

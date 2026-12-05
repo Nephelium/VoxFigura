@@ -319,41 +319,43 @@ async function fetchManifestWithFallback(
   signal: AbortSignal,
   mode: UpdateSourceMode,
 ): Promise<ManifestFetchResult | null> {
-  try {
-    const resp = await fetch(
-      `/api/app/update-check?source=${encodeURIComponent(mode)}&edition=${encodeURIComponent(APP_EDITION)}`,
-      {
-        method: 'GET',
-        cache: 'no-store',
-        signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
-      },
-    );
-    if (resp.ok) {
-      const data = (await resp.json()) as {
-        ok?: boolean;
-        source?: string;
-        channel_source?: ResolvedUpdateSource;
-        region?: UpdateIpRegion;
-        manifest?: UpdateManifest;
-      };
-      if (data?.ok && data.manifest?.schema === 'voxfigura/update-manifest' && data.manifest.channels) {
-        const source = data.source || '/api/app/update-check';
-        const channelSource: ResolvedUpdateSource =
-          data.channel_source === 'github' || data.channel_source === 'server'
-            ? data.channel_source
-            : source.includes('github.com')
-              ? 'github'
-              : 'server';
-        const region: UpdateIpRegion =
-          data.region === 'cn' || data.region === 'global' || data.region === 'unknown'
-            ? data.region
-            : 'unknown';
-        return { source, channelSource, region, manifest: data.manifest };
+  if (!__APP_STATIC_WEB__) {
+    try {
+      const resp = await fetch(
+        `/api/app/update-check?source=${encodeURIComponent(mode)}&edition=${encodeURIComponent(APP_EDITION)}`,
+        {
+          method: 'GET',
+          cache: 'no-store',
+          signal: AbortSignal.any([signal, AbortSignal.timeout(9000)]),
+        },
+      );
+      if (resp.ok) {
+        const data = (await resp.json()) as {
+          ok?: boolean;
+          source?: string;
+          channel_source?: ResolvedUpdateSource;
+          region?: UpdateIpRegion;
+          manifest?: UpdateManifest;
+        };
+        if (data?.ok && data.manifest?.schema === 'voxfigura/update-manifest' && data.manifest.channels) {
+          const source = data.source || '/api/app/update-check';
+          const channelSource: ResolvedUpdateSource =
+            data.channel_source === 'github' || data.channel_source === 'server'
+              ? data.channel_source
+              : source.includes('github.com')
+                ? 'github'
+                : 'server';
+          const region: UpdateIpRegion =
+            data.region === 'cn' || data.region === 'global' || data.region === 'unknown'
+              ? data.region
+              : 'unknown';
+          return { source, channelSource, region, manifest: data.manifest };
+        }
       }
-    }
-  } catch (err) {
-    if (signal.aborted && err instanceof DOMException && err.name === 'AbortError') {
-      throw err;
+    } catch (err) {
+      if (signal.aborted && err instanceof DOMException && err.name === 'AbortError') {
+        throw err;
+      }
     }
   }
 
@@ -441,13 +443,16 @@ export async function checkForAppUpdate(
       }
       return newer;
     } catch (err) {
-      if (!(err instanceof DOMException && err.name === 'AbortError')) {
+      if (checkAbort === controller && !(err instanceof DOMException && err.name === 'AbortError')) {
         updateError.value = '检查更新时发生异常，请稍后重试。';
       }
       return false;
     } finally {
-      updateChecking.value = false;
-      inFlightCheck = null;
+      if (checkAbort === controller) {
+        checkAbort = null;
+        updateChecking.value = false;
+        inFlightCheck = null;
+      }
     }
   };
 

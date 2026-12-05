@@ -2,6 +2,8 @@ import { ref } from 'vue';
 import { SAMPLE_RATE_HZ, evalF0, hzToSt, isValidF0Hz, msToSamples, stToHz, type PhonationAnchor, type Syllable, type QtaTargetSpan, type VcProject } from '@vocalcut/core';
 import { ARRANGED_NOTE_RULE, ARRANGED_PORTAMENTO_RULE } from '@/components/studio/arranger-score';
 import { arrangementPitchOptions, isArrangerPin } from '@/components/studio/arranger-pitch';
+import { phoneTraits } from '@/data/ipa-segments';
+import { resolveCreakyRegisterSpec, voqsProfile, type CreakyRegisterSpec } from '@/data/voqs-library';
 
 export type UnmarkedIpaPitchMode = 'flat' | 'natural';
 
@@ -43,7 +45,7 @@ export function evaluateControlPitch(
   project: VcProject, syllables: Syllable[], totalSmp: number, referenceHz: number,
   includePins = true, includePianoNotes = true,
   anchors: readonly PhonationAnchor[] = project.phonation_anchor_order.map((id) => project.phonation_anchors[id]).filter(Boolean),
-  options?: { unmarkedPitchMode?: UnmarkedIpaPitchMode; speechRegisterRatio?: number },
+  options?: { unmarkedPitchMode?: UnmarkedIpaPitchMode; speechRegisterRatio?: number; synthMode?: 'neural' | 'physical' },
 ) {
   const spans: QtaTargetSpan[] = [];
   for (const syl of syllables) {
@@ -109,7 +111,17 @@ export function evaluateControlPitch(
       includePins ? project.f0_pins : undefined,
     );
   }
-  if (!arranged) applyVoqsRegister(baseline.value, anchors, totalSmp, referenceHz, includePins ? project.f0_pins : undefined);
+  if (!arranged) {
+    applyVoqsRegister(
+      baseline.value,
+      anchors,
+      syllables,
+      totalSmp,
+      referenceHz,
+      includePins ? project.f0_pins : undefined,
+      options?.synthMode ?? 'neural',
+    );
+  }
   if (!includePianoNotes) return baseline;
   const notes = absolutePianoNotes(syllables, referenceHz);
   if (!notes.length) return baseline;
@@ -195,61 +207,239 @@ function isAutomaticProsodyPin(pin: { id: string }): boolean {
 }
 
 const FALSETTO_REGISTER_HZ = 600;
-const CREAKY_REGISTER_HZ = 60;
+const CREAKY_DIACRITIC_SPEC = resolveCreakyRegisterSpec('V\u0330')!;
+const VOQS_FULL_REGISTER_BLEND = 0.70;
+
+function hasExplicitNonModalPhonation(anchor: PhonationAnchor | undefined): boolean {
+  if (!anchor) return false;
+  if (anchor.regime !== 'modal') return true;
+  if (anchor.voqs?.symbol) {
+    const prof = voqsProfile(anchor.voqs.symbol);
+    if (prof && prof.symbol !== 'V' && prof.group !== 'height') return true;
+  }
+  return false;
+}
+
+function userPinTaperAt(time: number, userPins: VcProject['f0_pins'] | undefined, fadeSmp: number): number {
+  if (!userPins?.length) return 1;
+  let pinWeight = 1;
+  for (const pin of userPins) {
+    if (pin.start_smp <= time && time <= pin.end_smp) return 0;
+    const dist = time < pin.start_smp ? pin.start_smp - time : time - pin.end_smp;
+    if (dist < fadeSmp) {
+      const u = dist / fadeSmp;
+      pinWeight = Math.min(pinWeight, 0.5 * (1 - Math.cos(Math.PI * u)));
+    }
+  }
+  return pinWeight;
+}
+
+function medianPositive(values: readonly number[]): number {
+  if (!values.length) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  const mid = Math.floor(sorted.length / 2);
+  return sorted.length % 2 === 1 ? sorted[mid] : 0.5 * (sorted[mid - 1] + sorted[mid]);
+}
+
+function collectCreakyDiacriticRuns(syllables: readonly Syllable[]): Array<{ startSmp: number; endSmp: number }> {
+  const raw: Array<{ startSmp: number; endSmp: number }> = [];
+  for (const syl of syllables) {
+    for (const seg of syl.segments) {
+      if (seg.role === 'rest' || seg.voiced === false || seg.end_smp <= seg.start_smp) continue;
+      if (phoneTraits(seg.ipa).creaky) {
+        raw.push({ startSmp: seg.start_smp, endSmp: seg.end_smp });
+      }
+    }
+  }
+  if (!raw.length) return [];
+  raw.sort((a, b) => a.startSmp - b.startSmp);
+  const mergeGapSmp = msToSamples(5);
+  const merged: Array<{ startSmp: number; endSmp: number }> = [{ ...raw[0] }];
+  for (let i = 1; i < raw.length; i++) {
+    const prev = merged[merged.length - 1];
+    if (raw[i].startSmp <= prev.endSmp + mergeGapSmp) {
+      prev.endSmp = Math.max(prev.endSmp, raw[i].endSmp);
+    } else {
+      merged.push({ ...raw[i] });
+    }
+  }
+  return merged;
+}
 
 function applyVoqsRegister(
   pitch: { times_smp: number[]; f0_hz: number[]; f0_st: number[] },
   anchors: readonly PhonationAnchor[],
+  syllables: readonly Syllable[],
   endSmp: number,
   referenceHz: number,
   pins: VcProject['f0_pins'],
+  synthMode: 'neural' | 'physical' = 'neural',
 ) {
   const sorted = [...anchors].sort((a, b) => a.t_smp - b.t_smp);
-  const shiftsRegister = (anchor: PhonationAnchor | undefined) =>
-    Boolean(anchor && (anchor.regime === 'falsetto' || (anchor.voqs && anchor.regime === 'creaky')));
-  if (!sorted.some(shiftsRegister)) return;
+  const creakyDiacRuns = collectCreakyDiacriticRuns(syllables);
+  const hasFalsetto = sorted.some((a) => a.regime === 'falsetto');
+  const hasCreakyVoqs = sorted.some((a) => {
+    const spec = resolveCreakyRegisterSpec(a);
+    return Boolean(spec?.lowersRegister);
+  });
+  if (!hasFalsetto && !hasCreakyVoqs && !creakyDiacRuns.length) return;
+
   const userPins = pins?.filter((pin) => !isAutomaticProsodyPin(pin));
   const fadeSmp = msToSamples(20);
-  let index = -1;
-  for (const [frame, time] of pitch.times_smp.entries()) {
-    while (sorted[index + 1]?.t_smp <= time) index++;
-    const anchor = sorted[index];
-    if (!shiftsRegister(anchor)) continue;
-    // Smoothly taper around explicit user-drawn F0 pins, while still shifting register over automatic Text2Prosody pins.
-    let pinWeight = 1;
-    if (userPins?.length) {
-      for (const pin of userPins) {
-        if (pin.start_smp <= time && time <= pin.end_smp) {
-          pinWeight = 0;
-          break;
+
+  // 1. Falsetto register lift (F, F̣, F̰, F̰̣): keep existing verified behavior intact.
+  if (hasFalsetto) {
+    let index = -1;
+    for (const [frame, time] of pitch.times_smp.entries()) {
+      while (sorted[index + 1]?.t_smp <= time) index++;
+      const anchor = sorted[index];
+      if (!anchor || anchor.regime !== 'falsetto') continue;
+      const pinWeight = userPinTaperAt(time, userPins, fadeSmp);
+      if (pinWeight <= 0) continue;
+      const hz = pitch.f0_hz[frame];
+      if (hz <= 0 || hz >= FALSETTO_REGISTER_HZ) continue;
+      const prevAnchor = index > 0 ? sorted[index - 1] : undefined;
+      const nextAnchor = sorted[index + 1];
+      const sameFalsetto = (other: PhonationAnchor | undefined) => other?.regime === 'falsetto';
+      const end = nextAnchor?.t_smp ?? endSmp;
+      const fadeIn = (index === 0 && anchor.t_smp === 0) || sameFalsetto(prevAnchor) ? 1 : (time - anchor.t_smp) / fadeSmp;
+      const fadeOut = index === sorted.length - 1 || end >= endSmp || sameFalsetto(nextAnchor) ? 1 : (end - time) / fadeSmp;
+      const edge = Math.min(1, fadeIn, fadeOut) * pinWeight;
+      if (edge <= 0) continue;
+      const shifted = hz * (FALSETTO_REGISTER_HZ / hz) ** (0.36 * anchor.blend * edge);
+      pitch.f0_hz[frame] = shifted;
+      pitch.f0_st[frame] = hzToSt(shifted, referenceHz);
+    }
+  }
+
+  // 2. Creaky / Creak proportional semitone register shift (C, V̰, V̰̣, legacy creaky, and IPA diacritic ◌̰).
+  // Mirrors VoiceMixer `_shift_f0_register_m33`: shifts span median in semitones toward calibrated target F0
+  // while smoothly compressing wide tonal excursions in semitone space so contours fit cleanly inside creak range.
+  if (!hasCreakyVoqs && !creakyDiacRuns.length) return;
+
+  interface CreakyFrameReq {
+    key: string;
+    spec: CreakyRegisterSpec;
+    mix: number;
+    runStartSmp: number;
+    runEndSmp: number;
+  }
+  const frameReqs: Array<CreakyFrameReq | null> = new Array(pitch.times_smp.length).fill(null);
+  let anchorIdx = -1;
+  let diacIdx = 0;
+  for (let frame = 0; frame < pitch.times_smp.length; frame++) {
+    const time = pitch.times_smp[frame];
+    while (sorted[anchorIdx + 1]?.t_smp <= time) anchorIdx++;
+    while (diacIdx < creakyDiacRuns.length && creakyDiacRuns[diacIdx].endSmp <= time) diacIdx++;
+
+    const anchor = sorted[anchorIdx];
+    const nextAnchor = sorted[anchorIdx + 1];
+    if (hasExplicitNonModalPhonation(anchor)) {
+      const spec = resolveCreakyRegisterSpec(anchor);
+      if (spec?.lowersRegister) {
+        const blend = Math.max(0, Math.min(1, Number.isFinite(anchor.blend) ? anchor.blend : 1));
+        const mix = Math.min(1, blend / VOQS_FULL_REGISTER_BLEND);
+        frameReqs[frame] = {
+          key: `voqs:${spec.presetId}`,
+          spec,
+          mix,
+          runStartSmp: anchor.t_smp,
+          runEndSmp: nextAnchor?.t_smp ?? endSmp,
+        };
+      }
+      continue;
+    }
+
+    const diacRun = creakyDiacRuns[diacIdx];
+    if (diacRun && diacRun.startSmp <= time && time < diacRun.endSmp) {
+      frameReqs[frame] = {
+        key: 'diacritic:creaky',
+        spec: CREAKY_DIACRITIC_SPEC,
+        mix: 1,
+        runStartSmp: diacRun.startSmp,
+        runEndSmp: diacRun.endSmp,
+      };
+    }
+  }
+
+  const isPhysical = synthMode === 'physical';
+  let i = 0;
+  while (i < frameReqs.length) {
+    const first = frameReqs[i];
+    if (!first) {
+      i++;
+      continue;
+    }
+    let j = i + 1;
+    while (j < frameReqs.length && frameReqs[j]?.key === first.key) j++;
+
+    const runStartSmp = first.runStartSmp;
+    const runEndSmp = frameReqs[j - 1]!.runEndSmp;
+    const edges = new Float64Array(j - i);
+    const activeF0: number[] = [];
+    const highWeightF0: number[] = [];
+    let maxEdge = 0;
+
+    for (let k = i; k < j; k++) {
+      const time = pitch.times_smp[k];
+      const pinWeight = userPinTaperAt(time, userPins, fadeSmp);
+      const fadeIn = runStartSmp <= 0 ? 1 : Math.min(1, Math.max(0, (time - runStartSmp) / fadeSmp));
+      const fadeOut = runEndSmp >= endSmp ? 1 : Math.min(1, Math.max(0, (runEndSmp - time) / fadeSmp));
+      const edge = Math.min(1, fadeIn, fadeOut) * pinWeight;
+      edges[k - i] = edge;
+      const hz = pitch.f0_hz[k];
+      if (hz > 0 && edge > 0) {
+        activeF0.push(hz);
+        if (edge > maxEdge) maxEdge = edge;
+      }
+    }
+
+    if (activeF0.length > 0 && maxEdge > 0) {
+      for (let k = i; k < j; k++) {
+        const hz = pitch.f0_hz[k];
+        if (hz > 0 && edges[k - i] >= 0.5 * maxEdge) highWeightF0.push(hz);
+      }
+      const refHz = medianPositive(highWeightF0.length ? highWeightF0 : activeF0);
+      const spec = first.spec;
+      const targetHz = isPhysical ? spec.physicalF0TargetHz : spec.f0TargetHz;
+      const floorHz = isPhysical ? spec.physicalFloorHz : spec.floorHz;
+      const ceilHz = isPhysical ? spec.physicalCeilHz : spec.ceilHz;
+
+      if (refHz > targetHz) {
+        const registerShiftSt = 12 * Math.log2(targetHz / refHz);
+        let lowExcSt = 0;
+        let highExcSt = 0;
+        for (let k = i; k < j; k++) {
+          const hz = pitch.f0_hz[k];
+          if (hz <= 0 || edges[k - i] <= 0) continue;
+          const excSt = 12 * Math.log2(hz / refHz);
+          if (excSt < lowExcSt) lowExcSt = excSt;
+          if (excSt > highExcSt) highExcSt = excSt;
         }
-        const dist = time < pin.start_smp ? pin.start_smp - time : time - pin.end_smp;
-        if (dist < fadeSmp) {
-          const u = dist / fadeSmp;
-          pinWeight = Math.min(pinWeight, 0.5 * (1 - Math.cos(Math.PI * u)));
+        const footroomSt = 12 * Math.log2(Math.min(floorHz, targetHz) / targetHz);
+        const headroomSt = 12 * Math.log2(Math.max(ceilHz, targetHz) / targetHz);
+        const cDown = lowExcSt < footroomSt && Math.abs(lowExcSt) > 1e-6 ? Math.max(0, footroomSt / lowExcSt) : 1;
+        const cUp = highExcSt > headroomSt && highExcSt > 1e-6 ? Math.max(0, headroomSt / highExcSt) : 1;
+        const cScale = Math.min(1, cDown, cUp);
+
+        for (let k = i; k < j; k++) {
+          const req = frameReqs[k]!;
+          const edge = edges[k - i];
+          const hz = pitch.f0_hz[k];
+          if (hz <= 0 || edge <= 0 || req.mix <= 0) continue;
+          const pitchSt = 12 * Math.log2(hz / refHz);
+          const targetShiftSt = Math.min(0, registerShiftSt + (cScale - 1) * pitchSt);
+          const appliedSt = targetShiftSt * req.mix * edge;
+          const shifted = hz * Math.pow(2, appliedSt / 12);
+          if (isValidF0Hz(shifted)) {
+            pitch.f0_hz[k] = shifted;
+            pitch.f0_st[k] = hzToSt(shifted, referenceHz);
+          }
         }
       }
     }
-    if (pinWeight <= 0) continue;
-    const hz = pitch.f0_hz[frame];
-    if (hz <= 0) continue;
-    const prevAnchor = index > 0 ? sorted[index - 1] : undefined;
-    const nextAnchor = sorted[index + 1];
-    const sameRegister = (other: PhonationAnchor | undefined) =>
-      Boolean(other && shiftsRegister(other) && other.regime === anchor.regime);
-    const end = nextAnchor?.t_smp ?? endSmp;
-    const fadeIn = (index === 0 && anchor.t_smp === 0) || sameRegister(prevAnchor) ? 1 : (time - anchor.t_smp) / fadeSmp;
-    const fadeOut = index === sorted.length - 1 || sameRegister(nextAnchor) ? 1 : (end - time) / fadeSmp;
-    const edge = Math.min(1, fadeIn, fadeOut) * pinWeight;
-    if (edge <= 0) continue;
-    // Shift speech pitch softly toward a typical falsetto/creaky register without inverting already extreme F0.
-    const isFalsetto = anchor.regime === 'falsetto';
-    if ((isFalsetto && hz >= FALSETTO_REGISTER_HZ) || (!isFalsetto && hz <= CREAKY_REGISTER_HZ)) continue;
-    const targetHz = isFalsetto ? FALSETTO_REGISTER_HZ : CREAKY_REGISTER_HZ;
-    const factor = isFalsetto ? 0.36 : 0.34;
-    const shifted = hz * (targetHz / hz) ** (factor * anchor.blend * edge);
-    pitch.f0_hz[frame] = shifted;
-    pitch.f0_st[frame] = hzToSt(shifted, referenceHz);
+
+    i = j;
   }
 }
 

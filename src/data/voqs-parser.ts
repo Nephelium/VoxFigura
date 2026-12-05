@@ -84,7 +84,7 @@ const DEGREE_HEIGHT_CM: Record<VoqsDegree, number> = {
 const CJK_LETTER = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\uff66-\uff9f]/u;
 const CJK_RUN = /([\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}ー\uff66-\uff9f\u3099\u309a]+)/u;
 const QUOTED_WORD_RUN = /("[^"“”]*"|“[^"“”]*”)/u;
-const VOQS_TAG_BOUNDARY = /[\s{}\[\]［］"“”]/u;
+const VOQS_TAG_BOUNDARY = /[\s{}\[\]［］【】"“”]/u;
 
 /** Canonicalize combining-mark ordering so V̰̣ and Ṿ̰ both match `voqs-recordings.json`. */
 export function canonicalizeVoqsSymbol(raw: string): string {
@@ -155,7 +155,7 @@ function mergeVoqsState(parent: ActiveVoqsState | null, tags: readonly ParsedVoq
   return next;
 }
 
-function findMatchingCloseBrace(src: string, openIdx: number): number {
+export function findMatchingCloseBrace(src: string, openIdx: number): number {
   let depth = 0;
   for (let i = openIdx; i < src.length; i++) {
     if (src[i] === '{') depth++;
@@ -171,10 +171,11 @@ function findMatchingCloseBrace(src: string, openIdx: number): number {
  * Strip leading and trailing VoQS tags from the interior of a `{ ... }` block.
  * Handles both `{3V! text 3V!}`, compound `{L̝ 1V! text 1V! L̝}`, and empty template `{V! V!}`.
  */
-function peelBraceTags(inner: string): {
+export function peelBraceTags(inner: string): {
   leftTags: ParsedVoqsTag[];
   rightTags: ParsedVoqsTag[];
   body: string;
+  leftEndOffset: number;
 } {
   let start = 0;
   const n = inner.length;
@@ -211,6 +212,7 @@ function peelBraceTags(inner: string): {
     leftTags,
     rightTags: rightTagsRev.reverse(),
     body: inner.slice(start, end).trim(),
+    leftEndOffset: start,
   };
 }
 

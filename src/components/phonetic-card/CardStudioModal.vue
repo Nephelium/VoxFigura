@@ -197,13 +197,8 @@ function selectRatioPreset(preset: RatioPreset): void {
   ratioPreset.value = preset;
   if (preset === 'auto') {
     session.exploreCardAutoRatio.value = true;
-    if (session.exploreMode.value === 'compare') {
-      session.exploreCardWidth.value = 1920;
-      session.exploreCardHeight.value = 1080;
-    } else {
-      session.exploreCardWidth.value = 1080;
-      session.exploreCardHeight.value = 1080;
-    }
+    session.exploreCardWidth.value = 1080;
+    session.exploreCardHeight.value = 1080;
   } else if (preset !== 'custom') {
     session.exploreCardAutoRatio.value = false;
     const [w, h] = preset.split('x').map(Number);
@@ -2066,7 +2061,7 @@ onMounted(() => {
 // Sync initial context & repaint triggers when opened or modified
 watch(isOpen, (open) => {
   if (open) {
-    if (session.cardStudioContextSource.value === 'explore' && session.exploreSourceAudio.value) playbackSource.value = 'explore';
+    if (session.cardStudioContextSource.value === 'explore') playbackSource.value = 'explore';
     const suppressNotice = session.consumeSuppressDemoNotice();
     session.cardDemoNoticeOpen.value = !suppressNotice && isDemoPreviewOnly.value;
     previewBusy.value = true;
@@ -2670,7 +2665,7 @@ onBeforeUnmount(() => {
                     <button type="button" class="btn xs primary" @click="applyAspectReflowNow">一键适配重排</button>
                   </div>
                   <small class="muted hint-line">
-                    单音默认 1:1 方卡，双音对比默认 16:9 横卡；支持 360–3840 px 自定义。
+                    默认 1:1 方卡（1080×1080），也可按需切换 16:9 横卡或其他比例；支持 360–3840 px 自定义。
                   </small>
                 </fieldset>
 

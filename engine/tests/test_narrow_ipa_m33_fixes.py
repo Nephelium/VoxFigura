@@ -232,10 +232,13 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         self.assertLess(float(mod_ph[M33_INDEX["TRX"]]), float(base[M33_INDEX["TRX"]]) - 0.5)
         self.assertGreater(float(mod_ph[M33_INDEX["LH"]]), float(base[M33_INDEX["LH"]]))
 
-        # Creaky a̰ sets DP & SHIM; breathy a̤ sets ASP_G & CA; fortis p͈ tightens glottis
+        # Creaky a̰ uses calibrated VoiceMixer `creaky` M33 source; breathy a̤ sets ASP_G & CA; fortis p͈ tightens glottis
         mod_cr = apply_diacritics_to_phys33(base, "a̰")
-        self.assertGreaterEqual(float(mod_cr[M33_INDEX["DP"]]), 0.549)
-        self.assertGreaterEqual(float(mod_cr[M33_INDEX["SHIM"]]), 59.9)
+        self.assertAlmostEqual(float(mod_cr[M33_INDEX["PR"]]), 780.0, places=2)
+        self.assertAlmostEqual(float(mod_cr[M33_INDEX["DP"]]), 0.38, places=3)
+        self.assertAlmostEqual(float(mod_cr[M33_INDEX["SKEW"]]), 0.24, places=3)
+        self.assertAlmostEqual(float(mod_cr[M33_INDEX["SHIM"]]), 10.5, places=2)
+        self.assertAlmostEqual(float(mod_cr[M33_INDEX["FL"]]), 10.0, places=2)
         mod_br = apply_diacritics_to_phys33(base, "a̤")
         self.assertGreaterEqual(float(mod_br[M33_INDEX["ASP_G"]]), 0.449)
         self.assertGreaterEqual(float(mod_br[M33_INDEX["CA"]]), 0.099)
@@ -245,16 +248,44 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
 
         # lookup_canonical_m33_pose_norm applies 33D diacritic rules instead of returning raw base pose
         base_norm = normalize_m33(base)
+        modal_a_creaky_stub = base.copy()
+        modal_a_creaky_stub[M33_INDEX["TCX"]] = -0.65
+        modal_a_creaky_stub[M33_INDEX["DP"]] = 0.01
+        modal_a_creaky_stub[M33_INDEX["SHIM"]] = 1.5
         fake_bank = {
-            "poses_norm": {"t": base_norm.copy(), "ʃ": base_norm.copy(), "ɻ̍": base_norm.copy()},
+            "poses_norm": {
+                "t": base_norm.copy(),
+                "ʃ": base_norm.copy(),
+                "ɻ̍": base_norm.copy(),
+                "a̰": normalize_m33(modal_a_creaky_stub),
+            },
             "sil_pose": base_norm.copy(),
-            "syms": ["t", "ʃ", "ɻ̍"],
-            "feats_unit": np.ones((3, 32), dtype=np.float32) / np.sqrt(32.0),
+            "syms": ["t", "ʃ", "ɻ̍", "a̰"],
+            "feats_unit": np.ones((4, 32), dtype=np.float32) / np.sqrt(32.0),
         }
         out_tw = denormalize_m33(lookup_canonical_m33_pose_norm(fake_bank, "tʷ"))
         self.assertGreater(float(out_tw[M33_INDEX["LP"]]), float(base[M33_INDEX["LP"]]) + 0.5)
         out_she = denormalize_m33(lookup_canonical_m33_pose_norm(fake_bank, "ʃꟹ"))
         self.assertGreater(float(out_she[M33_INDEX["LP"]]), float(base[M33_INDEX["LP"]]) + 0.45)
+        # In-vocab creaky entry (e.g. a̰ with near-modal DP=0.01) keeps 20D tract geometry and receives calibrated creaky source
+        out_acr = denormalize_m33(lookup_canonical_m33_pose_norm(fake_bank, "a̰"))
+        self.assertAlmostEqual(float(out_acr[M33_INDEX["TCX"]]), -0.65, places=3)
+        self.assertAlmostEqual(float(out_acr[M33_INDEX["DP"]]), 0.38, places=3)
+        self.assertAlmostEqual(float(out_acr[M33_INDEX["SHIM"]]), 10.5, places=2)
+        self.assertAlmostEqual(float(out_acr[M33_INDEX["PR"]]), 780.0, places=2)
+
+        # Organic 50 Hz creak pulse modulation preserves non-creaky frames and modulates active creaky frames
+        from m33_voice_morph import apply_creak_irregularity_to_synthesis_50hz
+        phys_seq = np.tile(mod_cr[None, :], (25, 1)).astype(np.float32)
+        f0_seq = np.full(25, 34.0, dtype=np.float32)
+        v_seq = np.ones(25, dtype=np.float32)
+        mask_seq = np.zeros(25, dtype=bool)
+        mask_seq[5:20] = True
+        phys_mod, f0_mod = apply_creak_irregularity_to_synthesis_50hz(phys_seq, f0_seq, v_seq, mask_seq)
+        np.testing.assert_allclose(f0_mod[:5], 34.0, atol=1e-5)
+        self.assertGreater(float(np.std(f0_mod[5:20])), 0.5)
+        self.assertGreater(float(np.std(phys_mod[5:20, M33_INDEX["PR"]])), 15.0)
+        self.assertGreaterEqual(float(np.min(f0_mod[5:20])), 20.0)
         # Voiced aspirated stop bʰ triggers breathy G2019 offset & M33 VO>1.0 is preserved unclipped
         high_vo = base.copy()
         high_vo[M33_INDEX["VO"]] = 1.25
@@ -598,6 +629,120 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         self.assertEqual(m_ko, "guided")
         self.assertIsNone(err_ko)
         self.assertEqual([(p["start_s"], p["end_s"]) for p in ph_ko], [(0.1, 0.2), (0.2, 0.36)])
+
+    def test_velic_seal_on_non_nasal_stops_and_japanese_g_exception(self) -> None:
+        from types import SimpleNamespace
+        from ipa_reference_library import poses as jd2_poses
+        from keyframe_lite import apply_annotation_trajectory
+        from onnx_inference import apply_unreleased_zero_pressure_200hz
+
+        recorded_a = next(entry["params"] for entry in jd2_poses() if entry["symbol"] == "a")
+
+        def _neutral_tract(n: int) -> list[list[float]]:
+            return [list(recorded_a) for _ in range(n)]
+
+        def _neutral_glottis(n: int) -> list[list[float]]:
+            return [[0.04, 0.04, 0.04, 1.2, 0.0, 0.4, 0.0, 0.0] for _ in range(n)]
+
+        def _run_traj(
+            spans: list[dict],
+            total_200: int,
+            lang: str | None = None,
+        ) -> tuple[dict, np.ndarray, np.ndarray]:
+            payload: dict = {
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "predict_articulation": True,
+                "f0_hz": [140.0] * total_200,
+                "pressure_pa": [800.0] * total_200,
+                "tract_frames": _neutral_tract(total_200),
+                "glottis_frames": _neutral_glottis(total_200),
+                "articulation_spans": spans,
+            }
+            if lang is not None:
+                payload["lang"] = lang
+            out, rows_50, meta = apply_annotation_trajectory(payload)
+            self.assertEqual(meta.get("articulation_model_dims"), 33)
+            return out, np.asarray(rows_50, dtype=np.float32), np.asarray(out["_m33_50hz_phys"], dtype=np.float32)
+
+        def _max_vo_for_span(out: dict, rows50: np.ndarray, m33_50: np.ndarray, a200: int, b200: int) -> float:
+            tract_vo = float(np.max(np.asarray(out["tract_frames"], dtype=np.float32)[a200:b200, 7]))
+            a50 = a200 // 4
+            b50 = max(a50 + 1, b200 // 4)
+            vo50 = float(np.max(rows50[a50:b50, 7]))
+            vo_m33 = float(np.max(m33_50[a50:b50, 7]))
+            return max(tract_vo, vo50, vo_m33)
+
+        # 1. English/generic `dip`: d (closure+release), I, p (closure+release) -> VO <= -0.09 across d & p
+        dip_spans = [
+            {"ipa": "d", "phase": "closure", "start_frame": 0, "end_frame": 16, "voiced": True},
+            {"ipa": "d", "phase": "release", "start_frame": 16, "end_frame": 20, "voiced": True},
+            {"ipa": "ɪ", "phase": "normal", "start_frame": 20, "end_frame": 44, "voiced": True},
+            {"ipa": "p", "phase": "closure", "start_frame": 44, "end_frame": 60, "voiced": False},
+            {"ipa": "p", "phase": "release", "start_frame": 60, "end_frame": 64, "voiced": False},
+        ]
+        out_dip, r50_dip, m33_dip = _run_traj(dip_spans, 64)
+        self.assertLessEqual(_max_vo_for_span(out_dip, r50_dip, m33_dip, 0, 20), -0.09 + 1e-5)
+        self.assertLessEqual(_max_vo_for_span(out_dip, r50_dip, m33_dip, 44, 64), -0.09 + 1e-5)
+
+        # 2. Unspecified lang `[g, a]` and `[k, a_uml, g, a_uml]` -> non-nasal velar stop `g` keeps VO <= -0.09
+        ga_spans = [
+            {"ipa": "ɡ", "phase": "closure", "start_frame": 0, "end_frame": 16, "voiced": True},
+            {"ipa": "ɡ", "phase": "release", "start_frame": 16, "end_frame": 20, "voiced": True},
+            {"ipa": "a", "phase": "normal", "start_frame": 20, "end_frame": 48, "voiced": True},
+        ]
+        out_ga, r50_ga, m33_ga = _run_traj(ga_spans, 48)
+        self.assertLessEqual(_max_vo_for_span(out_ga, r50_ga, m33_ga, 0, 20), -0.09 + 1e-5)
+
+        kaga_spans = [
+            {"ipa": "k", "phase": "closure", "start_frame": 0, "end_frame": 16, "voiced": False},
+            {"ipa": "k", "phase": "release", "start_frame": 16, "end_frame": 20, "voiced": False},
+            {"ipa": "ä", "phase": "normal", "start_frame": 20, "end_frame": 44, "voiced": True},
+            {"ipa": "ɡ", "phase": "closure", "start_frame": 44, "end_frame": 60, "voiced": True},
+            {"ipa": "ɡ", "phase": "release", "start_frame": 60, "end_frame": 64, "voiced": True},
+            {"ipa": "ä", "phase": "normal", "start_frame": 64, "end_frame": 88, "voiced": True},
+        ]
+        out_kaga_noja, r50_kaga_noja, m33_kaga_noja = _run_traj(kaga_spans, 88, lang=None)
+        self.assertLessEqual(_max_vo_for_span(out_kaga_noja, r50_kaga_noja, m33_kaga_noja, 44, 64), -0.09 + 1e-5)
+
+        # 3. With explicit lang='ja', `k` and word-initial `g` stay sealed, while intervocalic `g` is allowed VO > -0.09
+        out_ga_ja, r50_ga_ja, m33_ga_ja = _run_traj(ga_spans, 48, lang="ja")
+        self.assertLessEqual(_max_vo_for_span(out_ga_ja, r50_ga_ja, m33_ga_ja, 0, 20), -0.09 + 1e-5)
+
+        out_kaga_ja, r50_kaga_ja, m33_kaga_ja = _run_traj(kaga_spans, 88, lang="ja")
+        self.assertLessEqual(_max_vo_for_span(out_kaga_ja, r50_kaga_ja, m33_kaga_ja, 0, 20), -0.09 + 1e-5)
+        self.assertGreater(_max_vo_for_span(out_kaga_ja, r50_kaga_ja, m33_kaga_ja, 44, 64), -0.08)
+
+        # 4. Nasal release `[d^n, a]` and unreleased nasal `[n_unrel, a]` stay open and unchoked
+        dn_spans = [
+            {"ipa": "dⁿ", "phase": "closure", "start_frame": 0, "end_frame": 16, "voiced": True},
+            {"ipa": "dⁿ", "phase": "nasal_release", "start_frame": 16, "end_frame": 20, "voiced": True},
+            {"ipa": "a", "phase": "normal", "start_frame": 20, "end_frame": 44, "voiced": True},
+        ]
+        out_dn, _, _ = _run_traj(dn_spans, 44)
+        self.assertGreater(float(np.max(np.asarray(out_dn["tract_frames"], dtype=np.float32)[:20, 7])), -0.09)
+
+        n_unrel_spans = [
+            {"ipa": "n̚", "phase": "normal", "start_frame": 0, "end_frame": 20, "voiced": True},
+            {"ipa": "a", "phase": "normal", "start_frame": 20, "end_frame": 44, "voiced": True},
+        ]
+        out_nunrel, _, _ = _run_traj(n_unrel_spans, 44)
+        self.assertGreater(float(np.max(np.asarray(out_nunrel["tract_frames"], dtype=np.float32)[:20, 7])), 0.0)
+        self.assertGreater(float(np.min(np.asarray(out_nunrel["pressure_pa"], dtype=np.float32)[15:20])), 400.0)
+
+        pr = np.zeros((44, 27), dtype=np.float64)
+        pr[:, 18] = 8000.0
+        pr_out = apply_unreleased_zero_pressure_200hz(
+            pr,
+            [
+                SimpleNamespace(ipa="n̚", start_sec=0.0, end_sec=0.10, is_sil=False),
+                SimpleNamespace(ipa="a", start_sec=0.10, end_sec=0.22, is_sil=False),
+            ],
+            ["hold", "normal"],
+        )
+        np.testing.assert_allclose(pr_out[:, 18], pr[:, 18])
 
 
 if __name__ == "__main__":

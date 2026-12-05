@@ -564,13 +564,15 @@ const topChangedParams = computed(() => {
             {{
               dynamicPlot
                 ? `${dynamicPlot.tracks.length} 条动态轨迹（口腔峰）`
-                : dualAxis
-                  ? `第 ${activeCell.stepB} 行`
-                  : '静态步进'
+                : props.isDynamic
+                  ? '动态轨迹计算中'
+                  : dualAxis
+                    ? `第 ${activeCell.stepB} 行`
+                    : '静态步进'
             }}
           </span>
         </span>
-        <span class="muted mono">{{ dynamicPlot ? '○ 起点 · ● 终点 · 点击轨迹切格' : '点击节点切格' }}</span>
+        <span class="muted mono">{{ dynamicPlot ? '○ 起点 · ● 终点 · 点击轨迹切格' : props.isDynamic ? '正在加载轨迹…' : '点击节点切格' }}</span>
       </div>
 
       <!-- Mode 1: Dynamic Multi-Trajectory Plot (one curve per audio continuum cell) -->

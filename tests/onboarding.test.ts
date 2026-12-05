@@ -1,3 +1,5 @@
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
   BASE_TOUR_DEFINITIONS,
@@ -88,14 +90,18 @@ describe('onboarding spotlight tour definitions', () => {
 
     const mainIds = BASE_TOUR_DEFINITIONS.main.steps.map((s) => s.id);
     expect(mainIds).toContain('main-files');
+    expect(mainIds).toContain('main-corpus-play');
     expect(mainIds).toContain('main-g2p-demo');
+    expect(mainIds.indexOf('main-files')).toBeLessThan(mainIds.indexOf('main-corpus-play'));
+    expect(mainIds.indexOf('main-corpus-play')).toBeLessThan(mainIds.indexOf('main-g2p-demo'));
     expect(mainIds).toContain('main-tract');
     expect(mainIds).toContain('main-trio');
     expect(mainIds).toContain('main-inspector');
     expect(mainIds).toContain('main-timeline');
     const mainDemoStep = BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-g2p-demo');
     expect(mainDemoStep?.action?.id).toBe('main-compile-voqs-demo');
-    expect(BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-files')?.action?.id).toBe('main-toggle-corpus-drawer');
+    expect(BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-files')?.action?.id).toBe('main-load-builtin-corpus');
+    expect(BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-corpus-play')?.action?.id).toBe('main-play-corpus-demo');
     expect(BASE_TOUR_DEFINITIONS.main.steps.find((s) => s.id === 'main-inspector')?.action?.id).toBe('main-toggle-tract-params');
     expect(BASE_TOUR_DEFINITIONS.main.steps.length).toBeGreaterThanOrEqual(7);
 
@@ -243,7 +249,7 @@ describe('onboarding store lifecycle & persistence', () => {
     expect(reloaded.maybeAutoStart('main')).toBe(false);
   });
 
-  it('supports skip, disable-auto, single-page reset, and full reset', () => {
+  it('supports skip, per-module mute, global auto toggle, single-page reset, and full reset', () => {
     const store = useOnboardingStore();
     expect(store.maybeAutoStart('continuum')).toBe(true);
     store.goToStep(99);
@@ -259,15 +265,71 @@ describe('onboarding store lifecycle & persistence', () => {
     expect(store.completedPages.value.continuum).toBeUndefined();
     expect(store.maybeAutoStart('continuum')).toBe(true);
 
-    store.disableAutoAndClose();
-    expect(store.autoEnabled.value).toBe(false);
-    expect(store.isActive.value).toBe(false);
-    expect(store.maybeAutoStart('ipa')).toBe(false);
-
-    store.resetAllTours();
+    // Muting from the tour overlay only disables auto-prompt for the current module
+    store.disableCurrentPageAutoAndClose();
     expect(store.autoEnabled.value).toBe(true);
-    expect(store.completedPages.value).toEqual({});
-    expect(store.maybeAutoStart('ipa')).toBe(true);
+    expect(store.isActive.value).toBe(false);
+    expect(store.completedPages.value.continuum).toBe(true);
+    expect(store.maybeAutoStart('continuum')).toBe(false);
+
+    // Other unvisited modules still auto-prompt on first visit, even after reload
+    resetOnboardingStoreForTests();
+    const reloaded = useOnboardingStore();
+    expect(reloaded.autoEnabled.value).toBe(true);
+    expect(reloaded.maybeAutoStart('continuum')).toBe(false);
+    expect(reloaded.maybeAutoStart('ipa')).toBe(true);
+    expect(reloaded.activePageId.value).toBe('ipa');
+    reloaded.pauseWithoutCompleting();
+
+    // Confirmed global disable turns off auto-prompts across all unvisited modules and persists
+    expect(reloaded.maybeAutoStart('ipa')).toBe(true);
+    reloaded.disableAllAutoAndClose();
+    expect(reloaded.autoEnabled.value).toBe(false);
+    expect(reloaded.isActive.value).toBe(false);
+    expect(reloaded.completedPages.value.ipa).toBe(true);
+    expect(reloaded.maybeAutoStart('main')).toBe(false);
+
+    resetOnboardingStoreForTests();
+    const afterGlobalDisable = useOnboardingStore();
+    expect(afterGlobalDisable.autoEnabled.value).toBe(false);
+    expect(afterGlobalDisable.maybeAutoStart('main')).toBe(false);
+    expect(afterGlobalDisable.maybeAutoStart('card')).toBe(false);
+
+    // Global auto toggle in Settings & full reset restore auto-prompts
+    afterGlobalDisable.setAutoEnabled(true);
+    expect(afterGlobalDisable.autoEnabled.value).toBe(true);
+    expect(afterGlobalDisable.maybeAutoStart('main')).toBe(true);
+    afterGlobalDisable.pauseWithoutCompleting();
+
+    afterGlobalDisable.setAutoEnabled(false);
+    expect(afterGlobalDisable.autoEnabled.value).toBe(false);
+    expect(afterGlobalDisable.maybeAutoStart('main')).toBe(false);
+
+    afterGlobalDisable.resetAllTours();
+    expect(afterGlobalDisable.autoEnabled.value).toBe(true);
+    expect(afterGlobalDisable.completedPages.value).toEqual({});
+    expect(afterGlobalDisable.maybeAutoStart('ipa')).toBe(true);
+  });
+
+  it('wires per-module mute and confirmed global disable modal with replay instructions', () => {
+    const overlaySrc = readFileSync(
+      resolve(__dirname, '../src/components/onboarding/SpotlightTourOverlay.vue'),
+      'utf8',
+    );
+    const modalSrc = readFileSync(
+      resolve(__dirname, '../src/components/onboarding/TourDisableAllModal.vue'),
+      'utf8',
+    );
+
+    expect(overlaySrc).toContain('onboarding.disableCurrentPageAutoAndClose()');
+    expect(overlaySrc).toContain('openDisableAllConfirm');
+    expect(overlaySrc).toContain('onboarding.disableAllAutoAndClose()');
+    expect(overlaySrc).toContain('TourDisableAllModal');
+
+    expect(modalSrc).toContain('全站所有模块');
+    expect(modalSrc).toContain('帮助与关于');
+    expect(modalSrc).toContain('重播本页操作指引');
+    expect(modalSrc).toContain('确认关闭全站指引');
   });
 
   it('auto-triggers phonetic card tour once on first open and tracks completion', () => {

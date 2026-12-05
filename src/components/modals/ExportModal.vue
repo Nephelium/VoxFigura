@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch, type CSSP
 import { formatSubtitleRows, stringifyTextGrid, exportPitchTier, exportTextGrid, SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
 import { referenceForClip, renderSpeakerF0 } from '@/components/research/annotation-reference-context';
+import { voiceRenderMode } from '@/data/voice-renderer';
 import { m27Session } from '@/components/research/m27-session';
 import {
   annotationExportPlan,
@@ -176,6 +177,7 @@ function annotationOptions(clip: import('@vocalcut/core').Clip) {
     reference: arrangement.value ? undefined : referenceForClip(current, clip, store.annotationTractFrames.value),
     fallbackTract19: tractRecordToArray19(store.currentTractParams.value),
     fallbackLipWidth: extras.lip_width, fallbackLarynxHeight: extras.larynx_height,
+    synthMode: voiceRenderMode.value,
   };
 }
 

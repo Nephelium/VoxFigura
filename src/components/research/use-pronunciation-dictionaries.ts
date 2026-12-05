@@ -3,9 +3,24 @@ import { DIALECT_PACKS } from '@/data/dialect-packs';
 import { readDialectTable } from '@/data/dialect-exchange';
 import { deleteDialect, savedDialects, saveDialect, type SavedDialect } from '@/data/dialect-user-library';
 import {
+  addDictionaryAlias,
+  findAliasOwner,
+  getDictionaryCustomAliases,
+  getLanguageRouteAliases,
+  normalizeBracketAlias,
+  registerImportedDictionaryAliases,
+  removeAliasesForDeletedDictionary,
+  removeDictionaryAlias,
+  resetLanguageRouteAliases,
+  routedLanguagesForDictionary,
+  setLanguageRouteAliases,
+  type RoutedLanguageId,
+} from '@/data/dictionary-registry';
+import { hasSavedProsodyState } from '@/data/lexicon-prosody';
+import {
   builtInDialectProfile, builtInReadingScope, dialectDraftKey, dictionaryIpaUnits, effectiveBuiltinRow, ipaUnitKey,
   isDictionaryIpa, loadDictionaryCatalog, mandarinDictionaryOptions, personalEntryForReading,
-  readDialectDraft, replaceDictionaryUnits, type BuiltinDictionary, type DictionaryCatalog, type DictionaryRow,
+  readDialectDraft, replaceDictionaryUnits, sameDictionaryIpa, type BuiltinDictionary, type DictionaryCatalog, type DictionaryRow,
 } from '@/data/pronunciation-dictionaries';
 import {
   activeUserLexiconBook, createUserLexiconBook, deleteUserLexiconBook, detectWordLanguage, dictionaryPrefs,
@@ -13,7 +28,12 @@ import {
   updateDictionaryPrefs, userLexiconBooks, userLexiconEntryKey, writeUserLexiconEntries,
   type LexiconLang, type UserLexiconEntry,
 } from '@/data/user-lexicon';
+import {
+  activeDictionaryEntryTarget,
+  sendDictionaryEntryToSynthesis,
+} from '@/data/workspace-transfer';
 import { useWorkbenchStore } from '@/stores/workbench';
+import { auditionDictionaryEntry, type AuditionMode } from './dictionary-synthesis';
 import { downloadTextFile } from './research-utils';
 import { exportDialectDictionary, parseDialectDictionary } from './dialect-dictionary-io';
 
@@ -52,11 +72,7 @@ const builtinSources: DictionarySource[] = [
   { id: 'kana', name: '日语 · 标准假名', kind: 'kana', builtin: { kind: 'kana' } },
   { id: 'japanese', name: '日语 · MFA 词典', kind: 'japanese', builtin: { kind: 'japanese' } },
 ];
-const defaultMandarinSources = new Set([
-  'Standard Chinese (Beijing)', '黄伯荣、廖序东《现代汉语》', '赵元任《汉语口语语法》', 'UntPhesoca宽',
-]);
-const defaultBuiltinSources = builtinSources.filter(source =>
-  source.kind !== 'mandarin' || defaultMandarinSources.has(source.builtin?.standard ?? ''));
+const defaultBuiltinSources = builtinSources;
 
 function uniqueName(base: string, names: readonly string[]): string {
   let name = base;
@@ -127,7 +143,7 @@ export function usePronunciationDictionaries() {
       id: entry.key, word: entry.word, ipa: entry.ipaJoined, note: entry.note, tone: entry.toneLevels, entry,
     }));
     return (dialect.value?.lexicon ?? []).map((row, index) => ({
-      id: String(index), word: row.text, ipa: row.ipa, note: row.note, tone: row.tone,
+      id: String(index), word: row.text, ipa: row.ipa, note: row.note, tone: row.tone, dialectEntry: row,
     }));
   });
   const indexedLocalRows = computed(() => new Map(localRows.value.map(row => [row.id, row])));
@@ -343,11 +359,14 @@ export function usePronunciationDictionaries() {
     const rows = [...profile.lexicon];
     const singleEdits = all ? {} : { ...pendingUnitEdits.value, [entry.unit]: entry.ipa };
     for (const { row, indexes } of changes(entry)) {
+      const nextIpa = all ? replaceDictionaryUnits(row.ipa, indexes, entry.ipa, true) : applyUnitEdits(row.ipa, singleEdits);
+      const prevRow = rows[Number(row.id)];
       rows[Number(row.id)] = {
         text: all ? row.word : entry.word.trim(),
-        ipa: all ? replaceDictionaryUnits(row.ipa, indexes, entry.ipa, true) : applyUnitEdits(row.ipa, singleEdits),
+        ipa: nextIpa,
         note: all ? row.note ?? '' : entry.note.trim(),
         tone: (all ? row.tone : entry.tone.trim()) || undefined,
+        ...(prevRow?.prosody && sameDictionaryIpa(nextIpa, prevRow.ipa) ? { prosody: prevRow.prosody } : {}),
       };
     }
     if (entry.mode !== 'edit') rows.push({ text: entry.word.trim(), ipa: entry.ipa.trim(), note: entry.note.trim(), tone: entry.tone.trim() || undefined });
@@ -492,14 +511,43 @@ export function usePronunciationDictionaries() {
         const isPersonal = Boolean(book.value);
         const deleted = isPersonal ? deleteUserLexiconBook(request.id) : deleteDialect(request.id);
         if (!deleted) throw new Error('无法删除。请保留至少一本个人字典，并检查本机存储');
+        removeAliasesForDeletedDictionary(request.id);
+        const prefsPatch: Partial<typeof dictionaryPrefs.value> = {};
+        if (dictionaryPrefs.value.zhDictionaryId === request.id) {
+          prefsPatch.zhDictionaryId = `mandarin:${dictionaryPrefs.value.zhStandard}`;
+        }
+        if (dictionaryPrefs.value.enDictionaryId === request.id) {
+          prefsPatch.enDictionaryId = 'english';
+        }
+        if (dictionaryPrefs.value.jaDictionaryId === request.id) {
+          prefsPatch.jaDictionaryId = 'japanese';
+        }
+        if (dictionaryPrefs.value.yueDictionaryId === request.id) {
+          prefsPatch.yueDictionaryId = '';
+        }
+        if (dictionaryPrefs.value.dialectPackId === request.id) {
+          prefsPatch.dialectPackId = '';
+        }
+        if (Object.keys(prefsPatch).length > 0) {
+          updateDictionaryPrefs(prefsPatch);
+        }
+        if (activeDictionaryEntryTarget.value?.sourceId === request.id) {
+          activeDictionaryEntryTarget.value = null;
+        }
         if (!isPersonal) {
           try { localStorage.removeItem(dialectDraftKey(request.id)); } catch { /* The dictionary was removed from its library. */ }
         }
         selectDictionary(activeUserLexiconBook.value.id);
       } else if (book.value) {
         if (!removeUserLexiconEntry(request.id, book.value.id)) throw new Error('无法删除词条，请检查本机存储');
+        if (activeDictionaryEntryTarget.value?.sourceId === book.value.id && activeDictionaryEntryTarget.value.rowId === request.id) {
+          activeDictionaryEntryTarget.value = null;
+        }
       } else if (profile && source.value.kind === 'dialect') {
         saveDialectProfile({ ...profile, lexicon: profile.lexicon.filter((_, index) => String(index) !== request.id) });
+        if (activeDictionaryEntryTarget.value?.sourceId === profile.id && activeDictionaryEntryTarget.value.rowId === request.id) {
+          activeDictionaryEntryTarget.value = null;
+        }
       } else {
         throw new Error('请在可编辑字典中删除词条');
       }
@@ -512,7 +560,25 @@ export function usePronunciationDictionaries() {
   function exportDictionary(profile = dialect.value) {
     if (!profile && !book.value) return;
     const name = source.value.name.replace(/[\\/:*?"<>|]/gu, '_');
-    downloadTextFile(name + '.json', profile ? exportDialectDictionary(profile) : exportUserLexiconJson(book.value?.id));
+    const customAliases = getDictionaryCustomAliases(source.value.id);
+    if (profile) {
+      const cleanProfile: SavedDialect = { ...profile };
+      if (customAliases.length) cleanProfile.callAliases = customAliases;
+      else delete cleanProfile.callAliases;
+      downloadTextFile(
+        name + '.json',
+        exportDialectDictionary(cleanProfile),
+      );
+      return;
+    }
+    if (book.value) {
+      const exported = JSON.parse(exportUserLexiconJson(book.value.id)) as { book?: { callAliases?: string[] } };
+      if (exported.book) {
+        if (customAliases.length) exported.book.callAliases = customAliases;
+        else delete exported.book.callAliases;
+      }
+      downloadTextFile(name + '.json', JSON.stringify(exported, null, 2));
+    }
   }
 
   function downloadImportExample() {
@@ -560,10 +626,13 @@ export function usePronunciationDictionaries() {
       if (parsed?.format === 'vocalcut.dialect/1') {
         const imported = parseDialectDictionary(parsed);
         const name = uniqueName(imported.name, savedDialects.value.map(item => item.name));
-        selectDictionary(saveDialect({ ...imported, name }).id);
+        const saved = saveDialect({ ...imported, name });
+        registerImportedDictionaryAliases(saved.id, imported.callAliases);
+        selectDictionary(saved.id);
       } else {
         const imported = importUserLexiconJson(raw);
         if (!imported) throw new Error('无法导入个人字典。请检查字典格式与本机存储空间');
+        registerImportedDictionaryAliases(imported.id, imported.callAliases);
         selectDictionary(imported.id);
       }
       store.pushToast('已导入字典', 'success');
@@ -604,8 +673,184 @@ export function usePronunciationDictionaries() {
       store.pushToast(`已导入 ${rows.length} 条读音`, 'success');
     } catch (error) { importError.value = error instanceof Error ? error.message : String(error); }
   }
-  watch(() => source.value.id, () => { deletion.value = undefined; });
-  onBeforeUnmount(() => { disposed = true; catalogSequence++; scanSequence++; importSequence++; });
+  // ===== Entry Audition (Single-Syllable & Flow) + Jump to Synthesis =====
+  const auditionState = ref<{ rowId: string; mode: AuditionMode; busy: boolean } | null>(null);
+  let auditionSequence = 0;
+  let auditionAbort: AbortController | null = null;
+
+  function stopRowAudition(): void {
+    auditionSequence++;
+    auditionAbort?.abort();
+    auditionAbort = null;
+    auditionState.value = null;
+    store.stopPlayback();
+  }
+
+  async function playRowAudition(row: DictionaryRow, mode: AuditionMode, profile = dialect.value): Promise<void> {
+    if (auditionState.value?.rowId === row.id && auditionState.value?.mode === mode) {
+      stopRowAudition();
+      return;
+    }
+    stopRowAudition();
+    const seq = ++auditionSequence;
+    const controller = new AbortController();
+    auditionAbort = controller;
+    auditionState.value = { rowId: row.id, mode, busy: true };
+    const isCurrent = () => !disposed && seq === auditionSequence && !controller.signal.aborted;
+    try {
+      const played = await auditionDictionaryEntry(store, {
+        sourceKind: source.value.kind,
+        row,
+        mode,
+        dialectProfile: profile,
+        signal: controller.signal,
+        isCurrent,
+      });
+      if (isCurrent()) {
+        auditionState.value = played ? { rowId: row.id, mode, busy: false } : null;
+      }
+    } catch (error) {
+      if (isCurrent()) {
+        auditionState.value = null;
+        notifyError(error);
+      }
+    } finally {
+      if (auditionAbort === controller) auditionAbort = null;
+    }
+  }
+
+  watch(
+    () => store.isPlaying.value,
+    (playing) => {
+      if (!playing && auditionState.value && !auditionState.value.busy) {
+        auditionState.value = null;
+      }
+    },
+  );
+
+  function editRowInSynthesis(row: DictionaryRow, profile = dialect.value): void {
+    stopRowAudition();
+    sendDictionaryEntryToSynthesis({
+      sourceId: source.value.id,
+      sourceName: source.value.name,
+      sourceKind: source.value.kind,
+      rowId: row.id,
+      word: row.word,
+      ipa: row.ipa,
+      tone: row.tone,
+      note: row.note,
+      language: row.entry?.language,
+      standard: row.entry?.standard ?? source.value.builtin?.standard,
+      syllableIndex: row.entry?.syllableIndex,
+      syllableCount: row.entry?.syllableCount,
+      dialectProfile: profile,
+      entry: row.entry,
+      dialectEntry: row.dialectEntry,
+    });
+  }
+
+  function rowHasSavedProsody(row: DictionaryRow | undefined): boolean {
+    if (!row) return false;
+    return hasSavedProsodyState(row.dialectEntry ?? row.entry);
+  }
+
+  function clearDraftSavedProsody(profile = dialect.value): void {
+    const row = draft.value?.row;
+    if (!row) return;
+    if (profile && source.value.kind === 'dialect') {
+      const idx = Number(row.id);
+      if (!Number.isInteger(idx) || idx < 0 || idx >= profile.lexicon.length) return;
+      const rows = [...profile.lexicon];
+      const { prosody: _drop, ...rest } = rows[idx];
+      rows[idx] = rest;
+      saveDialectProfile({ ...profile, lexicon: rows });
+      void nextTick(() => {
+        const refreshed = readRow(row.id);
+        if (refreshed) openEntry(refreshed);
+      });
+      store.pushToast('已清除该词条保存的试听韵律状态', 'success');
+      return;
+    }
+    if (book.value && row.entry) {
+      const {
+        f0Contour: _f0,
+        f0RefHz: _ref,
+        pressure: _pr,
+        phonation: _ph,
+        entryProsody: _ep,
+        segmentRatios: _sr,
+        preferredDurationMs: _dur,
+        ...rest
+      } = row.entry;
+      if (writeUserLexiconEntries(book.value.id, [rest])) {
+        void nextTick(() => {
+          const refreshed = readRow(row.id);
+          if (refreshed) openEntry(refreshed);
+        });
+        store.pushToast('已清除该词条保存的试听韵律状态', 'success');
+      }
+    }
+  }
+
+  // ===== Dictionary Bracket Call Alias (`【...】`) Management =====
+  const callAliasInput = ref('');
+  const directCallAliases = computed(() => getDictionaryCustomAliases(source.value.id));
+  const routedLanguages = computed(() =>
+    routedLanguagesForDictionary(source.value.id).map((lang) => ({
+      lang,
+      aliases: getLanguageRouteAliases(lang),
+    })),
+  );
+  const callAliasConflict = computed(() => {
+    const clean = normalizeBracketAlias(callAliasInput.value);
+    if (!clean) return null;
+    const owner = findAliasOwner(clean);
+    if (!owner) return null;
+    if (owner.kind === 'dictionary' && owner.id === source.value.id) return null;
+    return owner;
+  });
+
+  function submitCallAlias(): void {
+    const res = addDictionaryAlias(source.value.id, callAliasInput.value);
+    if (!res.ok) {
+      store.pushToast(res.error ?? '无法添加调用方式', 'warning');
+      return;
+    }
+    callAliasInput.value = '';
+    store.pushToast(`已添加调用方式【${res.alias}】→ ${source.value.name}`, 'success', 2600);
+  }
+
+  function deleteCallAlias(alias: string): void {
+    removeDictionaryAlias(source.value.id, alias);
+    store.pushToast(`已移除调用方式【${alias}】`, 'info', 2000);
+  }
+
+  function removeLanguageAlias(lang: RoutedLanguageId, alias: string): void {
+    const current = getLanguageRouteAliases(lang);
+    setLanguageRouteAliases(
+      lang,
+      current.filter((item) => item !== alias),
+    );
+    store.pushToast(`已移除默认调用方式【${alias}】`, 'info', 2000);
+  }
+
+  function restoreLanguageAliases(lang: RoutedLanguageId): void {
+    resetLanguageRouteAliases(lang);
+    store.pushToast('已恢复该语言的默认调用方式', 'success', 2000);
+  }
+
+  watch(() => source.value.id, () => {
+    deletion.value = undefined;
+    callAliasInput.value = '';
+    stopRowAudition();
+  });
+  onBeforeUnmount(() => {
+    disposed = true;
+    catalogSequence++;
+    scanSequence++;
+    importSequence++;
+    stopRowAudition();
+  });
   return {
     groups, source, book, dialect, currentPersonal, dictionaryPrefs, userLexiconBooks, builtinEditing, personalOnly,
     query, searchMode, page, pageCount, visibleRows, filteredKeys, loading, catalogError,
@@ -614,5 +859,8 @@ export function usePronunciationDictionaries() {
     nameDialog, beginCreate, beginRename, submitName, copyDictionary, useSelectedBook,
     deletion, beginDelete, confirmDelete, exportDictionary,
     tableImport, importError, downloadImportExample, cancelTableImport, importFile, submitTableImport,
+    auditionState, playRowAudition, stopRowAudition, editRowInSynthesis, rowHasSavedProsody, clearDraftSavedProsody,
+    callAliasInput, directCallAliases, routedLanguages, callAliasConflict,
+    submitCallAlias, deleteCallAlias, removeLanguageAlias, restoreLanguageAliases,
   };
 }

@@ -8,7 +8,7 @@ import type { RealtimeOptions, RealtimeStepPayload } from './m27-realtime';
 
 const HOP = 320;
 const RATE = 16_000;
-const OVERLAP = 240;
+const OVERLAP = 480;
 const SILENCE_RMS = 0.0075;
 const FULL_SPEECH_RMS = 0.028;
 
@@ -165,8 +165,8 @@ export class BrowserM27Realtime {
       return { audioFloat32: new Float32Array((end - first) * HOP + overlap), overlap, status: 'idle' };
     }
     const speaker = await this.speaker(opts, window.subarray(first * HOP, end * HOP), peak >= 0.7 * FULL_SPEECH_RMS, signal);
-    const left = Math.min(28, 10 + lookahead, first);
-    const right = Math.min(18, rows.length - end);
+    const left = Math.min(32, 14 + lookahead, first);
+    const right = Math.min(20, rows.length - end);
     const context = rows.slice(first - left, end + right);
     const raw = await renderBrowserVocoder(context, speaker.embedding, [], 50, signal);
     const overlap = Math.min(OVERLAP, left * HOP);

@@ -34,10 +34,18 @@ const TRANSPORT_ERROR_CODES = new Set<CoreErrorCode>([
   'model_unavailable',
 ]);
 
+const TRANSPORT_ERROR_ALIASES: Record<string, CoreErrorCode> = {
+  model_unloaded: 'model_unavailable',
+  engine_busy: 'device_unavailable',
+};
+
 function normalizeTransportError(raw: Partial<CoreErrorDetail> | undefined, defaultField: string, defaultHint: string): CoreErrorDetail {
-  const code = raw?.code && TRANSPORT_ERROR_CODES.has(raw.code as CoreErrorCode)
-    ? (raw.code as CoreErrorCode)
-    : 'validation_error';
+  const rawCode = raw?.code as string | undefined;
+  const code: CoreErrorCode = rawCode && TRANSPORT_ERROR_CODES.has(rawCode as CoreErrorCode)
+    ? (rawCode as CoreErrorCode)
+    : rawCode && TRANSPORT_ERROR_ALIASES[rawCode]
+      ? TRANSPORT_ERROR_ALIASES[rawCode]
+      : 'validation_error';
   return {
     code,
     field: raw?.field ?? defaultField,

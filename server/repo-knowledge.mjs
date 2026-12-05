@@ -1,4 +1,4 @@
-import { readdir, readFile, stat } from 'node:fs/promises';
+import { lstat, readdir, readFile, realpath, stat } from 'node:fs/promises';
 import { extname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { sendJson } from './proxy.mjs';
@@ -73,6 +73,18 @@ function normalizeRelPath(rawPath) {
   return { rel: parts.join('/'), abs };
 }
 
+async function isWithinWorkspaceReal(absPath) {
+  try {
+    const lst = await lstat(absPath);
+    if (lst.isSymbolicLink()) return false;
+    const [realRoot, realTarget] = await Promise.all([realpath(WORKSPACE_ROOT), realpath(absPath)]);
+    const rel = relative(realRoot, realTarget);
+    return Boolean(rel) && !rel.startsWith('..') && !isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
 async function listAllowlistedFiles() {
   const now = Date.now();
   if (cachedFileList && now - cachedAt < 60_000) return cachedFileList;
@@ -82,6 +94,7 @@ async function listAllowlistedFiles() {
     const check = normalizeRelPath(topFile);
     if (!check) continue;
     try {
+      if (!(await isWithinWorkspaceReal(check.abs))) continue;
       const st = await stat(check.abs);
       if (st.isFile() && st.size <= MAX_FILE_BYTES) out.push(check);
     } catch {
@@ -232,6 +245,9 @@ export async function handleRepoRead(req, res, urlObj) {
 
   let text;
   try {
+    if (!(await isWithinWorkspaceReal(norm.abs))) {
+      return sendJson(res, 404, { ok: false, code: 'NOT_FOUND', hint: '目标文件不存在或超出只读预览边界' });
+    }
     const st = await stat(norm.abs);
     if (!st.isFile() || st.size > MAX_FILE_BYTES) {
       return sendJson(res, 404, { ok: false, code: 'NOT_FOUND', hint: '目标文件不存在或超出只读预览上限' });

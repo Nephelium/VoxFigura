@@ -16,6 +16,7 @@ const libraryUrl = '/api/models/ipa-references/library-bundle';
 const variant = computed(() => '?video=' + Number(video.value) + '&audio_gain=' + encodeURIComponent(synthesisGainMode.value));
 let revision = 0;
 let timer: ReturnType<typeof setTimeout> | undefined;
+let downloadAbort: AbortController | null = null;
 
 watch([() => props.current?.id, () => props.personal], () => { currentMessage.value = ''; });
 async function downloadCurrent() {
@@ -31,18 +32,38 @@ async function downloadCurrent() {
     }
     return;
   }
-  const movie = video.value && entry.has_glottis;
+  const movie = !__APP_STATIC_WEB__ && video.value && entry.has_glottis;
   currentBusy.value = true;
-  currentMessage.value = movie ? '正在生成声带视频…' : '正在打包当前录音…';
+  currentMessage.value = __APP_STATIC_WEB__
+    ? '正在下载当前实录音频…'
+    : movie
+      ? '正在生成声带视频…'
+      : '正在打包当前录音…';
+  downloadAbort?.abort();
+  const controller = new AbortController();
+  downloadAbort = controller;
+  const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(180_000)]);
   try {
-    const response = await fetch(ipaReferenceUrl(entry.id, movie ? 'bundle-video' : 'bundle', synthesisGainMode.value));
+    if (__APP_STATIC_WEB__) {
+      const response = await fetch(ipaReferenceUrl(entry.id, 'audio', synthesisGainMode.value), { signal });
+      if (!response.ok) throw new Error('当前实录音频下载失败');
+      triggerDownload(await response.blob(), entry.id + '-IPA.mp3');
+      if (entry.id === props.current?.id) currentMessage.value = '已开始下载当前实录 MP3 音频';
+      return;
+    }
+    const response = await fetch(ipaReferenceUrl(entry.id, movie ? 'bundle-video' : 'bundle', synthesisGainMode.value), { signal });
     if (!response.ok) throw new Error((await response.json().catch(() => null))?.hint || '当前录音打包失败');
     triggerDownload(await response.blob(), entry.id + '-IPA.zip');
     if (entry.id === props.current?.id) currentMessage.value = '已开始下载当前录音';
   } catch (error) {
-    if (entry.id === props.current?.id) currentMessage.value = error instanceof Error ? error.message : '下载未完成';
+    if (!controller.signal.aborted && entry.id === props.current?.id) {
+      currentMessage.value = error instanceof Error ? error.message : '下载未完成';
+    }
   } finally {
-    currentBusy.value = false;
+    if (downloadAbort === controller) {
+      downloadAbort = null;
+      currentBusy.value = false;
+    }
   }
 }
 
@@ -85,7 +106,7 @@ watch([video, synthesisGainMode], () => {
   libraryMessage.value = '';
   void libraryRequest(false, ++revision);
 }, { immediate: true });
-onBeforeUnmount(() => { revision++; clearTimeout(timer); });
+onBeforeUnmount(() => { revision++; clearTimeout(timer); downloadAbort?.abort(); downloadAbort = null; });
 </script>
 
 <template>

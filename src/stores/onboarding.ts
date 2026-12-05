@@ -85,7 +85,8 @@ export interface OnboardingStore {
   goToStep: (idx: number) => void;
   finishTour: () => void;
   skipTour: () => void;
-  disableAutoAndClose: () => void;
+  disableCurrentPageAutoAndClose: () => void;
+  disableAllAutoAndClose: () => void;
   setAutoEnabled: (enabled: boolean) => void;
   resetPage: (pageId: TourPageId) => void;
   resetAllTours: () => void;
@@ -259,9 +260,19 @@ function createOnboardingStore(): OnboardingStore {
     activeStepIndex.value = Math.max(0, Math.min(Math.trunc(idx), tour.steps.length - 1));
   }
 
-  function disableAutoAndClose(): void {
-    autoEnabled.value = false;
+  /** Suppress future auto-prompts for the active module only; keep global auto-prompts enabled for other unvisited modules. */
+  function disableCurrentPageAutoAndClose(): void {
     markCompletedAndClose(activePageId.value);
+  }
+
+  /** Disable first-visit auto-prompts across all modules after explicit user confirmation. */
+  function disableAllAutoAndClose(): void {
+    autoEnabled.value = false;
+    if (activePageId.value) {
+      markCompletedAndClose(activePageId.value);
+    } else {
+      persist();
+    }
   }
 
   function setAutoEnabled(enabled: boolean): void {
@@ -304,7 +315,8 @@ function createOnboardingStore(): OnboardingStore {
     goToStep,
     finishTour,
     skipTour,
-    disableAutoAndClose,
+    disableCurrentPageAutoAndClose,
+    disableAllAutoAndClose,
     setAutoEnabled,
     resetPage,
     resetAllTours,

@@ -51,6 +51,112 @@ export interface RetimeResult {
   warnings: string[];
 }
 
+const RHYME_SONORANT_BASES = new Set(
+  Array.from('aeiouyɑɒɔəɛɤɪʊʌæɐøœɨʉɯɶɞɘɵɜɚɝɩʏɿʅʮʯᴀᴇmɱnɳɲŋɴlɭʎʟɹɻjɰwʋrʀʙ'),
+);
+
+function isRhymeElasticSegment(seg: SegmentAnchor): boolean {
+  if (seg.role === 'rest' || seg.role === 'onset' || seg.role === 'aspiration' || seg.stop_timing) {
+    return false;
+  }
+  if (seg.role === 'nucleus') return true;
+  if (seg.role === 'coda') {
+    if (seg.elastic) return true;
+    const base = seg.ipa
+      .normalize('NFD')
+      .replace(/[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒\u25ccˈˌ͜͡]/gu, '');
+    const first = Array.from(base)[0] ?? '';
+    return RHYME_SONORANT_BASES.has(first);
+  }
+  return Boolean(seg.elastic);
+}
+
+function segmentMinFloorSmp(seg: SegmentAnchor): number {
+  const durSmp = Math.max(0, seg.end_smp - seg.start_smp);
+  if (seg.stop_timing) {
+    const st = seg.stop_timing;
+    if (st.locked) return durSmp;
+    if (!st.auto_generated) {
+      return msToSamples(STOP_RIGID_FLOOR.closure_ms + st.release_ms + st.aspiration_ms);
+    }
+    return msToSamples(STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms);
+  }
+  if (seg.role === 'rest') return 0;
+  if (seg.role === 'aspiration') return Math.min(durSmp, msToSamples(10));
+  if (seg.role === 'nucleus' || seg.elastic) return Math.min(durSmp, msToSamples(20));
+  return Math.min(durSmp, msToSamples(15));
+}
+
+function allocateIntegerBudget(
+  weights: readonly number[],
+  floors: readonly number[],
+  budget: number,
+): number[] {
+  const n = weights.length;
+  if (n === 0) return [];
+  const out = floors.map((f) => Math.max(0, Math.round(f)));
+  const floorSum = out.reduce((a, b) => a + b, 0);
+  if (budget <= floorSum) return out;
+
+  const fixed = new Array<boolean>(n).fill(false);
+  const exact = new Array<number>(n).fill(0);
+  let remBudget = budget;
+
+  for (let pass = 0; pass < n; pass++) {
+    let wSum = 0;
+    let remSlots = 0;
+    for (let i = 0; i < n; i++) {
+      if (!fixed[i]) {
+        wSum += Math.max(0, weights[i]);
+        remSlots++;
+      }
+    }
+    if (remSlots === 0) break;
+    let clampedAny = false;
+    for (let i = 0; i < n; i++) {
+      if (fixed[i]) continue;
+      const raw = wSum > 0 ? (remBudget * Math.max(0, weights[i])) / wSum : remBudget / remSlots;
+      if (raw <= out[i]) {
+        exact[i] = out[i];
+        fixed[i] = true;
+        remBudget -= out[i];
+        clampedAny = true;
+      } else {
+        exact[i] = raw;
+      }
+    }
+    if (!clampedAny) break;
+  }
+
+  const floored = exact.map((v, i) => Math.max(out[i], Math.floor(v)));
+  let deficit = budget - floored.reduce((a, b) => a + b, 0);
+  if (deficit > 0) {
+    const order = Array.from({ length: n }, (_, i) => i).sort(
+      (a, b) => (exact[b] - floored[b]) - (exact[a] - floored[a]),
+    );
+    let ptr = 0;
+    while (deficit > 0 && order.length > 0) {
+      floored[order[ptr % order.length]]++;
+      deficit--;
+      ptr++;
+    }
+  } else if (deficit < 0) {
+    const order = Array.from({ length: n }, (_, i) => i).sort(
+      (a, b) => (exact[a] - floored[a]) - (exact[b] - floored[b]),
+    );
+    for (const idx of order) {
+      if (deficit >= 0) break;
+      const slack = floored[idx] - out[idx];
+      if (slack > 0) {
+        const take = Math.min(slack, -deficit);
+        floored[idx] -= take;
+        deficit += take;
+      }
+    }
+  }
+  return floored;
+}
+
 function splitSegmentPieces(seg: SegmentAnchor): {
   rigidSmp: number;
   elasticSmp: number;
@@ -315,12 +421,12 @@ export function retime(
         clonedSyl.end_smp = clonedSyl.segments[clonedSyl.segments.length - 1]?.end_smp ?? newEnd;
         shiftAfterSmp = clonedSyl.end_smp - syl.end_smp;
       } else {
-        // Whole syllable retiming: split into rigid + elastic segments
+        // Whole syllable retiming: preserve onset & obstruent durations first while scaling vowel nucleus + sonorant/nasal codas proportionally
         const newSylDur = newEnd - newStart;
-        const pieces = clonedSyl.segments.map(splitSegmentPieces);
-        const rigidTotal = pieces.reduce((a, p) => a + p.rigidSmp, 0);
-        const elasticTotal = pieces.reduce((a, p) => a + p.elasticSmp, 0);
-        const minRigidTotal = pieces.reduce((a, p) => a + p.minRigidSmp, 0);
+        const segCount = clonedSyl.segments.length;
+        const origDurs = clonedSyl.segments.map((s) => Math.max(1, s.end_smp - s.start_smp));
+        const floors = clonedSyl.segments.map(segmentMinFloorSmp);
+        const minRigidTotal = floors.reduce((a, b) => a + b, 0);
 
         if (newSylDur < minRigidTotal) {
           return fail({
@@ -332,32 +438,56 @@ export function retime(
           });
         }
 
+        const elasticFlags = clonedSyl.segments.map(isRhymeElasticSegment);
+        const elasticIdx = elasticFlags.flatMap((flag, k) => (flag ? [k] : []));
+        const fixedOrigSum = origDurs.reduce((sum, d, k) => sum + (elasticFlags[k] ? 0 : d), 0);
+        const elasticOrigSum = origDurs.reduce((sum, d, k) => sum + (elasticFlags[k] ? d : 0), 0);
+        const softElasticFloors = origDurs.map((d, k) =>
+          elasticFlags[k] ? Math.max(floors[k], Math.min(d, Math.round(d * 0.5))) : d,
+        );
+        const kneeDur = softElasticFloors.reduce((a, b) => a + b, 0);
+
+        let targetDurs: number[];
         let elasticScale = 1;
         let rigidScale = 1;
-        if (newSylDur >= rigidTotal && elasticTotal > 0) {
-          elasticScale = (newSylDur - rigidTotal) / elasticTotal;
-        } else if (newSylDur < rigidTotal) {
-          // Elastic segments compress to 0 (or min), rigid segments compress within [minRigid, rigid]
-          elasticScale = 0;
-          const reducible = Math.max(1, rigidTotal - minRigidTotal);
-          rigidScale = Math.max(0, (newSylDur - minRigidTotal) / reducible);
-          warnings.push(`音节 "${syl.text}" 时长紧凑，刚性段已按比例压缩至安全边界内`);
+
+        if (elasticIdx.length > 0 && newSylDur >= kneeDur) {
+          const elasticBudget = Math.max(0, newSylDur - fixedOrigSum);
+          const elasticAlloc = allocateIntegerBudget(
+            elasticIdx.map((k) => origDurs[k]),
+            elasticIdx.map((k) => floors[k]),
+            elasticBudget,
+          );
+          targetDurs = [...origDurs];
+          elasticIdx.forEach((segIndex, allocIdx) => {
+            targetDurs[segIndex] = elasticAlloc[allocIdx];
+          });
+          elasticScale = elasticOrigSum > 0 ? elasticBudget / elasticOrigSum : 1;
+        } else if (elasticIdx.length > 0) {
+          const t = (newSylDur - minRigidTotal) / Math.max(1, kneeDur - minRigidTotal);
+          const blendedWeights = origDurs.map((_, k) => floors[k] + (softElasticFloors[k] - floors[k]) * t);
+          targetDurs = allocateIntegerBudget(blendedWeights, floors, newSylDur);
+          elasticScale = elasticOrigSum > 0
+            ? elasticIdx.reduce((sum, k) => sum + targetDurs[k], 0) / elasticOrigSum
+            : 1;
+          rigidScale = fixedOrigSum > 0
+            ? targetDurs.reduce((sum, d, k) => sum + (elasticFlags[k] ? 0 : d), 0) / fixedOrigSum
+            : 1;
+        } else {
+          targetDurs = allocateIntegerBudget(origDurs, floors, newSylDur);
+          rigidScale = newSylDur / Math.max(1, fixedOrigSum);
+        }
+
+        if (targetDurs.some((d, k) => !elasticFlags[k] && d < origDurs[k])) {
+          warnings.push(`音节 "${syl.text}" 时长紧凑，开头辅音及刚性段已按比例协同压缩`);
         }
 
         let cur = newStart;
-        for (let k = 0; k < clonedSyl.segments.length; k++) {
+        for (let k = 0; k < segCount; k++) {
           const seg = clonedSyl.segments[k];
-          const p = pieces[k];
           const oldStart = seg.start_smp;
           const oldEnd = seg.end_smp;
-          let targetDur: number;
-          if (k === clonedSyl.segments.length - 1) {
-            targetDur = Math.max(p.minRigidSmp, newEnd - cur);
-          } else if (newSylDur >= rigidTotal) {
-            targetDur = Math.max(p.minRigidSmp, Math.round(p.rigidSmp + p.elasticSmp * elasticScale));
-          } else {
-            targetDur = Math.round(p.minRigidSmp + (p.rigidSmp - p.minRigidSmp) * rigidScale);
-          }
+          const targetDur = targetDurs[k];
           if (seg.stop_timing) {
             const stRes = retimeStopTiming(seg.stop_timing, targetDur);
             if (!stRes.ok) return stRes;
@@ -371,8 +501,8 @@ export function retime(
             old_end_smp: oldEnd,
             new_start_smp: seg.start_smp,
             new_end_smp: seg.end_smp,
-            elastic_scale: elasticScale,
-            rigid_scale: rigidScale,
+            elastic_scale: elasticFlags[k] ? targetDur / Math.max(1, origDurs[k]) : 1,
+            rigid_scale: elasticFlags[k] ? 1 : targetDur / Math.max(1, origDurs[k]),
           });
         }
         clonedSyl.start_smp = newStart;

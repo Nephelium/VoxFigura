@@ -12,8 +12,8 @@ import { publicAssetUrl } from '@/utils/asset-url';
 import { samplePair } from '../samples';
 
 const SWAN_SLICE = {
-  A: { start_s: 2160 / SAMPLE_RATE_HZ, end_s: 26400 / SAMPLE_RATE_HZ },
-  B: { start_s: 8880 / SAMPLE_RATE_HZ, end_s: 42240 / SAMPLE_RATE_HZ },
+  A: { start_s: 2160 / SAMPLE_RATE_HZ, end_s: 30720 / SAMPLE_RATE_HZ },
+  B: { start_s: 8880 / SAMPLE_RATE_HZ, end_s: 43200 / SAMPLE_RATE_HZ },
 } as const;
 
 const PREWARM_WAV_BY_CASE: Readonly<Record<string, string>> = {
@@ -39,7 +39,10 @@ function fetchClipCached(sampleId: string): Promise<ReferenceClip | null> {
       resolvedClips.set(sampleId, clip);
       return clip;
     })
-    .catch(() => null);
+    .catch(() => null)
+    .finally(() => {
+      inflightClips.delete(sampleId);
+    });
   inflightClips.set(sampleId, req);
   return req;
 }
@@ -137,7 +140,7 @@ export function referenceFrameToTractMetrics(frame: ReferenceFrame): TractMetric
 }
 
 export function exploreCaseNaturalDurationSec(caseId: string, compare: boolean): number {
-  if (caseId === 'swan') return compare || !cardOptions.recordings ? 0.85 : 0.66;
+  if (caseId === 'swan') return compare ? 0.85 : 0.66;
   if (caseId === 'creaky') return cardOptions.recordings ? (compare ? 2.1 : 1.0) : 1.5;
   const pair = samplePair(caseId);
   const clip = resolvedClips.get(pair.a);
@@ -158,16 +161,34 @@ function fetchAndDecodeAudioUrl(url: string): Promise<AudioBuffer | null> {
   const p = (async (): Promise<AudioBuffer | null> => {
     try {
       const resp = await fetch(url);
-      if (!resp.ok) return null;
+      if (!resp.ok) {
+        decodedAudioCache.delete(url);
+        return null;
+      }
       const ab = await resp.arrayBuffer();
-      const ctx = new OfflineAudioContext(1, 48000, SAMPLE_RATE_HZ);
+      const ctx =
+        typeof OfflineAudioContext !== 'undefined'
+          ? new OfflineAudioContext(1, 48000, SAMPLE_RATE_HZ)
+          : new AudioContext({ sampleRate: SAMPLE_RATE_HZ });
       return await ctx.decodeAudioData(ab);
     } catch {
+      decodedAudioCache.delete(url);
       return null;
     }
   })();
   decodedAudioCache.set(url, p);
   return p;
+}
+
+async function resampleMonoToRate(buf: AudioBuffer, targetRate: number): Promise<AudioBuffer> {
+  if (buf.sampleRate === targetRate || typeof OfflineAudioContext === 'undefined') return buf;
+  const len = Math.max(1, Math.round(buf.duration * targetRate));
+  const ctx = new OfflineAudioContext(1, len, targetRate);
+  const src = ctx.createBufferSource();
+  src.buffer = buf;
+  src.connect(ctx.destination);
+  src.start(0);
+  return await ctx.startRendering();
 }
 
 function sliceMonoSegment(buf: AudioBuffer, start_s: number, end_s: number): Float32Array {
@@ -210,17 +231,20 @@ export async function resolveExploreCaseAudioBuffer(
   rangeDuration_s: number,
 ): Promise<AudioBuffer | null> {
   const recordings = cardOptions.recordings;
-  if (caseId === 'swan' && recordings) {
-    const [bufA, bufB] = await Promise.all([
-      fetchAndDecodeAudioUrl(recordings.suan),
-      compare ? fetchAndDecodeAudioUrl(recordings.swan) : Promise.resolve(null),
+  if (caseId === 'swan') {
+    const suanUrl = recordings?.suan || publicAssetUrl('prewarm/suan_mandarin.mp3');
+    const swanUrl = recordings?.swan || publicAssetUrl('prewarm/swan_english.mp3');
+    const [bufA, rawBufB] = await Promise.all([
+      fetchAndDecodeAudioUrl(suanUrl),
+      compare ? fetchAndDecodeAudioUrl(swanUrl) : Promise.resolve(null),
     ]);
     if (!bufA) return null;
     const sr = bufA.sampleRate;
     const segA = sliceMonoSegment(bufA, SWAN_SLICE.A.start_s, SWAN_SLICE.A.end_s);
     if (synthesisGainMode.value === 'peak') normalizePeakFloat(segA);
 
-    if (compare && bufB) {
+    if (compare && rawBufB) {
+      const bufB = await resampleMonoToRate(rawBufB, sr);
       const segB = sliceMonoSegment(bufB, SWAN_SLICE.B.start_s, SWAN_SLICE.B.end_s);
       if (synthesisGainMode.value === 'peak') normalizePeakFloat(segB);
       // Match ExploreLabView: simultaneous stereo comparison (Left = 算, Right = swan) at natural speed!

@@ -11,6 +11,7 @@ import {
   readZhihuHits,
   renderReaderMarks,
   sanitizeZhihuHtml,
+  stripVoqsTagsForPreview,
   validIpa,
   zhihuContentIdentity,
   zhihuContentUrl,
@@ -41,7 +42,7 @@ import { hasBlockedKeyword, readZhihuKeywords, splitZhihuEntries } from './zhihu
 import { ZHIHU_EXPLORE_KEYWORD_POOL } from './zhihu-keyword-pool.mjs';
 import { createSearchJitterMap, rankAndDiversifyZhihuHits } from './zhihu-search-ranking';
 import * as session from './session';
-import { accessSecret } from './session';
+import { accessSecret, oauthChecked, oauthStatus, type ZhihuOAuthStatus } from './session';
 import { CURATED_NARROW_IPA_DEMO_ID, CURATED_ZHIHU_SHOWCASE } from './curated-zhihu-showcase';
 
 const props = defineProps<{
@@ -127,7 +128,14 @@ const syllableSpeeds = [
 ] as const;
 
 // Connection & Access Secret (draft-based so typing never wipes reader/chat state)
+const HOSTED_ZHIHU_OAUTH_ORIGIN = 'https://www.phonetictoolbox.com';
+const HOSTED_ZHIHU_OAUTH_LOGIN_URL = 'https://www.phonetictoolbox.com/voxfigura/app/api/zhihu/oauth/login';
+
 const credOpen = ref(false);
+const oauthAccountOpen = ref(false);
+const oauthLoading = ref(false);
+const oauthUserBusy = ref(false);
+const oauthUserHint = ref('');
 const secretDraft = ref(accessSecret.value);
 const secretInput = ref<HTMLInputElement | null>(null);
 const sourceLink = ref('');
@@ -135,6 +143,11 @@ const quotaLoading = ref(false);
 const quotaError = ref('');
 const quotaEntries = ref<Array<{ id: string; name: string; used: number; limit: number; remaining: number }>>([]);
 let quotaAbort: AbortController | null = null;
+
+const hasZhihuCredential = computed(() =>
+  Boolean(accessSecret.value.trim() || (oauthStatus.value?.authorized && oauthStatus.value?.hasServerAccessSecret)),
+);
+const oauthDisplayName = computed(() => oauthStatus.value?.profile?.name?.trim() || '已登录知乎');
 
 // Active reading state
 const activeLiveHit = ref<ZhihuHit | null>(null);
@@ -285,14 +298,210 @@ function closePreferences(): void {
   preferencesOpen.value = false;
 }
 
+function closeOAuthAccount(): void {
+  oauthAccountOpen.value = false;
+  oauthUserHint.value = '';
+}
+
 function closeConnection(): void {
   quotaAbort?.abort();
   quotaAbort = null;
   credOpen.value = false;
 }
 
+async function fetchOAuthStatus(): Promise<ZhihuOAuthStatus | null> {
+  oauthLoading.value = true;
+  try {
+    const resp = await fetch(publicAssetUrl('/api/zhihu/oauth/status'), {
+      headers: session.getZhihuHeaders(),
+      credentials: 'same-origin',
+      signal: AbortSignal.timeout(8000),
+    });
+    if (!resp.ok || !resp.headers.get('content-type')?.includes('application/json')) {
+      oauthStatus.value = {
+        configured: false,
+        callbackConfigured: false,
+        authorized: false,
+        appId: null,
+        redirectUri: null,
+        hasServerAccessSecret: false,
+        profile: null,
+        stateVerified: null,
+        expiresAt: null,
+        error: null,
+      };
+      return oauthStatus.value;
+    }
+    const json = (await resp.json()) as Partial<ZhihuOAuthStatus> & { ok?: boolean };
+    if (json.ok) {
+      oauthStatus.value = {
+        configured: Boolean(json.configured),
+        callbackConfigured: Boolean(json.callbackConfigured),
+        authorized: Boolean(json.authorized),
+        appId: json.appId ?? null,
+        redirectUri: json.redirectUri ?? null,
+        hasServerAccessSecret: Boolean(json.hasServerAccessSecret),
+        profile: json.profile ?? null,
+        stateVerified: json.stateVerified ?? null,
+        expiresAt: json.expiresAt ?? null,
+        error: json.error ?? null,
+      };
+      return oauthStatus.value;
+    }
+  } catch {
+    // Keep offline or unit-test fallback clean when no OAuth backend is running.
+  } finally {
+    oauthLoading.value = false;
+    oauthChecked.value = true;
+  }
+  return oauthStatus.value;
+}
+
+function toggleOAuthAccount(): void {
+  if (oauthAccountOpen.value) {
+    closeOAuthAccount();
+    return;
+  }
+  closePreferences();
+  closeConnection();
+  oauthUserHint.value = '';
+  oauthAccountOpen.value = true;
+}
+
+function startZhihuOAuthLogin(): void {
+  closeOAuthAccount();
+  closePreferences();
+  closeConnection();
+  if (oauthStatus.value?.configured) {
+    window.location.assign(publicAssetUrl('/api/zhihu/oauth/login'));
+    return;
+  }
+  if (__APP_STATIC_WEB__ && typeof window !== 'undefined' && window.location.origin !== HOSTED_ZHIHU_OAUTH_ORIGIN) {
+    wb.pushToast('知乎 OAuth 需通过公网服务端回调完成，正在前往官方托管版登录…', 'info', 2600);
+    window.location.assign(HOSTED_ZHIHU_OAUTH_LOGIN_URL);
+    return;
+  }
+  wb.pushToast('本地环境无法接收知乎公网 OAuth 回调，可前往线上托管版登录，或在「连接配置」填写个人 Access Secret。', 'warning', 3200);
+  void openConnection();
+}
+
+async function logoutZhihuOAuth(): Promise<void> {
+  oauthUserBusy.value = true;
+  try {
+    await fetch(publicAssetUrl('/api/zhihu/oauth/logout'), {
+      method: 'POST',
+      credentials: 'same-origin',
+      headers: { 'Content-Type': 'application/json' },
+      body: '{}',
+    });
+  } catch {
+    // Clear local badge even if request fails cleanly.
+  } finally {
+    oauthUserBusy.value = false;
+    closeOAuthAccount();
+    if (oauthStatus.value) {
+      oauthStatus.value = {
+        ...oauthStatus.value,
+        authorized: false,
+        profile: null,
+        stateVerified: null,
+        expiresAt: null,
+        error: null,
+      };
+    }
+    wb.pushToast('已退出知乎账号登录', 'info', 2200);
+  }
+}
+
+async function loadOAuthUserData(kind: 'contents' | 'collections'): Promise<void> {
+  if (oauthUserBusy.value) return;
+  oauthUserBusy.value = true;
+  oauthUserHint.value = '';
+  const label = kind === 'contents' ? '我的创作' : '近期收藏';
+  try {
+    const resp = await fetch(publicAssetUrl(`/api/zhihu/oauth/user-data?kind=${kind}&limit=10`), {
+      headers: session.getZhihuHeaders(),
+      credentials: 'same-origin',
+      signal: AbortSignal.timeout(15000),
+    });
+    const json = (await resp.json().catch(() => null)) as
+      | (ZhihuResult & { items?: unknown[]; message?: string; code?: string | number })
+      | null;
+    if (!json) {
+      oauthUserHint.value = '知乎账号接口暂不可用，请稍后重试。';
+      return;
+    }
+    if (!json.ok) {
+      if (json.code === 'LOGIN_REQUIRED') {
+        await fetchOAuthStatus();
+      }
+      oauthUserHint.value = json.message || zhihuError(json.code);
+      return;
+    }
+    const hits = readZhihuHits({ ok: true, items: json.items as ZhihuResult['items'] }, 'search');
+    if (!hits.length) {
+      oauthUserHint.value = `当前知乎账号的「${label}」暂无可显示条目。`;
+      return;
+    }
+    closeOAuthAccount();
+    clearSourceSelection();
+    dailySearch.value = false;
+    lastSearchKeyword.value = `知乎 · ${label}`;
+    rawSearchHits.value = hits;
+    searchJitterMap.value = new Map();
+    searchStatus.value = '';
+    showSearchList.value = true;
+    session.exploreKanshanText.value = `已载入你的知乎「${label}」（${hits.length} 条），点击任意条目即可试听其中音标。`;
+  } catch {
+    oauthUserHint.value = `读取「${label}」失败，请稍后重试。`;
+  } finally {
+    oauthUserBusy.value = false;
+  }
+}
+
+function oauthCallbackErrorMessage(reason: string | null): string {
+  if (reason === 'CODE_MISSING') return '知乎授权回调未携带授权码，请重试登录。';
+  if (reason === 'STATE_MISMATCH') return '知乎登录状态校验未通过，请重新发起登录。';
+  if (reason === 'OAUTH_NOT_CONFIGURED') return '知乎 OAuth 公网回调尚未配置完成。';
+  if (reason === 'TOKEN_EXCHANGE_FAILED') return '知乎授权令牌换取失败，请检查后台回调地址配置后重试。';
+  return '知乎账号登录未完成，请稍后重试。';
+}
+
+async function handleOAuthStartupCheck(): Promise<void> {
+  let outcome: string | null = null;
+  let reason: string | null = null;
+  if (typeof window !== 'undefined' && window.location.search) {
+    const params = new URLSearchParams(window.location.search);
+    outcome = params.get('zhihu_oauth');
+    reason = params.get('reason');
+    if (outcome !== null) {
+      params.delete('zhihu_oauth');
+      params.delete('reason');
+      const nextSearch = params.toString();
+      const cleaned = `${window.location.pathname}${nextSearch ? `?${nextSearch}` : ''}${window.location.hash}`;
+      window.history.replaceState(null, '', cleaned);
+    }
+  }
+  const status = await fetchOAuthStatus();
+  if (outcome === 'ok' && status?.authorized) {
+    const suffix = status.profile?.name ? ` · ${status.profile.name}` : '';
+    wb.pushToast(`已完成知乎账号登录${suffix}`, 'info', 2800);
+    if (status.hasServerAccessSecret && isCuratedSample.value) {
+      const today = new Date();
+      const day = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000;
+      const dailyKeywords = ZHIHU_EXPLORE_KEYWORD_POOL.filter(
+        (word) => !hasBlockedKeyword(word, preferences.value.keywords.blocked),
+      );
+      if (dailyKeywords.length) void runZhihuSearch(dailyKeywords[(day * 17) % dailyKeywords.length], true);
+    }
+  } else if (outcome === 'error') {
+    wb.pushToast(oauthCallbackErrorMessage(reason), 'warning', 3600);
+  }
+}
+
 async function openConnection(): Promise<void> {
   closePreferences();
+  closeOAuthAccount();
   secretDraft.value = accessSecret.value;
   quotaError.value = '';
   credOpen.value = true;
@@ -311,6 +520,7 @@ function toggleConnection(): void {
 function togglePreferences(): void {
   if (preferencesOpen.value) return closePreferences();
   closeConnection();
+  closeOAuthAccount();
   const current = preferences.value;
   authorPrefsDraft.value = { preferred: [...current.preferred], blocked: [...current.blocked] };
   authorEntryInput.value = { preferred: '', blocked: '' };
@@ -387,6 +597,9 @@ async function applyAccessSecret(): Promise<void> {
   }
   if (ok) {
     wb.pushToast('知乎凭据已应用并校验通过', 'info', 2200);
+    if (oauthStatus.value?.authorized && !oauthStatus.value.profile) {
+      void fetchOAuthStatus();
+    }
   }
 }
 
@@ -564,10 +777,11 @@ async function requestZhihu(path: string, body?: object, signal?: AbortSignal): 
   const resp = await fetch(
     publicAssetUrl(path),
     body === undefined
-      ? { headers, signal }
+      ? { headers, credentials: 'same-origin', signal }
       : {
           method: 'POST',
           headers: { ...headers, 'Content-Type': 'application/json' },
+          credentials: 'same-origin',
           body: JSON.stringify(body),
           signal,
         },
@@ -718,9 +932,11 @@ async function runRandomQuestion(): Promise<void> {
     const result = await requestZhihu('/api/zhihu/random', { authors: { preferred, blocked }, keywords }, ctrl.signal);
     if (seq !== sourceSequence || ctrl.signal.aborted) return;
     const hits = hasBlockedKeyword(result.keyword ?? '', preferences.value.keywords.blocked) ? [] : readZhihuHits(result);
-    if (!hits.length && (result.code === 'NO_SECRET' || (!result.ok && __APP_STATIC_WEB__ && !accessSecret.value.trim()))) {
+    if (!hits.length && (result.code === 'NO_SECRET' || (!result.ok && __APP_STATIC_WEB__ && !hasZhihuCredential.value))) {
       applyShowcaseFallback(
-        '当前未填写知乎 Access Secret，已展示内置精选语音学问答供试听对比；点击右上角「连接配置」填入凭据（即将支持知乎 OAuth 一键登录）即可实时随机漫游。',
+        oauthStatus.value?.authorized
+          ? '当前已完成知乎账号登录，可在「连接配置」补充个人 Access Secret 解锁实时漫游，或直接试听内置精选问答。'
+          : '当前未登录或未填写 Access Secret，已展示内置精选语音学问答供试听对比；点击上方「知乎登录」或「连接配置」即可接入真实知乎检索。',
       );
       showSearchList.value = true;
       session.exploreKanshanText.value = '已展示内置精选语音学问答，点击条目或音标即可体验。';
@@ -759,7 +975,7 @@ async function runRandomQuestion(): Promise<void> {
 async function fetchOwnedDetail(source: ZhihuHit): Promise<void> {
   const seq = ++sourceSequence;
   clearDetail();
-  if (!accessSecret.value.trim() || source.type === 'question') {
+  if (!hasZhihuCredential.value || source.type === 'question') {
     sourceMessage.value = '可前往知乎阅读原文。读取平台返回的本人正文需授权。';
     return;
   }
@@ -876,7 +1092,7 @@ async function pickSearchHit(hit: ZhihuHit): Promise<void> {
   activeLiveHit.value = hit;
   showSearchList.value = false;
   if (hit.type === 'question') await loadQuestionAnswers();
-  else if (accessSecret.value.trim()) await fetchOwnedDetail(hit);
+  else if (hasZhihuCredential.value) await fetchOwnedDetail(hit);
 }
 
 function stepAnswer(delta: number): void {
@@ -886,7 +1102,7 @@ function stepAnswer(delta: number): void {
   liveAnswerIndex.value = (liveAnswerIndex.value + delta + total) % total;
   sourceSequence++;
   clearDetail();
-  if (accessSecret.value.trim() && selectedSource.value) void fetchOwnedDetail(selectedSource.value);
+  if (hasZhihuCredential.value && selectedSource.value) void fetchOwnedDetail(selectedSource.value);
 }
 
 // Reader manual annotation & non-intrusive selection toolbar
@@ -1116,7 +1332,7 @@ function onReaderKey(event: KeyboardEvent): void {
     } else if (event.key === '1') {
       activeSlot.value = 'A';
       emit('selectSoundA', mark.ipa, mark.quote);
-    } else if (splitIpaToPhonemes(normalizeSourceIpa(mark.ipa)).length) {
+    } else if (splitIpaToPhonemes(normalizeSourceIpa(stripVoqsTagsForPreview(mark.ipa))).length) {
       emit('selectSoundB', mark.ipa, mark.quote);
     }
   }
@@ -1174,7 +1390,7 @@ async function analyzeSourceSounds(): Promise<void> {
 
 // Click-outside & global Esc handling for popovers and confirmation modal
 function onWindowPointerDown(event: PointerEvent): void {
-  if (!preferencesOpen.value && !credOpen.value) return;
+  if (!preferencesOpen.value && !credOpen.value && !oauthAccountOpen.value) return;
   const target = event.target as Node | null;
   if (target && panelRoot.value?.contains(target)) {
     const insidePop = (target as Element).closest?.('.contest-credential-pop, .search-header-actions');
@@ -1182,6 +1398,7 @@ function onWindowPointerDown(event: PointerEvent): void {
   }
   if (preferencesOpen.value) closePreferences();
   if (credOpen.value) closeConnection();
+  if (oauthAccountOpen.value) closeOAuthAccount();
 }
 
 function onWindowKeydown(event: KeyboardEvent): void {
@@ -1189,6 +1406,9 @@ function onWindowKeydown(event: KeyboardEvent): void {
   if (confirmModelAnalysis.value) {
     event.preventDefault();
     confirmModelAnalysis.value = false;
+  } else if (oauthAccountOpen.value) {
+    event.preventDefault();
+    closeOAuthAccount();
   } else if (credOpen.value) {
     event.preventDefault();
     closeConnection();
@@ -1209,7 +1429,8 @@ onMounted(() => {
   window.addEventListener('pointerdown', onWindowPointerDown);
   window.addEventListener('keydown', onWindowKeydown);
   window.addEventListener('mouseup', onWindowReaderMouseup);
-  if (!accessSecret.value.trim()) {
+  void handleOAuthStartupCheck();
+  if (!hasZhihuCredential.value) {
     applyShowcaseFallback();
     showSearchList.value = false;
     void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
@@ -1229,6 +1450,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('mouseup', onWindowReaderMouseup);
   closePreferences();
   closeConnection();
+  closeOAuthAccount();
   searchAbort?.abort();
   modelRequest?.abort();
 });
@@ -1255,6 +1477,37 @@ defineExpose({
       <span>知乎检索</span>
       <div class="search-header-actions">
         <button
+          v-if="!oauthStatus?.authorized"
+          type="button"
+          class="btn sm primary"
+          data-zhihu-oauth="login"
+          :disabled="oauthLoading"
+          title="使用知乎账号授权登录"
+          @click="startZhihuOAuthLogin"
+        >
+          <IconSvg name="user" :size="11" />
+          <span>知乎登录</span>
+        </button>
+        <button
+          v-else
+          type="button"
+          class="btn sm active zhihu-oauth-trigger"
+          data-zhihu-oauth="account"
+          :aria-expanded="oauthAccountOpen"
+          title="查看知乎账号授权与个人创作、收藏"
+          @click="toggleOAuthAccount"
+        >
+          <img
+            v-if="oauthStatus?.profile?.avatarUrl"
+            :src="oauthStatus.profile.avatarUrl"
+            alt=""
+            class="oauth-avatar"
+            referrerpolicy="no-referrer"
+          />
+          <IconSvg v-else name="user" :size="11" />
+          <span class="oauth-trigger-name">{{ oauthDisplayName }}</span>
+        </button>
+        <button
           type="button"
           class="btn sm"
           :class="{ active: preferencesOpen }"
@@ -1272,6 +1525,71 @@ defineExpose({
         >
           <IconSvg name="key" :size="11" />
           <span>{{ accessSecret.trim() ? '已配凭据' : '连接配置' }}</span>
+        </button>
+      </div>
+    </div>
+
+    <!-- Zhihu OAuth Account Popover -->
+    <div v-if="oauthAccountOpen && oauthStatus?.authorized" class="contest-credential-pop zhihu-oauth-pop">
+      <div class="cred-pop-head">
+        <strong>知乎账号授权</strong>
+        <button type="button" class="btn sm icon-only" aria-label="收起知乎账号信息" @click="closeOAuthAccount">
+          <IconSvg name="close" :size="11" />
+        </button>
+      </div>
+      <div class="oauth-pop-profile">
+        <img
+          v-if="oauthStatus.profile?.avatarUrl"
+          :src="oauthStatus.profile.avatarUrl"
+          alt=""
+          class="oauth-avatar-lg"
+          referrerpolicy="no-referrer"
+        />
+        <div class="oauth-pop-meta">
+          <a
+            v-if="oauthStatus.profile?.url"
+            :href="oauthStatus.profile.url"
+            target="_blank"
+            rel="noopener noreferrer"
+            class="ed-ext-link"
+          >
+            <strong>{{ oauthDisplayName }}</strong>
+            <IconSvg name="external-link" :size="10" />
+          </a>
+          <strong v-else>{{ oauthDisplayName }}</strong>
+          <span v-if="oauthStatus.profile?.headline" class="muted oauth-pop-headline">
+            {{ oauthStatus.profile.headline }}
+          </span>
+          <span v-else class="muted oauth-pop-headline">
+            {{
+              oauthStatus.appId
+                ? `已授权 App ID ${oauthStatus.appId}${oauthStatus.expiresAt ? ' · 有效期内' : ''}`
+                : '已完成知乎 OAuth 账号授权'
+            }}
+          </span>
+        </div>
+      </div>
+      <div class="cred-action-row">
+        <button type="button" class="btn sm" :disabled="oauthUserBusy" @click="loadOAuthUserData('contents')">
+          我的创作
+        </button>
+        <button type="button" class="btn sm" :disabled="oauthUserBusy" @click="loadOAuthUserData('collections')">
+          近期收藏
+        </button>
+        <button type="button" class="btn sm danger" :disabled="oauthUserBusy" @click="logoutZhihuOAuth">
+          退出登录
+        </button>
+      </div>
+      <div v-if="oauthUserHint" class="oauth-hint-box">
+        <p class="author-pref-note muted" role="status">{{ oauthUserHint }}</p>
+        <button
+          v-if="!hasZhihuCredential"
+          type="button"
+          class="btn xs"
+          style="align-self: flex-start"
+          @click="openConnection"
+        >
+          填写 Access Secret
         </button>
       </div>
     </div>
@@ -1428,8 +1746,40 @@ defineExpose({
       </div>
       <p v-else-if="quotaError" class="author-pref-note quota-error" role="status">{{ quotaError }}</p>
 
+      <div class="oauth-connect-row">
+        <div class="oauth-connect-meta">
+          <strong>{{ oauthStatus?.authorized ? `知乎账号 · ${oauthDisplayName}` : '知乎账号 OAuth 登录' }}</strong>
+          <span class="muted">
+            {{
+              oauthStatus?.authorized
+                ? '已登录，可在个人资料面板读取创作与收藏。'
+                : oauthStatus?.configured
+                  ? `已绑定 App ID ${oauthStatus.appId ?? '1143'}，可一键跳转知乎授权。`
+                  : '公网线上版已绑定 App ID 1143 支持一键登录；本地或桌面端可填写下方 Access Secret。'
+            }}
+          </span>
+        </div>
+        <button
+          v-if="!oauthStatus?.authorized"
+          type="button"
+          class="btn sm primary"
+          style="flex: none"
+          @click="startZhihuOAuthLogin"
+        >
+          知乎登录
+        </button>
+        <button
+          v-else
+          type="button"
+          class="btn sm"
+          style="flex: none"
+          @click="logoutZhihuOAuth"
+        >
+          退出登录
+        </button>
+      </div>
       <div class="cred-help-row">
-        <span class="muted">即将支持知乎 OAuth 一键登录，当前可先填个人 Access Secret，或直接试听内置精选问答。</span>
+        <span class="muted">实时检索与个人内容读取还可配合知乎开放平台 Access Secret 使用。</span>
         <a class="ed-ext-link" href="https://developer.zhihu.com/profile" target="_blank" rel="noopener noreferrer">
           <span>个人中心</span>
           <IconSvg name="external-link" :size="10" />
@@ -1514,7 +1864,7 @@ defineExpose({
                 {{ typeLabels[hit.type] }}
                 <template v-if="hit.author"> · {{ hit.author }}</template>
                 <template v-if="hit.voteupCount !== null"> · {{ hit.voteupCount }} 赞</template>
-                <span v-if="hit.type === 'question' && !accessSecret.trim()" class="hit-cred-tag">需凭据读回答</span>
+                <span v-if="hit.type === 'question' && !hasZhihuCredential" class="hit-cred-tag">需凭据读回答</span>
               </span>
             </button>
           </li>
@@ -1545,8 +1895,19 @@ defineExpose({
             </a>
           </div>
           <div v-if="isCuratedSample" class="curated-sample-banner">
-            <IconSvg name="info" :size="12" />
-            <span>未登录内置示例文章 · 方框音标已自动识别；文末未加框裸音标（如 tɕʰy̯ɛn³⁵）从左到右拖选松手即可变按钮播放</span>
+            <span class="curated-sample-lead">
+              <IconSvg name="info" :size="12" />
+              <span>内置示例文章 · 方框音标可点击听音，文末裸音标（如 tɕʰy̯ɛn³⁵）从左到右拖选松手即可变按钮播放</span>
+            </span>
+            <button
+              v-if="!oauthStatus?.authorized"
+              type="button"
+              class="btn xs primary"
+              style="flex: none"
+              @click="startZhihuOAuthLogin"
+            >
+              知乎登录
+            </button>
           </div>
           <div class="q-title selectable">
             {{
@@ -1639,7 +2000,7 @@ defineExpose({
             </button>
           </div>
           <button
-            v-if="!fullSource && selectedSource && selectedSource.type !== 'question' && accessSecret.trim()"
+            v-if="!fullSource && selectedSource && selectedSource.type !== 'question' && hasZhihuCredential"
             type="button"
             class="btn sm read-owned-button"
             :disabled="readingSource"
@@ -1857,6 +2218,80 @@ defineExpose({
   flex-wrap: wrap;
   gap: 5px;
   justify-content: flex-end;
+  align-items: center;
+}
+
+.zhihu-oauth-trigger {
+  gap: 5px;
+}
+
+.oauth-trigger-name {
+  max-width: 84px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oauth-avatar {
+  width: 14px;
+  height: 14px;
+  border-radius: var(--r-pill);
+  object-fit: cover;
+  flex: none;
+}
+
+.oauth-pop-profile {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.oauth-avatar-lg {
+  width: 30px;
+  height: 30px;
+  border-radius: var(--r-pill);
+  object-fit: cover;
+  flex: none;
+  border: 1px solid var(--panel-border);
+}
+
+.oauth-pop-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.oauth-pop-headline {
+  font-size: 0.8125rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.oauth-hint-box {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.oauth-connect-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--panel-border));
+  background: color-mix(in srgb, var(--selected) 42%, var(--panel));
+}
+
+.oauth-connect-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  font-size: 0.8125rem;
 }
 
 .contest-credential-pop {
@@ -2314,7 +2749,8 @@ defineExpose({
 .curated-sample-banner {
   display: flex;
   align-items: center;
-  gap: 6px;
+  justify-content: space-between;
+  gap: 8px;
   padding: 5px 8px;
   border-radius: var(--r-ctrl);
   border: 1px solid color-mix(in srgb, var(--accent) 32%, var(--panel-border));
@@ -2322,6 +2758,14 @@ defineExpose({
   color: var(--text);
   font-size: 0.8125rem;
   line-height: 1.42;
+}
+
+.curated-sample-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  flex: 1;
 }
 
 .ans-quote {
