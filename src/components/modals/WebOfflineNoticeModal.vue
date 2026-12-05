@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue';
 import { APP_BRAND_NAME, APP_REPO_URL } from '@/data/app-branding';
+import { resolveAlternateWebMirror } from '@/data/web-mirrors';
 import { webNoticeSubtitle } from '@vocalcut/edition';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { startupBootCompleted } from '@/data/startup-splash';
@@ -14,6 +15,7 @@ const isPublicWebHost = __APP_STATIC_WEB__;
 const open = ref(false);
 
 const releasesUrl = computed(() => `${APP_REPO_URL}/releases`);
+const alternateMirror = computed(() => resolveAlternateWebMirror());
 const preload = browserModelPreloadState;
 
 const totalMb = computed(() =>
@@ -124,11 +126,14 @@ function dismiss(): void {
           <p class="web-offline-desc">
             音频计算全部在本地浏览器内完成。首次打开会自动同时探测国内镜像与 GitHub CDN 速度并择优下载写入本地缓存，下载完成后点选任意音标即可瞬时发声。
           </p>
+          <p class="web-offline-desc muted">
+            {{ alternateMirror.slowHint }}
+          </p>
           <p v-if="preload.error" class="web-offline-desc web-warn-copy">
             {{ preload.error }}
           </p>
           <p v-else class="web-offline-desc muted">
-            完整版（含 24 kHz Vocoder、Vox2Tract-Lite 反演及个人参考音色提取）也可下载 Windows 桌面版或按 GitHub 说明本地运行。
+            浏览器端已内置同源 24 kHz 神经合成与声道反演；如需免首启下载、原生多线程加速或高频批处理，也可下载 Windows 桌面版或按 GitHub 说明本地运行。
           </p>
 
           <div class="web-offline-actions">
@@ -136,13 +141,21 @@ function dismiss(): void {
               <span>{{ modelReady ? '进入工作台' : '先进入浏览（后台继续下载）' }}</span>
             </button>
             <a
+              :href="alternateMirror.targetUrl"
+              class="btn sm"
+              :title="alternateMirror.slowHint"
+            >
+              <IconSvg name="external-link" :size="12" />
+              <span>切换至{{ alternateMirror.targetLabel }}</span>
+            </a>
+            <a
               :href="releasesUrl"
               target="_blank"
               rel="noopener noreferrer"
               class="btn sm"
             >
               <IconSvg name="download" :size="13" />
-              <span>下载桌面完整版</span>
+              <span>下载桌面版</span>
             </a>
             <a
               :href="APP_REPO_URL"

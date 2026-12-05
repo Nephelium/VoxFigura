@@ -5,6 +5,7 @@ import { backdropArtworkUrl, computeDesktopViewportSize, getSkin, listBackdrops 
 import { paletteShortName } from '@/styles/themes';
 import { sampleArtworkImage, toolbarArtworkTokens, type ArtworkImageColors } from '@/styles/artwork-hue';
 import { APP_REPO_SLUG, APP_REPO_URL, APP_WINDOW_TITLE } from '@/data/app-branding';
+import { resolveAlternateWebMirror } from '@/data/web-mirrors';
 import { describeEngineStatus } from '@/data/engine-status';
 import { activeWorkspaceBackground, activeWorkspaceIcon, loadWorkspaceImages, workspaceIconUrl } from '@/data/workspace-images';
 import { isDesktopWindow, openExternalUrl, setDesktopWindowIcon } from '@/utils/desktop-window';
@@ -85,6 +86,7 @@ const updateDesktop = () => {
   viewport.value = { width: window.innerWidth, height: window.innerHeight };
 };
 const isStaticWebHost = __APP_STATIC_WEB__;
+const alternateWebMirror = computed(() => resolveAlternateWebMirror());
 const desktop = computed(() =>
   computeDesktopViewportSize(
     viewport.value.width,
@@ -510,6 +512,15 @@ watch(
         <span>{{ store.interfaceFonts.value.fontSizePx }}px · {{ Math.round(store.pageScale.value * 100) }}%</span>
         <i class="status-sep" aria-hidden="true" />
         <a
+          v-if="isStaticWebHost"
+          class="status-mirror-link"
+          :href="alternateWebMirror.targetUrl"
+          :title="alternateWebMirror.slowHint"
+          :aria-label="alternateWebMirror.slowHint"
+        >
+          <span>{{ isCompactStatusGithub ? alternateWebMirror.compactStatusLabel : alternateWebMirror.statusLabel }}</span>
+        </a>
+        <a
           class="status-github-link"
           :class="{ 'is-compact': isCompactStatusGithub }"
           :href="APP_REPO_URL"
@@ -758,7 +769,32 @@ watch(
   background: color-mix(in srgb, var(--accent) 20%, var(--ctrl-bg));
 }
 
+.status-mirror-link {
+  display: inline-flex;
+  align-items: center;
+  height: 19px;
+  padding: 0 8px;
+  border-radius: var(--r-pill);
+  border: var(--border-w) solid color-mix(in srgb, var(--accent) 36%, var(--panel-border));
+  background: color-mix(in srgb, var(--accent) 10%, var(--ctrl-bg));
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.79rem;
+  line-height: 1;
+  white-space: nowrap;
+  transition:
+    color var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) var(--ease-out-expo),
+    border-color var(--dur-fast) var(--ease-out-expo);
+}
+
+.status-mirror-link:hover {
+  background: color-mix(in srgb, var(--accent) 18%, var(--panel));
+  border-color: color-mix(in srgb, var(--accent) 56%, var(--panel-border));
+}
+
 .act-github-link:focus-visible,
+.status-mirror-link:focus-visible,
 .status-github-link:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -1px;

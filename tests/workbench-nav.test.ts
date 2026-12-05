@@ -5,7 +5,8 @@ import {
   isWorkbenchNavActive,
   selectWorkbenchNav,
 } from '../src/data/workbench-nav';
-import { useWorkbenchStore } from '../src/stores/workbench';
+import { resolveAlternateWebMirror, GITHUB_PAGES_APP_URL, SERVER_WEB_APP_URL } from '../src/data/web-mirrors';
+import { resolveStartupWorkspace, useWorkbenchStore } from '../src/stores/workbench';
 
 describe('unified workbench navigation', () => {
   it('places arranger above clip immediately below dialect with updated labels and clip icon', () => {
@@ -85,5 +86,33 @@ describe('unified workbench navigation', () => {
     expect(store.navPlacement.value).toBe('top');
     store.setLayoutPrefs({ navPlacement: 'left' });
     expect(store.navPlacement.value).toBe('left');
+  });
+
+  it('defaults static web builds to home unless returning from Zhihu OAuth callback', () => {
+    expect(resolveStartupWorkspace({ staticWeb: true, hasExplore: true, search: '', fallback: 'explore' })).toBe('home');
+    expect(
+      resolveStartupWorkspace({ staticWeb: true, hasExplore: true, search: '?zhihu_oauth=ok', fallback: 'explore' }),
+    ).toBe('explore');
+    expect(
+      resolveStartupWorkspace({
+        staticWeb: true,
+        hasExplore: true,
+        search: '?zhihu_oauth=error&reason=CODE_MISSING',
+        fallback: 'explore',
+      }),
+    ).toBe('explore');
+    expect(resolveStartupWorkspace({ staticWeb: false, hasExplore: true, search: '', fallback: 'explore' })).toBe(
+      'explore',
+    );
+  });
+
+  it('resolves bidirectional mirror switch links between GitHub Pages and the domestic server', () => {
+    const onGithub = resolveAlternateWebMirror('nephelium.github.io');
+    expect(onGithub.currentKind).toBe('github');
+    expect(onGithub.targetUrl).toBe(SERVER_WEB_APP_URL);
+
+    const onServer = resolveAlternateWebMirror('www.phonetictoolbox.com');
+    expect(onServer.currentKind).toBe('server');
+    expect(onServer.targetUrl).toBe(GITHUB_PAGES_APP_URL);
   });
 });

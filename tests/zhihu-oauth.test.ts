@@ -369,4 +369,135 @@ describe('Zhihu Hackathon OAuth routes', () => {
     });
     expect(subresourceLogin.status).toBe(403);
   });
+
+  it('supports limit up to 50, answer_article merged scope, favlists listing, and favlist_contents paging', async () => {
+    process.env.ZHIHU_OAUTH_APP_ID = '1143';
+    process.env.ZHIHU_OAUTH_APP_KEY = 'example_oauth_app_key_value';
+    process.env.ZHIHU_OAUTH_REDIRECT_URI = 'https://www.phonetictoolbox.com/voxfigura/app/api/zhihu/oauth/callback';
+    process.env.ZHIHU_OAUTH_POST_LOGIN_URL = 'https://www.phonetictoolbox.com/voxfigura/app/';
+    const { port } = await startOAuthTestServer();
+
+    const upstreamCalls: string[] = [];
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (input: string | URL) => {
+        const url = String(input);
+        upstreamCalls.push(url);
+        if (url === 'https://openapi.zhihu.com/access_token') {
+          return new Response(JSON.stringify({ access_token: 'oauth_tok_50', expires_in: 3600 }), { status: 200 });
+        }
+        if (url === 'https://openapi.zhihu.com/user') {
+          return new Response(JSON.stringify({ data: { name: '语音研究者' } }), { status: 200 });
+        }
+        if (url.includes('/api/v1/user/contents') && url.includes('ContentType=answer')) {
+          return new Response(
+            JSON.stringify({
+              Code: 0,
+              Data: {
+                Items: [
+                  {
+                    ContentType: 'answer',
+                    Title: '回答一',
+                    Url: 'https://www.zhihu.com/question/1/answer/10',
+                    CreatedAt: 1700000100,
+                    Summary: '回答摘要',
+                  },
+                ],
+                Paging: { IsEnd: false, NextOffset: 50 },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/v1/user/contents') && url.includes('ContentType=article')) {
+          return new Response(
+            JSON.stringify({
+              Code: 0,
+              Data: {
+                Items: [
+                  {
+                    ContentType: 'article',
+                    Title: '文章一',
+                    Url: 'https://zhuanlan.zhihu.com/p/20',
+                    CreatedAt: 1700000200,
+                    Summary: '文章摘要',
+                  },
+                ],
+                Paging: { IsEnd: true, NextOffset: 0 },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/v1/user/favlists')) {
+          return new Response(
+            JSON.stringify({
+              Code: 0,
+              Data: {
+                Items: [{ UrlToken: 987654321, Title: '语音学资料', Description: '实验语音学收藏', IsPublic: true }],
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        if (url.includes('/api/v1/user/favlist_contents')) {
+          return new Response(
+            JSON.stringify({
+              Code: 0,
+              Data: {
+                Items: [
+                  {
+                    ContentType: 'answer',
+                    Title: '收藏夹内回答',
+                    Url: 'https://www.zhihu.com/question/2/answer/30',
+                    Summary: '声道共振峰',
+                  },
+                ],
+                Paging: { IsEnd: false, NextOffset: 50 },
+              },
+            }),
+            { status: 200 },
+          );
+        }
+        return new Response(JSON.stringify({ error: 'unexpected' }), { status: 500 });
+      }),
+    );
+
+    const login = await rawHttp(port, { path: '/api/zhihu/oauth/login' });
+    const pendingCookie = extractCookiePair(login.headers['set-cookie'], 'voxfigura_zhihu_oauth_pending');
+    const cb = await rawHttp(port, {
+      path: '/api/zhihu/oauth/callback?authorization_code=code_50',
+      headers: { Cookie: pendingCookie },
+    });
+    const authCookie = extractCookiePair(cb.headers['set-cookie'], 'voxfigura_zhihu_sid');
+
+    const merged = await rawHttp(port, {
+      path: '/api/zhihu/oauth/user-data?kind=contents&contentType=answer_article&limit=50',
+      headers: { Cookie: authCookie, 'X-Zhihu-Byok-Secret': 'sec_50' },
+    });
+    expect(merged.status).toBe(200);
+    expect(merged.json?.ok).toBe(true);
+    expect(merged.json?.items).toHaveLength(2);
+    expect(merged.json?.items[0]?.Title).toBe('文章一');
+    expect(merged.json?.items[1]?.Title).toBe('回答一');
+    expect(merged.json?.paging).toEqual({ isEnd: false, nextOffset: 50 });
+    expect(upstreamCalls.some((u) => u.includes('ContentType=answer') && u.includes('Limit=50'))).toBe(true);
+    expect(upstreamCalls.some((u) => u.includes('ContentType=article') && u.includes('Limit=50'))).toBe(true);
+
+    const favlists = await rawHttp(port, {
+      path: '/api/zhihu/oauth/user-data?kind=favlists&limit=50',
+      headers: { Cookie: authCookie, 'X-Zhihu-Byok-Secret': 'sec_50' },
+    });
+    expect(favlists.status).toBe(200);
+    expect(favlists.json?.items[0]).toMatchObject({ UrlToken: '987654321', Title: '语音学资料' });
+
+    const favItems = await rawHttp(port, {
+      path: '/api/zhihu/oauth/user-data?kind=favlist_contents&favlistToken=987654321&limit=50',
+      headers: { Cookie: authCookie, 'X-Zhihu-Byok-Secret': 'sec_50' },
+    });
+    expect(favItems.status).toBe(200);
+    expect(favItems.json?.items).toHaveLength(1);
+    expect(favItems.json?.paging).toEqual({ isEnd: false, nextOffset: 50 });
+    expect(upstreamCalls.some((u) => u.includes('FavlistUrlToken=987654321') && u.includes('Limit=50'))).toBe(true);
+  });
 });

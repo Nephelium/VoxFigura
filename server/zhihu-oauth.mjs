@@ -589,6 +589,61 @@ async function fetchZhihuUserEndpoint(endpoint, query, accessSecret, oauthToken,
   return { ok: true, data: json };
 }
 
+const ALLOWED_CONTENT_TYPES = new Set(['all', 'answer', 'article', 'question', 'answer_article']);
+
+function normalizeUserDataItem(raw, kind, entryProfile) {
+  if (!raw || typeof raw !== 'object') return raw;
+  const item = { ...raw };
+  if (kind === 'favlists') {
+    if (item.UrlToken !== undefined && item.UrlToken !== null) {
+      item.UrlToken = String(item.UrlToken).trim();
+    }
+    if (typeof item.Title === 'string') {
+      item.Title = item.Title.trim();
+    }
+    if (typeof item.Description === 'string') {
+      item.Description = item.Description.trim();
+    }
+    return item;
+  }
+  if (item.VoteUpCount === undefined && typeof item.LikeCount === 'number' && Number.isFinite(item.LikeCount)) {
+    item.VoteUpCount = item.LikeCount;
+  }
+  const authorObj = item.Author && typeof item.Author === 'object' ? item.Author : null;
+  if (authorObj) {
+    if (!item.AuthorName && typeof authorObj.Name === 'string' && authorObj.Name.trim()) {
+      item.AuthorName = authorObj.Name.trim().slice(0, 80);
+    }
+    if (!item.AuthorUrlToken && typeof authorObj.UrlToken === 'string' && authorObj.UrlToken.trim()) {
+      item.AuthorUrlToken = authorObj.UrlToken.trim().slice(0, 120);
+    }
+    if (!item.AuthorUrl && typeof authorObj.Url === 'string') {
+      const safeAuthorUrl = sanitizeProfileUrl(authorObj.Url);
+      if (safeAuthorUrl) item.AuthorUrl = safeAuthorUrl;
+    }
+  } else if (kind === 'contents' && entryProfile) {
+    if (!item.AuthorName && entryProfile.name) {
+      item.AuthorName = entryProfile.name;
+    }
+    if (!item.AuthorUrl && entryProfile.url) {
+      item.AuthorUrl = entryProfile.url;
+    }
+  }
+  return item;
+}
+
+function extractPaging(data, offset, limit, itemCount) {
+  const pagingObj = data?.Data?.Paging && typeof data.Data.Paging === 'object' ? data.Data.Paging : null;
+  const isEnd = pagingObj && typeof pagingObj.IsEnd === 'boolean' ? pagingObj.IsEnd : itemCount < limit;
+  const rawNext = Number(pagingObj?.NextOffset);
+  const nextOffset = isEnd
+    ? null
+    : Number.isSafeInteger(rawNext) && rawNext > offset
+      ? rawNext
+      : offset + Math.max(itemCount, limit);
+  return { isEnd, nextOffset };
+}
+
 async function handleOAuthUserData(req, res, urlObj) {
   const kind = String(urlObj.searchParams.get('kind') || '').trim();
   const def = INTERFACE_BY_ID.get(kind);
@@ -610,9 +665,13 @@ async function handleOAuthUserData(req, res, urlObj) {
     });
   }
 
-  const limit = Math.min(20, Math.max(1, Math.trunc(Number(urlObj.searchParams.get('limit'))) || 10));
+  const limit = Math.min(50, Math.max(1, Math.trunc(Number(urlObj.searchParams.get('limit'))) || 50));
   const rawOffset = Number(urlObj.searchParams.get('offset') || 0);
   const offset = Number.isSafeInteger(rawOffset) && rawOffset >= 0 ? rawOffset : 0;
+  const rawContentType = String(urlObj.searchParams.get('contentType') || 'all').trim().toLowerCase();
+  if (kind === 'contents' && !ALLOWED_CONTENT_TYPES.has(rawContentType)) {
+    return sendJson(res, 400, { ok: false, code: 'INVALID_CONTENT_TYPE', message: '不支持的创作内容筛选类型。' });
+  }
 
   const controller = new AbortController();
   res.once('close', () => {
@@ -620,9 +679,60 @@ async function handleOAuthUserData(req, res, urlObj) {
   });
 
   try {
+    const entryProfile = findSession(req)?.profile ?? null;
+
+    if (kind === 'contents' && rawContentType === 'answer_article') {
+      const [ansRes, artRes] = await Promise.all([
+        fetchZhihuUserEndpoint(
+          def.endpoint,
+          { Limit: String(limit), Offset: String(offset), ContentType: 'answer', SortField: 'ts', SortOrder: 'desc' },
+          accessSecret,
+          oauthToken,
+          controller.signal,
+        ),
+        fetchZhihuUserEndpoint(
+          def.endpoint,
+          { Limit: String(limit), Offset: String(offset), ContentType: 'article', SortField: 'ts', SortOrder: 'desc' },
+          accessSecret,
+          oauthToken,
+          controller.signal,
+        ),
+      ]);
+      if (controller.signal.aborted || res.destroyed) return;
+      if (!ansRes.ok && !artRes.ok) {
+        return sendJson(res, 200, ansRes);
+      }
+      const ansItems = ansRes.ok && Array.isArray(ansRes.data?.Data?.Items) ? ansRes.data.Data.Items : [];
+      const artItems = artRes.ok && Array.isArray(artRes.data?.Data?.Items) ? artRes.data.Data.Items : [];
+      const seenUrls = new Set();
+      const merged = [];
+      for (const raw of [...ansItems, ...artItems]) {
+        if (!raw || typeof raw !== 'object') continue;
+        const key = typeof raw.Url === 'string' && raw.Url.trim() ? raw.Url.trim() : '';
+        if (key && seenUrls.has(key)) continue;
+        if (key) seenUrls.add(key);
+        merged.push(raw);
+      }
+      merged.sort((a, b) => (Number(b.CreatedAt) || 0) - (Number(a.CreatedAt) || 0));
+      const items = merged.map((raw) => normalizeUserDataItem(raw, kind, entryProfile));
+      const ansPaging = ansRes.ok ? extractPaging(ansRes.data, offset, limit, ansItems.length) : { isEnd: true, nextOffset: null };
+      const artPaging = artRes.ok ? extractPaging(artRes.data, offset, limit, artItems.length) : { isEnd: true, nextOffset: null };
+      const isEnd = ansPaging.isEnd && artPaging.isEnd;
+      const paging = { isEnd, nextOffset: isEnd ? null : offset + limit };
+      return sendJson(res, 200, {
+        ok: true,
+        kind,
+        contentType: rawContentType,
+        source: 'zhihu-oauth',
+        items,
+        paging,
+        data: { Data: { Items: merged, Paging: { IsEnd: paging.isEnd, NextOffset: paging.nextOffset ?? 0 } } },
+      });
+    }
+
     let query = { Limit: String(limit), Offset: String(offset) };
     if (kind === 'contents') {
-      query = { ...query, ContentType: 'all', SortField: 'ts', SortOrder: 'desc' };
+      query = { ...query, ContentType: rawContentType, SortField: 'ts', SortOrder: 'desc' };
     } else if (kind === 'favlists' || kind === 'collections') {
       query = { Limit: String(limit) };
     } else if (kind === 'favlist_contents') {
@@ -636,7 +746,14 @@ async function handleOAuthUserData(req, res, urlObj) {
         const first = Array.isArray(listRes.data?.Data?.Items) ? listRes.data.Data.Items[0] : null;
         tokenParam = String(first?.UrlToken || '').trim();
         if (!tokenParam) {
-          return sendJson(res, 200, { ok: true, kind, source: 'zhihu-oauth', items: [], data: { Data: { Items: [] } } });
+          return sendJson(res, 200, {
+            ok: true,
+            kind,
+            source: 'zhihu-oauth',
+            items: [],
+            paging: { isEnd: true, nextOffset: null },
+            data: { Data: { Items: [] } },
+          });
         }
       }
       query = { Limit: String(limit), Offset: String(offset), FavlistUrlToken: tokenParam };
@@ -648,42 +765,18 @@ async function handleOAuthUserData(req, res, urlObj) {
       return sendJson(res, 200, result);
     }
     const rawItems = Array.isArray(result.data?.Data?.Items) ? result.data.Data.Items : [];
-    const entryProfile = findSession(req)?.profile ?? null;
-    // Losslessly supplement PascalCase user-API fields (`LikeCount`, `Author.{Name,UrlToken,Url}`)
-    // with the flat aliases expected by the read-only Zhihu hit parser without mutating original keys.
-    const items = rawItems.map((raw) => {
-      if (!raw || typeof raw !== 'object') return raw;
-      const item = { ...raw };
-      if (item.VoteUpCount === undefined && typeof item.LikeCount === 'number' && Number.isFinite(item.LikeCount)) {
-        item.VoteUpCount = item.LikeCount;
-      }
-      const authorObj = item.Author && typeof item.Author === 'object' ? item.Author : null;
-      if (authorObj) {
-        if (!item.AuthorName && typeof authorObj.Name === 'string' && authorObj.Name.trim()) {
-          item.AuthorName = authorObj.Name.trim().slice(0, 80);
-        }
-        if (!item.AuthorUrlToken && typeof authorObj.UrlToken === 'string' && authorObj.UrlToken.trim()) {
-          item.AuthorUrlToken = authorObj.UrlToken.trim().slice(0, 120);
-        }
-        if (!item.AuthorUrl && typeof authorObj.Url === 'string') {
-          const safeAuthorUrl = sanitizeProfileUrl(authorObj.Url);
-          if (safeAuthorUrl) item.AuthorUrl = safeAuthorUrl;
-        }
-      } else if (kind === 'contents' && entryProfile) {
-        if (!item.AuthorName && entryProfile.name) {
-          item.AuthorName = entryProfile.name;
-        }
-        if (!item.AuthorUrl && entryProfile.url) {
-          item.AuthorUrl = entryProfile.url;
-        }
-      }
-      return item;
-    });
+    const items = rawItems.map((raw) => normalizeUserDataItem(raw, kind, entryProfile));
+    const paging =
+      kind === 'collections' || kind === 'favlists'
+        ? { isEnd: true, nextOffset: null }
+        : extractPaging(result.data, offset, limit, rawItems.length);
     return sendJson(res, 200, {
       ok: true,
       kind,
+      ...(kind === 'contents' ? { contentType: rawContentType } : {}),
       source: 'zhihu-oauth',
       items,
+      paging,
       data: result.data,
     });
   } catch {

@@ -850,6 +850,28 @@ function ensureAudioContext(): AudioContext | null {
   return audioCtx;
 }
 
+export function resolveStartupWorkspace(
+  options: {
+    staticWeb?: boolean;
+    hasExplore?: boolean;
+    search?: string;
+    fallback?: WorkspaceId;
+  } = {},
+): WorkspaceId {
+  const staticWeb = options.staticWeb ?? __APP_STATIC_WEB__;
+  const hasExplore = options.hasExplore ?? Boolean(exploreLabel);
+  const fallback = options.fallback ?? initialWorkspace;
+  if (!staticWeb) return fallback;
+  const rawSearch = options.search ?? (typeof window !== 'undefined' ? window.location.search : '');
+  if (hasExplore && rawSearch) {
+    const params = new URLSearchParams(rawSearch);
+    if (params.has('zhihu_oauth')) {
+      return 'explore';
+    }
+  }
+  return 'home';
+}
+
 function createWorkbenchStore(): WorkbenchStore {
   const initialProject = createInitialProject();
   const project = ref<VcProject>(initialProject);
@@ -859,7 +881,7 @@ function createWorkbenchStore(): WorkbenchStore {
   const activeArrangerClipId = ref<string>('clip_arranger_1');
 
   // Workspaces & overlays
-  const activeWorkspace = ref<WorkspaceId>(initialWorkspace);
+  const activeWorkspace = ref<WorkspaceId>(resolveStartupWorkspace());
   const researchTab = ref<ResearchTabId>('main');
   const studioTab = ref<StudioTabId>('stage');
   const activeOverlay = ref<OverlayViewId>('none');

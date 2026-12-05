@@ -99,17 +99,58 @@ function rememberHitOrder(cache: Map<string, string[]>, key: string, ids: string
   cache.set(key, ids);
 }
 
+type OAuthContentScope = 'answer_article' | 'answer' | 'article';
+interface OAuthFavlist {
+  token: string;
+  title: string;
+  description: string;
+  isPublic: boolean;
+}
+interface ActiveOAuthFeed {
+  kind: 'contents' | 'collections' | 'favlist_contents';
+  contentScope: OAuthContentScope;
+  favlistToken?: string;
+  favlistTitle?: string;
+}
+
+const OAUTH_CONTENT_SCOPES: ReadonlyArray<{ id: OAuthContentScope; label: string; shortLabel: string }> = [
+  { id: 'answer_article', label: '回答与文章', shortLabel: '回答+文章' },
+  { id: 'answer', label: '仅回答', shortLabel: '仅回答' },
+  { id: 'article', label: '仅文章', shortLabel: '仅文章' },
+];
+
 const rawSearchHits = ref<ZhihuHit[]>([]);
 const searchJitterMap = ref<Map<string, number>>(new Map());
-const searchHits = computed(() =>
-  rankAndDiversifyZhihuHits(rawSearchHits.value, preferences.value, searchJitterMap.value),
-);
+const activeOAuthFeed = ref<ActiveOAuthFeed | null>(null);
+const oauthFilterQuery = ref('');
+const oauthFeedPaging = ref<{ isEnd: boolean; nextOffset: number | null }>({ isEnd: true, nextOffset: null });
+const searchHits = computed(() => {
+  if (activeOAuthFeed.value) {
+    const q = oauthFilterQuery.value.trim().toLowerCase();
+    if (!q) return rawSearchHits.value;
+    return rawSearchHits.value.filter(
+      (hit) =>
+        hit.title.toLowerCase().includes(q) ||
+        hit.summary.toLowerCase().includes(q) ||
+        (hit.fullSummary?.toLowerCase().includes(q) ?? false) ||
+        hit.author.toLowerCase().includes(q),
+    );
+  }
+  return rankAndDiversifyZhihuHits(rawSearchHits.value, preferences.value, searchJitterMap.value);
+});
 const searchStatus = ref('');
 const showSearchList = ref(false);
 const lastSearchKeyword = ref('');
 const dailySearch = ref(false);
 
+function resetOAuthFeedState(): void {
+  activeOAuthFeed.value = null;
+  oauthFilterQuery.value = '';
+  oauthFeedPaging.value = { isEnd: true, nextOffset: null };
+}
+
 function applyShowcaseFallback(notice?: string): void {
+  resetOAuthFeedState();
   rawSearchHits.value = CURATED_ZHIHU_SHOWCASE;
   searchJitterMap.value = new Map();
   lastSearchKeyword.value = '内置严式 IPA 示例（未登录预览）';
@@ -135,6 +176,10 @@ const oauthAccountOpen = ref(false);
 const oauthLoading = ref(false);
 const oauthUserBusy = ref(false);
 const oauthUserHint = ref('');
+const oauthContentScope = ref<OAuthContentScope>('answer_article');
+const oauthFavlists = ref<OAuthFavlist[]>([]);
+const oauthFavlistsLoaded = ref(false);
+const oauthFavlistsLoading = ref(false);
 const secretDraft = ref(accessSecret.value);
 const secretInput = ref<HTMLInputElement | null>(null);
 const sourceLink = ref('');
@@ -365,6 +410,9 @@ function toggleOAuthAccount(): void {
   closeConnection();
   oauthUserHint.value = '';
   oauthAccountOpen.value = true;
+  if (oauthStatus.value?.authorized && hasZhihuCredential.value && !oauthFavlistsLoaded.value && !oauthFavlistsLoading.value) {
+    void loadOAuthFavlists();
+  }
 }
 
 function startZhihuOAuthLogin(): void {
@@ -398,6 +446,9 @@ async function logoutZhihuOAuth(): Promise<void> {
   } finally {
     oauthUserBusy.value = false;
     closeOAuthAccount();
+    resetOAuthFeedState();
+    oauthFavlists.value = [];
+    oauthFavlistsLoaded.value = false;
     if (oauthStatus.value) {
       oauthStatus.value = {
         ...oauthStatus.value,
@@ -412,22 +463,25 @@ async function logoutZhihuOAuth(): Promise<void> {
   }
 }
 
-async function loadOAuthUserData(kind: 'contents' | 'collections'): Promise<void> {
-  if (oauthUserBusy.value) return;
-  oauthUserBusy.value = true;
+function oauthScopeLabel(scope: OAuthContentScope): string {
+  return OAUTH_CONTENT_SCOPES.find((s) => s.id === scope)?.label ?? '回答与文章';
+}
+
+async function loadOAuthFavlists(force = false): Promise<void> {
+  if (oauthFavlistsLoading.value || (oauthFavlistsLoaded.value && !force)) return;
+  oauthFavlistsLoading.value = true;
   oauthUserHint.value = '';
-  const label = kind === 'contents' ? '我的创作' : '近期收藏';
   try {
-    const resp = await fetch(publicAssetUrl(`/api/zhihu/oauth/user-data?kind=${kind}&limit=10`), {
+    const resp = await fetch(publicAssetUrl('/api/zhihu/oauth/user-data?kind=favlists&limit=50'), {
       headers: session.getZhihuHeaders(),
       credentials: 'same-origin',
       signal: AbortSignal.timeout(15000),
     });
     const json = (await resp.json().catch(() => null)) as
-      | (ZhihuResult & { items?: unknown[]; message?: string; code?: string | number })
+      | (ZhihuResult & { items?: Array<Record<string, unknown>>; message?: string; code?: string | number })
       | null;
     if (!json) {
-      oauthUserHint.value = '知乎账号接口暂不可用，请稍后重试。';
+      oauthUserHint.value = '收藏夹接口暂不可用，请稍后重试。';
       return;
     }
     if (!json.ok) {
@@ -437,25 +491,160 @@ async function loadOAuthUserData(kind: 'contents' | 'collections'): Promise<void
       oauthUserHint.value = json.message || zhihuError(json.code);
       return;
     }
+    const rawList = Array.isArray(json.items) ? json.items : [];
+    const parsed: OAuthFavlist[] = [];
+    const seen = new Set<string>();
+    for (const item of rawList) {
+      if (!item || typeof item !== 'object') continue;
+      const token = String(item.UrlToken ?? item.url_token ?? '').trim();
+      const title = String(item.Title ?? item.title ?? '').trim();
+      if (!token || !title || seen.has(token)) continue;
+      seen.add(token);
+      parsed.push({
+        token,
+        title,
+        description: String(item.Description ?? item.description ?? '').trim(),
+        isPublic: item.IsPublic !== false,
+      });
+    }
+    oauthFavlists.value = parsed;
+    oauthFavlistsLoaded.value = true;
+    if (!parsed.length) {
+      oauthUserHint.value = '当前账号暂无公开收藏夹，可先浏览「近期收藏」。';
+    }
+  } catch {
+    oauthUserHint.value = '读取收藏夹列表失败，请稍后重试。';
+  } finally {
+    oauthFavlistsLoading.value = false;
+  }
+}
+
+async function loadOAuthUserData(
+  kind: 'contents' | 'collections' | 'favlist_contents',
+  opts: { contentScope?: OAuthContentScope; favlistToken?: string; favlistTitle?: string; append?: boolean } = {},
+): Promise<void> {
+  if (oauthUserBusy.value) return;
+  const scope = opts.contentScope ?? oauthContentScope.value;
+  if (kind === 'contents') oauthContentScope.value = scope;
+  const append = Boolean(opts.append);
+  const offset = append ? (oauthFeedPaging.value.nextOffset ?? rawSearchHits.value.length) : 0;
+
+  const label =
+    kind === 'contents'
+      ? `我的创作 · ${oauthScopeLabel(scope)}`
+      : kind === 'favlist_contents'
+        ? `收藏夹 · ${opts.favlistTitle || '默认收藏夹'}`
+        : '近期收藏';
+
+  oauthUserBusy.value = true;
+  oauthUserHint.value = '';
+  try {
+    const params = new URLSearchParams({ kind, limit: '50' });
+    if (offset > 0) params.set('offset', String(offset));
+    if (kind === 'contents') params.set('contentType', scope);
+    if (kind === 'favlist_contents' && opts.favlistToken) params.set('favlistToken', opts.favlistToken);
+
+    const resp = await fetch(publicAssetUrl(`/api/zhihu/oauth/user-data?${params.toString()}`), {
+      headers: session.getZhihuHeaders(),
+      credentials: 'same-origin',
+      signal: AbortSignal.timeout(20000),
+    });
+    const json = (await resp.json().catch(() => null)) as
+      | (ZhihuResult & {
+          items?: unknown[];
+          paging?: { isEnd?: boolean; nextOffset?: number | null };
+          message?: string;
+          code?: string | number;
+        })
+      | null;
+    if (!json) {
+      const msg = '知乎账号接口暂不可用，请稍后重试。';
+      if (append) searchStatus.value = msg;
+      else oauthUserHint.value = msg;
+      return;
+    }
+    if (!json.ok) {
+      if (json.code === 'LOGIN_REQUIRED') {
+        await fetchOAuthStatus();
+      }
+      const msg = json.message || zhihuError(json.code);
+      if (append) searchStatus.value = msg;
+      else oauthUserHint.value = msg;
+      return;
+    }
     const hits = readZhihuHits({ ok: true, items: json.items as ZhihuResult['items'] }, 'search');
+    const nextPaging = {
+      isEnd: Boolean(json.paging?.isEnd ?? true),
+      nextOffset: typeof json.paging?.nextOffset === 'number' ? json.paging.nextOffset : null,
+    };
+
+    if (append) {
+      const existingIds = new Set(rawSearchHits.value.map((h) => h.id));
+      const added = hits.filter((h) => !existingIds.has(h.id));
+      rawSearchHits.value = [...rawSearchHits.value, ...added];
+      oauthFeedPaging.value = added.length > 0 ? nextPaging : { isEnd: true, nextOffset: null };
+      if (!added.length) {
+        wb.pushToast(`「${label}」已全部加载完毕`, 'info', 2000);
+      } else {
+        session.exploreKanshanText.value = `已追加载入 ${added.length} 条（共 ${rawSearchHits.value.length} 条）。`;
+      }
+      return;
+    }
+
     if (!hits.length) {
-      oauthUserHint.value = `当前知乎账号的「${label}」暂无可显示条目。`;
+      const emptyMsg = `当前知乎账号的「${label}」暂无可显示的回答或文章。`;
+      if (activeOAuthFeed.value) {
+        activeOAuthFeed.value = {
+          kind,
+          contentScope: scope,
+          favlistToken: opts.favlistToken,
+          favlistTitle: opts.favlistTitle,
+        };
+        lastSearchKeyword.value = `知乎 · ${label}`;
+        rawSearchHits.value = [];
+        oauthFeedPaging.value = { isEnd: true, nextOffset: null };
+        searchStatus.value = emptyMsg;
+        showSearchList.value = true;
+      } else {
+        oauthUserHint.value = emptyMsg;
+      }
       return;
     }
     closeOAuthAccount();
     clearSourceSelection();
     dailySearch.value = false;
+    activeOAuthFeed.value = {
+      kind,
+      contentScope: scope,
+      favlistToken: opts.favlistToken,
+      favlistTitle: opts.favlistTitle,
+    };
+    oauthFilterQuery.value = '';
+    oauthFeedPaging.value = nextPaging;
     lastSearchKeyword.value = `知乎 · ${label}`;
     rawSearchHits.value = hits;
     searchJitterMap.value = new Map();
     searchStatus.value = '';
     showSearchList.value = true;
-    session.exploreKanshanText.value = `已载入你的知乎「${label}」（${hits.length} 条），点击任意条目即可试听其中音标。`;
+    session.exploreKanshanText.value = `已载入你的知乎「${label}」（${hits.length} 条），可在顶部直接筛选关键词或点击试听其中音标。`;
   } catch {
-    oauthUserHint.value = `读取「${label}」失败，请稍后重试。`;
+    const msg = `读取「${label}」失败，请稍后重试。`;
+    if (append) searchStatus.value = msg;
+    else oauthUserHint.value = msg;
   } finally {
     oauthUserBusy.value = false;
   }
+}
+
+function loadMoreOAuthFeed(): void {
+  const feed = activeOAuthFeed.value;
+  if (!feed || oauthFeedPaging.value.isEnd || oauthUserBusy.value) return;
+  void loadOAuthUserData(feed.kind, {
+    contentScope: feed.contentScope,
+    favlistToken: feed.favlistToken,
+    favlistTitle: feed.favlistTitle,
+    append: true,
+  });
 }
 
 function oauthCallbackErrorMessage(reason: string | null): string {
@@ -841,6 +1030,7 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
   const prevIds = lastSearchOrderByQuery.get(queryKey);
   searchQuery.value = daily ? '' : q;
   dailySearch.value = daily;
+  resetOAuthFeedState();
   searching.value = true;
   clearSourceSelection();
   showSearchList.value = true;
@@ -917,6 +1107,7 @@ async function runRandomQuestion(): Promise<void> {
   searchAbort = ctrl;
 
   searching.value = true;
+  resetOAuthFeedState();
   clearSourceSelection();
   dailySearch.value = false;
   lastSearchKeyword.value = '';
@@ -1568,13 +1759,59 @@ defineExpose({
           </span>
         </div>
       </div>
+      <div class="oauth-pop-section">
+        <span class="oauth-pop-label muted">我的创作（按类型筛选，单次最多 50 条）</span>
+        <div class="cred-action-row">
+          <button
+            v-for="scope in OAUTH_CONTENT_SCOPES"
+            :key="scope.id"
+            type="button"
+            class="btn sm"
+            :class="{ active: activeOAuthFeed?.kind === 'contents' && oauthContentScope === scope.id }"
+            :disabled="oauthUserBusy"
+            @click="loadOAuthUserData('contents', { contentScope: scope.id })"
+          >
+            {{ scope.label }}
+          </button>
+        </div>
+      </div>
+      <div class="oauth-pop-section">
+        <div class="oauth-pop-label-row">
+          <span class="oauth-pop-label muted">我的收藏</span>
+          <button
+            type="button"
+            class="btn xs"
+            :disabled="oauthFavlistsLoading || oauthUserBusy"
+            @click="loadOAuthFavlists(true)"
+          >
+            {{ oauthFavlistsLoading ? '加载中…' : oauthFavlistsLoaded ? '刷新收藏夹' : '选择收藏夹' }}
+          </button>
+        </div>
+        <div class="cred-action-row">
+          <button
+            type="button"
+            class="btn sm"
+            :class="{ active: activeOAuthFeed?.kind === 'collections' }"
+            :disabled="oauthUserBusy"
+            @click="loadOAuthUserData('collections')"
+          >
+            近期收藏
+          </button>
+          <button
+            v-for="fav in oauthFavlists"
+            :key="fav.token"
+            type="button"
+            class="btn sm"
+            :class="{ active: activeOAuthFeed?.kind === 'favlist_contents' && activeOAuthFeed.favlistToken === fav.token }"
+            :disabled="oauthUserBusy"
+            :title="fav.description || fav.title"
+            @click="loadOAuthUserData('favlist_contents', { favlistToken: fav.token, favlistTitle: fav.title })"
+          >
+            {{ fav.title }}
+          </button>
+        </div>
+      </div>
       <div class="cred-action-row">
-        <button type="button" class="btn sm" :disabled="oauthUserBusy" @click="loadOAuthUserData('contents')">
-          我的创作
-        </button>
-        <button type="button" class="btn sm" :disabled="oauthUserBusy" @click="loadOAuthUserData('collections')">
-          近期收藏
-        </button>
         <button type="button" class="btn sm danger" :disabled="oauthUserBusy" @click="logoutZhihuOAuth">
           退出登录
         </button>
@@ -1835,9 +2072,15 @@ defineExpose({
       >
         <div class="hits-bar">
           <strong>{{ lastSearchKeyword || '知乎检索' }}</strong>
-          <span v-if="searchHits.length" class="muted">{{ searchHits.length }} 条结果</span>
+          <span v-if="searchHits.length" class="muted">
+            {{
+              activeOAuthFeed && oauthFilterQuery.trim()
+                ? `${searchHits.length} / ${rawSearchHits.length} 条`
+                : `${searchHits.length} 条结果`
+            }}
+          </span>
           <button
-            v-if="searchHits.length > 1"
+            v-if="!activeOAuthFeed && searchHits.length > 1"
             type="button"
             class="btn xs"
             title="微调当前结果排序顺序"
@@ -1847,8 +2090,78 @@ defineExpose({
             <span>换一换</span>
           </button>
         </div>
+        <div v-if="activeOAuthFeed" class="oauth-feed-controls">
+          <div v-if="activeOAuthFeed.kind === 'contents'" class="seg oauth-scope-seg" role="group" aria-label="我的创作筛选范围">
+            <button
+              v-for="scope in OAUTH_CONTENT_SCOPES"
+              :key="scope.id"
+              type="button"
+              :class="{ active: activeOAuthFeed.contentScope === scope.id }"
+              :disabled="oauthUserBusy"
+              @click="loadOAuthUserData('contents', { contentScope: scope.id })"
+            >
+              {{ scope.shortLabel }}
+            </button>
+          </div>
+          <div v-else class="oauth-fav-bar">
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: activeOAuthFeed.kind === 'collections' }"
+              :disabled="oauthUserBusy"
+              @click="loadOAuthUserData('collections')"
+            >
+              近期收藏
+            </button>
+            <button
+              v-for="fav in oauthFavlists"
+              :key="fav.token"
+              type="button"
+              class="btn xs"
+              :class="{ active: activeOAuthFeed.kind === 'favlist_contents' && activeOAuthFeed.favlistToken === fav.token }"
+              :disabled="oauthUserBusy"
+              :title="fav.description || fav.title"
+              @click="loadOAuthUserData('favlist_contents', { favlistToken: fav.token, favlistTitle: fav.title })"
+            >
+              {{ fav.title }}
+            </button>
+            <button
+              v-if="!oauthFavlistsLoaded"
+              type="button"
+              class="btn xs"
+              :disabled="oauthFavlistsLoading"
+              @click="loadOAuthFavlists(true)"
+            >
+              {{ oauthFavlistsLoading ? '加载收藏夹…' : '选择收藏夹' }}
+            </button>
+          </div>
+          <div class="oauth-local-filter">
+            <input
+              v-model="oauthFilterQuery"
+              type="text"
+              class="inp"
+              aria-label="在当前个人列表中筛选关键词"
+              :placeholder="`在已载入的 ${rawSearchHits.length} 条中筛选标题或正文…`"
+            />
+            <button
+              v-if="oauthFilterQuery"
+              type="button"
+              class="btn xs icon-only"
+              aria-label="清空列表筛选词"
+              @click="oauthFilterQuery = ''"
+            >
+              <IconSvg name="close" :size="10" />
+            </button>
+          </div>
+        </div>
         <p v-if="searchStatus" class="search-status muted" role="status">{{ searchStatus }}</p>
-        <p v-else-if="!searchHits.length" class="search-status muted" role="status">没有符合当前个人偏好的结果。</p>
+        <p v-else-if="!searchHits.length" class="search-status muted" role="status">
+          {{
+            activeOAuthFeed && oauthFilterQuery.trim()
+              ? '当前已载入的条目中没有匹配该关键词的内容（可清空筛选词或点击下方「加载更多」继续翻页）。'
+              : '没有符合当前个人偏好的结果。'
+          }}
+        </p>
         <ul v-if="searchHits.length" class="hits-list">
           <li v-for="hit in searchHits" :key="hit.id">
             <button
@@ -1868,6 +2181,15 @@ defineExpose({
             </button>
           </li>
         </ul>
+        <button
+          v-if="activeOAuthFeed && !oauthFeedPaging.isEnd && oauthFeedPaging.nextOffset !== null"
+          type="button"
+          class="btn sm oauth-load-more"
+          :disabled="oauthUserBusy"
+          @click="loadMoreOAuthFeed"
+        >
+          {{ oauthUserBusy ? '加载更多中…' : `加载更多（当前已载入 ${rawSearchHits.length} 条）` }}
+        </button>
       </section>
 
       <!-- Article / Answer Reader View -->
@@ -2269,6 +2591,55 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 5px;
+}
+
+.oauth-pop-section {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.oauth-pop-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.oauth-pop-label {
+  font-size: 0.78rem;
+}
+
+.oauth-feed-controls {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.oauth-scope-seg {
+  align-self: flex-start;
+}
+
+.oauth-fav-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.oauth-local-filter {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.oauth-local-filter .inp {
+  flex: 1;
+  min-width: 0;
+}
+
+.oauth-load-more {
+  align-self: center;
+  margin-top: 4px;
 }
 
 .oauth-connect-row {

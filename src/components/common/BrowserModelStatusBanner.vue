@@ -1,6 +1,11 @@
 <script setup lang="ts">
+import { computed } from 'vue';
 import IconSvg from './IconSvg.vue';
 import { browserModelStatusSummary, isBrowserModelBusy } from '@/data/browser-model-activity';
+import { resolveAlternateWebMirror } from '@/data/web-mirrors';
+
+const isStaticWebHost = __APP_STATIC_WEB__;
+const alternateMirror = computed(() => resolveAlternateWebMirror());
 </script>
 
 <template>
@@ -36,7 +41,17 @@ import { browserModelStatusSummary, isBrowserModelBusy } from '@/data/browser-mo
             "
           />
         </div>
-        <p class="bm-banner-detail muted">{{ browserModelStatusSummary.detail }}</p>
+        <div class="bm-banner-foot">
+          <p class="bm-banner-detail muted">{{ browserModelStatusSummary.detail }}</p>
+          <a
+            v-if="isStaticWebHost"
+            class="bm-mirror-link"
+            :href="alternateMirror.targetUrl"
+            :title="alternateMirror.slowHint"
+          >
+            {{ alternateMirror.statusLabel }}
+          </a>
+        </div>
       </div>
     </div>
   </Teleport>
@@ -135,10 +150,30 @@ import { browserModelStatusSummary, isBrowserModelBusy } from '@/data/browser-mo
   animation: bm-slide 1.2s ease-in-out infinite;
 }
 
+.bm-banner-foot {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 .bm-banner-detail {
   margin: 0;
   font-size: 0.791667rem;
   line-height: 1.35;
+}
+
+.bm-mirror-link {
+  font-size: 0.791667rem;
+  line-height: 1.35;
+  color: var(--accent);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.bm-mirror-link:hover {
+  text-decoration: underline;
 }
 
 @keyframes bm-spin {
