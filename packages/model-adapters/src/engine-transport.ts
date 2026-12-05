@@ -93,6 +93,8 @@ export interface DenseSynthesisRequest {
   pressure_pa: number[];
   tract_frames: number[][];   // N x 19
   glottis_frames?: number[][]; // N x 8 optional [xb, xt, ca, lag, ra, ps, fl, shim]
+  voqs_m33_source14_50hz?: Array<number[] | null>; // optional 50 Hz native M33 14-dim VoQS overrides
+  voqs_hy_delta_50hz?: number[]; // optional 50 Hz hyoid-height delta (cm) coupled with L̝ / L̞
   lip_width_frames?: number[];
   larynx_height_frames?: number[];
   shimmer?: number;

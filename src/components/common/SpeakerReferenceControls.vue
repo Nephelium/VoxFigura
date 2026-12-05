@@ -4,7 +4,7 @@ import IconSvg from './IconSvg.vue';
 import SpeakerReferenceSelect from './SpeakerReferenceSelect.vue';
 import {
   isBuiltinSpeakerReferenceId, renameSpeakerReference, speakerReferenceAudio, speakerReferenceBusy,
-  speakerReferenceId, speakerReferenceName, uploadSpeakerReference,
+  speakerReferenceId, speakerReferenceName, speakerReferenceSupportsCustom, uploadSpeakerReference,
 } from '@/data/synthesis-speaker';
 import { useWorkbenchStore } from '@/stores/workbench';
 
@@ -54,21 +54,23 @@ async function saveName() {
   <div class="speaker-reference-controls">
     <div v-if="!renaming" class="speaker-reference-actions">
       <SpeakerReferenceSelect class="reference-select" />
-      <input ref="fileInput" type="file" accept=".wav,audio/wav,audio/x-wav" hidden @change="upload" />
-      <button type="button" class="btn sm primary" :disabled="speakerReferenceBusy" @click="fileInput?.click()">
-        <IconSvg name="upload" :size="13" />{{ uploading ? '正在处理 WAV…' : '上传 WAV 提取声纹' }}
-      </button>
-      <button
-        v-if="speakerReferenceAudio && !isBuiltinSpeakerReferenceId(speakerReferenceId)"
-        type="button"
-        class="btn sm icon-only"
-        :disabled="speakerReferenceBusy"
-        title="重命名当前声纹"
-        aria-label="重命名当前声纹"
-        @click="startRename"
-      >
-        <IconSvg name="type" :size="13" />
-      </button>
+      <template v-if="speakerReferenceSupportsCustom">
+        <input ref="fileInput" type="file" accept=".wav,audio/wav,audio/x-wav" hidden @change="upload" />
+        <button type="button" class="btn sm primary" :disabled="speakerReferenceBusy" @click="fileInput?.click()">
+          <IconSvg name="upload" :size="13" />{{ uploading ? '正在处理 WAV…' : '上传 WAV 提取声纹' }}
+        </button>
+        <button
+          v-if="speakerReferenceAudio && !isBuiltinSpeakerReferenceId(speakerReferenceId)"
+          type="button"
+          class="btn sm icon-only"
+          :disabled="speakerReferenceBusy"
+          title="重命名当前声纹"
+          aria-label="重命名当前声纹"
+          @click="startRename"
+        >
+          <IconSvg name="type" :size="13" />
+        </button>
+      </template>
     </div>
     <form v-else class="speaker-reference-actions" @submit.prevent="saveName" @keydown.esc.stop.prevent="renaming = false">
       <input ref="nameInput" v-model="name" class="inp reference-name" aria-label="声纹名称" required />

@@ -4,15 +4,25 @@ import { APP_BRAND_NAME, APP_REPO_URL } from '@/data/app-branding';
 import { webNoticeSubtitle } from '@vocalcut/edition';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { startupBootCompleted } from '@/data/startup-splash';
+import { browserModelPreloadState, isBrowserModelBusy } from '@/data/browser-model-activity';
 import IconSvg from '@/components/common/IconSvg.vue';
 
-const SESSION_DISMISS_KEY = 'vf.webOfflineNotice.dismissed.v1';
+const SESSION_DISMISS_KEY = 'vf.webOfflineNotice.dismissed.v2';
 
 const emit = defineEmits<{ visibility: [value: boolean] }>();
 const isPublicWebHost = __APP_STATIC_WEB__;
 const open = ref(false);
 
 const releasesUrl = computed(() => `${APP_REPO_URL}/releases`);
+const preload = browserModelPreloadState;
+
+const totalMb = computed(() =>
+  preload.value.totalBytes > 0 ? `${(preload.value.totalBytes / 1048576).toFixed(1)} MiB` : '检测中…',
+);
+const loadedMb = computed(() =>
+  preload.value.planned ? `${(preload.value.loadedBytes / 1048576).toFixed(1)} MiB` : '0.0 MiB',
+);
+const modelReady = computed(() => preload.value.ready || (!isBrowserModelBusy.value && preload.value.pct === 100));
 
 function checkShouldOpen(): void {
   if (!isPublicWebHost) return;
@@ -21,14 +31,23 @@ function checkShouldOpen(): void {
   } catch {
     // ignore storage errors
   }
+  if (preload.value.planned && preload.value.allInitiallyCached) return;
   open.value = true;
   emit('visibility', true);
 }
 
 watch(
-  startupBootCompleted,
-  (done) => {
-    if (done) checkShouldOpen();
+  [startupBootCompleted, () => preload.value.planned, () => preload.value.allInitiallyCached],
+  ([done, planned, allCached]) => {
+    if (!done) return;
+    if (planned && allCached) {
+      if (open.value) {
+        open.value = false;
+        emit('visibility', false);
+      }
+      return;
+    }
+    checkShouldOpen();
   },
   { immediate: true },
 );
@@ -51,7 +70,7 @@ function dismiss(): void {
       class="export-modal-mask"
       role="dialog"
       aria-modal="true"
-      aria-label="网页版功能说明"
+      aria-label="模型预加载与网页版说明"
       @click.self="dismiss"
     >
       <div class="export-modal-card web-offline-card">
@@ -66,17 +85,55 @@ function dismiss(): void {
         </div>
 
         <div class="p-body web-offline-body">
-          <h3 class="web-offline-title">声音在自己的浏览器里计算</h3>
+          <div class="web-preload-header">
+            <h3 class="web-offline-title">
+              {{ modelReady ? '浏览器端语音模型已准备就绪' : '正在双路拉取浏览器端语音模型' }}
+            </h3>
+            <span class="tree-tag mono web-route-tag">
+              {{ preload.mirrorLabel }}
+            </span>
+          </div>
+
+          <div class="web-progress-track" aria-hidden="true">
+            <div
+              class="web-progress-fill"
+              :class="{ 'is-indeterminate': !preload.planned }"
+              :style="preload.pct !== null ? { width: `${preload.pct}%` } : undefined"
+            />
+          </div>
+
+          <div class="web-stats-grid mono">
+            <div class="web-stat-cell">
+              <span class="muted">模型总计</span>
+              <strong>{{ totalMb }}</strong>
+            </div>
+            <div class="web-stat-cell">
+              <span class="muted">已缓存</span>
+              <strong>{{ loadedMb }}</strong>
+            </div>
+            <div class="web-stat-cell">
+              <span class="muted">实时网速</span>
+              <strong>{{ preload.speedLabel }}</strong>
+            </div>
+            <div class="web-stat-cell">
+              <span class="muted">预计剩余</span>
+              <strong>{{ preload.etaLabel }}</strong>
+            </div>
+          </div>
+
           <p class="web-offline-desc">
-            打开网页后会在后台下载并准备本站提供的合成模型，可直接进入工作台输入文本。其他模型在使用时加载。设置中的浏览器模型列表显示下载大小及缓存状态。
+            音频计算全部在本地浏览器内完成。首次打开会自动同时探测国内镜像与 GitHub CDN 速度并择优下载写入本地缓存，下载完成后点选任意音标即可瞬时发声。
           </p>
-          <p class="web-offline-desc muted">
-            VTL 声道几何与物理发声在浏览器中计算。不同站点提供的神经模型和音色可能不同，MP4/GIF 编码仍使用桌面引擎。
+          <p v-if="preload.error" class="web-offline-desc web-warn-copy">
+            {{ preload.error }}
+          </p>
+          <p v-else class="web-offline-desc muted">
+            完整版（含 24 kHz Vocoder、Vox2Tract-Lite 反演及个人参考音色提取）也可下载 Windows 桌面版或按 GitHub 说明本地运行。
           </p>
 
           <div class="web-offline-actions">
             <button type="button" class="btn sm primary" @click="dismiss">
-              <span>进入网页版</span>
+              <span>{{ modelReady ? '进入工作台' : '先进入浏览（后台继续下载）' }}</span>
             </button>
             <a
               :href="releasesUrl"
@@ -85,7 +142,7 @@ function dismiss(): void {
               class="btn sm"
             >
               <IconSvg name="download" :size="13" />
-              <span>前往下载离线应用</span>
+              <span>下载桌面完整版</span>
             </a>
             <a
               :href="APP_REPO_URL"
@@ -94,9 +151,8 @@ function dismiss(): void {
               class="btn sm"
             >
               <IconSvg name="external-link" :size="12" />
-              <span>查看 GitHub 项目与本地运行说明</span>
+              <span>GitHub 仓库</span>
             </a>
-
           </div>
         </div>
       </div>
@@ -106,7 +162,7 @@ function dismiss(): void {
 
 <style scoped>
 .web-offline-card {
-  width: 540px;
+  width: 560px;
   max-width: 94vw;
   height: auto;
   max-height: 90vh;
@@ -126,7 +182,15 @@ function dismiss(): void {
   padding: 18px 20px 20px;
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  gap: 11px;
+}
+
+.web-preload-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
 }
 
 .web-offline-title {
@@ -136,15 +200,75 @@ function dismiss(): void {
   color: var(--text);
 }
 
+.web-route-tag {
+  font-size: 0.791667rem;
+  color: var(--accent);
+  border-color: color-mix(in srgb, var(--accent) 42%, var(--border));
+  background: color-mix(in srgb, var(--accent) 10%, transparent);
+}
+
+.web-progress-track {
+  width: 100%;
+  height: 7px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  overflow: hidden;
+}
+
+.web-progress-fill {
+  height: 100%;
+  border-radius: var(--r-pill);
+  background: var(--accent);
+  transition: width var(--dur-fast) var(--ease-out-expo);
+}
+
+.web-progress-fill.is-indeterminate {
+  width: 38%;
+  animation: web-preload-slide 1.2s ease-in-out infinite;
+}
+
+.web-stats-grid {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 8px;
+  padding: 9px 11px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) solid var(--panel-border);
+  background: color-mix(in srgb, var(--sidebar) 64%, var(--panel));
+}
+
+.web-stat-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.web-stat-cell span {
+  font-size: 0.78rem;
+}
+
+.web-stat-cell strong {
+  font-size: 0.92rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .web-offline-desc {
   margin: 0;
   font-size: 0.92rem;
-  line-height: 1.64;
+  line-height: 1.62;
   color: var(--text);
 }
 
+.web-warn-copy {
+  color: var(--warning);
+}
+
 .web-offline-actions {
-  margin-top: 8px;
+  margin-top: 4px;
   display: flex;
   align-items: center;
   gap: 8px;
@@ -153,5 +277,20 @@ function dismiss(): void {
 
 .web-offline-actions a.btn {
   text-decoration: none;
+}
+
+@keyframes web-preload-slide {
+  0% {
+    transform: translateX(-110%);
+  }
+  100% {
+    transform: translateX(270%);
+  }
+}
+
+@media (max-width: 520px) {
+  .web-stats-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 </style>

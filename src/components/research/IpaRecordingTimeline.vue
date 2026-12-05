@@ -6,6 +6,7 @@ import { IpaRecordingAnalysisRunner, type RecordingAnalysis } from './ipa-record
 const props = defineProps<{
   hasAudio: boolean;
   personal?: boolean;
+  synthesizedTrill?: boolean;
   file?: Blob;
   mediaLoading: boolean;
   title?: string;
@@ -133,8 +134,8 @@ const statusLineText = computed(() => {
   if (!props.hasAudio) return '暂无实录参考音频 · 悬停或点击有实录的音标可即时检视波形与语谱图';
   if (loading.value || props.mediaLoading) return '正在解码实录音频并计算 Hann 窗语谱图…';
   if (failed.value) return '当前录音波形与语谱分析未完成';
-  if (!props.hasTrajectory) return '点击「原录音」直接播放或暂停（此条目无反演声道轨迹，支持原音试听与定位）';
-  return '点击「原录音 / 重建音」直接播放或暂停 · 在波形或语谱图上拖拽可逐帧定位';
+  if (!props.hasTrajectory) return `点击「${props.synthesizedTrill ? '合成示范音' : '原录音'}」直接播放或暂停（此条目无反演声道轨迹，支持试听与定位）`;
+  return `点击「${props.synthesizedTrill ? '合成示范音' : '原录音'}」直接播放或暂停 · 在波形或语谱图上拖拽可逐帧定位`;
 });
 
 const analysisRunner = new IpaRecordingAnalysisRunner();
@@ -270,22 +271,11 @@ onBeforeUnmount(() => {
           :disabled="!hasAudio"
           :aria-pressed="source === 'audio'"
           :class="{ active: hasAudio && source === 'audio' }"
-          :title="playing && source === 'audio' ? '点击暂停播放' : `点击直接播放${personal ? '个人录音' : '原录音'}`"
+          :title="playing && source === 'audio' ? '点击暂停播放' : `点击直接播放${personal ? '个人录音' : synthesizedTrill ? '合成示范音' : '原录音'}`"
           @click="emit('source', 'audio')"
         >
           <IconSvg :name="playing && source === 'audio' ? 'stop' : 'play'" :size="10" />
-          <span>{{ personal ? '个人录音' : '原录音' }}</span>
-        </button>
-        <button
-          type="button"
-          :disabled="!canReconstruct"
-          :aria-pressed="source === 'reconstruction'"
-          :class="{ active: canReconstruct && source === 'reconstruction' }"
-          :title="playing && source === 'reconstruction' ? '点击暂停播放' : `点击直接播放${canRevision ? '原重建' : '重建音'}`"
-          @click="emit('source', 'reconstruction')"
-        >
-          <IconSvg :name="playing && source === 'reconstruction' ? 'stop' : 'play'" :size="10" />
-          <span>{{ canRevision ? '原重建' : '重建音' }}</span>
+          <span>{{ personal ? '个人录音' : synthesizedTrill ? '合成示范音' : '原录音' }}</span>
         </button>
         <button
           v-if="canRevision"

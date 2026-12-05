@@ -48,6 +48,12 @@ async function downloadCurrent() {
 
 async function libraryRequest(start: boolean, version: number) {
   clearTimeout(timer);
+  if (__APP_STATIC_WEB__) {
+    status.value = 'idle';
+    libraryBusy.value = false;
+    if (start) libraryMessage.value = '在线体验版暂不支持服务端全库打包，请使用 Windows 桌面版或下载单条录音';
+    return;
+  }
   const reportError = start || status.value === 'building';
   libraryBusy.value = true;
   try {

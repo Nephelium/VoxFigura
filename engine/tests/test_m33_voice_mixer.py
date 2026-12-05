@@ -170,6 +170,57 @@ class M33VoiceMixerTest(unittest.TestCase):
         extracted = extract_m33_source14_from_phys(out_p, f0)
         self.assertEqual(len(extracted["source14_phys_pa"]), 14)
 
+    def test_voqs_recordings_and_m33_presets_parity_and_validation(self):
+        from validation import validate_voqs_hy_delta_50hz, validate_voqs_m33_source14_50hz
+
+        presets = load_m33_builtin_presets()
+        # Monotonic breathy/whispery aspiration & chink area ordering on calibrated V5 presets
+        self.assertLess(presets["modal"]["source14_params"]["ASP_G"], 0.05)
+        self.assertLess(presets["pressed"]["source14_params"]["ASP_G"], 0.05)
+        self.assertGreater(presets["breathy"]["source14_params"]["ASP_G"], 0.50)
+        self.assertGreater(
+            presets["whispery"]["source14_params"]["ASP_G"],
+            presets["breathy"]["source14_params"]["ASP_G"],
+        )
+        self.assertGreater(
+            presets["pressed"]["source14_params"]["SKEW"],
+            presets["modal"]["source14_params"]["SKEW"],
+        )
+
+        # Every profile in src/data/voqs-recordings.json must match engine/m33_voqs_presets.json
+        voqs_json = json.loads((ENGINE.parent / "src/data/voqs-recordings.json").read_text(encoding="utf-8"))
+        sym_to_key = {
+            "V": "modal", "V͈": "pressed", "V̤": "breathy", "Ṿ": "whispery", "W": "whisper",
+            "V̰": "creaky", "C": "creak", "V̰̣": "whispery_creaky",
+            "F": "falsetto", "F̣": "whispery_falsetto", "F̰": "creaky_falsetto", "F̰̣": "whispery_creaky_falsetto",
+            "L̝": "raised_larynx", "L̞": "lowered_larynx",
+        }
+        for prof in voqs_json:
+            pid = sym_to_key[prof["symbol"]]
+            vec = prof.get("m33_source14")
+            self.assertIsNotNone(vec, f"Missing m33_source14 on {prof['symbol']}")
+            self.assertEqual(len(vec), 14)
+            for a, b in zip(vec, presets[pid]["source14_phys_pa"]):
+                self.assertAlmostEqual(float(a), float(b), places=3, msg=f"Mismatch on {pid}")
+
+        # Strict validation rejects out-of-range native 50 Hz VoQS source14 overrides
+        breathy_vec = presets["breathy"]["source14_phys_pa"]
+        arr, mask, err = validate_voqs_m33_source14_50hz([None, breathy_vec, None], 3)
+        self.assertIsNone(err)
+        self.assertEqual(mask.tolist(), [False, True, False])
+        self.assertAlmostEqual(float(arr[1, 10]), float(breathy_vec[10]), places=4)
+
+        bad_vec = list(breathy_vec)
+        bad_vec[10] = 1.5  # ASP_G > 1.0
+        _, _, err_bad = validate_voqs_m33_source14_50hz([bad_vec], 1)
+        self.assertEqual(err_bad["error"]["code"], "out_of_range")
+
+        hy_arr, hy_err = validate_voqs_hy_delta_50hz([0.0, 0.65, -0.65], 3)
+        self.assertIsNone(hy_err)
+        self.assertAlmostEqual(float(hy_arr[1]), 0.65, places=3)
+        _, hy_bad = validate_voqs_hy_delta_50hz([2.5], 1)
+        self.assertEqual(hy_bad["error"]["code"], "out_of_range")
+
 
 if __name__ == "__main__":
     unittest.main()

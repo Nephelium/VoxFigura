@@ -11,6 +11,8 @@ export interface VoqsTake {
   tagged: boolean;
   candidate_frames: number;
   glottis: GlottisM27Params;
+  /** Native 14-dim M33 phonation vector [PR(Pa), XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM, LH]. */
+  m33_source14?: readonly number[];
 }
 
 export interface VoqsProfile {
@@ -20,6 +22,10 @@ export interface VoqsProfile {
   group_label: string;
   legacy: PhonationRegime;
   takes: VoqsTake[];
+  /** Native 14-dim M33 phonation vector calibrated for Tract2Vox-Lite V5-Hybrid-TD-FIR. */
+  m33_source14?: readonly number[];
+  /** Optional hyoid-height delta (cm) coupled with independent larynx height LH for L̝ / L̞. */
+  hy_delta_cm?: number;
 }
 
 export interface VoqsGroup {
@@ -46,6 +52,7 @@ const VOICELESS_SYNTHESIS_PROFILE: VoqsProfile = {
   group: 'closure',
   group_label: '声门压紧、周期振动与漏气',
   legacy: 'whisper',
+  m33_source14: [480, 0.175, 0.175, 0.125, 1.22, -0.06, 0, 0, 0, 0, 0.08, -0.16, 0, 0],
   takes: [
     {
       id: 'preset-voiceless',
@@ -56,16 +63,17 @@ const VOICELESS_SYNTHESIS_PROFILE: VoqsProfile = {
       candidate_frames: 1,
       glottis: {
         f0_hz: 165,
-        pr_pa: 520,
-        xb_cm: 0.22,
-        xt_cm: 0.22,
-        ca_cm2: 0.14,
+        pr_pa: 480,
+        xb_cm: 0.175,
+        xt_cm: 0.175,
+        ca_cm2: 0.125,
         lag_rad: 1.22,
         ra: 0,
-        ps: 0.5,
+        ps: 0.0,
         fl: 0,
         shim: 0,
       },
+      m33_source14: [480, 0.175, 0.175, 0.125, 1.22, -0.06, 0, 0, 0, 0, 0.08, -0.16, 0, 0],
     },
   ],
 };
@@ -127,3 +135,61 @@ Pick<PhonationAnchor, 'regime' | 'blend' | 'glottis' | 'voqs' | 'larynx_height_c
 }
 
 export const voqsAudioUrl = (take: VoqsTake) => ipaReferenceUrl(take.id, 'audio', synthesisGainMode.value);
+
+const MODAL_M33_SOURCE14: readonly number[] =
+  voqsProfile('V')?.m33_source14 ??
+  [1020, 0.037, 0.036, 0.013, 1.36, 0.93, 7.0, 0.0, 0.22, 0.015, 0.01, 0.06, 0.8, 0.05];
+
+export interface ResolvedVoqsM33Source {
+  source14: number[];
+  hyDeltaCm: number;
+  isVoicelessTarget: boolean;
+}
+
+/**
+ * Resolve native 14-dim M33 phonation vector [PR(Pa), XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM, LH]
+ * and optional coupled hyoid-height delta for any timeline PhonationAnchor (including degree blends 1/2/3 and L̝/L̞).
+ */
+export function resolveAnchorM33Source14(
+  anchor: Pick<PhonationAnchor, 'regime' | 'blend' | 'voqs' | 'larynx_height_cm'> | undefined,
+): ResolvedVoqsM33Source | null {
+  if (!anchor) return null;
+  const sym = anchor.voqs?.symbol ? voqsProfile(anchor.voqs.symbol)?.symbol : undefined;
+  const profile = (sym ? voqsProfile(sym) : undefined) ?? voqsProfile(legacyVoqs[anchor.regime]);
+  const target14 = profile?.m33_source14;
+  if (!target14 || target14.length !== 14) return null;
+
+  const blend = Math.max(0, Math.min(1, Number.isFinite(anchor.blend) ? anchor.blend : 1));
+  const isModalOnly = profile.symbol === 'V' && !(anchor.larynx_height_cm !== undefined && Math.abs(anchor.larynx_height_cm) > 1e-4);
+  if (isModalOnly) return null;
+
+  const isHeightOnly = profile.group === 'height';
+  const source14 = target14.map((val, i) =>
+    isHeightOnly ? val : MODAL_M33_SOURCE14[i] + (val - MODAL_M33_SOURCE14[i]) * blend,
+  );
+
+  let hyDeltaCm = 0;
+  if (anchor.larynx_height_cm !== undefined && Number.isFinite(anchor.larynx_height_cm) && Math.abs(anchor.larynx_height_cm) > 1e-4) {
+    const lh = Math.max(-1, Math.min(1, anchor.larynx_height_cm));
+    source14[13] = lh;
+    const heightProf = voqsProfile(lh > 0 ? 'L̝' : 'L̞');
+    const nominalLh = heightProf?.m33_source14?.[13] ?? (lh > 0 ? 0.78 : -0.75);
+    const nominalHy = heightProf?.hy_delta_cm ?? (lh > 0 ? 0.65 : -0.65);
+    hyDeltaCm = Math.max(-0.9, Math.min(0.9, (lh / (Math.abs(nominalLh) > 1e-3 ? Math.abs(nominalLh) : 0.75)) * Math.abs(nominalHy)));
+  } else if (profile.hy_delta_cm !== undefined) {
+    hyDeltaCm = profile.hy_delta_cm * blend;
+  }
+
+  // Only pure voiceless targets (W / V̥ with RA <= 0) deactivate voicing on all non-rest speech frames;
+  // whispery voice (Ṿ, RA=0.062) remains voiced on vowels while leaving voiceless obstruents untouched.
+  const isVoicelessTarget = target14[5] <= 0.0 && profile.legacy === 'whisper';
+  if (isVoicelessTarget && blend >= 0.999) {
+    source14[5] = target14[5];
+  }
+
+  return {
+    source14: source14.map((v) => Math.round(v * 10000) / 10000),
+    hyDeltaCm: Math.round(hyDeltaCm * 10000) / 10000,
+    isVoicelessTarget,
+  };
+}

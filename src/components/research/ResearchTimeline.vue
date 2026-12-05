@@ -80,11 +80,10 @@ const zoomMax = 5;
 // Per-track vertical heights (every track has an independent bottom-edge vertical drag handle!)
 const TRACK_HEIGHT_BASE = {
   textgrid: 66,
-  art: 34,
+  art: 22,
+  f0: 62,
   phon: 56,
-  f0: 56,
   ps: 44,
-  wave: 46,
 } as const;
 const TRACK_SCALE_FACTOR = {
   compact: 0.84,
@@ -92,17 +91,16 @@ const TRACK_SCALE_FACTOR = {
   tall: 1.22,
 } as const;
 
-function scaledTrackHeight(base: number): number {
+function scaledTrackHeight(base: number, minPx = 24): number {
   const factor = TRACK_SCALE_FACTOR[store.timelineTrackScale.value] ?? 1;
-  return Math.max(24, Math.round(base * factor));
+  return Math.max(minPx, Math.round(base * factor));
 }
 
 const hTextgrid = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.textgrid));
-const hArt = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.art));
+const hArt = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.art, 18));
 const hPhon = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.phon));
-const hF0 = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.f0));
+const hF0 = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.f0, 54));
 const hPs = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.ps));
-const hWave = ref(scaledTrackHeight(TRACK_HEIGHT_BASE.wave));
 
 const phonExpanded = ref(false);
 const phonEditorOpen = ref(false);
@@ -110,7 +108,7 @@ const f0Expanded = ref(false);
 const psExpanded = ref(false);
 const collapsedSpecialHeights = ref<{ phon: number; f0: number; ps: number }>({
   phon: scaledTrackHeight(TRACK_HEIGHT_BASE.phon),
-  f0: scaledTrackHeight(TRACK_HEIGHT_BASE.f0),
+  f0: scaledTrackHeight(TRACK_HEIGHT_BASE.f0, 54),
   ps: scaledTrackHeight(TRACK_HEIGHT_BASE.ps),
 });
 
@@ -118,10 +116,9 @@ watch(
   () => store.timelineTrackScale.value,
   () => {
     hTextgrid.value = scaledTrackHeight(TRACK_HEIGHT_BASE.textgrid);
-    hArt.value = scaledTrackHeight(TRACK_HEIGHT_BASE.art);
-    hWave.value = scaledTrackHeight(TRACK_HEIGHT_BASE.wave);
+    hArt.value = scaledTrackHeight(TRACK_HEIGHT_BASE.art, 18);
     const nextPhon = scaledTrackHeight(TRACK_HEIGHT_BASE.phon);
-    const nextF0 = scaledTrackHeight(TRACK_HEIGHT_BASE.f0);
+    const nextF0 = scaledTrackHeight(TRACK_HEIGHT_BASE.f0, 54);
     const nextPs = scaledTrackHeight(TRACK_HEIGHT_BASE.ps);
     collapsedSpecialHeights.value = { phon: nextPhon, f0: nextF0, ps: nextPs };
     if (!phonExpanded.value) hPhon.value = nextPhon;
@@ -177,9 +174,6 @@ const showF0Targets = ref(true);
 const showF0Pins = ref(true);
 const f0DrawMode = ref(false);
 const psDrawMode = ref(false);
-
-// Waveform non-destructive switches
-const waveBoost3db = ref(false);
 
 const activeClip = computed(() => store.project.value.clips[store.activeClipId.value]);
 const boundaryPreview = shallowRef<RetimeResult | null>(null);
@@ -334,20 +328,22 @@ function invalidateSynthesisBufferIfNeeded(): void {
 function toggleVibrato(): void {
   const nextProject = JSON.parse(JSON.stringify(store.project.value));
   const nextOn = !vibratoEnabled.value;
+  const prevDepth = nextProject.vibrato?.depth_cents;
   const prevHold = nextProject.vibrato?.min_hold_ms;
-  const useSpeechDefaults = prevHold === undefined || prevHold > 200;
+  const upgradeWeakDefaults =
+    prevHold === undefined || prevHold > 100 || prevDepth === undefined || prevDepth <= 30;
   nextProject.vibrato = {
     enabled: nextOn,
-    rate_hz: nextProject.vibrato?.rate_hz ?? 5.5,
-    depth_cents: nextProject.vibrato?.depth_cents ?? 26,
-    delay_ms: useSpeechDefaults ? 60 : (nextProject.vibrato?.delay_ms ?? 60),
-    fade_in_ms: useSpeechDefaults ? 55 : (nextProject.vibrato?.fade_in_ms ?? 55),
-    fade_out_ms: useSpeechDefaults ? 45 : (nextProject.vibrato?.fade_out_ms ?? 45),
-    min_hold_ms: useSpeechDefaults ? 140 : (prevHold ?? 140),
+    rate_hz: upgradeWeakDefaults ? 6.2 : (nextProject.vibrato?.rate_hz ?? 6.2),
+    depth_cents: upgradeWeakDefaults ? 65 : prevDepth,
+    delay_ms: upgradeWeakDefaults ? 20 : (nextProject.vibrato?.delay_ms ?? 20),
+    fade_in_ms: upgradeWeakDefaults ? 30 : (nextProject.vibrato?.fade_in_ms ?? 30),
+    fade_out_ms: upgradeWeakDefaults ? 20 : (nextProject.vibrato?.fade_out_ms ?? 20),
+    min_hold_ms: upgradeWeakDefaults ? 80 : prevHold,
   };
   const res = store.executeCommand({
     type: 'project.replace',
-    label: nextProject.vibrato.enabled ? '开启颤音 (L4 · 单字可见)' : '关闭颤音 (L4)',
+    label: nextProject.vibrato.enabled ? '开启颤音 (L4 · 语流可见)' : '关闭颤音 (L4)',
     payload: { project: nextProject },
   });
   if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -357,13 +353,13 @@ function togglePerturb(): void {
   const nextProject = JSON.parse(JSON.stringify(store.project.value));
   const nextOn = !perturbEnabled.value;
   nextProject.perturbation = {
-    flutter: nextOn ? 20 : 0,
-    shimmer: nextOn ? 8 : 0,
+    flutter: nextOn ? 65 : 0,
+    shimmer: nextOn ? 28 : 0,
     seed: nextProject.perturbation?.seed ?? 20261122,
   };
   const res = store.executeCommand({
     type: 'project.replace',
-    label: nextOn ? '开启声源微扰 (Flutter)' : '关闭声源微扰',
+    label: nextOn ? '开启声源微扰 (Flutter/Shimmer)' : '关闭声源微扰',
     payload: { project: nextProject },
   });
   if (res.ok) invalidateSynthesisBufferIfNeeded();
@@ -2819,30 +2815,8 @@ function onPsPointerDown(e: PointerEvent): void {
   window.addEventListener('pointercancel', cleanup);
 }
 
-// Draw decoded samples on the same time axis as the annotation tracks.
-const waveformBars = computed(() => {
-  const buf = store.annotationAudioBuffer.value;
-  if (!buf || !buf.length) return [];
-  const ch = buf.getChannelData(0);
-  const barStep = 4;
-  const from = smpToX(store.annotationAudioOffsetSmp.value);
-  const extent = Math.min(viewRight.value, from + pxPerSec.value * buf.duration);
-  const samplesPerPixel = buf.sampleRate / pxPerSec.value;
-  const gain = waveBoost3db.value ? 10 ** (3 / 20) : 1;
-  const bars: Array<{ x: number; amp: number }> = [];
-  for (let x = from + Math.max(0, Math.floor((viewLeft.value - from) / barStep) * barStep); x < extent; x += barStep) {
-    let peak = 0;
-    const start = Math.max(0, Math.floor((x - from) * samplesPerPixel));
-    const end = Math.min(ch.length, Math.ceil((x - from + barStep) * samplesPerPixel));
-    const stride = Math.max(1, Math.floor((end - start) / 48));
-    for (let j = start; j < end; j += stride) peak = Math.max(peak, Math.abs(ch[j]));
-    bars.push({ x, amp: Math.min(1, peak * gain) });
-  }
-  return bars;
-});
-
 // ===== Independent Per-Track Bottom-Edge Vertical Height Resizing =====
-const plainTrackHeights = { tg: hTextgrid, art: hArt, wave: hWave };
+const plainTrackHeights = { tg: hTextgrid, art: hArt };
 const collapsedPlainHeights = ref<Partial<Record<keyof typeof plainTrackHeights, number>>>({});
 function togglePlainTrack(track: keyof typeof plainTrackHeights) {
   const height = plainTrackHeights[track];
@@ -2852,11 +2826,11 @@ function togglePlainTrack(track: keyof typeof plainTrackHeights) {
     delete collapsedPlainHeights.value[track];
   } else {
     collapsedPlainHeights.value[track] = height.value;
-    height.value = Math.min(240, height.value + 64);
+    height.value = Math.min(240, height.value + (track === 'art' ? 28 : 64));
   }
 }
 
-function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps' | 'wave', e: PointerEvent): void {
+function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps', e: PointerEvent): void {
   e.preventDefault();
   e.stopPropagation();
   const targetRef = {
@@ -2865,9 +2839,8 @@ function startTrackResize(trackKey: 'tg' | 'art' | 'phon' | 'f0' | 'ps' | 'wave'
     phon: hPhon,
     f0: hF0,
     ps: hPs,
-    wave: hWave,
   }[trackKey];
-  const minH = { tg: 50, art: 26, phon: 40, f0: 46, ps: 32, wave: 34 }[trackKey];
+  const minH = { tg: 50, art: 18, phon: 40, f0: 54, ps: 32 }[trackKey];
   const maxH = 240;
   const startY = e.clientY;
   const startH =
@@ -3061,10 +3034,6 @@ function startPlayheadScrub(e: PointerEvent): void {
   window.addEventListener('pointermove', onMove);
   window.addEventListener('pointerup', cleanup);
   window.addEventListener('pointercancel', cleanup);
-}
-
-function onWavePointerDown(e: PointerEvent): void {
-  startTimeRangeDrag(e, e.currentTarget as HTMLElement);
 }
 
 function onArtPointerDown(e: PointerEvent): void {
@@ -3376,7 +3345,7 @@ async function playSelection(): Promise<void> {
   const picked = phones.length ? phones : words;
   const rangeStart = cutSelectionSmp.value?.startSmp ?? picked[0]?.start_smp;
   const rangeEnd = cutSelectionSmp.value?.endSmp ?? picked.at(-1)?.end_smp;
-  const gain = waveBoost3db.value ? 10 ** (3 / 20) : 1;
+  const gain = 1;
   const source = store.annotationAudioBuffer.value;
   if (props.recordingActive && source) {
     const audioOffset = store.annotationAudioOffsetSmp.value;
@@ -3492,7 +3461,7 @@ onBeforeUnmount(() => {
           <template v-else>已选 {{ store.selectedPhonemeIds.value.length }} 音素</template>
         </span>
         <span v-else class="muted rt-hint-xs rt-drop-formats"
-          title="音频可拖到工具栏或波形轨试听。TextGrid 可载入标注，.vcproj 可打开工程。">
+          title="音频可拖到时间轴试听，TextGrid 可载入标注，.vcproj 可打开工程。">
           <IconSvg name="upload" :size="11" />拖入音频、TextGrid 或 .vcproj
         </span>
         <span v-if="rigidGuardMsg" class="rt-rigid-badge">
@@ -3522,8 +3491,8 @@ onBeforeUnmount(() => {
           class="btn xs"
           :disabled="!effectiveCutRangeSmp"
           :title="effectiveCutRangeSmp
-            ? `剪切删除已选 ${(samplesToMs(effectiveCutRangeSmp.endSmp - effectiveCutRangeSmp.startSmp) / 1000).toFixed(2)}s 区间并使后方左移衔接（可在波形轨拖拽框选任意区间）`
-            : '在下方波形轨拖拽框选区间（或选中音素/静音段）后点击剪切删除'"
+            ? `剪切删除已选 ${(samplesToMs(effectiveCutRangeSmp.endSmp - effectiveCutRangeSmp.startSmp) / 1000).toFixed(2)}s 区间并使后方左移衔接（可在标尺或轨道拖拽框选任意区间）`
+            : '在时间标尺或轨道拖拽框选区间（或选中音素/静音段）后点击剪切删除'"
           @click="triggerCutSelectedRange"
         >
           <IconSvg name="scissors" :size="11" />
@@ -3636,39 +3605,7 @@ onBeforeUnmount(() => {
           <div class="rt-row-resizer" title="拖拽调整 ART 轨高" @pointerdown="startTrackResize('art', $event)" />
         </div>
 
-        <!-- 3. Real VoQS anchors -->
-        <div class="rt-hdr-row rt-hdr-phon" :style="{ height: `${effPhonHeight}px` }">
-          <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="phonExpanded"
-              @click="toggleSpecialTrack('phon')">发声类型 <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
-            <div class="rt-pills">
-              <button
-                type="button"
-                class="btn xs"
-                title="在播放头新增发声类型锚点"
-                @click="addPhonationAnchorAt(store.playheadSmp.value)"
-              >
-                + 加点
-              </button>
-              <button
-                type="button"
-                class="btn xs"
-                title="删除选中锚点"
-                @click="removeSelectedPhonationAnchor"
-              >
-                删点
-              </button>
-            </div>
-          </div>
-          <div v-if="phonExpanded" class="rt-phon-legend">
-            <span v-for="lane in SYNTHESIS_VOQS_PROFILES" :key="lane.symbol" class="rt-lane-lbl notranslate" translate="no" :title="lane.group_label">
-              {{ lane.symbol }} {{ lane.label }}
-            </span>
-          </div>
-          <div class="rt-row-resizer" title="拖拽调整 PHON 轨高" @pointerdown="startTrackResize('phon', $event)" />
-        </div>
-
-        <!-- 4. F0 Control Pitch (qTA / Hand-draw) Header -->
+        <!-- 3. F0 Control Pitch (qTA / Hand-draw) Header -->
         <div class="rt-hdr-row rt-hdr-f0" :style="{ height: `${effF0Height}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="f0Expanded"
@@ -3702,7 +3639,7 @@ onBeforeUnmount(() => {
               <button type="button" class="rt-cap" :disabled="!f0Eval" title="把当前有声 F0 曲线送到编曲钢琴卷帘定音" @click="sendPitchToPiano">定音</button>
             </div>
           </div>
-          <!-- Strict single-row capsules: 靶点 / 钉住 / 颤音 / 微扰 + 手绘 + 放大 (NO 残差!) -->
+          <!-- 靶点 / 钉住 / 颤音 / 微扰 / 平调或语调 / 手绘 -->
           <div class="rt-f0-capsules">
             <button type="button" class="rt-cap" :class="{ active: showF0Targets }" @click="showF0Targets = !showF0Targets">
               靶点
@@ -3740,6 +3677,38 @@ onBeforeUnmount(() => {
           <div class="rt-row-resizer" title="拖拽调整 F0 轨高" @pointerdown="startTrackResize('f0', $event)" />
         </div>
 
+        <!-- 4. Real VoQS anchors -->
+        <div class="rt-hdr-row rt-hdr-phon" :style="{ height: `${effPhonHeight}px` }">
+          <div class="rt-hdr-top">
+            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="phonExpanded"
+              @click="toggleSpecialTrack('phon')">发声类型 <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
+            <div class="rt-pills">
+              <button
+                type="button"
+                class="btn xs"
+                title="在播放头新增发声类型锚点"
+                @click="addPhonationAnchorAt(store.playheadSmp.value)"
+              >
+                + 加点
+              </button>
+              <button
+                type="button"
+                class="btn xs"
+                title="删除选中锚点"
+                @click="removeSelectedPhonationAnchor"
+              >
+                删点
+              </button>
+            </div>
+          </div>
+          <div v-if="phonExpanded" class="rt-phon-legend">
+            <span v-for="lane in SYNTHESIS_VOQS_PROFILES" :key="lane.symbol" class="rt-lane-lbl notranslate" translate="no" :title="lane.group_label">
+              {{ lane.symbol }} {{ lane.label }}
+            </span>
+          </div>
+          <div class="rt-row-resizer" title="拖拽调整 PHON 轨高" @pointerdown="startTrackResize('phon', $event)" />
+        </div>
+
         <!-- 5. PS Subglottal Pressure (0-1600 Pa) Header -->
         <div class="rt-hdr-row rt-hdr-ps" :style="{ height: `${effPsHeight}px` }">
           <div class="rt-hdr-top">
@@ -3759,20 +3728,6 @@ onBeforeUnmount(() => {
             </div>
           </div>
           <div class="rt-row-resizer" title="拖拽调整 PS 轨高" @pointerdown="startTrackResize('ps', $event)" />
-        </div>
-
-        <!-- 6. Synthesized Waveform Header -->
-        <div class="rt-hdr-row rt-hdr-wave" :style="{ height: `${hWave}px` }">
-          <div class="rt-hdr-top">
-            <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="collapsedPlainHeights.wave !== undefined"
-              @click="togglePlainTrack('wave')">试听波形 <span aria-hidden="true">{{ collapsedPlainHeights.wave !== undefined ? '▾' : '▸' }}</span></button>
-            <div class="rt-pills">
-              <button type="button" class="rt-cap" :class="{ active: waveBoost3db }" @click="waveBoost3db = !waveBoost3db">
-                +3dB
-              </button>
-            </div>
-          </div>
-          <div class="rt-row-resizer" title="拖拽调整波形轨高" @pointerdown="startTrackResize('wave', $event)" />
         </div>
       </div>
 
@@ -4002,55 +3957,7 @@ onBeforeUnmount(() => {
             <div class="rt-row-resizer" @pointerdown="startTrackResize('art', $event)" />
           </div>
 
-          <!-- 3. Real VoQS anchor track -->
-          <div
-            class="rt-lane rt-lane-phon phon-lane-canvas sci-plane"
-            :style="{ height: `${effPhonHeight}px` }"
-            :title="`单击定位播放头 · 折叠态拖拽可框选时间区间 · 双击或点轨头展开 ${SYNTHESIS_VOQS_PROFILES.length} 泳道`"
-            @pointerdown="onPhonLanePointerDown"
-            @click="onPhonLaneClick"
-            @dblclick="toggleSpecialTrack('phon')"
-          >
-            <svg class="lane-svg" :width="viewSvgWidth" :height="effPhonHeight" :viewBox="viewSvg(effPhonHeight)">
-              <line
-                v-for="lane in SYNTHESIS_VOQS_PROFILES"
-                :key="lane.symbol"
-                x1="0"
-                :x2="timelineWidthPx"
-                :y1="phonLaneY(lane.symbol, effPhonHeight)"
-                :y2="phonLaneY(lane.symbol, effPhonHeight)"
-                stroke="var(--border)"
-                stroke-opacity="0.42"
-                stroke-dasharray="3 4"
-                stroke-width="1"
-              />
-              <polyline
-                :points="phonPolylinePoints"
-                fill="none"
-                stroke="var(--violet)"
-                stroke-width="1.8"
-                stroke-linejoin="round"
-              />
-            </svg>
-            <button
-              v-for="anc in visiblePhonation"
-              :key="anc.id"
-              type="button"
-              class="phon-node"
-              :class="{ selected: store.selectedPhonationAnchorId.value === anc.id }"
-              :style="{
-                left: `${smpToX(anc.t_smp)}px`,
-                top: `${phonLaneY(anc, effPhonHeight)}px`,
-              }"
-              :title="`${voqsAnchorLabel(anc)} (${(anc.t_smp / SAMPLE_RATE_HZ).toFixed(2)}s) · 拖拽吸附泳道`"
-              @pointerdown="startPhonDrag(anc, $event)"
-            >
-              <span class="phon-node-lbl ipa notranslate" translate="no">{{ voqsLane(anc) }}</span>
-            </button>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('phon', $event)" />
-          </div>
-
-          <!-- 4. F0 Control Pitch Track -->
+          <!-- 3. F0 Control Pitch Track -->
           <div
             class="rt-lane rt-lane-f0 f0-lane-canvas sci-plane"
             :class="{ 'is-drawing': f0DrawMode }"
@@ -4161,6 +4068,54 @@ onBeforeUnmount(() => {
             <div class="rt-row-resizer" @pointerdown="startTrackResize('f0', $event)" />
           </div>
 
+          <!-- 4. Real VoQS anchor track -->
+          <div
+            class="rt-lane rt-lane-phon phon-lane-canvas sci-plane"
+            :style="{ height: `${effPhonHeight}px` }"
+            :title="`单击定位播放头 · 折叠态拖拽可框选时间区间 · 双击或点轨头展开 ${SYNTHESIS_VOQS_PROFILES.length} 泳道`"
+            @pointerdown="onPhonLanePointerDown"
+            @click="onPhonLaneClick"
+            @dblclick="toggleSpecialTrack('phon')"
+          >
+            <svg class="lane-svg" :width="viewSvgWidth" :height="effPhonHeight" :viewBox="viewSvg(effPhonHeight)">
+              <line
+                v-for="lane in SYNTHESIS_VOQS_PROFILES"
+                :key="lane.symbol"
+                x1="0"
+                :x2="timelineWidthPx"
+                :y1="phonLaneY(lane.symbol, effPhonHeight)"
+                :y2="phonLaneY(lane.symbol, effPhonHeight)"
+                stroke="var(--border)"
+                stroke-opacity="0.42"
+                stroke-dasharray="3 4"
+                stroke-width="1"
+              />
+              <polyline
+                :points="phonPolylinePoints"
+                fill="none"
+                stroke="var(--violet)"
+                stroke-width="1.8"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <button
+              v-for="anc in visiblePhonation"
+              :key="anc.id"
+              type="button"
+              class="phon-node"
+              :class="{ selected: store.selectedPhonationAnchorId.value === anc.id }"
+              :style="{
+                left: `${smpToX(anc.t_smp)}px`,
+                top: `${phonLaneY(anc, effPhonHeight)}px`,
+              }"
+              :title="`${voqsAnchorLabel(anc)} (${(anc.t_smp / SAMPLE_RATE_HZ).toFixed(2)}s) · 拖拽吸附泳道`"
+              @pointerdown="startPhonDrag(anc, $event)"
+            >
+              <span class="phon-node-lbl ipa notranslate" translate="no">{{ voqsLane(anc) }}</span>
+            </button>
+            <div class="rt-row-resizer" @pointerdown="startTrackResize('phon', $event)" />
+          </div>
+
           <!-- 5. PS Subglottal Pressure Track (0-1600 Pa, freehand drawable) -->
           <div
             class="rt-lane rt-lane-ps sci-plane"
@@ -4200,38 +4155,6 @@ onBeforeUnmount(() => {
               />
             </svg>
             <div class="rt-row-resizer" @pointerdown="startTrackResize('ps', $event)" />
-          </div>
-
-          <!-- 6. Synthesized Waveform Track (supports drag range selection for T-63 cutting) -->
-          <div
-            class="rt-lane rt-lane-wave sci-plane"
-            :style="{ height: `${hWave}px` }"
-            title="拖拽框选时间区间（松手保持高亮，可试听或剪切）· 点击定位播放头并显示该帧舌位"
-            @pointerdown="onWavePointerDown"
-          >
-            <svg class="lane-svg" :width="viewSvgWidth" :height="hWave" :viewBox="viewSvg(hWave)">
-              <line
-                x1="0"
-                :x2="timelineWidthPx"
-                :y1="hWave / 2"
-                :y2="hWave / 2"
-                stroke="var(--border)"
-                stroke-opacity="0.4"
-              />
-              <text v-if="!store.annotationAudioBuffer.value" :x="viewScroll + 10" :y="hWave / 2 + 4" fill="var(--muted)" font-size="0.916667rem">拖入音频或试听时间线后显示波形</text>
-              <rect
-                v-for="bar in waveformBars"
-                :key="bar.x"
-                :x="bar.x"
-                :y="(hWave / 2) - (bar.amp * hWave * 0.44)"
-                width="2.2"
-                :height="Math.max(1.5, bar.amp * hWave * 0.88)"
-                rx="1"
-                fill="var(--track-color)"
-                fill-opacity="0.82"
-              />
-            </svg>
-            <div class="rt-row-resizer" @pointerdown="startTrackResize('wave', $event)" />
           </div>
         </div>
     </div>
@@ -4721,7 +4644,7 @@ onBeforeUnmount(() => {
   position: sticky;
   left: 0;
   z-index: 14;
-  width: 212px;
+  width: 252px;
   flex: none;
   border-right: var(--border-w, 1px) solid var(--panel-border);
   background: var(--panel);
@@ -4808,9 +4731,8 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   gap: 3px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-  scrollbar-width: none;
+  flex-wrap: wrap;
+  overflow: visible;
 }
 
 .rt-cap {
@@ -5245,10 +5167,16 @@ onBeforeUnmount(() => {
 /* A narrow rail connects each fixed header to its scrollable track. */
 .rt-hdr-annotation, .rt-lane-tg { --track-color: var(--accent); }
 .rt-hdr-art, .rt-lane-art { --track-color: color-mix(in srgb, var(--danger) 72%, var(--violet)); }
+.rt-hdr-art {
+  padding: 1px 8px 2px 11px;
+}
+.rt-hdr-art .rt-hdr-name {
+  font-size: 0.84rem;
+  line-height: 1.15;
+}
 .rt-hdr-phon, .rt-lane-phon { --track-color: var(--violet); }
 .rt-hdr-f0, .rt-lane-f0 { --track-color: var(--warning); }
 .rt-hdr-ps, .rt-lane-ps { --track-color: var(--teal); }
-.rt-hdr-wave, .rt-lane-wave { --track-color: var(--success); }
 .rt-lane { background-color: color-mix(in srgb, var(--track-color) 9%, var(--panel)); }
 .rt-hdr-row {
   box-shadow: inset 3px 0 var(--track-color);
@@ -5283,8 +5211,8 @@ onBeforeUnmount(() => {
   position: absolute;
   top: 50%;
   transform: translate(-50%, -50%);
-  width: 18px;
-  height: 18px;
+  width: 16px;
+  height: 16px;
   padding: 0;
   border: 0;
   background: transparent;
@@ -5295,8 +5223,8 @@ onBeforeUnmount(() => {
 }
 
 .kf-diamond {
-  width: 9px;
-  height: 9px;
+  width: 8px;
+  height: 8px;
   transform: rotate(45deg);
   border-radius: 1.5px;
   background: var(--panel);
@@ -5541,10 +5469,6 @@ onBeforeUnmount(() => {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 5px;
-}
-.rt-lane-wave {
-  cursor: crosshair;
-  user-select: none;
 }
 .rt-cut-range-band {
   position: absolute;

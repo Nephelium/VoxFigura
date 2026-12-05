@@ -562,6 +562,50 @@ def validate_m33_source14_pa(
     return out, None
 
 
+def validate_voqs_m33_source14_50hz(
+    raw: Any,
+    expected_len: int,
+    *,
+    field: str = "voqs_m33_source14_50hz",
+    tol: float = CONTROL_TOL,
+) -> Tuple[Optional[np.ndarray], Optional[np.ndarray], Optional[Dict[str, Any]]]:
+    """Validate an optional 50 Hz list of per-frame 14-dim M33 VoQS vectors (entries may be None)."""
+    if not isinstance(raw, list) or len(raw) != expected_len:
+        return None, None, validation_error(field, f"{field} 须为长度为 {expected_len} 的 50 Hz 列表")
+    out = np.zeros((expected_len, len(M33_SOURCE14_NAMES)), dtype=np.float32)
+    mask = np.zeros(expected_len, dtype=bool)
+    for k, item in enumerate(raw):
+        if item is None:
+            continue
+        arr, err = validate_m33_source14_pa(item, field=f"{field}[{k}]", tol=tol)
+        if err is not None or arr is None:
+            return None, None, err
+        out[k] = arr.astype(np.float32)
+        mask[k] = True
+    return out, mask, None
+
+
+def validate_voqs_hy_delta_50hz(
+    raw: Any,
+    expected_len: int,
+    *,
+    field: str = "voqs_hy_delta_50hz",
+    tol: float = CONTROL_TOL,
+) -> Tuple[Optional[np.ndarray], Optional[Dict[str, Any]]]:
+    """Validate an optional 50 Hz hyoid-height delta series (cm) coupled with L̝ / L̞."""
+    if not isinstance(raw, list) or len(raw) != expected_len:
+        return None, validation_error(field, f"{field} 须为长度为 {expected_len} 的 50 Hz 数值列表")
+    out = np.empty(expected_len, dtype=np.float32)
+    for k, val in enumerate(raw):
+        if not is_finite_number(val):
+            return None, out_of_range_error(f"{field}[{k}]", _safe_value_repr(val), -1.5, 1.5, "cm")
+        num = float(val)
+        if num < -1.5 - tol or num > 1.5 + tol:
+            return None, out_of_range_error(f"{field}[{k}]", num, -1.5, 1.5, "cm")
+        out[k] = float(np.clip(num, -1.5, 1.5))
+    return out, None
+
+
 def decode_base64_payload(encoded: str, field: str = "wav_base64", *, max_bytes: int = 64 * 1024 * 1024) -> bytes:
     """Safely decode optional data-URI prefixed base64 audio payloads."""
     if not isinstance(encoded, str) or not encoded.strip():

@@ -21,7 +21,13 @@ class _WebSession:
         self.name = name
 
     def get_inputs(self):
-        return [SimpleNamespace(shape=(None, None, 121))]
+        if self.name == "Tract2Area-Proxy":
+            return [SimpleNamespace(name="tract17_norm", shape=(None, None, 17))]
+        return [
+            SimpleNamespace(name="cond", shape=(None, None, 121)),
+            SimpleNamespace(name="x_base", shape=(None, None, 26)),
+            SimpleNamespace(name="alpha", shape=(1,)),
+        ]
 
     def run(self, names, feeds):
         wire = {

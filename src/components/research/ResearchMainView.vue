@@ -99,7 +99,7 @@ import {
   speakerReferenceId,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
-import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
+import { textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from './annotation-audio';
 import { positionDictionaryPopover } from './dictionary-popover';
 import { needsKanaReading, resolveKanaPhones } from './japanese-annotation';
@@ -6009,8 +6009,6 @@ onBeforeUnmount(() => {
             <IconSvg name="chevron-down" :size="10" />
           </button>
 
-          <CustomSelect v-model="textPoseSource" :options="textPoseOptions" size="xs"
-            aria-label="文本合成构型" title="自动切换（推荐）：未手动修改的文本与 [IPA] 均使用模型默认构型以保持自然声道流形，在时间轴手改或自定义构型方案中修改/保护的音素会自动按个人构型参与合成；也可手动固定为模型默认构型或当前 IPA 构型" />
           <CustomSelect v-model="speechRate" :options="speechRateOptions" size="xs"
             aria-label="合成语速" title="切换语速后立即缩放当前合成轨时长，并在编译入轨时作用于中英日韵律与规则合成" />
           <button v-if="hasKanaPlaceholders" type="button" class="btn xs" @click="convertLegacyKana">假名转 IPA</button>

@@ -168,7 +168,7 @@ import {
 } from '@/data/user-lexicon';
 import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
 import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis } from '@/data/ipa-pose-sets';
-import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
+import { textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { localModelsRevision } from '@/data/local-models';
@@ -5005,16 +5005,6 @@ onBeforeUnmount(() => {
           size="sm"
           class="pose-source-select"
           @update:model-value="setPoseSource"
-        />
-        <CustomSelect
-          v-if="activeEffectiveSourceKind === 'ipa-synth'"
-          v-model="textPoseSource"
-          :options="textPoseOptions"
-          :disabled="Boolean(rendering)"
-          aria-label="IPA 构型"
-          title="自动切换（推荐）：文本歌词使用模型默认构型，[IPA] 使用当前 IPA 构型，混排自动按段切换；也可手动固定为模型默认构型或当前 IPA 构型"
-          size="sm"
-          class="pose-source-select"
         />
         <SpeakerReferenceSelect
           v-if="voiceRenderMode === 'neural' && isVocalTrack"

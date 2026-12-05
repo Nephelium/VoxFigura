@@ -1,10 +1,43 @@
-import { browserModelCatalog } from './browser-models';
-import { setBrowserWarmupActive } from './browser-model-activity';
+import { browserModelCacheEntry, browserModelCatalog } from './browser-models';
+import {
+  reportBrowserModelActivity,
+  setBrowserWarmupActive,
+  type BrowserPreloadItemState,
+} from './browser-model-activity';
+
+const CORE_STARTUP_ASSET_IDS = [
+  'Text2Prosody-Lite',
+  'IPA2Tract-Lite',
+  'Tract2Area-Proxy',
+  'Tract2Vox-Lite',
+  'canonical-ipa-poses-narrow',
+  'default-ipa-poses',
+  'phonetic-lexicon-mandarin',
+  'phonetic-lexicon-english',
+  'tract2vox-noise',
+  'synthesis-preview-embedding',
+] as const;
 
 export async function warmBrowserSynthesisOnEntry(): Promise<void> {
   setBrowserWarmupActive(true);
+  const planItems: Record<string, BrowserPreloadItemState> = {};
   try {
     const models = await browserModelCatalog();
+    await Promise.all(
+      CORE_STARTUP_ASSET_IDS.map(async (id) => {
+        const asset = models[id];
+        if (!asset) return;
+        const entry = await browserModelCacheEntry(id).catch(() => undefined);
+        planItems[id] = { bytes: asset.bytes, cached: Boolean(entry?.present) };
+      }),
+    );
+    const initiallyReady = Object.values(planItems).every((item) => item.cached);
+    reportBrowserModelActivity({
+      type: 'preload-plan',
+      items: { ...planItems },
+      ready: initiallyReady,
+    });
+
     const tasks: Promise<unknown>[] = [];
     if (models['Text2Prosody-Lite']) {
       tasks.push(
@@ -20,7 +53,30 @@ export async function warmBrowserSynthesisOnEntry(): Promise<void> {
       tasks.push(warmVocoder());
     }
     // Each foreground operation can retry its own model if a background download failed.
-    await Promise.allSettled(tasks);
+    const results = await Promise.allSettled(tasks);
+    const anyFailed = results.some((r) => r.status === 'rejected');
+    const updatedItems: Record<string, BrowserPreloadItemState> = {};
+    await Promise.all(
+      Object.entries(planItems).map(async ([id, item]) => {
+        const entry = await browserModelCacheEntry(id).catch(() => undefined);
+        updatedItems[id] = { bytes: item.bytes, cached: Boolean(entry?.present) };
+      }),
+    );
+    reportBrowserModelActivity({
+      type: 'preload-plan',
+      items: updatedItems,
+      ready: !anyFailed || Object.values(updatedItems).every((i) => i.cached),
+      error: anyFailed && !Object.values(updatedItems).every((i) => i.cached)
+        ? '部分模型预加载未完成，使用时仍会自动按需补全。'
+        : undefined,
+    });
+  } catch {
+    reportBrowserModelActivity({
+      type: 'preload-plan',
+      items: planItems,
+      ready: true,
+      error: '模型预加载检查暂未完成，可进入工作台后按需加载。',
+    });
   } finally {
     setBrowserWarmupActive(false);
   }

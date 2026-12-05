@@ -76,17 +76,9 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
         padding: 10,
       },
       {
-        id: 'home-synth-pose',
-        selector: '[data-tour="home-synth-pose"]',
-        title: '全局设置 2 · 自动口型切换',
-        body: '决定输入文字和国际音标时如何生成口型。推荐保持「自动切换」，文本走模型预测，手改或标好的音标按当前构型发声。',
-        placement: 'bottom',
-        padding: 10,
-      },
-      {
         id: 'home-synth-render',
         selector: '[data-tour="home-synth-render"]',
-        title: '全局设置 3 · 神经或物理合成',
+        title: '全局设置 2 · 神经或物理合成',
         body: '切换全局默认的音频合成方式。神经合成（Tract2Vox-Lite）听感自然且快，VTL 2.4 物理合成适合严谨声学演示。',
         placement: 'bottom',
         padding: 10,

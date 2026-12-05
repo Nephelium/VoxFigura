@@ -22,7 +22,10 @@ from typing import Any, Dict, List, Optional, Sequence, Tuple
 import xml.etree.ElementTree as ET
 
 import numpy as np
-import onnxruntime as ort
+try:
+    import onnxruntime as ort
+except ImportError:  # Browser Pyodide WASM executes ONNX via onnxruntime-web
+    ort = None  # type: ignore[assignment]
 from scipy.signal import correlate, find_peaks, lfilter
 
 import onnx_frontends as ofr
@@ -1159,6 +1162,8 @@ def _require_m33_slot_session(slot_name: str, fallback_path: Path, device: str) 
 
 
 def _get_session(path: Path, device: str) -> ort.InferenceSession:
+    if ort is None:
+        raise RuntimeError("onnxruntime is not available in this Python runtime")
     mtime = path.stat().st_mtime_ns
     key = (str(path), device, mtime)
     with _SESSION_LOCK:
@@ -1192,27 +1197,27 @@ _get_nsf_params = get_nsf_params
 # ---------------------------------------------------------------------------
 
 def is_vox2tract_m33_session(sess: Any) -> bool:
-    names = {i.name for i in sess.get_inputs()}
+    names = {getattr(i, "name", "") for i in sess.get_inputs()}
     return "acoustic_165" in names and "pitch_4" in names
 
 
 def is_tract2vox_m33_session(sess: Any) -> bool:
-    names = {i.name for i in sess.get_inputs()}
+    names = {getattr(i, "name", "") for i in sess.get_inputs()}
     return "m33_norm" in names and "exc_log_mag" in names
 
 
 def is_tract2area_m33_session(sess: Any) -> bool:
-    names = {i.name for i in sess.get_inputs()}
+    names = {getattr(i, "name", "") for i in sess.get_inputs()}
     return "tract20_norm" in names
 
 
 def is_ipa2tract_m33_session(sess: Any) -> bool:
-    names = {i.name for i in sess.get_inputs()}
+    names = {getattr(i, "name", "") for i in sess.get_inputs()}
     return ("cond_108" in names or "cond_104" in names) and "x_base_33" in names and "pin_mask_33" in names
 
 
 def is_vox2align_m33_session(sess: Any) -> bool:
-    names = {i.name for i in sess.get_inputs()}
+    names = {getattr(i, "name", "") for i in sess.get_inputs()}
     return "acoustic_165" in names and "pitch_4" in names and "lang_id" in names
 
 

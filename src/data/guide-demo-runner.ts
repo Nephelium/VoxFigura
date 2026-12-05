@@ -571,20 +571,6 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
   const neutralTract = tractRecordToArray19(defaultTractParams());
   const femaleWavB64 = await resolveSpeakerReferenceAudio(DEFAULT_FEMALE_SPEAKER_ID).catch(() => null);
 
-  // Align non-modal VoQS anchors directly with Voice Mixer's M33 calibrated presets (`engine/m33_voqs_presets.json`)
-  const m33VoqsOverrides: Record<string, { glottis: GlottisM27Params; larynxHeightCm?: number }> = {
-    breathy: {
-      glottis: { f0_hz: 126, pr_pa: 1040, xb_cm: 0.075, xt_cm: 0.044, ca_cm2: 0.065, lag_rad: 1.52, ra: 0.36, ps: -0.05, fl: 7.5, shim: 1.0 },
-    },
-    pressed: {
-      glottis: { f0_hz: 105, pr_pa: 1320, xb_cm: 0.008, xt_cm: 0.008, ca_cm2: -0.006, lag_rad: 1.65, ra: 0.95, ps: 0.91, fl: 4.5, shim: 0.4 },
-      larynxHeightCm: 0.18,
-    },
-    whisper: {
-      glottis: { f0_hz: 120, pr_pa: 1020, xb_cm: 0.088, xt_cm: 0.054, ca_cm2: 0.082, lag_rad: 1.75, ra: 0.0, ps: 0.0, fl: 0.0, shim: 0.0 },
-    },
-  };
-
   const specs: Array<{
     id: string;
     label: string;
@@ -609,8 +595,8 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       charText: '麻',
       notation: '{3V̤ [ma˧˥] 3V̤}',
       tone: '35',
-      glottisNote: '气声：声门微开漏气 · 柔和带气息感（参考调音台参数）',
-      sourceLabel: '调音台气声标定',
+      glottisNote: '气声：声门微开漏气 · 柔和充沛带气息感',
+      sourceLabel: 'M33 33 维气声预设',
     },
     {
       id: 'pressed',
@@ -619,7 +605,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       notation: '{3V͈ [ma˥˩] 3V͈}',
       tone: '51',
       glottisNote: '紧声：声带收紧发力 · 偏亮有穿透力',
-      sourceLabel: '调音台紧声标定',
+      sourceLabel: 'M33 33 维紧声预设',
     },
     {
       id: 'whisper',
@@ -628,7 +614,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       notation: '{3W [ma˥˥] 3W}',
       tone: '55',
       glottisNote: '耳语：声带不振动 · 纯气流沙沙声',
-      sourceLabel: '调音台耳语标定',
+      sourceLabel: 'M33 33 维耳语预设',
     },
   ];
 
@@ -695,21 +681,9 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       syllables: { [sylId]: syllable },
     };
 
-    const rawAnchors = buildPhonationAnchorsFromVoqsSyllables([
+    const anchors = buildPhonationAnchorsFromVoqsSyllables([
       { syllableId: sylId, startSmp: 0, endSmp: totalSmp, state: activeState },
     ]);
-    const glottisOverride = m33VoqsOverrides[sp.id];
-    const anchors = glottisOverride
-      ? rawAnchors.map((anc) =>
-          anc.syllable_id === sylId
-            ? {
-                ...anc,
-                glottis: { ...glottisOverride.glottis },
-                ...(glottisOverride.larynxHeightCm !== undefined ? { larynx_height_cm: glottisOverride.larynxHeightCm } : {}),
-              }
-            : anc,
-        )
-      : rawAnchors;
 
     const plan = buildAnnotationSynthesis(
       project,
@@ -814,7 +788,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
     }
     audios[sp.id] = base64ToArrayBuffer(wavBase64);
 
-    const g = glottisOverride?.glottis ?? anchorShape.glottis ?? PHONATION_M27_ANCHORS[anchorShape.regime];
+    const g = anchorShape.glottis ?? PHONATION_M27_ANCHORS[anchorShape.regime];
     const voqsSymbol = anchorShape.voqs?.symbol ?? 'V';
     const xbCm = Number(g.xb_cm.toFixed(3));
     const caCm2 = Number(g.ca_cm2.toFixed(3));
@@ -1312,9 +1286,9 @@ async function runMixerPhonationDemo(signal?: AbortSignal): Promise<{
     const s14 =
       resolvePresetSource14Pa(preset)
       ?? resolvePresetSource14Pa(VOQS_BUILTIN_PRESET_DEFAULTS[preset.id])
-      ?? [1072.4, 0.042, 0.042, 0.016, 1.33, 0.93, 6.5, 0.0, 0.22, 0.01, 0.01, 0.08, 0.5, 0.08];
+      ?? [1020.0, 0.037, 0.036, 0.013, 1.36, 0.93, 7.0, 0.0, 0.22, 0.015, 0.01, 0.06, 0.8, 0.05];
     const rawDpPct = Math.round(Math.max(0, Math.min(1, s14[7] ?? 0)) * 100);
-    const dpPct = !preset.source14_phys_pa && preset.id === 'creaky' && rawDpPct === 0 ? 58 : rawDpPct;
+    const dpPct = !preset.source14_phys_pa && preset.id === 'creaky' && rawDpPct === 0 ? 38 : rawDpPct;
     const rawF0Target = renderRes.f0_target_hz ?? preset.f0_target_hz ?? null;
     const f0TargetHz = typeof rawF0Target === 'number' && Number.isFinite(rawF0Target) && rawF0Target > 0
       ? Math.round(rawF0Target)

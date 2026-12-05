@@ -39,7 +39,6 @@ import { describeEngineStatus } from '@/data/engine-status';
 import { SHORTCUT_GROUPS } from '@/data/guide-content';
 import { parseShortcutTokens } from '@/data/shortcut-format';
 import SpeakerReferenceControls from '@/components/common/SpeakerReferenceControls.vue';
-import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { synthesisGainMode } from '@/data/voice-renderer';
 import NavArtwork from '@/components/common/NavArtwork.vue';
 import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
@@ -1663,15 +1662,6 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                   <div class="setting-desc">与声道标注页顶栏实时双向同步，适用于新建与重合成片段</div>
                 </div>
                 <VoiceRenderSelect size="sm" wide />
-              </div>
-
-              <div class="setting-row">
-                <div>
-                  <div class="setting-k">音标转声道</div>
-                  <div class="setting-desc">推荐使用「自动切换」：输入文本时使用模型默认构型，输入 [IPA] 时使用当前 IPA 构型，混排语句按段自动切换</div>
-                </div>
-                <CustomSelect v-model="textPoseSource" :options="textPoseOptions" size="sm" style="width: 224px"
-                  aria-label="音标转声道构型来源" />
               </div>
 
               <div class="setting-row">

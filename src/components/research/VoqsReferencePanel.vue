@@ -130,11 +130,9 @@ onBeforeUnmount(() => resize?.disconnect());
         />
       </div>
       <div class="voqs-transport">
-        <div class="seg control-seg xs" role="group" aria-label="VoQS 试听来源">
-          <button type="button" :class="{ active: source === 'audio' }" :aria-pressed="source === 'audio'" @click="emit('source', 'audio')">{{ personal ? '个人录音' : '原声' }}</button>
-          <button type="button" :class="{ active: source === 'reconstruction' }" :aria-pressed="source === 'reconstruction'"
-            :disabled="!canRender" @click="emit('source', 'reconstruction')">重合成</button>
-        </div>
+        <span class="seg control-seg xs" aria-label="VoQS 试听来源">
+          <button type="button" class="active" aria-pressed="true" @click="emit('source', 'audio')">{{ personal ? '个人录音' : '原声' }}</button>
+        </span>
         <button type="button" class="btn xs" @click="emit('toggle')">{{ playing ? '暂停' : loading ? '播放（载入中）' : '播放' }}</button>
         <output>{{ time.toFixed(2) }} / {{ duration.toFixed(2) }} s</output>
       </div>
@@ -150,11 +148,8 @@ onBeforeUnmount(() => resize?.disconnect());
       </p>
       <template v-if="value">
         <p class="voqs-caption">声门控制轨每秒 50 帧。无声段的 F0 是模型控制值。</p>
-        <p class="voqs-caption">重合成使用 {{ speaker }} 的原生声门模型、固定 [ə] 管腔和反演声门控制。</p>
-        <p v-if="!canRender" class="voqs-caption voqs-out-of-range">该录音暂无可播放的原生重合成，可试听原声。</p>
-        <p v-if="value.out_of_range_frames || value.missing_frames" class="voqs-caption voqs-out-of-range">
-          <span v-if="value.out_of_range_frames">{{ value.out_of_range_frames }} 帧超出 VTL 合成范围，重合成时对应位置留静音，图中保留原估计。</span>
-          <span v-if="value.missing_frames">录音末端缺 {{ value.missing_frames }} 帧。</span>
+        <p v-if="value.missing_frames" class="voqs-caption voqs-out-of-range">
+          <span>录音末端缺 {{ value.missing_frames }} 帧。</span>
         </p>
         <div class="voqs-time-axis"><span>0 s</span><span>{{ (duration / 2).toFixed(2) }} s</span><span>{{ duration.toFixed(2) }} s</span></div>
         <div class="voqs-curves" aria-label="十维声门时间曲线">

@@ -147,6 +147,7 @@ export async function measureSavedVowelPoses(speaker: string, poses: {
   symbol: string; params: number[]; lip_width: number; larynx_height: number;
   manual_root: boolean; tongue_shape: number[]; lip_shape: number[];
 }[], signal: AbortSignal) {
+  if (__APP_STATIC_WEB__) throw new Error('纯网页静态版暂不支持实时重算构型共振峰');
   const response = await fetch('/api/models/ipa-references/vowel-poses', {
     method: 'POST', headers: { 'Content-Type': 'application/json' },
     signal: AbortSignal.any([signal, AbortSignal.timeout(12000)]), body: JSON.stringify({ speaker, poses }),

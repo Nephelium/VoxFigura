@@ -1,5 +1,5 @@
 import swiftUrl from '../../engine/model_bundle/ptb/resources/neural/swift-f0-0.3.0.onnx?url';
-import { reportBrowserModelActivity } from './browser-model-activity';
+import { onBrowserMirrorSync, reportBrowserModelActivity } from './browser-model-activity';
 
 const swiftAsset = {
   path: swiftUrl, bytes: 135090,
@@ -12,7 +12,30 @@ export interface BrowserAsset {
   sha256: string;
 }
 
+export const PUBLIC_MODEL_MIRRORS = [
+  { id: 'domestic' as const, label: '国内镜像（phonetictoolbox.com）', baseUrl: 'https://www.phonetictoolbox.com/voxfigura/app/' },
+  { id: 'github' as const, label: 'GitHub CDN（nephelium.github.io）', baseUrl: 'https://nephelium.github.io/VoxFigura/' },
+];
+
+type MirrorSpec = (typeof PUBLIC_MODEL_MIRRORS)[number];
+type MirrorId = MirrorSpec['id'];
+
+const PUBLIC_HOSTNAMES = new Set(['www.phonetictoolbox.com', 'phonetictoolbox.com', 'nephelium.github.io']);
+
 const base = () => new URL(import.meta.env.BASE_URL, self.location.origin);
+const isPublicMirrorHost = () => typeof self !== 'undefined' && PUBLIC_HOSTNAMES.has(self.location?.hostname ?? '');
+
+let preferredMirrorId: MirrorId | undefined;
+onBrowserMirrorSync((mirrorId) => {
+  preferredMirrorId = mirrorId;
+});
+
+function setPreferredMirror(mirror: MirrorSpec): void {
+  if (preferredMirrorId === mirror.id) return;
+  preferredMirrorId = mirror.id;
+  reportBrowserModelActivity({ type: 'mirror', mirrorId: mirror.id, label: mirror.label });
+}
+
 let catalogPromise: Promise<Record<string, BrowserAsset>> | undefined;
 
 export function browserModelCatalog(): Promise<Record<string, BrowserAsset>> {
@@ -28,10 +51,26 @@ export function browserModelCatalog(): Promise<Record<string, BrowserAsset>> {
   return catalogPromise;
 }
 
+function mergeChunks(chunks: Uint8Array[], loadedBytes: number): Uint8Array<ArrayBuffer> {
+  const merged = new Uint8Array(loadedBytes);
+  let offset = 0;
+  for (const chunk of chunks) {
+    merged.set(chunk, offset);
+    offset += chunk.byteLength;
+  }
+  return merged;
+}
+
 async function readResponseWithProgress(
   id: string,
   response: Response,
   expectedBytes: number,
+  options?: {
+    stallMinBytes?: number;
+    stallAfterMs?: number;
+    stallBps?: number;
+    abortController?: AbortController;
+  },
 ): Promise<Uint8Array<ArrayBuffer>> {
   const headerLen = Number(response.headers.get('content-length'));
   const totalBytes = Number.isFinite(headerLen) && headerLen > 0 ? headerLen : expectedBytes;
@@ -43,6 +82,7 @@ async function readResponseWithProgress(
   const chunks: Uint8Array[] = [];
   let loadedBytes = 0;
   let lastReport = 0;
+  const startedAt = Date.now();
   reportBrowserModelActivity({ type: 'download', id, loadedBytes: 0, totalBytes });
   try {
     while (true) {
@@ -52,6 +92,20 @@ async function readResponseWithProgress(
       chunks.push(value);
       loadedBytes += value.byteLength;
       const now = Date.now();
+      if (
+        options?.abortController &&
+        options.stallMinBytes &&
+        options.stallAfterMs &&
+        options.stallBps &&
+        totalBytes >= options.stallMinBytes &&
+        now - startedAt >= options.stallAfterMs
+      ) {
+        const avgBps = loadedBytes / ((now - startedAt) / 1000);
+        if (avgBps < options.stallBps && loadedBytes < totalBytes * 0.85) {
+          options.abortController.abort(new Error('SLOW_MIRROR'));
+          throw new Error('SLOW_MIRROR');
+        }
+      }
       if (now - lastReport >= 120) {
         lastReport = now;
         reportBrowserModelActivity({ type: 'download', id, loadedBytes, totalBytes });
@@ -61,13 +115,179 @@ async function readResponseWithProgress(
     reader.releaseLock();
   }
   reportBrowserModelActivity({ type: 'download', id, loadedBytes, totalBytes });
-  const merged = new Uint8Array(loadedBytes);
-  let offset = 0;
-  for (const chunk of chunks) {
-    merged.set(chunk, offset);
-    offset += chunk.byteLength;
+  return mergeChunks(chunks, loadedBytes);
+}
+
+async function fetchFromMirror(
+  id: string,
+  assetPath: string,
+  expectedBytes: number,
+  mirror: MirrorSpec,
+  detectSlow: boolean,
+): Promise<Uint8Array<ArrayBuffer>> {
+  const url = new URL(assetPath, mirror.baseUrl);
+  const sameOrigin = url.origin === self.location.origin;
+  const ctrl = new AbortController();
+  const connectTimer = setTimeout(() => ctrl.abort(new Error('CONNECT_TIMEOUT')), 8000);
+  const overallTimer = setTimeout(() => ctrl.abort(new Error('DOWNLOAD_TIMEOUT')), 180_000);
+  try {
+    const response = await fetch(url, {
+      mode: sameOrigin ? 'same-origin' : 'cors',
+      credentials: sameOrigin ? 'same-origin' : 'omit',
+      signal: ctrl.signal,
+    });
+    clearTimeout(connectTimer);
+    if (!response.ok) throw new Error(`${id} 下载失败 · HTTP ${response.status}`);
+    return await readResponseWithProgress(id, response, expectedBytes, detectSlow ? {
+      stallMinBytes: 1_048_576,
+      stallAfterMs: 5_500,
+      stallBps: 38_000,
+      abortController: ctrl,
+    } : undefined);
+  } finally {
+    clearTimeout(connectTimer);
+    clearTimeout(overallTimer);
   }
-  return merged;
+}
+
+async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Array<ArrayBuffer>> {
+  const hostOrder: MirrorSpec[] = self.location.hostname === 'nephelium.github.io'
+    ? [PUBLIC_MODEL_MIRRORS[1], PUBLIC_MODEL_MIRRORS[0]]
+    : [PUBLIC_MODEL_MIRRORS[0], PUBLIC_MODEL_MIRRORS[1]];
+
+  const primary = preferredMirrorId
+    ? PUBLIC_MODEL_MIRRORS.find((m) => m.id === preferredMirrorId) ?? hostOrder[0]
+    : undefined;
+  if (primary) {
+    const backup = PUBLIC_MODEL_MIRRORS.find((m) => m.id !== primary.id)!;
+    try {
+      const bytes = await fetchFromMirror(id, asset.path, asset.bytes, primary, true);
+      setPreferredMirror(primary);
+      return bytes;
+    } catch {
+      const bytes = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
+      setPreferredMirror(backup);
+      return bytes;
+    }
+  }
+
+  // Initial unpinned download: race both mirrors concurrently until one clears ahead (>= 256 KiB lead or finishes).
+  type LegState = {
+    mirror: MirrorSpec;
+    ctrl: AbortController;
+    chunks: Uint8Array[];
+    bytes: number;
+    total: number;
+    done: boolean;
+    failed: boolean;
+    reader?: ReadableStreamDefaultReader<Uint8Array>;
+  };
+
+  const startedAt = Date.now();
+  let lastReport = 0;
+  let winner: LegState | undefined;
+  const legs: LegState[] = hostOrder.map((mirror) => ({
+    mirror,
+    ctrl: new AbortController(),
+    chunks: [],
+    bytes: 0,
+    total: asset.bytes,
+    done: false,
+    failed: false,
+  }));
+
+  function reportBest() {
+    const now = Date.now();
+    if (now - lastReport < 120) return;
+    lastReport = now;
+    const bestBytes = Math.max(...legs.map((l) => l.bytes));
+    const bestTotal = Math.max(asset.bytes, ...legs.map((l) => l.total));
+    reportBrowserModelActivity({ type: 'download', id, loadedBytes: bestBytes, totalBytes: bestTotal });
+  }
+
+  function promote(chosen: LegState): LegState {
+    if (winner) return winner;
+    winner = chosen;
+    setPreferredMirror(chosen.mirror);
+    for (const other of legs) {
+      if (other !== chosen) other.ctrl.abort(new Error('SLOWER_MIRROR'));
+    }
+    return chosen;
+  }
+
+  async function runLeg(leg: LegState): Promise<LegState> {
+    const other = legs.find((l) => l !== leg)!;
+    const url = new URL(asset.path, leg.mirror.baseUrl);
+    const sameOrigin = url.origin === self.location.origin;
+    const connectTimer = setTimeout(() => leg.ctrl.abort(new Error('CONNECT_TIMEOUT')), 8000);
+    const overallTimer = setTimeout(() => leg.ctrl.abort(new Error('DOWNLOAD_TIMEOUT')), 180_000);
+    try {
+      const response = await fetch(url, {
+        mode: sameOrigin ? 'same-origin' : 'cors',
+        credentials: sameOrigin ? 'same-origin' : 'omit',
+        signal: leg.ctrl.signal,
+      });
+      clearTimeout(connectTimer);
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const hLen = Number(response.headers.get('content-length'));
+      if (Number.isFinite(hLen) && hLen > 0) leg.total = hLen;
+      const reader = response.body?.getReader();
+      if (!reader) {
+        const buf = new Uint8Array(await response.arrayBuffer());
+        leg.chunks.push(buf);
+        leg.bytes = buf.byteLength;
+        leg.done = true;
+        return promote(leg);
+      }
+      leg.reader = reader;
+      reportBest();
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) {
+          leg.done = true;
+          return promote(leg);
+        }
+        if (!value?.byteLength) continue;
+        leg.chunks.push(value);
+        leg.bytes += value.byteLength;
+        reportBest();
+        const elapsed = Date.now() - startedAt;
+        if (!winner && leg.bytes >= 262_144) {
+          if (other.failed || (other.bytes < 65_536 && elapsed >= 1400) || leg.bytes >= other.bytes * 1.45) {
+            promote(leg);
+          }
+        } else if (
+          winner === leg &&
+          asset.bytes >= 1_048_576 &&
+          elapsed >= 6_000 &&
+          leg.bytes < asset.bytes * 0.85 &&
+          leg.bytes / (elapsed / 1000) < 38_000
+        ) {
+          leg.ctrl.abort(new Error('SLOW_MIRROR'));
+          throw new Error('SLOW_MIRROR');
+        }
+      }
+    } catch (err) {
+      leg.failed = true;
+      throw err;
+    } finally {
+      clearTimeout(connectTimer);
+      clearTimeout(overallTimer);
+      try { leg.reader?.releaseLock(); } catch { /* ignore */ }
+    }
+  }
+
+  try {
+    const winningLeg = await Promise.any(legs.map((leg) => runLeg(leg)));
+    reportBrowserModelActivity({ type: 'download', id, loadedBytes: winningLeg.bytes, totalBytes: winningLeg.total });
+    return mergeChunks(winningLeg.chunks, winningLeg.bytes);
+  } catch (err) {
+    if (!winner) throw err;
+    const backup = hostOrder.find((m) => m.id !== winner!.mirror.id) ?? hostOrder[1];
+    const bytes = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
+    setPreferredMirror(backup);
+    return bytes;
+  }
 }
 
 async function fetchModelBytes(id: string): Promise<Uint8Array<ArrayBuffer>> {
@@ -88,9 +308,15 @@ async function fetchModelBytes(id: string): Promise<Uint8Array<ArrayBuffer>> {
     catch { await cache?.delete(url).catch(() => false); }
   }
   try {
-    const response = await fetch(url, { signal: AbortSignal.timeout(180_000) });
-    if (!response.ok) throw new Error(id + ' 下载失败 · HTTP ' + response.status);
-    const bytes = await verifyRaw(await readResponseWithProgress(id, response, asset.bytes));
+    let rawBytes: Uint8Array<ArrayBuffer>;
+    if (id !== 'SwiftF0' && isPublicMirrorHost()) {
+      rawBytes = await raceDualMirrors(id, asset);
+    } else {
+      const response = await fetch(url, { signal: AbortSignal.timeout(180_000) });
+      if (!response.ok) throw new Error(id + ' 下载失败 · HTTP ' + response.status);
+      rawBytes = await readResponseWithProgress(id, response, asset.bytes);
+    }
+    const bytes = await verifyRaw(rawBytes);
     await cache?.put(url, new Response(bytes)).catch(() => undefined);
     return bytes;
   } finally {

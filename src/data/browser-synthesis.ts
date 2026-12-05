@@ -4,7 +4,7 @@ import {
   createBrowserVocoderStreamAudio, resampleVocoderSample, VOCODER_HOP_48K,
   type BrowserSynthesisChunk,
 } from './browser-vocoder-audio';
-import { browserModelBytes } from './browser-models';
+import { browserModelBytes, browserModelCatalog } from './browser-models';
 import { trackForegroundModelAction } from './browser-model-activity';
 import { M27_LIMITS, M27_TRACT_INDICES, TRACT_NAMES } from './browser-m27';
 import type { BrowserArticulation, BrowserArticulationSpan } from './browser-ipa2tract';
@@ -165,12 +165,17 @@ async function readPreviewEmbedding(): Promise<Float32Array> {
 
 let previewEmbedding: Promise<Float32Array> | undefined;
 
-async function speakerEmbedding(payload: Record<string, unknown>, signal?: AbortSignal): Promise<Float32Array> {
+async function speakerEmbedding(payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ embedding: Float32Array; customSpeaker: boolean }> {
   const custom = payload.speaker_wav_base64 ?? payload.speaker_ref_wav_base64;
   if (custom !== undefined && custom !== null && typeof custom !== 'string') {
     throw new Error('参考音色须提供 Base64 WAV 字符串。');
   }
   if (typeof custom === 'string' && custom) {
+    const catalog = await browserModelCatalog();
+    signal?.throwIfAborted();
+    if (!catalog['Vox2Spk-Lite']) {
+      return { embedding: await defaultBrowserSpeakerEmbedding(), customSpeaker: false };
+    }
     const context = new OfflineAudioContext(1, 1, 16000);
     const recording = await context.decodeAudioData(b64Bytes(custom).buffer);
     signal?.throwIfAborted();
@@ -180,9 +185,9 @@ async function speakerEmbedding(payload: Record<string, unknown>, signal?: Abort
       const channel = recording.getChannelData(n);
       for (let i = 0; i < mono.length; i++) mono[i] += channel[i] / recording.numberOfChannels;
     }
-    return extractBrowserSpeakerEmbedding(mono, signal);
+    return { embedding: await extractBrowserSpeakerEmbedding(mono, signal), customSpeaker: true };
   }
-  return defaultBrowserSpeakerEmbedding();
+  return { embedding: await defaultBrowserSpeakerEmbedding(), customSpeaker: false };
 }
 
 export function defaultBrowserSpeakerEmbedding(): Promise<Float32Array> {
@@ -241,7 +246,7 @@ export async function synthesizeBrowserDense(
     throw new Error('Tract2Vox-Lite 直接控制轨无法应用 ' + ignoredGeometryFields.join('、') + '。');
   }
   const stepHz = SAMPLE_RATE_HZ / controls.stepSamples;
-  const [articulation, embedding] = await Promise.all([
+  const [articulation, { embedding, customSpeaker }] = await Promise.all([
     payload.predict_articulation === true
       ? import('./browser-ipa2tract').then(module => module.predictBrowserArticulation(payload, signal))
       : undefined,
@@ -274,7 +279,7 @@ export async function synthesizeBrowserDense(
   if (payload.audio_gain !== 'original') applyPeakAudioGain(buffer);
   return {
     buffer, rows, modelMs: Math.round(performance.now() - started),
-    customSpeaker: Boolean(payload.speaker_wav_base64 ?? payload.speaker_ref_wav_base64),
+    customSpeaker,
     articulation: articulation?.metadata,
     ignoredGeometryFields,
     chunkStats,

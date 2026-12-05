@@ -2,13 +2,11 @@
 import { computed } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import NavArtwork from '@/components/common/NavArtwork.vue';
-import CustomSelect from '@/components/common/CustomSelect.vue';
 import SpeakerReferenceControls from '@/components/common/SpeakerReferenceControls.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import { openCardStudio } from '@/components/phonetic-card/session';
 import { APP_BRAND_NAME } from '@/data/app-branding';
 import { describeEngineStatus } from '@/data/engine-status';
-import { textPoseOptions, textPoseSource } from '@/data/ipa-pose-source';
 import { recentToolIds, type RecentToolId } from '@/data/recent-tools';
 import { selectWorkbenchNav, WORKBENCH_NAV_ITEMS } from '@/data/workbench-nav';
 import { workspaceIconUrl } from '@/data/workspace-images';
@@ -198,7 +196,7 @@ const engineBadge = computed(() => {
       <section class="home-synthesis" data-tour="home-synthesis" aria-labelledby="home-synthesis-heading">
         <div class="section-bar">
           <h2 id="home-synthesis-heading">合成设置</h2>
-          <span class="section-note">全局默认声纹、构型来源与声道渲染 · 实时同步至各工作台</span>
+          <span class="section-note">全局默认声纹与声道渲染 · 实时同步至各工作台</span>
         </div>
 
         <div class="home-synthesis-grid">
@@ -214,28 +212,6 @@ const engineBadge = computed(() => {
             </header>
             <div class="synth-card-ctrl">
               <SpeakerReferenceControls />
-            </div>
-          </article>
-
-          <article class="synth-card" data-tour="home-synth-pose">
-            <header class="synth-card-head">
-              <span class="synth-badge" aria-hidden="true">
-                <NavArtwork item="research" class="tool-art" />
-              </span>
-              <div class="synth-copy">
-                <strong class="synth-title">音标转声道</strong>
-                <small class="synth-sub">推荐自动切换：文本用模型，[IPA] 用构型库</small>
-              </div>
-            </header>
-            <div class="synth-card-ctrl">
-              <CustomSelect
-                v-model="textPoseSource"
-                :options="textPoseOptions"
-                size="sm"
-                class="synth-full-sel"
-                aria-label="音标转声道构型来源"
-                title="推荐使用自动切换：输入文本时使用模型默认构型，输入 [IPA] 时使用当前 IPA 构型，混排句子自动按段切换"
-              />
             </div>
           </article>
 
@@ -421,7 +397,7 @@ const engineBadge = computed(() => {
 
 .home-synthesis-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: clamp(14px, 1.35vw, 22px);
   align-items: stretch;
 }

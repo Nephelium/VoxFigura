@@ -969,7 +969,7 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     }
   });
 
-  it('defaults textPoseSource to auto (model for unedited text & [IPA], custom per-phone for user-modified poses)', async () => {
+  it('locks global textPoseSource to model while resolveSyllablePoseSource and per-phone diacritics stay intact', async () => {
     const {
       RECORDED_IPA_SET_ID,
       createIpaPoseSet,
@@ -978,9 +978,11 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
       selectIpaPoseSet,
     } = await import('@/data/ipa-pose-sets');
 
-    expect(textPoseSource.value).toBe('auto');
-    expect(textPoseOptions.map((o) => o.value)).toEqual(['auto', 'model', 'current']);
-    expect(textPoseOptions[0].label).toBe('自动切换');
+    expect(textPoseSource.value).toBe('model');
+    expect(textPoseOptions.map((o) => o.value)).toEqual(['model']);
+    expect(textPoseOptions[0].label).toBe('模型默认构型');
+    textPoseSource.value = 'current';
+    expect(textPoseSource.value).toBe('model');
 
     expect(isBracketedIpaSyllable({ text: '今' })).toBe(false);
     expect(isBracketedIpaSyllable({ text: 'What' })).toBe(false);
@@ -1275,5 +1277,71 @@ describe('synthesis page IPA, timecode, F0 path and VoQS register fixes', () => 
     expect(isUserModifiedIpaPose('aː', customId)).toBe(true);
     selectIpaPoseSet(RECORDED_IPA_SET_ID);
     deleteIpaPoseSet(customId!);
+  });
+
+  it('applies visible speech vibrato (L4) and micro-flutter perturbation when toggled, leaving flutter=0 untouched', async () => {
+    const { evaluateControlPitch } = await import('@/components/research/control-pitch');
+    const project = createInitialProject();
+    const clipId = project.clip_order[0];
+    const clip = project.clips[clipId];
+    const endSmp = msToSamples(320);
+    clip.start_smp = 0;
+    clip.end_smp = endSmp;
+    clip.syllable_order = ['s1'];
+    const pose19 = tractRecordToArray19(defaultTractParams());
+    clip.syllables = {
+      s1: {
+        id: 's1',
+        text: '啊',
+        ipa: ['a'],
+        nucleus_index: 0,
+        start_smp: 0,
+        end_smp: endSmp,
+        anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+        segments: [
+          { id: 'p0', ipa: 'a', start_smp: 0, end_smp: endSmp, role: 'nucleus', elastic: true, voiced: true, params: pose19 },
+        ],
+        targets: [
+          {
+            id: 't0',
+            span_id: 's1',
+            start_smp: 0,
+            end_smp: endSmp,
+            voiced: true,
+            candidates: { default: { m_st_per_s: 0, b_end_st: 0, lambda_per_s: 40, source: 'default' } },
+          },
+        ],
+        overrides: { poses: [], pressure: [], f0_resid: [], glottis: [] },
+      },
+    };
+    const syllables = [clip.syllables.s1];
+
+    const baseEval = evaluateControlPitch(project, syllables, endSmp, 165, true, true);
+    expect(baseEval.ok).toBe(true);
+    if (!baseEval.ok) return;
+
+    const vibProj = {
+      ...project,
+      vibrato: { enabled: true, rate_hz: 6.2, depth_cents: 65, delay_ms: 20, fade_in_ms: 30, fade_out_ms: 20, min_hold_ms: 80 },
+    };
+    const vibEval = evaluateControlPitch(vibProj, syllables, endSmp, 165, true, true);
+    expect(vibEval.ok).toBe(true);
+    if (!vibEval.ok) return;
+    const vibMaxDelta = Math.max(
+      ...vibEval.value.f0_hz.map((hz, idx) => Math.abs(hz - baseEval.value.f0_hz[idx])),
+    );
+    expect(vibMaxDelta).toBeGreaterThan(2.5);
+
+    const pertProj = {
+      ...project,
+      perturbation: { flutter: 65, shimmer: 28, seed: 20261122 },
+    };
+    const pertEval = evaluateControlPitch(pertProj, syllables, endSmp, 165, true, true);
+    expect(pertEval.ok).toBe(true);
+    if (!pertEval.ok) return;
+    const pertMaxDelta = Math.max(
+      ...pertEval.value.f0_hz.map((hz, idx) => Math.abs(hz - baseEval.value.f0_hz[idx])),
+    );
+    expect(pertMaxDelta).toBeGreaterThan(1.0);
   });
 });

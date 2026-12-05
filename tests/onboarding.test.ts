@@ -71,7 +71,7 @@ describe('onboarding spotlight tour definitions', () => {
     expect(EXPLORE_TOUR_DEFINITION.steps[0]?.widget).toBe('appearance-picker');
     const homeIds = BASE_TOUR_DEFINITIONS.home.steps.map((s) => s.id);
     expect(homeIds).toContain('home-synth-speaker');
-    expect(homeIds).toContain('home-synth-pose');
+    expect(homeIds).not.toContain('home-synth-pose');
     expect(homeIds).toContain('home-synth-render');
 
     const m27Ids = BASE_TOUR_DEFINITIONS.m27.steps.map((s) => s.id);

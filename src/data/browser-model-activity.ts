@@ -2,6 +2,13 @@ import { computed, ref } from 'vue';
 
 export const BROWSER_MODEL_ACTIVITY_CHANNEL = 'voxfigura:browser-model-activity';
 
+export type BrowserModelMirrorId = 'domestic' | 'github' | 'auto';
+
+export interface BrowserPreloadItemState {
+  bytes: number;
+  cached: boolean;
+}
+
 export type BrowserModelActivityEvent =
   | {
       type: 'download';
@@ -22,6 +29,17 @@ export type BrowserModelActivityEvent =
   | {
       type: 'warmup';
       active: boolean;
+    }
+  | {
+      type: 'mirror';
+      mirrorId: 'domestic' | 'github';
+      label: string;
+    }
+  | {
+      type: 'preload-plan';
+      items: Record<string, BrowserPreloadItemState>;
+      ready: boolean;
+      error?: string;
     };
 
 export interface BrowserModelTaskState {
@@ -88,12 +106,29 @@ function isMainThreadUi(): boolean {
 }
 
 const activeTaskMap = ref<Record<string, BrowserModelTaskState>>({});
+const downloadedSizeMap = ref<Record<string, number>>({});
 const warmupActive = ref(false);
 const foregroundWaiterList = ref<ForegroundWaiter[]>([]);
+const activeMirrorState = ref<{ id: BrowserModelMirrorId; label: string }>({
+  id: 'auto',
+  label: '双路择优测速中（国内镜像 + GitHub）',
+});
+const preloadPlan = ref<{
+  items: Record<string, BrowserPreloadItemState>;
+  ready: boolean;
+  error: string;
+} | null>(null);
+const downloadSpeedBps = ref(0);
+
+const activeSessionLoaded = new Map<string, number>();
+let completedSessionBytes = 0;
+let speedSampleTs = 0;
+let speedSampleBytes = 0;
 
 let nextWaiterId = 0;
 let lastToastAt = 0;
 let toastSink: ((message: string, kind?: 'info' | 'warning') => void) | null = null;
+let mirrorSyncHandler: ((mirrorId: 'domestic' | 'github') => void) | null = null;
 
 function createChannel(): BroadcastChannel | null {
   if (typeof BroadcastChannel === 'undefined') return null;
@@ -106,12 +141,41 @@ function createChannel(): BroadcastChannel | null {
 
 const sharedChannel = createChannel();
 
+export function onBrowserMirrorSync(fn: ((mirrorId: 'domestic' | 'github') => void) | null): void {
+  mirrorSyncHandler = fn;
+}
+
 export function applyBrowserModelActivityEvent(event: BrowserModelActivityEvent): void {
   if (event.type === 'warmup') {
     warmupActive.value = event.active;
     return;
   }
+  if (event.type === 'mirror') {
+    activeMirrorState.value = { id: event.mirrorId, label: event.label };
+    mirrorSyncHandler?.(event.mirrorId);
+    return;
+  }
+  if (event.type === 'preload-plan') {
+    preloadPlan.value = {
+      items: event.items,
+      ready: event.ready,
+      error: event.error ?? '',
+    };
+    return;
+  }
   if (event.type === 'done') {
+    const prevTask = activeTaskMap.value[event.id];
+    const trackedLoaded = activeSessionLoaded.get(event.id) ?? 0;
+    if (trackedLoaded > 0) {
+      completedSessionBytes += trackedLoaded;
+      activeSessionLoaded.delete(event.id);
+    }
+    if (prevTask?.kind === 'download' && prevTask.totalBytes > 0) {
+      downloadedSizeMap.value = {
+        ...downloadedSizeMap.value,
+        [event.id]: Math.max(prevTask.loadedBytes, prevTask.totalBytes),
+      };
+    }
     if (event.id in activeTaskMap.value) {
       const next = { ...activeTaskMap.value };
       delete next[event.id];
@@ -120,6 +184,28 @@ export function applyBrowserModelActivityEvent(event: BrowserModelActivityEvent)
     return;
   }
   const label = event.label || describeBrowserModelAsset(event.id);
+  const now = Date.now();
+  if (event.type === 'download') {
+    const loaded = Math.max(0, event.loadedBytes);
+    activeSessionLoaded.set(event.id, loaded);
+    let sessionBytes = completedSessionBytes;
+    for (const val of activeSessionLoaded.values()) sessionBytes += val;
+    if (speedSampleTs === 0) {
+      speedSampleTs = now;
+      speedSampleBytes = sessionBytes;
+    } else if (now - speedSampleTs >= 200) {
+      const dtSec = (now - speedSampleTs) / 1000;
+      const dBytes = sessionBytes - speedSampleBytes;
+      if (dBytes > 0 && dtSec > 0) {
+        const instBps = dBytes / dtSec;
+        downloadSpeedBps.value = downloadSpeedBps.value > 0
+          ? downloadSpeedBps.value * 0.62 + instBps * 0.38
+          : instBps;
+      }
+      speedSampleTs = now;
+      speedSampleBytes = sessionBytes;
+    }
+  }
   const nextTask: BrowserModelTaskState =
     event.type === 'download'
       ? {
@@ -128,7 +214,7 @@ export function applyBrowserModelActivityEvent(event: BrowserModelActivityEvent)
           label,
           loadedBytes: Math.max(0, event.loadedBytes),
           totalBytes: Math.max(0, event.totalBytes),
-          updatedAt: Date.now(),
+          updatedAt: now,
         }
       : {
           id: event.id,
@@ -136,7 +222,7 @@ export function applyBrowserModelActivityEvent(event: BrowserModelActivityEvent)
           label,
           loadedBytes: 0,
           totalBytes: 0,
-          updatedAt: Date.now(),
+          updatedAt: now,
         };
   activeTaskMap.value = {
     ...activeTaskMap.value,
@@ -147,10 +233,14 @@ export function applyBrowserModelActivityEvent(event: BrowserModelActivityEvent)
   }
 }
 
-if (isMainThreadUi() && sharedChannel) {
+if (sharedChannel) {
   sharedChannel.addEventListener('message', (ev: MessageEvent<BrowserModelActivityEvent>) => {
-    if (ev.data && typeof ev.data === 'object' && 'type' in ev.data) {
-      applyBrowserModelActivityEvent(ev.data);
+    const data = ev.data;
+    if (!data || typeof data !== 'object' || !('type' in data)) return;
+    if (isMainThreadUi()) {
+      applyBrowserModelActivityEvent(data);
+    } else if (data.type === 'mirror') {
+      mirrorSyncHandler?.(data.mirrorId);
     }
   });
 }
@@ -158,12 +248,11 @@ if (isMainThreadUi() && sharedChannel) {
 export function reportBrowserModelActivity(event: BrowserModelActivityEvent): void {
   if (isMainThreadUi()) {
     applyBrowserModelActivityEvent(event);
-  } else {
-    try {
-      sharedChannel?.postMessage(event);
-    } catch {
-      // ignore closed/unsupported BroadcastChannel
-    }
+  }
+  try {
+    sharedChannel?.postMessage(event);
+  } catch {
+    // ignore closed/unsupported BroadcastChannel
   }
 }
 
@@ -189,6 +278,57 @@ function formatMb(bytes: number): string {
   return (bytes / 1048576).toFixed(1);
 }
 
+export function formatSpeedLabel(bps: number): string {
+  if (!(bps > 0)) return '测速中…';
+  if (bps >= 1048576) return `${(bps / 1048576).toFixed(2)} MB/s`;
+  if (bps >= 1024) return `${Math.round(bps / 1024)} KB/s`;
+  return `${Math.round(bps)} B/s`;
+}
+
+export const browserModelPreloadState = computed(() => {
+  const plan = preloadPlan.value;
+  const tasks = activeTaskMap.value;
+  const downloaded = downloadedSizeMap.value;
+  const entries = plan ? Object.entries(plan.items) : [];
+  const totalBytes = entries.reduce((sum, [, item]) => sum + item.bytes, 0);
+  const allInitiallyCached = entries.length > 0 && entries.every(([, item]) => item.cached);
+
+  let loadedBytes = 0;
+  for (const [id, item] of entries) {
+    if (item.cached || id in downloaded) {
+      loadedBytes += item.bytes;
+    } else if (tasks[id]?.kind === 'download') {
+      loadedBytes += Math.min(item.bytes, tasks[id].loadedBytes);
+    }
+  }
+  if (plan?.ready && totalBytes > 0) loadedBytes = totalBytes;
+  const pct = totalBytes > 0 ? Math.min(100, Math.round((loadedBytes / totalBytes) * 100)) : null;
+  const remainingBytes = Math.max(0, totalBytes - loadedBytes);
+  const bps = downloadSpeedBps.value;
+  const etaSec = remainingBytes > 0 && bps > 1024 ? Math.ceil(remainingBytes / bps) : null;
+
+  return {
+    planned: Boolean(plan && totalBytes > 0),
+    allInitiallyCached,
+    ready: Boolean(plan?.ready),
+    error: plan?.error ?? '',
+    totalBytes,
+    loadedBytes,
+    pct,
+    speedBps: bps,
+    speedLabel: plan?.ready ? '已完成' : formatSpeedLabel(bps),
+    etaLabel: plan?.ready
+      ? '已就绪'
+      : etaSec !== null
+        ? etaSec >= 60
+          ? `约 ${Math.floor(etaSec / 60)} 分 ${etaSec % 60} 秒`
+          : `约 ${etaSec} 秒`
+        : '计算中…',
+    mirrorId: activeMirrorState.value.id,
+    mirrorLabel: activeMirrorState.value.label,
+  };
+});
+
 export const browserModelStatusSummary = computed(() => {
   const tasks = activeBrowserModelTasks.value;
   const downloads = tasks.filter((t) => t.kind === 'download' && t.totalBytes > 0);
@@ -201,6 +341,7 @@ export const browserModelStatusSummary = computed(() => {
   const waiters = foregroundWaiterList.value;
   const activeWaiter = waiters.length ? waiters[waiters.length - 1] : null;
   const active = warmupActive.value || tasks.length > 0;
+  const speedText = downloadSpeedBps.value > 1024 ? ` · ${formatSpeedLabel(downloadSpeedBps.value)}` : '';
 
   let title = '正在下载并准备浏览器语音模型';
   let detail = '首次打开网页需缓存并初始化浏览器端语音合成与物理引擎，请稍候…';
@@ -208,9 +349,7 @@ export const browserModelStatusSummary = computed(() => {
     title = `正在下载 ${currentDownload.label}`;
     detail =
       totalBytes > 0
-        ? `已下载 ${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MiB（${pct ?? 0}%）${
-            tasks.length > 1 ? ` · 共 ${tasks.length} 项准备中` : ''
-          }`
+        ? `已下载 ${formatMb(loadedBytes)} / ${formatMb(totalBytes)} MiB（${pct ?? 0}%${speedText}） · ${activeMirrorState.value.label}`
         : '正在下载模型资源…';
   } else if (currentTask) {
     title = currentTask.label;
@@ -225,6 +364,8 @@ export const browserModelStatusSummary = computed(() => {
     detail,
     pct,
     taskCount: tasks.length,
+    speedLabel: formatSpeedLabel(downloadSpeedBps.value),
+    mirrorLabel: activeMirrorState.value.label,
   };
 });
 
@@ -290,8 +431,16 @@ export async function trackForegroundModelAction<T>(
 
 export function resetBrowserModelActivityForTest(): void {
   activeTaskMap.value = {};
+  downloadedSizeMap.value = {};
   warmupActive.value = false;
   foregroundWaiterList.value = [];
+  activeMirrorState.value = { id: 'auto', label: '双路择优测速中（国内镜像 + GitHub）' };
+  preloadPlan.value = null;
+  downloadSpeedBps.value = 0;
+  activeSessionLoaded.clear();
+  completedSessionBytes = 0;
+  speedSampleTs = 0;
+  speedSampleBytes = 0;
   lastToastAt = 0;
   toastSink = null;
 }

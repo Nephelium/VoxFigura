@@ -41,6 +41,8 @@ from validation import (
     validate_scalar_range,
     validate_scalar_series,
     validate_tract19_frames,
+    validate_voqs_hy_delta_50hz,
+    validate_voqs_m33_source14_50hz,
     validation_error,
 )
 
@@ -1009,6 +1011,29 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
         # Precompute lifted M33 from authored/VoQS raw controls for locked spans & reference inpainting
         raw_m33_phys_50, raw_f0_50, raw_v_50 = m27_dpa_to_m33_phys(raw[sample])
+        voqs_s14_arr: Optional[np.ndarray] = None
+        voqs_s14_mask: Optional[np.ndarray] = None
+        voqs_hy_delta_50: Optional[np.ndarray] = None
+        raw_voqs_s14 = payload.get("voqs_m33_source14_50hz")
+        if raw_voqs_s14 is not None:
+            voqs_s14_arr, voqs_s14_mask, err = validate_voqs_m33_source14_50hz(raw_voqs_s14, n_50)
+            if err is not None:
+                raise AnnotationControlError(err)
+            if voqs_s14_arr is not None and voqs_s14_mask is not None and np.any(voqs_s14_mask):
+                raw_m33_phys_50[voqs_s14_mask, 20:33] = voqs_s14_arr[voqs_s14_mask, :13]
+                raw_m33_phys_50[voqs_s14_mask, 19] = voqs_s14_arr[voqs_s14_mask, 13]
+                ra_s14 = voqs_s14_arr[voqs_s14_mask, 5]
+                pr_s14 = voqs_s14_arr[voqs_s14_mask, 0]
+                raw_v_50[voqs_s14_mask] = np.where(
+                    (pr_s14 <= 30.0) | (ra_s14 <= 0.0),
+                    np.float32(0.0),
+                    np.where(ra_s14 < 0.08, ra_s14 / np.float32(0.08), np.float32(1.0)),
+                ).astype(np.float32)
+        raw_voqs_hy = payload.get("voqs_hy_delta_50hz")
+        if raw_voqs_hy is not None:
+            voqs_hy_delta_50, err = validate_voqs_hy_delta_50hz(raw_voqs_hy, n_50)
+            if err is not None:
+                raise AnnotationControlError(err)
         manual_root_raw = payload.get("manual_root_frames")
         manual_root_50 = (
             np.asarray(manual_root_raw, dtype=bool)[sample]
@@ -1388,6 +1413,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     zero_pr_50 = silence_mask_200[sample] | (raw[sample, 18] == 0)
     rows_50[zero_pr_50, 18] = 0.0
 
+    req_flutter = float(payload.get("flutter", 0.0) or 0.0)
+    req_shimmer = float(payload.get("shimmer", 0.0) or 0.0)
+    if req_flutter > 0.0:
+        rows_50[~zero_pr_50, 25] = np.maximum(rows_50[~zero_pr_50, 25], raw[sample, 25][~zero_pr_50])
+    if req_shimmer > 0.0:
+        rows_50[~zero_pr_50, 26] = np.maximum(rows_50[~zero_pr_50, 26], raw[sample, 26][~zero_pr_50])
+
     if payload.get("synth_mode", "physical") == "physical":
         rows_200 = qta_filter_m27_50_to_200(generated)[:size]
     else:
@@ -1408,6 +1440,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_50[np.ix_(lateral_50, _LATERAL_TRACT_COLS)] = rows_200[np.ix_(sample[lateral_50], _LATERAL_TRACT_COLS)]
     zero_pr_200 = silence_mask_200 | (raw[:, 18] == 0)
     rows_200[zero_pr_200, 18] = 0.0
+    if req_flutter > 0.0:
+        rows_200[~zero_pr_200, 25] = np.maximum(rows_200[~zero_pr_200, 25], raw[~zero_pr_200, 25])
+    if req_shimmer > 0.0:
+        rows_200[~zero_pr_200, 26] = np.maximum(rows_200[~zero_pr_200, 26], raw[~zero_pr_200, 26])
 
     # T-21: Raised-cosine bell window superposition on 200 Hz & 50 Hz trajectories
     transient_locks = locks[sample] > 0
@@ -1561,6 +1597,16 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             m33_final[lh_sync, 19] = (1.0 - w_lh) * m33_final[lh_sync, 19] + w_lh * lh_frames_50[lh_sync]
         # Blend VoQS/authored DP/SKEW/REG/ASP_G/ASP_TILT whenever voice/phonation locks are active
         voqs_m33, f0_50_final, voiced_50_final = m27_dpa_to_m33_phys(rows_50)
+        if voqs_s14_arr is not None and voqs_s14_mask is not None and np.any(voqs_s14_mask):
+            voqs_m33[voqs_s14_mask, 20:33] = voqs_s14_arr[voqs_s14_mask, :13]
+            voqs_m33[voqs_s14_mask, 19] = voqs_s14_arr[voqs_s14_mask, 13]
+            ra_s14 = voqs_s14_arr[voqs_s14_mask, 5]
+            pr_s14 = voqs_s14_arr[voqs_s14_mask, 0]
+            voiced_50_final[voqs_s14_mask] = np.where(
+                (pr_s14 <= 30.0) | (ra_s14 <= 0.0),
+                np.float32(0.0),
+                np.where(ra_s14 < 0.08, ra_s14 / np.float32(0.08), np.float32(1.0)),
+            ).astype(np.float32)
         if np.any(ref27_skip_50):
             voiced_50_final[ref27_skip_50] = (m33_gen_phys[ref27_skip_50, 25] > 0.05).astype(np.float32)
         if reference_inpaint and keep_ref_200 is not None and ref_m33_phys_50 is not None:
@@ -1572,14 +1618,24 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     voiced_50_final * (1.0 - w50_ref[:, 0]) + ref_m33_v_50 * w50_ref[:, 0]
                 ).astype(np.float32)
         vo_lk = locks[sample, 19:].max(axis=1).astype(np.float32)
+        if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+            vo_lk = np.maximum(vo_lk, voqs_s14_mask.astype(np.float32))
         if np.any(vo_lk > 1e-3):
             w_vo = vo_lk[:, None]
             m33_final[:, 27:32] = (1.0 - w_vo) * m33_final[:, 27:32] + w_vo * voqs_m33[:, 27:32]
             m33_final[:, 21:27] = (1.0 - w_vo) * m33_final[:, 21:27] + w_vo * voqs_m33[:, 21:27]
             m33_final[:, 32] = (1.0 - vo_lk) * m33_final[:, 32] + vo_lk * voqs_m33[:, 32]
+            if voqs_s14_mask is not None and np.any(voqs_s14_mask):
+                w_lh_vo = np.where(voqs_s14_mask, vo_lk, np.float32(0.0))
+                m33_final[:, 19] = (1.0 - w_lh_vo) * m33_final[:, 19] + w_lh_vo * voqs_m33[:, 19]
+        if voqs_hy_delta_50 is not None and np.any(np.abs(voqs_hy_delta_50) > 1e-4):
+            hy_w = np.where(~zero_pr_50, np.maximum(vo_lk, (np.abs(voqs_hy_delta_50) > 1e-4).astype(np.float32)), np.float32(0.0))
+            m33_final[:, 1] = np.clip(m33_final[:, 1] + hy_w * voqs_hy_delta_50, M33_MIN[1], M33_MAX[1])
         pr_lk_final = locks[sample, 18].astype(np.float32)
         if np.any(pr_lk_final > 1e-3):
             pr_auth = np.clip(rows_50[:, 18] / 10.0, 0.0, 1600.0).astype(np.float32)
+            if voqs_s14_arr is not None and voqs_s14_mask is not None and np.any(voqs_s14_mask):
+                pr_auth = np.where(voqs_s14_mask & (~zero_pr_50), voqs_s14_arr[:, 0], pr_auth).astype(np.float32)
             m33_final[:, 20] = (1.0 - pr_lk_final) * m33_final[:, 20] + pr_lk_final * pr_auth
         m33_final[zero_pr_50, 20] = 0.0
         m33_final[zero_pr_50, 30] = 0.0

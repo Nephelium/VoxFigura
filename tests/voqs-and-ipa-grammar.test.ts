@@ -23,6 +23,8 @@ import {
   SYNTHESIS_VOQS_GROUPS,
   SYNTHESIS_VOQS_PROFILES,
   VOQS_PROFILES,
+  resolveAnchorM33Source14,
+  voqsProfile,
   voqsSynthesisLaneIndex,
 } from '../src/data/voqs-library';
 import { interfaceFontStack, normalizeInterfaceFonts } from '../src/styles/interface-fonts';
@@ -420,6 +422,54 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
     expect(voqsSynthesisLaneIndex('C')).toBe(6);
     expect(voqsSynthesisLaneIndex('V̰̣')).toBe(7);
     expect(voqsSynthesisLaneIndex({ regime: 'creaky', voqs: { symbol: 'V̰', source_id: 'old', t_s: 0 } })).toBe(5);
+
+    // Calibrated M33 14-dim native source resolution on all VoQS profiles
+    for (const prof of VOQS_PROFILES) {
+      expect(prof.m33_source14).toHaveLength(14);
+    }
+    const breathy3 = resolveAnchorM33Source14({
+      regime: 'breathy',
+      blend: 1,
+      voqs: { symbol: 'V̤', source_id: 'supplement-S023', t_s: 0.72 },
+    });
+    expect(breathy3).not.toBeNull();
+    expect(breathy3!.isVoicelessTarget).toBe(false);
+    expect(breathy3!.source14[10]).toBeCloseTo(0.7, 3); // ASP_G
+    expect(breathy3!.source14[7]).toBe(0); // DP strictly 0 on breathy
+
+    const breathy1 = resolveAnchorM33Source14({
+      regime: 'breathy',
+      blend: 0.35,
+      voqs: { symbol: 'V̤', source_id: 'supplement-S023', t_s: 0.72 },
+    });
+    expect(breathy1!.source14[10]).toBeGreaterThan(0.15);
+    expect(breathy1!.source14[10]).toBeLessThan(breathy3!.source14[10]);
+
+    const whispery = resolveAnchorM33Source14({
+      regime: 'breathy',
+      blend: 1,
+      voqs: { symbol: 'Ṿ', source_id: 'supplement-S021', t_s: 0.98 },
+    });
+    expect(whispery!.isVoicelessTarget).toBe(false);
+    expect(whispery!.source14[10]).toBeGreaterThan(breathy3!.source14[10]);
+
+    const whisper = resolveAnchorM33Source14({
+      regime: 'whisper',
+      blend: 1,
+      voqs: { symbol: 'W', source_id: 'supplement-S019', t_s: 0.56 },
+    });
+    expect(whisper!.isVoicelessTarget).toBe(true);
+    expect(whisper!.source14[5]).toBeLessThanOrEqual(0);
+
+    const raisedLarynx = resolveAnchorM33Source14({
+      regime: 'modal',
+      blend: 1,
+      voqs: { symbol: 'L̝', source_id: 'supplement-vq_11_raised_larynx_a', t_s: 1.04 },
+      larynx_height_cm: 0.78,
+    });
+    expect(raisedLarynx!.source14[13]).toBeCloseTo(0.78, 2);
+    expect(raisedLarynx!.hyDeltaCm).toBeCloseTo(0.65, 2);
+    expect(voqsProfile('V̥')?.m33_source14).toHaveLength(14);
 
     expect(resolveBrandIconVariant('#0969da', 'light')).toBe('blue');
     expect(resolveBrandIconVariant('#0969da', 'dark')).toBe('midnight');

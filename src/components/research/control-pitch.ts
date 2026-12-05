@@ -1,5 +1,5 @@
 import { ref } from 'vue';
-import { evalF0, hzToSt, isValidF0Hz, msToSamples, stToHz, type PhonationAnchor, type Syllable, type QtaTargetSpan, type VcProject } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, evalF0, hzToSt, isValidF0Hz, msToSamples, stToHz, type PhonationAnchor, type Syllable, type QtaTargetSpan, type VcProject } from '@vocalcut/core';
 import { ARRANGED_NOTE_RULE, ARRANGED_PORTAMENTO_RULE } from '@/components/studio/arranger-score';
 import { arrangementPitchOptions, isArrangerPin } from '@/components/studio/arranger-pitch';
 
@@ -98,6 +98,16 @@ export function evaluateControlPitch(
         baseline.value.f0_st[i] = hzToSt(shifted, referenceHz);
       }
     }
+  }
+  const flutterPct = project.perturbation?.flutter ?? 0;
+  if (!arranged && flutterPct > 0) {
+    applySpeechMicroFlutter(
+      baseline.value,
+      flutterPct,
+      project.perturbation?.seed ?? 20261122,
+      referenceHz,
+      includePins ? project.f0_pins : undefined,
+    );
   }
   if (!arranged) applyVoqsRegister(baseline.value, anchors, totalSmp, referenceHz, includePins ? project.f0_pins : undefined);
   if (!includePianoNotes) return baseline;
@@ -240,5 +250,38 @@ function applyVoqsRegister(
     const shifted = hz * (targetHz / hz) ** (factor * anchor.blend * edge);
     pitch.f0_hz[frame] = shifted;
     pitch.f0_st[frame] = hzToSt(shifted, referenceHz);
+  }
+}
+
+function applySpeechMicroFlutter(
+  pitch: { times_smp: number[]; f0_hz: number[]; f0_st: number[] },
+  flutterPct: number,
+  seed: number,
+  referenceHz: number,
+  pins: VcProject['f0_pins'],
+) {
+  const depthSt = (Math.min(100, Math.max(0, flutterPct)) / 100) * 0.55;
+  if (depthSt <= 1e-5) return;
+  const userPins = pins?.filter((pin) => !isAutomaticProsodyPin(pin));
+  const phaseA = ((seed % 997) / 997) * Math.PI * 2;
+  const phaseB = (((seed * 31) % 991) / 991) * Math.PI * 2;
+  const phaseC = (((seed * 73) % 983) / 983) * Math.PI * 2;
+  for (let i = 0; i < pitch.times_smp.length; i++) {
+    const hz = pitch.f0_hz[i];
+    if (!(hz > 0)) continue;
+    const tSmp = pitch.times_smp[i];
+    if (userPins?.some((pin) => tSmp >= pin.start_smp && tSmp <= pin.end_smp)) continue;
+    const tSec = tSmp / SAMPLE_RATE_HZ;
+    // Klatt-style 3-sine quasi-random micro-flutter (12.7 / 7.1 / 4.7 Hz)
+    const mod =
+      0.52 * Math.sin(2 * Math.PI * 12.7 * tSec + phaseA) +
+      0.31 * Math.sin(2 * Math.PI * 7.1 * tSec + phaseB) +
+      0.17 * Math.sin(2 * Math.PI * 4.7 * tSec + phaseC);
+    const nextSt = pitch.f0_st[i] + mod * depthSt;
+    const nextHz = stToHz(nextSt, referenceHz);
+    if (isValidF0Hz(nextHz)) {
+      pitch.f0_st[i] = nextSt;
+      pitch.f0_hz[i] = nextHz;
+    }
   }
 }

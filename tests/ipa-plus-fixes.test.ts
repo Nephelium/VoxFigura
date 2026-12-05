@@ -237,15 +237,17 @@ describe('声学元音图 50 Hz 动态共振峰插值与波形条直点即播', 
     expect(interpolateVowelTrackAt([], 0.2, 50)).toBeNull();
   });
 
-  it('波形条已移除左侧独立播放钮并由音源按钮直连 playRecordingSource', () => {
+  it('波形条仅保留原录音/合成示范音按钮并直连 playRecordingSource', () => {
     const timelineVue = readFileSync('src/components/research/IpaRecordingTimeline.vue', 'utf8');
     expect(timelineVue).not.toContain('暂停参考录音');
     expect(timelineVue).not.toContain("@click=\"emit('togglePlay')\"");
     expect(timelineVue).toContain("@click=\"emit('source', 'audio')\"");
-    expect(timelineVue).toContain("@click=\"emit('source', 'reconstruction')\"");
+    expect(timelineVue).not.toContain("@click=\"emit('source', 'reconstruction')\"");
 
     const ipaView = readFileSync('src/components/research/IpaPlusView.vue', 'utf8');
     expect(ipaView).toContain('@source="playRecordingSource"');
     expect(ipaView).toContain('referenceMode.value = restingReferenceMode()');
+    expect(ipaView).not.toContain('>声道重建录音<');
+    expect(ipaView).toContain("synthesized_trill ? '合成示范音' : '原录音'");
   });
 });

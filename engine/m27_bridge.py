@@ -45,6 +45,8 @@ from validation import (
     validate_scalar_series,
     validate_shape_frames,
     validate_tract19_frames,
+    validate_voqs_hy_delta_50hz,
+    validate_voqs_m33_source14_50hz,
     validation_error,
 )
 
@@ -705,6 +707,30 @@ class M27Bridge:
                     if raw_m33_voiced is not None:
                         raw_m33_voiced = np.asarray(raw_m33_voiced, dtype=np.float32).copy()
                         raw_m33_voiced[vo_l_50] = vo_v
+            raw_voqs_s14 = payload.get("voqs_m33_source14_50hz")
+            if raw_voqs_s14 is not None:
+                s14_arr, s14_mask, s14_err = validate_voqs_m33_source14_50hz(raw_voqs_s14, len(rows_50))
+                if s14_err is None and s14_arr is not None and s14_mask is not None and np.any(s14_mask):
+                    m33_core[s14_mask, 20:33] = s14_arr[s14_mask, :13]
+                    m33_core[s14_mask, 19] = s14_arr[s14_mask, 13]
+                    ra_s14 = s14_arr[s14_mask, 5]
+                    pr_s14 = s14_arr[s14_mask, 0]
+                    v_s14 = np.where(
+                        (pr_s14 <= 30.0) | (ra_s14 <= 0.0),
+                        np.float32(0.0),
+                        np.where(ra_s14 < 0.08, ra_s14 / np.float32(0.08), np.float32(1.0)),
+                    ).astype(np.float32)
+                    if raw_m33_voiced is None:
+                        raw_m33_voiced = ((rows_50[:, 18] > 50.0) & (rows_50[:, 23] > 0.12)).astype(np.float32)
+                    else:
+                        raw_m33_voiced = np.asarray(raw_m33_voiced, dtype=np.float32).copy()
+                    raw_m33_voiced[s14_mask] = v_s14
+            raw_voqs_hy = payload.get("voqs_hy_delta_50hz")
+            if raw_voqs_hy is not None:
+                hy_arr, hy_err = validate_voqs_hy_delta_50hz(raw_voqs_hy, len(rows_50))
+                if hy_err is None and hy_arr is not None and np.any(np.abs(hy_arr) > 1e-4):
+                    active_hy = (rows_50[:, 18] > 0.0) & (np.abs(hy_arr) > 1e-4)
+                    m33_core[active_hy, 1] = np.clip(m33_core[active_hy, 1] + hy_arr[active_hy], M33_MIN[1], M33_MAX[1])
             if sync_tract17:
                 m33_core[:, :17] = rows_50[:, :17].astype(np.float32)
             zero_pr_50 = rows_50[:, 18] <= 0.0
@@ -789,6 +815,15 @@ class M27Bridge:
                 return err
         if payload.get("lip_shape_frames") is not None:
             err = validate_shape_frames(payload["lip_shape_frames"], count, field="lip_shape_frames")
+            if err:
+                return err
+        expected_50_len = (count + (step_hz // 50) - 1) // (step_hz // 50)
+        if payload.get("voqs_m33_source14_50hz") is not None:
+            _, _, err = validate_voqs_m33_source14_50hz(payload["voqs_m33_source14_50hz"], expected_50_len)
+            if err:
+                return err
+        if payload.get("voqs_hy_delta_50hz") is not None:
+            _, err = validate_voqs_hy_delta_50hz(payload["voqs_hy_delta_50hz"], expected_50_len)
             if err:
                 return err
 

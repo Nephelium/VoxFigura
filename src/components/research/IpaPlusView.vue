@@ -739,9 +739,8 @@ function releaseRevision(restoreSound = true) {
   revisionAbort?.abort();
   revisionAbort = undefined;
   revisionBusy.value = false;
-  if (restoreSound && recordingType.value === 'revision') {
-    if (editTrack.value) chooseRecording('reconstruction');
-    else recordingType.value = 'audio';
+  if (restoreSound && recordingType.value === 'reconstruction') {
+    recordingType.value = 'audio';
   }
   if (revisionUrl.value) URL.revokeObjectURL(revisionUrl.value);
   revisionUrl.value = '';
@@ -2108,7 +2107,7 @@ onBeforeUnmount(() => {
               <div v-for="item in visibleReferences" :key="item.id" class="reference-row" :class="{ active: librarySelected?.id === item.id }" role="listitem">
                 <button type="button" class="btn xs reference-title" @click="showLibraryReference(item)">{{ item.prompt }}</button>
                 <small v-if="personalRecordings.has(item.id)" class="muted">个人录音</small>
-                <small v-else class="muted" :title="item.issue">{{ !item.exists ? '缺录音' : item.excluded ? '保留录音' : item.voqs ? 'VoQS 声门' : item.animation ? '已重建' : '待重建' }}{{ item.issue ? ' · 待核' : '' }}</small>
+                <small v-else class="muted" :title="item.issue">{{ !item.exists ? '缺录音' : item.synthesized_trill ? '合成示范' : item.excluded ? '原录音' : item.voqs ? 'VoQS 实录' : item.animation ? '原录音' : '待补充' }}{{ item.issue ? ' · 待核' : '' }}</small>
                 <button type="button" class="btn xs" :disabled="!item.exists && !personalRecordings.has(item.id)"
                   :aria-label="'播放 ' + item.title" @click="showLibraryReference(item); playReference(item)"><IconSvg name="play" :size="11" /></button>
               </div>
@@ -2720,6 +2719,7 @@ onBeforeUnmount(() => {
           data-tour="ipa-timeline"
           :has-audio="Boolean(recordingSource)"
           :personal="!recordingDemo && Boolean(personalRecording)"
+          :synthesized-trill="!recordingDemo && Boolean(activeReference?.synthesized_trill)"
           :file="recordingFile"
           :media-loading="recordingLoading"
           :title="recordingDemo?.title ?? activeReference?.title"
@@ -2819,16 +2819,15 @@ onBeforeUnmount(() => {
               title="选定中间稳态目标帧 (u ≈ 0.5)，以余弦升窗微调舌位并保留起收自然动程"
               @click="editOpen ? (editOpen = false) : openRecordingEditor()">目标帧微调</button>
             <button type="button" class="btn xs" :disabled="!activeReference.exists" @click="playReference(activeReference)">
-              <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : '原录音' }}
+              <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : activeReference.synthesized_trill ? '合成示范音' : '原录音' }}
             </button>
-            <button v-if="canReconstructReference" type="button" class="btn xs" @click="playRendered(activeReference.id,'reconstruction')">声道重建录音</button>
             <span class="muted reference-name" :title="activeReference.file" translate="no">{{ activeReference.title }}</span>
             <button v-if="canLinkVowelRecording" type="button" class="btn xs" :disabled="linkedVowelId === activeReference.id"
               @click="linkVowelRecording">
               {{ linkedVowelId === activeReference.id ? '已关联实测元音' : '用此录音实测点' }}
             </button>
           </div>
-          <button v-if="trillDemo" class="btn xs" type="button" @click="playRendered(trillDemo.id,'audio')">颤音合成示范 · 井井音色</button>
+          <button v-if="trillDemo && !activeReference?.synthesized_trill" class="btn xs" type="button" @click="playRendered(trillDemo.id,'audio')">颤音合成示范 · 井井音色</button>
           <p v-if="excludedPose" class="unsupported-note">当前声道模型不支持这一气流机制。可查看音标说明，有录音时可试听原音。</p>
           <div v-if="selectedEntry.system !== 'voqs' && !excludedPose" class="ipa-tract-box sci-plane" data-tour="ipa-tract-viewport">
             <VocalTractViewport
@@ -3030,11 +3029,10 @@ onBeforeUnmount(() => {
               <button type="button" :class="{ active: referenceMode === 'motion' && !editOpen }" @click="editOpen = false; referenceMode = 'motion'; playReference(activeReference)">动态构型</button>
             </div>
             <button type="button" class="btn xs" :disabled="!activeReference.exists" @click="playReference(activeReference)">
-              <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : '原录音' }}
+              <IconSvg name="play" :size="11" /> {{ personalRecording ? '个人录音' : activeReference.synthesized_trill ? '合成示范音' : '原录音' }}
             </button>
             <button v-if="hasFrameEditor" class="btn xs" type="button" :aria-pressed="editOpen" :class="{ active: editOpen }"
               @click="editOpen ? (editOpen = false) : openRecordingEditor()">目标帧微调</button>
-            <button v-if="activeReference.animation && !activeReference.excluded" type="button" class="btn xs" @click="playRendered(activeReference.id,'reconstruction')">声道重建录音</button>
           </div>
           <div v-if="activeReference.animation" class="ipa-tract-box sci-plane">
             <VocalTractViewport v-if="hasEditedView" :params="editedViewParams" :extras="DEFAULT_TRACT_EXTRAS" :metadata="editedControlsMeta"

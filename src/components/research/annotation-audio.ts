@@ -10,6 +10,7 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import { getProtectedIpaPose, getUserModifiedIpaPose, isUserModifiedIpaPose } from '@/data/ipa-pose-sets';
+import { resolveAnchorM33Source14 } from '@/data/voqs-library';
 import { getFullPoseForIpa } from './research-utils';
 import { nasalPoseIpa, phoneTraits, poseLookupIpa, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { segmentVoicingStartSmp } from '@/data/speech-timing';
@@ -504,6 +505,7 @@ export function buildAnnotationSynthesis(
     (reference?.m27RowsPa?.length ? Math.round((reference.m27RowsPa.length / 50) * SAMPLE_RATE_HZ) : clipDuration);
   const mapReferencePosition = buildPiecewiseReferenceMapper(clip, reference, referenceDuration);
   const hasAnyExplicitVoqs = anchors.some((a) => isExplicitNonModalAnchor(a));
+  const voqsM33Frames200: Array<{ source14: number[]; hyDeltaCm: number } | null> = [];
 
   const payload = {
     speaker,
@@ -678,6 +680,21 @@ export function buildAnnotationSynthesis(
     glottis[6] = Math.max(payload.flutter, glottis[6]);
     glottis[7] = Math.max(payload.shimmer, glottis[7]);
     payload.glottis_frames.push(glottis);
+    if (hasAnyExplicitVoqs) {
+      const resolvedM33 = voiceLocked && allowsSource ? resolveAnchorM33Source14(active) : null;
+      if (resolvedM33 && (resolvedM33.isVoicelessTarget || voicingOn)) {
+        const s14 = [...resolvedM33.source14];
+        // Respect authored singing pressure and global flutter/shimmer floor
+        if (isSingingClip && pressureLocked && syllable) {
+          s14[0] = payload.pressure_pa[payload.pressure_pa.length - 1];
+        }
+        s14[6] = Math.max(s14[6], payload.flutter);
+        s14[12] = Math.max(s14[12], payload.shimmer);
+        voqsM33Frames200.push({ source14: s14, hyDeltaCm: resolvedM33.hyDeltaCm });
+      } else {
+        voqsM33Frames200.push(null);
+      }
+    }
     const extras = protectedPose?.extras;
     payload.lip_width_frames.push(extras?.lip_width ?? phone?.lip_width ?? fallback.lipWidth);
     payload.larynx_height_frames.push(active?.larynx_height_cm ?? extras?.larynx_height ?? phone?.larynx_height_cm ?? fallback.larynxHeight);
@@ -950,12 +967,48 @@ export function buildAnnotationSynthesis(
     }
   }
 
+  let voqsM33Payload:
+    | {
+        voqs_m33_source14_50hz: Array<number[] | null>;
+        voqs_hy_delta_50hz?: number[];
+      }
+    | undefined;
+  if (hasAnyExplicitVoqs && voqsM33Frames200.length === payload.f0_hz.length) {
+    const factor = Math.max(1, Math.round(stepHz / 50));
+    const total200 = payload.f0_hz.length;
+    const n50 = Math.ceil(total200 / factor);
+    const s14Out: Array<number[] | null> = [];
+    const hyOut: number[] = [];
+    let anyS14 = false;
+    let anyHy = false;
+    for (let k = 0; k < n50; k++) {
+      const centerIdx = Math.min(total200 - 1, k * factor + Math.floor(factor / 2));
+      const item = voqsM33Frames200[centerIdx];
+      if (item && payload.pressure_pa[centerIdx] > 0) {
+        s14Out.push(item.source14);
+        hyOut.push(item.hyDeltaCm);
+        anyS14 = true;
+        if (Math.abs(item.hyDeltaCm) > 1e-4) anyHy = true;
+      } else {
+        s14Out.push(null);
+        hyOut.push(0);
+      }
+    }
+    if (anyS14) {
+      voqsM33Payload = {
+        voqs_m33_source14_50hz: s14Out,
+        ...(anyHy ? { voqs_hy_delta_50hz: hyOut } : {}),
+      };
+    }
+  }
+
   return {
     ok: true as const,
     value: canPredict
       ? {
           ...payload,
           ...(referenceM33Payload ?? {}),
+          ...(voqsM33Payload ?? {}),
           predict_articulation: true,
           ...(canInpaintReference && inpaintSpans.length > 0
             ? { reference_inpaint: true, inpaint_spans: inpaintSpans }
@@ -969,6 +1022,7 @@ export function buildAnnotationSynthesis(
       : {
           ...payload,
           ...(referenceM33Payload ?? {}),
+          ...(voqsM33Payload ?? {}),
         },
   };
 }
