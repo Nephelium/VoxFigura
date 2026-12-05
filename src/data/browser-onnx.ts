@@ -8,6 +8,23 @@ export { Tensor } from 'onnxruntime-web/wasm';
 
 const sessions = new Map<string, Promise<InferenceSession>>();
 
+if (typeof BroadcastChannel !== 'undefined') {
+  try {
+    const ch = new BroadcastChannel('voxfigura:browser-model-hotplug');
+    ch.addEventListener('message', (ev: MessageEvent<{ type?: string; id?: string }>) => {
+      if (ev.data?.type === 'reset-session' && typeof ev.data.id === 'string') {
+        const prev = sessions.get(ev.data.id);
+        sessions.delete(ev.data.id);
+        if (prev) {
+          void prev.then((s) => s.release?.()).catch(() => {});
+        }
+      }
+    });
+  } catch {
+    // ignore unsupported BroadcastChannel
+  }
+}
+
 export function browserSession(id: string, role?: 'parallel-chunk'): Promise<InferenceSession> {
   const existing = sessions.get(id);
   if (existing) return existing;

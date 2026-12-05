@@ -73,7 +73,7 @@ import { synthesizeClipBySentences } from './sentence-synthesis';
 export type AuditionMode = 'syllable' | 'flow';
 
 export const SINGLE_SYLLABLE_GAP_MS = 260;
-export const DICTIONARY_DEFAULT_SYLLABLE_MS = 280;
+export const DICTIONARY_DEFAULT_SYLLABLE_MS = 380;
 
 export function clipLangForDictionarySource(
   sourceKind: ManagedDictionaryKind,

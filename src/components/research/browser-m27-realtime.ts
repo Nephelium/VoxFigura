@@ -2,10 +2,13 @@ import { analyzeBrowserTract50Hz, extractBrowserSpeakerEmbedding } from '@/data/
 import { M27_REST_PA, M27_WIDTH } from '@/data/browser-m27';
 import { F0_WIDE_MAX, F0_WIDE_MIN, M33_WIDTH, REST_M33_PHYS } from '@/data/browser-m33';
 import { defaultBrowserFemaleSpeakerEmbedding, defaultBrowserSpeakerEmbedding } from '@/data/browser-synthesis';
-import { DEFAULT_FEMALE_SPEAKER_F0_HZ, DEFAULT_FEMALE_SPEAKER_ID, speakerReferenceId } from '@/data/synthesis-speaker';
+import { DEFAULT_FEMALE_SPEAKER_F0_HZ, DEFAULT_FEMALE_SPEAKER_ID } from '@/data/synthesis-speaker';
 import { renderBrowserVocoder } from '@/data/browser-vocoder';
 import { browserM27Animation } from './browser-m27-geometry';
 import type { RealtimeOptions, RealtimeStepPayload } from './m27-realtime';
+
+export const BROWSER_LIVE_BUILTIN_FEMALE_KEY = 'builtin:default-female';
+export const BROWSER_LIVE_BUILTIN_MALE_KEY = 'builtin:default-male';
 
 const ANALYSIS_HOP = 320;
 const ANALYSIS_RATE = 16_000;
@@ -22,6 +25,17 @@ export function cacheBrowserLiveReference(key: string, reference: SpeakerReferen
   speakerReferences.delete(key);
   speakerReferences.set(key, reference);
   if (speakerReferences.size > 8) speakerReferences.delete(speakerReferences.keys().next().value!);
+}
+
+export async function prepareBrowserBuiltinLiveReference(
+  profile: 'default-male' | 'default-female' | 'jingjing-lecture',
+): Promise<{ speakerKey: string; medianF0Hz: number }> {
+  const isFemale = profile === DEFAULT_FEMALE_SPEAKER_ID;
+  const speakerKey = isFemale ? BROWSER_LIVE_BUILTIN_FEMALE_KEY : BROWSER_LIVE_BUILTIN_MALE_KEY;
+  const medianF0Hz = isFemale ? DEFAULT_FEMALE_SPEAKER_F0_HZ : 165;
+  const embedding = await (isFemale ? defaultBrowserFemaleSpeakerEmbedding() : defaultBrowserSpeakerEmbedding());
+  cacheBrowserLiveReference(speakerKey, { embedding, medianF0Hz });
+  return { speakerKey, medianF0Hz };
 }
 
 const clamp = (value: number, low: number, high: number) => Math.min(high, Math.max(low, value));
@@ -63,14 +77,21 @@ export class BrowserM27Realtime {
 
   private async speaker(opts: RealtimeOptions, core: Float32Array, speech: boolean, signal?: AbortSignal) {
     if (!opts.useTimbreModel || opts.speakerMode === 'lecture') {
-      const useFemale = speakerReferenceId.value === DEFAULT_FEMALE_SPEAKER_ID;
       return {
-        embedding: await (useFemale ? defaultBrowserFemaleSpeakerEmbedding() : defaultBrowserSpeakerEmbedding()),
+        embedding: await defaultBrowserSpeakerEmbedding(),
         status: opts.useTimbreModel ? 'lecture-default' : 'builtin-default',
       };
     }
     if (opts.speakerMode === 'reference') {
-      const known = speakerReferences.get(opts.speakerKey);
+      let known = speakerReferences.get(opts.speakerKey);
+      if (!known && (opts.speakerKey === BROWSER_LIVE_BUILTIN_FEMALE_KEY || opts.speakerKey === BROWSER_LIVE_BUILTIN_MALE_KEY)) {
+        const isFemale = opts.speakerKey === BROWSER_LIVE_BUILTIN_FEMALE_KEY;
+        known = {
+          embedding: await (isFemale ? defaultBrowserFemaleSpeakerEmbedding() : defaultBrowserSpeakerEmbedding()),
+          medianF0Hz: isFemale ? DEFAULT_FEMALE_SPEAKER_F0_HZ : 165,
+        };
+        cacheBrowserLiveReference(opts.speakerKey, known);
+      }
       if (!known) throw new Error('请重新准备网页实时参考音色');
       return { embedding: known.embedding, status: 'reference-cached' };
     }
@@ -99,7 +120,7 @@ export class BrowserM27Realtime {
     }
     const target = opts.speakerPitchMatch !== false
       ? !opts.useTimbreModel || opts.speakerMode === 'lecture'
-        ? (speakerReferenceId.value === DEFAULT_FEMALE_SPEAKER_ID ? DEFAULT_FEMALE_SPEAKER_F0_HZ : 165)
+        ? 165
         : opts.speakerMode === 'reference' ? speakerReferences.get(opts.speakerKey)?.medianF0Hz ?? null : null
       : null;
     const ratio = target && this.inputPitch ? clamp(target / this.inputPitch, 0.40, 2.50) : 1;
@@ -218,7 +239,13 @@ export class BrowserM27Realtime {
 
 export async function warmUpBrowserRealtime(options: RealtimeOptions, frames: number, emit: number, lookahead: number, signal: AbortSignal): Promise<void> {
   if (options.synthesizeAudio && options.useTimbreModel && options.speakerMode === 'reference' && !speakerReferences.has(options.speakerKey)) {
-    throw new Error('请重新准备网页实时参考音色');
+    if (options.speakerKey === BROWSER_LIVE_BUILTIN_FEMALE_KEY) {
+      await prepareBrowserBuiltinLiveReference('default-female');
+    } else if (options.speakerKey === BROWSER_LIVE_BUILTIN_MALE_KEY) {
+      await prepareBrowserBuiltinLiveReference('default-male');
+    } else {
+      throw new Error('请重新准备网页实时参考音色');
+    }
   }
   const tone = Float32Array.from({ length: frames * ANALYSIS_HOP }, (_, i) => 0.12 * Math.sin(2 * Math.PI * 160 * i / ANALYSIS_RATE));
   const state = new BrowserM27Realtime();

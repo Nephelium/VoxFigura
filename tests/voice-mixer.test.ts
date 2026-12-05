@@ -85,6 +85,7 @@ describe('调音台界面纯函数工具', () => {
       'voiceless',
       'creak',
       'whispery_creaky',
+      'whispery_falsetto',
       'raised_larynx',
       'lowered_larynx',
       'diplophonia',
@@ -94,12 +95,12 @@ describe('调音台界面纯函数工具', () => {
       expect(getDisabledMixerPresetNotice({ id, builtin: true })).toBeNull();
     }
 
-    for (const id of ['whispery_falsetto', 'creaky_falsetto', 'whispery_creaky_falsetto']) {
+    for (const id of ['creaky_falsetto', 'whispery_creaky_falsetto']) {
       expect(isMixerPresetDisabled({ id, builtin: true })).toBe(false);
       expect(isMixerPresetExperimental({ id, builtin: true })).toBe(true);
     }
 
-    expect(isMixerPresetExperimental({ id: 'whispery_falsetto', builtin: false })).toBe(false);
+    expect(isMixerPresetExperimental({ id: 'creaky_falsetto', builtin: false })).toBe(false);
     expect(getDisabledMixerPresetNotice({ id: 'whispery', builtin: false })).toBeNull();
     expect(isDiplophoniaMixerPreset({ id: 'diplophonia' })).toBe(true);
     expect(isDiplophoniaMixerPreset({ id: 'creaky' })).toBe(false);

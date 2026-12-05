@@ -1976,29 +1976,95 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
   status.value = action === 'reconstruct' ? '正在执行 Vox2Tract-Lite 声道重建…' : '正在重合成音频…';
 
   try {
-    if (__APP_STATIC_WEB__ && action === 'reconstruct') {
+    if (__APP_STATIC_WEB__) {
       const file = sourceFile.value;
-      const analysis = await runBrowserRecordingAnalysis(file, guide ? { text, lang: alignmentLang.value } : undefined);
-      if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
-      rows.value = Array.from({ length: analysis.frames }, (_, index) =>
-        [...analysis.values.subarray(index * 27, (index + 1) * 27)]);
-      m33Rows.value = Array.from({ length: analysis.frames }, (_, index) =>
-        [...analysis.m33Values.subarray(index * 33, (index + 1) * 33)]);
-      m33F0.value = Array.from(analysis.m33F0);
-      m33Voiced.value = Array.from(analysis.m33Voiced);
-      anim.value = null;
-      currentDevice.value = 'cpu';
-      if (guide && guideRun === alignmentRun && !fixedTextGrid.value) {
-        if (analysis.alignment) {
-          try { acceptAlignmentGrid(analysis.alignment); }
-          catch (error) { alignmentMessage.value = safeReason(error); }
-        } else {
-          alignmentMessage.value = analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间';
+      const matchSpeakerF0 = speakerChoice.value !== inputVoice;
+      if (action === 'reconstruct') {
+        const analysis = await runBrowserRecordingAnalysis(file, guide ? { text, lang: alignmentLang.value } : undefined);
+        if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        rows.value = Array.from({ length: analysis.frames }, (_, index) =>
+          [...analysis.values.subarray(index * 27, (index + 1) * 27)]);
+        m33Rows.value = Array.from({ length: analysis.frames }, (_, index) =>
+          [...analysis.m33Values.subarray(index * 33, (index + 1) * 33)]);
+        m33F0.value = Array.from(analysis.m33F0);
+        m33Voiced.value = Array.from(analysis.m33Voiced);
+        anim.value = null;
+        currentDevice.value = 'cpu';
+        if (guide && guideRun === alignmentRun && !fixedTextGrid.value) {
+          if (analysis.alignment) {
+            try { acceptAlignmentGrid(analysis.alignment); }
+            catch (error) { alignmentMessage.value = safeReason(error); }
+          } else {
+            alignmentMessage.value = analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间';
+          }
         }
+        status.value = '50 Hz 声道轨迹已重建，正在浏览器端合成神经与物理对比音频…';
+        const { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav } = await import('./browser-m27-resynthesis');
+        if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        const synthInput = {
+          rows: rows.value,
+          m33Rows: m33Rows.value,
+          m33F0: m33F0.value,
+          m33Voiced: m33Voiced.value,
+          sourceFile: file,
+          speakerFile: speakerFile.value,
+          speakerProfile,
+          matchSpeakerF0,
+          audioGain: synthesisGainMode.value,
+        };
+        const [neuralRes, physicalRes] = await Promise.allSettled([
+          resynthesizeBrowserNeuralWav(synthInput),
+          resynthesizeBrowserPhysicalWav(synthInput),
+        ]);
+        if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+        const neural = neuralRes.status === 'fulfilled' ? neuralRes.value : null;
+        const physical = physicalRes.status === 'fulfilled' ? physicalRes.value : null;
+        outputs.value = {
+          physical: physical ?? outputs.value.physical,
+          neural: neural ?? outputs.value.neural,
+        };
+        if (physical) replaceM27Url('physical', URL.createObjectURL(physical));
+        if (neural) replaceM27Url('neural', URL.createObjectURL(neural));
+        if (urls.value[renderMode]) version.value = renderMode;
+        else if (urls.value.neural) version.value = 'neural';
+        else if (urls.value.physical) version.value = 'physical';
+        playheadSec.value = 0;
+        if (audio.value) audio.value.currentTime = 0;
+        const readyLabels = [neural ? '神经重合成' : '', physical ? '物理重合成' : ''].filter(Boolean);
+        status.value = readyLabels.length
+          ? `声道重建完成 · ${readyLabels.join(' / ')}已就绪`
+          : '声道重建完成 · 50 Hz 轨迹';
+        rememberSource(true);
+        return;
       }
+
+      const { resynthesizeBrowserNeuralWav, resynthesizeBrowserPhysicalWav } = await import('./browser-m27-resynthesis');
+      if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+      const synthInput = {
+        rows: rows.value,
+        m33Rows: m33Rows.value,
+        m33F0: m33F0.value,
+        m33Voiced: m33Voiced.value,
+        sourceFile: file,
+        speakerFile: speakerFile.value,
+        speakerProfile,
+        matchSpeakerF0: renderMode === 'neural' && matchSpeakerF0,
+        audioGain: synthesisGainMode.value,
+      };
+      const blob =
+        renderMode === 'neural'
+          ? await resynthesizeBrowserNeuralWav(synthInput)
+          : await resynthesizeBrowserPhysicalWav(synthInput);
+      if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
+      outputs.value = {
+        ...outputs.value,
+        [renderMode]: blob,
+      };
+      replaceM27Url(renderMode, URL.createObjectURL(blob));
+      version.value = renderMode;
       playheadSec.value = 0;
       if (audio.value) audio.value.currentTime = 0;
-      status.value = '声道重建完成 · 50 Hz 轨迹';
+      status.value = `重合成完成 · ${voiceRenderLabels[renderMode]}`;
       rememberSource(true);
       return;
     }
@@ -2507,6 +2573,14 @@ async function syncLiveSpeakerReference(): Promise<string> {
   }
   livePreparingSpeaker.value = true;
   try {
+    if (__APP_STATIC_WEB__ && !speakerFile.value && speakerChoice.value === defaultFemaleVoice) {
+      const { prepareBrowserBuiltinLiveReference } = await import('./browser-m27-realtime');
+      const res = await prepareBrowserBuiltinLiveReference('default-female');
+      if (token !== liveSpeakerPrepToken) return liveSpeakerKey.value;
+      liveSpeakerKey.value = res.speakerKey;
+      liveSpeakerMedianF0Hz.value = res.medianF0Hz;
+      return res.speakerKey;
+    }
     const b64 = speakerFile.value
       ? await blobToBase64(speakerFile.value)
       : await resolveSpeakerReferenceAudio(defaultFemaleVoice);

@@ -88,10 +88,9 @@ export const DISABLED_BUILTIN_MIXER_PRESETS: Readonly<Record<string, DisabledMix
 
 /**
  * Experimental VoQS presets grouped in the collapsible "实验调校中（灰度试听）" drawer.
- * Whispery falsetto, creaky falsetto, and whispery creaky falsetto remain in beta audition; all other VoQS presets are promoted.
+ * Only creaky falsetto and whispery creaky falsetto remain in beta audition; whispery falsetto and all other VoQS presets are promoted.
  */
 export const EXPERIMENTAL_BUILTIN_MIXER_PRESET_IDS: ReadonlySet<string> = new Set([
-  'whispery_falsetto',
   'creaky_falsetto',
   'whispery_creaky_falsetto',
 ]);

@@ -313,7 +313,88 @@ export async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<
   }
 }
 
+const CUSTOM_MODEL_CACHE = 'voxfigura-custom-models-v1';
+const HOTPLUG_CHANNEL_NAME = 'voxfigura:browser-model-hotplug';
+
+function customModelUrl(id: string): URL {
+  return new URL(`__voxfigura_custom_model__/${encodeURIComponent(id)}`, self.location.origin);
+}
+
+export function notifyBrowserModelHotplug(id: string): void {
+  if (typeof BroadcastChannel === 'undefined') return;
+  try {
+    const ch = new BroadcastChannel(HOTPLUG_CHANNEL_NAME);
+    ch.postMessage({ type: 'reset-session', id });
+    ch.close();
+  } catch {
+    // ignore closed/unsupported BroadcastChannel
+  }
+}
+
+export async function readCustomBrowserModelInfo(id: string): Promise<{ filename: string; bytes: number } | null> {
+  if (!self.caches || !self.location?.origin) return null;
+  try {
+    const cache = await self.caches.open(CUSTOM_MODEL_CACHE);
+    const resp = await cache.match(customModelUrl(id));
+    if (!resp) return null;
+    const rawName = resp.headers.get('X-Model-Filename') ?? `${id}.onnx`;
+    let filename = rawName;
+    try { filename = decodeURIComponent(rawName); } catch { /* keep raw */ }
+    const bytes = Number(resp.headers.get('X-Model-Bytes')) || (await resp.clone().arrayBuffer()).byteLength;
+    return { filename, bytes };
+  } catch {
+    return null;
+  }
+}
+
+export async function installCustomBrowserModel(id: string, file: File): Promise<{ filename: string; bytes: number }> {
+  if (!self.caches || !self.location?.origin) {
+    throw new Error('当前浏览器环境不支持 Cache API 换模');
+  }
+  const buf = await file.arrayBuffer();
+  if (!buf.byteLength) throw new Error('所选 ONNX 文件为空');
+  const cache = await self.caches.open(CUSTOM_MODEL_CACHE);
+  await cache.put(
+    customModelUrl(id),
+    new Response(buf, {
+      headers: {
+        'Content-Type': 'application/octet-stream',
+        'X-Model-Filename': encodeURIComponent(file.name),
+        'X-Model-Bytes': String(buf.byteLength),
+      },
+    }),
+  );
+  notifyBrowserModelHotplug(id);
+  return { filename: file.name, bytes: buf.byteLength };
+}
+
+export async function removeCustomBrowserModel(id: string): Promise<void> {
+  if (!self.caches || !self.location?.origin) return;
+  const cache = await self.caches.open(CUSTOM_MODEL_CACHE);
+  await cache.delete(customModelUrl(id)).catch(() => false);
+  notifyBrowserModelHotplug(id);
+}
+
+export async function clearCachedBrowserModel(id: string): Promise<void> {
+  const entry = await browserModelCacheEntry(id);
+  if (entry) {
+    await entry.cache.delete(entry.url).catch(() => false);
+  }
+  notifyBrowserModelHotplug(id);
+}
+
 async function fetchModelBytes(id: string): Promise<Uint8Array<ArrayBuffer>> {
+  if (self.caches && self.location?.origin) {
+    try {
+      const customCache = await self.caches.open(CUSTOM_MODEL_CACHE);
+      const customResp = await customCache.match(customModelUrl(id));
+      if (customResp) {
+        return new Uint8Array(await customResp.arrayBuffer());
+      }
+    } catch {
+      // fall through to built-in model lookup
+    }
+  }
   const asset = id === 'SwiftF0' ? swiftAsset : (await browserModelCatalog())[id];
   if (!asset) throw new Error(id + ' 尚未配置在此网页版本中');
   const url = new URL(asset.path, base());

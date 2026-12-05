@@ -442,35 +442,44 @@ export function synthesizeGlottisNsfV4_24k(
 
   const modalHarm = new Float64Array(L);
   const impHarm = new Float64Array(L);
-  const sk = new Float64Array(s1);
-  const ck = new Float64Array(c1);
   const nyqHi = 0.48 * sr;
   const nyqWidth = 0.04 * sr;
+  const invNyqWidth = 1.0 / nyqWidth;
 
-  for (let kIdx = 0; kIdx < nHarm; kIdx++) {
-    const kNum = kIdx + 1;
-    const wm = wModal[kIdx];
-    const wi = wImp[kIdx];
-    const tap = taper[kIdx];
-    let anyNyq = false;
-    for (let i = 0; i < L; i++) {
-      const nyq = clamp((nyqHi - f0Jit[i] * kNum) / nyqWidth, 0, 1);
+  // Sample-outer loop keeps scalar harmonic recurrence (sk, ck, tiltPow) in CPU registers,
+  // computes Math.exp(-tiltSlope) once per active sample instead of 64x, and skips silent frames.
+  for (let i = 0; i < L; i++) {
+    if (vUp[i] <= 0) continue;
+    const f = f0Jit[i];
+    const kMax = Math.min(nHarm, Math.ceil(nyqHi / Math.max(f, 1e-3)));
+    if (kMax <= 0) continue;
+    const s1i = s1[i];
+    const c1i = c1[i];
+    const decay = Math.exp(-tiltSlope[i]);
+    let sk = s1i;
+    let ck = c1i;
+    let tiltPow = 1.0;
+    let mAcc = 0.0;
+    let iAcc = 0.0;
+    for (let kIdx = 0; kIdx < kMax; kIdx++) {
+      const kNum = kIdx + 1;
+      const nyqRaw = (nyqHi - f * kNum) * invNyqWidth;
+      const nyq = nyqRaw >= 1.0 ? 1.0 : nyqRaw <= 0.0 ? 0.0 : nyqRaw;
+      const tap = taper[kIdx];
       if (nyq > 0 && tap !== 0) {
-        anyNyq = true;
-        const tw = Math.exp(-tiltSlope[i] * kIdx) * tap * nyq;
-        modalHarm[i] += wm * tw * sk[i];
-        impHarm[i] += wi * tap * nyq * ck[i];
+        const tapNyq = tap * nyq;
+        mAcc += wModal[kIdx] * tiltPow * tapNyq * sk;
+        iAcc += wImp[kIdx] * tapNyq * ck;
       }
-      if (kIdx + 1 < nHarm) {
-        const skPrev = sk[i];
-        const ckPrev = ck[i];
-        const s1i = s1[i];
-        const c1i = c1[i];
-        sk[i] = skPrev * c1i + ckPrev * s1i;
-        ck[i] = ckPrev * c1i - skPrev * s1i;
+      if (kIdx + 1 < kMax) {
+        const nextSk = sk * c1i + ck * s1i;
+        ck = ck * c1i - sk * s1i;
+        sk = nextSk;
+        tiltPow *= decay;
       }
     }
-    if (!anyNyq) break;
+    modalHarm[i] = mAcc;
+    impHarm[i] = iAcc;
   }
 
   const excHar = new Float32Array(L);
@@ -734,41 +743,48 @@ export function tdMinphaseFirNoiseFilter(
   const nBlk = new Float64Array(V5_N_FFT);
   const nSpecRe = new Float64Array(V5_N_BINS);
   const nSpecIm = new Float64Array(V5_N_BINS);
-  const prodRe = new Float64Array(V5_N_BINS);
-  const prodIm = new Float64Array(V5_N_BINS);
-  const yLeft = new Float64Array(V5_N_FFT);
-  const yRight = new Float64Array(V5_N_FFT);
 
+  // Pack both real-valued inverse FFTs (yLeft = irfft(N * H_m), yRight = irfft(N * H_{m+1}))
+  // into a single complex 1024-pt iFFT (Re = yLeft, Im = yRight): mathematically identical, 2x fewer iFFTs.
   for (let m = 0; m < nFr; m++) {
     const start = m * hop;
     for (let i = 0; i < V5_N_FFT; i++) nBlk[i] = nPad[start + i];
     rfft1024(nBlk, nSpecRe, nSpecIm, workRe, workIm);
 
     const h0 = m * V5_N_BINS;
-    for (let k = 0; k < V5_N_BINS; k++) {
-      const nr = nSpecRe[k];
-      const ni = nSpecIm[k];
-      const hr = hSpecRe[h0 + k];
-      const hi = hSpecIm[h0 + k];
-      prodRe[k] = nr * hr - ni * hi;
-      prodIm[k] = nr * hi + ni * hr;
-    }
-    irfft1024(prodRe, prodIm, yLeft, workRe, workIm);
-
     const h1 = (m + 1) * V5_N_BINS;
-    for (let k = 0; k < V5_N_BINS; k++) {
+
+    workRe[0] = nSpecRe[0] * hSpecRe[h0];
+    workIm[0] = nSpecRe[0] * hSpecRe[h1];
+    const halfN = V5_N_FFT / 2;
+    workRe[halfN] = nSpecRe[halfN] * hSpecRe[h0 + halfN];
+    workIm[halfN] = nSpecRe[halfN] * hSpecRe[h1 + halfN];
+
+    for (let k = 1; k < halfN; k++) {
       const nr = nSpecRe[k];
       const ni = nSpecIm[k];
-      const hr = hSpecRe[h1 + k];
-      const hi = hSpecIm[h1 + k];
-      prodRe[k] = nr * hr - ni * hi;
-      prodIm[k] = nr * hi + ni * hr;
+      const h0r = hSpecRe[h0 + k];
+      const h0i = hSpecIm[h0 + k];
+      const ar = nr * h0r - ni * h0i;
+      const ai = nr * h0i + ni * h0r;
+
+      const h1r = hSpecRe[h1 + k];
+      const h1i = hSpecIm[h1 + k];
+      const br = nr * h1r - ni * h1i;
+      const bi = nr * h1i + ni * h1r;
+
+      workRe[k] = ar - bi;
+      workIm[k] = ai + br;
+      const conjIdx = V5_N_FFT - k;
+      workRe[conjIdx] = ar + bi;
+      workIm[conjIdx] = br - ai;
     }
-    irfft1024(prodRe, prodIm, yRight, workRe, workIm);
+
+    fft1024InPlace(workRe, workIm, true);
 
     for (let i = 0; i < hop; i++) {
       const w = fade[i];
-      wavNoi[start + i] = yLeft[firLen + i] * (1.0 - w) + yRight[firLen + i] * w;
+      wavNoi[start + i] = workRe[firLen + i] * (1.0 - w) + workIm[firLen + i] * w;
     }
   }
 

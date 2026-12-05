@@ -345,7 +345,7 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
         "f0_min_lift_semitones": 7.0,
         "default_f0_coupling": True,
         "is_voiceless_target": False,
-        "experimental": True,
+        "experimental": False,
         "builtin": True,
     },
     {

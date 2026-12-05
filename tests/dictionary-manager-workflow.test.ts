@@ -541,7 +541,7 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
       note: '入声 5/2 不除阻',
     };
     const expectedSmp = msToSamples(DICTIONARY_DEFAULT_SYLLABLE_MS);
-    expect(DICTIONARY_DEFAULT_SYLLABLE_MS).toBe(280);
+    expect(DICTIONARY_DEFAULT_SYLLABLE_MS).toBe(380);
 
     for (const mode of ['syllable', 'flow'] as const) {
       const compiled = await buildDictionaryEntryCompiledData({
