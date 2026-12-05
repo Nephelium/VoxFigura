@@ -1007,6 +1007,25 @@ def synthesize_glottis_nsf_v3_24k_np(
     shim_mod = np.clip(1.0 + 0.38 * shim_up * rand_table[cycle_idx], 0.35, 1.65)
 
     exc_har = (exc_core * odd_even_mod * tri_mod * shim_mod + sub_wave) * v_up * (0.3 + 0.7 * pr_up)
+
+    # High-register creaky falsetto pulse train gating (active strictly when REG > 0.35, DP > 0.30, F0 > 180 Hz):
+    # At falsetto F0 (~300-400 Hz), 0.5x subharmonic alone still sounds tonal; adding an organic ~44 Hz glottal
+    # pulse gate renders unmistakable creaky pulses atop the thin high-register carrier without affecting modal/creaky/falsetto.
+    hi_creak_gate = (
+        np.clip((reg_up - np.float32(0.35)) / np.float32(0.25), 0.0, 1.0)
+        * np.clip((dp_up - np.float32(0.30)) / np.float32(0.40), 0.0, 1.0)
+        * np.clip((f0_jit - np.float32(180.0)) / np.float32(80.0), 0.0, 1.0)
+    )
+    if bool(np.any(hi_creak_gate > np.float32(1e-3))):
+        t_sec = np.arange(L, dtype=np.float64) / float(SR_24K)
+        pulse_hz = 44.0 + 4.5 * np.sin(2.0 * math.pi * 3.7 * t_sec + 0.6) + 2.5 * np.sin(2.0 * math.pi * 7.1 * t_sec + 1.9)
+        pulse_frac = np.remainder(np.cumsum(pulse_hz / float(SR_24K)), 1.0).astype(np.float32)
+        pulse_env = np.float32(0.20) + np.float32(0.80) * np.power(
+            np.float32(0.5) * (np.float32(1.0) + np.cos(two_pi * pulse_frac)),
+            np.float32(2.4),
+        )
+        exc_har = exc_har * (np.float32(1.0) - hi_creak_gate + hi_creak_gate * (pulse_env * np.float32(1.35)))
+
     exc_har = np.ascontiguousarray(np.clip(exc_har, -1.5, 1.5), dtype=np.float32)
 
     if w_noise is None:
@@ -1283,6 +1302,21 @@ def _smooth_tract_env_2d(log_mag_2d: np.ndarray, lifter: int = 24, n_fft: int = 
     return np.fft.rfft(cep, n=n_fft, axis=0).real.astype(np.float32)
 
 
+def _warp_log_mag_vtln_2d(env_2d: np.ndarray, alpha_t: np.ndarray) -> np.ndarray:
+    """Physically warp spectral envelope frequency axis per frame (`H_new(f) = H_old(f / alpha)`)
+    so independent larynx height (`LH`) shifts all formants smoothly up/down while keeping F0 untouched."""
+    n_bins, n_frames = env_2d.shape
+    out = env_2d.copy()
+    k_idx = np.arange(n_bins, dtype=np.float32)
+    for t in range(n_frames):
+        a = float(alpha_t[t])
+        if abs(a - 1.0) < 1e-4:
+            continue
+        src_k = np.clip(k_idx / a, 0.0, float(n_bins - 1))
+        out[:, t] = np.interp(src_k, k_idx, env_2d[:, t])
+    return out
+
+
 def td_minphase_fir_noise_filter_np(
     noise_log_mag: np.ndarray,
     n_wb: np.ndarray,
@@ -1471,6 +1505,25 @@ def synthesize_glottis_nsf_v4_24k_np(
     shim_mod = np.clip(1.0 + 0.36 * shim_up * rand_table[cycle_idx], 0.35, 1.65)
 
     exc_har = (exc_core * odd_even_mod * tri_mod * shim_mod + sub_wave) * v_up * (0.3 + 0.7 * pr_up)
+
+    # High-register creaky falsetto pulse train gating (active strictly when REG > 0.35, DP > 0.30, F0 > 180 Hz):
+    # At falsetto F0 (~300-400 Hz), 0.5x subharmonic alone still sounds tonal; adding an organic ~44 Hz glottal
+    # pulse gate renders unmistakable creaky pulses atop the thin high-register carrier without affecting modal/creaky/falsetto.
+    hi_creak_gate = (
+        np.clip((reg_up - np.float32(0.35)) / np.float32(0.25), 0.0, 1.0)
+        * np.clip((dp_up - np.float32(0.30)) / np.float32(0.40), 0.0, 1.0)
+        * np.clip((f0_jit - np.float32(180.0)) / np.float32(80.0), 0.0, 1.0)
+    )
+    if bool(np.any(hi_creak_gate > np.float32(1e-3))):
+        t_sec = np.arange(L, dtype=np.float64) / float(SR_24K)
+        pulse_hz = 44.0 + 4.5 * np.sin(2.0 * math.pi * 3.7 * t_sec + 0.6) + 2.5 * np.sin(2.0 * math.pi * 7.1 * t_sec + 1.9)
+        pulse_frac = np.remainder(np.cumsum(pulse_hz / float(SR_24K)), 1.0).astype(np.float32)
+        pulse_env = np.float32(0.20) + np.float32(0.80) * np.power(
+            np.float32(0.5) * (np.float32(1.0) + np.cos(two_pi * pulse_frac)),
+            np.float32(2.4),
+        )
+        exc_har = exc_har * (np.float32(1.0) - hi_creak_gate + hi_creak_gate * (pulse_env * np.float32(1.35)))
+
     exc_har = np.ascontiguousarray(np.clip(exc_har, -1.5, 1.5), dtype=np.float32)
     if w_noise is None:
         n_wb = np.ascontiguousarray(rng.standard_normal(L).astype(np.float32), dtype=np.float32)
@@ -1541,7 +1594,26 @@ def synthesize_tract2vox_m33_24k_session(
             ["log_mag", "delta_cos", "delta_sin", "free_cos", "free_sin", "noise_log_mag"],
             feed_v5,
         )
-        mag = np.exp(log_mag[0].astype(np.float32))
+        lm_v5 = log_mag[0].astype(np.float32, copy=False)
+        nlm_v5 = noise_log_mag[0].astype(np.float32, copy=False)
+
+        # Physical VTLN formant envelope scaling driven by independent larynx height LH (index 19, [-1, +1] cm).
+        # Deadzone |LH| <= 0.15 cm keeps modal and all non-larynx presets bit-identical while making raised/lowered
+        # larynx shift all formants cleanly up/down without altering F0 or harmonic phase coherence.
+        lh_50 = m[:, M33_INDEX["LH"]]
+        if bool(np.any(np.abs(lh_50) > np.float32(0.15))):
+            F_t = lm_v5.shape[1]
+            t_idx = np.clip(np.round(np.linspace(0, T - 1, F_t)).astype(np.int64), 0, T - 1)
+            lh_100 = lh_50[t_idx]
+            lh_eff = np.sign(lh_100) * np.clip((np.abs(lh_100) - np.float32(0.15)) / np.float32(0.85), 0.0, 1.0)
+            alpha_t = np.exp(np.float32(0.22) * lh_eff).astype(np.float32)
+            if bool(np.any(np.abs(alpha_t - np.float32(1.0)) > np.float32(1e-4))):
+                env_v5 = _smooth_tract_env_2d(lm_v5, lifter=22, n_fft=N_FFT_24K)
+                fine_v5 = lm_v5 - env_v5
+                lm_v5 = fine_v5 + _warp_log_mag_vtln_2d(env_v5, alpha_t)
+                nlm_v5 = _warp_log_mag_vtln_2d(nlm_v5, alpha_t)
+
+        mag = np.exp(lm_v5)
         rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
         rot_sin = exc_u_sin * d_u_cos[0] + exc_u_cos * d_u_sin[0]
         out_cos = rot_cos + f_cos[0]
@@ -1550,7 +1622,7 @@ def synthesize_tract2vox_m33_24k_session(
         spec_har = (mag * (out_cos / out_norm) + 1j * mag * (out_sin / out_norm)).astype(np.complex64)
         wav_har = _istft_100hz_center(spec_har, length=L, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
         wav_noi = td_minphase_fir_noise_filter_np(
-            noise_log_mag[0], n_wb, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail
+            nlm_v5, n_wb, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail
         )
         wav_24k = wav_har + wav_noi
     else:
@@ -2090,14 +2162,25 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[29] = min(float(out[29]), 0.10)
         out[30] = min(float(out[30]), 0.04)
     if _active("\u0324") or _active("ʱ") or is_voiced_asp_stop:  # breathy (̤) / murmured aspiration (ʱ, bʰ/dʰ/ɡʰ)
-        out[28] = min(float(out[28]), 0.0)
-        out[30] = max(float(out[30]), 0.45)
-        out[31] = min(float(out[31]), -0.15)
+        out[21] = max(float(out[21]), 0.075)
+        out[22] = max(float(out[22]), 0.054)
+        out[23] = max(float(out[23]), 0.075)
+        out[25] = min(float(out[25]), 0.42)
+        out[28] = min(float(out[28]), -0.04)
+        out[30] = max(float(out[30]), 0.52)
+        out[31] = 0.03
     if _active("\u0330"):  # creaky (̰): use calibrated V5-Hybrid-TD-FIR creaky voice source (matching VoiceMixer `creaky`)
         out[20:33] = _CALIBRATED_CREAKY_SOURCE13
-    if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊)
-        out[25] = 0.0
-        out[30] = max(float(out[30]), 0.28)
+    if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊): wide open glottis aligned with VoiceMixer `voiceless`
+        out[25] = -0.40
+        if not bool(base_info["is_plosive_or_affric"]) and base_info.get("manner") != "fricative":
+            out[21] = max(float(out[21]), 0.28)
+            out[22] = max(float(out[22]), 0.28)
+            out[23] = max(float(out[23]), 0.23)
+            out[30] = max(float(out[30]), 0.26)
+            out[31] = min(float(out[31]), -0.58)
+        else:
+            out[30] = max(float(out[30]), 0.26)
     if _active("\u032c"):  # voiced (̬)
         out[20] = max(float(out[20]), 780.0)
         out[25] = max(float(out[25]), 0.90)

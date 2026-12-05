@@ -10,7 +10,12 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import { getProtectedIpaPose, getUserModifiedIpaPose, isUserModifiedIpaPose } from '@/data/ipa-pose-sets';
-import { resolveAnchorM33Source14, resolveDiacriticCreakyM33Source14, voqsProfile } from '@/data/voqs-library';
+import {
+  resolveAnchorM33Source14,
+  resolveDiacriticBreathyM33Source14,
+  resolveDiacriticCreakyM33Source14,
+  voqsProfile,
+} from '@/data/voqs-library';
 import { getFullPoseForIpa } from './research-utils';
 import { nasalPoseIpa, phoneTraits, poseLookupIpa, splitDiphthongParts, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { segmentVoicingStartSmp } from '@/data/speech-timing';
@@ -507,10 +512,10 @@ export function buildAnnotationSynthesis(
     (reference?.m27RowsPa?.length ? Math.round((reference.m27RowsPa.length / 50) * SAMPLE_RATE_HZ) : clipDuration);
   const mapReferencePosition = buildPiecewiseReferenceMapper(clip, reference, referenceDuration);
   const hasAnyExplicitVoqs = anchors.some((a) => isExplicitNonModalAnchor(a));
-  const hasAnyDiacriticCreaky = phones.some(
-    (phone) => phone.role !== 'rest' && phone.voiced !== false && phoneTraits(phone.ipa).creaky,
+  const hasAnyDiacriticPhonation = phones.some(
+    (phone) => phone.role !== 'rest' && phone.voiced !== false && (phoneTraits(phone.ipa).creaky || phoneTraits(phone.ipa).breathy),
   );
-  const hasAnyM33Source = hasAnyExplicitVoqs || hasAnyDiacriticCreaky;
+  const hasAnyM33Source = hasAnyExplicitVoqs || hasAnyDiacriticPhonation;
   const voqsM33Frames200: Array<{ source14: number[]; hyDeltaCm: number } | null> = [];
 
   const payload = {
@@ -661,14 +666,14 @@ export function buildAnnotationSynthesis(
     if (!voiceLocked && voicingOn && phone && phone.role !== 'rest') {
       const voiceTraits = phoneTraits(phone.ipa);
       if (voiceTraits.breathy) {
-        ordinaryGlottis[0] = Math.max(ordinaryGlottis[0], 0.085);
-        ordinaryGlottis[1] = Math.max(ordinaryGlottis[1], 0.085);
-        ordinaryGlottis[2] = Math.max(ordinaryGlottis[2], 0.105);
-        ordinaryGlottis[3] = Math.min(ordinaryGlottis[3], 0.72);
-        ordinaryGlottis[4] = Math.min(ordinaryGlottis[4], 0.76);
-        ordinaryGlottis[5] = Math.min(ordinaryGlottis[5], -0.25);
-        ordinaryGlottis[6] = Math.max(ordinaryGlottis[6], 28);
-        ordinaryGlottis[7] = Math.max(ordinaryGlottis[7], 18);
+        ordinaryGlottis[0] = Math.max(ordinaryGlottis[0], 0.075);
+        ordinaryGlottis[1] = Math.max(ordinaryGlottis[1], 0.054);
+        ordinaryGlottis[2] = Math.max(ordinaryGlottis[2], 0.075);
+        ordinaryGlottis[3] = Math.max(ordinaryGlottis[3], 1.49);
+        ordinaryGlottis[4] = Math.min(ordinaryGlottis[4], 0.42);
+        ordinaryGlottis[5] = Math.min(ordinaryGlottis[5], -0.08);
+        ordinaryGlottis[6] = Math.max(ordinaryGlottis[6], 7.4);
+        ordinaryGlottis[7] = Math.max(ordinaryGlottis[7], 1.1);
       } else if (voiceTraits.creaky) {
         ordinaryGlottis[0] = Math.min(ordinaryGlottis[0], 0.005);
         ordinaryGlottis[1] = Math.min(ordinaryGlottis[1], 0.005);
@@ -697,6 +702,9 @@ export function buildAnnotationSynthesis(
       const isCreakyDiacriticPhone = Boolean(
         allowsSource && voicingOn && phone && phone.role !== 'rest' && phoneTraits(phone.ipa).creaky,
       );
+      const isBreathyDiacriticPhone = Boolean(
+        allowsSource && voicingOn && phone && phone.role !== 'rest' && !isCreakyDiacriticPhone && phoneTraits(phone.ipa).breathy,
+      );
       if (resolvedVoqs && !isHeightOnlyVoqs && (resolvedVoqs.isVoicelessTarget || voicingOn)) {
         const s14 = [...resolvedVoqs.source14];
         // Respect authored singing pressure and global flutter/shimmer floor
@@ -706,11 +714,11 @@ export function buildAnnotationSynthesis(
         s14[6] = Math.max(s14[6], payload.flutter);
         s14[12] = Math.max(s14[12], payload.shimmer);
         voqsM33Frames200.push({ source14: s14, hyDeltaCm: resolvedVoqs.hyDeltaCm });
-      } else if (isCreakyDiacriticPhone) {
-        const diacCreaky = resolveDiacriticCreakyM33Source14();
-        const s14 = [...diacCreaky.source14];
+      } else if (isCreakyDiacriticPhone || isBreathyDiacriticPhone) {
+        const diacSource = isCreakyDiacriticPhone ? resolveDiacriticCreakyM33Source14() : resolveDiacriticBreathyM33Source14();
+        const s14 = [...diacSource.source14];
         if (resolvedVoqs && isHeightOnlyVoqs) {
-          // Preserve larynx height L̝ / L̞ alongside segment-level creaky diacritic ◌̰
+          // Preserve larynx height L̝ / L̞ alongside segment-level creaky/breathy diacritic
           s14[13] = resolvedVoqs.source14[13];
         }
         if (isSingingClip && pressureLocked && syllable) {

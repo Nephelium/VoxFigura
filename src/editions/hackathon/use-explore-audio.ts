@@ -41,6 +41,7 @@ import {
   voiceRenderMode,
 } from '@/data/voice-renderer';
 import { textProsodyEnabled } from '@/data/prosody-model';
+import { voqsProfile } from '@/data/voqs-library';
 import { trackFrameAt } from '@/components/research/annotation-edit';
 import * as session from './session';
 
@@ -988,7 +989,10 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
     phonation.value = 'once';
     session.exploreKanshanMood.value = 'sway';
     voiceReadout.value = '正在合成嘎裂 [a̰]…';
-    const creakyGlottis: GlottisM27Params = { ...PHONATION_M27_ANCHORS.creaky };
+    const creakyGlottis: GlottisM27Params = {
+      ...(voqsProfile('V̰')?.takes[0]?.glottis ?? PHONATION_M27_ANCHORS.creaky),
+      f0_hz: 66,
+    };
     try {
       const audio = (loopAudio ??= new AudioContext());
       await audio.resume();
@@ -996,18 +1000,28 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
 
       let buffer: AudioBuffer | null = null;
       let readout = '';
-      const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
-      const canNeural =
-        voicePreference.value === 'neural' &&
-        wb.engineStatus.value === 'python-vtl' &&
-        supportsTract2Vox(speaker, extrasA.value);
+      const voiceId = wb.activeVoiceId.value;
+      const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
+      const voiceRefF0 = wb.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
 
-      if (canNeural) {
+      if (voicePreference.value === 'neural') {
         try {
-          const controls = tract2VoxControls(poseA.value, creakyGlottis);
-          const sound = await renderHeldVoice(audio, controls, 50, controller.signal, 12000);
-          buffer = sound.buffer;
-          readout = 'Tract2Vox-Lite · 嘎裂 [a̰]';
+          const phrase = await buildSourcePronunciationWithProsody('a̰', speaker, voiceId, voiceRefF0, 1.4, {
+            useNeuralProsody: false,
+            poseSource: textPoseSource.value,
+            signal: controller.signal,
+          });
+          buffer =
+            (await wb.synthesizeRange({
+              annotation: true,
+              phrase,
+              speaker,
+              mode: 'neural',
+              ipaPoseSource: textPoseSource.value,
+              cacheWaveform: false,
+              signal: controller.signal,
+            })) ?? null;
+          if (buffer) readout = 'Tract2Vox-Lite · 嘎裂 [a̰]';
         } catch {
           if (controller.signal.aborted) return false;
         }
@@ -1085,15 +1099,42 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       const extras = side === 'A' ? extrasA.value : extrasB.value;
       const rawCasePose = side === 'A' ? activeCase.value.poseA : activeCase.value.poseB;
       const glottis = showPhonationDemo.value
-        ? { ...(side === 'A' ? PHONATION_M27_ANCHORS.modal : PHONATION_M27_ANCHORS.breathy) }
+        ? {
+            ...(side === 'A'
+              ? (voqsProfile('V')?.takes[0]?.glottis ?? PHONATION_M27_ANCHORS.modal)
+              : (voqsProfile('V̤')?.takes[0]?.glottis ?? PHONATION_M27_ANCHORS.breathy)),
+          }
         : extractGlottisFromExplorePose(rawCasePose);
-      const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
+      const voiceId = wb.activeVoiceId.value;
+      const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
+      const voiceRefF0 = wb.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
       const sideTag = showPhonationDemo.value ? (side === 'A' ? '常态 [a]' : '气声 [a̤]') : `音 ${side}`;
 
       let buffer: AudioBuffer | null = null;
       let readout = '';
 
-      if (
+      if (showPhonationDemo.value && voicePreference.value === 'neural') {
+        try {
+          const phrase = await buildSourcePronunciationWithProsody(side === 'A' ? 'a' : 'a̤', speaker, voiceId, voiceRefF0, 1.4, {
+            useNeuralProsody: false,
+            poseSource: textPoseSource.value,
+            signal: controller.signal,
+          });
+          buffer =
+            (await wb.synthesizeRange({
+              annotation: true,
+              phrase,
+              speaker,
+              mode: 'neural',
+              ipaPoseSource: textPoseSource.value,
+              cacheWaveform: false,
+              signal: controller.signal,
+            })) ?? null;
+          if (buffer) readout = `Tract2Vox-Lite · ${sideTag}`;
+        } catch {
+          if (controller.signal.aborted) return false;
+        }
+      } else if (
         voicePreference.value === 'neural' &&
         wb.engineStatus.value === 'python-vtl' &&
         supportsTract2Vox(speaker, extras)

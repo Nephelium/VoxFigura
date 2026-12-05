@@ -621,14 +621,77 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
   const clips: MainVoqsClipResult[] = [];
   const audios: Record<string, ArrayBuffer> = {};
   const phonemes = ['m', 'a'];
-  const phoneMs = speechPhoneDurations(phonemes);
-  const totalMs = estimateSyllableNaturalDurationMs(phonemes, connectedRuleDurationScale(phonemes, 1.0, 'zh'), 1.0, phoneMs);
+  const basePhoneMs = speechPhoneDurations(phonemes);
+  // Give each demonstration syllable generous duration (~500 ms speech) plus leading/trailing silence margins
+  // so lung pressure ramps smoothly from 0 Pa and returns cleanly to 0 Pa with zero boundary pop.
+  const naturalSpeechMs = estimateSyllableNaturalDurationMs(
+    phonemes,
+    connectedRuleDurationScale(phonemes, 1.0, 'zh'),
+    1.0,
+    basePhoneMs,
+  );
+  const targetSpeechMs = Math.max(500, Math.round(naturalSpeechMs * 1.9));
+  const durationBoost = targetSpeechMs / Math.max(1, basePhoneMs.reduce((a, b) => a + b, 0));
+  const phoneMs = basePhoneMs.map((ms) => Math.round(ms * durationBoost));
+  const leadSilMs = 70;
+  const tailSilMs = 90;
+  const leadSilSmp = msToSamples(leadSilMs);
+  const speechSmp = msToSamples(targetSpeechMs);
+  const totalMs = leadSilMs + targetSpeechMs + tailSilMs;
   const totalSec = totalMs / 1000;
   const totalSmp = msToSamples(totalMs);
+  const sylStartSmp = leadSilSmp;
+  const sylEndSmp = leadSilSmp + speechSmp;
   let usedNeural = false;
 
+  const smoothBoundaryPressureRamp = (
+    pressurePa: number[],
+    stepHz: number,
+    voqs14?: Array<number[] | null>,
+  ): void => {
+    const firstActive = pressurePa.findIndex((p) => p > 1);
+    let lastActive = -1;
+    for (let i = pressurePa.length - 1; i >= 0; i--) {
+      if (pressurePa[i] > 1) {
+        lastActive = i;
+        break;
+      }
+    }
+    if (firstActive < 0 || lastActive <= firstActive) return;
+    const activeLen = lastActive - firstActive + 1;
+    const attackFrames = Math.min(Math.floor(activeLen * 0.25), Math.max(2, Math.round((0.040) * stepHz)));
+    const releaseFrames = Math.min(Math.floor(activeLen * 0.30), Math.max(2, Math.round((0.055) * stepHz)));
+    for (let k = 0; k < attackFrames; k++) {
+      const u = (k + 0.5) / attackFrames;
+      const env = 0.5 - 0.5 * Math.cos(Math.PI * u);
+      pressurePa[firstActive + k] = Number((pressurePa[firstActive + k] * env).toFixed(2));
+    }
+    for (let k = 0; k < releaseFrames; k++) {
+      const u = (k + 0.5) / releaseFrames;
+      const env = 0.5 + 0.5 * Math.cos(Math.PI * u);
+      pressurePa[lastActive - releaseFrames + 1 + k] = Number(
+        (pressurePa[lastActive - releaseFrames + 1 + k] * env).toFixed(2),
+      );
+    }
+    if (voqs14 && voqs14.length > 0) {
+      const factor = Math.max(1, Math.round(stepHz / 50));
+      for (let idx50 = 0; idx50 < voqs14.length; idx50++) {
+        const row14 = voqs14[idx50];
+        if (!row14) continue;
+        const centerIdx = Math.min(pressurePa.length - 1, idx50 * factor + Math.floor(factor / 2));
+        if (centerIdx < firstActive + attackFrames || centerIdx > lastActive - releaseFrames) {
+          const origPr = row14[0];
+          const ramped = pressurePa[centerIdx];
+          if (origPr > 1 && ramped < origPr) {
+            row14[0] = Number(Math.max(0, ramped).toFixed(2));
+          }
+        }
+      }
+    }
+  };
+
   for (const sp of specs) {
-    // Parse real VoQS brace syntax via production recursive-descent parser
+    // Parse real VoQS brace syntax via production recursive-descent parser (same pipeline as Speech Synthesis)
     const parsedVoqs = parseVoqsScopedText(sp.notation);
     const activeChunk = parsedVoqs.chunks.find((c) => c.text.trim().length > 0);
     const activeState = activeChunk?.state ?? null;
@@ -638,12 +701,12 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
     const voiceId = project.voice_order[0];
     const refHz = project.voices[voiceId]?.f0_ref_hz ?? 165;
     const sylId = `guide_voqs_syl_${sp.id}`;
-    const segments = buildSegmentsForSyllable(sylId, phonemes, 0, totalSmp, 'JD2', undefined, {
+    const segments = buildSegmentsForSyllable(sylId, phonemes, sylStartSmp, sylEndSmp, 'JD2', undefined, {
       speechPhoneMs: phoneMs,
     });
     segments[0].params = [...poseM];
     segments[1].params = [...poseA];
-    const targets = buildSyllableQtaTargets(sylId, 0, totalSmp, {
+    const targets = buildSyllableQtaTargets(sylId, sylStartSmp, sylEndSmp, {
       effectiveTone: sp.tone,
       fRefHz: refHz,
       voiced: true,
@@ -653,8 +716,8 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       id: sylId,
       text: sp.charText,
       ipa: phonemes,
-      start_smp: 0,
-      end_smp: totalSmp,
+      start_smp: sylStartSmp,
+      end_smp: sylEndSmp,
       nucleus_index: 1,
       anchor: { policy: 'speech_timing', lead_ms: 0, bias_ms: 0 },
       segments,
@@ -663,10 +726,10 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
         poses: [],
         f0_resid: [],
         pressure: [
-          { u: 0, pressure_pa: 640 },
-          { u: 0.35, pressure_pa: 840 },
-          { u: 0.85, pressure_pa: 760 },
-          { u: 1, pressure_pa: 500 },
+          { u: 0, pressure_pa: 0 },
+          { u: 0.14, pressure_pa: 820 },
+          { u: 0.82, pressure_pa: 780 },
+          { u: 1, pressure_pa: 0 },
         ],
         glottis: [{ u0: 0, u1: 1, preset: 'modal', blend: 1 }],
       },
@@ -682,7 +745,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
     };
 
     const anchors = buildPhonationAnchorsFromVoqsSyllables([
-      { syllableId: sylId, startSmp: 0, endSmp: totalSmp, state: activeState },
+      { syllableId: sylId, startSmp: sylStartSmp, endSmp: sylEndSmp, state: activeState },
     ]);
 
     const plan = buildAnnotationSynthesis(
@@ -701,41 +764,55 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       undefined,
       'model',
       femaleWavB64 ? DEFAULT_FEMALE_SPEAKER_F0_HZ : undefined,
+      'neural',
     );
     if (!plan.ok) {
       throw new Error(plan.error.hint || `发声质量示范编译失败（${sp.notation}）`);
     }
 
+    const planPayload = {
+      ...plan.value,
+      pressure_pa: [...plan.value.pressure_pa],
+      ...('voqs_m33_source14_50hz' in plan.value && Array.isArray(plan.value.voqs_m33_source14_50hz)
+        ? {
+            voqs_m33_source14_50hz: plan.value.voqs_m33_source14_50hz.map((row) => (row ? [...row] : null)),
+          }
+        : {}),
+    };
+    smoothBoundaryPressureRamp(
+      planPayload.pressure_pa,
+      planPayload.step_hz ?? 200,
+      'voqs_m33_source14_50hz' in planPayload ? planPayload.voqs_m33_source14_50hz : undefined,
+    );
+
     let wavBase64: string | undefined;
     let durationSec = totalSec;
     let frames: TractAnimFrame[] = [];
 
-    const neuralRes = await defaultVtlTransport.requestSynthesizeRaw(
-      {
-        ...plan.value,
-        speaker: 'JD2',
-        synth_mode: 'neural',
-        device: 'cpu',
-        return_control_track: true,
-        sample_count: totalSmp,
-        audio_gain: 'peak',
-        ...(femaleWavB64 ? { speaker_wav_base64: femaleWavB64 } : {}),
-      },
-      { signal, timeoutMs: 45_000 },
-    );
-    if (neuralRes.ok && neuralRes.value.kind === 'json') {
-      const data = neuralRes.value.data as {
-        wav_base64?: string;
-        duration_s?: number;
-        m27_control_50hz_pa?: number[][];
-      };
-      if (data.wav_base64) {
-        wavBase64 = data.wav_base64;
-        durationSec = data.duration_s ?? totalSec;
+    const synthBody: Record<string, unknown> = {
+      ...planPayload,
+      speaker: 'JD2',
+      synth_mode: 'neural',
+      device: 'cpu',
+      return_control_track: true,
+      sample_count: totalSmp,
+      audio_gain: 'peak',
+      speaker_profile: femaleWavB64 ? DEFAULT_FEMALE_SPEAKER_ID : 'default-male',
+      ...(femaleWavB64 ? { speaker_wav_base64: femaleWavB64 } : {}),
+    };
+
+    if (__APP_STATIC_WEB__) {
+      try {
+        const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
+        const audioCtx = new OfflineAudioContext(1, Math.max(1, totalSmp), SAMPLE_RATE_HZ);
+        const rendered = await synthesizeBrowserDense(synthBody, audioCtx, signal);
+        const wavBlob = encodeWavFromAudioBuffer(rendered.buffer);
+        wavBase64 = await blobToBase64(wavBlob);
+        durationSec = rendered.buffer.duration;
         usedNeural = true;
-        const ctrlRows = Array.isArray(data.m27_control_50hz_pa) ? data.m27_control_50hz_pa : [];
+        const ctrlRows = Array.isArray(rendered.rows) ? rendered.rows : [];
         if (ctrlRows.length > 0) {
-          const sampleCount = Math.min(12, ctrlRows.length);
+          const sampleCount = Math.min(16, ctrlRows.length);
           const sampledIndices = Array.from({ length: sampleCount }, (_, k) =>
             Math.round((k / Math.max(1, sampleCount - 1)) * (ctrlRows.length - 1)),
           );
@@ -756,10 +833,58 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
               return [{
                 t: Number(((fi + 0.5) / 50).toFixed(2)),
                 contours,
-                f0: Math.round(row?.[17] ?? plan.value.f0_hz[0]),
-                prPa: Math.round(row?.[18] ?? plan.value.pressure_pa[Math.floor(plan.value.pressure_pa.length / 2)]),
+                f0: Math.round(row?.[17] ?? planPayload.f0_hz[Math.floor(planPayload.f0_hz.length / 2)]),
+                prPa: Math.round(row?.[18] ?? planPayload.pressure_pa[Math.floor(planPayload.pressure_pa.length / 2)]),
               }];
             });
+          }
+        }
+      } catch {
+        // Fall through to local/WASM transport below only if browser neural is unavailable
+      }
+    } else {
+      const neuralRes = await defaultVtlTransport.requestSynthesizeRaw(
+        synthBody,
+        { signal, timeoutMs: 45_000 },
+      );
+      if (neuralRes.ok && neuralRes.value.kind === 'json') {
+        const data = neuralRes.value.data as {
+          wav_base64?: string;
+          duration_s?: number;
+          m27_control_50hz_pa?: number[][];
+        };
+        if (data.wav_base64) {
+          wavBase64 = data.wav_base64;
+          durationSec = data.duration_s ?? totalSec;
+          usedNeural = true;
+          const ctrlRows = Array.isArray(data.m27_control_50hz_pa) ? data.m27_control_50hz_pa : [];
+          if (ctrlRows.length > 0) {
+            const sampleCount = Math.min(16, ctrlRows.length);
+            const sampledIndices = Array.from({ length: sampleCount }, (_, k) =>
+              Math.round((k / Math.max(1, sampleCount - 1)) * (ctrlRows.length - 1)),
+            );
+            const batchRes = await defaultVtlTransport.requestBatchContours(
+              {
+                speaker: 'JD2',
+                poses: sampledIndices.map((idx) => m27RowToTract19(ctrlRows[idx])),
+              },
+              { signal, timeoutMs: 30_000 },
+            );
+            if (batchRes.ok && Array.isArray(batchRes.value.items) && Array.isArray(batchRes.value.parts) && Array.isArray(batchRes.value.part_sizes)) {
+              const { parts, part_sizes, items } = batchRes.value;
+              frames = items.flatMap((item, k) => {
+                const contours = splitM27TractParts(item.pts, parts, part_sizes);
+                if (!Object.keys(contours).length) return [];
+                const fi = sampledIndices[k] ?? 0;
+                const row = ctrlRows[fi];
+                return [{
+                  t: Number(((fi + 0.5) / 50).toFixed(2)),
+                  contours,
+                  f0: Math.round(row?.[17] ?? planPayload.f0_hz[Math.floor(planPayload.f0_hz.length / 2)]),
+                  prPa: Math.round(row?.[18] ?? planPayload.pressure_pa[Math.floor(planPayload.pressure_pa.length / 2)]),
+                }];
+              });
+            }
           }
         }
       }
@@ -768,7 +893,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
     if (!wavBase64 || !frames.length) {
       const res = await synthesizeViaEngine(
         {
-          ...plan.value,
+          ...planPayload,
           sample_count: totalSmp,
           fps: 24,
           include_geometry: true,
@@ -780,7 +905,11 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
         durationSec = res.duration_s ?? totalSec;
       }
       if (!frames.length) {
-        frames = mapGeometryFrames(res.geometry_frames, plan.value.f0_hz[0], plan.value.pressure_pa[Math.floor(plan.value.pressure_pa.length / 2)]);
+        frames = mapGeometryFrames(
+          res.geometry_frames,
+          planPayload.f0_hz[Math.floor(planPayload.f0_hz.length / 2)],
+          planPayload.pressure_pa[Math.floor(planPayload.pressure_pa.length / 2)],
+        );
       }
     }
     if (!wavBase64 || !frames.length) {
@@ -807,7 +936,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       caCm2,
       raPct,
       shimPct,
-      f0RangeHz: [Math.round(Math.min(...plan.value.f0_hz)), Math.round(Math.max(...plan.value.f0_hz))],
+      f0RangeHz: [Math.round(Math.min(...planPayload.f0_hz)), Math.round(Math.max(...planPayload.f0_hz))],
       durationSec: Number(durationSec.toFixed(2)),
       frames,
     });

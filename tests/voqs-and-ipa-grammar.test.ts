@@ -434,7 +434,7 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
     });
     expect(breathy3).not.toBeNull();
     expect(breathy3!.isVoicelessTarget).toBe(false);
-    expect(breathy3!.source14[10]).toBeCloseTo(0.7, 3); // ASP_G
+    expect(breathy3!.source14[10]).toBeCloseTo(0.52, 3); // ASP_G (70% calibrated cap)
     expect(breathy3!.source14[7]).toBe(0); // DP strictly 0 on breathy
 
     const breathy1 = resolveAnchorM33Source14({
@@ -451,25 +451,40 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
       voqs: { symbol: 'Ṿ', source_id: 'supplement-S021', t_s: 0.98 },
     });
     expect(whispery!.isVoicelessTarget).toBe(false);
+    expect(whispery!.source14[5]).toBeGreaterThanOrEqual(0.14); // clearly voiced under whispery friction
     expect(whispery!.source14[10]).toBeGreaterThan(breathy3!.source14[10]);
 
-    const whisper = resolveAnchorM33Source14({
-      regime: 'whisper',
-      blend: 1,
-      voqs: { symbol: 'W', source_id: 'supplement-S019', t_s: 0.56 },
+    // Both full (blend=1) and default degree 2 (blend=0.70) pure whisper must stay strictly voiceless (RA <= 0)
+    for (const blend of [1, 0.7]) {
+      const whisper = resolveAnchorM33Source14({
+        regime: 'whisper',
+        blend,
+        voqs: { symbol: 'W', source_id: 'supplement-S019', t_s: 0.56 },
+      });
+      expect(whisper!.isVoicelessTarget).toBe(true);
+      expect(whisper!.source14[5]).toBeLessThanOrEqual(0);
+    }
+
+    // Default degree 2 falsetto `{F ... F}` reaches full VoiceMixer REG=0.60 and 400 Hz register lift
+    const falsettoDefault = resolveAnchorM33Source14({
+      regime: 'falsetto',
+      blend: 0.7,
+      voqs: { symbol: 'F', source_id: 'main-T253', t_s: 1.0 },
     });
-    expect(whisper!.isVoicelessTarget).toBe(true);
-    expect(whisper!.source14[5]).toBeLessThanOrEqual(0);
+    expect(falsettoDefault!.source14[9]).toBeCloseTo(0.6, 3);
 
     const raisedLarynx = resolveAnchorM33Source14({
       regime: 'modal',
       blend: 1,
       voqs: { symbol: 'L̝', source_id: 'supplement-vq_11_raised_larynx_a', t_s: 1.04 },
-      larynx_height_cm: 0.78,
+      larynx_height_cm: 0.85,
     });
-    expect(raisedLarynx!.source14[13]).toBeCloseTo(0.78, 2);
-    expect(raisedLarynx!.hyDeltaCm).toBeCloseTo(0.65, 2);
-    expect(voqsProfile('V̥')?.m33_source14).toHaveLength(14);
+    expect(raisedLarynx!.source14[13]).toBeCloseTo(0.85, 2);
+    expect(raisedLarynx!.hyDeltaCm).toBeCloseTo(0.25, 2);
+    const voicelessProf = voqsProfile('V̥');
+    expect(voicelessProf?.m33_source14).toHaveLength(14);
+    expect(voicelessProf!.m33_source14![1]).toBeGreaterThanOrEqual(0.25); // wide-open XB
+    expect(voicelessProf!.m33_source14![3]).toBeGreaterThanOrEqual(0.2); // wide-open CA
 
     expect(resolveBrandIconVariant('#0969da', 'light')).toBe('blue');
     expect(resolveBrandIconVariant('#0969da', 'dark')).toBe('midnight');

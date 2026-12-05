@@ -273,7 +273,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
   });
 
   it('computes real production-pipeline manual charts and dialect sandhi cases without synthetic shortcuts', () => {
-    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v7');
+    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v8');
 
     const phys = computeMainSynthesisPhysicsData();
     expect(phys.msSteps.length).toBeGreaterThanOrEqual(45);

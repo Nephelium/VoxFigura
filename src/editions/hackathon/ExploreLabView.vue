@@ -800,7 +800,6 @@ onBeforeUnmount(() => {
         @pin-contrast="pinContrast"
         @clear-contrast="clearContrast"
         @source-cleared="onSourceCleared"
-        @open-model-config="kanshanRef?.openModelConfig()"
         @ask-kanshan="kanshanRef?.ask($event)"
       />
 

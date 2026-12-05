@@ -3,6 +3,7 @@ import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { browserModelPack } from './scripts/browser-model-pack';
 import { browserVtlRuntime } from './scripts/browser-vtl-runtime';
+import { showcaseEditorPlugin } from './scripts/showcase-editor-plugin';
 import vue from '@vitejs/plugin-vue';
 
 const localPath = (relativePath: string) => fileURLToPath(new URL(relativePath, import.meta.url));
@@ -77,7 +78,7 @@ export default defineConfig(({ mode, isPreview }) => {
       __APP_PORTABLE__: JSON.stringify(process.env.VOCALCUT_PORTABLE === '1'),
     },
     cacheDir: contest ? 'node_modules/.vite-contest' : `node_modules/.vite-${edition.name}`,
-    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets(base)] : [])],
+    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets(base)] : []), showcaseEditorPlugin(localPath('.'), base)],
     resolve: {
       alias: {
         '@': localPath('./src'),

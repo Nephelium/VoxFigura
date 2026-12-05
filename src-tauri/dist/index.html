@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>VoxFigura · 正在启动</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    html, body {
+      width: 100%; height: 100%;
+      font-family: "Noto Serif SC", "SimSun", "Microsoft YaHei", serif;
+      background:
+        radial-gradient(circle at 22% 18%, rgba(226, 212, 130, 0.24), transparent 50%),
+        radial-gradient(circle at 80% 82%, rgba(114, 78, 138, 0.16), transparent 48%),
+        #f7f6f2;
+      color: #2b2435;
+      display: grid;
+      place-items: center;
+      user-select: none;
+    }
+    .card {
+      width: min(560px, calc(100vw - 40px));
+      padding: 34px 36px 28px;
+      border-radius: 18px;
+      background: rgba(255, 254, 250, 0.92);
+      border: 1px solid rgba(114, 78, 138, 0.18);
+      box-shadow: 0 24px 60px -18px rgba(48, 34, 68, 0.16), 0 4px 14px rgba(48, 34, 68, 0.06);
+      display: flex;
+      flex-direction: column;
+      gap: 20px;
+    }
+    .head {
+      display: flex;
+      align-items: center;
+      gap: 18px;
+    }
+    .icon {
+      width: 68px;
+      height: 68px;
+      border-radius: 16px;
+      flex: none;
+      box-shadow: 0 6px 18px -6px rgba(72, 49, 98, 0.28);
+    }
+    .title {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: 0.02em;
+      color: #3a2a52;
+    }
+    .subtitle {
+      margin-top: 4px;
+      font-size: 13px;
+      color: #6b6278;
+    }
+    .bar {
+      width: 100%;
+      height: 5px;
+      border-radius: 999px;
+      background: rgba(114, 78, 138, 0.14);
+      overflow: hidden;
+    }
+    .bar-fill {
+      width: 38%;
+      height: 100%;
+      border-radius: 999px;
+      background: linear-gradient(90deg, #74508f, #c8b85c);
+      animation: slide 1.5s ease-in-out infinite;
+    }
+    @keyframes slide {
+      0% { transform: translateX(-110%); }
+      100% { transform: translateX(300%); }
+    }
+    .status {
+      font-size: 13.5px;
+      color: #4a4058;
+      line-height: 1.55;
+      min-height: 22px;
+      word-break: break-word;
+    }
+    .status.error {
+      color: #a62639;
+      background: rgba(166, 38, 57, 0.08);
+      border: 1px solid rgba(166, 38, 57, 0.25);
+      border-radius: 10px;
+      padding: 12px 14px;
+      user-select: text;
+    }
+    .hint {
+      font-size: 12px;
+      color: #847a91;
+    }
+    .win-bar {
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 6px;
+      padding: 0 14px;
+    }
+    .win-btn {
+      width: 28px;
+      height: 28px;
+      border-radius: 7px;
+      border: 1px solid rgba(114, 78, 138, 0.16);
+      background: rgba(255, 254, 250, 0.72);
+      color: #4a4058;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      cursor: pointer;
+      transition: background-color 150ms ease, border-color 150ms ease, color 150ms ease;
+    }
+    .win-btn:hover {
+      background: rgba(114, 78, 138, 0.12);
+      border-color: rgba(114, 78, 138, 0.34);
+      color: #3a2a52;
+    }
+    .win-btn.close:hover {
+      background: #b33448;
+      border-color: #b33448;
+      color: #ffffff;
+    }
+  </style>
+</head>
+<body data-tauri-drag-region="deep">
+  <div class="win-bar" data-tauri-drag-region="deep">
+    <button type="button" class="win-btn" id="btn-min" title="最小化" aria-label="最小化窗口">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M5 12h14" />
+      </svg>
+    </button>
+    <button type="button" class="win-btn close" id="btn-close" title="关闭" aria-label="关闭窗口">
+      <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" aria-hidden="true">
+        <path d="M6 6l12 12M18 6L6 18" />
+      </svg>
+    </button>
+  </div>
+  <main class="card">
+    <div class="head">
+      <img class="icon" src="app-icon.png" alt="VoxFigura" />
+      <div>
+        <div class="title">VoxFigura</div>
+        <div class="subtitle">物理声道驱动的语音实验、标注与声乐编曲平台</div>
+      </div>
+    </div>
+    <div id="bar" class="bar"><div class="bar-fill"></div></div>
+    <div id="status" class="status" data-tauri-drag-region="false">正在准备本地声道运行环境…</div>
+    <div id="hint" class="hint">首次启动需自动解压模型与运行时，大约需要数秒，后续启动将直接复用缓存。</div>
+  </main>
+  <script>
+    (function() {
+      function invokeWindow(cmd) {
+        if (window.__TAURI_INTERNALS__ && typeof window.__TAURI_INTERNALS__.invoke === 'function') {
+          window.__TAURI_INTERNALS__.invoke('plugin:window|' + cmd).catch(function() {});
+        }
+      }
+      var minBtn = document.getElementById('btn-min');
+      var closeBtn = document.getElementById('btn-close');
+      if (minBtn) minBtn.addEventListener('click', function() { invokeWindow('minimize'); });
+      if (closeBtn) closeBtn.addEventListener('click', function() { invokeWindow('close'); });
+    })();
+    window.__vfSetStatus = function(text) {
+      var el = document.getElementById('status');
+      if (el) { el.className = 'status'; el.textContent = text; }
+    };
+    window.__vfSetError = function(text) {
+      var el = document.getElementById('status');
+      var bar = document.getElementById('bar');
+      var hint = document.getElementById('hint');
+      if (bar) bar.style.display = 'none';
+      if (hint) hint.textContent = '请关闭窗口后重试；若提示端口占用或重复启动，请先关闭已运行的 VoxFigura 实例。';
+      if (el) { el.className = 'status error'; el.textContent = text; }
+    };
+    if (Array.isArray(window.__vfPending)) {
+      var pending = window.__vfPending.splice(0, window.__vfPending.length);
+      for (var i = 0; i < pending.length; i++) {
+        var item = pending[i];
+        if (Array.isArray(item) && typeof window[item[0]] === 'function') {
+          window[item[0]](item[1]);
+        }
+      }
+    }
+  </script>
+</body>
+</html>

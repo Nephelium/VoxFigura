@@ -1587,5 +1587,31 @@ describe('research timeline layout stability and header alignment', () => {
       expect(Math.min(...f0s)).toBeGreaterThanOrEqual(27.0);
       expect(Math.max(...f0s)).toBeLessThanOrEqual(48.5);
     }
+
+    // 4. Default VoQS [{F a F}] (degree 2, blend=0.70) matches VoiceMixer falsetto register (400 Hz) and REG=0.60
+    const parsedF = parseVoqsScopedText('[{F a F}]');
+    const fChunk = parsedF.chunks.find((c) => c.text.includes('a'))!;
+    const anchorsF = buildPhonationAnchorsFromVoqsSyllables([
+      { syllableId: 's1', startSmp: 0, endSmp: totalSmp, state: fChunk.state },
+    ]);
+    const clipF = {
+      id: 'f_voqs',
+      kind: 'phrase' as const,
+      voice_id: project.voice_order[0],
+      start_smp: 0,
+      end_smp: totalSmp,
+      syllable_order: ['s1'],
+      syllables: { s1: makeSyl('s1', 'a', 0, totalSmp) },
+    };
+    const planFNeural = buildAnnotationSynthesis(project, clipF, anchorsF, 0, totalSmp, fallback, undefined, 'model', 165, 'neural');
+    expect(planFNeural.ok).toBe(true);
+    if (planFNeural.ok) {
+      const midF0 = planFNeural.value.f0_hz[Math.floor(planFNeural.value.f0_hz.length / 2)];
+      expect(midF0).toBeCloseTo(400, 0);
+      const s14List = 'voqs_m33_source14_50hz' in planFNeural.value ? planFNeural.value.voqs_m33_source14_50hz : undefined;
+      const midS14 = s14List![Math.floor(s14List!.length / 2)]!;
+      expect(midS14[9]).toBeCloseTo(0.6, 2); // REG
+      expect(midS14[4]).toBeCloseTo(0.76, 2); // LAG
+    }
   });
 });

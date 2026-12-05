@@ -7,6 +7,7 @@
   "scripts": {
     "dev": "vite",
     "dev:hackathon": "vite --mode hackathon",
+    "edit:showcase": "node scripts/open-showcase-editor.mjs",
     "build:web:local": "node scripts/build-edition.mjs web-local",
     "dev:web:local": "vite --mode web-local",
     "dev:web": "vite --mode web",

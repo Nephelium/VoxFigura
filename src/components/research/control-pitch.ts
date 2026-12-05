@@ -3,7 +3,13 @@ import { SAMPLE_RATE_HZ, evalF0, hzToSt, isValidF0Hz, msToSamples, stToHz, type 
 import { ARRANGED_NOTE_RULE, ARRANGED_PORTAMENTO_RULE } from '@/components/studio/arranger-score';
 import { arrangementPitchOptions, isArrangerPin } from '@/components/studio/arranger-pitch';
 import { phoneTraits } from '@/data/ipa-segments';
-import { resolveCreakyRegisterSpec, voqsProfile, type CreakyRegisterSpec } from '@/data/voqs-library';
+import {
+  resolveCreakyRegisterSpec,
+  resolveFalsettoRegisterSpec,
+  voqsProfile,
+  type CreakyRegisterSpec,
+  type FalsettoRegisterSpec,
+} from '@/data/voqs-library';
 
 export type UnmarkedIpaPitchMode = 'flat' | 'natural';
 
@@ -206,7 +212,6 @@ function isAutomaticProsodyPin(pin: { id: string }): boolean {
   return pin.id === 'prosody' || pin.id.startsWith('prosody-') || /^s\d+_prosody(?:-|$)/.test(pin.id);
 }
 
-const FALSETTO_REGISTER_HZ = 600;
 const CREAKY_DIACRITIC_SPEC = resolveCreakyRegisterSpec('V\u0330')!;
 const VOQS_FULL_REGISTER_BLEND = 0.70;
 
@@ -287,28 +292,112 @@ function applyVoqsRegister(
   const userPins = pins?.filter((pin) => !isAutomaticProsodyPin(pin));
   const fadeSmp = msToSamples(20);
 
-  // 1. Falsetto register lift (F, F̣, F̰, F̰̣): keep existing verified behavior intact.
+  const isPhysical = synthMode === 'physical';
+
+  // 1. Falsetto register lift (F, F̣, F̰, F̰̣): aligned 1:1 with VoiceMixer `_shift_f0_register_m33`
+  //    (target median F0: F=400 Hz, F̣=360 Hz, F̰=340 Hz, F̰̣=310 Hz; adaptive min lift +8 / +7 / +6 / +5.5 st;
+  //    default degree 2 blend=0.70 reaches full register lift while degree 1=0.35 gives a lighter 50% lift).
   if (hasFalsetto) {
-    let index = -1;
-    for (const [frame, time] of pitch.times_smp.entries()) {
-      while (sorted[index + 1]?.t_smp <= time) index++;
-      const anchor = sorted[index];
-      if (!anchor || anchor.regime !== 'falsetto') continue;
-      const pinWeight = userPinTaperAt(time, userPins, fadeSmp);
-      if (pinWeight <= 0) continue;
-      const hz = pitch.f0_hz[frame];
-      if (hz <= 0 || hz >= FALSETTO_REGISTER_HZ) continue;
-      const prevAnchor = index > 0 ? sorted[index - 1] : undefined;
-      const nextAnchor = sorted[index + 1];
-      const sameFalsetto = (other: PhonationAnchor | undefined) => other?.regime === 'falsetto';
-      const end = nextAnchor?.t_smp ?? endSmp;
-      const fadeIn = (index === 0 && anchor.t_smp === 0) || sameFalsetto(prevAnchor) ? 1 : (time - anchor.t_smp) / fadeSmp;
-      const fadeOut = index === sorted.length - 1 || end >= endSmp || sameFalsetto(nextAnchor) ? 1 : (end - time) / fadeSmp;
-      const edge = Math.min(1, fadeIn, fadeOut) * pinWeight;
-      if (edge <= 0) continue;
-      const shifted = hz * (FALSETTO_REGISTER_HZ / hz) ** (0.36 * anchor.blend * edge);
-      pitch.f0_hz[frame] = shifted;
-      pitch.f0_st[frame] = hzToSt(shifted, referenceHz);
+    interface FalsettoFrameReq {
+      key: string;
+      spec: FalsettoRegisterSpec;
+      mix: number;
+      runStartSmp: number;
+      runEndSmp: number;
+    }
+    const falReqs: Array<FalsettoFrameReq | null> = new Array(pitch.times_smp.length).fill(null);
+    let fIdx = -1;
+    for (let frame = 0; frame < pitch.times_smp.length; frame++) {
+      const time = pitch.times_smp[frame];
+      while (sorted[fIdx + 1]?.t_smp <= time) fIdx++;
+      const anchor = sorted[fIdx];
+      if (!anchor) continue;
+      const spec = resolveFalsettoRegisterSpec(anchor);
+      if (!spec) continue;
+      const nextAnchor = sorted[fIdx + 1];
+      const blend = Math.max(0, Math.min(1, Number.isFinite(anchor.blend) ? anchor.blend : 1));
+      const mix = Math.min(1, blend / VOQS_FULL_REGISTER_BLEND);
+      falReqs[frame] = {
+        key: `falsetto:${spec.presetId}`,
+        spec,
+        mix,
+        runStartSmp: anchor.t_smp,
+        runEndSmp: nextAnchor?.t_smp ?? endSmp,
+      };
+    }
+
+    let i = 0;
+    while (i < falReqs.length) {
+      const first = falReqs[i];
+      if (!first) {
+        i++;
+        continue;
+      }
+      let j = i + 1;
+      while (j < falReqs.length && falReqs[j]?.key === first.key) j++;
+
+      const runStartSmp = first.runStartSmp;
+      const runEndSmp = falReqs[j - 1]!.runEndSmp;
+      const edges = new Float64Array(j - i);
+      const activeF0: number[] = [];
+      const highWeightF0: number[] = [];
+      let maxEdge = 0;
+
+      for (let k = i; k < j; k++) {
+        const time = pitch.times_smp[k];
+        const pinWeight = userPinTaperAt(time, userPins, fadeSmp);
+        const fadeIn = runStartSmp <= 0 ? 1 : Math.min(1, Math.max(0, (time - runStartSmp) / fadeSmp));
+        const fadeOut = runEndSmp >= endSmp ? 1 : Math.min(1, Math.max(0, (runEndSmp - time) / fadeSmp));
+        const edge = Math.min(1, fadeIn, fadeOut) * pinWeight;
+        edges[k - i] = edge;
+        const hz = pitch.f0_hz[k];
+        if (hz > 0 && edge > 0) {
+          activeF0.push(hz);
+          if (edge > maxEdge) maxEdge = edge;
+        }
+      }
+
+      if (activeF0.length > 0 && maxEdge > 0) {
+        for (let k = i; k < j; k++) {
+          const hz = pitch.f0_hz[k];
+          if (hz > 0 && edges[k - i] >= 0.5 * maxEdge) highWeightF0.push(hz);
+        }
+        const refHz = medianPositive(highWeightF0.length ? highWeightF0 : activeF0);
+        const spec = first.spec;
+        const ceilHz = isPhysical ? spec.physicalCeilHz : spec.ceilHz;
+        const adaptiveHz = Math.min(ceilHz * 0.96, refHz * Math.pow(2, spec.minLiftSemitones / 12));
+        const effectiveTargetHz = Math.min(ceilHz, Math.max(spec.f0TargetHz, adaptiveHz));
+
+        if (refHz < effectiveTargetHz) {
+          const registerShiftSt = 12 * Math.log2(effectiveTargetHz / refHz);
+          let highExcSt = 0;
+          for (let k = i; k < j; k++) {
+            const hz = pitch.f0_hz[k];
+            if (hz <= 0 || edges[k - i] <= 0) continue;
+            const excSt = 12 * Math.log2(hz / refHz);
+            if (excSt > highExcSt) highExcSt = excSt;
+          }
+          const headroomSt = 12 * Math.log2(Math.max(ceilHz, effectiveTargetHz) / effectiveTargetHz);
+          const cScale = highExcSt > headroomSt && highExcSt > 1e-6 ? Math.max(0, headroomSt / highExcSt) : 1;
+
+          for (let k = i; k < j; k++) {
+            const req = falReqs[k]!;
+            const edge = edges[k - i];
+            const hz = pitch.f0_hz[k];
+            if (hz <= 0 || edge <= 0 || req.mix <= 0) continue;
+            const pitchSt = 12 * Math.log2(hz / refHz);
+            const targetShiftSt = Math.max(0, registerShiftSt + (cScale - 1) * pitchSt);
+            const appliedSt = targetShiftSt * req.mix * edge;
+            const shifted = hz * Math.pow(2, appliedSt / 12);
+            if (isValidF0Hz(shifted)) {
+              pitch.f0_hz[k] = shifted;
+              pitch.f0_st[k] = hzToSt(shifted, referenceHz);
+            }
+          }
+        }
+      }
+
+      i = j;
     }
   }
 
@@ -362,7 +451,6 @@ function applyVoqsRegister(
     }
   }
 
-  const isPhysical = synthMode === 'physical';
   let i = 0;
   while (i < frameReqs.length) {
     const first = frameReqs[i];

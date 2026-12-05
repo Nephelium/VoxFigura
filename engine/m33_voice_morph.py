@@ -228,8 +228,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "breathy",
         "label": "气声 (Breathy · V̤)",
-        "desc": "充沛自然的声门漏气、丝滑气声湍流与扎实浊声底色（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [1180.0, 0.090, 0.060, 0.100, 1.55, 0.32, 7.5, 0.00, -0.14, 0.06, 0.70, 0.02, 1.2, 0.00],
+        "desc": "自然柔和的声门漏气、适度气声湍流与扎实浊声底色（原最大值的 70% 校准为满额 100%）",
+        "fallback_source14_pa": [1130.0, 0.075, 0.054, 0.075, 1.49, 0.42, 7.4, 0.00, -0.04, 0.05, 0.52, 0.03, 1.1, 0.00],
         "f0_shift_semitones": -0.5,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
@@ -275,8 +275,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "whispery",
         "label": "耳语声 (Whispery · Ṿ)",
-        "desc": "强后声门耳语擦噪（ASP_G 约 0.92）与清晰底层声调共存（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [1320.0, 0.118, 0.078, 0.155, 1.68, 0.062, 7.0, 0.00, -0.15, 0.03, 0.92, 0.16, 0.8, -0.02],
+        "desc": "浓重后声门耳语擦噪（ASP_G 约 0.88）叠加清晰可辨的底层浊音（RA 约 0.16），与纯耳语明确区分",
+        "fallback_source14_pa": [1280.0, 0.110, 0.074, 0.145, 1.65, 0.16, 7.0, 0.00, -0.14, 0.03, 0.88, 0.14, 0.8, -0.02],
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
@@ -285,8 +285,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "whisper",
         "label": "耳语 (Whisper · W)",
-        "desc": "关闭周期振动（RA ≤ 0），经狭缝声门与后部裂隙产生轻柔自然耳语擦噪（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [1020.0, 0.088, 0.054, 0.082, 1.75, -0.08, 0.0, 0.00, 0.00, 0.00, 0.34, -0.12, 0.0, 0.00],
+        "desc": "彻底关闭周期浊音振动（RA = −0.40），经狭缝声门与后部裂隙产生纯粹自然的耳语气流擦噪",
+        "fallback_source14_pa": [1040.0, 0.088, 0.054, 0.085, 1.75, -0.40, 0.0, 0.00, 0.00, 0.00, 0.52, -0.06, 0.0, 0.00],
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
         "is_voiceless_target": True,
@@ -295,8 +295,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "voiceless",
         "label": "清化 (Voiceless)",
-        "desc": "宽声门低肺压轻柔清化呼气（RA ≤ 0），无周期振动、柔和通透（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [480.0, 0.175, 0.175, 0.125, 1.22, -0.06, 0.0, 0.00, 0.00, 0.00, 0.08, -0.16, 0.0, 0.00],
+        "desc": "声门完全张开（XB/XT 0.28 cm、CA 0.23 cm²）且关闭周期振动，气流顺畅通透通过",
+        "fallback_source14_pa": [680.0, 0.280, 0.280, 0.230, 1.22, -0.40, 0.0, 0.00, 0.00, 0.00, 0.26, -0.58, 0.0, 0.00],
         "pr_modulation_ratio": 0.72,
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
@@ -351,13 +351,13 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "creaky_falsetto",
         "label": "嘎裂假声 (Creaky Falsetto · F̰)",
-        "desc": "薄声带高声区（REG 约 0.68）叠加克制规律双脉冲与轻度微扰（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [820.0, 0.040, 0.040, 0.016, 0.82, 0.70, 9.5, 0.36, -0.10, 0.68, 0.02, -0.12, 3.0, 0.03],
+        "desc": "薄声带高声区（REG 约 0.68）叠加分明低频嘎裂脉冲（DP 约 0.82）与自然微扰",
+        "fallback_source14_pa": [820.0, 0.036, 0.036, 0.014, 0.88, 0.72, 16.0, 0.82, 0.05, 0.68, 0.02, -0.12, 18.0, 0.03],
         "f0_shift_semitones": 7.0,
         "f0_target_hz": 340.0,
         "f0_min_lift_semitones": 6.0,
-        "f0_jitter_ratio": 0.05,
-        "pr_pulse_ratio": 0.12,
+        "f0_jitter_ratio": 0.09,
+        "pr_pulse_ratio": 0.28,
         "supports_creak_irregularity": True,
         "default_creak_irregularity": 0.30,
         "default_f0_coupling": True,
@@ -368,13 +368,13 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "whispery_creaky_falsetto",
         "label": "耳语嘎裂假声 (Whispery Creaky Falsetto · F̰̣)",
-        "desc": "薄声带高声区叠加柔和双脉冲与清晰轻度耳语气层（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [960.0, 0.060, 0.048, 0.056, 0.95, 0.46, 9.0, 0.36, -0.08, 0.60, 0.34, -0.04, 3.0, 0.00],
+        "desc": "薄声带高声区叠加清晰嘎裂脉冲（DP 约 0.80）与充沛耳语气层（ASP_G 约 0.80）",
+        "fallback_source14_pa": [1080.0, 0.092, 0.064, 0.125, 1.02, 0.28, 15.0, 0.80, -0.08, 0.62, 0.80, 0.06, 16.0, 0.00],
         "f0_shift_semitones": 6.5,
         "f0_target_hz": 310.0,
         "f0_min_lift_semitones": 5.5,
-        "f0_jitter_ratio": 0.05,
-        "pr_pulse_ratio": 0.12,
+        "f0_jitter_ratio": 0.09,
+        "pr_pulse_ratio": 0.28,
         "supports_creak_irregularity": True,
         "default_creak_irregularity": 0.30,
         "default_f0_coupling": True,
@@ -385,10 +385,10 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "raised_larynx",
         "label": "喉位偏高声 (Raised Larynx · L̝)",
-        "desc": "独立喉高 LH +0.78 cm 与舌骨 HY +0.65 cm 协同缩短咽腔，共振峰清晰上移明亮（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 6.5, 0.00, 0.28, 0.02, 0.01, 0.08, 0.8, 0.78],
-        "lh_override_cm": 0.78,
-        "larynx_hy_delta_cm": 0.65,
+        "desc": "独立喉高 LH +0.85 cm 与舌骨 HY +0.25 cm 协同缩短声道，全部共振峰物理上移清亮紧凑",
+        "fallback_source14_pa": [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 6.5, 0.00, 0.28, 0.02, 0.01, 0.08, 0.8, 0.85],
+        "lh_override_cm": 0.85,
+        "larynx_hy_delta_cm": 0.25,
         "f0_shift_semitones": 1.2,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
@@ -398,10 +398,10 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "lowered_larynx",
         "label": "喉位偏低声 (Lowered Larynx · L̞)",
-        "desc": "独立喉高 LH −0.75 cm 与舌骨 HY −0.65 cm 协同拉长咽腔，共振峰清晰下移醇厚（V5-Hybrid-TD-FIR 校准版）",
-        "fallback_source14_pa": [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 8.5, 0.00, 0.16, 0.03, 0.01, -0.12, 1.5, -0.75],
-        "lh_override_cm": -0.75,
-        "larynx_hy_delta_cm": -0.65,
+        "desc": "独立喉高 LH −0.85 cm 与舌骨 HY −0.25 cm 协同拉长声道，全部共振峰物理下移宽厚深沉",
+        "fallback_source14_pa": [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 8.5, 0.00, 0.16, 0.03, 0.01, -0.12, 1.5, -0.85],
+        "lh_override_cm": -0.85,
+        "larynx_hy_delta_cm": -0.25,
         "f0_shift_semitones": -1.2,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
@@ -854,17 +854,17 @@ def apply_creak_irregularity_to_synthesis_50hz(
 
     f0_jit_ratio = np.where(
         is_falsetto_creak,
-        0.05,
+        0.09,
         np.where(is_whispery_creak, 0.09, np.where(is_deep_creak, 0.12, 0.08)),
     )
     pr_pls_ratio = np.where(
         is_falsetto_creak,
-        0.12,
+        0.28,
         np.where(is_whispery_creak, 0.16, np.where(is_deep_creak, 0.28, 0.18)),
     )
     ref_dp = np.where(
         is_falsetto_creak,
-        0.36,
+        0.80,
         np.where(is_whispery_creak, 0.56, np.where(is_deep_creak, 0.52, 0.38)),
     )
 
@@ -989,8 +989,15 @@ def apply_m33_preset_phonation_morph(
             pr_scale = 1.0 + w_eff * (pr_ratio - 1.0) * float(np.clip(pr_mod_ratio, 0.0, 1.0))
             phys_out[:, M33_INDEX["PR"]] = np.clip(phys_in[:, M33_INDEX["PR"]] * pr_scale, 0.0, 1600.0)
 
-        # 4. Suppress voicing flag smoothly when target RA closes periodic oscillation (whisper / voiceless)
-        if target_glot12[4] <= 0.08:
+        # 4. Suppress voicing flag cleanly when target RA closes periodic oscillation (whisper / voiceless).
+        # For true voiceless targets (RA <= 0), complete voicing shutoff by w_eff >= 0.35 so moderate curves
+        # (e.g. 50-70% in mixer or VoQS default spans) never leak residual modal voicing into pure whisper.
+        if target_glot12[4] <= 0.0:
+            w_shutoff = np.clip(w_eff / 0.35, 0.0, 1.0)
+            voiced_out = (voiced_out * (1.0 - w_shutoff)).astype(np.float32)
+            ra_col = M33_INDEX["RA"]
+            phys_out[:, ra_col] = ((1.0 - w_shutoff) * phys_in[:, ra_col] + w_shutoff * float(target_glot12[4])).astype(np.float32)
+        elif target_glot12[4] <= 0.08:
             unv_atten = np.clip(1.0 - w_eff * (1.0 - max(0.0, float(target_glot12[4])) / 0.08), 0.0, 1.0)
             voiced_out = (voiced_out * unv_atten).astype(np.float32)
 

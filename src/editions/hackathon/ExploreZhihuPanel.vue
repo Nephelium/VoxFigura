@@ -61,7 +61,6 @@ const emit = defineEmits<{
   pinContrast: [];
   clearContrast: [];
   sourceCleared: [];
-  openModelConfig: [];
   askKanshan: [prompt: string];
 }>();
 
@@ -2032,9 +2031,6 @@ defineExpose({
                 @click="confirmModelAnalysis = true"
               >
                 {{ modelBusy ? '提取中…' : 'AI 提取文中发音' }}
-              </button>
-              <button v-else-if="sourceText" type="button" class="btn sm" @click="emit('openModelConfig')">
-                配置 AI 标注
               </button>
               <button
                 v-if="canUndoMarks"

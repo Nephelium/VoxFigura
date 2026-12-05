@@ -351,8 +351,8 @@ describe('JD2 conditioned posture', () => {
     expect(breathy.ok).toBe(true);
     if (breathy.ok && 'articulation_spans' in breathy.value) {
       expect(breathy.value.articulation_spans[0].phonation).toBe('breathy');
-      expect(breathy.value.glottis_frames[10][0]).toBeGreaterThanOrEqual(0.085);
-      expect(breathy.value.glottis_frames[10][2]).toBeGreaterThanOrEqual(0.105);
+      expect(breathy.value.glottis_frames[10][0]).toBeGreaterThanOrEqual(0.075);
+      expect(breathy.value.glottis_frames[10][2]).toBeGreaterThanOrEqual(0.075);
     }
 
     const creaky = buildAnnotationSynthesis(project, makeClip('a̰'), [], 0, endSmp, fallback);

@@ -52,7 +52,7 @@ const VOICELESS_SYNTHESIS_PROFILE: VoqsProfile = {
   group: 'closure',
   group_label: '声门压紧、周期振动与漏气',
   legacy: 'whisper',
-  m33_source14: [480, 0.175, 0.175, 0.125, 1.22, -0.06, 0, 0, 0, 0, 0.08, -0.16, 0, 0],
+  m33_source14: [680, 0.28, 0.28, 0.23, 1.22, -0.4, 0, 0, 0, 0, 0.26, -0.58, 0, 0],
   takes: [
     {
       id: 'preset-voiceless',
@@ -63,17 +63,17 @@ const VOICELESS_SYNTHESIS_PROFILE: VoqsProfile = {
       candidate_frames: 1,
       glottis: {
         f0_hz: 165,
-        pr_pa: 480,
-        xb_cm: 0.175,
-        xt_cm: 0.175,
-        ca_cm2: 0.125,
+        pr_pa: 680,
+        xb_cm: 0.28,
+        xt_cm: 0.28,
+        ca_cm2: 0.23,
         lag_rad: 1.22,
         ra: 0,
         ps: 0.0,
         fl: 0,
         shim: 0,
       },
-      m33_source14: [480, 0.175, 0.175, 0.125, 1.22, -0.06, 0, 0, 0, 0, 0.08, -0.16, 0, 0],
+      m33_source14: [680, 0.28, 0.28, 0.23, 1.22, -0.4, 0, 0, 0, 0, 0.26, -0.58, 0, 0],
     },
   ],
 };
@@ -221,9 +221,9 @@ const CREAKY_FALSETTO_SPEC: CreakyRegisterSpec = {
   ceilHz: 600,
   physicalCeilHz: 600,
   lowersRegister: false,
-  shimmerFloorPct: 10.5,
-  f0JitterRatio: 0.05,
-  prPulseRatio: 0.12,
+  shimmerFloorPct: 18.0,
+  f0JitterRatio: 0.09,
+  prPulseRatio: 0.28,
 };
 
 const WHISPERY_CREAKY_FALSETTO_SPEC: CreakyRegisterSpec = {
@@ -235,10 +235,76 @@ const WHISPERY_CREAKY_FALSETTO_SPEC: CreakyRegisterSpec = {
   ceilHz: 600,
   physicalCeilHz: 600,
   lowersRegister: false,
-  shimmerFloorPct: 10.5,
-  f0JitterRatio: 0.05,
-  prPulseRatio: 0.12,
+  shimmerFloorPct: 16.0,
+  f0JitterRatio: 0.09,
+  prPulseRatio: 0.28,
 };
+
+export interface FalsettoRegisterSpec {
+  presetId: 'falsetto' | 'whispery_falsetto' | 'creaky_falsetto' | 'whispery_creaky_falsetto';
+  /** Calibrated VoiceMixer target median F0 (Hz). */
+  f0TargetHz: number;
+  /** Adaptive minimum upward lift (semitones) matching VoiceMixer `f0_min_lift_semitones`. */
+  minLiftSemitones: number;
+  /** Neural ceiling (Hz) matching M33 WideF0 headroom. */
+  ceilHz: number;
+  /** VTL 2.4 physical ceiling (Hz) strictly within 40..600 Hz hardware bound. */
+  physicalCeilHz: number;
+}
+
+const FALSETTO_SPECS: Readonly<Record<FalsettoRegisterSpec['presetId'], FalsettoRegisterSpec>> = {
+  falsetto: {
+    presetId: 'falsetto',
+    f0TargetHz: 400,
+    minLiftSemitones: 8.0,
+    ceilHz: 1100,
+    physicalCeilHz: 576,
+  },
+  whispery_falsetto: {
+    presetId: 'whispery_falsetto',
+    f0TargetHz: 360,
+    minLiftSemitones: 7.0,
+    ceilHz: 1100,
+    physicalCeilHz: 576,
+  },
+  creaky_falsetto: {
+    presetId: 'creaky_falsetto',
+    f0TargetHz: 340,
+    minLiftSemitones: 6.0,
+    ceilHz: 1100,
+    physicalCeilHz: 576,
+  },
+  whispery_creaky_falsetto: {
+    presetId: 'whispery_creaky_falsetto',
+    f0TargetHz: 310,
+    minLiftSemitones: 5.5,
+    ceilHz: 1100,
+    physicalCeilHz: 576,
+  },
+};
+
+export function resolveFalsettoRegisterSpec(
+  anchorOrSymbol: Pick<PhonationAnchor, 'regime' | 'voqs'> | string | undefined,
+): FalsettoRegisterSpec | null {
+  if (!anchorOrSymbol) return null;
+  const rawSym = typeof anchorOrSymbol === 'string' ? anchorOrSymbol : anchorOrSymbol.voqs?.symbol;
+  if (rawSym) {
+    const nfd = normalize(rawSym.trim());
+    if (nfd.startsWith('F')) {
+      const hasTildeBelow = nfd.includes('\u0330');
+      const hasDotBelow = nfd.includes('\u0323');
+      if (hasTildeBelow && hasDotBelow) return FALSETTO_SPECS.whispery_creaky_falsetto;
+      if (hasTildeBelow) return FALSETTO_SPECS.creaky_falsetto;
+      if (hasDotBelow) return FALSETTO_SPECS.whispery_falsetto;
+      return FALSETTO_SPECS.falsetto;
+    }
+    return null;
+  }
+  if (typeof anchorOrSymbol !== 'string' && anchorOrSymbol.regime === 'falsetto') {
+    return FALSETTO_SPECS.falsetto;
+  }
+  return null;
+}
 
 export function resolveCreakyRegisterSpec(
   anchorOrSymbol: Pick<PhonationAnchor, 'regime' | 'voqs'> | string | undefined,
@@ -281,6 +347,22 @@ export function resolveDiacriticCreakyM33Source14(): ResolvedVoqsM33Source {
 }
 
 /**
+ * Calibrated 14-dim M33 source vector for segment-level IPA breathy diacritic `◌̤` (e.g. `[a̤]`, `[ba̤]`),
+ * matching VoiceMixer `breathy` (V̤) directly.
+ */
+export function resolveDiacriticBreathyM33Source14(): ResolvedVoqsM33Source {
+  const base = voqsProfile('V̤')?.m33_source14
+    ?? [1130, 0.075, 0.054, 0.075, 1.49, 0.42, 7.4, 0.0, -0.04, 0.05, 0.52, 0.03, 1.1, 0.0];
+  return {
+    source14: base.map((v) => Math.round(v * 10000) / 10000),
+    hyDeltaCm: 0,
+    isVoicelessTarget: false,
+  };
+}
+
+const VOQS_FULL_DEGREE_BLEND = 0.70;
+
+/**
  * Resolve native 14-dim M33 phonation vector [PR(Pa), XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM, LH]
  * and optional coupled hyoid-height delta for any timeline PhonationAnchor (including degree blends 1/2/3 and L̝/L̞).
  */
@@ -298,13 +380,17 @@ export function resolveAnchorM33Source14(
   if (isModalOnly) return null;
 
   const creakSpec = resolveCreakyRegisterSpec(profile.symbol);
+  const falsettoSpec = resolveFalsettoRegisterSpec(profile.symbol);
   const effectiveTarget14 = creakSpec
     ? target14.map((val, i) => (i === 12 ? Math.max(val, creakSpec.shimmerFloorPct) : val))
     : target14;
 
+  // Falsetto family (F, F̣, F̰, F̰̣) reaches full VoiceMixer timbre at default degree 2 (blend=0.70),
+  // matching its F0 register lift while keeping degree 1 (0.35 -> 50%) as a lighter step.
+  const effectiveBlend = falsettoSpec ? Math.min(1, blend / VOQS_FULL_DEGREE_BLEND) : blend;
   const isHeightOnly = profile.group === 'height';
   const source14 = effectiveTarget14.map((val, i) =>
-    isHeightOnly ? val : MODAL_M33_SOURCE14[i] + (val - MODAL_M33_SOURCE14[i]) * blend,
+    isHeightOnly ? val : MODAL_M33_SOURCE14[i] + (val - MODAL_M33_SOURCE14[i]) * effectiveBlend,
   );
 
   let hyDeltaCm = 0;
@@ -312,17 +398,18 @@ export function resolveAnchorM33Source14(
     const lh = Math.max(-1, Math.min(1, anchor.larynx_height_cm));
     source14[13] = lh;
     const heightProf = voqsProfile(lh > 0 ? 'L̝' : 'L̞');
-    const nominalLh = heightProf?.m33_source14?.[13] ?? (lh > 0 ? 0.78 : -0.75);
-    const nominalHy = heightProf?.hy_delta_cm ?? (lh > 0 ? 0.65 : -0.65);
-    hyDeltaCm = Math.max(-0.9, Math.min(0.9, (lh / (Math.abs(nominalLh) > 1e-3 ? Math.abs(nominalLh) : 0.75)) * Math.abs(nominalHy)));
+    const nominalLh = heightProf?.m33_source14?.[13] ?? (lh > 0 ? 0.85 : -0.85);
+    const nominalHy = heightProf?.hy_delta_cm ?? (lh > 0 ? 0.25 : -0.25);
+    hyDeltaCm = Math.max(-0.9, Math.min(0.9, (lh / (Math.abs(nominalLh) > 1e-3 ? Math.abs(nominalLh) : 0.85)) * Math.abs(nominalHy)));
   } else if (profile.hy_delta_cm !== undefined) {
     hyDeltaCm = profile.hy_delta_cm * blend;
   }
 
   // Only pure voiceless targets (W / V̥ with RA <= 0) deactivate voicing on all non-rest speech frames;
-  // whispery voice (Ṿ, RA=0.062) remains voiced on vowels while leaving voiceless obstruents untouched.
+  // whispery voice (Ṿ, RA=0.16) remains voiced on vowels while leaving voiceless obstruents untouched.
   const isVoicelessTarget = target14[5] <= 0.0 && profile.legacy === 'whisper';
-  if (isVoicelessTarget && blend >= 0.999) {
+  if (isVoicelessTarget && blend >= 0.35) {
+    // Eliminate modal voicing leakage on pure whisper / voiceless spans (including default degree 2 `{W ... W}`)
     source14[5] = target14[5];
   }
 
