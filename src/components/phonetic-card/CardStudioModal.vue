@@ -240,7 +240,30 @@ function swapCardOrientation(): void {
 function hasSynthesisData(): boolean {
   const syn = panelSnapshots.synthesis.value;
   const clip = syn?.clip ?? wb.project.value.clips[wb.activeClipId.value];
-  return Boolean(syn?.audioBuffer || clip?.syllable_order.length);
+  return Boolean(syn?.audioBuffer || wb.annotationAudioBuffer.value || clip?.syllable_order.length);
+}
+
+function contextToPlaybackSource(ctx: string): CardPlaybackSourceId {
+  switch (ctx) {
+    case 'explore':
+      return 'explore';
+    case 'main':
+    case 'dialect':
+    case 'stage':
+      return hasSynthesisData() ? 'synthesis' : 'auto';
+    case 'ipa':
+      return 'ipa';
+    case 'm27':
+      return 'reconstruct';
+    case 'mixer':
+      return 'mixer';
+    case 'continuum':
+      return 'continuum';
+    case 'arranger':
+      return 'arranger';
+    default:
+      return 'auto';
+  }
 }
 
 function defaultModulesForContext(ctx: string): CardModuleId[] {
@@ -950,7 +973,7 @@ async function ensureRealModuleAssets(speaker: string): Promise<{
 const encodedPreviewUrl = ref('');
 const encodedPreviewBlob = shallowRef<Blob | null>(null);
 const encodedPreviewFormat = ref<session.ExploreCardFormat | ''>('');
-const encodedPreviewMime = ref<'video/mp4' | 'image/gif' | ''>('');
+const encodedPreviewMime = ref<'video/mp4' | 'video/webm' | 'image/gif' | ''>('');
 const encodedPreviewSizeKb = ref(0);
 
 function revokeEncodedPreview(): void {
@@ -969,8 +992,9 @@ function saveEncodedPreviewDirectly(): void {
   const fmt = encodedPreviewFormat.value;
   if (!blob || !fmt) return;
   const [w, h] = cardDims.value;
-  triggerDownload(blob, `${cardOptions.filePrefix ?? ''}phonetic_card_${w}x${h}.${fmt.toLowerCase()}`);
-  wb.pushToast(`已保存 ${fmt} ${cardOptions.titlePrefix ?? ''}发音卡 (${w}×${h})`, 'success');
+  const ext = blob.type === 'video/webm' ? 'webm' : fmt.toLowerCase();
+  triggerDownload(blob, `${cardOptions.filePrefix ?? ''}phonetic_card_${w}x${h}.${ext}`);
+  wb.pushToast(`已保存 ${ext.toUpperCase()} ${cardOptions.titlePrefix ?? ''}发音卡 (${w}×${h})`, 'success');
 }
 
 function stopRealtimePreview(): void {
@@ -1747,6 +1771,66 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
   const dur = safeDuration_s.value;
   const totalFrames = Math.max(6, Math.min(450, Math.round(dur * fps)));
 
+  if (__APP_STATIC_WEB__) {
+    let audioBuf: AudioBuffer | null = null;
+    if (fmt === 'MP4' && includeAudioInMp4.value) {
+      progressText.value = '正在准备模块同步发声音轨…';
+      const speaker = wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2';
+      const { ipaAsset, continuumAsset } = await ensureRealModuleAssets(speaker);
+      audioBuf = await resolvePlaybackAudioBuffer({
+        source: resolvedPlaybackId.value,
+        rangeStart_s: safeRangeStart_s.value,
+        rangeDuration_s: dur,
+        store: wb,
+        ipaAsset,
+        continuumAsset,
+        signal,
+      });
+      if (signal.aborted) throw new DOMException('已取消导出', 'AbortError');
+    }
+
+    const { encodeBrowserCardGif, encodeBrowserCardMp4 } = await import('./card/browser-card-encoder');
+    if (fmt === 'GIF') {
+      return await encodeBrowserCardGif({
+        width: w,
+        height: h,
+        fps,
+        durationSec: dur,
+        totalFrames,
+        renderFrame: async (_i, t) => {
+          await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
+          const ctx = outCanvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) throw new Error('浏览器画布上下文初始化失败。');
+          return ctx.getImageData(0, 0, w, h).data;
+        },
+        onProgress: (ratio, text) => {
+          exportProgress01.value = ratio;
+          progressText.value = text;
+        },
+        signal,
+      });
+    }
+
+    const mp4Res = await encodeBrowserCardMp4({
+      canvas: outCanvas,
+      width: w,
+      height: h,
+      fps,
+      durationSec: dur,
+      totalFrames,
+      audioBuffer: audioBuf,
+      renderFrame: async (_i, t) => {
+        await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
+      },
+      onProgress: (ratio, text) => {
+        exportProgress01.value = ratio;
+        progressText.value = text;
+      },
+      signal,
+    });
+    return mp4Res.blob;
+  }
+
   progressText.value = '正在初始化动态卡片编码会话…';
   const initResp = await fetch(`/api/explore/card-job?format=${fmtLower}&fps=${fps}`, {
     method: 'POST',
@@ -1830,10 +1914,6 @@ async function runExportDownload(): Promise<void> {
     return;
   }
   const fmt = session.exploreCardFormat.value;
-  if (__APP_STATIC_WEB__ && fmt !== 'PNG') {
-    feedbackText.value = '纯网页静态版支持浏览器本地高清 PNG 发音卡导出；MP4 / GIF 动卡编码请在 Windows 桌面版使用。';
-    return;
-  }
   // Reuse already encoded preview blob if matching format & unmodified
   if (encodedPreviewBlob.value && encodedPreviewFormat.value === fmt) {
     saveEncodedPreviewDirectly();
@@ -1849,9 +1929,9 @@ async function runExportDownload(): Promise<void> {
   const [w, h] = cardDims.value;
   try {
     const blob = await generateCardMediaBlob(fmt, controller.signal);
-    const ext = fmt.toLowerCase();
+    const ext = blob.type === 'video/webm' ? 'webm' : fmt.toLowerCase();
     triggerDownload(blob, `${cardOptions.filePrefix ?? ''}phonetic_card_${w}x${h}.${ext}`);
-    wb.pushToast(`已导出 ${fmt} ${cardOptions.titlePrefix ?? ''}发音卡 (${w}×${h})`, 'success');
+    wb.pushToast(`已导出 ${ext.toUpperCase()} ${cardOptions.titlePrefix ?? ''}发音卡 (${w}×${h})`, 'success');
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
       feedbackText.value = '已取消本次导出。';
@@ -1900,10 +1980,6 @@ async function copyPngToClipboard(): Promise<void> {
 
 async function buildEncodedSamplePreview(): Promise<void> {
   if (exporting.value || !isAnimatedFormat.value) return;
-  if (__APP_STATIC_WEB__) {
-    feedbackText.value = '纯网页静态版支持浏览器本地高清 PNG 发音卡导出；MP4 / GIF 动卡编码请在 Windows 桌面版使用。';
-    return;
-  }
   if (selectedModuleIds.value.length === 0) {
     feedbackText.value = '请至少选择 1 个模块。';
     return;
@@ -1916,16 +1992,12 @@ async function buildEncodedSamplePreview(): Promise<void> {
   const controller = new AbortController();
   activeExportAbort = controller;
   const fmt = session.exploreCardFormat.value;
-  if (__APP_STATIC_WEB__ && fmt !== 'PNG') {
-    feedbackText.value = '纯网页静态版支持浏览器本地高清 PNG 发音卡导出；MP4 / GIF 动卡编码请在 Windows 桌面版使用。';
-    return;
-  }
   try {
     const blob = await generateCardMediaBlob(fmt, controller.signal);
     encodedPreviewBlob.value = blob;
     encodedPreviewFormat.value = fmt;
     encodedPreviewUrl.value = URL.createObjectURL(blob);
-    encodedPreviewMime.value = fmt === 'MP4' ? 'video/mp4' : 'image/gif';
+    encodedPreviewMime.value = fmt === 'MP4' ? (blob.type === 'video/webm' ? 'video/webm' : 'video/mp4') : 'image/gif';
     encodedPreviewSizeKb.value = Math.max(1, Math.round(blob.size / 1024));
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') {
@@ -2058,10 +2130,21 @@ onMounted(() => {
   window.addEventListener('keydown', onModalKeyDown);
 });
 
+const lastOpenedContext = ref('');
+
 // Sync initial context & repaint triggers when opened or modified
 watch(isOpen, (open) => {
   if (open) {
-    if (session.cardStudioContextSource.value === 'explore') playbackSource.value = 'explore';
+    const ctx = session.cardStudioContextSource.value || 'explore';
+    const contextChanged = ctx !== lastOpenedContext.value;
+    lastOpenedContext.value = ctx;
+    if (ctx === 'explore') {
+      playbackSource.value = 'explore';
+    } else if (!userCustomizedModules.value) {
+      playbackSource.value = 'auto';
+    } else if (contextChanged || playbackSource.value === 'explore') {
+      playbackSource.value = contextToPlaybackSource(ctx);
+    }
     const suppressNotice = session.consumeSuppressDemoNotice();
     session.cardDemoNoticeOpen.value = !suppressNotice && isDemoPreviewOnly.value;
     previewBusy.value = true;
@@ -2072,8 +2155,7 @@ watch(isOpen, (open) => {
       if (isOpen.value) scheduleCanvasPaint();
     });
     if (!userCustomizedModules.value) {
-      const ctx = session.cardStudioContextSource.value;
-      const nextMods = defaultModulesForContext(ctx || 'explore');
+      const nextMods = defaultModulesForContext(ctx);
       layoutTree.value = buildAutoLayoutTree(nextMods, currentAspect.value, 0);
       const first = findFirstLeaf(layoutTree.value);
       selectedLeafId.value = first?.leafId ?? null;
@@ -2333,7 +2415,7 @@ onBeforeUnmount(() => {
                   <button type="button" class="btn xs" @click="revokeEncodedPreview">返回交互画布</button>
                 </div>
                 <video
-                  v-if="encodedPreviewMime === 'video/mp4'"
+                  v-if="encodedPreviewMime === 'video/mp4' || encodedPreviewMime === 'video/webm'"
                   :src="encodedPreviewUrl"
                   controls
                   autoplay
