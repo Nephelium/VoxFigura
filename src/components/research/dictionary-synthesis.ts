@@ -1271,16 +1271,30 @@ export async function buildDictionaryEntryCompiledData(params: {
   let cursor = 0;
 
   const uniformDurMs = Math.max(55, Math.round(DICTIONARY_DEFAULT_SYLLABLE_MS * rateScale));
+  const jaFlowMoraMs = Math.max(65, Math.round(145 * rateScale));
 
   parsedUnits.forEach((item, idx) => {
     const sylId = mode === 'syllable' ? `s${idx + 1}_dict_syl_${idx + 1}` : `dict_syl_${idx + 1}`;
     const singleEntry = units.length === 1 ? entry : undefined;
     const isCohesiveEnglishWord = lang === 'en' && units.length === 1 && item.phones.length >= 2;
+    const isJapaneseFlowMora = lang === 'ja' && mode === 'flow' && units.length > 1;
+    const rawJaFlowMs =
+      predictedDurMs.get(idx) ??
+      Math.round(jaFlowMoraMs * (item.supraseg.durationScale || 1));
+    const isFinalNonLongJaMora =
+      isJapaneseFlowMora &&
+      idx === parsedUnits.length - 1 &&
+      !item.phones.some((p) => p.includes('ː'));
+    const clampedJaFlowMs = isFinalNonLongJaMora
+      ? Math.min(rawJaFlowMs, Math.round(195 * rateScale))
+      : rawJaFlowMs;
     const durMs = singleEntry?.preferredDurationMs
       ? Math.max(55, Math.round(singleEntry.preferredDurationMs * rateScale))
       : isCohesiveEnglishWord
         ? Math.max(55, Math.round(predictedDurMs.get(idx) ?? naturalWeightsMs[idx]))
-        : uniformDurMs;
+        : isJapaneseFlowMora
+          ? Math.max(55, Math.round(clampedJaFlowMs))
+          : uniformDurMs;
     const durSmp = msToSamples(durMs);
     const startSmp = cursor;
     const endSmp = startSmp + durSmp;

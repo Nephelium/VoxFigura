@@ -255,7 +255,7 @@ export function normalizeSkinId(value: unknown): string {
 
 export function normalizeBackdropId(value: unknown): BackdropId {
   const lookup = value === 'nebula' ? 'radar' : value;
-  return BUILTIN_BACKDROPS.find((b) => b.id === lookup)?.id ?? 'aurora';
+  return BUILTIN_BACKDROPS.find((b) => b.id === lookup)?.id ?? 'radar';
 }
 
 export function defaultAppearance(): AppearanceConfig {
@@ -264,8 +264,8 @@ export function defaultAppearance(): AppearanceConfig {
     customAccentHex: '#0969da',
     themeMode: 'light',
     surfaceStyle: 'neumorphism',
-    styleColorMode: 'current',
-    backdropId: 'aurora',
+    styleColorMode: 'original',
+    backdropId: 'radar',
     backdropColorScheme: 'theme',
     backdropCustomColors: ['#0969da', '#1d7f7a', '#6f52a3'],
     glassBlur: 7,

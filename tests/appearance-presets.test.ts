@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { backdropArtworkUrl, backdropTreatmentDefaults, backdropVeilDefault, BUILTIN_BACKDROPS, BUILTIN_SKINS, normalizeBackdropId } from '../src/styles/skin-registry';
+import { backdropArtworkUrl, backdropTreatmentDefaults, backdropVeilDefault, BUILTIN_BACKDROPS, BUILTIN_SKINS, defaultAppearance, normalizeBackdropId } from '../src/styles/skin-registry';
 import { normalizePalette, originalSurfacePaletteId, paletteTokens, themeBackdropColors } from '../src/styles/themes';
 import { useWorkbenchStore } from '../src/stores/workbench';
 
@@ -101,6 +101,33 @@ describe('workspace appearance presets', () => {
       expect(store.paletteId.value).toBe('surface-clay');
       expect(store.backdropId.value).toBe('neon-alley');
     } finally {
+      store.setStyleColorMode(prevMode);
+      store.setSurfaceStyle(prevSkin);
+      store.setPalette(prevPalette);
+      store.setBackdrop(prevBackdrop);
+    }
+  });
+
+  it('defaults first-time appearance to light mode, radar backdrop, and original style color mode', () => {
+    const def = defaultAppearance();
+    expect(def.themeMode).toBe('light');
+    expect(def.backdropId).toBe('radar');
+    expect(def.styleColorMode).toBe('original');
+    expect(normalizeBackdropId(undefined)).toBe('radar');
+
+    const store = useWorkbenchStore();
+    const prevTheme = store.themeMode.value;
+    const prevMode = store.styleColorMode.value;
+    const prevSkin = store.surfaceStyle.value;
+    const prevPalette = store.paletteId.value;
+    const prevBackdrop = store.backdropId.value;
+    try {
+      store.resetAppearance();
+      expect(store.themeMode.value).toBe('light');
+      expect(store.styleColorMode.value).toBe('original');
+      expect(store.backdropId.value).toBe('radar');
+    } finally {
+      store.setThemeMode(prevTheme);
       store.setStyleColorMode(prevMode);
       store.setSurfaceStyle(prevSkin);
       store.setPalette(prevPalette);

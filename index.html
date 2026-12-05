@@ -183,13 +183,11 @@
           }
         }
         if (!mode) {
-          var h = new Date().getHours();
-          mode = h >= 6 && h < 19 ? 'light' : 'dark';
+          mode = 'light';
         }
         document.documentElement.dataset.theme = mode;
       } catch (e) {
-        var hour = new Date().getHours();
-        document.documentElement.dataset.theme = hour >= 6 && hour < 19 ? 'light' : 'dark';
+        document.documentElement.dataset.theme = 'light';
       }
     })();
   </script>

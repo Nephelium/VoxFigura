@@ -45,7 +45,7 @@ function selectSurfaceStyle(skinId: string): void {
     <div class="tsp-mode-bar">
       <div class="tsp-mode-label">
         <strong>明暗外观</strong>
-        <span class="muted">首次已按本机时间自动适配</span>
+        <span class="muted">首次默认浅色页面，可随时切换</span>
       </div>
       <div class="seg tsp-mode-seg" role="group" aria-label="明暗模式">
         <button

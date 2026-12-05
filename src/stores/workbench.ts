@@ -89,7 +89,6 @@ import {
 } from '@/styles/skin-registry';
 import {
   BACKDROP_COLOR_PRESETS,
-  colorModeByLocalTime,
   normalizeHex,
   originalSurfacePaletteId,
   paletteShortName,
@@ -937,7 +936,7 @@ function createWorkbenchStore(): WorkbenchStore {
   const baseApp = defaultAppearance();
   const urlParams = parseStyleUrlParams();
 
-  const initialThemeMode: ThemeMode = urlParams.theme ?? savedApp?.themeMode ?? colorModeByLocalTime();
+  const initialThemeMode: ThemeMode = urlParams.theme ?? savedApp?.themeMode ?? baseApp.themeMode;
   const themeMode = ref<ThemeMode>(normalizeMode(initialThemeMode));
   const resolvedColorMode = ref<ColorMode>(resolveColorMode(themeMode.value));
   const paletteId = ref<string>(normalizePalette(urlParams.palette ?? savedApp?.paletteId ?? baseApp.paletteId));
@@ -947,7 +946,11 @@ function createWorkbenchStore(): WorkbenchStore {
     paletteId.value === 'custom' ? normalizeHex(customAccentHex.value) : undefined
   ) ?? activePalette.value['--accent']);
   const surfaceStyle = ref<string>(normalizeSkinId(urlParams.style ?? savedApp?.surfaceStyle ?? baseApp.surfaceStyle));
-  const styleColorMode = ref<StyleColorMode>(savedApp?.styleColorMode === 'original' ? 'original' : 'current');
+  const styleColorMode = ref<StyleColorMode>(
+    savedApp?.styleColorMode === 'current' || savedApp?.styleColorMode === 'original'
+      ? savedApp.styleColorMode
+      : (baseApp.styleColorMode ?? 'original'),
+  );
   const backdropId = ref<BackdropId>(normalizeBackdropId(urlParams.bg ?? savedApp?.backdropId ?? baseApp.backdropId));
   const backdropColorScheme = ref<string>(savedApp?.backdropColorScheme ?? baseApp.backdropColorScheme);
   const backdropCustomColors = ref<[string, string, string]>(
@@ -2221,7 +2224,10 @@ function createWorkbenchStore(): WorkbenchStore {
     paletteId.value = normalizePalette(a.paletteId);
     if (typeof a.customAccentHex === 'string') customAccentHex.value = a.customAccentHex;
     surfaceStyle.value = normalizeSkinId(a.surfaceStyle);
-    styleColorMode.value = a.styleColorMode === 'original' ? 'original' : 'current';
+    styleColorMode.value =
+      a.styleColorMode === 'current' || a.styleColorMode === 'original'
+        ? a.styleColorMode
+        : (baseApp.styleColorMode ?? 'original');
     backdropId.value = normalizeBackdropId(a.backdropId);
     if (typeof a.backdropColorScheme === 'string') backdropColorScheme.value = a.backdropColorScheme;
     if (Array.isArray(a.backdropCustomColors) && a.backdropCustomColors.length === 3) {
@@ -2594,7 +2600,7 @@ function createWorkbenchStore(): WorkbenchStore {
     customAccentHex.value = def.customAccentHex;
     themeMode.value = def.themeMode;
     surfaceStyle.value = def.surfaceStyle;
-    styleColorMode.value = 'current';
+    styleColorMode.value = def.styleColorMode ?? 'original';
     backdropId.value = def.backdropId;
     backdropColorScheme.value = def.backdropColorScheme;
     backdropCustomColors.value = [...def.backdropCustomColors];

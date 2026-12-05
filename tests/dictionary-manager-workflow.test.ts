@@ -672,5 +672,21 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
       useTextProsody: false,
     });
     expect(legacyDottedCompiled.syllableOrder).toHaveLength(1);
+
+    // Multi-mora Japanese MFA dictionary flow audition uses natural mora pacing (~145 ms/mora) instead of 380 ms/mora
+    const jaFlowCompiled = await buildDictionaryEntryCompiledData({
+      sourceKind: 'japanese',
+      row: { id: 'あいあいかご', word: 'あいあいかご', ipa: 'ä i ä i kä ɡo̞' },
+      mode: 'flow',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    expect(jaFlowCompiled.syllableOrder).toHaveLength(6);
+    const jaTotalMs = Math.round((jaFlowCompiled.totalSmp / SAMPLE_RATE_HZ) * 1000);
+    expect(jaTotalMs).toBeGreaterThanOrEqual(750);
+    expect(jaTotalMs).toBeLessThanOrEqual(1100);
   });
 });
