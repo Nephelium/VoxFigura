@@ -6,12 +6,27 @@ const capturedSynthPayloads: Array<{
   f0_hz: number[];
   pressure_pa: number[];
   glottis_frames: number[][];
+  sample_count: number;
+  audio_gain?: string;
+  speaker_wav_base64?: string;
+  speaker_embedding?: Float32Array;
 }> = [];
 
 let queuedAnalysisRows: Array<{ rows27: number[][]; f0Hz: Array<number | null> }> = [];
+let queuedSpeakerEmbeddings: Float32Array[] = [];
+let mockCatalogHasVox2Spk = false;
+
+vi.mock('@/data/browser-models', () => ({
+  browserModelCatalog: vi.fn(async () => (mockCatalogHasVox2Spk ? { 'Vox2Spk-Lite': { path: 'x', bytes: 1, sha256: '0' } } : {})),
+}));
 
 vi.mock('@/data/browser-audio-analysis', () => ({
   decodeBrowserAnalysisAudio: vi.fn(async () => new Float32Array(1600)),
+  extractBrowserSpeakerEmbedding: vi.fn(async () => {
+    const next = queuedSpeakerEmbeddings.shift();
+    if (!next) throw new Error('No queued mock speaker embedding');
+    return next;
+  }),
   analyzeBrowserTract50Hz: vi.fn(async () => {
     const next = queuedAnalysisRows.shift();
     if (!next) throw new Error('No queued mock analysis rows');
@@ -27,9 +42,21 @@ vi.mock('@/data/browser-synthesis', () => ({
     f0_hz: number[];
     pressure_pa: number[];
     glottis_frames: number[][];
+    sample_count: number;
+    audio_gain?: string;
+    speaker_wav_base64?: string;
+    speaker_embedding?: Float32Array;
   }) => {
     capturedSynthPayloads.push(payload);
-    const pcm = new Float32Array(480);
+    const len = payload.sample_count ?? 480;
+    const pcm = new Float32Array(len);
+    // Tag output amplitude deterministically by speaker identity so crossfade tests can decode WAV samples
+    const tag = payload.speaker_embedding
+      ? payload.speaker_embedding[0] * 0.2 + payload.speaker_embedding[1] * 0.6
+      : payload.speaker_wav_base64 === btoa('SPK_B')
+        ? 0.6
+        : 0.2;
+    pcm.fill(tag);
     return {
       buffer: {
         sampleRate: 48000,
@@ -62,6 +89,8 @@ describe('browser voice mixer physics and preset sync', () => {
   beforeEach(() => {
     capturedSynthPayloads.length = 0;
     queuedAnalysisRows = [];
+    queuedSpeakerEmbeddings = [];
+    mockCatalogHasVox2Spk = false;
     storage.clear();
     vi.stubGlobal('localStorage', {
       getItem: (k: string) => storage.get(k) ?? null,
@@ -188,5 +217,88 @@ describe('browser voice mixer physics and preset sync', () => {
     // while glottis RA (glottis col 4 = row col 23) stays near A (0.02) because voicedGate is near 0!
     expect(morphed.tract_frames[2][11]).toBeGreaterThan(2.2);
     expect(morphed.glottis_frames[2][4]).toBeLessThan(0.2);
+  });
+
+  it('morphs speaker timbre along time-varying curves (even when mean < 0.5), supports constant SLERP, and warps timing', async () => {
+    const { browserMixerRequest } = await import('@/data/browser-voice-mixer');
+    mockCatalogHasVox2Spk = true;
+    const embA = new Float32Array(512);
+    embA[0] = 1;
+    const embB = new Float32Array(512);
+    embB[1] = 1;
+    queuedSpeakerEmbeddings.push(embA, embB);
+
+    // Clip A: 10 frames (0.20 s), Clip B: 20 frames (0.40 s)
+    const rowsA = Array.from({ length: 10 }, () => makeFrame({ f0: 130, pr: 900, ra: 0.8 }));
+    const rowsB = Array.from({ length: 20 }, () => makeFrame({ f0: 240, pr: 950, ra: 0.85 }));
+    queuedAnalysisRows.push({ rows27: rowsA, f0Hz: rowsA.map(() => 130) });
+    queuedAnalysisRows.push({ rows27: rowsB, f0Hz: rowsB.map(() => 240) });
+
+    const clipA = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({ action: 'analyze', wav_base64: btoa('SPK_A') });
+    const clipB = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({ action: 'analyze', wav_base64: btoa('SPK_B') });
+
+    // Half-clip switch with mean < 0.5 (0% for 0..55%, 100% for 60..100%)
+    const resVary = await browserMixerRequest<MixerRender & { ok: boolean }>({
+      action: 'render_dual',
+      clip_id: clipA.clip_id,
+      source_id: clipB.clip_id,
+      curves: {
+        speaker: [
+          { t: 0, v: 0 },
+          { t: 0.55, v: 0 },
+          { t: 0.6, v: 1 },
+          { t: 1, v: 1 },
+        ],
+      },
+      smooth_ms: 0,
+      audio_gain: 'original',
+    });
+    expect(resVary.ok).toBe(true);
+    // Must render BOTH A (embA) and B (embB) with 'original' gain before crossfading, plus baseline
+    expect(capturedSynthPayloads[0].speaker_embedding?.[0]).toBeCloseTo(1, 5);
+    expect(capturedSynthPayloads[1].speaker_embedding?.[1]).toBeCloseTo(1, 5);
+    const wavBytes = Uint8Array.from(atob(resVary.audio_base64), (c) => c.charCodeAt(0));
+    const view = new DataView(wavBytes.buffer, wavBytes.byteOffset, wavBytes.byteLength);
+    const sampleAt = (idx: number) => view.getInt16(44 + idx * 2, true) / 32768;
+    const totalSamples = (wavBytes.byteLength - 44) / 2;
+    // Early sample (t ≈ 0.02 s) matches Speaker A (0.2), late sample (t ≈ 0.18 s) matches Speaker B (0.6)
+    expect(sampleAt(Math.floor(totalSamples * 0.1))).toBeCloseTo(0.2, 2);
+    expect(sampleAt(Math.floor(totalSamples * 0.9))).toBeCloseTo(0.6, 2);
+
+    // Constant 50% speaker curve uses single-pass SLERP embedding
+    capturedSynthPayloads.length = 0;
+    const resConst = await browserMixerRequest<MixerRender & { ok: boolean }>({
+      action: 'render_dual',
+      clip_id: clipA.clip_id,
+      source_id: clipB.clip_id,
+      curves: {
+        speaker: [{ t: 0, v: 0.5 }, { t: 1, v: 0.5 }],
+      },
+      smooth_ms: 0,
+      audio_gain: 'original',
+    });
+    expect(resConst.ok).toBe(true);
+    expect(capturedSynthPayloads).toHaveLength(1); // baseline is cached; single SLERP pass
+    expect(capturedSynthPayloads[0].speaker_embedding?.[0]).toBeCloseTo(Math.SQRT1_2, 4);
+    expect(capturedSynthPayloads[0].speaker_embedding?.[1]).toBeCloseTo(Math.SQRT1_2, 4);
+
+    // Timing curve (100%) with anchors morphs duration from A (0.20 s / 10 frames) toward B (0.40 s / 20 frames)
+    capturedSynthPayloads.length = 0;
+    const resTiming = await browserMixerRequest<MixerRender & { ok: boolean }>({
+      action: 'render_dual',
+      clip_id: clipA.clip_id,
+      source_id: clipB.clip_id,
+      anchors: [{ t_a: 0.1, t_b: 0.2 }],
+      curves: {
+        timing: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+        speaker: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+      },
+      smooth_ms: 0,
+      audio_gain: 'original',
+    });
+    expect(resTiming.ok).toBe(true);
+    expect(resTiming.out_dur_sec).toBeCloseTo(0.4, 2);
+    expect(capturedSynthPayloads[0].tract_frames.length).toBe(20);
+    expect(capturedSynthPayloads[0].speaker_embedding?.[1]).toBeCloseTo(1, 5);
   });
 });

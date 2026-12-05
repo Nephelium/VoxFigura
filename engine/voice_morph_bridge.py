@@ -419,12 +419,21 @@ class VoiceMorphBridge:
         spk_mix_curve_50hz: Optional[np.ndarray] = None,
     ) -> Tuple[np.ndarray, int]:
         with self.native_engine._vocoder_lock:
-            if (
-                spk_emb_b is not None
-                and spk_mix_curve_50hz is not None
-                and float(np.max(spk_mix_curve_50hz)) > 1e-4
-                and float(np.min(spk_mix_curve_50hz)) < 0.999
-            ):
+            if spk_emb_b is not None and spk_mix_curve_50hz is not None and len(spk_mix_curve_50hz) > 0:
+                w_min = float(np.min(spk_mix_curve_50hz))
+                w_max = float(np.max(spk_mix_curve_50hz))
+            else:
+                w_min, w_max = 0.0, 0.0
+            if spk_emb_b is not None and spk_mix_curve_50hz is not None and w_min >= 0.999:
+                wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb_b, device=device)
+            elif spk_emb_b is not None and spk_mix_curve_50hz is not None and w_max > 1e-4 and (w_max - w_min) <= 1e-3:
+                ensure_pure_numpy_imports()
+                from m27_voice_morph.morpher import slerp_speaker_sequence
+
+                w_const = np.array([0.5 * (w_min + w_max)], dtype=np.float32)
+                spk_mid = slerp_speaker_sequence(spk_emb, spk_emb_b, w_const)[0]
+                wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_mid, device=device)
+            elif spk_emb_b is not None and spk_mix_curve_50hz is not None and w_max > 1e-4:
                 # Same excitation seed keeps Glottis-NSF phase 100% locked across A and B for artifact-free crossfade
                 wav_a, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb, device=device, seed=20261203)
                 wav_b, _ = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb_b, device=device, seed=20261203)
@@ -433,8 +442,6 @@ class VoiceMorphBridge:
                 t_s = np.arange(n, dtype=np.float64) / float(sr)
                 w_s = np.clip(np.interp(t_s, t_f, spk_mix_curve_50hz.astype(np.float64)), 0.0, 1.0).astype(np.float32)
                 wav = (1.0 - w_s) * wav_a[:n] + w_s * wav_b[:n]
-            elif spk_emb_b is not None and spk_mix_curve_50hz is not None and float(np.min(spk_mix_curve_50hz)) >= 0.999:
-                wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb_b, device=device)
             else:
                 wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb, device=device)
         return np.asarray(wav, dtype=np.float32), sr

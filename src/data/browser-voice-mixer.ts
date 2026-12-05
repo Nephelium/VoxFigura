@@ -13,7 +13,11 @@ import {
 import { legacySource9PaToSource14Pa } from '@/components/research/voice-mixer-m33';
 import type { MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
 import { ANALYSIS_HOP_SAMPLES, ANALYSIS_SAMPLE_RATE_HZ } from './browser-analysis-frontends';
-import { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } from './browser-audio-analysis';
+import {
+  analyzeBrowserTract50Hz,
+  decodeBrowserAnalysisAudio,
+  extractBrowserSpeakerEmbedding,
+} from './browser-audio-analysis';
 import {
   applyCreakIrregularityToM33,
   m27PaToM33Phys,
@@ -23,11 +27,14 @@ import {
   m33PhysToM27PaRow,
   SOURCE14_M33_INDICES,
 } from './browser-m33';
+import { browserModelCatalog } from './browser-models';
 import { synthesizeBrowserDense } from './browser-synthesis';
+import { MIN_NORMALIZE_PEAK, PEAK_AUDIO_TARGET } from './voice-renderer';
 import { encodeMonoWavBase64 } from './wav-encoding';
 
 const CUSTOM_PRESETS_KEY = 'voxfigura.browser-voice-mixer-presets.v1';
 const MAX_CACHED_CLIPS = 12;
+const MAX_TIMING_FRAMES = 750;
 
 interface CachedClip {
   id: string;
@@ -43,6 +50,7 @@ interface CachedClip {
   waveformPeaks: number[];
   durSec: number;
   medianF0Hz: number;
+  spkEmb?: Float32Array | null;
   baselineCache: Map<string, string>;
 }
 
@@ -261,17 +269,116 @@ function resolveTargetSource14Pa(customSrc14?: readonly number[], preset?: Mixer
   return [...(VOQS_BUILTIN_PRESET_DEFAULTS.modal.source14_phys_pa ?? legacySource9PaToSource14Pa(VOQS_BUILTIN_PRESET_DEFAULTS.modal.source9_phys_pa))];
 }
 
-async function renderM33ToWavBase64(
+interface SpeakerRenderRef {
+  wavBase64: string;
+  embedding?: Float32Array | null;
+}
+
+async function ensureClipSpeakerEmbedding(clip: CachedClip, signal?: AbortSignal): Promise<Float32Array | null> {
+  if (clip.spkEmb !== undefined) return clip.spkEmb;
+  if (typeof extractBrowserSpeakerEmbedding !== 'function') {
+    clip.spkEmb = null;
+    return null;
+  }
+  try {
+    const catalog = await browserModelCatalog();
+    signal?.throwIfAborted();
+    if (!catalog['Vox2Spk-Lite']) {
+      clip.spkEmb = null;
+      return null;
+    }
+  } catch {
+    // Allow mocked unit tests where browserModelCatalog has no network/manifest to fall back to speaker_wav_base64.
+    clip.spkEmb = null;
+    return null;
+  }
+  const emb = await extractBrowserSpeakerEmbedding(clip.pcm16k, signal);
+  clip.spkEmb = emb;
+  return emb;
+}
+
+function slerpSpeakerEmbedding(a: Float32Array, b: Float32Array, weight: number): Float32Array {
+  const w = Math.max(0, Math.min(1, weight));
+  const n = Math.min(a.length, b.length);
+  let dot = 0;
+  for (let i = 0; i < n; i++) dot += a[i] * b[i];
+  const clampedDot = Math.max(-1, Math.min(1, dot));
+  const out = new Float32Array(n);
+  if (Math.abs(clampedDot) > 0.9995) {
+    for (let i = 0; i < n; i++) out[i] = (1 - w) * a[i] + w * b[i];
+  } else {
+    const omega = Math.acos(clampedDot);
+    const sinOmega = Math.sin(omega);
+    const sA = Math.sin((1 - w) * omega) / sinOmega;
+    const sB = Math.sin(w * omega) / sinOmega;
+    for (let i = 0; i < n; i++) out[i] = sA * a[i] + sB * b[i];
+  }
+  let normSq = 0;
+  for (let i = 0; i < n; i++) normSq += out[i] * out[i];
+  const norm = Math.sqrt(normSq);
+  if (norm > 1e-6) {
+    for (let i = 0; i < n; i++) out[i] /= norm;
+  }
+  return out;
+}
+
+function applyPeakGainToPcm(pcm: Float32Array, targetPeak = PEAK_AUDIO_TARGET): Float32Array {
+  let peak = 0;
+  for (let i = 0; i < pcm.length; i++) {
+    const a = Math.abs(pcm[i]);
+    if (a > peak) peak = a;
+  }
+  if (!Number.isFinite(peak) || peak < MIN_NORMALIZE_PEAK) return pcm;
+  const gain = targetPeak / peak;
+  const out = new Float32Array(pcm.length);
+  for (let i = 0; i < pcm.length; i++) out[i] = pcm[i] * gain;
+  return out;
+}
+
+function crossfadePcmBy50HzCurve(
+  pcmA: Float32Array,
+  pcmB: Float32Array,
+  curve50Hz: readonly number[],
+  sampleRate: number,
+): Float32Array {
+  const n = Math.min(pcmA.length, pcmB.length);
+  const out = new Float32Array(n);
+  const nFrames = curve50Hz.length;
+  if (n === 0 || nFrames === 0) return out;
+  for (let i = 0; i < n; i++) {
+    const framePos = (i / sampleRate) * 50 - 0.5;
+    let w: number;
+    if (framePos <= 0) {
+      w = curve50Hz[0];
+    } else if (framePos >= nFrames - 1) {
+      w = curve50Hz[nFrames - 1];
+    } else {
+      const lo = Math.floor(framePos);
+      const frac = framePos - lo;
+      w = curve50Hz[lo] * (1 - frac) + curve50Hz[lo + 1] * frac;
+    }
+    const clampedW = Math.max(0, Math.min(1, w));
+    out[i] = (1 - clampedW) * pcmA[i] + clampedW * pcmB[i];
+  }
+  return out;
+}
+
+async function renderM33ToPcm(
   m33Rows: number[][],
   f0Track: number[],
   voicedTrack: number[],
-  speakerWavBase64: string,
+  speakerRef: SpeakerRenderRef,
   audioGain: 'peak' | 'original',
   signal?: AbortSignal,
-): Promise<string> {
+): Promise<{ pcm: Float32Array; sampleRate: number }> {
   const n50 = m33Rows.length;
   const rows27 = m33Rows.map((r, i) => m33PhysToM27PaRow(r, f0Track[i]));
   const ctx = new OfflineAudioContext(1, Math.max(1, n50 * 960), 48000);
+  const speakerPayload = speakerRef.embedding
+    ? { speaker_embedding: speakerRef.embedding }
+    : speakerRef.wavBase64
+      ? { speaker_wav_base64: speakerRef.wavBase64 }
+      : { speaker_profile: 'default-male' };
   const rendered = await synthesizeBrowserDense(
     {
       speaker: 'JD2',
@@ -287,12 +394,130 @@ async function renderM33ToWavBase64(
       sample_count: n50 * 960,
       audio_gain: audioGain,
       predict_articulation: false,
-      ...(speakerWavBase64 ? { speaker_wav_base64: speakerWavBase64 } : { speaker_profile: 'default-male' }),
+      ...speakerPayload,
     },
     ctx,
     signal,
   );
-  return encodeMonoWavBase64(rendered.buffer.getChannelData(0), rendered.buffer.sampleRate);
+  return {
+    pcm: rendered.buffer.getChannelData(0),
+    sampleRate: rendered.buffer.sampleRate,
+  };
+}
+
+async function renderM33ToWavBase64(
+  m33Rows: number[][],
+  f0Track: number[],
+  voicedTrack: number[],
+  speakerRef: SpeakerRenderRef,
+  audioGain: 'peak' | 'original',
+  signal?: AbortSignal,
+): Promise<string> {
+  const { pcm, sampleRate } = await renderM33ToPcm(m33Rows, f0Track, voicedTrack, speakerRef, audioGain, signal);
+  return encodeMonoWavBase64(pcm, sampleRate);
+}
+
+function interpSeriesByMap(values: readonly number[], frameMap: readonly number[]): number[] {
+  const nSrc = values.length;
+  if (nSrc === 0) return frameMap.map(() => 0);
+  if (nSrc === 1) return frameMap.map(() => values[0]);
+  return frameMap.map((pos) => {
+    const clamped = Math.max(0, Math.min(nSrc - 1, pos));
+    const lo = Math.floor(clamped);
+    const hi = Math.min(nSrc - 1, lo + 1);
+    const frac = clamped - lo;
+    return values[lo] * (1 - frac) + values[hi] * frac;
+  });
+}
+
+function interpRowsByMap(rows: readonly number[][], frameMap: readonly number[]): number[][] {
+  const nSrc = rows.length;
+  if (nSrc === 0) return [];
+  const dims = rows[0].length;
+  return frameMap.map((pos) => {
+    const clamped = Math.max(0, Math.min(nSrc - 1, pos));
+    const lo = Math.floor(clamped);
+    const hi = Math.min(nSrc - 1, lo + 1);
+    const frac = clamped - lo;
+    const r0 = rows[lo];
+    const r1 = rows[hi];
+    const out = new Array<number>(dims);
+    for (let c = 0; c < dims; c++) out[c] = r0[c] * (1 - frac) + r1[c] * frac;
+    return out;
+  });
+}
+
+function buildTimingMorphedMaps(
+  nA: number,
+  nB: number,
+  anchors: readonly { t_a: number; t_b: number }[],
+  wTimingA: readonly number[],
+  fps = 50,
+): { mapA: number[]; mapB: number[]; nOut: number } {
+  const durA = nA / fps;
+  const durB = nB / fps;
+  const pts: Array<[number, number]> = [[0, 0], [durA, durB]];
+  for (const item of anchors) {
+    pts.push([
+      Math.max(0, Math.min(durA, item.t_a)),
+      Math.max(0, Math.min(durB, item.t_b)),
+    ]);
+  }
+  pts.sort((x, y) => x[0] - y[0]);
+
+  const cleanA: number[] = [];
+  const cleanB: number[] = [];
+  for (const [taS, tbS] of pts) {
+    if (cleanA.length && Math.abs(taS - cleanA[cleanA.length - 1]) < 1e-4) {
+      cleanB[cleanB.length - 1] = Math.max(cleanB[cleanB.length - 1], tbS);
+    } else {
+      cleanA.push(taS);
+      cleanB.push(cleanB.length ? Math.max(cleanB[cleanB.length - 1], tbS) : tbS);
+    }
+  }
+  if (cleanA.length < 2) {
+    cleanA.splice(0, cleanA.length, 0, durA);
+    cleanB.splice(0, cleanB.length, 0, durB);
+  }
+
+  const cleanOut: number[] = [0];
+  const minSegSec = 1 / fps;
+  for (let k = 0; k < cleanA.length - 1; k++) {
+    const dA = Math.max(1e-4, cleanA[k + 1] - cleanA[k]);
+    const dB = Math.max(1e-4, cleanB[k + 1] - cleanB[k]);
+    const i0 = Math.max(0, Math.min(nA - 1, Math.floor(cleanA[k] * fps)));
+    const i1 = Math.max(i0 + 1, Math.min(nA, Math.ceil(cleanA[k + 1] * fps)));
+    let wSum = 0;
+    for (let i = i0; i < i1; i++) wSum += Math.max(0, Math.min(1, wTimingA[i] ?? 0));
+    const wk = wSum / Math.max(1, i1 - i0);
+    const dOut = Math.max(minSegSec, (1 - wk) * dA + wk * dB);
+    cleanOut.push(cleanOut[cleanOut.length - 1] + dOut);
+  }
+
+  const durOut = cleanOut[cleanOut.length - 1];
+  const nOut = Math.max(2, Math.min(MAX_TIMING_FRAMES, Math.round(durOut * fps)));
+  const mapA = new Array<number>(nOut);
+  const mapB = new Array<number>(nOut);
+  const interpPiecewise = (t: number, xs: readonly number[], ys: readonly number[]): number => {
+    if (t <= xs[0]) return ys[0];
+    const last = xs.length - 1;
+    if (t >= xs[last]) return ys[last];
+    for (let k = 0; k < last; k++) {
+      if (t >= xs[k] && t <= xs[k + 1]) {
+        const u = (t - xs[k]) / Math.max(1e-6, xs[k + 1] - xs[k]);
+        return ys[k] + (ys[k + 1] - ys[k]) * u;
+      }
+    }
+    return ys[last];
+  };
+  for (let i = 0; i < nOut; i++) {
+    const tOut = nOut > 1 ? (i * durOut) / nOut : 0;
+    const tA = interpPiecewise(tOut, cleanOut, cleanA);
+    const tB = interpPiecewise(tOut, cleanOut, cleanB);
+    mapA[i] = Math.max(0, Math.min(Math.max(0, nA - 1), tA * fps));
+    mapB[i] = Math.max(0, Math.min(Math.max(0, nB - 1), tB * fps));
+  }
+  return { mapA, mapB, nOut };
 }
 
 function requireClip(clipId: unknown): CachedClip {
@@ -519,7 +744,15 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
 
   if (action === 'render_baseline') {
     const cached = clip.baselineCache.get(audioGain);
-    const baselineB64 = cached ?? (await renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, clip.wavBase64, audioGain, signal));
+    const embA = cached ? null : await ensureClipSpeakerEmbedding(clip, signal);
+    const baselineB64 = cached ?? (await renderM33ToWavBase64(
+      clip.m33Rows,
+      clip.m33F0,
+      clip.m33Voiced,
+      { wavBase64: clip.wavBase64, embedding: embA },
+      audioGain,
+      signal,
+    ));
     clip.baselineCache.set(audioGain, baselineB64);
     return {
       ok: true,
@@ -611,9 +844,11 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       morphedF0 = modded.f0Hz;
     }
 
+    const embA = await ensureClipSpeakerEmbedding(clip, signal);
+    const spkRefA: SpeakerRenderRef = { wavBase64: clip.wavBase64, embedding: embA };
     const [audioB64, baselineB64] = await Promise.all([
-      renderM33ToWavBase64(morphedM33, Array.from(morphedF0), morphedVoiced, clip.wavBase64, audioGain, signal),
-      clip.baselineCache.get(audioGain) ?? renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, clip.wavBase64, audioGain, signal),
+      renderM33ToWavBase64(morphedM33, Array.from(morphedF0), morphedVoiced, spkRefA, audioGain, signal),
+      clip.baselineCache.get(audioGain) ?? renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, spkRefA, audioGain, signal),
     ]);
     clip.baselineCache.set(audioGain, baselineB64);
 
@@ -638,21 +873,63 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     const curves = (body.curves ?? {}) as Record<string, MorphKnot[] | undefined>;
     const deltaGroups = new Set(Array.isArray(body.delta_groups) ? (body.delta_groups as string[]) : []);
     const activeGroups = Object.keys(curves).filter((g) => g in GROUP_M33_INDICES);
-    const sampled: Record<string, number[]> = {};
-    for (const g of [...activeGroups, 'speaker']) {
-      if (curves[g]) sampled[g] = sampleCurve(curves[g], clip.m33Rows.length, interp, smoothMs);
+
+    const timingKnots = curves.timing;
+    const timingEngaged = Boolean(
+      anchors?.length && timingKnots?.some((k) => Number(k.v) > 0.005),
+    );
+    let rowsAWork: number[][];
+    let f0AWork: number[];
+    let voicedAWork: number[];
+    let voicedGateWork: number[];
+    let speechGateWork: number[];
+    let rowsBWork: number[][];
+    let f0BWork: number[];
+    let voicedBWork: number[];
+    let nOut: number;
+
+    if (timingEngaged && anchors && timingKnots) {
+      const wTimingA = sampleCurve(timingKnots, clip.m33Rows.length, interp, smoothMs);
+      const maps = buildTimingMorphedMaps(clip.m33Rows.length, clipB.m33Rows.length, anchors, wTimingA, 50);
+      nOut = maps.nOut;
+      rowsAWork = interpRowsByMap(clip.m33Rows, maps.mapA);
+      f0AWork = interpSeriesByMap(clip.m33F0, maps.mapA);
+      voicedAWork = interpSeriesByMap(clip.m33Voiced, maps.mapA);
+      voicedGateWork = interpSeriesByMap(clip.voicedGate, maps.mapA);
+      speechGateWork = interpSeriesByMap(clip.speechGate, maps.mapA);
+      rowsBWork = interpRowsByMap(clipB.m33Rows, maps.mapB);
+      f0BWork = interpSeriesByMap(clipB.m33F0, maps.mapB);
+      voicedBWork = interpSeriesByMap(clipB.m33Voiced, maps.mapB);
+    } else {
+      nOut = clip.m33Rows.length;
+      rowsAWork = clip.m33Rows;
+      f0AWork = clip.m33F0;
+      voicedAWork = clip.m33Voiced;
+      voicedGateWork = clip.voicedGate;
+      speechGateWork = clip.speechGate;
+      const frameMapB = Array.from({ length: nOut }, (_, i) =>
+        warpFrameIndex((i + 0.5) / 50, clip.durSec, clipB.durSec, anchors, clipB.m33Rows.length),
+      );
+      rowsBWork = frameMapB.map((j) => clipB.m33Rows[j]);
+      f0BWork = frameMapB.map((j) => clipB.m33F0[j]);
+      voicedBWork = frameMapB.map((j) => clipB.m33Voiced[j]);
     }
 
-    const activeIndicesB = clipB.m33Rows.map((r, idx) => (r[20] > 120 ? idx : -1)).filter((idx) => idx >= 0);
-    const refIdxPoolB = activeIndicesB.length ? activeIndicesB : clipB.m33Rows.map((_, idx) => idx);
+    const sampled: Record<string, number[]> = {};
+    for (const g of [...activeGroups, 'speaker', 'timing']) {
+      if (curves[g]) sampled[g] = sampleCurve(curves[g], nOut, interp, smoothMs);
+    }
+
+    const activeIndicesB = rowsBWork.map((r, idx) => (r[20] > 120 ? idx : -1)).filter((idx) => idx >= 0);
+    const refIdxPoolB = activeIndicesB.length ? activeIndicesB : rowsBWork.map((_, idx) => idx);
     const medianOf = (vals: number[]): number => {
       const sorted = vals.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
       if (!sorted.length) return 0;
       const mid = Math.floor(sorted.length / 2);
       return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     };
-    const bRef = Array.from({ length: M33_WIDTH }, (_, col) => medianOf(refIdxPoolB.map((idx) => clipB.m33Rows[idx][col])));
-    const bRefF0 = medianOf(refIdxPoolB.map((idx) => clipB.m33F0[idx]));
+    const bRef = Array.from({ length: M33_WIDTH }, (_, col) => medianOf(refIdxPoolB.map((idx) => rowsBWork[idx][col])));
+    const bRefF0 = medianOf(refIdxPoolB.map((idx) => f0BWork[idx]));
 
     const VOICE_ONLY_GROUPS = new Set(['glottis', 'f0_pr']);
     let dualF0ShiftSt = 0;
@@ -663,31 +940,29 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     if (dualF0RefCurve && clip.medianF0Hz > 20 && clipB.medianF0Hz > 20) {
       dualF0ShiftSt = Math.max(-12, Math.min(12, 12 * Math.log2(clipB.medianF0Hz / clip.medianF0Hz)));
     }
-    const morphedF0 = clip.m33F0.slice();
-    const morphedVoiced = clip.m33Voiced.slice();
-    const morphedM33 = clip.m33Rows.map((rA, i) => {
+    const morphedF0 = f0AWork.slice();
+    const morphedVoiced = voicedAWork.slice();
+    const morphedM33 = rowsAWork.map((rA, i) => {
       const next = [...rA];
-      const tA = (i + 0.5) / 50;
-      const j = warpFrameIndex(tA, clip.durSec, clipB.durSec, anchors, clipB.m33Rows.length);
-      const rB = clipB.m33Rows[j];
+      const rB = rowsBWork[i];
       for (const g of activeGroups) {
         const wRaw = sampled[g]?.[i] ?? 0;
-        const groupGate = VOICE_ONLY_GROUPS.has(g) ? clip.voicedGate[i] : clip.speechGate[i];
+        const groupGate = VOICE_ONLY_GROUPS.has(g) ? voicedGateWork[i] : speechGateWork[i];
         const w = gate ? wRaw * groupGate : wRaw;
         if (w <= 1e-6) continue;
         const isDelta = deltaGroups.has(g);
-        if (g === 'f0_pr' && morphedF0[i] > 1.0 && clipB.m33F0[j] > 1.0) {
+        if (g === 'f0_pr' && morphedF0[i] > 1.0 && f0BWork[i] > 1.0) {
           if (isDelta) {
-            const rawTarget = morphedF0[i] + (clipB.m33F0[j] - bRefF0);
+            const rawTarget = morphedF0[i] + (f0BWork[i] - bRefF0);
             const targetVal = Math.max(20, Math.min(1200, rawTarget));
             morphedF0[i] = morphedF0[i] + (targetVal - morphedF0[i]) * w;
           } else {
-            const logBlend = (1 - w) * Math.log(morphedF0[i]) + w * Math.log(clipB.m33F0[j]);
+            const logBlend = (1 - w) * Math.log(morphedF0[i]) + w * Math.log(f0BWork[i]);
             morphedF0[i] = Math.max(20, Math.min(1200, Math.exp(logBlend)));
           }
         }
         if (g === 'glottis') {
-          morphedVoiced[i] = morphedVoiced[i] + (clipB.m33Voiced[j] - morphedVoiced[i]) * w;
+          morphedVoiced[i] = morphedVoiced[i] + (voicedBWork[i] - morphedVoiced[i]) * w;
         }
         for (const col of GROUP_M33_INDICES[g]) {
           if (col === 20 && rA[20] <= 5.0) continue;
@@ -702,7 +977,7 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
         morphedVoiced[i] = Math.min(morphedVoiced[i], Math.max(0, next[25] / 0.05));
       }
       if (dualF0RefCurve && Math.abs(dualF0ShiftSt) > 1e-3 && morphedF0[i] > 1.0) {
-        const f0W = gate ? dualF0RefCurve[i] * clip.voicedGate[i] : dualF0RefCurve[i];
+        const f0W = gate ? dualF0RefCurve[i] * voicedGateWork[i] : dualF0RefCurve[i];
         if (f0W > 1e-4) {
           morphedF0[i] = Math.max(20, Math.min(1200, morphedF0[i] * 2 ** ((dualF0ShiftSt * f0W) / 12)));
         }
@@ -711,19 +986,62 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     });
 
     const spkCurve = sampled.speaker;
-    const meanSpkW = spkCurve?.length ? spkCurve.reduce((s, v) => s + v, 0) / spkCurve.length : 0;
-    const spkWav = meanSpkW >= 0.5 ? clipB.wavBase64 : clip.wavBase64;
-    const [audioB64, baselineB64] = await Promise.all([
-      renderM33ToWavBase64(morphedM33, morphedF0, morphedVoiced, spkWav, audioGain, signal),
-      clip.baselineCache.get(audioGain) ?? renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, clip.wavBase64, audioGain, signal),
-    ]);
+    let minSpkW = 0;
+    let maxSpkW = 0;
+    if (spkCurve && spkCurve.length > 0) {
+      minSpkW = spkCurve[0];
+      maxSpkW = spkCurve[0];
+      for (let i = 1; i < spkCurve.length; i++) {
+        if (spkCurve[i] < minSpkW) minSpkW = spkCurve[i];
+        if (spkCurve[i] > maxSpkW) maxSpkW = spkCurve[i];
+      }
+    }
+    const needSpkB = maxSpkW > 1e-4;
+    const embA = await ensureClipSpeakerEmbedding(clip, signal);
+    const embB = needSpkB ? await ensureClipSpeakerEmbedding(clipB, signal) : null;
+    const spkRefA: SpeakerRenderRef = { wavBase64: clip.wavBase64, embedding: embA };
+    const spkRefB: SpeakerRenderRef = { wavBase64: clipB.wavBase64, embedding: embB };
+
+    const renderMorphedDual = async (): Promise<string> => {
+      if (!spkCurve || maxSpkW <= 1e-4) {
+        return renderM33ToWavBase64(morphedM33, morphedF0, morphedVoiced, spkRefA, audioGain, signal);
+      }
+      if (minSpkW >= 0.999) {
+        return renderM33ToWavBase64(morphedM33, morphedF0, morphedVoiced, spkRefB, audioGain, signal);
+      }
+      if (maxSpkW - minSpkW <= 1e-3 && embA && embB) {
+        const blendedEmb = slerpSpeakerEmbedding(embA, embB, 0.5 * (minSpkW + maxSpkW));
+        return renderM33ToWavBase64(
+          morphedM33,
+          morphedF0,
+          morphedVoiced,
+          { wavBase64: clipB.wavBase64, embedding: blendedEmb },
+          audioGain,
+          signal,
+        );
+      }
+      // Time-varying speaker morph: render both A & B with identical deterministic V5 excitation seed
+      // (phase-locked sample-for-sample), crossfade along the 50 Hz speaker curve, then apply gain once.
+      const resA = await renderM33ToPcm(morphedM33, morphedF0, morphedVoiced, spkRefA, 'original', signal);
+      const resB = await renderM33ToPcm(morphedM33, morphedF0, morphedVoiced, spkRefB, 'original', signal);
+      const mixed = crossfadePcmBy50HzCurve(resA.pcm, resB.pcm, spkCurve, resA.sampleRate);
+      const finalPcm = audioGain === 'original' ? mixed : applyPeakGainToPcm(mixed);
+      return encodeMonoWavBase64(finalPcm, resA.sampleRate);
+    };
+
+    const audioB64 = await renderMorphedDual();
+    const baselineB64 =
+      clip.baselineCache.get(audioGain)
+      ?? (await renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, spkRefA, audioGain, signal));
     clip.baselineCache.set(audioGain, baselineB64);
 
+    const outDurSec = Number((nOut / 50).toFixed(3));
     const alignInfo: MixerAlignInfo = {
-      mode: anchors?.length ? 'textgrid' : 'linear',
+      mode: timingEngaged ? 'anchors_timing' : anchors?.length ? 'textgrid' : 'linear',
       num_anchors: anchors?.length ?? 0,
       frames_a: clip.m33Rows.length,
       frames_b: clipB.m33Rows.length,
+      dur_ratio: Number((nOut / Math.max(1, clip.m33Rows.length)).toFixed(3)),
     };
     const out: MixerRender = {
       audio_base64: audioB64,
@@ -733,7 +1051,7 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       label: '双人器官混合',
       device_effective: 'cpu',
       synth_ms: Math.round(performance.now() - started),
-      out_dur_sec: clip.durSec,
+      out_dur_sec: outDurSec,
       applied_curves: sampled,
       f0_shift_st: Number(dualF0ShiftSt.toFixed(2)),
       align_mode: anchors?.length ? 'textgrid' : 'linear',

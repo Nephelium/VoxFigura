@@ -246,6 +246,47 @@ class M33VoiceMixerTest(unittest.TestCase):
         _, hy_bad = validate_voqs_hy_delta_50hz([2.5], 1)
         self.assertEqual(hy_bad["error"]["code"], "out_of_range")
 
+    def test_m33_dual_speaker_timing_and_speaker_curve(self):
+        from m33_voice_morph import apply_m33_dual_speaker_morph
+
+        na, nb = 25, 40
+        phys_a = np.tile(M33_NEUTRAL, (na, 1)).astype(np.float32)
+        phys_a[:, M33_INDEX["PR"]] = 900.0
+        phys_a[:, M33_INDEX["RA"]] = 0.85
+        phys_b = np.tile(M33_NEUTRAL, (nb, 1)).astype(np.float32)
+        phys_b[:, M33_INDEX["PR"]] = 1050.0
+        phys_b[:, M33_INDEX["RA"]] = 0.90
+        f0_a = np.full(na, 120.0, dtype=np.float32)
+        f0_b = np.full(nb, 240.0, dtype=np.float32)
+        v_a = np.ones(na, dtype=np.float32)
+        v_b = np.ones(nb, dtype=np.float32)
+        spk_a = np.zeros(512, dtype=np.float32)
+        spk_a[0] = 1.0
+        spk_b = np.zeros(512, dtype=np.float32)
+        spk_b[1] = 1.0
+
+        res = apply_m33_dual_speaker_morph(
+            normalize_m33(phys_a),
+            f0_a,
+            v_a,
+            normalize_m33(phys_b),
+            f0_b,
+            v_b,
+            spk_emb_a=spk_a,
+            spk_emb_b=spk_b,
+            anchors_sec=[{"t_a": 0.25, "t_b": 0.40}],
+            group_curves={
+                "timing": [{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
+                "speaker": [{"t": 0.0, "v": 0.0}, {"t": 0.45, "v": 0.0}, {"t": 0.55, "v": 1.0}, {"t": 1.0, "v": 1.0}],
+            },
+            smooth_ms=0.0,
+        )
+        self.assertEqual(res["m33_phys"].shape[0], nb)
+        self.assertEqual(res["spk_seq"].shape, (nb, 512))
+        self.assertAlmostEqual(float(res["spk_seq"][0, 0]), 1.0, places=4)
+        self.assertAlmostEqual(float(res["spk_seq"][-1, 1]), 1.0, places=4)
+        self.assertAlmostEqual(float(res["out_dur_sec"]), nb / 50.0, places=2)
+
 
 if __name__ == "__main__":
     unittest.main()

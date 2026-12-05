@@ -1178,14 +1178,15 @@ def apply_m33_dual_speaker_morph(
     if timing_engaged and timing_knots is not None:
         w_t_raw = sample_curve_50hz(timing_knots, t_a, fps=fps, default_value=0.0, interp_mode=interp_mode)
         w_t = smooth_curve_anti_click(w_t_raw, smooth_ms=smooth_ms, fps=fps)
-        map_a_out, map_b_out, t_out = build_timing_morphed_maps(t_a, t_b, list(anchors_sec), w_t, fps=fps)
+        map_a_out, map_b_out, timing_info = build_timing_morphed_maps(t_a, t_b, list(anchors_sec), w_t, fps=fps)
         a_phys_work = denormalize_m33(_interp_trajectory_by_map(a_norm, map_a_out))
         b_phys_work = denormalize_m33(_interp_trajectory_by_map(b_norm, map_b_out))
         f0_a_work = np.interp(map_a_out, np.arange(t_a, dtype=np.float64), f0_a.astype(np.float64)).astype(np.float32)
         v_a_work = np.interp(map_a_out, np.arange(t_a, dtype=np.float64), voiced_a.astype(np.float64)).astype(np.float32)
         f0_b_work = np.interp(map_b_out, np.arange(t_b, dtype=np.float64), f0_b.astype(np.float64)).astype(np.float32)
         v_b_work = np.interp(map_b_out, np.arange(t_b, dtype=np.float64), voiced_b.astype(np.float64)).astype(np.float32)
-        n_out = t_out
+        n_out = int(len(map_a_out))
+        align_info = timing_info
     else:
         a_phys_work, b_phys_work = a_phys, b_al_phys
         f0_a_work, v_a_work = f0_a.copy(), voiced_a.astype(np.float32).copy()

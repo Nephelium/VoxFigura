@@ -199,6 +199,9 @@ let previewEmbedding: Promise<Float32Array> | undefined;
 let femaleEmbedding: Promise<Float32Array> | undefined;
 
 async function speakerEmbedding(payload: Record<string, unknown>, signal?: AbortSignal): Promise<{ embedding: Float32Array; customSpeaker: boolean }> {
+  if (payload.speaker_embedding instanceof Float32Array && payload.speaker_embedding.length === SPEAKER_WIDTH) {
+    return { embedding: normalizeEmbedding(payload.speaker_embedding), customSpeaker: true };
+  }
   const custom = payload.speaker_wav_base64 ?? payload.speaker_ref_wav_base64;
   if (custom !== undefined && custom !== null && typeof custom !== 'string') {
     throw new Error('参考音色须提供 Base64 WAV 字符串。');
