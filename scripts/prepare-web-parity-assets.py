@@ -1,7 +1,9 @@
-"""Prepare & lock complete browser web parity assets (embeddings, formants, evidence, lazy ONNX, and IPA/VoQS MP3+anim)."""
+"""Prepare & lock complete M33 browser web parity assets (Core 1.0.0 ONNX, sidecars, embeddings, formants, evidence, and IPA/VoQS MP3+anim)."""
 from __future__ import annotations
 
+import argparse
 from concurrent.futures import ThreadPoolExecutor
+import gzip
 from hashlib import sha256
 import json
 from math import gcd
@@ -18,6 +20,8 @@ import soundfile as sf
 
 ROOT = Path(__file__).resolve().parents[1]
 ENGINE_DIR = ROOT / "engine"
+MODELS_DIR = ENGINE_DIR / "model_bundle" / "models"
+PTB_NEURAL_DIR = ENGINE_DIR / "model_bundle" / "ptb" / "resources" / "neural"
 WEB_SYNTH = ROOT / "assets" / "web-synthesis"
 WEB_IPA = ROOT / "assets" / "web-ipa-references"
 LOCK_FILE = WEB_SYNTH / "inputs.lock.json"
@@ -27,7 +31,7 @@ import ipa_reference_library  # noqa: E402
 import onnx_frontends as ofr  # noqa: E402
 import voqs_reference  # noqa: E402
 
-SPEAKER_MODEL = ROOT / ".cache" / "custom-models" / "batch2_v4" / "vox2spk_v2_1_web_fp16s.onnx"
+SPEAKER_MODEL = MODELS_DIR / "Vox2Spk-Lite" / "vox2spk_lite.onnx"
 TRANSCODE_KBPS = "192k"
 
 ASSET_SPECS = [
@@ -37,12 +41,15 @@ ASSET_SPECS = [
     ("Tract2Vox-Lite", "onnx"),
     ("Vox2Spk-Lite", "onnx"),
     ("Vox2Tract-Lite", "onnx"),
+    ("Vox2Align-Lite", "onnx"),
     ("DPDFNet", "onnx"),
-    ("canonical-ipa-poses-narrow", "json"),
+    ("canonical-m33-poses-narrow", "json"),
+    ("ref-dynamic-m33-bank", "vfpack"),
+    ("vox2align-m33-vocab", "json"),
+    ("tract2vox-m33-nsf-params", "json"),
     ("default-ipa-poses", "vfpack"),
     ("phonetic-lexicon-mandarin", "vfpack"),
     ("phonetic-lexicon-english", "vfpack"),
-    ("tract2vox-noise", "f32"),
     ("synthesis-preview-embedding", "f32"),
     ("synthesis-female-embedding", "f32"),
     ("ipa-recorded-poses", "json"),
@@ -54,6 +61,15 @@ ASSET_SPECS = [
     ("formants-transfer-JD2-2D", "json"),
     ("formants-transfer-W02-2D", "json"),
 ]
+
+OBSOLETE_FILES = (
+    "tract2vox-noise.f32",
+    "canonical-ipa-poses-narrow.json",
+)
+
+
+def _gzip_deterministic(raw: bytes) -> bytes:
+    return gzip.compress(raw, compresslevel=9, mtime=0)
 
 
 def _extract_speaker_f32(sess: ort.InferenceSession, audio_path: Path, out_path: Path) -> None:
@@ -97,7 +113,54 @@ def _write_minified_json(path: Path, payload: object) -> None:
 def prepare_web_synthesis() -> None:
     WEB_SYNTH.mkdir(parents=True, exist_ok=True)
     if not SPEAKER_MODEL.is_file():
-        raise FileNotFoundError(f"Missing batch2 web speaker model: {SPEAKER_MODEL}")
+        raise FileNotFoundError(f"Missing M33 speaker model: {SPEAKER_MODEL}")
+
+    for obsolete in OBSOLETE_FILES:
+        obsolete_path = WEB_SYNTH / obsolete
+        if obsolete_path.is_file():
+            obsolete_path.unlink()
+            print(f"Removed obsolete Batch-2 web asset: {obsolete}")
+
+    model_copies = [
+        (MODELS_DIR / "IPA2Tract-Lite" / "ipa2tract_lite.onnx", WEB_SYNTH / "IPA2Tract-Lite.onnx"),
+        (MODELS_DIR / "Text2Prosody-Lite" / "text2prosody_lite.onnx", WEB_SYNTH / "Text2Prosody-Lite.onnx"),
+        (MODELS_DIR / "IPA2Tract-Lite" / "tract2area_proxy.onnx", WEB_SYNTH / "Tract2Area-Proxy.onnx"),
+        (MODELS_DIR / "Tract2Vox-Lite" / "tract2vox_lite.onnx", WEB_SYNTH / "Tract2Vox-Lite.onnx"),
+        (SPEAKER_MODEL, WEB_SYNTH / "Vox2Spk-Lite.onnx"),
+        (MODELS_DIR / "Vox2Tract-Lite" / "vox2tract_lite.onnx", WEB_SYNTH / "Vox2Tract-Lite.onnx"),
+        (MODELS_DIR / "Vox2Align-Lite" / "vox2align_lite_v2.onnx", WEB_SYNTH / "Vox2Align-Lite.onnx"),
+        (PTB_NEURAL_DIR / "dpdfnet2_48khz_hr.onnx", WEB_SYNTH / "DPDFNet.onnx"),
+        (MODELS_DIR / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json", WEB_SYNTH / "canonical-m33-poses-narrow.json"),
+        (MODELS_DIR / "Vox2Align-Lite" / "vox2align_m33_vocab.json", WEB_SYNTH / "vox2align-m33-vocab.json"),
+        (MODELS_DIR / "Tract2Vox-Lite" / "tract2vox_m33_24k_nsf_params.json", WEB_SYNTH / "tract2vox-m33-nsf-params.json"),
+    ]
+    for src, dst in model_copies:
+        if not src.is_file():
+            raise FileNotFoundError(f"Missing M33 model/sidecar file: {src}")
+        shutil.copy2(src, dst)
+        print(f"Copied M33 asset: {dst.name} ({dst.stat().st_size} bytes)")
+
+    ref_bank_src = MODELS_DIR / "IPA2Tract-Lite" / "ref_dynamic_m33_bank.json"
+    if not ref_bank_src.is_file():
+        raise FileNotFoundError(f"Missing M33 ref dynamic bank: {ref_bank_src}")
+    ref_bank_dst = WEB_SYNTH / "ref-dynamic-m33-bank.vfpack"
+    ref_bank_dst.write_bytes(_gzip_deterministic(ref_bank_src.read_bytes()))
+    print(f"Packed M33 ref dynamic bank: {ref_bank_dst.name} ({ref_bank_dst.stat().st_size} bytes)")
+
+    poses_proc = subprocess.run(
+        [
+            sys.executable, "-B", "-X", "utf8",
+            str(ROOT / "scripts" / "prepare-browser-default-ipa-poses.py"),
+            str(MODELS_DIR / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json"),
+        ],
+        cwd=str(ROOT),
+        capture_output=True,
+        check=True,
+    )
+    default_poses_dst = WEB_SYNTH / "default-ipa-poses.vfpack"
+    default_poses_dst.write_bytes(_gzip_deterministic(poses_proc.stdout))
+    print(f"Exported M33 default IPA poses: {default_poses_dst.name} ({default_poses_dst.stat().st_size} bytes)")
+
     sess = ort.InferenceSession(str(SPEAKER_MODEL), providers=["CPUExecutionProvider"])
     _extract_speaker_f32(
         sess,
@@ -127,17 +190,6 @@ def prepare_web_synthesis() -> None:
         check=True,
     )
 
-    model_copies = [
-        (SPEAKER_MODEL, WEB_SYNTH / "Vox2Spk-Lite.onnx"),
-        (ROOT / ".cache" / "custom-models" / "batch2_v4" / "vox2tract_align_v4_flywheel_fp16s.onnx", WEB_SYNTH / "Vox2Tract-Lite.onnx"),
-        (ENGINE_DIR / "model_bundle" / "ptb" / "resources" / "neural" / "dpdfnet2_48khz_hr.onnx", WEB_SYNTH / "DPDFNet.onnx"),
-    ]
-    for src, dst in model_copies:
-        if not src.is_file():
-            raise FileNotFoundError(f"Missing model file: {src}")
-        shutil.copy2(src, dst)
-        print(f"Copied lazy model: {dst.name} ({dst.stat().st_size} bytes)")
-
     lock_data: dict[str, dict[str, object]] = {}
     for asset_id, ext in ASSET_SPECS:
         file_path = WEB_SYNTH / f"{asset_id}.{ext}"
@@ -150,7 +202,7 @@ def prepare_web_synthesis() -> None:
             "sha256": sha256(raw).hexdigest(),
         }
     LOCK_FILE.write_text(json.dumps(lock_data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    print(f"Updated {LOCK_FILE} with {len(lock_data)} assets.")
+    print(f"Updated {LOCK_FILE} with {len(lock_data)} M33 assets.")
 
 
 def prepare_web_ipa_references() -> None:
@@ -229,5 +281,9 @@ def prepare_web_ipa_references() -> None:
 
 
 if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description="Prepare locked browser web-synthesis and web-ipa-references assets.")
+    parser.add_argument("--synthesis-only", action="store_true", help="Only update assets/web-synthesis and inputs.lock.json.")
+    args = parser.parse_args()
     prepare_web_synthesis()
-    prepare_web_ipa_references()
+    if not args.synthesis_only:
+        prepare_web_ipa_references()

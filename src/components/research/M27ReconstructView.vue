@@ -1889,7 +1889,7 @@ async function runBrowserRecordingAnalysis(
     const { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } = await import('@/data/browser-audio-analysis');
     const samples = await decodeBrowserAnalysisAudio(file);
     const browserGuide = guide
-      ? { text: guide.text, lang: (guide.lang === 'zh' || guide.lang === 'en' ? guide.lang : 'auto') as 'auto' | 'zh' | 'en' }
+      ? { text: guide.text, lang: guide.lang }
       : undefined;
     return await analyzeBrowserTract50Hz(samples, true, signal, browserGuide);
   } finally {
@@ -1906,7 +1906,7 @@ async function alignTranscript() {
   const lang = alignmentLang.value;
   aligning.value = true;
   alignmentMessage.value = __APP_STATIC_WEB__
-    ? '正在使用 Vox2Tract-Lite 联合模型对齐…'
+    ? '正在使用 Vox2Align-Lite v2 模型对齐…'
     : text
       ? '正在按原文对齐…'
       : '正在自动识别音素并对齐…';
@@ -1982,6 +1982,10 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
       rows.value = Array.from({ length: analysis.frames }, (_, index) =>
         [...analysis.values.subarray(index * 27, (index + 1) * 27)]);
+      m33Rows.value = Array.from({ length: analysis.frames }, (_, index) =>
+        [...analysis.m33Values.subarray(index * 33, (index + 1) * 33)]);
+      m33F0.value = Array.from(analysis.m33F0);
+      m33Voiced.value = Array.from(analysis.m33Voiced);
       anim.value = null;
       currentDevice.value = 'cpu';
       if (guide && guideRun === alignmentRun && !fixedTextGrid.value) {
@@ -2713,8 +2717,9 @@ function stopRealtimeMode(preserveCapture = liveKeepRecording.value) {
   const stamp = new Date().toTimeString().slice(0, 8).replace(/:/g, '');
   const micFile = encodeFloat32ToWavFile(captured.micPcm16k, 16000, `实时录音_${stamp}.wav`);
   chooseFile(micFile, true);
-  if (captured.synthPcm16k.length >= 1600) {
-    const synthFile = encodeFloat32ToWavFile(captured.synthPcm16k, 16000, `实时合成_${stamp}.wav`);
+  const synthSr = captured.synthSampleRate || 16000;
+  if (captured.synthPcm16k.length >= Math.round(synthSr * 0.1)) {
+    const synthFile = encodeFloat32ToWavFile(captured.synthPcm16k, synthSr, `实时合成_${stamp}.wav`);
     replaceM27Url('neural', URL.createObjectURL(synthFile));
     outputs.value = { ...outputs.value, neural: synthFile };
   }

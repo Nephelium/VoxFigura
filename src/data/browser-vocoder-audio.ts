@@ -3,18 +3,34 @@ import type { BrowserVocoderSlice } from './browser-vocoder';
 export const VOCODER_HOP_48K = 960;
 const STREAM_OVERLAP_SAMPLES = 480;
 const STREAM_EDGE_FADE_SAMPLES = 96;
-const SILENCE_SMOOTH_SAMPLES = 576;
+const SILENCE_SMOOTH_SAMPLES = 192;
 const LIMITER_KNEE = 0.85;
 const LIMITER_HEADROOM = 0.96 - LIMITER_KNEE;
 
-// 3× scipy.signal.resample_poly prototype, Kaiser beta=5, in ascending lag order.
-const RESAMPLE_HALF = [
-  1.0006061735537772, 0.8254431680368013, 0.40965664542719293, 0, -0.19878971632537748,
-  -0.1554842755609361, 0, 0.10452401639616771, 0.08802311522562575, 0, -0.06415748892890788,
-  -0.05519546524492623, 0, 0.04107201093341541, 0.035422909390598674, 0, -0.026187339432258414,
-  -0.022401865780791327, 0, 0.016148241240210318, 0.01357926810407566, 0, -0.00936349772317343,
-  -0.007655070624446125, 0, 0.004908977260882869, 0.0038274927836526077, 0, -0.0021514845240351004,
-  -0.0015227274306600937, 0,
+// Exact 2× scipy.signal.resample_poly(x, 2, 1) prototype (Kaiser beta=5, half_len=20)
+// in ascending lag order 0..20. Used to upsample M33 24 kHz vocoder output to 48 kHz.
+const RESAMPLE_HALF_2X = [
+  1.0005174705960602,
+  0.6334006913606015,
+  0,
+  -0.20186039479546772,
+  0,
+  0.11057656782371404,
+  0,
+  -0.06868035976348984,
+  0,
+  0.04404624114814923,
+  0,
+  -0.0279799464768703,
+  0,
+  0.01711311800496281,
+  0,
+  -0.009789668678575142,
+  0,
+  0.005017933624295429,
+  0,
+  -0.002102917545350243,
+  0,
 ];
 
 export interface BrowserSynthesisChunk {
@@ -23,12 +39,16 @@ export interface BrowserSynthesisChunk {
   overlapLeftSamples: number;
 }
 
-export function resampleVocoderSample(raw16k: Float32Array, resampleIndex: number): number {
+export function resampleVocoderSample(raw24k: Float32Array, resampleIndex: number): number {
+  if ((resampleIndex & 1) === 0) {
+    const k = resampleIndex >> 1;
+    return k >= 0 && k < raw24k.length ? Math.fround(raw24k[k] * RESAMPLE_HALF_2X[0]) : 0;
+  }
   let value = 0;
-  const first = Math.max(0, Math.ceil((resampleIndex - 30) / 3));
-  const last = Math.min(raw16k.length - 1, Math.floor((resampleIndex + 30) / 3));
+  const first = Math.max(0, Math.ceil((resampleIndex - 20) / 2));
+  const last = Math.min(raw24k.length - 1, Math.floor((resampleIndex + 20) / 2));
   for (let j = first; j <= last; j++) {
-    value += raw16k[j] * RESAMPLE_HALF[Math.abs(resampleIndex - j * 3)];
+    value += raw24k[j] * RESAMPLE_HALF_2X[Math.abs(resampleIndex - j * 2)];
   }
   return Math.fround(value);
 }
@@ -44,10 +64,9 @@ function pcm16Float(value: number): number {
   return Math.sign(value) * rounded / 32768;
 }
 
-// Match the desktop streaming bridge's centered 4 ms pressure gate. The prefix
-// sum works on control frames, so the original control cadence stays intact.
+// Match the desktop streaming bridge's centered 4 ms pressure gate ((pa - 2) / 18).
 export function pressureGate(pressure: number[], stepSamples: number, sampleCount: number) {
-  const gate = Float32Array.from(pressure, (pa) => Math.min(1, Math.max(0, (Math.fround(pa) - 2) / 48)));
+  const gate = Float32Array.from(pressure, (pa) => Math.min(1, Math.max(0, (Math.fround(pa) - 2) / 18)));
   if (sampleCount < SILENCE_SMOOTH_SAMPLES) return (at: number) => gate[Math.floor(at / stepSamples)];
   const integral = new Float64Array(gate.length + 1);
   for (let i = 0; i < gate.length; i++) integral[i + 1] = integral[i] + gate[i] * stepSamples;
@@ -66,7 +85,7 @@ export function createBrowserVocoderStreamAudio(
   pressure: number[], stepSamples: number, sampleCount: number, output: Float32Array,
 ) {
   const gateAt = pressureGate(pressure, stepSamples, sampleCount);
-  return ({ start, end, leftSilent, contextLeftFrames, raw16k }: BrowserVocoderSlice): BrowserSynthesisChunk => {
+  return ({ start, end, leftSilent, contextLeftFrames, raw24k }: BrowserVocoderSlice): BrowserSynthesisChunk => {
     const coreStart = start * VOCODER_HOP_48K;
     const coreEnd = Math.min(sampleCount, end * VOCODER_HOP_48K);
     const overlapLeftSamples = leftSilent ? 0 : Math.min(coreStart, STREAM_OVERLAP_SAMPLES);
@@ -74,7 +93,7 @@ export function createBrowserVocoderStreamAudio(
     const resampleStart = contextLeftFrames * VOCODER_HOP_48K - overlapLeftSamples;
     const samples = new Float32Array(coreEnd - startSample);
     for (let i = 0; i < samples.length; i++) {
-      let value = resampleVocoderSample(raw16k, resampleStart + i);
+      let value = resampleVocoderSample(raw24k, resampleStart + i);
       if (samples.length >= STREAM_EDGE_FADE_SAMPLES) {
         if (coreStart === 0 && i < STREAM_EDGE_FADE_SAMPLES) {
           value = Math.fround(value * Math.fround(i / (STREAM_EDGE_FADE_SAMPLES - 1)));

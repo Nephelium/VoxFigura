@@ -23,10 +23,13 @@ if (!local) {
   const approved = {
     'IPA2Tract-Lite': 'onnx', 'Text2Prosody-Lite': 'onnx',
     'Tract2Area-Proxy': 'onnx', 'Tract2Vox-Lite': 'onnx',
-    'Vox2Spk-Lite': 'onnx', 'Vox2Tract-Lite': 'onnx', 'DPDFNet': 'onnx',
-    'canonical-ipa-poses-narrow': 'json', 'default-ipa-poses': 'vfpack',
+    'Vox2Spk-Lite': 'onnx', 'Vox2Tract-Lite': 'onnx',
+    'Vox2Align-Lite': 'onnx', 'DPDFNet': 'onnx',
+    'canonical-m33-poses-narrow': 'json', 'ref-dynamic-m33-bank': 'vfpack',
+    'vox2align-m33-vocab': 'json', 'tract2vox-m33-nsf-params': 'json',
+    'default-ipa-poses': 'vfpack',
     'phonetic-lexicon-mandarin': 'vfpack', 'phonetic-lexicon-english': 'vfpack',
-    'tract2vox-noise': 'f32', 'synthesis-preview-embedding': 'f32',
+    'synthesis-preview-embedding': 'f32',
     'synthesis-female-embedding': 'f32', 'ipa-recorded-poses': 'json',
     'ipa-reference-evidence': 'vfpack', 'formants-recorded': 'json',
     'formants-transfer-JD2': 'json', 'formants-transfer-W02': 'json',
@@ -64,8 +67,17 @@ if (!local) {
   }
 }
 if (local) {
-  for (const id of ['DPDFNet', 'IPA2Tract-Lite', 'Text2Prosody-Lite', 'Tract2Area-Proxy', 'Tract2Vox-Lite', 'Vox2Spk-Lite', 'Vox2Tract-Lite']) {
+  for (const id of ['DPDFNet', 'IPA2Tract-Lite', 'Text2Prosody-Lite', 'Tract2Area-Proxy', 'Tract2Vox-Lite', 'Vox2Spk-Lite', 'Vox2Tract-Lite', 'Vox2Align-Lite']) {
     if (!catalog[id]?.path.endsWith('.onnx')) throw new Error('Missing local model: ' + id);
+  }
+  for (const [id, ext] of [
+    ['canonical-m33-poses-narrow', '.json'],
+    ['ref-dynamic-m33-bank', '.vfpack'],
+    ['vox2align-m33-vocab', '.json'],
+    ['tract2vox-m33-nsf-params', '.json'],
+    ['default-ipa-poses', '.vfpack'],
+  ]) {
+    if (!catalog[id]?.path.endsWith(ext)) throw new Error('Missing local M33 sidecar: ' + id);
   }
 }
 if (local) {

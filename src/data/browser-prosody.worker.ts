@@ -18,8 +18,8 @@ interface Request {
   lang: string;
   baseF0: number;
   speedScale?: number;
-  jaMoras?: Array<{ text: string; ipa: string; tone: string; pause_ms?: number; phrase_end?: boolean; is_question?: boolean }>;
-  ipaSyllables?: Array<{ text: string; phones: string[]; tone?: string; lang_hint?: string; pause_ms?: number; phrase_end?: boolean; is_question?: boolean }>;
+  jaMoras?: Array<{ text: string; ipa: string; tone: string; pause_ms?: number; phrase_end?: boolean; accent_phrase_end?: boolean; is_question?: boolean }>;
+  ipaSyllables?: Array<{ text: string; phones: string[]; tone?: string; lang_hint?: string; pause_ms?: number; phrase_end?: boolean; accent_phrase_end?: boolean; is_question?: boolean }>;
 }
 
 async function detectLimits(session: Awaited<ReturnType<typeof browserSession>>) {

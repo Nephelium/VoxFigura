@@ -119,6 +119,7 @@ export interface RealtimeMetrics {
 export interface RealtimeStopResult {
   micPcm16k: Float32Array;
   synthPcm16k: Float32Array;
+  synthSampleRate: number;
   m27RowsPa: number[][];
   durationSec: number;
 }
@@ -524,6 +525,7 @@ export class M27RealtimeController {
   private micTotalSamples = 0;
   private synthChunks: Float32Array[] = [];
   private synthTotalSamples = 0;
+  private synthSampleRate = TARGET_SR;
   private recordedRows: number[][] = [];
   private topology3D: CachedTract3DPartMeta[] = [];
 
@@ -590,6 +592,7 @@ export class M27RealtimeController {
       this.micTotalSamples = 0;
       this.synthChunks = [];
       this.synthTotalSamples = 0;
+      this.synthSampleRate = TARGET_SR;
       this.recordedRows = [];
     }
   }
@@ -683,6 +686,7 @@ export class M27RealtimeController {
       this.micTotalSamples = 0;
       this.synthChunks = [];
       this.synthTotalSamples = 0;
+      this.synthSampleRate = TARGET_SR;
       this.recordedRows = [];
       this.nextPlayTime = 0;
       this.prevGain = null;
@@ -898,12 +902,16 @@ export class M27RealtimeController {
         const playTime = this.scheduleAudioChunk(floats, sr, ovSamples, capturedAt);
         if (playTime !== null) playbackDelayMs = Math.round((playTime - capturedAt) * 1000);
         // Append core non-overlapped samples to recorded live synth buffer only when keepRecording is enabled
-        if (this.options.keepRecording && this.synthTotalSamples < MAX_RECORD_SAMPLES) {
-          const core = ovSamples > 0 ? floats.subarray(ovSamples) : floats;
-          const remain = MAX_RECORD_SAMPLES - this.synthTotalSamples;
-          const keep = core.length > remain ? core.subarray(0, remain) : core;
-          this.synthChunks.push(keep.slice());
-          this.synthTotalSamples += keep.length;
+        if (this.options.keepRecording) {
+          if (this.synthTotalSamples === 0 && sr > 0) this.synthSampleRate = sr;
+          const maxSynthSamples = this.synthSampleRate * 60;
+          if (this.synthTotalSamples < maxSynthSamples) {
+            const core = ovSamples > 0 ? floats.subarray(ovSamples) : floats;
+            const remain = maxSynthSamples - this.synthTotalSamples;
+            const keep = core.length > remain ? core.subarray(0, remain) : core;
+            this.synthChunks.push(keep.slice());
+            this.synthTotalSamples += keep.length;
+          }
         }
       }
 
@@ -1017,16 +1025,19 @@ export class M27RealtimeController {
     };
     const micPcm16k = join(this.micChunks, this.micTotalSamples);
     const synthPcm16k = join(this.synthChunks, this.synthTotalSamples);
+    const synthSampleRate = this.synthSampleRate;
     const rows = this.recordedRows;
     this.micChunks = [];
     this.synthChunks = [];
     this.recordedRows = [];
     this.micTotalSamples = 0;
     this.synthTotalSamples = 0;
+    this.synthSampleRate = TARGET_SR;
 
     return {
       micPcm16k,
       synthPcm16k,
+      synthSampleRate,
       m27RowsPa: rows,
       durationSec: micPcm16k.length / TARGET_SR,
     };

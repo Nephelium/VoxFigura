@@ -1,23 +1,31 @@
-"""Export exact JD2 default tract poses from the shared IPA2Tract pose bank."""
+"""Export exact JD2 default tract poses from the shared M33 IPA2Tract pose bank."""
 import json
 from pathlib import Path
 import sys
 
+import numpy as np
+
 ROOT = Path(__file__).resolve().parents[1]
-PACKAGE = ROOT / "engine/model_bundle/packages/kf_ipa_synth"
-sys.path.insert(0, str(PACKAGE))
+ENGINE = ROOT / "engine"
+PACKAGE = ENGINE / "model_bundle/packages/kf_ipa_synth"
+sys.path[:0] = [str(ENGINE), str(PACKAGE)]
 
 from kf_ipa_synth.phonetics import _EXTRA_32_SPECS, _IPA_SPECS, _OVERRIDE_32_SPECS
-from kf_ipa_synth.pose_bank import PoseBank
+from m33_onnx_runtime import (
+    M33_TO_VTL19,
+    denormalize_m33,
+    load_canonical_m33_poses,
+    lookup_canonical_m33_pose_norm,
+)
+from validation import TRACT19_JD2_MAX, TRACT19_JD2_MIN
 
 
 def main():
     canonical = Path(sys.argv[1])
-    fallback = PACKAGE / "assets/jd2_starter_fallback_poses.json"
-    bank = PoseBank(canonical_json=canonical, fallback_json=fallback)
+    bank = load_canonical_m33_poses(canonical)
     path = ROOT / "public/data/ipa-plus-catalog.json"
     entries = json.loads(path.read_text(encoding="utf-8"))["entries"]
-    symbols = set(bank.poses) | set(bank.closure_poses) | set(bank.fallback_poses)
+    symbols = set(bank.get("poses_norm", {}).keys()) | set(bank.get("closure_poses_norm", {}).keys())
     symbols.update(_IPA_SPECS.keys() | _EXTRA_32_SPECS.keys() | _OVERRIDE_32_SPECS.keys())
     for entry in entries:
         if entry.get("system") not in ("ipa", "extipa"):
@@ -27,9 +35,14 @@ def main():
             if isinstance(value, str) and value and len(value) <= 64:
                 symbols.add(value)
     ordered = sorted(symbols)
-    released = bank.lookup_tract19([{"ipa": ipa, "closure": False} for ipa in ordered])
-    closed = bank.lookup_tract19([{"ipa": ipa, "closure": True} for ipa in ordered])
-    output = {ipa: [release, closure] for ipa, release, closure in zip(ordered, released, closed)}
+
+    def _lookup_19(ipa: str, is_closure: bool) -> list[float]:
+        pose_norm = lookup_canonical_m33_pose_norm(bank, ipa, is_closure=is_closure)
+        phys33 = denormalize_m33(pose_norm)
+        tract19 = np.clip(phys33[M33_TO_VTL19].astype(np.float64), TRACT19_JD2_MIN, TRACT19_JD2_MAX)
+        return [round(float(v), 6) for v in tract19]
+
+    output = {ipa: [_lookup_19(ipa, False), _lookup_19(ipa, True)] for ipa in ordered}
     sys.stdout.write(json.dumps(output, ensure_ascii=False, allow_nan=False, separators=(",", ":")))
 
 

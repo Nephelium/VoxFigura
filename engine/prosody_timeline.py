@@ -315,6 +315,8 @@ def prosody_inference_steps(
                 punct_by_syl[idx] = _PUNCT_PERIOD
             elif pause_ms >= 120.0 or phrase_end:
                 punct_by_syl[idx] = _PUNCT_COMMA
+            if bool(item.get("accent_phrase_end", False)):
+                accent_breaks.add(idx)
             resolved_items.append({
                 "text": s_text,
                 "phones": phones,

@@ -993,7 +993,7 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         try:
             if web_prosody.is_file():
                 sess_web = ort.InferenceSession(str(web_prosody), providers=["CPUExecutionProvider"])
-                self.assertEqual(oi._detect_prosody_vocab_limits(sess_web, 32), (3, 9))
+                self.assertEqual(oi._detect_prosody_vocab_limits(sess_web, 32), (7, 15))
             if desk_prosody.is_file():
                 sess_desk = ort.InferenceSession(str(desk_prosody), providers=["CPUExecutionProvider"])
                 self.assertEqual(oi._detect_prosody_vocab_limits(sess_desk, 32), (7, 15))

@@ -1,6 +1,6 @@
 import type { BrowserArticulationSpan } from './browser-ipa2tract';
 
-export const VOCODER_HOP_16K = 320;
+export const VOCODER_HOP_24K = 480;
 export const VOCODER_CONTEXT_FRAMES = 10;
 
 const MIN_CHUNK = 150;
@@ -58,6 +58,7 @@ export function planBrowserVocoderStream(
   rows: readonly number[][], spans: readonly BrowserArticulationSpan[], stepHz: number,
 ): BrowserVocoderChunk[] {
   const count = rows.length;
+  const prCol = rows[0]?.length === 33 ? 20 : 18;
   const silence: Interval[] = [];
   const closure: number[] = [];
   const boundaries = new Set<number>();
@@ -75,12 +76,12 @@ export function planBrowserVocoderStream(
   const sortedBoundaries = [...boundaries].sort((a, b) => a - b);
   const pressurePauses: Interval[] = [];
   for (let start = 0; start < count;) {
-    if (rows[start][18] > SILENCE_PA) {
+    if (rows[start][prCol] > SILENCE_PA) {
       start++;
       continue;
     }
     let end = start + 1;
-    while (end < count && rows[end][18] <= SILENCE_PA) end++;
+    while (end < count && rows[end][prCol] <= SILENCE_PA) end++;
     if (end - start >= MIN_SILENCE) pressurePauses.push([start, end]);
     start = end;
   }
@@ -89,7 +90,7 @@ export function planBrowserVocoderStream(
     for (let col = 0; col < 17; col++) {
       velocity += Math.abs(Math.fround(Math.fround(rows[frame][col]) - Math.fround(rows[frame - 1][col])));
     }
-    const pressure = Math.fround(Math.min(1.5, rows[frame][18] / 800));
+    const pressure = Math.fround(Math.min(1.5, rows[frame][prCol] / 800));
     return Math.fround(Math.fround(velocity / 17) + Math.fround(0.35 * pressure));
   };
   const chunks: BrowserVocoderChunk[] = [];
@@ -111,7 +112,7 @@ export function planBrowserVocoderStream(
       end = minEnergyCut(closure, from, limit, near);
       if (end < 0) end = minEnergyCut(sortedBoundaries, from, limit, near);
       if (end < 0) end = minEnergyCut(Array.from({ length: limit - from + 1 }, (_, i) => from + i), from, limit, energy);
-      rightSilent = rows[end][18] <= SILENCE_PA;
+      rightSilent = rows[end][prCol] <= SILENCE_PA;
     }
     chunks.push({ start, end, leftSilent });
     start = end;

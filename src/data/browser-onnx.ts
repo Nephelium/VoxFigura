@@ -14,8 +14,9 @@ export function browserSession(id: string, role?: 'parallel-chunk'): Promise<Inf
   const threads = browserSynthesisThreads();
   if (role === 'parallel-chunk') env.wasm.numThreads = threads.perParallelWorker;
   else if (id === 'Tract2Vox-Lite' || id === 'IPA2Tract-Lite') env.wasm.numThreads = threads.heavy;
-  else if (id === 'Text2Prosody-Lite' || id === 'Tract2Area-Proxy') env.wasm.numThreads = threads.light;
-  else env.wasm.numThreads = 1;
+  else if (id === 'Text2Prosody-Lite' || id === 'Tract2Area-Proxy' || id === 'Vox2Tract-Lite' || id === 'Vox2Align-Lite') {
+    env.wasm.numThreads = threads.light;
+  } else env.wasm.numThreads = 1;
   env.wasm.proxy = false;
   env.wasm.wasmPaths = {
     wasm: new URL(wasm, self.location.href).href,

@@ -43,6 +43,7 @@ class ProsodyBridge:
                     "tone": str(item.get("tone") or "L"),
                     "pause_ms": float(raw_pause),
                     "phrase_end": bool(item.get("phrase_end", False)),
+                    "accent_phrase_end": bool(item.get("accent_phrase_end", False)),
                     "is_question": bool(item.get("is_question", False)),
                 })
 
@@ -71,6 +72,7 @@ class ProsodyBridge:
                     "lang_hint": str(item.get("lang_hint") or "ipa").strip().lower() or "ipa",
                     "pause_ms": float(raw_pause),
                     "phrase_end": bool(item.get("phrase_end", False)),
+                    "accent_phrase_end": bool(item.get("accent_phrase_end", False)),
                     "is_question": bool(item.get("is_question", False)),
                     "explicit_tone": bool(item.get("explicit_tone", False)),
                 })

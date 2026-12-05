@@ -3,6 +3,7 @@ import { synthesisWorkerCall } from './browser-synthesis-worker';
 import { browserSynthesisThreads } from './browser-synthesis-threads';
 import { planBrowserVocoderStream, VOCODER_CONTEXT_FRAMES, type BrowserVocoderChunk } from './browser-vocoder-chunks';
 import type { VocoderRenderRequest, VocoderRequest } from './browser-vocoder.worker';
+import { m27PaToM33Phys } from './browser-m33';
 
 const createRenderer = () => synthesisWorkerCall<VocoderRenderRequest, Float32Array<ArrayBuffer> | void>(
   () => new VocoderWorker(), 'Tract2Vox-Lite', undefined, true,
@@ -21,24 +22,42 @@ export async function renderBrowserVocoder(
   spans: VocoderRequest['spans'],
   stepHz: number,
   signal?: AbortSignal,
+  m33?: { m33Rows: number[][]; f0Hz: Float32Array | number[]; voiced: Float32Array | number[] },
 ): Promise<Float32Array> {
-  const samples = await render({ rows, embedding, spans, stepHz }, signal);
+  const samples = await render({
+    rows,
+    ...(m33 ? { m33Rows: m33.m33Rows, f0Hz: m33.f0Hz, voiced: m33.voiced } : {}),
+    embedding,
+    spans,
+    stepHz,
+  }, signal);
   if (!samples) throw new Error('声码器未返回音频');
   return samples;
 }
 
 export interface BrowserVocoderSlice extends BrowserVocoderChunk {
   contextLeftFrames: number;
-  raw16k: Float32Array<ArrayBuffer>;
+  raw24k: Float32Array<ArrayBuffer>;
 }
 
 export async function streamBrowserVocoder(
-  { rows, embedding, spans, stepHz }: VocoderRequest,
+  { rows, m33Rows, f0Hz, voiced, embedding, spans, stepHz }: VocoderRequest,
   edgeFrames: number,
   onChunk: (slice: BrowserVocoderSlice) => void,
   signal?: AbortSignal,
 ): Promise<{ chunks: number; parallelWorkers: number }> {
-  const chunks = planBrowserVocoderStream(rows.slice(edgeFrames, rows.length - edgeFrames), spans, stepHz);
+  const resolved = m33Rows && m33Rows.length === rows.length && f0Hz && voiced
+    ? {
+        m33Rows,
+        f0Hz: f0Hz instanceof Float32Array ? f0Hz : Float32Array.from(f0Hz),
+        voiced: voiced instanceof Float32Array ? voiced : Float32Array.from(voiced),
+      }
+    : (() => {
+        const lifted = m27PaToM33Phys(rows);
+        return { m33Rows: lifted.m33Phys, f0Hz: lifted.f0Hz, voiced: lifted.voiced };
+      })();
+
+  const chunks = planBrowserVocoderStream(resolved.m33Rows.slice(edgeFrames, resolved.m33Rows.length - edgeFrames), spans, stepHz);
   const parallelWorkers = Math.min(chunks.length, browserSynthesisThreads().parallelWorkers, parallel.length);
   const useParallel = parallelWorkers > 1;
   const slots = useParallel ? parallel : [render];
@@ -49,14 +68,18 @@ export async function streamBrowserVocoder(
     const chunk = chunks[index];
     const start = chunk.start + edgeFrames;
     const first = Math.max(0, start - VOCODER_CONTEXT_FRAMES);
-    const last = Math.min(rows.length, chunk.end + edgeFrames + VOCODER_CONTEXT_FRAMES);
+    const last = Math.min(resolved.m33Rows.length, chunk.end + edgeFrames + VOCODER_CONTEXT_FRAMES);
     const send = slots[index % slots.length];
-    const raw16k = await send({
-      operation: 'slice', rows: rows.slice(first, last), embedding,
+    const raw24k = await send({
+      operation: 'slice',
+      m33Rows: resolved.m33Rows.slice(first, last),
+      f0Hz: resolved.f0Hz.slice(first, last),
+      voiced: resolved.voiced.slice(first, last),
+      embedding,
       profile: useParallel ? 'parallel-chunk' : undefined,
     }, requestSignal);
-    if (!raw16k) throw new Error('Tract2Vox-Lite 未返回流式音频。');
-    return { ...chunk, contextLeftFrames: start - first, raw16k };
+    if (!raw24k) throw new Error('Tract2Vox-Lite 未返回流式音频。');
+    return { ...chunk, contextLeftFrames: start - first, raw24k };
   }
   function launch(index: number) {
     if (index >= chunks.length) return;

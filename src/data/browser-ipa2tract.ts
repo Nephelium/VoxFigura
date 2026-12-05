@@ -14,11 +14,15 @@ export interface BrowserArticulationSpan {
 
 export interface BrowserArticulation {
   rows: number[][];
+  m33Phys?: number[][];
+  m33F0?: number[];
+  m33Voiced?: number[];
   pressure: number[];
   articulationSpans: BrowserArticulationSpan[];
   physicalControls?: Record<string, unknown>;
   metadata: {
     articulation_model: string;
+    articulation_model_dims?: number;
     articulation_frames_50hz: number;
     missing_recorded_articulation?: string[];
     recorded_articulation?: SynthesisInfo['recordedArticulation'];
@@ -51,7 +55,7 @@ export async function predictBrowserPhysicalArticulation(
   return await trackForegroundModelAction('VTL 物理构音规划', async () => {
     const models = await browserModelCatalog();
     signal?.throwIfAborted();
-    if (!models['IPA2Tract-Lite'] || !models['Tract2Area-Proxy'] || !models['canonical-ipa-poses-narrow']) return undefined;
+    if (!models['IPA2Tract-Lite'] || !models['Tract2Area-Proxy'] || !models['canonical-m33-poses-narrow']) return undefined;
     const result = await predict({ operation: 'trajectory', payloadJson: JSON.stringify(payload), includePhysicalControls: true }, signal);
     if (!('rows' in result) || !result.physicalControls) throw new Error('IPA2Tract-Lite 未返回 VTL 物理控制轨。');
     return result;
@@ -65,7 +69,7 @@ let lookupReady: Promise<DefaultPoseTable | undefined> | undefined;
 function poseTable(): Promise<DefaultPoseTable | undefined> {
   lookupReady ??= (async () => {
     const catalog = await browserModelCatalog();
-    if (!catalog['canonical-ipa-poses-narrow']) throw new Error('IPA2Tract-Lite 默认构型库不可用');
+    if (!catalog['canonical-m33-poses-narrow']) throw new Error('IPA2Tract-Lite 默认构型库不可用');
     if (!catalog['default-ipa-poses']) return undefined;
     const raw = await browserModelBytes('default-ipa-poses');
     const poses = JSON.parse(new TextDecoder().decode(gunzipSync(raw))) as Record<string, [number[], number[]]>;
@@ -81,7 +85,7 @@ export function prepareBrowserIpaArticulation(): Promise<void> {
   if (prepareReady) return prepareReady;
   const pending = (async () => {
     const catalog = await browserModelCatalog();
-    if (!catalog['IPA2Tract-Lite'] || !catalog['Tract2Area-Proxy'] || !catalog['canonical-ipa-poses-narrow']) return;
+    if (!catalog['IPA2Tract-Lite'] || !catalog['Tract2Area-Proxy'] || !catalog['canonical-m33-poses-narrow']) return;
     void poseTable().catch(() => {});
     await predict({ operation: 'prepare', payloadJson: '{}' });
   })().catch((error) => {

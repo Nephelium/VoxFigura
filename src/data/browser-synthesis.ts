@@ -7,6 +7,7 @@ import {
 import { browserModelBytes, browserModelCatalog } from './browser-models';
 import { trackForegroundModelAction } from './browser-model-activity';
 import { M27_LIMITS, M27_TRACT_INDICES, TRACT_NAMES } from './browser-m27';
+import { applyCreakIrregularityToM33, m27PaToM33Phys, M33_MAX, M33_MIN, M33_NEUTRAL, M33_WIDTH } from './browser-m33';
 import type { BrowserArticulation, BrowserArticulationSpan } from './browser-ipa2tract';
 import { DEFAULT_FEMALE_SPEAKER_ID, speakerReferenceId } from './synthesis-speaker';
 import { applyPeakAudioGain } from './voice-renderer';
@@ -23,6 +24,7 @@ interface Controls {
   sampleCount: number;
   stepSamples: number;
   rows: number[][];
+  trxTryLh50: [number, number, number][];
 }
 
 export interface BrowserSynthesisResult {
@@ -46,7 +48,7 @@ function validatedControl(value: unknown, [low, high]: readonly [number, number]
 
 function nonDefaultGeometry(payload: Record<string, unknown>): string[] {
   const fields = [
-    'lip_width_frames', 'larynx_height_frames', 'manual_root', 'manual_root_frames',
+    'lip_width_frames',
     'tongue_shape', 'lip_shape', 'tongue_shape_frames', 'lip_shape_frames',
   ];
   const changed = (value: unknown, normal: number): boolean => {
@@ -80,6 +82,19 @@ function inputRows(payload: Record<string, unknown>): Controls {
     throw new Error('采样数与控制轨时长不一致。');
   }
   const source = new Array<number[]>(count);
+  const trxTryLhSource = new Array<[number, number, number]>(count);
+  if (payload.larynx_height_frames !== undefined && payload.larynx_height_frames !== null) {
+    if (!Array.isArray(payload.larynx_height_frames) || payload.larynx_height_frames.length !== count) {
+      throw new Error('larynx_height_frames 须与控制轨等长。');
+    }
+  }
+  const rawLh = Array.isArray(payload.larynx_height_frames)
+    ? (payload.larynx_height_frames as number[])
+    : null;
+  const rawManualRoot = Array.isArray(payload.manual_root_frames) && payload.manual_root_frames.length === count
+    ? (payload.manual_root_frames as unknown[])
+    : null;
+  const globalManualRoot = payload.manual_root === true;
   const glottisColumns = Array.isArray(glottis[0]) ? glottis[0].length : 0;
   for (let i = 0; i < count; i++) {
     const tr = tract[i];
@@ -89,6 +104,13 @@ function inputRows(payload: Record<string, unknown>): Controls {
       throw new Error('Tract2Vox-Lite 声道帧需要 19 维，非基频和气压声门帧需要 7 或 8 维。');
     }
     const tractControls = TRACT_NAMES.map((name, j) => validatedControl(tr[j], TRACT_PARAM_LIMITS[name], 'tract_frames[' + i + '][' + name + ']'));
+    const lhVal = rawLh ? validatedControl(rawLh[i], [-1.0, 1.0], 'larynx_height_frames[' + i + ']') : 0.0;
+    const useRoot = rawManualRoot ? Boolean(rawManualRoot[i]) : globalManualRoot;
+    trxTryLhSource[i] = [
+      useRoot ? tractControls[14] : M33_NEUTRAL[17],
+      useRoot ? tractControls[15] : M33_NEUTRAL[18],
+      lhVal,
+    ];
     const sourceRow = [
       ...M27_TRACT_INDICES.map((j) => tractControls[j]), f0[i], pressure[i],
       ...gl.slice(0, 7), gl.length === 8 ? gl[7] : payload.shimmer ?? 0,
@@ -102,12 +124,21 @@ function inputRows(payload: Record<string, unknown>): Controls {
     });
   }
   const ratio = stepHz / 50;
-  const rows = Array.from({ length: Math.ceil(count / ratio) }, (_, frame) => {
+  const n50 = Math.ceil(count / ratio);
+  const rows = Array.from({ length: n50 }, (_, frame) => {
     const group = Array.from({ length: ratio }, (_, offset) => source[Math.min(count - 1, frame * ratio + offset)]);
     const row = group[0].map((_, col) => group.reduce((sum, values) => sum + values[col], 0) / ratio);
     const sorted = group.map((item) => item[18]).sort((a, b) => a - b);
     row[18] = (sorted[Math.floor((ratio - 1) / 2)] + sorted[Math.floor(ratio / 2)]) / 2;
     return row;
+  });
+  const trxTryLh50: [number, number, number][] = Array.from({ length: n50 }, (_, frame) => {
+    let trx = 0; let tryVal = 0; let lh = 0;
+    for (let offset = 0; offset < ratio; offset++) {
+      const ext = trxTryLhSource[Math.min(count - 1, frame * ratio + offset)];
+      trx += ext[0]; tryVal += ext[1]; lh += ext[2];
+    }
+    return [trx / ratio, tryVal / ratio, lh / ratio];
   });
   for (const col of [5, 6, 11]) {
     const changing: { frame: number; lo: number; hi: number }[] = [];
@@ -119,7 +150,7 @@ function inputRows(payload: Record<string, unknown>): Controls {
     }
     if (changing.length >= 3) changing.forEach(({ frame, lo, hi }, i) => { rows[frame][col] = i % 2 ? lo : hi; });
   }
-  return { rows, pressure: source.map((row) => row[18]), stepSamples, sampleCount };
+  return { rows, pressure: source.map((row) => row[18]), stepSamples, sampleCount, trxTryLh50 };
 }
 
 function float32LE(bytes: Uint8Array): Float32Array {
@@ -214,13 +245,164 @@ export function defaultBrowserFemaleSpeakerEmbedding(): Promise<Float32Array> {
   return femaleEmbedding;
 }
 
-function resultSamples(raw16k: Float32Array, { sampleCount, stepSamples, pressure }: Controls): Float32Array<ArrayBuffer> {
+function resolveBrowserM33Series(
+  payload: Record<string, unknown>,
+  controls: Controls,
+  articulation: BrowserArticulation | undefined,
+  rows27: number[][],
+): { m33Rows: number[][]; f0Hz: Float32Array<ArrayBuffer>; voiced: Float32Array<ArrayBuffer> } {
+  const n = rows27.length;
+  // 1. Native M33 from IPA2Tract-Lite v4
+  if (articulation?.m33Phys && articulation.m33Phys.length === n) {
+    const f0 = articulation.m33F0 && articulation.m33F0.length === n
+      ? Float32Array.from(articulation.m33F0)
+      : Float32Array.from(rows27, (r) => r[17]);
+    const voiced = articulation.m33Voiced && articulation.m33Voiced.length === n
+      ? Float32Array.from(articulation.m33Voiced)
+      : Float32Array.from(rows27, (r) => (r[18] > 5 && r[23] > 0.12 ? 1 : 0));
+    return { m33Rows: articulation.m33Phys.map((r) => r.slice()), f0Hz: f0, voiced };
+  }
+
+  // 2. Direct native M33 (from VoiceMixer or reconstructed reference)
+  const rawDirect = payload.m33_50hz_phys ?? payload.reference_m33_phys_50hz;
+  let m33Core: number[][] | undefined;
+  let f0Core: Float32Array<ArrayBuffer> | undefined;
+  let vCore: Float32Array<ArrayBuffer> | undefined;
+  const fromReference = payload.m33_50hz_phys === undefined && payload.reference_m33_phys_50hz !== undefined;
+  const isValidM33 = Array.isArray(rawDirect) && rawDirect.length === n
+    && rawDirect.every((r) => Array.isArray(r) && r.length === M33_WIDTH && (r as number[]).every(Number.isFinite));
+  if (isValidM33) {
+    m33Core = (rawDirect as number[][]).map((r) => r.slice());
+    const rawF0 = payload.m33_f0_hz ?? payload.reference_m33_f0_hz;
+    const isValidF0 = Array.isArray(rawF0) && rawF0.length === n && (rawF0 as number[]).every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0);
+    f0Core = isValidF0
+      ? Float32Array.from(rawF0 as number[])
+      : Float32Array.from(rows27, (r) => r[17]);
+    const rawV = payload.m33_voiced ?? payload.reference_m33_voiced;
+    const isValidV = Array.isArray(rawV) && rawV.length === n && (rawV as number[]).every((v) => typeof v === 'number' && Number.isFinite(v));
+    vCore = isValidV
+      ? Float32Array.from(rawV as number[], (v) => Math.max(0, Math.min(1, v)))
+      : Float32Array.from(rows27, (r) => (r[18] > 5 && r[23] > 0.12 ? 1 : 0));
+  } else {
+    // 3. Lift 27D controls (PR in Pa) + TRX/TRY/LH to 33D M33
+    const lifted = m27PaToM33Phys(rows27, { trxTryLh: controls.trxTryLh50 });
+    m33Core = lifted.m33Phys;
+    f0Core = lifted.f0Hz;
+    vCore = lifted.voiced;
+  }
+
+  // Apply pressure_locks & phonation_locks on reconstructed reference tracks (mirrors m27_bridge.py:694-709)
+  if (fromReference && isValidM33) {
+    const count = controls.pressure.length;
+    const factor = Math.max(1, Math.round(SAMPLE_RATE_HZ / controls.stepSamples / 50));
+    const prLocks = Array.isArray(payload.pressure_locks) && payload.pressure_locks.length === count
+      ? (payload.pressure_locks as unknown[])
+      : null;
+    const voLocks = Array.isArray(payload.phonation_locks) && payload.phonation_locks.length === count
+      ? (payload.phonation_locks as unknown[])
+      : null;
+    if (prLocks) {
+      for (let i = 0; i < n; i++) {
+        const center = Math.min(count - 1, i * factor + Math.floor(factor / 2));
+        if (prLocks[center]) m33Core[i][20] = Math.max(0, Math.min(1600, rows27[i][18]));
+      }
+    }
+    if (voLocks) {
+      const lockedIdx: number[] = [];
+      for (let i = 0; i < n; i++) {
+        const center = Math.min(count - 1, i * factor + Math.floor(factor / 2));
+        if (voLocks[center]) lockedIdx.push(i);
+      }
+      if (lockedIdx.length) {
+        const liftedLocked = m27PaToM33Phys(lockedIdx.map((idx) => rows27[idx]));
+        lockedIdx.forEach((idx, k) => {
+          for (let col = 20; col < 33; col++) m33Core![idx][col] = liftedLocked.m33Phys[k][col];
+          vCore![idx] = liftedLocked.voiced[k];
+        });
+      }
+    }
+  }
+
+  // Apply VoQS native 14D overrides & HY deltas when present (mirrors m27_bridge.py)
+  const rawVoqsS14 = payload.voqs_m33_source14_50hz;
+  const creakMask = new Array<boolean>(n).fill(false);
+  let hasCreakOverride = false;
+  if (Array.isArray(rawVoqsS14) && rawVoqsS14.length === n) {
+    for (let i = 0; i < n; i++) {
+      const s14 = rawVoqsS14[i] as number[] | null;
+      if (!Array.isArray(s14) || s14.length !== 14) continue;
+      for (let k = 0; k < 13; k++) m33Core[i][20 + k] = s14[k];
+      m33Core[i][19] = s14[13];
+      const prS14 = s14[0];
+      const raS14 = s14[5];
+      vCore[i] = prS14 <= 30 || raS14 <= 0 ? 0 : raS14 < 0.08 ? raS14 / 0.08 : 1;
+      if (rows27[i][18] > 0 && m33Core[i][27] > 0.08) {
+        creakMask[i] = true;
+        hasCreakOverride = true;
+      }
+    }
+  }
+  const rawVoqsHy = payload.voqs_hy_delta_50hz;
+  if (Array.isArray(rawVoqsHy) && rawVoqsHy.length === n) {
+    for (let i = 0; i < n; i++) {
+      const d = Number(rawVoqsHy[i] ?? 0);
+      if (rows27[i][18] > 0 && Math.abs(d) > 1e-4) {
+        m33Core[i][1] = Math.max(M33_MIN[1], Math.min(M33_MAX[1], m33Core[i][1] + d));
+      }
+    }
+  }
+  if (fromReference) {
+    for (let i = 0; i < n; i++) {
+      if (rows27[i][18] <= 0) {
+        m33Core[i][20] = 0;
+        m33Core[i][30] = 0;
+        vCore[i] = 0;
+      }
+    }
+  }
+  for (let i = 0; i < n; i++) {
+    for (let j = 0; j < M33_WIDTH; j++) {
+      m33Core[i][j] = Math.max(M33_MIN[j], Math.min(M33_MAX[j], m33Core[i][j]));
+    }
+  }
+  if (hasCreakOverride) {
+    const modded = applyCreakIrregularityToM33(m33Core, f0Core, vCore, creakMask, 50.0);
+    m33Core = modded.m33Phys;
+    f0Core = modded.f0Hz;
+  }
+  return { m33Rows: m33Core, f0Hz: f0Core, voiced: vCore };
+}
+
+function padM33Series(
+  m33Rows: number[][],
+  f0Hz: Float32Array,
+  voiced: Float32Array,
+  edgeFrames: number,
+): { m33Rows: number[][]; f0Hz: Float32Array<ArrayBuffer>; voiced: Float32Array<ArrayBuffer> } {
+  const edgeM33 = (row: number[]) => Array.from({ length: edgeFrames }, () => {
+    const copy = row.slice();
+    copy[20] = 0; // PR = 0
+    copy[30] = 0; // ASP_G = 0
+    return copy;
+  });
+  const paddedRows = [...edgeM33(m33Rows[0]), ...m33Rows, ...edgeM33(m33Rows[m33Rows.length - 1])];
+  const paddedF0 = new Float32Array(m33Rows.length + 2 * edgeFrames);
+  paddedF0.fill(f0Hz[0], 0, edgeFrames);
+  paddedF0.set(f0Hz, edgeFrames);
+  paddedF0.fill(f0Hz[f0Hz.length - 1], edgeFrames + m33Rows.length);
+
+  const paddedVoiced = new Float32Array(m33Rows.length + 2 * edgeFrames);
+  paddedVoiced.set(voiced, edgeFrames);
+  return { m33Rows: paddedRows, f0Hz: paddedF0, voiced: paddedVoiced };
+}
+
+function resultSamples(raw24k: Float32Array, { sampleCount, stepSamples, pressure }: Controls): Float32Array<ArrayBuffer> {
   const out = new Float32Array(sampleCount);
   const [b0, b1, b2, a1, a2] = HIGH_PASS_48K;
   let z1 = 0;
   let z2 = 0;
   for (let i = 0; i < out.length; i++) {
-    const value = resampleVocoderSample(raw16k, i + EDGE_FRAMES * VOCODER_HOP_48K);
+    const value = resampleVocoderSample(raw24k, i + EDGE_FRAMES * VOCODER_HOP_48K);
     const highPassed = b0 * value + z1;
     z1 = b1 * value - a1 * highPassed + z2;
     z2 = b2 * value - a2 * highPassed;
@@ -257,7 +439,7 @@ export async function synthesizeBrowserDense(
   const stepHz = SAMPLE_RATE_HZ / controls.stepSamples;
   const [articulation, { embedding, customSpeaker }] = await Promise.all([
     payload.predict_articulation === true
-      ? import('./browser-ipa2tract').then(module => module.predictBrowserArticulation(payload, signal))
+      ? import('./browser-ipa2tract').then(module => module.predictBrowserArticulation({ ...payload, synth_mode: 'neural' }, signal))
       : undefined,
     speakerEmbedding(payload, signal),
     onStreamChunk ? undefined : prepareBrowserVocoder(signal),
@@ -270,17 +452,27 @@ export async function synthesizeBrowserDense(
   const spans = articulation?.articulationSpans
     ?? (Array.isArray(payload.articulation_spans) ? payload.articulation_spans as BrowserArticulationSpan[] : []);
   const padded = [...edge(rows[0]), ...rows, ...edge(rows[rows.length - 1])];
+  const m33Base = resolveBrowserM33Series(payload, controls, articulation, rows);
+  const paddedM33 = padM33Series(m33Base.m33Rows, m33Base.f0Hz, m33Base.voiced, EDGE_FRAMES);
   const buffer = ctx.createBuffer(1, controls.sampleCount, SAMPLE_RATE_HZ);
   let chunkStats: BrowserSynthesisResult['chunkStats'];
   if (onStreamChunk) {
     const assemble = createBrowserVocoderStreamAudio(controls.pressure, controls.stepSamples, controls.sampleCount, buffer.getChannelData(0));
     const streamStarted = performance.now();
-    const counts = await streamBrowserVocoder({ rows: padded, embedding, spans, stepHz }, EDGE_FRAMES, (slice) => {
+    const counts = await streamBrowserVocoder({
+      rows: padded,
+      m33Rows: paddedM33.m33Rows,
+      f0Hz: paddedM33.f0Hz,
+      voiced: paddedM33.voiced,
+      embedding,
+      spans,
+      stepHz,
+    }, EDGE_FRAMES, (slice) => {
       onStreamChunk(assemble(slice));
     }, signal);
     chunkStats = { total_chunks: counts.chunks, cache_hits: 0, parallel_workers: counts.parallelWorkers, wall_ms: performance.now() - streamStarted };
   } else {
-    const raw = await renderBrowserVocoder(padded, embedding, spans, stepHz, signal);
+    const raw = await renderBrowserVocoder(padded, embedding, spans, stepHz, signal, paddedM33);
     signal?.throwIfAborted();
     buffer.copyToChannel(resultSamples(raw, controls), 0);
   }

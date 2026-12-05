@@ -10,11 +10,12 @@ const CORE_STARTUP_ASSET_IDS = [
   'IPA2Tract-Lite',
   'Tract2Area-Proxy',
   'Tract2Vox-Lite',
-  'canonical-ipa-poses-narrow',
+  'canonical-m33-poses-narrow',
+  'ref-dynamic-m33-bank',
+  'tract2vox-m33-nsf-params',
   'default-ipa-poses',
   'phonetic-lexicon-mandarin',
   'phonetic-lexicon-english',
-  'tract2vox-noise',
   'synthesis-preview-embedding',
   'synthesis-female-embedding',
   'ipa-recorded-poses',
@@ -51,10 +52,10 @@ export async function warmBrowserSynthesisOnEntry(): Promise<void> {
         ),
       );
     }
-    if (models['IPA2Tract-Lite'] && models['Tract2Area-Proxy'] && models['canonical-ipa-poses-narrow']) {
+    if (models['IPA2Tract-Lite'] && models['Tract2Area-Proxy'] && models['canonical-m33-poses-narrow']) {
       tasks.push(import('./browser-ipa2tract').then(({ prepareBrowserIpaArticulation }) => prepareBrowserIpaArticulation()));
     }
-    if (models['Tract2Vox-Lite'] && models['synthesis-preview-embedding'] && models['tract2vox-noise']) {
+    if (models['Tract2Vox-Lite'] && models['synthesis-preview-embedding']) {
       tasks.push(warmVocoder());
     }
     for (const id of ['synthesis-female-embedding', 'ipa-recorded-poses', 'formants-recorded', 'formants-transfer-JD2'] as const) {
@@ -91,9 +92,21 @@ export async function warmBrowserSynthesisOnEntry(): Promise<void> {
 }
 
 async function warmVocoder(): Promise<void> {
-  const [{ defaultBrowserSpeakerEmbedding }, { prepareBrowserVocoder, renderBrowserVocoder }, { M27_REST_PA }] =
-    await Promise.all([import('./browser-synthesis'), import('./browser-vocoder'), import('./browser-m27')]);
+  const [{ defaultBrowserSpeakerEmbedding }, { prepareBrowserVocoder, renderBrowserVocoder }, { M27_REST_PA }, { REST_M33_PHYS }] =
+    await Promise.all([import('./browser-synthesis'), import('./browser-vocoder'), import('./browser-m27'), import('./browser-m33')]);
   const [embedding] = await Promise.all([defaultBrowserSpeakerEmbedding(), prepareBrowserVocoder()]);
-  const rest = Array.from(M27_REST_PA);
-  await renderBrowserVocoder([rest, rest, rest, rest], embedding, [], 50);
+  const rest27 = Array.from(M27_REST_PA);
+  const rest33 = Array.from(REST_M33_PHYS);
+  await renderBrowserVocoder(
+    [rest27, rest27, rest27, rest27],
+    embedding,
+    [],
+    50,
+    undefined,
+    {
+      m33Rows: [rest33, rest33, rest33, rest33],
+      f0Hz: Float32Array.of(130, 130, 130, 130),
+      voiced: Float32Array.of(0, 0, 0, 0),
+    },
+  );
 }

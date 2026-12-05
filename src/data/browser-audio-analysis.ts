@@ -147,9 +147,16 @@ export async function analyzeBrowserTract50Hz(
   return await trackForegroundModelAction('Vox2Tract 声道反演', async () => {
     signal.throwIfAborted();
     const pcm = samples16k.slice(0, frames * ANALYSIS_HOP_SAMPLES);
-    const pitch = await browserSwiftPitch(pitchPcm(pcm), { includeInterpolatedTrack: true });
+    const pitch = await browserSwiftPitch(pitchPcm(pcm), { minHz: 46.875, maxHz: 1200, includeInterpolatedTrack: true });
     const interpolatedHz = pitch.interpolatedHz!;
-    const result = await run('tract', { pcm, interpolatedHz, applyMask, guide }, [pcm.buffer, interpolatedHz.buffer], signal);
+    const rawHz = Float32Array.from(pitch.hz, (hz) => hz ?? 0);
+    const voicedMask = Uint8Array.from(pitch.hz, (hz) => (hz !== null ? 1 : 0));
+    const result = await run(
+      'tract',
+      { pcm, interpolatedHz, rawHz, voicedMask, applyMask, guide },
+      [pcm.buffer, interpolatedHz.buffer, rawHz.buffer, voicedMask.buffer],
+      signal,
+    );
     return { ...result, f0Hz: pitch.hz };
   });
 }

@@ -7,7 +7,17 @@ import type { TractGuide } from './browser-guided-m27';
 export interface AnalysisTasks {
   speaker: { input: { pcm: Float32Array }; result: Float32Array };
   denoise: { input: { channels: Float32Array[]; normalize: boolean }; result: Float32Array[] };
-  tract: { input: { pcm: Float32Array; interpolatedHz: Float32Array; applyMask: boolean; guide?: TractGuide }; result: TractAnalysis };
+  tract: {
+    input: {
+      pcm: Float32Array;
+      interpolatedHz: Float32Array;
+      rawHz?: Float32Array;
+      voicedMask?: Uint8Array;
+      applyMask: boolean;
+      guide?: TractGuide;
+    };
+    result: TractAnalysis;
+  };
 }
 
 type RequestKind = keyof AnalysisTasks;
@@ -65,8 +75,16 @@ worker.onmessage = ({ data }: MessageEvent<AnalysisRequest | { id: number; kind:
         transfers = result.map((channel) => channel.buffer);
         break;
       case 'tract':
-        result = await analyzeTract50Hz(data.pcm, data.interpolatedHz, data.applyMask, checkpoint, data.guide);
-        transfers = [result.values.buffer, result.speechMask.buffer];
+        result = await analyzeTract50Hz(
+          data.pcm, data.interpolatedHz, data.applyMask, checkpoint, data.guide, data.rawHz, data.voicedMask,
+        );
+        transfers = [
+          result.values.buffer,
+          result.m33Values.buffer,
+          result.m33F0.buffer,
+          result.m33Voiced.buffer,
+          result.speechMask.buffer,
+        ];
         break;
     }
     checkpoint();

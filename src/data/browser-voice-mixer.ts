@@ -14,7 +14,15 @@ import { legacySource9PaToSource14Pa } from '@/components/research/voice-mixer-m
 import type { MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
 import { ANALYSIS_HOP_SAMPLES, ANALYSIS_SAMPLE_RATE_HZ } from './browser-analysis-frontends';
 import { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } from './browser-audio-analysis';
-import { M27_LIMITS } from './browser-m27';
+import {
+  applyCreakIrregularityToM33,
+  m27PaToM33Phys,
+  M33_MAX,
+  M33_MIN,
+  M33_WIDTH,
+  m33PhysToM27PaRow,
+  SOURCE14_M33_INDICES,
+} from './browser-m33';
 import { synthesizeBrowserDense } from './browser-synthesis';
 import { encodeMonoWavBase64 } from './wav-encoding';
 
@@ -27,6 +35,9 @@ interface CachedClip {
   wavBase64: string;
   pcm16k: Float32Array;
   rows27: number[][];
+  m33Rows: number[][];
+  m33F0: number[];
+  m33Voiced: number[];
   voicedGate: number[];
   speechGate: number[];
   waveformPeaks: number[];
@@ -40,8 +51,8 @@ const clipCache = new Map<string, CachedClip>();
 const BUILTIN_GROUPS: MixerGroup[] = [
   {
     id: 'glottis',
-    label: '发声态与声门 (XB..SHIM)',
-    desc: '声门闭合度、后裂隙、相位滞后、周期振幅与微扰抖动',
+    label: '声门发声类型 (12维)',
+    desc: '声门闭合度、后裂隙、相位滞后、声区厚薄、双脉冲、气声湍流与随机微扰',
     recommended_delta: false,
     coupling_note: '移植目标的发声态与嗓音质感',
   },
@@ -55,8 +66,8 @@ const BUILTIN_GROUPS: MixerGroup[] = [
   TIMING_PROSODY_GROUP,
   {
     id: 'tract_all',
-    label: '整套声道滤波器 (17维)',
-    desc: '全部口腔/咽腔/唇/软腭构音轨迹',
+    label: '整套声道滤波器 (20维)',
+    desc: '全部口腔/咽腔/唇/软腭/舌根/独立喉高构音轨迹',
     recommended_delta: false,
     coupling_note: '完整移植第二人的构音方式与口音',
   },
@@ -74,14 +85,14 @@ const BUILTIN_GROUPS: MixerGroup[] = [
   },
   {
     id: 'larynx',
-    label: '喉位与舌骨 (HX, HY)',
-    desc: '舌骨前后高低偏移，改变声道总长与音色明暗',
+    label: '喉位与舌骨 (HX, HY, LH)',
+    desc: '舌骨前后高低与独立喉高偏移，改变声道总长与音色明暗',
     recommended_delta: true,
   },
   {
     id: 'tongue_jaw',
-    label: '舌颌组 (JX, JA, TC, TT, TB, TS)',
-    desc: '下颌与舌体/舌尖/舌叶/舌侧缘联动整体',
+    label: '舌颌组 (JX, JA, TC, TT, TB, TS, TR)',
+    desc: '下颌与舌体/舌尖/舌叶/舌侧缘/舌根联动整体',
     recommended_delta: true,
   },
   {
@@ -93,14 +104,15 @@ const BUILTIN_GROUPS: MixerGroup[] = [
   },
 ];
 
-const GROUP_ROW_INDICES: Record<string, readonly number[]> = {
-  tract_all: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16],
+// Indices in 33D M33 space (F0 is handled separately in m33F0)
+const GROUP_M33_INDICES: Record<string, readonly number[]> = {
+  tract_all: [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19],
   lips: [4, 5],
   velum: [6, 7],
-  larynx: [0, 1],
-  tongue_jaw: [2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 16],
-  f0_pr: [17, 18],
-  glottis: [19, 20, 21, 22, 23, 24, 25, 26],
+  larynx: [0, 1, 19],
+  tongue_jaw: [2, 3, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18],
+  f0_pr: [20],
+  glottis: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30, 31, 32],
 };
 
 function readCustomPresets(): MixerPreset[] {
@@ -197,18 +209,24 @@ function smoothCurveAntiClick(values: readonly number[], smoothMs = 25, fps = 50
   return out;
 }
 
-function computeGates(rows: number[][], f0Raw: (number | null)[]): { voiced: number[]; speech: number[]; medianF0: number } {
+function computeGates(
+  m33Rows: number[][],
+  f0Track: number[],
+  f0Raw: (number | null)[],
+): { voiced: number[]; speech: number[]; medianF0: number } {
   const voicedF0: number[] = [];
   const rawVoiced: number[] = [];
   const rawSpeech: number[] = [];
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    const prGate = sigmoid((r[18] - 95) / 32);
-    const raGate = sigmoid((r[23] - 0.22) / 0.08);
+  for (let i = 0; i < m33Rows.length; i++) {
+    const r = m33Rows[i];
+    const pr = r[20];
+    const ra = r[25];
+    const prGate = sigmoid((pr - 95) / 32);
+    const raGate = sigmoid((ra - 0.22) / 0.08);
     const periodicity = f0Raw[i] !== null ? Math.max(raGate, 0.75) : raGate;
     rawVoiced.push(prGate * periodicity);
     rawSpeech.push(prGate);
-    if (r[18] > 120 && r[23] > 0.12 && f0Raw[i] !== null && r[17] > 20) voicedF0.push(r[17]);
+    if (pr > 120 && ra > 0.12 && f0Raw[i] !== null && f0Track[i] > 20) voicedF0.push(f0Track[i]);
   }
   const voiced = smoothCurveAntiClick(rawVoiced, 24, 50).map((v) => Number(v.toFixed(3)));
   const speech = smoothCurveAntiClick(rawSpeech, 24, 50).map((v) => Number(v.toFixed(3)));
@@ -234,33 +252,38 @@ function mapSource14ToGlottis9Pa(s14: readonly number[]): number[] {
   return [s14[0], s14[1], s14[2], s14[3], s14[4], s14[5], Math.max(-1, Math.min(1, s14[8] * 1.6)), s14[6], s14[12]];
 }
 
-function resolveTargetGlottis27(customSrc14?: readonly number[], preset?: MixerPreset): number[] {
-  // M27 columns 18..26 stay strictly in Pa: [PR(Pa), XB, XT, CA, LAG, RA, PS, FL, SHIM]
-  if (customSrc14?.length === 14) return mapSource14ToGlottis9Pa(customSrc14);
-  if (preset?.source9_phys_pa?.length === 9) return [...preset.source9_phys_pa];
+function resolveTargetSource14Pa(customSrc14?: readonly number[], preset?: MixerPreset): number[] {
+  if (customSrc14?.length === 14) return [...customSrc14];
   if (preset) {
     const s14 = resolvePresetSource14Pa(preset);
-    if (s14?.length === 14) return mapSource14ToGlottis9Pa(s14);
+    if (s14?.length === 14) return [...s14];
   }
-  return [...VOQS_BUILTIN_PRESET_DEFAULTS.modal.source9_phys_pa];
+  return [...(VOQS_BUILTIN_PRESET_DEFAULTS.modal.source14_phys_pa ?? legacySource9PaToSource14Pa(VOQS_BUILTIN_PRESET_DEFAULTS.modal.source9_phys_pa))];
 }
 
-async function renderRowsToWavBase64(
-  rows27: number[][],
+async function renderM33ToWavBase64(
+  m33Rows: number[][],
+  f0Track: number[],
+  voicedTrack: number[],
   speakerWavBase64: string,
   audioGain: 'peak' | 'original',
   signal?: AbortSignal,
 ): Promise<string> {
-  const n50 = rows27.length;
+  const n50 = m33Rows.length;
+  const rows27 = m33Rows.map((r, i) => m33PhysToM27PaRow(r, f0Track[i]));
   const ctx = new OfflineAudioContext(1, Math.max(1, n50 * 960), 48000);
   const rendered = await synthesizeBrowserDense(
     {
       speaker: 'JD2',
       step_hz: 50,
-      tract_frames: rows27.map((r) => [...r.slice(0, 14), 0, 0, ...r.slice(14, 17)]),
-      f0_hz: rows27.map((r) => Math.max(25, r[17])),
-      pressure_pa: rows27.map((r) => Math.max(0, r[18])),
+      tract_frames: m33Rows.map((r) => [...r.slice(0, 14), r[17], r[18], r[14], r[15], r[16]]),
+      larynx_height_frames: m33Rows.map((r) => r[19]),
+      f0_hz: f0Track.map((hz) => Math.max(20, hz)),
+      pressure_pa: m33Rows.map((r) => Math.max(0, r[20])),
       glottis_frames: rows27.map((r) => r.slice(19, 27)),
+      m33_50hz_phys: m33Rows,
+      m33_f0_hz: f0Track,
+      m33_voiced: voicedTrack,
       sample_count: n50 * 960,
       audio_gain: audioGain,
       predict_articulation: false,
@@ -322,12 +345,12 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
   if (!body) {
     const meta: MixerMeta = {
       model_source: 'project_bundle',
-      engine_mode: 'm27',
-      source_dim: 9,
+      engine_mode: 'm33',
+      source_dim: 14,
       cuda_available: false,
       presets: allPresetsList(),
       groups: BUILTIN_GROUPS,
-      synthesizers: [{ id: 'neural', label: 'Tract2Vox-Lite 神经合成' }],
+      synthesizers: [{ id: 'neural', label: 'Tract2Vox-Lite M33 24 kHz 神经合成' }],
     };
     return meta as unknown as T;
   }
@@ -343,7 +366,20 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     const rows27 = Array.from({ length: analysis.frames }, (_, i) => [
       ...analysis.values.subarray(i * 27, (i + 1) * 27),
     ]);
-    const { voiced, speech, medianF0 } = computeGates(rows27, analysis.f0Hz);
+    const hasNativeM33 = Boolean(analysis.m33Values && analysis.m33Values.length === analysis.frames * M33_WIDTH);
+    const fallbackM33 = hasNativeM33 ? undefined : m27PaToM33Phys(rows27);
+    const m33Rows = hasNativeM33
+      ? Array.from({ length: analysis.frames }, (_, i) => [
+          ...analysis.m33Values.subarray(i * M33_WIDTH, (i + 1) * M33_WIDTH),
+        ])
+      : fallbackM33!.m33Phys;
+    const m33F0 = analysis.m33F0 && analysis.m33F0.length === analysis.frames
+      ? Array.from(analysis.m33F0)
+      : Array.from(fallbackM33!.f0Hz);
+    const m33Voiced = analysis.m33Voiced && analysis.m33Voiced.length === analysis.frames
+      ? Array.from(analysis.m33Voiced)
+      : Array.from(fallbackM33!.voiced);
+    const { voiced, speech, medianF0 } = computeGates(m33Rows, m33F0, analysis.f0Hz);
     const clipId = crypto.randomUUID();
     const durSec = Number((pcm16k.length / ANALYSIS_SAMPLE_RATE_HZ).toFixed(3));
     const peaks = computeWaveformPeaks(pcm16k);
@@ -353,6 +389,9 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       wavBase64: wavB64,
       pcm16k,
       rows27,
+      m33Rows,
+      m33F0,
+      m33Voiced,
       voicedGate: voiced,
       speechGate: speech,
       waveformPeaks: peaks,
@@ -368,7 +407,7 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     }
     const result: MixerAnalysis = {
       clip_id: clipId,
-      engine_mode: 'm27',
+      engine_mode: 'm33',
       dur_sec: durSec,
       n_frames: analysis.frames,
       invert_ms: Math.round(performance.now() - started),
@@ -376,8 +415,8 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       waveform_peaks: peaks,
       voiced_gate: voiced,
       speech_gate: speech,
-      f0_hz: rows27.map((r) => Number(r[17].toFixed(2))),
-      pr_norm: rows27.map((r) => Number(Math.max(-1, Math.min(1, (r[18] / 1600) * 2 - 1)).toFixed(4))),
+      f0_hz: m33F0.map((hz) => Number(hz.toFixed(2))),
+      pr_norm: m33Rows.map((r) => Number(Math.max(-1, Math.min(1, (r[20] / 1600) * 2 - 1)).toFixed(4))),
     };
     return { ok: true, ...result } as unknown as T;
   }
@@ -449,30 +488,30 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
   if (action === 'extract_preset') {
     const label = String(body.label ?? '').trim();
     if (!label) throw new Error('请填写预设名称');
-    const active = clip.rows27.filter((_, i) => clip.voicedGate[i] > 0.5);
-    const pool = active.length ? active : clip.rows27;
-    const avg = (col: number) => pool.reduce((s, r) => s + r[col], 0) / Math.max(1, pool.length);
-    const src9 = [
-      Number(avg(18).toFixed(1)),
-      Number(avg(19).toFixed(3)),
-      Number(avg(20).toFixed(3)),
-      Number(avg(21).toFixed(3)),
-      Number(avg(22).toFixed(3)),
-      Number(avg(23).toFixed(3)),
-      Number(avg(24).toFixed(3)),
-      Number(avg(25).toFixed(1)),
-      Number(avg(26).toFixed(1)),
-    ];
+    const voicedPool = clip.m33Rows.filter((_, i) => clip.voicedGate[i] > 0.5);
+    const speechPool = clip.m33Rows.filter((_, i) => clip.speechGate[i] > 0.5);
+    const rawPool = voicedPool.length >= 3 ? voicedPool : speechPool.length >= 3 ? speechPool : clip.m33Rows;
+    // Steady-state middle 40% median (mirrors engine/m33_voice_morph.py:701-743)
+    const trim = Math.floor(rawPool.length * 0.3);
+    const steady = rawPool.length >= 5 ? rawPool.slice(trim, rawPool.length - trim) : rawPool;
+    const medianCol = (col: number) => {
+      const vals = steady.map((r) => r[col]).filter(Number.isFinite).sort((a, b) => a - b);
+      if (!vals.length) return 0;
+      const mid = Math.floor(vals.length / 2);
+      return vals.length % 2 === 1 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+    };
+    const src14 = SOURCE14_M33_INDICES.map((col, idx) =>
+      Number(medianCol(col).toFixed(idx === 0 || idx === 6 || idx === 12 ? 1 : 3)));
     const item: MixerPreset = {
       id: crypto.randomUUID(),
       label,
-      desc: '从当前录音稳态帧提取的自定义声源预设',
+      desc: '从当前录音稳态帧提取的自定义 M33 14 维声源预设',
       f0_shift_semitones: 0,
       default_f0_coupling: false,
-      is_voiceless_target: false,
+      is_voiceless_target: src14[5] < 0.15,
       builtin: false,
-      source9_phys_pa: src9,
-      source14_phys_pa: legacySource9PaToSource14Pa(src9),
+      source14_phys_pa: src14,
+      source9_phys_pa: mapSource14ToGlottis9Pa(src14),
     };
     writeCustomPresets([...readCustomPresets(), item]);
     return { ok: true, preset: item } as unknown as T;
@@ -480,13 +519,13 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
 
   if (action === 'render_baseline') {
     const cached = clip.baselineCache.get(audioGain);
-    const baselineB64 = cached ?? (await renderRowsToWavBase64(clip.rows27, clip.wavBase64, audioGain, signal));
+    const baselineB64 = cached ?? (await renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, clip.wavBase64, audioGain, signal));
     clip.baselineCache.set(audioGain, baselineB64);
     return {
       ok: true,
       baseline_audio_base64: baselineB64,
       baseline_rate_hz: 48000,
-      label: 'Tract2Vox-Lite 神经合成',
+      label: 'Tract2Vox-Lite M33 24 kHz 神经合成',
       device_effective: 'cpu',
     } as unknown as T;
   }
@@ -503,46 +542,78 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     const customSrc14 = Array.isArray(body.custom_source14_pa) && body.custom_source14_pa.length === 14
       ? (body.custom_source14_pa as number[])
       : undefined;
-    const targetGlot27 = resolveTargetGlottis27(customSrc14, preset);
+    const targetSrc14 = resolveTargetSource14Pa(customSrc14, preset);
     const isVoicelessTarget =
-      Boolean(body.is_voiceless_target ?? preset?.is_voiceless_target) || targetGlot27[5] < 0.08;
-    const rawW = sampleCurve(body.knots as MorphKnot[] | undefined, clip.rows27.length, interp, smoothMs);
-    const effectiveW = rawW.map((w, i) => (gate && !isVoicelessTarget ? w * clip.voicedGate[i] : w * clip.speechGate[i]));
+      Boolean(body.is_voiceless_target ?? preset?.is_voiceless_target) || targetSrc14[5] < 0.08;
+    const rawW = sampleCurve(body.knots as MorphKnot[] | undefined, clip.m33Rows.length, interp, smoothMs);
+    const effectiveW = rawW.map((w, i) => (!gate ? w : isVoicelessTarget ? w * clip.speechGate[i] : w * clip.voicedGate[i]));
 
     const shiftSt = typeof body.f0_shift_semitones === 'number' ? body.f0_shift_semitones : (preset?.f0_shift_semitones ?? 0);
     const targetHz = typeof body.f0_target_hz === 'number' ? body.f0_target_hz : preset?.f0_target_hz ?? null;
     const targetSt = targetHz && clip.medianF0Hz > 20 ? 12 * Math.log2(targetHz / clip.medianF0Hz) : shiftSt;
+    const larynxHyDelta = !customSrc14
+      ? (presetId === 'raised_larynx' ? 0.25 : presetId === 'lowered_larynx' ? -0.25 : 0)
+      : 0;
+    const creakIrreg = Number(body.creak_irregularity ?? 0.30);
 
     const modalPr = 1072.0;
-    const targetPr = targetGlot27[0];
+    const targetPr = targetSrc14[0];
     const prModRatio = customSrc14 ? 0.85 : 0.65;
-    const morphed = clip.rows27.map((r, i) => {
-      const next = [...r];
+    let morphedM33 = clip.m33Rows.map((r) => r.slice());
+    let morphedF0 = Float32Array.from(clip.m33F0);
+    const morphedVoiced = clip.m33Voiced.slice();
+    const creakMask = new Array<boolean>(clip.m33Rows.length).fill(false);
+    let hasCreak = false;
+
+    for (let i = 0; i < morphedM33.length; i++) {
+      const r = clip.m33Rows[i];
+      const next = morphedM33[i];
       const w = effectiveW[i];
-      // Multiplicative PR scaling mirrors m33_voice_morph.py and guarantees zero pressure leak into silent frames.
-      if (r[18] > 5.0) {
+      if (r[20] > 5.0) {
         if (targetPr <= 120.0) {
           const blendPr = w * prModRatio;
-          next[18] = Math.max(0, Math.min(1600, (1 - blendPr) * r[18] + blendPr * targetPr));
+          next[20] = Math.max(0, Math.min(1600, (1 - blendPr) * r[20] + blendPr * targetPr));
         } else {
           const prRatio = Math.max(0.15, Math.min(1.85, targetPr / modalPr));
           const prScale = 1.0 + w * (prRatio - 1.0) * prModRatio;
-          next[18] = Math.max(0, Math.min(1600, r[18] * prScale));
+          next[20] = Math.max(0, Math.min(1600, r[20] * prScale));
         }
       }
-      for (let k = 1; k < 9; k++) {
-        next[18 + k] = r[18 + k] + (targetGlot27[k] - r[18 + k]) * w;
+      // Blend remaining 12 source dims (21..32) + LH (19)
+      for (let k = 1; k < 14; k++) {
+        const col = SOURCE14_M33_INDICES[k];
+        const blended = r[col] + (targetSrc14[k] - r[col]) * w;
+        next[col] = Math.max(M33_MIN[col], Math.min(M33_MAX[col], blended));
+      }
+      if (larynxHyDelta !== 0 && r[20] > 5.0) {
+        next[1] = Math.max(M33_MIN[1], Math.min(M33_MAX[1], r[1] + larynxHyDelta * w));
+      }
+      if (targetSrc14[5] <= 0 && w > 1e-4) {
+        const wShut = Math.min(1.0, w / 0.35);
+        morphedVoiced[i] = Math.max(0, morphedVoiced[i] * (1.0 - wShut));
+        next[25] = Math.max(M33_MIN[25], Math.min(M33_MAX[25], r[25] + (targetSrc14[5] - r[25]) * wShut));
+      } else if (isVoicelessTarget && w > 0.05) {
+        morphedVoiced[i] = Math.max(0, morphedVoiced[i] * (1 - w));
       }
       const f0W = gate ? rawW[i] * clip.voicedGate[i] : rawW[i];
-      if (f0Coupling && Math.abs(targetSt) > 1e-3 && f0W > 1e-4 && r[17] > 1.0) {
-        next[17] = Math.max(25, Math.min(1200, r[17] * 2 ** ((targetSt * f0W) / 12)));
+      if (f0Coupling && Math.abs(targetSt) > 1e-3 && f0W > 1e-4 && clip.m33F0[i] > 1.0) {
+        morphedF0[i] = Math.max(20, Math.min(1200, clip.m33F0[i] * 2 ** ((targetSt * f0W) / 12)));
       }
-      return next;
-    });
+      if (!customSrc14 && creakIrreg > 1e-4 && w > 0.08 && next[27] > 0.08 && next[20] > 30) {
+        creakMask[i] = true;
+        hasCreak = true;
+      }
+    }
+
+    if (hasCreak) {
+      const modded = applyCreakIrregularityToM33(morphedM33, morphedF0, morphedVoiced, creakMask, 50.0);
+      morphedM33 = modded.m33Phys;
+      morphedF0 = modded.f0Hz;
+    }
 
     const [audioB64, baselineB64] = await Promise.all([
-      renderRowsToWavBase64(morphed, clip.wavBase64, audioGain, signal),
-      clip.baselineCache.get(audioGain) ?? renderRowsToWavBase64(clip.rows27, clip.wavBase64, audioGain, signal),
+      renderM33ToWavBase64(morphedM33, Array.from(morphedF0), morphedVoiced, clip.wavBase64, audioGain, signal),
+      clip.baselineCache.get(audioGain) ?? renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, clip.wavBase64, audioGain, signal),
     ]);
     clip.baselineCache.set(audioGain, baselineB64);
 
@@ -566,21 +637,22 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     const anchors = body.anchors as readonly { t_a: number; t_b: number }[] | undefined;
     const curves = (body.curves ?? {}) as Record<string, MorphKnot[] | undefined>;
     const deltaGroups = new Set(Array.isArray(body.delta_groups) ? (body.delta_groups as string[]) : []);
-    const activeGroups = Object.keys(curves).filter((g) => g in GROUP_ROW_INDICES);
+    const activeGroups = Object.keys(curves).filter((g) => g in GROUP_M33_INDICES);
     const sampled: Record<string, number[]> = {};
     for (const g of [...activeGroups, 'speaker']) {
-      if (curves[g]) sampled[g] = sampleCurve(curves[g], clip.rows27.length, interp, smoothMs);
+      if (curves[g]) sampled[g] = sampleCurve(curves[g], clip.m33Rows.length, interp, smoothMs);
     }
 
-    const activeRowsB = clipB.rows27.filter((r) => r[18] > 120);
-    const refPoolB = activeRowsB.length ? activeRowsB : clipB.rows27;
-    const medianOf = (rows: number[][], col: number): number => {
-      const vals = rows.map((r) => r[col]).filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
-      if (!vals.length) return 0;
-      const mid = Math.floor(vals.length / 2);
-      return vals.length % 2 === 1 ? vals[mid] : (vals[mid - 1] + vals[mid]) / 2;
+    const activeIndicesB = clipB.m33Rows.map((r, idx) => (r[20] > 120 ? idx : -1)).filter((idx) => idx >= 0);
+    const refIdxPoolB = activeIndicesB.length ? activeIndicesB : clipB.m33Rows.map((_, idx) => idx);
+    const medianOf = (vals: number[]): number => {
+      const sorted = vals.filter((v) => Number.isFinite(v)).sort((a, b) => a - b);
+      if (!sorted.length) return 0;
+      const mid = Math.floor(sorted.length / 2);
+      return sorted.length % 2 === 1 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
     };
-    const bRef = Array.from({ length: 27 }, (_, col) => medianOf(refPoolB, col));
+    const bRef = Array.from({ length: M33_WIDTH }, (_, col) => medianOf(refIdxPoolB.map((idx) => clipB.m33Rows[idx][col])));
+    const bRefF0 = medianOf(refIdxPoolB.map((idx) => clipB.m33F0[idx]));
 
     const VOICE_ONLY_GROUPS = new Set(['glottis', 'f0_pr']);
     let dualF0ShiftSt = 0;
@@ -591,46 +663,49 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     if (dualF0RefCurve && clip.medianF0Hz > 20 && clipB.medianF0Hz > 20) {
       dualF0ShiftSt = Math.max(-12, Math.min(12, 12 * Math.log2(clipB.medianF0Hz / clip.medianF0Hz)));
     }
-    const morphed = clip.rows27.map((rA, i) => {
+    const morphedF0 = clip.m33F0.slice();
+    const morphedVoiced = clip.m33Voiced.slice();
+    const morphedM33 = clip.m33Rows.map((rA, i) => {
       const next = [...rA];
       const tA = (i + 0.5) / 50;
-      const j = warpFrameIndex(tA, clip.durSec, clipB.durSec, anchors, clipB.rows27.length);
-      const rB = clipB.rows27[j];
+      const j = warpFrameIndex(tA, clip.durSec, clipB.durSec, anchors, clipB.m33Rows.length);
+      const rB = clipB.m33Rows[j];
       for (const g of activeGroups) {
         const wRaw = sampled[g]?.[i] ?? 0;
         const groupGate = VOICE_ONLY_GROUPS.has(g) ? clip.voicedGate[i] : clip.speechGate[i];
         const w = gate ? wRaw * groupGate : wRaw;
+        if (w <= 1e-6) continue;
         const isDelta = deltaGroups.has(g);
-        for (const col of GROUP_ROW_INDICES[g]) {
-          if (col === 18 && rA[18] <= 5.0) continue;
-          if (col === 17) {
-            if (rA[17] <= 1.0 || rB[17] <= 1.0) continue;
-            if (isDelta) {
-              const rawTarget = rA[17] + (rB[17] - bRef[17]);
-              const targetVal = Math.max(20, Math.min(1200, rawTarget));
-              next[17] = rA[17] + (targetVal - rA[17]) * w;
-            } else {
-              const logBlend = (1 - w) * Math.log(rA[17]) + w * Math.log(rB[17]);
-              next[17] = Math.max(20, Math.min(1200, Math.exp(logBlend)));
-            }
-            continue;
+        if (g === 'f0_pr' && morphedF0[i] > 1.0 && clipB.m33F0[j] > 1.0) {
+          if (isDelta) {
+            const rawTarget = morphedF0[i] + (clipB.m33F0[j] - bRefF0);
+            const targetVal = Math.max(20, Math.min(1200, rawTarget));
+            morphedF0[i] = morphedF0[i] + (targetVal - morphedF0[i]) * w;
+          } else {
+            const logBlend = (1 - w) * Math.log(morphedF0[i]) + w * Math.log(clipB.m33F0[j]);
+            morphedF0[i] = Math.max(20, Math.min(1200, Math.exp(logBlend)));
           }
-          const [lo, hi] = M27_LIMITS[col];
-          const rawTarget = isDelta ? rA[col] + (rB[col] - bRef[col]) : rB[col];
+        }
+        if (g === 'glottis') {
+          morphedVoiced[i] = morphedVoiced[i] + (clipB.m33Voiced[j] - morphedVoiced[i]) * w;
+        }
+        for (const col of GROUP_M33_INDICES[g]) {
+          if (col === 20 && rA[20] <= 5.0) continue;
+          const lo = M33_MIN[col];
+          const hi = M33_MAX[col];
+          const rawTarget = isDelta ? next[col] + (rB[col] - bRef[col]) : rB[col];
           const targetVal = isDelta ? Math.max(lo, Math.min(hi, rawTarget)) : rawTarget;
-          next[col] = rA[col] + (targetVal - rA[col]) * w;
+          next[col] = Math.max(lo, Math.min(hi, next[col] + (targetVal - next[col]) * w));
         }
       }
-      if (dualF0RefCurve && Math.abs(dualF0ShiftSt) > 1e-3 && next[17] > 1.0) {
+      if (next[25] <= 0.05) {
+        morphedVoiced[i] = Math.min(morphedVoiced[i], Math.max(0, next[25] / 0.05));
+      }
+      if (dualF0RefCurve && Math.abs(dualF0ShiftSt) > 1e-3 && morphedF0[i] > 1.0) {
         const f0W = gate ? dualF0RefCurve[i] * clip.voicedGate[i] : dualF0RefCurve[i];
         if (f0W > 1e-4) {
-          next[17] = Math.max(20, Math.min(1200, next[17] * 2 ** ((dualF0ShiftSt * f0W) / 12)));
+          morphedF0[i] = Math.max(20, Math.min(1200, morphedF0[i] * 2 ** ((dualF0ShiftSt * f0W) / 12)));
         }
-      }
-      if (deltaGroups.has('larynx')) {
-        // Keep H(x,y) within bounds
-        next[0] = Math.max(0, Math.min(1, next[0]));
-        next[1] = Math.max(-6, Math.min(-3.5, next[1]));
       }
       return next;
     });
@@ -639,16 +714,16 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     const meanSpkW = spkCurve?.length ? spkCurve.reduce((s, v) => s + v, 0) / spkCurve.length : 0;
     const spkWav = meanSpkW >= 0.5 ? clipB.wavBase64 : clip.wavBase64;
     const [audioB64, baselineB64] = await Promise.all([
-      renderRowsToWavBase64(morphed, spkWav, audioGain, signal),
-      clip.baselineCache.get(audioGain) ?? renderRowsToWavBase64(clip.rows27, clip.wavBase64, audioGain, signal),
+      renderM33ToWavBase64(morphedM33, morphedF0, morphedVoiced, spkWav, audioGain, signal),
+      clip.baselineCache.get(audioGain) ?? renderM33ToWavBase64(clip.m33Rows, clip.m33F0, clip.m33Voiced, clip.wavBase64, audioGain, signal),
     ]);
     clip.baselineCache.set(audioGain, baselineB64);
 
     const alignInfo: MixerAlignInfo = {
       mode: anchors?.length ? 'textgrid' : 'linear',
       num_anchors: anchors?.length ?? 0,
-      frames_a: clip.rows27.length,
-      frames_b: clipB.rows27.length,
+      frames_a: clip.m33Rows.length,
+      frames_b: clipB.m33Rows.length,
     };
     const out: MixerRender = {
       audio_base64: audioB64,

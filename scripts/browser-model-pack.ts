@@ -26,16 +26,27 @@ export function browserModelPack(root: string, local: boolean): Plugin {
   }
   if (local) {
     const bundle = 'engine/model_bundle/';
-    const batch = '.cache/custom-models/batch2_v4/';
-    const webLock: Record<string, { extension: string; sha256: string }> =
-      JSON.parse(readFileSync(resolve(root, 'assets/web-synthesis/inputs.lock.json'), 'utf8'));
-    add('IPA2Tract-Lite', batch + 'ipa2tract_lite_v4_32d_fp16s.onnx', webLock['IPA2Tract-Lite'].sha256);
-    add('Text2Prosody-Lite', batch + 'text2prosody_lite_v4_32d_fp16s.onnx', webLock['Text2Prosody-Lite'].sha256);
-    add('Tract2Area-Proxy', 'assets/web-synthesis/Tract2Area-Proxy.onnx', webLock['Tract2Area-Proxy'].sha256);
+    const models = bundle + 'models/';
+    add('IPA2Tract-Lite', models + 'IPA2Tract-Lite/ipa2tract_lite.onnx', lock.onnx_models[models + 'IPA2Tract-Lite/ipa2tract_lite.onnx'].sha256);
+    add('Text2Prosody-Lite', models + 'Text2Prosody-Lite/text2prosody_lite.onnx', lock.onnx_models[models + 'Text2Prosody-Lite/text2prosody_lite.onnx'].sha256);
+    add('Tract2Area-Proxy', models + 'IPA2Tract-Lite/tract2area_proxy.onnx', lock.onnx_models[models + 'IPA2Tract-Lite/tract2area_proxy.onnx'].sha256);
+    add('Tract2Vox-Lite', models + 'Tract2Vox-Lite/tract2vox_lite.onnx', lock.onnx_models[models + 'Tract2Vox-Lite/tract2vox_lite.onnx'].sha256);
+    add('Vox2Spk-Lite', models + 'Vox2Spk-Lite/vox2spk_lite.onnx', lock.onnx_models[models + 'Vox2Spk-Lite/vox2spk_lite.onnx'].sha256);
+    add('Vox2Tract-Lite', models + 'Vox2Tract-Lite/vox2tract_lite.onnx', lock.onnx_models[models + 'Vox2Tract-Lite/vox2tract_lite.onnx'].sha256);
+    add('Vox2Align-Lite', models + 'Vox2Align-Lite/vox2align_lite_v2.onnx', lock.onnx_models[models + 'Vox2Align-Lite/vox2align_lite_v2.onnx'].sha256);
     add('DPDFNet', bundle + 'ptb/resources/neural/dpdfnet2_48khz_hr.onnx', lock.onnx_models[bundle + 'ptb/resources/neural/dpdfnet2_48khz_hr.onnx'].sha256);
-    add('Tract2Vox-Lite', batch + 'tract2vox_large_v2_1_web_fp16s.onnx', webLock['Tract2Vox-Lite'].sha256);
-    const canonical = batch + 'canonical_ipa_poses_narrow.json';
-    add('canonical-ipa-poses-narrow', canonical, webLock['canonical-ipa-poses-narrow'].sha256, 'json');
+    const canonical = models + 'IPA2Tract-Lite/canonical_m33_poses_narrow.json';
+    add('canonical-m33-poses-narrow', canonical, lock.model_assets[canonical].sha256, 'json');
+    const refBankPath = models + 'IPA2Tract-Lite/ref_dynamic_m33_bank.json';
+    const refBankRaw = readFileSync(resolve(root, refBankPath));
+    if (hash(refBankRaw) !== lock.model_assets[refBankPath].sha256) {
+      throw new Error('网页模型资源与锁定版本不符：ref-dynamic-m33-bank');
+    }
+    addBytes('ref-dynamic-m33-bank', gzipSync(refBankRaw), 'vfpack');
+    const alignVocab = models + 'Vox2Align-Lite/vox2align_m33_vocab.json';
+    add('vox2align-m33-vocab', alignVocab, lock.model_assets[alignVocab].sha256, 'json');
+    const nsfParams = models + 'Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json';
+    add('tract2vox-m33-nsf-params', nsfParams, lock.model_assets[nsfParams].sha256, 'json');
     const projectPython = resolve(root, process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python');
     const configuredPython = process.env.VOCALCUT_PYTHON || (existsSync(projectPython) ? projectPython : undefined);
     const useWindowsLauncher = process.platform === 'win32' && !configuredPython;
@@ -46,7 +57,6 @@ export function browserModelPack(root: string, local: boolean): Plugin {
       throw new Error('网页默认 IPA 构型导出失败：' + (poses.error?.message ?? poses.stderr.toString('utf8')));
     }
     addBytes('default-ipa-poses', gzipSync(poses.stdout), 'vfpack');
-    add('tract2vox-noise', '.cache/tract2vox-noise.f32', '4c19a0d1d7fb513f2ef84f6bee72112420d13d75c991c29145f32777100c5bac', 'f32');
     const lexiconRoot = bundle + 'packages/kf_ipa_synth/';
     const lexiconCompiler = 'scripts/compile-browser-lexicon.py';
     const sources = {
@@ -88,6 +98,10 @@ export function browserModelPack(root: string, local: boolean): Plugin {
     }
     const profile = bundle + 'speakers/jingjing-lecture.spk.json';
     add('synthesis-preview-embedding', profile, hash(readFileSync(resolve(root, profile))), 'json');
+    const femaleProfile = bundle + 'speakers/default-female.spk.json';
+    if (existsSync(resolve(root, femaleProfile))) {
+      add('synthesis-female-embedding', femaleProfile, hash(readFileSync(resolve(root, femaleProfile))), 'json');
+    }
   } else {
     const directory = 'assets/web-synthesis/';
     const entries: Record<string, { extension: string; sha256: string }> =

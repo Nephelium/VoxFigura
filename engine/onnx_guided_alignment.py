@@ -976,8 +976,12 @@ def decode_browser_joint(wave, text, lang, frame_logits, ctc_logits, boundary_lo
     edges = [0, *changes.tolist(), len(speech)]
     speech_spans = [(a * 0.02, b * 0.02, 'speech' if speech[a] >= 0.42 else 'sil')
                     for a, b in zip(edges, edges[1:])]
+    is_m33 = int(frame_logits.shape[-1]) > len(ALIGN_VOCAB_V2)
     return {'alignment': {
-        'mode': 'guided', 'model': 'Vox2Tract-Lite', 'model_version': 'joint-v4', 'model_step': 10000,
+        'mode': 'guided',
+        'model': 'Vox2Align-Lite v2' if is_m33 else 'Vox2Tract-Lite',
+        'model_version': 'm33' if is_m33 else 'joint-v4',
+        'model_step': None if is_m33 else 10000,
         'phones': phones, 'syllables': syllables, 'align_score': round(score, 3),
         'textgrid': _export_praat_textgrid(len(speech) * 0.02, syllables, phones, speech_spans=speech_spans,
                                           english_word_spans=words),

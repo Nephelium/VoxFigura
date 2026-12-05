@@ -1,96 +1,35 @@
 import { browserSession, Tensor } from './browser-onnx';
-import { denormalizedBrowserM27, M27_REST_PA, M27_WIDTH } from './browser-m27';
+import { M27_REST_PA, M27_WIDTH } from './browser-m27';
+import { denormalizeM33Row, m33PhysToM27PaRow, M33_WIDTH, REST_M33_PHYS } from './browser-m33';
 import { decodeJointTractGuide, type GuidedTractResult, type JointTractLogits, type TractGuide } from './browser-guided-m27';
-import { ANALYSIS_HOP_SAMPLES, ANALYSIS_SAMPLE_RATE_HZ, tractFrontends50Hz } from './browser-analysis-frontends';
+import {
+  ANALYSIS_HOP_SAMPLES,
+  computeM33PitchCues,
+  extractM33Acoustic165,
+} from './browser-analysis-frontends';
 
 const HOP = ANALYSIS_HOP_SAMPLES;
-const RATE = ANALYSIS_SAMPLE_RATE_HZ;
-const CONTEXT_FRAMES = 20;
-const MAX_CHUNK_FRAMES = 240;
-const MIN_CHUNK_FRAMES = 80;
+const TRACT_CHUNK_FRAMES = 200;
+const TRACT_OVERLAP = 20;
+const ALIGN_CHUNK_FRAMES = 480;
+const ALIGN_OVERLAP = 25;
 
+const ALIGN_LANG_ID: Readonly<Record<string, number>> = {
+  auto: 0, auto_ipa: 0, ipa: 0, zh: 1, en: 2, ja: 3, ko: 4,
+  fa: 5, ar: 6, world: 7, singing_zh: 8, singing_en: 9,
+};
 
 export interface TractAnalysis extends GuidedTractResult {
   values: Float32Array;
+  m33Values: Float32Array;
+  m33F0: Float32Array;
+  m33Voiced: Float32Array;
   speechMask: Float32Array;
   frames: number;
 }
 
 function clamp(value: number, lower: number, upper: number): number {
   return Math.max(lower, Math.min(upper, value));
-}
-
-function percentile(sorted: Float64Array, p: number): number {
-  const index = p * (sorted.length - 1);
-  const a = sorted[Math.floor(index)];
-  const b = sorted[Math.ceil(index)];
-  return a + (b - a) * (index % 1);
-}
-
-function alignmentFrame(sample: number): number {
-  const index = sample / HOP;
-  const lower = Math.floor(index);
-  return index - lower === 0.5 && lower % 2 === 0 ? lower : Math.round(index);
-}
-
-// Match engine/onnx_frontends.py::plan_silence_chunks at the reconstruction
-// settings (1.6–4.8 s with a 3.8 s target and at least 100 ms of silence).
-function planChunks(samples: Float32Array): Array<[number, number]> {
-  const frames = samples.length / HOP;
-  if (frames <= MAX_CHUNK_FRAMES) return [[0, frames]];
-  const integrated = new Float64Array(samples.length + 1);
-  for (let i = 0; i < samples.length; i++) integrated[i + 1] = integrated[i] + samples[i] ** 2;
-  const window = 400;
-  const step = 160;
-  const count = 1 + Math.floor((samples.length - window) / step);
-  const db = Float64Array.from({ length: count }, (_, i) => {
-    const start = i * step;
-    return 20 * Math.log10(Math.sqrt(Math.max(0, integrated[start + window] - integrated[start]) / window) + 1e-8);
-  });
-  const sorted = db.slice().sort();
-  const silenceThreshold = clamp(Math.min(percentile(sorted, 0.85) - 18, Math.max(percentile(sorted, 0.10) + 8, -42)), -55, -24);
-  const pauses: Array<{ first: number; last: number; minimum: number }> = [];
-  for (let i = 0; i < db.length;) {
-    if (db[i] > silenceThreshold) { i++; continue; }
-    const start = i;
-    let minimum = db[i];
-    while (i < db.length && db[i] <= silenceThreshold) minimum = Math.min(minimum, db[i++]);
-    if (i - start >= 10) pauses.push({ first: start * step, last: (i - 1) * step + window, minimum });
-  }
-  const chunks: Array<[number, number]> = [];
-  let cursor = 0;
-  while (frames - cursor > MAX_CHUNK_FRAMES) {
-    const remaining = frames - cursor;
-    const low = cursor + MIN_CHUNK_FRAMES;
-    let high = cursor + MAX_CHUNK_FRAMES;
-    let targetSec = 3.8;
-    if (frames - high < 75 && remaining <= 1.5 * MAX_CHUNK_FRAMES) {
-      const tailFloor = Math.min(high, frames - 75);
-      if (tailFloor >= low) { high = tailFloor; targetSec = Math.max(1.6, remaining * 0.01); }
-    }
-    let score = -Infinity;
-    let split: number | undefined;
-    for (const pause of pauses) {
-      const mid = 0.5 * (pause.first + pause.last);
-      if (mid < low * HOP || mid > high * HOP) continue;
-      const rank = 1.5 * (pause.last - pause.first) / RATE
-        - 0.35 * Math.abs((mid - cursor * HOP) / RATE - targetSec) - 0.03 * pause.minimum;
-      if (rank > score) { score = rank; split = clamp(alignmentFrame(mid), low, high); }
-    }
-    if (split === undefined) {
-      let minimum = Infinity;
-      for (let i = low; i <= high; i++) {
-        const sample = i * HOP;
-        const sum = integrated[sample + 200] - integrated[sample - 200];
-        if (sum < minimum) { minimum = sum; split = i; }
-      }
-    }
-    const next = split ?? high;
-    chunks.push([cursor, next]);
-    cursor = next;
-  }
-  chunks.push([cursor, frames]);
-  return chunks;
 }
 
 function quietSpeechMask(samples: Float32Array, frames: number): Float32Array {
@@ -111,8 +50,55 @@ function quietSpeechMask(samples: Float32Array, frames: number): Float32Array {
   return mask;
 }
 
-const log40 = Math.log(40);
-const logRange = Math.log(600) - log40;
+async function runVox2AlignM33(
+  acoustic165: Float32Array,
+  pitch4: Float32Array,
+  frames: number,
+  lang: string,
+  checkpoint: () => void,
+): Promise<JointTractLogits> {
+  const session = await browserSession('Vox2Align-Lite');
+  const langIdVal = ALIGN_LANG_ID[(lang || 'auto').trim().toLowerCase()] ?? 0;
+  const lid = BigInt64Array.from([BigInt(langIdVal)]);
+  const outNames = ['phone_frame_logits', 'phone_ctc_logits', 'bnd_logits', 'speech_logit'] as const;
+
+  let logits: JointTractLogits | undefined;
+  let pos = 0;
+  while (pos < frames) {
+    await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    checkpoint();
+    const c0 = Math.max(0, pos - ALIGN_OVERLAP);
+    const c1 = Math.min(frames, pos + ALIGN_CHUNK_FRAMES);
+    const cLen = c1 - c0;
+    const feeds = {
+      acoustic_165: new Tensor('float32', acoustic165.slice(c0 * 165, c1 * 165), [1, cLen, 165]),
+      pitch_4: new Tensor('float32', pitch4.slice(c0 * 4, c1 * 4), [1, cLen, 4]),
+      lang_id: new Tensor('int64', lid, [1]),
+    };
+    const res = await session.run(feeds, [...outNames])
+      .finally(() => Object.values(feeds).forEach((t) => t.dispose()));
+    try {
+      const frameWidth = res.phone_frame_logits.size / cLen;
+      const ctcWidth = res.phone_ctc_logits.size / cLen;
+      logits ??= {
+        frame: new Float32Array(frames * frameWidth),
+        ctc: new Float32Array(frames * ctcWidth),
+        boundary: new Float32Array(frames * 2),
+        speech: new Float32Array(frames),
+      };
+      const sOff = pos - c0;
+      const keepLen = c1 - pos;
+      logits.frame.set((res.phone_frame_logits.data as Float32Array).subarray(sOff * frameWidth, (sOff + keepLen) * frameWidth), pos * frameWidth);
+      logits.ctc.set((res.phone_ctc_logits.data as Float32Array).subarray(sOff * ctcWidth, (sOff + keepLen) * ctcWidth), pos * ctcWidth);
+      logits.boundary.set((res.bnd_logits.data as Float32Array).subarray(sOff * 2, (sOff + keepLen) * 2), pos * 2);
+      logits.speech.set((res.speech_logit.data as Float32Array).subarray(sOff, sOff + keepLen), pos);
+    } finally {
+      Object.values(res).forEach((t) => t.dispose());
+    }
+    pos = c1;
+  }
+  return logits!;
+}
 
 export async function analyzeTract50Hz(
   samples: Float32Array,
@@ -120,81 +106,93 @@ export async function analyzeTract50Hz(
   applyMask: boolean,
   checkpoint: () => void,
   guide?: TractGuide,
+  rawHz?: Float32Array,
+  voicedMask?: Uint8Array,
 ): Promise<TractAnalysis> {
   if (!samples.every(Number.isFinite)) throw new Error('Vox2Tract-Lite 需要有限单声道波形');
   const frames = Math.floor(samples.length / HOP);
   if (frames !== interpolatedHz.length || !interpolatedHz.every((hz) => Number.isFinite(hz) && hz > 0)) {
     throw new Error('Vox2Tract-Lite 的基频与录音帧数不一致');
   }
-  const f0 = interpolatedHz.map((hz) => 2 * (Math.log(hz) - log40) / logRange - 1);
-  const session = await browserSession('Vox2Tract-Lite');
-  const values = new Float32Array(frames * M27_WIDTH);
-  let logits: JointTractLogits | undefined;
-  const outputs = ['tract17', 'pr1', 'glot8'];
-  if (guide) {
-    outputs.push('phone_frame_logits', 'phone_ctc_logits', 'boundary_logits', 'speech_mask_logit');
-    if (!outputs.every((name) => session.outputNames.includes(name))) {
-      throw new Error('Vox2Tract-Lite 当前权重缺少联合对齐输出');
-    }
+
+  const m33F0 = new Float32Array(frames);
+  const m33Voiced = new Float32Array(frames);
+  for (let i = 0; i < frames; i++) {
+    const isV = voicedMask ? voicedMask[i] > 0 : true;
+    m33Voiced[i] = isV ? 1.0 : 0.0;
+    m33F0[i] = isV && rawHz && rawHz[i] > 1.0 ? rawHz[i] : interpolatedHz[i];
   }
-  const speechMask = new Float32Array(frames);
-  const smooth = [1 / 12, 1 / 4, 1 / 3, 1 / 4, 1 / 12];
-  for (const [first, end] of planChunks(samples)) {
+
+  const { acoustic165 } = extractM33Acoustic165(samples);
+  const pitch4 = computeM33PitchCues(samples, m33F0, m33Voiced);
+
+  const session = await browserSession('Vox2Tract-Lite');
+  const m33NormFull = new Float32Array(frames * M33_WIDTH);
+
+  let pos = 0;
+  while (pos < frames) {
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
     checkpoint();
-    const ctxFirst = Math.max(0, first - CONTEXT_FRAMES);
-    const ctxEnd = Math.min(frames, end + CONTEXT_FRAMES);
-    const { frames: chunkFrames, melFeatures, vqCues } = tractFrontends50Hz(samples.subarray(ctxFirst * HOP, ctxEnd * HOP));
-    const models = {
-      mel_feats: new Tensor('float32', melFeatures, [1, chunkFrames, 163]),
-      vq_cues: new Tensor('float32', vqCues, [1, chunkFrames, 3]),
-      f0_norm: new Tensor('float32', f0.subarray(ctxFirst, ctxEnd), [1, chunkFrames]),
+    const c0 = Math.max(0, pos - TRACT_OVERLAP);
+    const c1 = Math.min(frames, pos + TRACT_CHUNK_FRAMES);
+    const cLen = c1 - c0;
+    const feeds = {
+      acoustic_165: new Tensor('float32', acoustic165.slice(c0 * 165, c1 * 165), [1, cLen, 165]),
+      pitch_4: new Tensor('float32', pitch4.slice(c0 * 4, c1 * 4), [1, cLen, 4]),
     };
-    const result = await session.run(models, outputs)
-      .finally(() => Object.values(models).forEach((tensor) => tensor.dispose()));
+    const res = await session.run(feeds, ['m33_norm'])
+      .finally(() => Object.values(feeds).forEach((t) => t.dispose()));
     try {
-      const tract = result.tract17.data as Float32Array;
-      const pressure = result.pr1.data as Float32Array;
-      const glottis = result.glot8.data as Float32Array;
-      if (guide) {
-        const frameWidth = result.phone_frame_logits.size / chunkFrames;
-        const ctcWidth = result.phone_ctc_logits.size / chunkFrames;
-        logits ??= {
-          frame: new Float32Array(frames * frameWidth), ctc: new Float32Array(frames * ctcWidth),
-          boundary: new Float32Array(frames * 2), speech: new Float32Array(frames),
-        };
-        for (const [key, name, width] of [
-          ['frame', 'phone_frame_logits', frameWidth], ['ctc', 'phone_ctc_logits', ctcWidth],
-          ['boundary', 'boundary_logits', 2], ['speech', 'speech_mask_logit', 1],
-        ] as const) {
-          const part = result[name].data as Float32Array;
-          logits[key].set(part.subarray((first - ctxFirst) * width, (end - ctxFirst) * width), first * width);
-        }
-      }
-      for (let i = first; i < end; i++) {
-        const local = i - ctxFirst;
-        const physical = denormalizedBrowserM27([
-          ...tract.subarray(local * 17, (local + 1) * 17), f0[i], pressure[local],
-          ...glottis.subarray(local * 8, (local + 1) * 8),
-        ]);
-        values.set(physical, i * M27_WIDTH);
-      }
-    } finally { Object.values(result).forEach((tensor) => tensor.dispose()); }
+      const m33Chunk = res.m33_norm.data as Float32Array;
+      const sOff = pos - c0;
+      const keepLen = c1 - pos;
+      m33NormFull.set(m33Chunk.subarray(sOff * M33_WIDTH, (sOff + keepLen) * M33_WIDTH), pos * M33_WIDTH);
+    } finally {
+      Object.values(res).forEach((t) => t.dispose());
+    }
+    pos = c1;
   }
-  const speech = logits ? logits.speech.map((value) => 1 / (1 + Math.exp(-clamp(value, -60, 60))))
+
+  const logits = guide
+    ? await runVox2AlignM33(acoustic165, pitch4, frames, guide.lang, checkpoint)
+    : undefined;
+
+  const m33Values = new Float32Array(frames * M33_WIDTH);
+  const values = new Float32Array(frames * M27_WIDTH);
+  for (let i = 0; i < frames; i++) {
+    const phys33 = denormalizeM33Row(m33NormFull, i * M33_WIDTH);
+    m33Values.set(phys33, i * M33_WIDTH);
+    values.set(m33PhysToM27PaRow(phys33, interpolatedHz[i]), i * M27_WIDTH);
+  }
+
+  const speech = logits
+    ? logits.speech.map((value) => 1 / (1 + Math.exp(-clamp(value, -60, 60))))
     : applyMask ? quietSpeechMask(samples, frames) : new Float32Array(frames).fill(1);
   const soft = speech.map((value) => clamp((value - 0.22) / 0.28, 0, 1));
+  const smooth = [1 / 12, 1 / 4, 1 / 3, 1 / 4, 1 / 12];
+  const speechMask = new Float32Array(frames);
+
   for (let i = 0; i < frames; i++) {
     const mask = smooth.reduce((sum, weight, k) => sum + soft[clamp(i + k - 2, 0, frames - 1)] * weight, 0)
       * (speech[i] < 0.15 ? 0.25 : 1);
     speechMask[i] = mask;
-    if (applyMask) for (let channel = 0; channel < M27_WIDTH; channel++) {
-      if (channel === 17) continue;
-      const at = i * M27_WIDTH + channel;
-      values[at] = mask * values[at] + (1 - mask) * M27_REST_PA[channel];
+    if (applyMask) {
+      for (let channel = 0; channel < M33_WIDTH; channel++) {
+        const at = i * M33_WIDTH + channel;
+        m33Values[at] = mask * m33Values[at] + (1 - mask) * REST_M33_PHYS[channel];
+      }
+      if (mask < 0.1) m33Voiced[i] = 0;
+      for (let channel = 0; channel < M27_WIDTH; channel++) {
+        if (channel === 17) continue;
+        const at = i * M27_WIDTH + channel;
+        values[at] = mask * values[at] + (1 - mask) * M27_REST_PA[channel];
+      }
     }
   }
-  if (!values.every(Number.isFinite)) throw new Error('Vox2Tract-Lite 输出含非有限值');
+
+  if (!values.every(Number.isFinite) || !m33Values.every(Number.isFinite)) {
+    throw new Error('Vox2Tract-Lite 输出含非有限值');
+  }
   const guided = guide && logits ? await decodeJointTractGuide(samples, guide, logits, checkpoint) : undefined;
-  return { values, speechMask, frames, ...guided };
+  return { values, m33Values, m33F0, m33Voiced, speechMask, frames, ...guided };
 }

@@ -10,7 +10,7 @@ export interface BrowserPython {
     unlink(path: string): void;
   };
   loadPackage(name: string | string[], options?: { errorCallback: (message: string) => void }): Promise<void>;
-  globals: { set(name: string, value: string): void };
+  globals: { set(name: string, value: string): void; delete(name: string): void };
   runPython(code: string): string;
 }
 

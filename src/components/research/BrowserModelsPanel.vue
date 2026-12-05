@@ -36,10 +36,10 @@ async function download(row: Row) {
     <div class="p-body">
       <p>合成模型在进站后自动准备。其他模型在使用时下载，也可以在这里提前缓存。</p>
       <p class="setting-desc">
-        网页轻量版 <code>Text2Prosody-Lite</code> 训练集包含普通话、英语与无标调窄标 IPA；日语（东京声调词典）、粤语、方言及显式标调 <code>[IPA]</code> 按词典声调、连读变调与规则时长合成。
+        网页版已搭载与桌面端一致的 VoxFigura Core 1.0.0（M33）全套模型，<code>Text2Prosody-Lite</code> 支持普通话、英语、日语（原生东京声调）、韩语、阿拉伯语、波斯语与无标调窄标 IPA（含长音对比）；粤语、方言及显式标调 <code>[IPA]</code> 按词典声调、连读变调与规则时长合成。
       </p>
       <div v-for="row in rows" :key="row.name" class="setting-row">
-        <span>{{ row.name }}</span>
+        <span>{{ row.name === 'Vox2Align-Lite' ? 'Vox2Align-Lite v2' : row.name }}</span>
         <span class="mono">{{ row.size }} MiB</span>
         <button class="btn xs" type="button" :disabled="row.cached || row.loading" @click="download(row)">
           {{ row.cached ? '已缓存' : row.loading ? '下载并校验中…' : '提前下载' }}

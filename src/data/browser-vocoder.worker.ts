@@ -1,18 +1,27 @@
 import { browserSession, Tensor } from './browser-onnx';
-import { browserModelBytes } from './browser-models';
-import { M27_WIDTH, normalizedBrowserM27 } from './browser-m27';
-import { VOCODER_CONTEXT_FRAMES, VOCODER_HOP_16K } from './browser-vocoder-chunks';
+import { browserModelBytes, browserModelCatalog } from './browser-models';
+import { m27PaToM33Phys, M33_WIDTH, normalizeM33Rows } from './browser-m33';
+import {
+  computeExcitationStft100Hz,
+  DEFAULT_M33_V5_NSF_PARAMS,
+  generateV5NoisePack,
+  synthesizeGlottisNsfV4_24k,
+  synthesizeTract2VoxV5Post,
+  V5_N_BINS,
+  type M33V5NsfParams,
+} from './browser-vocoder-v5-dsp';
+import { VOCODER_CONTEXT_FRAMES, VOCODER_HOP_24K } from './browser-vocoder-chunks';
 import type { BrowserArticulationSpan } from './browser-ipa2tract';
 import type { SynthesisWorkerReply } from './browser-synthesis-worker';
 
 const SPEAKER_WIDTH = 512;
-const HOP_16K = VOCODER_HOP_16K;
+const HOP_24K = VOCODER_HOP_24K;
 const EDGE_FRAMES = 4;
 const MAX_CHUNK = 500;
 const HARD_MAX_CHUNK = 600;
 const MIN_CHUNK = 150;
 const MIN_TAIL = 50;
-const MAX_SHIFT = 64;
+const MAX_SHIFT = 96;
 const SILENCE_PA = 1.5;
 
 interface Chunk {
@@ -23,6 +32,9 @@ interface Chunk {
 
 export interface VocoderRequest {
   rows: number[][];
+  m33Rows?: number[][];
+  f0Hz?: Float32Array | number[];
+  voiced?: Float32Array | number[];
   embedding: Float32Array;
   spans: readonly BrowserArticulationSpan[];
   stepHz: number;
@@ -30,14 +42,17 @@ export interface VocoderRequest {
 
 export interface VocoderSliceRequest {
   operation: 'slice';
-  rows: number[][];
+  rows?: number[][];
+  m33Rows: number[][];
+  f0Hz: Float32Array | number[];
+  voiced: Float32Array | number[];
   embedding: Float32Array;
   profile?: 'parallel-chunk';
 }
 
 export type VocoderRenderRequest = VocoderRequest | VocoderSliceRequest | { prepare: true };
 
-let noiseTable: Promise<Float32Array> | undefined;
+let nsfParamsPromise: Promise<M33V5NsfParams> | undefined;
 
 function bestPause(pauses: readonly [number, number][], left: number, right: number, preferred?: number): number {
   let best = -1;
@@ -59,6 +74,7 @@ function roundEven(value: number): number {
 }
 
 function planChunks(controls: readonly number[][], spans: readonly BrowserArticulationSpan[], stepHz: number): Chunk[] {
+  const prCol = controls[0]?.length === M33_WIDTH ? 20 : 18;
   const pauses: [number, number][] = [];
   const silenceSpans: [number, number][] = [];
   const closureCenters: number[] = [];
@@ -77,12 +93,12 @@ function planChunks(controls: readonly number[][], spans: readonly BrowserArticu
   }
   boundaries.sort((a, b) => a - b);
   for (let i = 0; i < controls.length;) {
-    if (controls[i][18] > SILENCE_PA) {
+    if (controls[i][prCol] > SILENCE_PA) {
       i++;
       continue;
     }
     let end = i + 1;
-    while (end < controls.length && controls[end][18] <= SILENCE_PA) end++;
+    while (end < controls.length && controls[end][prCol] <= SILENCE_PA) end++;
     if (end - i >= 4) pauses.push([i, end]);
     i = end;
   }
@@ -115,14 +131,14 @@ function planChunks(controls: readonly number[][], spans: readonly BrowserArticu
         const previous = controls[i - 1];
         let velocity = 0;
         for (let col = 0; col < 17; col++) velocity += Math.abs(current[col] - previous[col]) / 17;
-        const energy = velocity + 0.35 * Math.min(1.5, current[18] / 800)
+        const energy = velocity + 0.35 * Math.min(1.5, current[prCol] / 800)
           + (markerCandidates.length ? Math.abs(i - mid) * 0.001 : 0);
         if (energy < best) {
           best = energy;
           end = i;
         }
       }
-      endSilent = controls[end][18] <= SILENCE_PA;
+      endSilent = controls[end][prCol] <= SILENCE_PA;
     }
     chunks.push({ start, end, leftSilent });
     start = end;
@@ -154,62 +170,130 @@ function bestPhaseShift(ref: Float32Array, candidate: Float32Array, from: number
   return shift;
 }
 
-function loadVocoderResources(profile?: 'parallel-chunk') {
-  noiseTable ??= browserModelBytes('tract2vox-noise').then((bytes) => {
-    if (bytes.byteLength % 4 !== 0) throw new Error('Tract2Vox-Lite 冻结噪声表长度无效。');
-    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-    return Float32Array.from({ length: bytes.byteLength / 4 }, (_, index) => view.getFloat32(index * 4, true));
-  }).catch((error) => {
-    noiseTable = undefined;
+function loadNsfParams(): Promise<M33V5NsfParams> {
+  nsfParamsPromise ??= (async () => {
+    const catalog = await browserModelCatalog();
+    if (!catalog['tract2vox-m33-nsf-params']) return { ...DEFAULT_M33_V5_NSF_PARAMS };
+    const bytes = await browserModelBytes('tract2vox-m33-nsf-params');
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as Partial<M33V5NsfParams>;
+    return { ...DEFAULT_M33_V5_NSF_PARAMS, ...parsed };
+  })().catch((error) => {
+    nsfParamsPromise = undefined;
     throw error;
   });
-  return Promise.all([browserSession('Tract2Vox-Lite', profile), noiseTable] as const);
+  return nsfParamsPromise;
+}
+
+function loadVocoderResources(profile?: 'parallel-chunk') {
+  return Promise.all([browserSession('Tract2Vox-Lite', profile), loadNsfParams()] as const);
+}
+
+function normalizeSpk(embedding: Float32Array): Float32Array<ArrayBuffer> {
+  const spk = new Float32Array(SPEAKER_WIDTH);
+  let normSq = 0;
+  for (let i = 0; i < SPEAKER_WIDTH; i++) {
+    const v = embedding[i] ?? 0;
+    spk[i] = v;
+    normSq += v * v;
+  }
+  const norm = Math.sqrt(normSq);
+  if (norm > 1e-6) {
+    for (let i = 0; i < SPEAKER_WIDTH; i++) spk[i] /= norm;
+  }
+  return spk;
 }
 
 async function inferVocoderSlice(
-  [session, noise]: Awaited<ReturnType<typeof loadVocoderResources>>, rows: number[][], embedding: Float32Array,
+  [session, params]: Awaited<ReturnType<typeof loadVocoderResources>>,
+  m33Rows: number[][],
+  f0In: Float32Array | number[],
+  voicedIn: Float32Array | number[],
+  embedding: Float32Array,
 ): Promise<Float32Array<ArrayBuffer>> {
-  const count = rows.length;
-  if (noise.length < count * 324) throw new Error('Tract2Vox-Lite 的冻结噪声表不足。');
-  const spk = new Float32Array(count * SPEAKER_WIDTH);
-  for (let i = 0; i < count; i++) spk.set(embedding, i * SPEAKER_WIDTH);
+  const count = m33Rows.length;
+  if (count === 0) return new Float32Array(0);
+  const m33Norm = normalizeM33Rows(m33Rows);
+  const f0 = f0In instanceof Float32Array ? new Float32Array(f0In) : Float32Array.from(f0In);
+  const voiced = voicedIn instanceof Float32Array ? new Float32Array(voicedIn) : Float32Array.from(voicedIn);
+  const spk = normalizeSpk(embedding);
+
+  const noise = generateV5NoisePack(count, 20261122);
+  const excWav = synthesizeGlottisNsfV4_24k(m33Norm, f0, voiced, noise, params);
+  const excStft = computeExcitationStft100Hz(excWav);
+
   const feeds = {
-    m27_norm: new Tensor('float32', normalizedBrowserM27(rows), [1, count, M27_WIDTH]),
-    spk_seq: new Tensor('float32', spk, [1, count, SPEAKER_WIDTH]),
-    env_rand: new Tensor('float32', noise.subarray(0, count * 4), [1, 2, count * 2]),
-    n_wb: new Tensor('float32', noise.subarray(count * 4, count * 324), [1, 1, count * HOP_16K]),
+    m33_norm: new Tensor('float32', m33Norm, [1, count, M33_WIDTH]),
+    f0_hz: new Tensor('float32', f0, [1, count]),
+    voiced: new Tensor('float32', voiced, [1, count]),
+    spk_emb: new Tensor('float32', spk, [1, SPEAKER_WIDTH]),
+    exc_log_mag: new Tensor('float32', excStft.excLogMag, [1, V5_N_BINS, excStft.frames]),
   };
+  let outputs: Record<string, Tensor> | undefined;
   try {
-    const { wav_16k: tensor } = await session.run(feeds);
-    try {
-      const rendered = new Float32Array(tensor.data as Float32Array);
-      if (rendered.length !== count * HOP_16K || !rendered.every(Number.isFinite)) {
-        throw new Error('Tract2Vox-Lite 返回的音频长度或数值无效。');
-      }
-      return rendered;
-    } finally {
-      tensor.dispose();
+    outputs = await session.run(feeds, ['log_mag', 'delta_cos', 'delta_sin', 'free_cos', 'free_sin', 'noise_log_mag']);
+    const rendered = synthesizeTract2VoxV5Post(
+      m33Norm,
+      voiced,
+      excStft,
+      {
+        log_mag: outputs.log_mag.data as Float32Array,
+        delta_cos: outputs.delta_cos.data as Float32Array,
+        delta_sin: outputs.delta_sin.data as Float32Array,
+        free_cos: outputs.free_cos.data as Float32Array,
+        free_sin: outputs.free_sin.data as Float32Array,
+        noise_log_mag: outputs.noise_log_mag.data as Float32Array,
+      },
+      noise.nWb,
+      params,
+    );
+    if (rendered.length !== count * HOP_24K || !rendered.every(Number.isFinite)) {
+      throw new Error('Tract2Vox-Lite M33 返回的音频长度或数值无效。');
     }
+    return rendered;
   } finally {
     for (const tensor of Object.values(feeds)) tensor.dispose();
+    if (outputs) {
+      for (const tensor of Object.values(outputs)) tensor.dispose();
+    }
   }
 }
 
-async function renderVocoder(
-  rows: number[][], embedding: Float32Array, spans: readonly BrowserArticulationSpan[], stepHz: number,
-): Promise<Float32Array<ArrayBuffer>> {
+function resolveM33Series(data: VocoderRequest): { m33Rows: number[][]; f0Hz: Float32Array; voiced: Float32Array } {
+  if (
+    data.m33Rows && data.m33Rows.length > 0
+    && data.f0Hz && data.f0Hz.length === data.m33Rows.length
+    && data.voiced && data.voiced.length === data.m33Rows.length
+  ) {
+    return {
+      m33Rows: data.m33Rows,
+      f0Hz: data.f0Hz instanceof Float32Array ? data.f0Hz : Float32Array.from(data.f0Hz),
+      voiced: data.voiced instanceof Float32Array ? data.voiced : Float32Array.from(data.voiced),
+    };
+  }
+  const lifted = m27PaToM33Phys(data.rows);
+  return { m33Rows: lifted.m33Phys, f0Hz: lifted.f0Hz, voiced: lifted.voiced };
+}
+
+async function renderVocoder(data: VocoderRequest): Promise<Float32Array<ArrayBuffer>> {
   const resources = await loadVocoderResources();
-  const chunks = planChunks(rows, spans, stepHz);
-  const waveform = new Float32Array(rows.length * HOP_16K);
+  const { m33Rows, f0Hz, voiced } = resolveM33Series(data);
+  const chunks = planChunks(m33Rows, data.spans, data.stepHz);
+  const waveform = new Float32Array(m33Rows.length * HOP_24K);
   let previousTail: Float32Array = new Float32Array(0);
   for (const { start, end, leftSilent } of chunks) {
     const first = Math.max(0, start - VOCODER_CONTEXT_FRAMES);
-    const last = Math.min(rows.length, end + VOCODER_CONTEXT_FRAMES);
-    const rendered = await inferVocoderSlice(resources, rows.slice(first, last), embedding);
-    const normalStart = (start - first) * HOP_16K;
-    const coreLength = (end - start) * HOP_16K;
-    const dst = start * HOP_16K;
-    const overlap = Math.min(HOP_16K, previousTail.length, normalStart, coreLength);
+    const last = Math.min(m33Rows.length, end + VOCODER_CONTEXT_FRAMES);
+    const rendered = await inferVocoderSlice(
+      resources,
+      m33Rows.slice(first, last),
+      f0Hz.subarray(first, last),
+      voiced.subarray(first, last),
+      data.embedding,
+    );
+    const normalStart = (start - first) * HOP_24K;
+    const coreLength = (end - start) * HOP_24K;
+    const dst = start * HOP_24K;
+    const overlap = Math.min(HOP_24K, previousTail.length, normalStart, coreLength);
     const maxShift = Math.min(MAX_SHIFT, normalStart, rendered.length - normalStart - coreLength);
     const reference = previousTail.subarray(0, overlap);
     const shifted = normalStart + (!leftSilent && overlap >= 64 ? bestPhaseShift(reference, rendered, normalStart, maxShift) : 0);
@@ -219,18 +303,17 @@ async function renderVocoder(
         const weight = 0.5 * (1 - Math.cos(Math.PI * (i + 0.5) / overlap));
         waveform[dst + i] = (1 - weight) * previousTail[i] + weight * waveform[dst + i];
       }
-    } else if (leftSilent && dst >= 32 && Math.abs(waveform[dst - 1] - waveform[dst]) > 0.02) {
-      for (let i = 0; i < 32; i++) {
-        waveform[dst - 32 + i] *= 1 - i / 31;
-        waveform[dst + i] *= i / 31;
+    } else if (leftSilent && dst >= 48 && Math.abs(waveform[dst - 1] - waveform[dst]) > 0.02) {
+      for (let i = 0; i < 48; i++) {
+        waveform[dst - 48 + i] *= 1 - i / 47;
+        waveform[dst + i] *= i / 47;
       }
     }
-    previousTail = rendered.subarray(normalStart + coreLength, normalStart + coreLength + HOP_16K);
+    previousTail = rendered.subarray(normalStart + coreLength, normalStart + coreLength + HOP_24K);
     if (chunks.length > 1) await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
   return waveform;
 }
-
 
 let queue = Promise.resolve();
 const queued = new Set<number>();
@@ -250,8 +333,8 @@ worker.onmessage = ({ data }: MessageEvent<(VocoderRenderRequest & { id: number 
         return;
       }
       const samples = 'operation' in data
-        ? await inferVocoderSlice(await loadVocoderResources(data.profile), data.rows, data.embedding)
-        : await renderVocoder(data.rows, data.embedding, data.spans, data.stepHz);
+        ? await inferVocoderSlice(await loadVocoderResources(data.profile), data.m33Rows, data.f0Hz, data.voiced, data.embedding)
+        : await renderVocoder(data);
       worker.postMessage({ id: data.id, result: samples } satisfies SynthesisWorkerReply<Float32Array>, [samples.buffer]);
     } catch (error) {
       worker.postMessage({

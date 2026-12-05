@@ -187,6 +187,46 @@ class TestProsodyJapaneseM33(unittest.TestCase):
         _, feeds_en = next(steps_en)
         self.assertIn(_STRESS_EN_1, feeds_en["tone_stress_id"][0].tolist()[-2:])
 
+    def test_prosody_bridge_forwards_accent_phrase_end(self) -> None:
+        from prosody_bridge import ProsodyBridge
+
+        captured = {}
+
+        class _StubPredictor:
+            def predict_timeline(self, text, **kwargs):
+                captured["ja_moras"] = kwargs.get("ja_moras")
+                captured["ipa_syllables"] = kwargs.get("ipa_syllables")
+                return {
+                    "ok": True,
+                    "ja_accent_native": True,
+                    "model_meta": {"file": "text2prosody_m33_fp16s.onnx"},
+                    "syllables": [{"id": "ja_01", "text": "わ", "tone": "L", "candidates": [{"ipa_display": "w a"}]}],
+                    "keyframes_neural": [{"ipa": "a", "duration_ms": 80, "f0_hz": 165.0, "role": "normal", "syl_id": "ja_01"}],
+                    "f0_knots_neural": [{"t": 0.04, "hz": 165.0}],
+                }
+
+        bridge = ProsodyBridge()
+        bridge._predictor = _StubPredictor()
+        bridge.predict({
+            "text": "わい",
+            "lang": "ja",
+            "ja_moras": [
+                {"text": "わ", "ipa": "w a", "tone": "L", "accent_phrase_end": True},
+                {"text": "い", "ipa": "i", "tone": "H↘", "accent_phrase_end": False},
+            ],
+        })
+        self.assertEqual([m["accent_phrase_end"] for m in captured["ja_moras"]], [True, False])
+
+        bridge.predict({
+            "text": "わい",
+            "lang": "ja",
+            "ipa_syllables": [
+                {"text": "わ", "phones": ["w", "a"], "tone": "L", "lang_hint": "ja", "accent_phrase_end": True},
+                {"text": "い", "phones": ["i"], "tone": "H↘", "lang_hint": "ja", "accent_phrase_end": False},
+            ],
+        })
+        self.assertEqual([s["accent_phrase_end"] for s in captured["ipa_syllables"]], [True, False])
+
 
 if __name__ == "__main__":
     unittest.main()

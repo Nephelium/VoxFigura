@@ -13,8 +13,7 @@ export async function alignRecording(file: Blob, options: AlignOptions): Promise
     const { decodeBrowserAnalysisAudio, analyzeBrowserTract50Hz } = await import('@/data/browser-audio-analysis');
     const samples = await decodeBrowserAnalysisAudio(file);
     const rawLang = options.lang ?? 'auto';
-    const browserLang: 'auto' | 'zh' | 'en' = rawLang === 'zh' || rawLang === 'en' ? rawLang : 'auto';
-    const guide = { text: cleanText, lang: browserLang };
+    const guide = { text: cleanText, lang: rawLang };
     const result = await analyzeBrowserTract50Hz(samples, true, signal, guide);
     if (!result.alignment) throw new Error(result.alignmentError?.hint || '对齐结果缺少有效的音素边界');
     return result.alignment;
