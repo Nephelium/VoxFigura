@@ -18,6 +18,8 @@
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
+    "check:publish-guard": "node scripts/check-git-publish-guard.mjs --all",
+    "setup:hooks": "git config core.hooksPath .githooks",
     "server": "node server/index.mjs",
     "server:hackathon": "node server/hackathon.mjs",
     "engine": "node scripts/start-engine.mjs",
