@@ -3,7 +3,7 @@ import type { BrowserVocoderSlice } from './browser-vocoder';
 export const VOCODER_HOP_48K = 960;
 const STREAM_OVERLAP_SAMPLES = 480;
 const STREAM_EDGE_FADE_SAMPLES = 96;
-const SILENCE_SMOOTH_SAMPLES = 192;
+const SILENCE_SMOOTH_SAMPLES = 576;
 const LIMITER_KNEE = 0.85;
 const LIMITER_HEADROOM = 0.96 - LIMITER_KNEE;
 
@@ -46,8 +46,8 @@ function pcm16Float(value: number): number {
 
 // Match the desktop streaming bridge's centered 4 ms pressure gate. The prefix
 // sum works on control frames, so the original control cadence stays intact.
-function pressureGate(pressure: number[], stepSamples: number, sampleCount: number) {
-  const gate = Float32Array.from(pressure, (pa) => Math.min(1, Math.max(0, (Math.fround(pa) - 2) / 18)));
+export function pressureGate(pressure: number[], stepSamples: number, sampleCount: number) {
+  const gate = Float32Array.from(pressure, (pa) => Math.min(1, Math.max(0, (Math.fround(pa) - 2) / 48)));
   if (sampleCount < SILENCE_SMOOTH_SAMPLES) return (at: number) => gate[Math.floor(at / stepSamples)];
   const integral = new Float64Array(gate.length + 1);
   for (let i = 0; i < gate.length; i++) integral[i + 1] = integral[i] + gate[i] * stepSamples;

@@ -1,7 +1,7 @@
 import { assertValidF0Hz, checkRange, SAMPLE_RATE_HZ, TRACT_PARAM_LIMITS } from '@vocalcut/core';
 import { prepareBrowserVocoder, renderBrowserVocoder, streamBrowserVocoder } from './browser-vocoder';
 import {
-  createBrowserVocoderStreamAudio, resampleVocoderSample, VOCODER_HOP_48K,
+  createBrowserVocoderStreamAudio, pressureGate, resampleVocoderSample, VOCODER_HOP_48K,
   type BrowserSynthesisChunk,
 } from './browser-vocoder-audio';
 import { browserModelBytes, browserModelCatalog } from './browser-models';
@@ -226,22 +226,15 @@ function resultSamples(raw16k: Float32Array, { sampleCount, stepSamples, pressur
     z2 = b2 * value - a2 * highPassed;
     out[i] = highPassed;
   }
-  for (let begin = 0; begin < pressure.length;) {
-    let end = begin + 1;
-    const voiced = pressure[begin] > 0;
-    while (end < pressure.length && (pressure[end] > 0) === voiced) end++;
-    const a = Math.min(begin * stepSamples, sampleCount);
-    const b = Math.min(end * stepSamples, sampleCount);
-    if (!voiced) out.fill(0, a, b);
-    else {
-      const width = Math.min(240, Math.floor((b - a) / 4));
-      for (let i = 0; i < width; i++) {
-        const ramp = width > 1 ? Math.sin(Math.PI * i / (2 * (width - 1))) ** 2 : 0;
-        out[a + i] *= ramp;
-        out[b - i - 1] *= ramp;
-      }
+  const gateAt = pressureGate(pressure, stepSamples, sampleCount);
+  const clipEdgeFade = Math.min(96, Math.floor(sampleCount / 4));
+  for (let i = 0; i < sampleCount; i++) {
+    let gain = gateAt(i);
+    if (clipEdgeFade > 1) {
+      if (i < clipEdgeFade) gain *= i / (clipEdgeFade - 1);
+      else if (sampleCount - 1 - i < clipEdgeFade) gain *= (sampleCount - 1 - i) / (clipEdgeFade - 1);
     }
-    begin = end;
+    out[i] *= gain;
   }
   return out;
 }

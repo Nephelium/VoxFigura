@@ -1337,6 +1337,33 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                             asp_mask[:, 10] = 0.65
                             deferred_src_pins.append((s0, s1, asp_src_13, asp_mask))
 
+        # Short-pause vocal-tract coarticulation bridge (<= 145 ms): keep articulators gliding between
+        # adjacent syllables across brief breath/space pauses instead of snapping to neutral rest.
+        for g_idx, group in enumerate(phone_groups):
+            rep_seg = group[0][0]
+            if not rep_seg.is_sil or g_idx == 0 or g_idx == len(phone_groups) - 1:
+                continue
+            gap_dur_sec = float(group[-1][0].end_sec - group[0][0].start_sec)
+            if gap_dur_sec <= 0.0 or gap_dur_sec > 0.145:
+                continue
+            g_idxs = np.flatnonzero((frame_t50 >= group[0][0].start_sec) & (frame_t50 < group[-1][0].end_sec))
+            if g_idxs.size == 0:
+                continue
+            g_s0, g_s1 = int(g_idxs[0]), int(g_idxs[-1]) + 1
+            if g_s0 <= 0 or g_s1 >= n_50:
+                continue
+            left_20 = raw_base_33[g_s0 - 1, :20].copy()
+            right_20 = raw_base_33[g_s1, :20].copy()
+            g_span = g_s1 - g_s0
+            u = np.linspace(1.0 / (g_span + 1), g_span / (g_span + 1), g_span, dtype=np.float32)
+            w = (0.5 * (1.0 - np.cos(np.pi * u)))[:, None]
+            glide_20 = (1.0 - w) * left_20[None, :] + w * right_20[None, :]
+            if gap_dur_sec <= 0.085:
+                raw_base_33[g_s0:g_s1, :20] = glide_20
+            else:
+                alpha_relax = np.float32(0.20 * (0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 2.0, g_span, dtype=np.float32)))))[:, None]
+                raw_base_33[g_s0:g_s1, :20] = (1.0 - alpha_relax) * glide_20 + alpha_relax * raw_base_33[g_s0:g_s1, :20]
+
         oral_stop_velic_50 = oral_stop_velic_200[sample] & (~bell_vo_override_200[sample]) & (locks[sample, 7] <= 1e-3)
         if np.any(oral_stop_velic_50):
             raw_base_33[oral_stop_velic_50, 7] = np.float32(-1.0)
@@ -1448,6 +1475,23 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         cond, base, w_mask_50, _ = build_condition_from_segments(
             segments, len(f0), f0, lambda seg: targets[id(seg)], mask_override=mask_override, phon_dim=ipa_phon_dim,
         )
+        # Mirror short-pause coarticulation bridge (<= 145 ms) onto the 26D Web baseline.
+        frame_t50_26 = centers / float(hz)
+        for seg_idx, seg in enumerate(segments):
+            if not seg.is_sil or seg_idx == 0 or seg_idx == len(segments) - 1 or seg.duration > 0.145:
+                continue
+            s_idxs = np.flatnonzero((frame_t50_26 >= seg.start_sec) & (frame_t50_26 < seg.end_sec))
+            if s_idxs.size == 0:
+                continue
+            s0, s1 = int(s_idxs[0]), int(s_idxs[-1]) + 1
+            if s0 <= 0 or s1 >= len(base):
+                continue
+            u = np.linspace(1.0 / (s1 - s0 + 1), (s1 - s0) / (s1 - s0 + 1), s1 - s0, dtype=np.float32)
+            w = (0.5 * (1.0 - np.cos(np.pi * u)))[:, None]
+            glide_17 = (1.0 - w) * base[s0 - 1 : s0, :17] + w * base[s1 : s1 + 1, :17]
+            unlocked = w_mask_50[s0:s1, :17] < 0.05
+            base[s0:s1, :17] = np.where(unlocked, glide_17, base[s0:s1, :17])
+            cond[s0:s1, :17] = np.where(unlocked, glide_17, cond[s0:s1, :17])
         if reference_inpaint and keep_ref_200 is not None:
             keep_ref_50 = keep_ref_200[sample]
             ref_kf26_50 = np.clip(np.delete(normalized[sample], 17, axis=1), -1.0, 1.0).astype(np.float32)
@@ -1520,6 +1564,110 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_50[np.ix_(lateral_50, _LATERAL_TRACT_COLS)] = rows_200[np.ix_(sample[lateral_50], _LATERAL_TRACT_COLS)]
     zero_pr_200 = silence_mask_200 | (raw[:, 18] == 0)
     rows_200[zero_pr_200, 18] = 0.0
+
+    # Smooth aerodynamic pause-edge tapering (eliminate "戛然而止" pressure cliffs across silence gaps).
+    # Excludes stops/affricates/unreleased marks, locked frames, and reference-inpaint frames.
+    breathy_tail_50 = np.zeros(len(sample), dtype=bool)
+    breathy_voicing_50 = np.zeros(len(sample), dtype=np.float32)
+    stop_phases = {"closure", "release", "aspiration", "nasal_release", "lateral_release"}
+    non_sil_bounds: List[Tuple[int, int, str, str, bool]] = []
+    for sp in spans:
+        sa = int(sp["start_frame"])
+        sb = int(sp["end_frame"])
+        ph = str(sp.get("phase", "normal"))
+        sym = str(sp.get("ipa", ""))
+        if ph == "silence" or sym == "sil" or sb <= sa:
+            continue
+        non_sil_bounds.append((sa, sb, ph, sym, bool(sp.get("voiced", True))))
+
+    def _find_prev_span(sil_a: int):
+        best = None
+        for item in non_sil_bounds:
+            if item[1] <= sil_a:
+                best = item
+            elif item[0] < sil_a < item[1]:
+                return item
+        return best
+
+    def _find_next_span(sil_b: int):
+        for item in non_sil_bounds:
+            if item[0] >= sil_b:
+                return item
+        return None
+
+    sil_runs: List[Tuple[int, int]] = []
+    cur_idx = 0
+    while cur_idx < size:
+        if zero_pr_200[cur_idx]:
+            end_idx = cur_idx + 1
+            while end_idx < size and zero_pr_200[end_idx]:
+                end_idx += 1
+            sil_runs.append((cur_idx, end_idx))
+            cur_idx = end_idx
+        else:
+            cur_idx += 1
+
+    edge_taper_200 = np.zeros(size, dtype=bool)
+    for sil_a, sil_b in sil_runs:
+        is_short_internal = (sil_a > 0) and (sil_b < size) and ((sil_b - sil_a) <= 29)
+        if sil_a > 0:
+            prev_sp = _find_prev_span(sil_a)
+            if prev_sp is not None:
+                p_a, p_b, p_ph, p_sym, p_voiced = prev_sp
+                prev_unlocked = not bool(np.any(locks[max(0, sil_a - 8) : sil_a, 18] > 0.5))
+                prev_no_ref = not bool(np.any(reference_covered_200[max(0, sil_a - 8) : sil_a]))
+                if (
+                    p_ph not in stop_phases
+                    and "\u031a" not in p_sym
+                    and prev_unlocked
+                    and prev_no_ref
+                    and p_b > p_a
+                ):
+                    pre_pr = float(rows_200[sil_a - 1, 18])
+                    fade_out = min(8, max(2, (sil_a - p_a) // 2))
+                    if fade_out >= 2 and sil_a - fade_out >= 0 and pre_pr > 50.0:
+                        end_frac = 0.26 if is_short_internal else 0.18
+                        u_out = np.linspace(0.0, 1.0, fade_out, dtype=np.float64)
+                        curve_out = 1.0 - (1.0 - end_frac) * (0.5 * (1.0 - np.cos(np.pi * u_out)))
+                        rows_200[sil_a - fade_out : sil_a, 18] *= curve_out
+                        edge_taper_200[sil_a - fade_out : sil_a] = True
+                        if is_short_internal and (sil_b - sil_a) >= 8 and not bool(np.any(locks[sil_a : sil_a + 4, 18] > 0.5)):
+                            tail_n = 4
+                            u_tail = np.linspace(1.0 / (tail_n + 1), 1.0, tail_n, dtype=np.float64)
+                            tail_curve = end_frac * 0.5 * (1.0 + np.cos(np.pi * u_tail))
+                            rows_200[sil_a : sil_a + tail_n, 18] = pre_pr * tail_curve
+                            zero_pr_200[sil_a : sil_a + tail_n] = False
+                            edge_taper_200[sil_a : sil_a + tail_n] = True
+                            if p_voiced:
+                                tail_50_mask = (sample >= sil_a) & (sample < sil_a + tail_n)
+                                breathy_tail_50 |= tail_50_mask
+                                breathy_voicing_50[tail_50_mask] = np.float32(0.28)
+        if sil_b < size:
+            next_sp = _find_next_span(sil_b)
+            if next_sp is not None:
+                n_a, n_b, n_ph, _n_sym, n_voiced = next_sp
+                next_unlocked = not bool(np.any(locks[sil_b : min(size, sil_b + 5), 18] > 0.5))
+                next_no_ref = not bool(np.any(reference_covered_200[sil_b : min(size, sil_b + 5)]))
+                if (
+                    n_ph not in stop_phases
+                    and n_voiced
+                    and next_unlocked
+                    and next_no_ref
+                    and n_b > n_a
+                ):
+                    fade_in = min(5, max(2, (n_b - sil_b) // 2))
+                    if fade_in >= 2 and sil_b + fade_in <= size:
+                        u_in = np.linspace(0.0, 1.0, fade_in, dtype=np.float64)
+                        curve_in = 0.28 + 0.72 * (0.5 * (1.0 - np.cos(np.pi * u_in)))
+                        rows_200[sil_b : sil_b + fade_in, 18] *= curve_in
+                        edge_taper_200[sil_b : sil_b + fade_in] = True
+
+    zero_pr_50 = zero_pr_200[sample]
+    rows_50[zero_pr_50, 18] = 0.0
+    edge_50_sync = (edge_taper_200[sample]) & (~zero_pr_50)
+    if np.any(edge_50_sync):
+        rows_50[edge_50_sync, 18] = rows_200[sample[edge_50_sync], 18]
+
     if req_flutter > 0.0:
         rows_200[~zero_pr_200, 25] = np.maximum(rows_200[~zero_pr_200, 25], raw[~zero_pr_200, 25])
     if req_shimmer > 0.0:
@@ -1735,6 +1883,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             m33_final[seal_velic_50, 7] = np.minimum(m33_final[seal_velic_50, 7], np.float32(-0.09))
         m33_final = np.clip(m33_final, M33_MIN, M33_MAX).astype(np.float32)
         voiced_50_final[zero_pr_50] = 0.0
+        if np.any(breathy_tail_50):
+            bt_active = breathy_tail_50 & (~zero_pr_50)
+            voiced_50_final[bt_active] = np.minimum(
+                voiced_50_final[bt_active],
+                np.maximum(voiced_50_final[bt_active] * np.float32(0.5), breathy_voicing_50[bt_active]),
+            )
         if payload.get("synth_mode", "physical") == "neural":
             s14_creak_mask = voqs_s14_mask if voqs_s14_mask is not None else np.zeros(len(sample), dtype=bool)
             creak_mod_mask_50 = (~zero_pr_50) & (m33_final[:, 27] > 0.08) & (creak_diac_50 | s14_creak_mask)

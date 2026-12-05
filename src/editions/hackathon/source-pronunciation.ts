@@ -326,7 +326,7 @@ function assembleSourceClip(
 /**
  * Synchronous IPA clip builder sharing the exact Speech Synthesis parser & delimiter semantics:
  * - Tight `.` (`pʰa.tʰa`) and `‿` -> 0 ms continuous syllable break
- * - Space (`pʰa tʰa`) -> `IPA_SPACE_PAUSE_MS` (110 ms) coherent short pause without `phraseEnd`
+ * - Space (`pʰa tʰa`) -> `IPA_SPACE_PAUSE_MS` (60 ms) coherent short pause without `phraseEnd`
  * - `,` / `|` -> 180 ms minor phrase pause; trailing `.` / `·` / `‖` -> 350 ms major pause
  * - Contiguous tone-marked IPA (`kʰɛ˥ɕin˥`) -> automatic 0 ms syllable split
  * - `{VoQS}` scopes -> phonation anchors & larynx height overrides

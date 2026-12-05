@@ -8,6 +8,7 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import {
+  BUILTIN_FULL_CANTONESE_ID,
   addDictionaryAlias,
   allManagedDictionaries,
   dictionaryAliasConfig,
@@ -21,7 +22,7 @@ import {
   splitTextByDictionaryDirectives,
 } from '@/data/dictionary-registry';
 import { deleteDialect, saveDialect, savedDialects } from '@/data/dialect-user-library';
-import { builtInDialectProfile, sameDictionaryIpa } from '@/data/pronunciation-dictionaries';
+import { builtInDialectProfile, loadDictionaryCatalog, sameDictionaryIpa } from '@/data/pronunciation-dictionaries';
 import { classifySentenceLanguage } from '@/data/sentence-compiler';
 import {
   activeUserLexiconBook,
@@ -626,5 +627,50 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     expect(clipLangForDictionarySource('preset')).toBe('ipa');
     expect(clipLangForDictionarySource('personal', 'ja')).toBe('ja');
     expect(clipLangForDictionarySource('personal', 'ipa')).toBe('ipa');
+    expect(clipLangForDictionarySource('cantonese')).toBe('ipa');
+  });
+
+  it('exposes the full built-in Cantonese Jyutping dictionary in manager and keeps multi-syllable English words dotless & cohesive in audition', async () => {
+    const ids = allManagedDictionaries.value.map((d) => d.id);
+    expect(ids).toContain(BUILTIN_FULL_CANTONESE_ID);
+
+    const yueCatalog = await loadDictionaryCatalog({ kind: 'cantonese' });
+    expect(yueCatalog.keys.length).toBeGreaterThan(60000);
+    const bank = yueCatalog.read('银行');
+    expect(bank?.note).toBe('ngan4 hong4');
+    expect(bank?.ipa.split(' ')).toHaveLength(2);
+    expect(bank?.ipa).toContain('ŋ');
+    const yueChar = yueCatalog.read('粤');
+    expect(yueChar?.ipa).toBeTruthy();
+
+    const enCatalog = await loadDictionaryCatalog({ kind: 'english' });
+    const academy = enCatalog.read('academy')!;
+    expect(academy.ipa.includes('.')).toBe(false);
+    const academyCompiled = await buildDictionaryEntryCompiledData({
+      sourceKind: 'english',
+      row: academy,
+      mode: 'syllable',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    expect(academyCompiled.syllableOrder).toHaveLength(1);
+    const durMs = Math.round((academyCompiled.syllables[academyCompiled.syllableOrder[0]].end_smp / SAMPLE_RATE_HZ) * 1000);
+    expect(durMs).toBeGreaterThan(450);
+
+    // Even if a legacy personal English entry carries dots, audition compiles it as 1 cohesive word
+    const legacyDottedCompiled = await buildDictionaryEntryCompiledData({
+      sourceKind: 'english',
+      row: { id: 'legacy_en', word: 'abnormalities', ipa: 'ˌæb.nɔɹ̠ʷ.ˈmæ.lə.tiz' },
+      mode: 'syllable',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    expect(legacyDottedCompiled.syllableOrder).toHaveLength(1);
   });
 });

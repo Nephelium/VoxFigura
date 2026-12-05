@@ -13,7 +13,7 @@ Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialec
 | **Japanese** | Kana-to-mora narrow IPA (`ɯᵝ`, `t͡ɕ`, `ŋ`, geminates), Romaji conversion, sharded lexical kanji readings, **Tokyo高低音调 (High/Low pitch accent)** contour synthesis | `kana-readings.ts`, `romaji-readings.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, `ja-mfa-v3/*`, `ja-accent-v1/*` (16 shards, 408,422 entries, 2.34 MB) |
 | **Cantonese** | Simplified/Traditional character choices, longest-match polyphone word disambiguation (5→2 chars), Jyutping-to-narrow-IPA with tone contours & checked finals | `cantonese-dictionary.ts`, `multilang-g2p.ts`, `yue-jyutping-v1/{chars,words}.tsv.gz` (32,694 chars / 31,952 words) |
 | **Spanish** | Orthographic stress assignment, syllabification, lenition & narrow IPA transcription | `multilang-g2p.ts` (`spanishWordToNarrowIpaSyllables`, `reviewSpanishWord`) |
-| **Raw `[IPA]` & Pausing Grammar** | Mixed prose + bracketed/bare `[IPA]` tokenization, VoQS `{F ... F}` scope preservation, pause grammar (`110 ms` space pause, `180 ms` `,` / `\|`, `350 ms` `.` / `·` / `‖`) | `text-tokens.ts` (`mixedSpeechTokens`, `splitIpaSpanTokens`, `IPA_SPACE_PAUSE_MS`) |
+| **Raw `[IPA]` & Pausing Grammar** | Mixed prose + bracketed/bare `[IPA]` tokenization, VoQS `{F ... F}` scope preservation, pause grammar (`60 ms` space pause, `180 ms` `,` / `\|`, `350 ms` `.` / `·` / `‖`) | `text-tokens.ts` (`mixedSpeechTokens`, `splitIpaSpanTokens`, `IPA_SPACE_PAUSE_MS`) |
 | **Jianpu Numbered Score** | Universal keyboard Jianpu bridge re-exported for lyrics + notation sync | `numbered-score.ts` (`readNumberedScore`) |
 
 ---

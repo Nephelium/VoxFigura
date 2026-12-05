@@ -4,6 +4,7 @@ import { readDialectTable } from '@/data/dialect-exchange';
 import { deleteDialect, savedDialects, saveDialect, type SavedDialect } from '@/data/dialect-user-library';
 import {
   addDictionaryAlias,
+  BUILTIN_FULL_CANTONESE_ID,
   findAliasOwner,
   getDictionaryCustomAliases,
   getLanguageRouteAliases,
@@ -71,6 +72,7 @@ const builtinSources: DictionarySource[] = [
   { id: 'english', name: '英语 · CMUdict', kind: 'english', builtin: { kind: 'english' } },
   { id: 'kana', name: '日语 · 标准假名', kind: 'kana', builtin: { kind: 'kana' } },
   { id: 'japanese', name: '日语 · MFA 词典', kind: 'japanese', builtin: { kind: 'japanese' } },
+  { id: BUILTIN_FULL_CANTONESE_ID, name: '粤语 · 完整粤拼词典', kind: 'cantonese', builtin: { kind: 'cantonese' } },
 ];
 const defaultBuiltinSources = builtinSources;
 
@@ -392,8 +394,12 @@ export function usePronunciationDictionaries() {
       if (builtin) {
         const output = dictionaryIpaUnits(updated);
         const count = dictionaryIpaUnits(row.ipa).length;
+        if (builtin.kind === 'cantonese') {
+          append(row.word, 'yue', output.join(' '), {});
+          continue;
+        }
         const choseAlternate = builtin.kind === 'english' && row.id === entry.row?.id && row.ipa !== entry.row.ipa;
-        if (choseAlternate) append(row.word, 'en', output.join('.'), {});
+        if (choseAlternate) append(row.word, 'en', output.join(''), {});
         const editedIndexes = all ? indexes : Object.keys(singleEdits).map(Number);
         const positions = choseAlternate ? output.map((_, index) => index) : editedIndexes;
         for (const index of positions) {

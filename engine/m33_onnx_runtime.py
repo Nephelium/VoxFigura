@@ -1670,23 +1670,25 @@ def synthesize_tract2vox_m33_24k_session(
             imag = imag + n_spec.imag
         spec_out = (real + 1j * imag).astype(np.complex64)
         wav_24k = _istft_100hz_center(spec_out, length=L, n_fft=N_FFT_24K, hop=HOP_STFT_24K)
-    # Physical silence gate: eliminate residual vocoder hiss (-35 dB) inside true silence gaps
-    # (PR <= 5 Pa and voiced < 0.5) while keeping 10 ms raised-cosine margins so stop bursts stay crisp.
+    # Soft-knee aerodynamic silence gate: eliminate residual vocoder hiss (-35 dB) inside deep silence
+    # valleys while letting pause boundaries and breathy tails taper organically instead of binary chopping.
     pr_pa_50 = (m[:, M33_INDEX["PR"]] + np.float32(1.0)) * np.float32(0.5) * np.float32(M33_MAX[M33_INDEX["PR"]] - M33_MIN[M33_INDEX["PR"]]) + np.float32(M33_MIN[M33_INDEX["PR"]])
-    active_50 = (pr_pa_50 > np.float32(5.0)) | (v > np.float32(0.5))
-    if apply_silence_gate and (not np.all(active_50)):
-        gate_24k = np.repeat(active_50.astype(np.float32), HOP_24K)[:L]
-        # Dilate active region by 6 ms (144 samples) on both sides so burst onsets/decays are never clipped,
-        # then smooth with a 10 ms (240 samples) Hann-like moving average.
-        pad_dil = 144
+    soft_pr = np.clip((pr_pa_50 - np.float32(5.0)) / np.float32(55.0), 0.0, 1.0)
+    soft_v = np.clip(v / np.float32(0.35), 0.0, 1.0)
+    active_50 = np.maximum(soft_pr, soft_v).astype(np.float32)
+    if apply_silence_gate and np.any(active_50 < np.float32(0.999)):
+        gate_24k = np.repeat(active_50, HOP_24K)[:L]
+        # Dilate active region slightly (5 ms / 120 samples) using max-filter so burst onsets stay crisp,
+        # preserving continuous soft-knee values, then apply an 18 ms (432-sample) Hann transition.
+        pad_dil = 120
         if pad_dil > 0 and L > 0:
-            # Fast 1D max-filter via cumulative sum over binary mask
-            cs = np.concatenate(([0.0], np.cumsum(gate_24k, dtype=np.float64)))
-            idx = np.arange(L)
-            lo = np.maximum(0, idx - pad_dil)
-            hi = np.minimum(L, idx + pad_dil + 1)
-            gate_24k = ((cs[hi] - cs[lo]) > 0.5).astype(np.float32)
-        win_len = 240  # 10 ms @ 24 kHz
+            try:
+                from scipy.ndimage import maximum_filter1d
+
+                gate_24k = maximum_filter1d(gate_24k, size=2 * pad_dil + 1, mode="nearest").astype(np.float32)
+            except Exception:
+                pass
+        win_len = 432  # 18 ms @ 24 kHz
         if L >= win_len:
             k = np.hanning(win_len).astype(np.float32)
             k_sum = float(k.sum())

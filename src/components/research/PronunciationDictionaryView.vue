@@ -43,7 +43,7 @@ const batchMode = computed(() => changeScope.value === 'batch');
 const targetName = computed(() => source.value.builtin ? currentPersonal.value.name : source.value.name);
 const sourceLabel = computed(() => ({
   personal: '个人', dialect: '自建方言', preset: '内置方言', mandarin: '汉语转写',
-  english: '英语', kana: '假名', japanese: '日语',
+  english: '英语', kana: '假名', japanese: '日语', cantonese: '粤语',
 })[source.value.kind]);
 
 const searchModeOptions = computed<ReadonlyArray<SelectOption<'word' | 'ipa'>>>(() => [

@@ -5,7 +5,7 @@ export const pauseMark=/^[,，、：:;；.·!?。！？…|‖\r\n]+$/u;
 export const longPause=/[.·!?。！？…‖\n]/u;
 /** Period following a common English abbreviation with more speech ahead. */
 export const englishAbbreviationEnd = /(?:^|[\s(（"“'‘])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|fig|no|vol|eq|inc|ltd|co|dept|capt|sgt|lt|pt|ft|qt|oct|sept)$/iu;
-export const IPA_SPACE_PAUSE_MS = 110;
+export const IPA_SPACE_PAUSE_MS = 60;
 export const IPA_LONG_PAUSE_MS = 350;
 /** Internal token emitted between space-separated IPA syllables when `preserveSpacePause` is enabled. */
 export const IPA_SPACE_PAUSE_TOKEN = '\u2420';
@@ -104,7 +104,7 @@ export function extractLastLanguageBracketTag(text: string): BracketLanguageTag 
  * Split the interior of `[...]` (or a bare IPA run) into per-syllable `[...]` tokens and pause marks:
  *  - Whitespace separates syllables (`[jɜu¹¹ jɜt⁴⁵]` -> `['[jɜu¹¹]', '[jɜt⁴⁵]']`). When
  *    `preserveSpacePause` is true (used by `reviewText`), real inter-syllable whitespace emits
- *    `IPA_SPACE_PAUSE_TOKEN` (110 ms short pause, without `phraseEnd`, preserving coarticulation).
+ *    `IPA_SPACE_PAUSE_TOKEN` (60 ms short pause, without `phraseEnd`, preserving coarticulation).
  *  - Punctuation (`,`, `;`, `?`, `!`, middle dot `·`, sentence-final/standalone `.`) becomes a pause token.
  *  - Word-internal tight `.` (e.g. `ˈfəʊ.nɪ.tɪks`) splits adjacent syllables with zero pause.
  *  - Linking arc `‿` attaches to the preceding syllable so zero-gap linking is preserved.

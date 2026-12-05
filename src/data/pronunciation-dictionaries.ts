@@ -1,5 +1,5 @@
 import {
-  arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, loadCmu, mandarinCharacters,
+  arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, jyutpingToNarrowIpa, loadCantoneseDictionary, loadCmu, mandarinCharacters,
   mappingStandards, normalizeJapaneseWord, variantsFor, type MappingStandard,
 } from '@vocalcut/g2p';
 import { DIALECT_PACKS } from './dialect-packs';
@@ -30,7 +30,7 @@ export interface DictionaryRow {
 }
 
 export interface BuiltinDictionary {
-  kind: 'mandarin' | 'english' | 'kana' | 'japanese';
+  kind: 'mandarin' | 'english' | 'kana' | 'japanese' | 'cantonese';
   standard?: MappingStandard;
 }
 
@@ -60,11 +60,40 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
       const variants: string[] = [];
       for (const arpa of cmu.get(word) ?? []) {
         try {
-          const ipa = arpaToIpaSyllables(arpa).join('.');
+          const ipa = arpaToIpaSyllables(arpa).join('');
           if (ipa && !variants.includes(ipa)) variants.push(ipa);
         } catch { /* A dictionary line outside the supported ARPAbet inventory has no IPA reading. */ }
       }
       return variants.length ? { id: word, word, ipa: variants[0], variants } : undefined;
+    });
+  }
+  if (source.kind === 'cantonese') {
+    const yue = await loadCantoneseDictionary();
+    const isCommonCjk = (text: string) => {
+      const code = text.codePointAt(0) ?? 0;
+      return code >= 0x4E00 && code <= 0x9FFF;
+    };
+    const rawKeys = [...new Set([...yue.chars.keys(), ...yue.words.keys()])];
+    const commonKeys = rawKeys.filter(isCommonCjk);
+    const extKeys = rawKeys.filter((k) => !isCommonCjk(k));
+    const keys = [...commonKeys, ...extKeys];
+    return catalogue(keys, (word) => {
+      const wordJps = yue.words.get(word);
+      if (wordJps?.length) {
+        const ipas = wordJps.map((jp) => jyutpingToNarrowIpa(jp, true)).filter((v): v is string => Boolean(v));
+        if (ipas.length === wordJps.length) {
+          const ipa = ipas.join(' ');
+          return { id: word, word, ipa, variants: [ipa], note: wordJps.join(' ') };
+        }
+      }
+      const charJps = yue.chars.get(word) ?? [];
+      const variants: string[] = [];
+      for (const jp of charJps) {
+        const ipa = jyutpingToNarrowIpa(jp, true);
+        if (ipa && !variants.includes(ipa)) variants.push(ipa);
+      }
+      if (!variants.length) return undefined;
+      return { id: word, word, ipa: variants[0], variants, note: charJps.join(' / ') };
     });
   }
   if (source.kind === 'kana') {
@@ -171,8 +200,7 @@ export function personalEntryForReading(
     preferredDurationMs: previous?.preferredDurationMs, poseSetId: previous?.poseSetId, note: note ?? previous?.note,
   });
   if (!entry) return null;
-  entry.ipaJoined = language === 'en' && dictionaryIpaUnits(clean).length > 1
-    ? dictionaryIpaUnits(clean).join('.') : clean;
+  entry.ipaJoined = language === 'en' ? dictionaryIpaUnits(clean).join('') : clean;
   if (previous?.ipaPhones.length === ipaPhones.length) {
     entry.segmentRatios = previous.segmentRatios;
     if (previous.segmentPoses?.every((pose, i) => pose.ipa === ipaPhones[i])) entry.segmentPoses = previous.segmentPoses;
@@ -190,18 +218,32 @@ export function personalEntryForReading(
 }
 
 export function builtInReadingScope(source: BuiltinDictionary, index: number, count: number) {
-  const language: LexiconLang = source.kind === 'mandarin' ? 'zh' : source.kind === 'english' ? 'en' : 'ja';
-  const indexed = count > 1 && language !== 'zh';
+  const language: LexiconLang =
+    source.kind === 'mandarin' ? 'zh'
+    : source.kind === 'english' ? 'en'
+    : source.kind === 'cantonese' ? 'yue'
+    : 'ja';
+  const indexed = count > 1 && language !== 'zh' && language !== 'yue';
   return { language, standard: source.standard, syllableIndex: indexed ? index : undefined, syllableCount: indexed ? count : undefined };
 }
 
 export function effectiveBuiltinRow(row: DictionaryRow, source: BuiltinDictionary, book: UserLexiconBook): DictionaryRow {
+  if (source.kind === 'cantonese') {
+    const wholeYue = book.entries[userLexiconEntryKey(row.word, 'yue')];
+    const ipa = wholeYue?.ipaJoined || row.ipa;
+    return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+  }
   const wholeEnglish = source.kind === 'english' ? book.entries[userLexiconEntryKey(row.word, 'en')] : undefined;
-  const units = dictionaryIpaUnits(wholeEnglish?.ipaJoined ?? row.ipa);
+  if (wholeEnglish?.ipaJoined) {
+    const ipa = source.kind === 'english' ? bareIpa(wholeEnglish.ipaJoined).replace(/\./gu, '') : wholeEnglish.ipaJoined;
+    return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+  }
+  const units = dictionaryIpaUnits(row.ipa);
   const overrides = units.map((ipa, index) => {
     const scope = builtInReadingScope(source, index, units.length);
     return book.entries[userLexiconEntryKey(row.word, scope.language, scope)]?.ipaJoined || ipa;
   });
-  const ipa = overrides.join(source.kind === 'english' ? '.' : ' ');
+  const keepDots = source.kind === 'english' && row.ipa.includes('.');
+  const ipa = overrides.join(source.kind === 'english' ? (keepDots ? '.' : '') : ' ');
   return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
 }

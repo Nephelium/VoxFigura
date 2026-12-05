@@ -27,7 +27,8 @@ export type ManagedDictionaryKind =
   | 'mandarin'
   | 'english'
   | 'kana'
-  | 'japanese';
+  | 'japanese'
+  | 'cantonese';
 
 export interface ManagedDictionaryInfo {
   id: string;
@@ -95,6 +96,13 @@ export const BUILTIN_DICTIONARY_SOURCES: readonly ManagedDictionaryInfo[] = [
     name: '日语 · MFA 词典',
     kind: 'japanese',
     builtin: { kind: 'japanese' },
+    readonly: true,
+  },
+  {
+    id: BUILTIN_FULL_CANTONESE_ID,
+    name: '粤语 · 完整粤拼词典',
+    kind: 'cantonese',
+    builtin: { kind: 'cantonese' },
     readonly: true,
   },
 ];
@@ -246,7 +254,7 @@ export function routedLanguageDictionaryId(lang: RoutedLanguageId): string {
 
 export function routedLanguageDictionaryName(lang: RoutedLanguageId): string {
   const id = routedLanguageDictionaryId(lang);
-  if (id === BUILTIN_FULL_CANTONESE_ID) return '内置粤语词典（完整粤拼）';
+  if (id === BUILTIN_FULL_CANTONESE_ID) return '粤语 · 完整粤拼词典';
   return findManagedDictionary(id)?.name ?? id;
 }
 

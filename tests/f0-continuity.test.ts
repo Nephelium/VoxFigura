@@ -236,4 +236,23 @@ describe('Falsetto register F0 lift (control-pitch.ts)', () => {
     const pinned = evaluateControlPitch(withUserPin, [syl], end, F_REF, true, false, falsettoAnchors);
     expect(pinned.ok && pinned.value.f0_hz[mid]).toBeCloseTo(180, 1);
   });
+
+  it('smoothly cosine-interpolates F0 across a 60 ms inter-syllable gap instead of snapping to fMidSt', () => {
+    // s1 [0, 200ms) ends at +6 st, gap [200ms, 260ms), s2 [260ms, 460ms) targets +6 st with range [-6, 14] (fMidSt = +4 st)
+    const s = 48;
+    const result = evalF0({
+      total_smp: 460 * s,
+      step_smp: STEP,
+      f_ref_hz: F_REF,
+      range_st: [-6, 14],
+      context: 'speech',
+      speech_onset_from_target: true,
+      spans: [span('s1', 0, 200 * s, 6), span('s2', 260 * s, 460 * s, 6)],
+    });
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    const midGapIdx = Math.floor((230 * s) / STEP);
+    expect(result.value.voiced_mask[midGapIdx]).toBe(false);
+    expect(result.value.f0_st[midGapIdx]).toBeCloseTo(6, 2);
+  });
 });

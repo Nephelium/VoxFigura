@@ -344,7 +344,7 @@ const jaDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人字典优先 · ${book.name}` })),
 ]);
 const yueDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  { value: BUILTIN_FULL_CANTONESE_ID, label: '内置粤语词典（完整粤拼）' },
+  { value: BUILTIN_FULL_CANTONESE_ID, label: '粤语 · 完整粤拼词典' },
   { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` },
   ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言字典 · ${pack.name}` })),
   ...userLexiconBooks.value.map((book) => ({ value: book.id, label: `个人字典 · ${book.name}` })),

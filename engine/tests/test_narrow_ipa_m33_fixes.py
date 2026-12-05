@@ -744,6 +744,84 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         )
         np.testing.assert_allclose(pr_out[:, 18], pr[:, 18])
 
+    def test_short_space_pause_coarticulation_and_aerodynamic_edge_tapering(self) -> None:
+        from ipa_reference_library import poses as jd2_poses
+        from keyframe_lite import apply_annotation_trajectory
+
+        recorded_a = next(entry["params"] for entry in jd2_poses() if entry["symbol"] == "a")
+        glottis_frame = [0.04, 0.04, 0.04, 1.2, 0.0, 0.4, 0.0, 0.0]
+
+        # 1. Vowel-to-vowel 60 ms space pause (`[x, w, a]` <60ms sil> `[y_non_syl, epsilon]`):
+        #    aerodynamic pre-pause taper + 20ms breathy tail + quiet middle valley + post-pause swell + vocal tract coarticulation
+        gap_f = 12  # 60 ms @ 200 Hz
+        spans_vv = [
+            {"ipa": "x", "phase": "normal", "start_frame": 0, "end_frame": 16, "voiced": False},
+            {"ipa": "w", "phase": "normal", "start_frame": 16, "end_frame": 28, "voiced": True},
+            {"ipa": "a", "phase": "normal", "start_frame": 28, "end_frame": 56, "voiced": True},
+            {"ipa": "sil", "phase": "silence", "start_frame": 56, "end_frame": 56 + gap_f, "voiced": False},
+            {"ipa": "y̯", "phase": "normal", "start_frame": 56 + gap_f, "end_frame": 56 + gap_f + 14, "voiced": True},
+            {"ipa": "ɛ", "phase": "normal", "start_frame": 56 + gap_f + 14, "end_frame": 56 + gap_f + 44, "voiced": True},
+        ]
+        n_vv = 56 + gap_f + 44
+        out_vv, r50_vv, _ = apply_annotation_trajectory({
+            "step_hz": 200,
+            "speaker": "JD2",
+            "synth_mode": "neural",
+            "pose_source": "model",
+            "predict_articulation": True,
+            "f0_hz": [190.0] * 56 + [165.0] * gap_f + [180.0] * 44,
+            "pressure_pa": [800.0] * 56 + [0.0] * gap_f + [800.0] * 44,
+            "tract_frames": [list(recorded_a)] * n_vv,
+            "glottis_frames": [list(glottis_frame)] * n_vv,
+            "articulation_spans": spans_vv,
+        })
+        pr200 = np.asarray(out_vv["pressure_pa"], dtype=np.float32)
+        m33_50 = np.asarray(out_vv["_m33_50hz_phys"], dtype=np.float32)
+        v_50 = np.asarray(out_vv["_m33_50hz_voiced"], dtype=np.float32)
+
+        # Pre-pause pressure tapers downward instead of slamming 900 -> 0 in 1 frame
+        self.assertLess(float(pr200[55]), float(pr200[48]) * 0.65)
+        # First 20 ms of short internal pause carries soft breathy decay, followed by clean 0 Pa valley
+        self.assertGreater(float(pr200[56]), 30.0)
+        self.assertLess(float(pr200[56]), float(pr200[48]) * 0.45)
+        self.assertAlmostEqual(float(pr200[60]), 0.0, places=3)
+        self.assertAlmostEqual(float(pr200[67]), 0.0, places=3)
+        self.assertAlmostEqual(float(v_50[16]), 0.0, places=4)
+        # Post-pause voiced onset swells smoothly up instead of jumping straight to full pressure
+        self.assertLess(float(pr200[68]), float(pr200[73]) * 0.70)
+        # Articulator LP/TB glides smoothly across the 60 ms pause (intermediate frame stays between endpoints)
+        lp_pre = float(m33_50[13, 2])
+        lp_mid = float(m33_50[15, 2])
+        lp_post = float(m33_50[17, 2])
+        self.assertGreaterEqual(lp_mid, min(lp_pre, lp_post) - 0.15)
+        self.assertLessEqual(lp_mid, max(lp_pre, lp_post) + 0.15)
+
+        # 2. Stop followed by pause or pause followed by stop keeps closure/release edges untouched (crisp stop burst)
+        spans_stop = [
+            {"ipa": "t", "phase": "closure", "start_frame": 0, "end_frame": 16, "voiced": False},
+            {"ipa": "t", "phase": "release", "start_frame": 16, "end_frame": 20, "voiced": False},
+            {"ipa": "a", "phase": "normal", "start_frame": 20, "end_frame": 40, "voiced": True},
+            {"ipa": "sil", "phase": "silence", "start_frame": 40, "end_frame": 52, "voiced": False},
+            {"ipa": "p", "phase": "closure", "start_frame": 52, "end_frame": 68, "voiced": False},
+            {"ipa": "p", "phase": "release", "start_frame": 68, "end_frame": 72, "voiced": False},
+            {"ipa": "a", "phase": "normal", "start_frame": 72, "end_frame": 96, "voiced": True},
+        ]
+        n_st = 96
+        out_st, _, _ = apply_annotation_trajectory({
+            "step_hz": 200,
+            "speaker": "JD2",
+            "synth_mode": "neural",
+            "pose_source": "model",
+            "predict_articulation": True,
+            "f0_hz": [165.0] * n_st,
+            "pressure_pa": [800.0] * 40 + [0.0] * 12 + [800.0] * 44,
+            "tract_frames": [list(recorded_a)] * n_st,
+            "glottis_frames": [list(glottis_frame)] * n_st,
+            "articulation_spans": spans_stop,
+        })
+        pr_st = np.asarray(out_st["pressure_pa"], dtype=np.float32)
+        self.assertGreater(float(pr_st[52]), 500.0)
+
 
 if __name__ == "__main__":
     unittest.main()

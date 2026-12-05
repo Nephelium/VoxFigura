@@ -491,8 +491,9 @@ export function evalF0(input: EvalF0Input): Result<EvalF0Output> {
     state = { y: firstVoiced.candidate.b_end_st + bend, yp: 0, ypp: 0 };
   }
 
-  // Track exact start state for each span so we can evaluate any sample time cleanly
+  // Track exact start & end state for each span so we can evaluate any sample time cleanly
   const spanInitStates = new Map<string, QtaState>();
+  const spanEndSt = new Map<string, number>();
   // Pin exits inside a span: after the last exit the span continues from the
   // fitted exit state over the remaining duration instead of restarting from
   // the span's initial state (which produced exit jumps of several semitones).
@@ -550,6 +551,7 @@ export function evalF0(input: EvalF0Input): Result<EvalF0Output> {
       );
     }
 
+    spanEndSt.set(sp.span_id, state.y);
     prevSpanEndSmp = sp.end_smp;
     prevWasRest = Boolean(sp.is_rest_after);
   }
@@ -621,6 +623,17 @@ export function evalF0(input: EvalF0Input): Result<EvalF0Output> {
         ).y;
       }
       isVoiced = sp.voiced;
+    } else if (sp && tSmp < sp.start_smp) {
+      if (spanCursor > 0) {
+        const prevSp = resolvedSpans[spanCursor - 1];
+        const prevEnd = spanEndSt.get(prevSp.span_id) ?? fMidSt;
+        const nextStart = spanInitStates.get(sp.span_id)?.y ?? fMidSt;
+        const u = (tSmp - prevSp.end_smp) / Math.max(1, sp.start_smp - prevSp.end_smp);
+        const w = 0.5 * (1 - Math.cos(Math.PI * Math.max(0, Math.min(1, u))));
+        qVal = prevEnd + (nextStart - prevEnd) * w;
+      } else {
+        qVal = spanInitStates.get(sp.span_id)?.y ?? fMidSt;
+      }
     } else if (resolvedSpans.length > 0 && tSmp > resolvedSpans[resolvedSpans.length - 1].end_smp) {
       qVal = state.y;
     }

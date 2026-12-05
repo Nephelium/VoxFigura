@@ -40,7 +40,7 @@ import {
   type SavedPressurePoint,
   type SavedSyllableProsody,
 } from '@/data/lexicon-prosody';
-import { dictionaryIpaUnits, type DictionaryRow } from '@/data/pronunciation-dictionaries';
+import { bareIpa, dictionaryIpaUnits, type DictionaryRow } from '@/data/pronunciation-dictionaries';
 import { extractMixedProsodyRuns, mapProsodyRunDurationsMs, mapProsodyRunPhoneDurationsMs, mapProsodyRunPitchToTimeline, predictSpeechProsody, textProsodyEnabled } from '@/data/prosody-model';
 import { DEFAULT_TRACT_EXTRAS } from '@/data/ptb-ipa-presets';
 import { connectedRuleDurationScale, isSegmentVoicedAt, speechPhoneDurations } from '@/data/speech-timing';
@@ -1163,12 +1163,13 @@ export async function buildDictionaryEntryCompiledData(params: {
     });
   }
 
-  // 3. Personal or built-in Mandarin / English / Japanese dictionary entry.
-  const units = dictionaryIpaUnits(row.ipa);
-  if (!units.length) throw new Error('词条 IPA 为空，无法试听');
-  const chars = [...row.word.trim()];
+  // 3. Personal or built-in Mandarin / English / Japanese / Cantonese dictionary entry.
   const entry = row.entry;
   const lang = guessProsodyLangForSource(sourceKind, entry?.language);
+  const rawIpaForUnits = lang === 'en' ? bareIpa(row.ipa).replace(/\./gu, '') : row.ipa;
+  const units = dictionaryIpaUnits(rawIpaForUnits);
+  if (!units.length) throw new Error('词条 IPA 为空，无法试听');
+  const chars = [...row.word.trim()];
 
   const parsedUnits = units.map((unit, idx) => {
     const isUnstressedEn = lang === 'en' && !/[ˈˌ]/u.test(unit);
@@ -1273,9 +1274,12 @@ export async function buildDictionaryEntryCompiledData(params: {
   parsedUnits.forEach((item, idx) => {
     const sylId = mode === 'syllable' ? `s${idx + 1}_dict_syl_${idx + 1}` : `dict_syl_${idx + 1}`;
     const singleEntry = units.length === 1 ? entry : undefined;
+    const isCohesiveEnglishWord = lang === 'en' && units.length === 1 && item.phones.length >= 2;
     const durMs = singleEntry?.preferredDurationMs
       ? Math.max(55, Math.round(singleEntry.preferredDurationMs * rateScale))
-      : uniformDurMs;
+      : isCohesiveEnglishWord
+        ? Math.max(55, Math.round(predictedDurMs.get(idx) ?? naturalWeightsMs[idx]))
+        : uniformDurMs;
     const durSmp = msToSamples(durMs);
     const startSmp = cursor;
     const endSmp = startSmp + durSmp;

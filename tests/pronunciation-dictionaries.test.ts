@@ -31,16 +31,22 @@ describe('pronunciation dictionary management', () => {
     expect(isDictionaryIpa('t͡ɕʰy˧˥')).toBe(true);
   });
 
-  it('only overrides the selected English syllable and keeps an editable copy independent', async () => {
+  it('formats CMUdict entries without syllable-splitting dots and keeps editable overrides independent', async () => {
     const source = { kind: 'english' } as const;
     const catalog = await loadDictionaryCatalog(source);
     const morning = catalog.read('morning')!;
+    expect(morning.ipa).toBe('ˈmɔɹ̠ʷnɪŋ');
+    expect(morning.ipa.includes('.')).toBe(false);
+    const academy = catalog.read('academy')!;
+    expect(academy.ipa.includes('.')).toBe(false);
+
     const id = createUserLexiconBook('本地英语副本', undefined, 'english')!;
     const scope = builtInReadingScope(source, 1, 2);
+    const dottedLegacyRow = { id: 'morning', word: 'morning', ipa: 'ˈmɔɹ̠ʷ.nɪŋ' };
     const entry = personalEntryForReading('morning', 'en', 'nuŋ', scope)!;
     expect(writeUserLexiconEntries(id, [entry])).toBe(true);
     const book = userLexiconBooks.value.find(item => item.id === id)!;
-    expect(effectiveBuiltinRow(morning, source, book).ipa).toBe('ˈmɔɹ̠ʷ.nuŋ');
+    expect(effectiveBuiltinRow(dottedLegacyRow, source, book).ipa).toBe('ˈmɔɹ̠ʷ.nuŋ');
     const oneSyllable = personalEntryForReading('morning', 'en', 'mɔɹn')!;
     expect(effectiveBuiltinRow(morning, source, { ...book, entries: { ...book.entries, [oneSyllable.key]: oneSyllable } }).ipa)
       .toBe('mɔɹn');
