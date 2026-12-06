@@ -68,9 +68,10 @@ describe('onboarding spotlight tour definitions', () => {
     expect(TOUR_DEFINITIONS.explore).toBeUndefined();
   });
 
-  it('starts home & explore with style picker and keeps concise, valid tour steps', () => {
+  it('starts home with style picker, omits it from explore, and keeps concise, valid tour steps', () => {
     expect(BASE_TOUR_DEFINITIONS.home.steps[0]?.widget).toBe('appearance-picker');
-    expect(EXPLORE_TOUR_DEFINITION.steps[0]?.widget).toBe('appearance-picker');
+    expect(EXPLORE_TOUR_DEFINITION.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
+    expect(EXPLORE_TOUR_DEFINITION.steps[0]?.id).toBe('explore-cases');
     const homeIds = BASE_TOUR_DEFINITIONS.home.steps.map((s) => s.id);
     expect(homeIds).toContain('home-synth-speaker');
     expect(homeIds).not.toContain('home-synth-pose');

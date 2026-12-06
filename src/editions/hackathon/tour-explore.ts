@@ -3,18 +3,10 @@ import type { TourDefinition } from '@/data/onboarding-tours';
 export const EXPLORE_TOUR_DEFINITION: TourDefinition = {
   pageId: 'explore',
   title: '知乎探索',
-  shortDesc: '选风格、刷知乎划词听音、看算/swan声道与刘看山伴读',
+  shortDesc: '刷知乎划词听音、看算/swan声道与刘看山伴读',
   icon: 'compass',
   navId: 'explore',
   steps: [
-    {
-      id: 'explore-style-picker',
-      title: '先挑一套顺眼的界面风格',
-      body: '首次打开会按当前时间自动切换日间或夜间模式。在下方点选设计风格、配色与底纹即可实时预览，选好后继续。',
-      placement: 'center',
-      widget: 'appearance-picker',
-      nextLabel: '选好了，继续导览',
-    },
     {
       id: 'explore-cases',
       selector: '[data-tour="explore-cases"]',
