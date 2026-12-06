@@ -260,9 +260,6 @@ onBeforeUnmount(() => {
         <img :src="workspaceIconUrl" width="29" height="29" class="brand-glyph" alt="" />
         <strong class="brand-title">{{ APP_BRAND_NAME }}</strong>
       </button>
-      <span class="brand-file mono" :title="store.project.value.name">
-        {{ store.project.value.name }}
-      </span>
     </div>
 
     <!-- Center Unified Workspace Navigation (visible when docked to top) -->
@@ -820,10 +817,6 @@ onBeforeUnmount(() => {
   font-weight: 700;
   letter-spacing: -0.25px;
   white-space: nowrap;
-}
-
-.brand-file {
-  max-width: 170px;
 }
 
 .workspace-tabs {
@@ -1493,11 +1486,5 @@ onBeforeUnmount(() => {
 .pop-menu-leave-to {
   opacity: 0;
   transform: translateY(-5px) scale(0.985);
-}
-
-@container desktop (max-width: 1280px) {
-  .brand-file {
-    display: none;
-  }
 }
 </style>
