@@ -328,20 +328,6 @@ BUILTIN_PHONATION_PRESETS: Dict[str, Dict[str, Any]] = {
         "experimental": False,
         "builtin": True,
     },
-    "diplophonia": {
-        "id": "diplophonia",
-        "label": "双音调嗓音 (Diplophonia · V‼)",
-        "desc": "同声道双声源叠加模拟左右声带、声带与室襞或声带上下段以非整数倍频率振动，支持调节频率比 f₂/f₁",
-        "source9_phys": [9200.0, -0.008, -0.010, -0.015, 1.85, 0.85, 0.75, 22.0, 18.0],
-        "f0_shift_semitones": 0.0,
-        "default_f0_coupling": False,
-        "is_voiceless_target": False,
-        "supports_diplophonia": True,
-        "default_diplophonia_mode": "parallel",
-        "default_diplophonia_ratio": 0.73,
-        "experimental": False,
-        "builtin": True,
-    },
 }
 
 

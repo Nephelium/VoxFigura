@@ -228,8 +228,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "breathy",
         "label": "气声 (Breathy · V̤)",
-        "desc": "自然柔和的声门漏气、适度气声湍流与扎实浊声底色（原最大值的 70% 校准为满额 100%）",
-        "fallback_source14_pa": [1130.0, 0.075, 0.054, 0.075, 1.49, 0.42, 7.4, 0.00, -0.04, 0.05, 0.52, 0.03, 1.1, 0.00],
+        "desc": "贴近语音学弛声/气嗓音（murmur）的低张力松弛闭合（SKEW −0.34、高 H1−A3 陡倾斜）与柔和内敛气噪",
+        "fallback_source14_pa": [920.0, 0.074, 0.056, 0.072, 1.45, 0.55, 6.8, 0.00, -0.34, 0.18, 0.38, 0.08, 0.9, -0.04],
         "f0_shift_semitones": -0.5,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
@@ -275,8 +275,8 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "whispery",
         "label": "耳语声 (Whispery · Ṿ)",
-        "desc": "浓重后声门耳语擦噪（ASP_G 约 0.88）叠加清晰可辨的底层浊音（RA 约 0.16），与纯耳语明确区分",
-        "fallback_source14_pa": [1280.0, 0.110, 0.074, 0.145, 1.65, 0.16, 7.0, 0.00, -0.14, 0.03, 0.88, 0.14, 0.8, -0.02],
+        "desc": "清透后声门耳语摩擦（ASP_G 0.90、ASP_TILT +0.45、微提喉 LH +0.16）叠加清晰可辨的底层浊音（RA 0.15），与纯耳语自然衔接",
+        "fallback_source14_pa": [1000.0, 0.102, 0.068, 0.130, 1.68, 0.15, 7.0, 0.00, -0.14, 0.03, 0.90, 0.45, 0.8, 0.16],
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
@@ -285,11 +285,11 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "whisper",
         "label": "耳语 (Whisper · W)",
-        "desc": "彻底关闭周期浊音振动（RA = −0.40），经狭缝声门与后部裂隙产生纯粹自然的耳语气流擦噪",
-        "fallback_source14_pa": [1040.0, 0.088, 0.054, 0.085, 1.75, -0.40, 0.0, 0.00, 0.00, 0.00, 0.52, -0.06, 0.0, 0.00],
+        "desc": "彻底关闭周期浊音振动（RA = −0.85），清透微提喉耳语气流（ASP_G 0.86、ASP_TILT +0.48、LH +0.22）并默认保护原有清辅音",
+        "fallback_source14_pa": [880.0, 0.098, 0.064, 0.115, 1.70, -0.85, 0.0, 0.00, 0.00, 0.00, 0.86, 0.48, 0.0, 0.22],
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
-        "is_voiceless_target": True,
+        "is_voiceless_target": False,
         "builtin": True,
     },
     {
@@ -405,20 +405,6 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
         "f0_shift_semitones": -1.2,
         "default_f0_coupling": False,
         "is_voiceless_target": False,
-        "experimental": False,
-        "builtin": True,
-    },
-    {
-        "id": "diplophonia",
-        "label": "双音调嗓音 (Diplophonia · V‼)",
-        "desc": "同声道双声源叠加模拟左右声带、声带与室襞或声带上下段以非整数倍频率振动，支持调节频率比 f₂/f₁",
-        "fallback_source14_pa": [920.0, -0.008, -0.010, -0.015, 1.85, 0.85, 12.0, 0.00, 0.30, 0.05, 0.01, 0.00, 10.0, 0.00],
-        "f0_shift_semitones": 0.0,
-        "default_f0_coupling": False,
-        "is_voiceless_target": False,
-        "supports_diplophonia": True,
-        "default_diplophonia_mode": "parallel",
-        "default_diplophonia_ratio": 0.73,
         "experimental": False,
         "builtin": True,
     },
@@ -929,10 +915,10 @@ def apply_m33_preset_phonation_morph(
     target_lh = float(src14[13])
     has_custom_override = custom_source14_pa is not None
 
-    is_voiceless_target = (
+    use_speech_gate = (
         bool(is_voiceless_override)
         if is_voiceless_override is not None
-        else bool(preset_dict.get("is_voiceless_target", False) or target_glot12[4] < 0.08)
+        else bool(preset_dict.get("is_voiceless_target", False))
     )
     is_diplophonia = bool(preset_dict.get("supports_diplophonia", False)) and (not has_custom_override)
 
@@ -943,7 +929,7 @@ def apply_m33_preset_phonation_morph(
     voiced_gate, speech_gate = compute_m33_gates(phys_in, f0_voiced=v_in, fps=config.fps)
 
     if config.enable_voicing_gate:
-        active_gate = speech_gate if is_voiceless_target else voiced_gate
+        active_gate = speech_gate if use_speech_gate else voiced_gate
         w_eff = (w_smooth * active_gate).astype(np.float32)
     else:
         w_eff = w_smooth.copy()
@@ -994,7 +980,8 @@ def apply_m33_preset_phonation_morph(
         # (e.g. 50-70% in mixer or VoQS default spans) never leak residual modal voicing into pure whisper.
         if target_glot12[4] <= 0.0:
             w_shutoff = np.clip(w_eff / 0.35, 0.0, 1.0)
-            voiced_out = (voiced_out * (1.0 - w_shutoff)).astype(np.float32)
+            v_shutoff = np.clip(np.maximum(w_eff, w_smooth * (v_in > 0.1).astype(np.float32)) / 0.35, 0.0, 1.0)
+            voiced_out = (voiced_out * (1.0 - v_shutoff)).astype(np.float32)
             ra_col = M33_INDEX["RA"]
             phys_out[:, ra_col] = ((1.0 - w_shutoff) * phys_in[:, ra_col] + w_shutoff * float(target_glot12[4])).astype(np.float32)
         elif target_glot12[4] <= 0.08:

@@ -301,4 +301,44 @@ describe('browser voice mixer physics and preset sync', () => {
     expect(capturedSynthPayloads[0].tract_frames.length).toBe(20);
     expect(capturedSynthPayloads[0].speaker_embedding?.[1]).toBeCloseTo(1, 5);
   });
+
+  it('preserves voiceless fricative frames under whisper preset while fully silencing voiced frames', async () => {
+    const { browserMixerRequest } = await import('@/data/browser-voice-mixer');
+    // Frames 0..3: voiceless fricative (high PR=1450, low RA=0.0, f0=null); frames 4..9: voiced vowel
+    const rows27 = [
+      makeFrame({ pr: 1450, f0: 0, ra: 0 }),
+      makeFrame({ pr: 1450, f0: 0, ra: 0 }),
+      makeFrame({ pr: 1450, f0: 0, ra: 0 }),
+      makeFrame({ pr: 1450, f0: 0, ra: 0 }),
+      makeFrame({ pr: 1000, f0: 160, ra: 0.85 }),
+      makeFrame({ pr: 1000, f0: 160, ra: 0.85 }),
+      makeFrame({ pr: 1000, f0: 160, ra: 0.85 }),
+      makeFrame({ pr: 1000, f0: 160, ra: 0.85 }),
+      makeFrame({ pr: 1000, f0: 160, ra: 0.85 }),
+      makeFrame({ pr: 1000, f0: 160, ra: 0.85 }),
+    ];
+    queuedAnalysisRows.push({
+      rows27,
+      f0Hz: [null, null, null, null, 160, 160, 160, 160, 160, 160],
+    });
+    const clip = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({
+      action: 'analyze',
+      wav_base64: btoa('RIFF'),
+    });
+    const res = await browserMixerRequest<MixerRender & { ok: boolean }>({
+      action: 'render_preset',
+      clip_id: clip.clip_id,
+      preset_id: 'whisper',
+      knots: [{ t: 0, v: 1 }, { t: 1, v: 1 }],
+      voicing_gate: true,
+      smooth_ms: 0,
+    });
+    expect(res.ok).toBe(true);
+    const morphed = capturedSynthPayloads[0];
+    // Voiceless fricative frame 1 keeps high oral frication PR rather than being overwritten by whisper PR
+    expect(morphed.pressure_pa[1]).toBeGreaterThan(1350);
+    // Voiced vowel frame 7 is fully silenced (RA=-0.85) with whisper PR
+    expect(morphed.glottis_frames[7][4]).toBeLessThan(-0.7);
+    expect(morphed.pressure_pa[7]).toBeLessThan(950);
+  });
 });

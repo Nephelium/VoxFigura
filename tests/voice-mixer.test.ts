@@ -73,7 +73,7 @@ describe('调音台界面纯函数工具', () => {
     expect(formatAudioTime(65.4)).toBe('1:05');
   });
 
-  it('正式开放 13 项内置预设（含双音调嗓音）并将耳语假声与两项嘎裂假声归入实验灰度试听区', () => {
+  it('正式开放 13 项内置预设（已移除双音调嗓音）并将两项嘎裂假声归入实验灰度试听区', () => {
     for (const id of [
       'modal',
       'breathy',
@@ -88,12 +88,12 @@ describe('调音台界面纯函数工具', () => {
       'whispery_falsetto',
       'raised_larynx',
       'lowered_larynx',
-      'diplophonia',
     ]) {
       expect(isMixerPresetDisabled({ id, builtin: true })).toBe(false);
       expect(isMixerPresetExperimental({ id, builtin: true })).toBe(false);
       expect(getDisabledMixerPresetNotice({ id, builtin: true })).toBeNull();
     }
+    expect(VOQS_BUILTIN_PRESET_DEFAULTS.diplophonia).toBeUndefined();
 
     for (const id of ['creaky_falsetto', 'whispery_creaky_falsetto']) {
       expect(isMixerPresetDisabled({ id, builtin: true })).toBe(false);

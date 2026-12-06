@@ -196,83 +196,8 @@ class VoiceMixerTest(unittest.TestCase):
             self.assertEqual(len(calls), 3)
 
 
-    def test_diplophonia_dual_source_modes_ratio_and_validation(self):
-        preset = BUILTIN_PHONATION_PRESETS["diplophonia"]
-        self.assertTrue(preset.get("supports_diplophonia"))
-        self.assertFalse(preset.get("experimental"))
-        self.assertAlmostEqual(preset["default_diplophonia_ratio"], 0.73, places=2)
-
-        base_phys = morpher.denormalize_m27_norm(np.zeros((20, 27), dtype=np.float32))
-        base_phys[:, morpher.F0_INDEX] = np.linspace(140.0, 180.0, 20)
-        base_phys[:, morpher.PR_INDEX] = 8500.0
-        source = morpher.normalize_m27_phys(base_phys)
-        gate = np.array([0.0, 0.0] + [1.0] * 16 + [0.0, 0.0], dtype=np.float32)
-
-        with patch.object(morpher, "compute_voicing_and_speech_gates", return_value=(gate, gate)):
-            par = morpher.apply_preset_phonation_morph(
-                source,
-                morpher.PresetMorphConfig(
-                    preset_id="diplophonia",
-                    knots=[{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
-                    smooth_ms=0.0,
-                    diplophonia_mode="parallel",
-                    diplophonia_ratio=0.73,
-                    output_f0_range_hz=(40.0, 600.0),
-                ),
-            )
-            vent = morpher.apply_preset_phonation_morph(
-                source,
-                morpher.PresetMorphConfig(
-                    preset_id="diplophonia",
-                    knots=[{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
-                    smooth_ms=0.0,
-                    diplophonia_mode="ventricular",
-                    diplophonia_ratio=0.58,
-                    output_f0_range_hz=(40.0, 600.0),
-                ),
-            )
-            vert = morpher.apply_preset_phonation_morph(
-                source,
-                morpher.PresetMorphConfig(
-                    preset_id="diplophonia",
-                    knots=[{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
-                    smooth_ms=0.0,
-                    diplophonia_mode="vertical",
-                    diplophonia_ratio=1.37,
-                    output_f0_range_hz=(40.0, 600.0),
-                ),
-            )
-
-        for label, res, exp_am in (("parallel", par, 0.0), ("ventricular", vent, 0.28), ("vertical", vert, 0.16)):
-            dip = res["diplophonia"]
-            self.assertIsNotNone(dip, label)
-            self.assertEqual(dip["mode"], label)
-            self.assertAlmostEqual(dip["am_depth_max"], exp_am, places=2)
-            # 17-dim vocal tract must be bit-identical between primary and secondary tracks
-            np.testing.assert_array_equal(res["m27_phys"][:, :17], dip["m27_secondary_phys"][:, :17])
-            # Unvoiced boundary frames preserve primary F0 cleanly
-            self.assertAlmostEqual(float(dip["f_b_50hz"][0]), float(res["f0_after_hz"][0]), places=2)
-
-        # Parallel ratio tracks exact user ratio f2/f1 on voiced frames
-        ratios_par = par["diplophonia"]["f_b_50hz"][2:18] / par["f0_after_hz"][2:18]
-        self.assertAlmostEqual(float(np.median(ratios_par)), 0.73, delta=0.01)
-        ratios_vert = vert["diplophonia"]["f_b_50hz"][2:18] / vert["f0_after_hz"][2:18]
-        self.assertAlmostEqual(float(np.median(ratios_vert)), 1.37, delta=0.03)
-
-        # VTL 2.4 physical mode rejects out-of-range secondary F0 cleanly (no silent clamping)
-        with patch.object(morpher, "compute_voicing_and_speech_gates", return_value=(gate, gate)):
-            with self.assertRaises(F0ShiftOutOfRange):
-                morpher.apply_preset_phonation_morph(
-                    source,
-                    morpher.PresetMorphConfig(
-                        preset_id="diplophonia",
-                        knots=[{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
-                        smooth_ms=0.0,
-                        diplophonia_mode="parallel",
-                        diplophonia_ratio=0.20,
-                        output_f0_range_hz=(40.0, 600.0),
-                    ),
-                )
+    def test_diplophonia_builtin_preset_removed_and_mixer_helper_intact(self):
+        self.assertNotIn("diplophonia", BUILTIN_PHONATION_PRESETS)
 
         # mix_diplophonia_audio keeps unvoiced prefix pure Track A and adds a-b sideband under AM
         sr = 16000
@@ -292,49 +217,17 @@ class VoiceMixerTest(unittest.TestCase):
         sb_mask = np.abs(freqs - 55.0) <= 4.0  # f_a - f_b = 150 - 95 = 55 Hz
         self.assertGreater(float(np.max(spec_am[sb_mask])), float(np.max(spec_lin[sb_mask])) * 5.0)
 
-        # Bridge rejects out-of-range diplophonia_ratio with HTTP 400 out_of_range contract
-        native = MagicMock()
-        native._validate_requested_device.return_value = None
-        bridge = VoiceMorphBridge(native)
-        bridge.clips["clip_dip_1"] = AnalyzedClip(
-            clip_id="clip_dip_1",
-            name="dip.wav",
-            wav_16k=np.zeros(6400, dtype=np.float32),
-            m27_norm=source,
-            m27_phys=base_phys,
-            f0_voiced=gate,
-            voiced_gate=gate,
-            speech_gate=gate,
-            spk_emb=np.zeros((20, 512), dtype=np.float32),
-            dur_sec=0.4,
-            n_frames=20,
-            invert_ms=5.0,
-        )
-        with self.assertRaises(AnnotationControlError) as ctx:
-            bridge.dispatch({
-                "action": "render_preset",
-                "clip_id": "clip_dip_1",
-                "preset_id": "diplophonia",
-                "knots": [{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
-                "diplophonia_mode": "parallel",
-                "diplophonia_ratio": 3.5,
-                "synth": "neural",
-                "device": "cpu",
-            })
-        self.assertEqual(ctx.exception.result["error"]["code"], "out_of_range")
-        self.assertEqual(ctx.exception.result["error"]["field"], "diplophonia_ratio")
-
     def test_experimental_voqs_presets_and_larynx_height_offset(self):
         for preset_id in (
             "creak",
             "whispery_creaky",
             "raised_larynx",
             "lowered_larynx",
-            "diplophonia",
         ):
             self.assertIn(preset_id, BUILTIN_PHONATION_PRESETS)
             self.assertEqual(len(BUILTIN_PHONATION_PRESETS[preset_id]["source9_phys"]), 9)
             self.assertFalse(BUILTIN_PHONATION_PRESETS[preset_id].get("experimental"))
+        self.assertNotIn("diplophonia", BUILTIN_PHONATION_PRESETS)
         for preset_id in ("whispery_falsetto", "creaky_falsetto", "whispery_creaky_falsetto"):
             self.assertIn(preset_id, BUILTIN_PHONATION_PRESETS)
             self.assertEqual(len(BUILTIN_PHONATION_PRESETS[preset_id]["source9_phys"]), 9)

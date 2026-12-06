@@ -434,7 +434,8 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
     });
     expect(breathy3).not.toBeNull();
     expect(breathy3!.isVoicelessTarget).toBe(false);
-    expect(breathy3!.source14[10]).toBeCloseTo(0.52, 3); // ASP_G (70% calibrated cap)
+    expect(breathy3!.source14[10]).toBeCloseTo(0.38, 3); // ASP_G (murmur / relaxed breathy)
+    expect(breathy3!.source14[8]).toBeCloseTo(-0.34, 3); // negative SKEW for high H1-H2 / steep tilt
     expect(breathy3!.source14[7]).toBe(0); // DP strictly 0 on breathy
 
     const breathy1 = resolveAnchorM33Source14({
@@ -442,7 +443,7 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
       blend: 0.35,
       voqs: { symbol: 'V̤', source_id: 'supplement-S023', t_s: 0.72 },
     });
-    expect(breathy1!.source14[10]).toBeGreaterThan(0.15);
+    expect(breathy1!.source14[10]).toBeGreaterThan(0.12);
     expect(breathy1!.source14[10]).toBeLessThan(breathy3!.source14[10]);
 
     const whispery = resolveAnchorM33Source14({

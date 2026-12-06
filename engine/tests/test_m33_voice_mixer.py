@@ -28,7 +28,8 @@ from validation import validate_m33_source14_pa
 class M33VoiceMixerTest(unittest.TestCase):
     def test_builtin_m33_presets_are_valid_14dim_with_voqs_extractions(self):
         presets = load_m33_builtin_presets()
-        self.assertGreaterEqual(len(presets), 16)
+        self.assertGreaterEqual(len(presets), 15)
+        self.assertNotIn("diplophonia", presets)
         self.assertEqual(len(M33_SOURCE14_SPECS), 14)
         for spec in M33_SOURCE14_SPECS:
             self.assertTrue(spec["label_zh"].strip())
@@ -177,14 +178,17 @@ class M33VoiceMixerTest(unittest.TestCase):
         # Monotonic breathy/whispery aspiration & distinct voiced vs pure-voiceless regimes
         self.assertLess(presets["modal"]["source14_params"]["ASP_G"], 0.05)
         self.assertLess(presets["pressed"]["source14_params"]["ASP_G"], 0.05)
-        self.assertGreater(presets["breathy"]["source14_params"]["ASP_G"], 0.45)
-        self.assertLess(presets["breathy"]["source14_params"]["ASP_G"], 0.60)
+        self.assertGreater(presets["breathy"]["source14_params"]["ASP_G"], 0.30)
+        self.assertLess(presets["breathy"]["source14_params"]["ASP_G"], 0.50)
+        self.assertLessEqual(presets["breathy"]["source14_params"]["SKEW"], -0.25)
         self.assertGreater(
             presets["whispery"]["source14_params"]["ASP_G"],
             presets["breathy"]["source14_params"]["ASP_G"],
         )
         self.assertGreaterEqual(presets["whispery"]["source14_params"]["RA"], 0.14)
-        self.assertLessEqual(presets["whisper"]["source14_params"]["RA"], -0.30)
+        self.assertLessEqual(presets["whisper"]["source14_params"]["RA"], -0.80)
+        self.assertGreaterEqual(presets["whisper"]["source14_params"]["LH"], 0.20)
+        self.assertFalse(presets["whisper"]["is_voiceless_target"])
         self.assertGreaterEqual(presets["voiceless"]["source14_params"]["XB"], 0.25)
         self.assertGreaterEqual(presets["voiceless"]["source14_params"]["XT"], 0.25)
         self.assertGreaterEqual(presets["voiceless"]["source14_params"]["CA"], 0.20)
@@ -207,10 +211,33 @@ class M33VoiceMixerTest(unittest.TestCase):
         w_cfg = M33PresetMorphConfig(preset_id="whisper", knots=[{"t": 0.0, "v": 0.61}, {"t": 1.0, "v": 0.61}], smooth_ms=0.0)
         res_w = apply_m33_preset_phonation_morph(m33_norm, f0, voiced, w_cfg, preset_dict=presets["whisper"])
         self.assertLess(float(res_w["voiced"][8]), 0.01)
-        self.assertLess(float(res_w["m33_phys"][8, M33_INDEX["RA"]]), -0.25)
+        self.assertLess(float(res_w["m33_phys"][8, M33_INDEX["RA"]]), -0.50)
         wy_cfg = M33PresetMorphConfig(preset_id="whispery", knots=[{"t": 0.0, "v": 0.61}, {"t": 1.0, "v": 0.61}], smooth_ms=0.0)
         res_wy = apply_m33_preset_phonation_morph(m33_norm, f0, voiced, wy_cfg, preset_dict=presets["whispery"])
         self.assertGreater(float(res_wy["voiced"][8]), 0.95)
+
+        # Built-in whisper preserves voiceless fricative/obstruent frames (e.g. /ʂ/) when voicing gate is enabled
+        phys_fric = np.tile(M33_NEUTRAL, (20, 1)).astype(np.float32)
+        phys_fric[:, M33_INDEX["PR"]] = 1000.0
+        phys_fric[:, M33_INDEX["RA"]] = 0.85
+        phys_fric[:6, M33_INDEX["PR"]] = 1480.0
+        phys_fric[:6, M33_INDEX["XB"]] = 0.118
+        phys_fric[:6, M33_INDEX["CA"]] = 0.038
+        phys_fric[:6, M33_INDEX["RA"]] = -0.03
+        phys_fric[:6, M33_INDEX["ASP_G"]] = 0.14
+        f0_fric = np.full(20, 150.0, dtype=np.float32)
+        f0_fric[:6] = 0.0
+        v_fric = np.ones(20, dtype=np.float32)
+        v_fric[:6] = 0.0
+        full_w_cfg = M33PresetMorphConfig(preset_id="whisper", knots=[{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}], smooth_ms=0.0, enable_voicing_gate=True)
+        res_fric = apply_m33_preset_phonation_morph(normalize_m33(phys_fric), f0_fric, v_fric, full_w_cfg, preset_dict=presets["whisper"])
+        # Voiceless fricative core (frame 2) keeps its open glottis and high PR untouched
+        self.assertGreater(float(res_fric["m33_phys"][2, M33_INDEX["PR"]]), 1400.0)
+        self.assertLess(float(res_fric["m33_phys"][2, M33_INDEX["ASP_G"]]), 0.25)
+        # Voiced vowel core (frame 14) becomes pure whisper with zero voicing and elevated LH
+        self.assertLess(float(res_fric["voiced"][14]), 0.01)
+        self.assertLess(float(res_fric["m33_phys"][14, M33_INDEX["RA"]]), -0.80)
+        self.assertGreater(float(res_fric["m33_phys"][14, M33_INDEX["ASP_G"]]), 0.80)
 
         # Every profile in src/data/voqs-recordings.json must match engine/m33_voqs_presets.json
         voqs_json = json.loads((ENGINE.parent / "src/data/voqs-recordings.json").read_text(encoding="utf-8"))

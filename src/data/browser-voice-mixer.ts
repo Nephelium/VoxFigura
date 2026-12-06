@@ -160,7 +160,7 @@ function builtinPresets(): MixerPreset[] {
     f0_shift_semitones: def.f0_shift_semitones,
     ...(id in BUILTIN_PRESET_F0_TARGET_HZ ? { f0_target_hz: BUILTIN_PRESET_F0_TARGET_HZ[id] } : {}),
     default_f0_coupling: def.default_f0_coupling,
-    is_voiceless_target: id === 'whisper' || id === 'voiceless',
+    is_voiceless_target: id === 'voiceless',
     builtin: true,
     source9_phys_pa: [...def.source9_phys_pa],
     ...(def.source14_phys_pa ? { source14_phys_pa: [...def.source14_phys_pa] } : {}),
@@ -776,10 +776,9 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       ? (body.custom_source14_pa as number[])
       : undefined;
     const targetSrc14 = resolveTargetSource14Pa(customSrc14, preset);
-    const isVoicelessTarget =
-      Boolean(body.is_voiceless_target ?? preset?.is_voiceless_target) || targetSrc14[5] < 0.08;
+    const useSpeechGate = Boolean(body.is_voiceless_target ?? preset?.is_voiceless_target);
     const rawW = sampleCurve(body.knots as MorphKnot[] | undefined, clip.m33Rows.length, interp, smoothMs);
-    const effectiveW = rawW.map((w, i) => (!gate ? w : isVoicelessTarget ? w * clip.speechGate[i] : w * clip.voicedGate[i]));
+    const effectiveW = rawW.map((w, i) => (!gate ? w : useSpeechGate ? w * clip.speechGate[i] : w * clip.voicedGate[i]));
 
     const shiftSt = typeof body.f0_shift_semitones === 'number' ? body.f0_shift_semitones : (preset?.f0_shift_semitones ?? 0);
     const targetHz = typeof body.f0_target_hz === 'number' ? body.f0_target_hz : preset?.f0_target_hz ?? null;
@@ -821,11 +820,12 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       if (larynxHyDelta !== 0 && r[20] > 5.0) {
         next[1] = Math.max(M33_MIN[1], Math.min(M33_MAX[1], r[1] + larynxHyDelta * w));
       }
-      if (targetSrc14[5] <= 0 && w > 1e-4) {
+      if (targetSrc14[5] <= 0 && (w > 1e-4 || (morphedVoiced[i] > 0.1 && rawW[i] > 1e-4))) {
         const wShut = Math.min(1.0, w / 0.35);
-        morphedVoiced[i] = Math.max(0, morphedVoiced[i] * (1.0 - wShut));
+        const vShut = Math.min(1.0, Math.max(w, morphedVoiced[i] > 0.1 ? rawW[i] : 0) / 0.35);
+        morphedVoiced[i] = Math.max(0, morphedVoiced[i] * (1.0 - vShut));
         next[25] = Math.max(M33_MIN[25], Math.min(M33_MAX[25], r[25] + (targetSrc14[5] - r[25]) * wShut));
-      } else if (isVoicelessTarget && w > 0.05) {
+      } else if (useSpeechGate && w > 0.05) {
         morphedVoiced[i] = Math.max(0, morphedVoiced[i] * (1 - w));
       }
       const f0W = gate ? rawW[i] * clip.voicedGate[i] : rawW[i];
