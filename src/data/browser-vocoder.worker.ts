@@ -1,12 +1,25 @@
 import { browserSession, Tensor } from './browser-onnx';
 import { browserModelBytes, browserModelCatalog } from './browser-models';
-import { m27PaToM33Phys, M33_WIDTH, normalizeM33Rows } from './browser-m33';
 import {
+  HIGH_F0_PROBE_HZ,
+  HIGH_F0_XOVER_HI,
+  HIGH_F0_XOVER_LO,
+  LOW_F0_TIMBRE_HI,
+  m27PaToM33Phys,
+  M33_WIDTH,
+  normalizeM33Rows,
+} from './browser-m33';
+import {
+  applyLowF0SpeakerEnvelopeAnchor,
+  buildHighF0ModalProbeM33Norm,
+  buildLowCreakProbeInputs,
   computeExcitationStft100Hz,
   DEFAULT_M33_V5_NSF_PARAMS,
   generateV5NoisePack,
   synthesizeGlottisNsfV4_24k,
   synthesizeTract2VoxV5Post,
+  synthesizeTract2VoxV5WidePost,
+  synthesizeWidebandGlottisExcV5_24k,
   V5_N_BINS,
   type M33V5NsfParams,
 } from './browser-vocoder-v5-dsp';
@@ -217,22 +230,114 @@ async function inferVocoderSlice(
   const voiced = voicedIn instanceof Float32Array ? new Float32Array(voicedIn) : Float32Array.from(voicedIn);
   const spk = normalizeSpk(embedding);
 
-  const noise = generateV5NoisePack(count, 20261122);
-  const excWav = synthesizeGlottisNsfV4_24k(m33Norm, f0, voiced, noise, params);
-  const excStft = computeExcitationStft100Hz(excWav);
+  let hasHigh = false;
+  let hasLowCreak = false;
+  for (let i = 0; i < count; i++) {
+    if (voiced[i] > 0.10 && f0[i] > HIGH_F0_XOVER_LO) hasHigh = true;
+    if (voiced[i] > 0.15 && f0[i] > 1.0 && f0[i] < LOW_F0_TIMBRE_HI) hasLowCreak = true;
+  }
 
-  const feeds = {
-    m33_norm: new Tensor('float32', m33Norm, [1, count, M33_WIDTH]),
-    f0_hz: new Tensor('float32', f0, [1, count]),
-    voiced: new Tensor('float32', voiced, [1, count]),
-    spk_emb: new Tensor('float32', spk, [1, SPEAKER_WIDTH]),
-    exc_log_mag: new Tensor('float32', excStft.excLogMag, [1, V5_N_BINS, excStft.frames]),
+  const noise = generateV5NoisePack(count, 20261122);
+  const disposables: Tensor[] = [];
+  const track = <T extends Record<string, Tensor>>(map: T): T => {
+    for (const tensor of Object.values(map)) disposables.push(tensor);
+    return map;
   };
-  let outputs: Record<string, Tensor> | undefined;
+
   try {
-    outputs = await session.run(feeds, ['log_mag', 'delta_cos', 'delta_sin', 'free_cos', 'free_sin', 'noise_log_mag']);
-    const rendered = synthesizeTract2VoxV5Post(
+    const runLowCreakProbe = async (): Promise<Float32Array> => {
+      const { probeM33Norm, probeF0 } = buildLowCreakProbeInputs(m33Norm, f0, voiced);
+      const excLow = synthesizeGlottisNsfV4_24k(probeM33Norm, probeF0, voiced, noise, params);
+      const stftLow = computeExcitationStft100Hz(excLow);
+      const lowFeeds = track({
+        m33_norm: new Tensor('float32', probeM33Norm, [1, count, M33_WIDTH]),
+        f0_hz: new Tensor('float32', probeF0, [1, count]),
+        voiced: new Tensor('float32', voiced, [1, count]),
+        spk_emb: new Tensor('float32', spk, [1, SPEAKER_WIDTH]),
+        exc_log_mag: new Tensor('float32', stftLow.excLogMag, [1, V5_N_BINS, stftLow.frames]),
+      });
+      const lowOut = track(await session.run(lowFeeds, ['log_mag']));
+      return new Float32Array(lowOut.log_mag.data as Float32Array);
+    };
+
+    if (!hasHigh) {
+      const excWav = synthesizeGlottisNsfV4_24k(m33Norm, f0, voiced, noise, params);
+      const excStft = computeExcitationStft100Hz(excWav);
+      const feeds = track({
+        m33_norm: new Tensor('float32', m33Norm, [1, count, M33_WIDTH]),
+        f0_hz: new Tensor('float32', f0, [1, count]),
+        voiced: new Tensor('float32', voiced, [1, count]),
+        spk_emb: new Tensor('float32', spk, [1, SPEAKER_WIDTH]),
+        exc_log_mag: new Tensor('float32', excStft.excLogMag, [1, V5_N_BINS, excStft.frames]),
+      });
+      const outputs = track(
+        await session.run(feeds, ['log_mag', 'delta_cos', 'delta_sin', 'free_cos', 'free_sin', 'noise_log_mag']),
+      );
+      let lmData = outputs.log_mag.data as Float32Array;
+      if (hasLowCreak) {
+        const lowProbeLm = await runLowCreakProbe();
+        lmData = applyLowF0SpeakerEnvelopeAnchor(lmData, lowProbeLm, f0, voiced, excStft.frames);
+      }
+      const rendered = synthesizeTract2VoxV5Post(
+        m33Norm,
+        voiced,
+        excStft,
+        {
+          log_mag: lmData,
+          delta_cos: outputs.delta_cos.data as Float32Array,
+          delta_sin: outputs.delta_sin.data as Float32Array,
+          free_cos: outputs.free_cos.data as Float32Array,
+          free_sin: outputs.free_sin.data as Float32Array,
+          noise_log_mag: outputs.noise_log_mag.data as Float32Array,
+        },
+        noise.nWb,
+        params,
+      );
+      if (rendered.length !== count * HOP_24K || !rendered.every(Number.isFinite)) {
+        throw new Error('Tract2Vox-Lite M33 返回的音频长度或数值无效。');
+      }
+      return rendered;
+    }
+
+    // High-F0 extension (> 600 Hz): wideband Glottis-NSF + 240 Hz modal probe deconvolved tract FIR
+    const { excBase, excHi } = synthesizeWidebandGlottisExcV5_24k(m33Norm, f0, voiced, noise, params);
+    const excStft = computeExcitationStft100Hz(excBase);
+    const f0NnSafe = new Float32Array(count);
+    for (let i = 0; i < count; i++) {
+      const fi = f0[i];
+      f0NnSafe[i] = fi > HIGH_F0_XOVER_HI
+        ? HIGH_F0_XOVER_HI + 60.0 * Math.tanh((fi - HIGH_F0_XOVER_HI) / 160.0)
+        : fi;
+    }
+    const baseFeeds = track({
+      m33_norm: new Tensor('float32', m33Norm, [1, count, M33_WIDTH]),
+      f0_hz: new Tensor('float32', f0NnSafe, [1, count]),
+      voiced: new Tensor('float32', voiced, [1, count]),
+      spk_emb: new Tensor('float32', spk, [1, SPEAKER_WIDTH]),
+      exc_log_mag: new Tensor('float32', excStft.excLogMag, [1, V5_N_BINS, excStft.frames]),
+    });
+    const outputs = track(
+      await session.run(baseFeeds, ['log_mag', 'delta_cos', 'delta_sin', 'free_cos', 'free_sin', 'noise_log_mag']),
+    );
+
+    const probeM33Norm = buildHighF0ModalProbeM33Norm(m33Norm, f0, voiced);
+    const probeF0 = new Float32Array(count);
+    probeF0.fill(HIGH_F0_PROBE_HZ);
+    const excProbe = synthesizeGlottisNsfV4_24k(probeM33Norm, probeF0, voiced, noise, params);
+    const stftProbe = computeExcitationStft100Hz(excProbe);
+    const probeFeeds = track({
+      m33_norm: new Tensor('float32', probeM33Norm, [1, count, M33_WIDTH]),
+      f0_hz: new Tensor('float32', probeF0, [1, count]),
+      voiced: new Tensor('float32', voiced, [1, count]),
+      spk_emb: new Tensor('float32', spk, [1, SPEAKER_WIDTH]),
+      exc_log_mag: new Tensor('float32', stftProbe.excLogMag, [1, V5_N_BINS, stftProbe.frames]),
+    });
+    const probeOut = track(await session.run(probeFeeds, ['log_mag', 'noise_log_mag']));
+    const lowCreakProbeLm = hasLowCreak ? await runLowCreakProbe() : undefined;
+
+    const rendered = synthesizeTract2VoxV5WidePost(
       m33Norm,
+      f0,
       voiced,
       excStft,
       {
@@ -243,18 +348,20 @@ async function inferVocoderSlice(
         free_sin: outputs.free_sin.data as Float32Array,
         noise_log_mag: outputs.noise_log_mag.data as Float32Array,
       },
+      excHi,
+      probeOut.log_mag.data as Float32Array,
+      stftProbe.excLogMag,
+      probeOut.noise_log_mag.data as Float32Array,
       noise.nWb,
       params,
+      lowCreakProbeLm,
     );
     if (rendered.length !== count * HOP_24K || !rendered.every(Number.isFinite)) {
       throw new Error('Tract2Vox-Lite M33 返回的音频长度或数值无效。');
     }
     return rendered;
   } finally {
-    for (const tensor of Object.values(feeds)) tensor.dispose();
-    if (outputs) {
-      for (const tensor of Object.values(outputs)) tensor.dispose();
-    }
+    for (const tensor of disposables) tensor.dispose();
   }
 }
 

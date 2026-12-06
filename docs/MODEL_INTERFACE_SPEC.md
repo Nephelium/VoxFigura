@@ -1,6 +1,6 @@
 # VoxFigura 模型接入与接口规范（MODEL_INTERFACE_SPEC）
 
-> 版本 2.0 · 更新于 2026-12-05（Core 1.0.0 M33 · V5-Hybrid-TD-FIR 24 kHz）
+> 版本 2.1 · 更新于 2026-12-06（v1.0.1 · Core 1.0.0 M33 · V5-Hybrid-TD-FIR 24 kHz）
 > 适用范围：`packages/model-adapters/`、`engine/`、公共代理 `server/proxy.mjs`、开源版及参赛版入口（`server/index.mjs`、`server/hackathon.mjs`）、便携入口 `server/portable.mjs`、公网知乎入口 `server/hosted-zhihu.mjs` 与 VoxFigura Core 本地推理
 
 ## 0. 全局单位、时间网格、物理边界与安全契约
@@ -8,7 +8,7 @@
 | 量纲 / 概念 | 前端 & TS Adapter 层 | Python `engine/` & 原生边界 |
 | --- | --- | --- |
 | 声门下压 `PR` | **`Pa`**（`0.0 .. 1600.0 Pa`，越界拒绝不夹紧） | **`dPa`**（`0.0 .. 16000.0 dPa`，`dPa = Pa * 10`） |
-| 基频 `F0` | **`Hz`**（调度/神经合成支持任意正有限值 `> 0 Hz`；VTL 2.4 物理声门保留原生边界 `40.0 .. 600.0 Hz`） | **`Hz`**（`WideF0` 与 M33 对数归一化覆盖 `20.0 .. 1200.0 Hz`） |
+| 基频 `F0` | **`Hz`**（调度/神经合成支持任意正有限值 `> 0 Hz`；VTL 2.4 物理声门保留原生边界 `40.0 .. 600.0 Hz`） | **`Hz`**（分析 `WideF0` 覆盖 `20.0 .. 1200.0 Hz`；v1.0.1 神经声码器合成扩展至 `F0_SYNTH_MAX = 3200.0 Hz`，`80..600 Hz` 保持原生单程快路径） |
 | 音频采样率与时间 | `48000 Hz` 整数采样 `_smp`，半开区间 `[start_smp, end_smp)` | VTL 合成输出 `48000 Hz`；`Vox2Tract-Lite` / `Vox2Align-Lite v2` 输入 `16000 Hz`；`Tract2Vox-Lite`（V5-Hybrid-TD-FIR）直出 **`24000 Hz`**（密轨与重建按需重采样至 `48000 Hz` / `16000 Hz` 兼容字段） |
 | 控制帧率 | 自由手绘/调度密数组（不受 201 点限制） | M33 神经模型统一 **`50 Hz`**（hop `320 @ 16k` = `480 @ 24k` = `960 @ 48k` = `20 ms/frame`）；VTL 原生管段步长 `200 Hz` / `5 ms` |
 | 控制维度（M33 与 M27 投影） | UI / 适配器同时传递 33 维 M33（`m33_50hz_phys`）与 27 维视觉兼容投影（`m27_50hz_pa`） | M33 原生 33 维 = R21 20 维声道（含 `TRX`/`TRY`/`LH`）+ G2019 13 维声源（另配外置 `F0` + `voiced`）；27 维兼容性顺序：`[0..16]` 17 维声道、`[17]` `F0`、`[18]` `PR (dPa)`；`[19..26]` 8 维声门/微扰 `XB, XT, CA, LAG, RA, PS, FL, SHIM` |
@@ -27,6 +27,7 @@
 - **便携缓存与更新检查接口（代理侧）**：
   - `/api/portable/cache*` 仅在便携运行时（设置 `VOCALCUT_PORTABLE_ROOT`）开放，非便携态统一返回 HTTP `404`；清理严格走白名单（已知版本目录且含 `bundle-manifest.json`、`.u-*`、`*.incomplete-*`、已知版本 `.lock`），其余标为 `foreign` 永不删除，并跳过持锁（`locked: true`）实例；文件夹选择器通过环境变量 `VF_INIT_DIR` 传入 `-LiteralPath`，避免脚本拼接注入。
   - `GET /api/app/update-check` 仅使用 HTTPS 清单地址（默认 `https://www.phonetictoolbox.com/voxfigura/updates/latest.json`，无明文 HTTP 回落），并校验清单内 `download_url` / `page_url` 属于 HTTPS 白名单域名及 `sha256` 为 64 位十六进制。
+  - `GET /api/app/announcements` 拉取公开只读公告清单（默认 `https://www.phonetictoolbox.com/voxfigura/updates/announcements.json`，可由 `VOXFIGURA_ANNOUNCEMENTS_URL` 覆盖且须为受信任域名 HTTPS，上限 64 KiB，`schema: "voxfigura-announcements/1"`），零凭据、零设备信息回传，每条未读公告仅首次自动展示并在展示前写入本机已读。
 
 ---
 
@@ -88,10 +89,14 @@
 
 ### 3.1 模型组件与精确张量形状
 - **`Vox2Spk-Lite`**（`Vox2Spk-v3.1`，`models/Vox2Spk-Lite/vox2spk_lite.onnx`）：跨发声态解耦声纹编码器，80 维 CMN log-mel → `e_spk: (B, 512)` L2 归一化音色向量；默认讲解声纹位于 `engine/model_bundle/speakers/jingjing-lecture.spk.json`。
-- **`Tract2Vox-Lite`**（**V5-Hybrid-TD-FIR 24 kHz**，`models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tr2v_v5_hybrid_nsf.json`）：
+- **`Tract2Vox-Lite`**（**V5-Hybrid-TD-FIR 24 kHz**，`models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json`）：
   - **已废弃删除 V6 HiFiGAN**，严禁回退或引入 HiFiGAN 变体路径。
-  - 输入：`m33_norm: (B, T, 33)`（20 维 R21 声道 + 13 维 G2019 声源）与 `e_spk: (B, 512)`，配合 `GlottisNSF24kV5` 在前端生成 24 kHz 谐波激发信号，经过 Conformer-320 + FiLM 调制。
+  - 输入：`m33_norm: (B, T, 33)`（20 维 R21 声道 + 13 维 G2019 声源）、`f0_hz: (B, T)`、`voiced: (B, T)`、`spk_emb: (B, 512)`、`exc_log_mag: (B, 513, stft_frames)`，配合 `GlottisNSF24kV5` 在前端生成 24 kHz 谐波激发信号，经过 Conformer-320 + FiLM 调制。
   - 合成核心：100 Hz 复数谐波 Vocos 枝 + 因果纯时域最小相位 FIR 噪源滤波器（`fir_len=384`），彻底消除 STFT 相位水声与静音停顿底噪。
+  - **宽域高基频（`> 600 Hz`，支持至 `3200 Hz`）与极低嘎裂音色保持（`< 80 Hz`）（v1.0.1，桌面 Python 与浏览器纯网页 Worker 同步实现）**：
+    - `80..600 Hz` 常规区间严格走单程原生快路径（零额外 ONNX 前向，与历史基线逐比特一致）。
+    - `> 600 Hz` 区间采用 `600–690 Hz` 零频率失配平滑过渡：通过 `240 Hz` 模态声门探测（完整保留目标声道几何与说话人向量）反卷积提取宽带神经声道包络，配合带宽受限 `Glottis-NSF`、花腔女高音 `F1` 共振峰调谐、按高音岛独立的相干对齐与稀疏谐波漏噪抑制（完整保留清辅音及显式 VoQS 气声/耳语 `ASP_G > 0.42 & CA > 0.045`），合成清晰稳定的 `600–3200 Hz` 高音。
+    - `< 80 Hz` 极低嘎裂区在 `160 Hz` 中性基频下探测说话人共振峰包络，仅对 `> 650 Hz` 高次共振峰（F2/F3/F4）施加平滑锚定，在极低频嘎裂下保持女声/男声原有声道音色且不削弱低频冲击感。
   - 输出：原生 `24000 Hz` 音频（`/vtl/synthesize` 交付 `48000 Hz`，`audio_gain` 支持 `"original"` 与 `"peak"`，`voice_morph_bridge.py` 统一将旧别名归一至 `"original"`）。
 
 ### 3.2 HTTP JSON Schema
@@ -103,11 +108,12 @@
 ## 4. `IPA2Tract-Lite` 与 `Tract2Area-Proxy`（协同动腔规划，已就绪）
 
 ### 4.1 架构与物理护栏对齐
-- 模型权重（ONNX）：`models/IPA2Tract-Lite/ipa2tract_lite.onnx` 与 `models/IPA2Tract-Lite/tract2area_proxy.onnx`。
-- **输入张量**：
-  - `cond` 为 float32 @ 50 Hz，Batch-2 v4 形状为 `(B, T, 121)`，旧版权重为 `(B, T, 111)`（含 26 维 3 阶 qTA 异步基线 `x_base_26`、掩码目标 `g_masked`、26 维器官锁 `w_mask`、对数 `f0_norm`、5 维相位含显式 `is_sil`、4 维阻塞事件、音标构音特征（v4 为 32 维，旧版为 22 维）、`has_phon`）。
-  - `x_base_26: (B, T, 26)` float32（`M27` 剔除只读 `F0` 列 17）与协同强度 `alpha`（`0..1`）。
-- **`Tract2Area-Proxy`**：输入 `tract17_norm: (..., 17)`，输出 `log1p(area_cm2)` 6 区预测。
+- 模型权重（ONNX）：`models/IPA2Tract-Lite/ipa2tract_lite.onnx`（配套 `canonical_m33_poses_narrow.json` 与 `ref_dynamic_m33_bank.json`）与 `models/IPA2Tract-Lite/tract2area_proxy.onnx`。
+- **输入与输出张量（M33 v4 现行主契约）**：
+  - `cond_108: (B, T, 108)` float32 @ 50 Hz（含 33 维掩码目标、33 维器官锁、对数 `f0_norm`、显式 5 维相位含 `is_sil`、4 维塞音/塞擦音子相位阻塞事件、32 维窄标 IPA 构音特征等）。
+  - `x_base_33: (B, T, 33)` float32（3 阶临界阻尼 qTA 异步基线）与 `pin_mask_33: (B, T, 33)` float32 → 输出 `m33_norm: (B, T, 33)`。
+  - 兼容外置历史 Batch-2 权重时，运行时自动探测 111/121 维条件输入回退路径。
+- **`Tract2Area-Proxy` v2**：输入 `tract20_norm: (B, T, 20)`，输出 `area_cm2: (B, T, 6)`（6 区最小截面积）与 `areas50_cm2: (B, T, 50)`（50 管截面积）。
 - **链路 B 调用约定与兼容路由**：`/vtl/synthesize`（开启 `predict_articulation`）和 `POST /models/ipa-default-poses` 使用同一 `PoseBank`。采用当前 IPA 构型的片段通过 `pose_source: "custom"` 和 `articulation_spans[].pose_target_19` 传入编辑器保存的 19 维目标。引擎在音段中心对主要发音器官应用余弦过渡，对塞音优先使用实录闭塞及释放相位，并用 `Tract2Area-Proxy` 检查局部收窄。模型默认值和显式编辑分别沿用默认相位目标及手动约束。`GET /models/kf2tract`（探测权重就绪）与 `POST /models/kf2tract`（使用历史字段名 `cond_111`，接受 111 或 121 维条件帧，返回协同构音和 `Tract2Area-Proxy` 截面积结果）均为 **`IPA2Tract-Lite` 的历史兼容路由名**。
 
 ---
@@ -154,11 +160,11 @@
 
 ---
 
-## 6. Core 1.0.0 M33 冻结快照与端侧差异说明（2026-12-05）
+## 6. Core 1.0.0 M33 冻结快照与端侧同步说明（2026-12-06 · v1.0.1）
 
-- **本地桌面与 Python 引擎**：使用 9 槽位 Core 1.0.0 M33 全量套件（`Vox2Tract-Lite` M33 Student XL、`Vox2Align-Lite v2` 252 严式对齐、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.1、`IPA2Tract-Lite` v4、`Text2Prosody-Lite` v3、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`）。
-- **静态网页版（`__APP_STATIC_WEB__`）**：在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json` 锁定的客户端轻量 ONNX 模型（16 kHz）。
-- **已验证合成基线保持**：`IPA2Tract-Lite` 32D 窄标特征配套 `canonical_ipa_poses_narrow.json`、`Text2Prosody-Lite` 无标调 `[IPA]` 韵律直通、`speechRegisterRatio` 在 `applyVoqsRegister` 之前执行一次性中位基频比例平移、`isAutomaticProsodyPin` 同时识别单句与多句前缀 `s<n>_prosody`，以及所有入口显式透传 `ipaPoseSource` 与 `voiceAutoGain`。
+- **本地桌面与 Python 引擎**：使用 9 槽位 Core 1.0.0 M33 全量套件（`Vox2Tract-Lite` M33 Student XL、`Vox2Align-Lite v2` 252 严式对齐、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.1、`IPA2Tract-Lite` v4、`Text2Prosody-Lite` v3、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`），并搭载 v1.0.1 宽域高基频（`600–3200 Hz`）与 `< 80 Hz` 极低嘎裂音色保持合成路径。
+- **静态网页版（`__APP_STATIC_WEB__`）**：在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**同源 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型**，通过 `src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步运行 V5-Hybrid-TD-FIR 24 kHz 宽域高低基频路径，且具备纯浏览器 GIF/MP4 发音卡编码器（`src/components/phonetic-card/card/browser-card-encoder.ts`）。
+- **已验证合成基线保持**：`IPA2Tract-Lite` 32D 窄标特征配套 `canonical_m33_poses_narrow.json`、`Text2Prosody-Lite` 无标调 `[IPA]` 韵律直通、`speechRegisterRatio` 在 `applyVoqsRegister` 之前执行一次性中位基频比例平移、`isAutomaticProsodyPin` 同时识别单句与多句前缀 `s<n>_prosody`，以及所有入口显式透传 `ipaPoseSource` 与 `voiceAutoGain`。
 
 ---
 
@@ -189,15 +195,15 @@
    - 训练双流噪声头时，必须在全部数据通道（含 Lane C 反事实 VoQS 调制样本）显式约束：1）纯浊音低气声状态（`modal / pressed / creaky / creak / falsetto`，`voiced=1` 且 `ASP_G < 0.08`、`CA < 0.04 cm²`）下 4–12 kHz 噪声幅值受上限压制（杜绝 `N/H > 1` 的白噪爆炸）；2）`whisper / whispery / breathy` 气噪频谱服从声道共振峰着色与 6–12 kHz 自然滚降，禁止输出平谱/上扬刺耳白噪；3）清塞音除阻与送气瞬态须保留清晰 2–8 kHz 能量，杜绝 `-30..-56 dB` 静音黑洞。
    - **关键教训**：切勿仅靠 16 kHz（0–7.6 kHz）循环一致性与窄带尖峰惩罚来监督 24 kHz 噪声头——7.6–12 kHz 宽带白噪完全处于 16 kHz 教师的听觉盲区。
 8. **声门激励脉冲衰减与单点微扰原则**：
-   - `GlottisNSF24kV3` 的嘎裂脉冲谐波权重必须具有自然高频滚降（禁止过平的 `exp(-0.022*k)` 制造金属高频毛刺），且与 `engine/m33_onnx_runtime.py` 经参数文件版本标记逐位同步。
-   - F0 微扰（jitter）只允许在单处生成（由声码器 NSF 内部或上层曲线择一控制），严禁在 `engine/m33_voice_morph.py` 与 `GlottisNSF24kV3` 两处叠加双重随机抖动。
+   - `GlottisNSF24kV5` 的嘎裂脉冲谐波权重必须具有自然高频滚降（禁止过平的 `exp(-0.022*k)` 制造金属高频毛刺），且与 `engine/m33_onnx_runtime.py` 及 `src/data/browser-vocoder-v5-dsp.ts` 经参数文件 `tract2vox_m33_24k_nsf_params.json` 版本标记逐位同步。
+   - F0 微扰（jitter）只允许在单处生成（由声码器 NSF 内部或上层曲线择一控制），严禁在 `engine/m33_voice_morph.py` 与 `GlottisNSF24kV5` 两处叠加双重随机抖动。
 9. **Lane C VoQS 训练覆盖与发声预设物理区分度**：
    - 声码器 Lane C 必须完整覆盖全部发声态锚点（包括 `modal`、`pressed`、`breathy`、`whispery`、`whisper`、`creaky`、`creak`、`falsetto` 及复合发声态），且噪声强度严格单调：`modal/pressed < breathy < whispery < whisper`。
    - 更新 `engine/m33_voqs_presets.json` 后必须跑自动声学指标矩阵核对：确认 `pressed` 与 `modal` 有清晰频谱倾斜区分、`breathy` 比 `whispery` 更柔和温暖、`falsetto` 高频柔和不尖刺、`creaky_falsetto` 保持高 `REG` 与次谐波、`creaky` 6–8 kHz 无白噪抬头。
 
 ### 7.3 推理端联调与发包前强制量化验收
 10. **不得只看训练 `val_mel` 或静态单测就上线模型**：
-   - 任何新权重在写入 `.cache/custom-models/`、更新 `.cache/local-model-registry.json` 或进入便携包前，必须完成三项端到端量化回归：1）塞音/塞擦音连接音节实测（闭塞截面积、`ASP_G`、爆破相对电平、二阶加速度平滑度）；2）发声调音台 9 档全预设分频带（`<1k / 1-4k / 4-6k / 6-8k / 8-12k`）与 `N/H` 审计；3）本地运行中的 `engine/server.py` 需核对实际加载路径与 `.cache/local-model-registry.json` 一致，防止旧进程继续持有过期权重。
+   - 任何新权重在写入 `.cache/custom-models/`、更新 `.cache/local-model-registry.json` 或进入便携包前，必须完成三项端到端量化回归：1）塞音/塞擦音连接音节实测（闭塞截面积、`ASP_G`、爆破相对电平、二阶加速度平滑度）；2）发声调音台 14 档全预设分频带（`<1k / 1-4k / 4-6k / 6-8k / 8-12k`）与 `N/H` 审计（同步覆盖 `< 80 Hz` 极低嘎裂音色保持与 `> 600 Hz` 宽域高音回归）；3）本地运行中的 `engine/server.py` 需核对实际加载路径与 `.cache/local-model-registry.json` 一致，防止旧进程继续持有过期权重。
 11. **上游 `Vox2Tract-Lite` 是否需随声码器重训的判断边界**：
    - 仅当 33 维物理契约定义或真实人声反演分布发生改变时，才需重训或微调 `Vox2Tract-Lite`；若仅在冻住同一教师 33 维流形下修复下游 `Tract2Vox-Lite` 的噪声头/激励缺陷，无需对 `Vox2Tract-Lite` 做非线性 AbS 微调，以免引入坐标漂移。
 

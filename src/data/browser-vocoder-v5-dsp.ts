@@ -1,4 +1,18 @@
-import { F0_WIDE_MAX, F0_WIDE_MIN, M33_WIDTH } from './browser-m33';
+import {
+  denormalizeM33Flat,
+  F0_SYNTH_MAX,
+  F0_WIDE_MAX,
+  F0_WIDE_MIN,
+  HIGH_F0_PROBE_HZ,
+  HIGH_F0_XOVER_HI,
+  HIGH_F0_XOVER_LO,
+  LOW_F0_PROBE_HZ,
+  LOW_F0_TIMBRE_HI,
+  M33_MAX,
+  M33_MIN,
+  M33_WIDTH,
+  normalizeM33Flat,
+} from './browser-m33';
 
 export const V5_SR = 24_000;
 export const V5_HOP_CTRL = 480;
@@ -250,19 +264,23 @@ function interp1dAlignFalse(src: ArrayLike<number>, targetLen: number): Float64A
   return out;
 }
 
-export function fillUnvoicedF0Smooth(f0Hz: ArrayLike<number>, voiced: ArrayLike<number>): Float32Array<ArrayBuffer> {
+export function fillUnvoicedF0Smooth(
+  f0Hz: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  f0Max = F0_WIDE_MAX,
+): Float32Array<ArrayBuffer> {
   const T = f0Hz.length;
   const out = new Float32Array(T);
   if (T === 0) return out;
   if (T === 1) {
-    out[0] = voiced[0] > 0.5 ? clamp(f0Hz[0], F0_WIDE_MIN, F0_WIDE_MAX) : 120.0;
+    out[0] = voiced[0] > 0.5 ? clamp(f0Hz[0], F0_WIDE_MIN, f0Max) : 120.0;
     return out;
   }
   const f0Clip = new Float32Array(T);
   const vMask = new Uint8Array(T);
   let voicedCount = 0;
   for (let i = 0; i < T; i++) {
-    f0Clip[i] = clamp(f0Hz[i], F0_WIDE_MIN, F0_WIDE_MAX);
+    f0Clip[i] = clamp(f0Hz[i], F0_WIDE_MIN, f0Max);
     if (voiced[i] > 0.5) {
       vMask[i] = 1;
       voicedCount++;
@@ -679,6 +697,8 @@ export function tdMinphaseFirNoiseFilter(
   frames: number,
   nWb: ArrayLike<number>,
   params: Readonly<M33V5NsfParams> = DEFAULT_M33_V5_NSF_PARAMS,
+  lmMax = 2.5,
+  expMax = 3.0,
 ): Float32Array<ArrayBuffer> {
   const nFr = frames - 1;
   const hop = params.hop_stft;
@@ -707,13 +727,13 @@ export function tdMinphaseFirNoiseFilter(
 
   for (let t = 0; t < frames; t++) {
     for (let k = 0; k < V5_N_BINS; k++) {
-      lmCol[k] = clamp(noiseLogMag[k * frames + t], -11.5, 2.5);
+      lmCol[k] = clamp(noiseLogMag[k * frames + t], -11.5, lmMax);
     }
     irfft1024(lmCol, null, ceps, workRe, workIm);
     for (let i = 0; i < V5_N_FFT; i++) ceps[i] *= MP_WEIGHTS_1024[i];
     rfft1024(ceps, specMinRe, specMinIm, workRe, workIm);
     for (let k = 0; k < V5_N_BINS; k++) {
-      const mag = Math.exp(clamp(specMinRe[k], -12.0, 3.0));
+      const mag = Math.exp(clamp(specMinRe[k], -12.0, expMax));
       const ang = specMinIm[k];
       hMinRe[k] = mag * Math.cos(ang);
       hMinIm[k] = mag * Math.sin(ang);
@@ -953,6 +973,755 @@ export function synthesizeTract2VoxV5Post(
 
   const wav24k = new Float32Array(L);
   for (let i = 0; i < L; i++) wav24k[i] = wavHar[i] + wavNoi[i];
+
+  return applyV5AerodynamicSilenceGate24k(wav24k, m33Norm, voiced);
+}
+
+// ---------------------------------------------------------------------------
+// Wideband High-F0 (> 600 Hz) + Ultra-Low Creak Speaker Anchor (< 80 Hz)
+// Exact mirror of engine/m33_onnx_runtime.py (zero change for 80..600 Hz)
+// ---------------------------------------------------------------------------
+
+function smoothTractEnv2d(lm: ArrayLike<number>, frames: number, lifter: number): Float32Array<ArrayBuffer> {
+  const out = new Float32Array(V5_N_BINS * frames);
+  const col = new Float64Array(V5_N_BINS);
+  const cep = new Float64Array(V5_N_FFT);
+  const envRe = new Float64Array(V5_N_BINS);
+  const envIm = new Float64Array(V5_N_BINS);
+  const workRe = new Float64Array(V5_N_FFT);
+  const workIm = new Float64Array(V5_N_FFT);
+  for (let t = 0; t < frames; t++) {
+    for (let k = 0; k < V5_N_BINS; k++) col[k] = lm[k * frames + t];
+    irfft1024(col, null, cep, workRe, workIm);
+    for (let k = lifter; k <= V5_N_FFT - lifter; k++) cep[k] = 0;
+    rfft1024(cep, envRe, envIm, workRe, workIm);
+    for (let k = 0; k < V5_N_BINS; k++) out[k * frames + t] = envRe[k];
+  }
+  return out;
+}
+
+export function buildLowCreakProbeInputs(
+  m33Norm: Float32Array,
+  f0Hz: Float32Array,
+  voiced: Float32Array,
+): { probeM33Norm: Float32Array<ArrayBuffer>; probeF0: Float32Array<ArrayBuffer> } {
+  const T = f0Hz.length;
+  const phys = denormalizeM33Flat(m33Norm, T);
+  const probeF0 = new Float32Array(T);
+  for (let t = 0; t < T; t++) {
+    const isLow = voiced[t] > 0.15 && f0Hz[t] > 1.0 && f0Hz[t] < LOW_F0_TIMBRE_HI;
+    if (isLow) {
+      const base = t * M33_WIDTH;
+      phys[base + 27] = 0.0; // DP
+      if (phys[base + 25] < 0.85) phys[base + 25] = 0.85; // RA
+      probeF0[t] = LOW_F0_PROBE_HZ;
+    } else {
+      probeF0[t] = Math.min(f0Hz[t], HIGH_F0_XOVER_LO);
+    }
+  }
+  return { probeM33Norm: normalizeM33Flat(phys, T), probeF0 };
+}
+
+export function applyLowF0SpeakerEnvelopeAnchor(
+  lmV5: Float32Array,
+  lmProbe: Float32Array,
+  f0Hz: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  frames: number,
+): Float32Array<ArrayBuffer> {
+  const T = f0Hz.length;
+  const out = new Float32Array(lmV5);
+  const envCur = smoothTractEnv2d(lmV5, frames, 22);
+  const envRef = smoothTractEnv2d(lmProbe, frames, 22);
+  const df = V5_SR / V5_N_FFT;
+
+  const fSafe = new Float64Array(T);
+  const vClip = new Float64Array(T);
+  for (let t = 0; t < T; t++) {
+    fSafe[t] = f0Hz[t] > 1.0 ? f0Hz[t] : LOW_F0_TIMBRE_HI;
+    vClip[t] = clamp(voiced[t], 0, 1);
+  }
+  const f0100 = interp1dAlignFalse(fSafe, frames);
+  const v100 = interp1dAlignFalse(vClip, frames);
+
+  const midBins: number[] = [];
+  const fWeight = new Float32Array(V5_N_BINS);
+  for (let k = 0; k < V5_N_BINS; k++) {
+    const fk = k * df;
+    if (fk >= 700.0 && fk <= 4500.0) midBins.push(k);
+    fWeight[k] = clamp((fk - 650.0) / 550.0, 0, 1);
+  }
+
+  for (let t = 0; t < frames; t++) {
+    const u = clamp((LOW_F0_TIMBRE_HI - f0100[t]) / 25.0, 0, 1);
+    const loW = 0.5 * (1.0 - Math.cos(Math.PI * u)) * v100[t] * 0.78;
+    if (loW <= 1e-5) continue;
+    let sumMid = 0;
+    for (let i = 0; i < midBins.length; i++) {
+      const idx = midBins[i] * frames + t;
+      sumMid += envRef[idx] - envCur[idx];
+    }
+    const meanMid = midBins.length > 0 ? sumMid / midBins.length : 0;
+    for (let k = 0; k < V5_N_BINS; k++) {
+      const fw = fWeight[k];
+      if (fw <= 0) continue;
+      const idx = k * frames + t;
+      const delta = clamp((envRef[idx] - envCur[idx]) - meanMid, -1.6, 1.6);
+      out[idx] = lmV5[idx] + loW * fw * delta;
+    }
+  }
+  return out;
+}
+
+export function buildHighF0ModalProbeM33Norm(
+  m33Norm: Float32Array,
+  f0Hz: Float32Array,
+  voiced: Float32Array,
+): Float32Array<ArrayBuffer> {
+  const T = f0Hz.length;
+  const phys = denormalizeM33Flat(m33Norm, T);
+  const f0Fill = fillUnvoicedF0Smooth(f0Hz, voiced, F0_SYNTH_MAX);
+  for (let t = 0; t < T; t++) {
+    const u = clamp((f0Fill[t] - 540.0) / 160.0, 0, 1);
+    const pW = 0.5 * (1.0 - Math.cos(Math.PI * u));
+    const base = t * M33_WIDTH;
+    const asp = phys[base + 30];
+    const ca = phys[base + 23];
+    const expBreath = clamp((asp - 0.42) / 0.18, 0, 1) * clamp((ca - 0.045) / 0.025, 0, 1);
+    const pw = pW * clamp(voiced[t], 0, 1) * (1.0 - expBreath);
+    if (pw <= 1e-4) continue;
+    phys[base + 25] = (1 - pw) * phys[base + 25] + pw * Math.max(phys[base + 25], 0.90);
+    phys[base + 23] = (1 - pw) * phys[base + 23] + pw * Math.min(phys[base + 23], 0.022);
+    phys[base + 29] = (1 - pw) * phys[base + 29] + pw * Math.min(phys[base + 29], 0.08);
+    phys[base + 30] = (1 - pw) * phys[base + 30] + pw * Math.min(phys[base + 30], 0.032);
+    phys[base + 26] = (1 - pw) * phys[base + 26] + pw * Math.min(phys[base + 26], 10.0);
+    phys[base + 32] = (1 - pw) * phys[base + 32] + pw * Math.min(phys[base + 32], 4.0);
+  }
+  return normalizeM33Flat(phys, T);
+}
+
+export function synthesizeWidebandGlottisExcV5_24k(
+  m33Norm: ArrayLike<number>,
+  f0Hz: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  noise: Pick<V5NoisePack, 'jitRand100Hz' | 'randTable'>,
+  params: Readonly<M33V5NsfParams> = DEFAULT_M33_V5_NSF_PARAMS,
+): { excBase: Float32Array<ArrayBuffer>; excHi: Float32Array<ArrayBuffer> } {
+  const T = f0Hz.length;
+  const sr = params.sr;
+  const hopCtrl = params.hop_ctrl;
+  const L = T * hopCtrl;
+  if (L === 0) return { excBase: new Float32Array(0), excHi: new Float32Array(0) };
+
+  const f0Filled = fillUnvoicedF0Smooth(f0Hz, voiced, F0_SYNTH_MAX);
+  const pr01 = new Float64Array(T);
+  const fl01 = new Float64Array(T);
+  const dp01 = new Float64Array(T);
+  const skewM11 = new Float64Array(T);
+  const reg01 = new Float64Array(T);
+  const asp01 = new Float64Array(T);
+  const shim01 = new Float64Array(T);
+  const creakRescue = new Float64Array(T);
+  const vGate = new Float64Array(T);
+  const vGateHi = new Float64Array(T);
+  const f0Safe = new Float64Array(T);
+
+  const caRange = M33_MAX[23] - M33_MIN[23];
+  const aspRange = M33_MAX[30] - M33_MIN[30];
+  for (let t = 0; t < T; t++) {
+    const base = t * M33_WIDTH;
+    const pr = clamp((m33Norm[base + 20] + 1) * 0.5, 0, 1);
+    const ra = clamp(m33Norm[base + 25], -1, 1);
+    const fl = clamp((m33Norm[base + 26] + 1) * 0.5, 0, 1);
+    const dp = clamp((m33Norm[base + 27] + 1) * 0.5, 0, 1);
+    const skew = clamp(m33Norm[base + 28], -1, 1);
+    const reg = clamp((m33Norm[base + 29] + 1) * 0.5, 0, 1);
+    const asp = clamp((m33Norm[base + 30] + 1) * 0.5, 0, 1);
+    const shim = clamp((m33Norm[base + 32] + 1) * 0.5, 0, 1);
+
+    const rescue = clamp((dp - 0.10) / 0.16, 0, 1) * clamp((ra - 0.10) / 0.18, 0, 1) * (pr > 0.08 ? 1 : 0);
+    const vIn = clamp(voiced[t], 0, 1);
+    const vEff = Math.max(vIn, rescue);
+    const raDrive = clamp((ra + 0.25) / 1.25, 0, 1);
+    const caPhys = (m33Norm[base + 23] + 1) * 0.5 * caRange + M33_MIN[23];
+    const aspPhys = asp * aspRange + M33_MIN[30];
+    const expBreath = clamp((aspPhys - 0.42) / 0.18, 0, 1) * clamp((caPhys - 0.045) / 0.025, 0, 1);
+    const hiRaU = clamp((f0Filled[t] - HIGH_F0_XOVER_LO) / (HIGH_F0_XOVER_HI - HIGH_F0_XOVER_LO), 0, 1);
+    const hiRaW = 0.5 * (1.0 - Math.cos(Math.PI * hiRaU)) * (1.0 - expBreath);
+    const raDriveHi = (1.0 - hiRaW) * raDrive + hiRaW * Math.max(raDrive, 0.85);
+
+    const prAct = pr > 0.02 ? 1 : 0;
+    vGate[t] = clamp(vEff * raDrive * prAct, 0, 1);
+    vGateHi[t] = clamp(vEff * raDriveHi * prAct, 0, 1);
+
+    const f0FryCap = clamp(58.0 - 20.0 * dp, 32.0, 62.0);
+    f0Safe[t] = (vIn < 0.5 && rescue > 0.05 && f0Filled[t] > 95.0) ? f0FryCap : f0Filled[t];
+    pr01[t] = pr;
+    fl01[t] = fl;
+    dp01[t] = dp;
+    skewM11[t] = skew;
+    reg01[t] = reg;
+    asp01[t] = asp;
+    shim01[t] = shim;
+    creakRescue[t] = rescue;
+  }
+
+  const f0Up = interp1dAlignFalse(f0Safe, L);
+  const vUp = interp1dAlignFalse(vGate, L);
+  const vUpHi = interp1dAlignFalse(vGateHi, L);
+  const prUp = interp1dAlignFalse(pr01, L);
+  const flUp = interp1dAlignFalse(fl01, L);
+  const dpUp = interp1dAlignFalse(dp01, L);
+  const rescueUp = interp1dAlignFalse(creakRescue, L);
+  const skewUp = interp1dAlignFalse(skewM11, L);
+  const regUp = interp1dAlignFalse(reg01, L);
+  const aspUp = interp1dAlignFalse(asp01, L);
+  const shimUp = interp1dAlignFalse(shim01, L);
+  const jitUp = interp1dAlignFalse(noise.jitRand100Hz.subarray(0, Math.max(1, 2 * T)), L);
+
+  const f0Jit = new Float64Array(L);
+  const cumCycles = new Float64Array(L);
+  const hiClean = new Float64Array(L);
+  const s1 = new Float64Array(L);
+  const c1 = new Float64Array(L);
+  const tiltBase = new Float64Array(L);
+  const tiltHi = new Float64Array(L);
+
+  let phaseAcc = 0.0;
+  const invSr = 1.0 / sr;
+  const twoPi = 2.0 * Math.PI;
+  for (let i = 0; i < L; i++) {
+    const hcU = clamp((f0Up[i] - HIGH_F0_XOVER_LO) / 360.0, 0, 1);
+    const hc = 0.5 * (1.0 - Math.cos(Math.PI * hcU));
+    hiClean[i] = hc;
+    const jClip = clamp(jitUp[i], -2.0, 2.0);
+    const jitDepth = clamp(
+      (params.jit_fl * clamp(flUp[i] - 0.25, 0, 0.75) + params.jit_dp * dpUp[i] + params.jit_rescue * rescueUp[i]) * (1.0 - 0.92 * hc),
+      0,
+      params.jit_cap,
+    );
+    const f = clamp(f0Up[i] * (1.0 + jitDepth * jClip), F0_WIDE_MIN, F0_SYNTH_MAX);
+    f0Jit[i] = f;
+    phaseAcc += f * invSr;
+    cumCycles[i] = phaseAcc;
+    const p1 = twoPi * (phaseAcc - Math.floor(phaseAcc));
+    s1[i] = Math.sin(p1);
+    c1[i] = Math.cos(p1);
+    const tb = clamp(0.042 + 0.080 * regUp[i] + 0.085 * aspUp[i] - 0.028 * skewUp[i], 0.015, 0.24);
+    tiltBase[i] = tb;
+    tiltHi[i] = tb + 0.15 * clamp((f - 780.0) / 1400.0, 0, 1);
+  }
+
+  const nHarm = params.n_harmonics;
+  const taper = new Float64Array(nHarm);
+  taper.fill(1.0);
+  if (nHarm > 12) {
+    for (let i = 0; i < 12; i++) taper[nHarm - 12 + i] = 0.5 * (1.0 + Math.cos((Math.PI * i) / 11));
+  }
+  const wModal = new Float64Array(nHarm);
+  const wImp = new Float64Array(nHarm);
+  let sumM = 0;
+  let sumI = 0;
+  for (let k = 0; k < nHarm; k++) {
+    wModal[k] = (k + 1) ** -0.85;
+    wImp[k] = Math.exp(-params.w_imp_decay * k);
+    sumM += wModal[k];
+    sumI += wImp[k];
+  }
+  for (let k = 0; k < nHarm; k++) {
+    wModal[k] /= sumM;
+    wImp[k] /= sumI;
+  }
+
+  const nyqHi = 0.475 * sr;
+  const invNyqWidth = 1.0 / (0.045 * sr);
+  const excBase = new Float32Array(L);
+  const excHi = new Float32Array(L);
+  const randTable = noise.randTable;
+  const randMask = randTable.length - 1;
+  let pulseAcc = 0.0;
+
+  for (let i = 0; i < L; i++) {
+    if (vUp[i] <= 0 && vUpHi[i] <= 0) continue;
+    const f = f0Jit[i];
+    const kMax = Math.min(nHarm, Math.ceil(nyqHi / Math.max(f, 1e-3)));
+    const hc = hiClean[i];
+    const creakAmt = clamp(dpUp[i] * 1.15 + (clamp(78.0 - f, 0, 58.0) / 58.0) * 0.85 + rescueUp[i] * 0.70, 0, 1);
+    const needImp = creakAmt > 1e-4;
+
+    const s1i = s1[i];
+    const c1i = c1[i];
+    const decayBase = Math.exp(-tiltBase[i]);
+    const decayHi = Math.exp(-tiltHi[i]);
+    let sk = s1i;
+    let ck = c1i;
+    let tPowB = 1.0;
+    let tPowH = 1.0;
+    let mBase = 0.0;
+    let mHi = 0.0;
+    let imp = 0.0;
+
+    for (let k = 0; k < kMax; k++) {
+      const freq = f * (k + 1);
+      const nyq = clamp((nyqHi - freq) * invNyqWidth, 0, 1);
+      if (nyq > 0) {
+        const tp = taper[k];
+        if (tp !== 0) {
+          const common = sk * nyq * wModal[k] * tp;
+          mBase += common * tPowB;
+          const airRoll = freq > 4800.0 && hc > 0
+            ? Math.exp(-0.55 * hc * Math.min((freq - 4800.0) / 3600.0, 2.2))
+            : 1.0;
+          mHi += common * tPowH * airRoll;
+          if (needImp) imp += ck * nyq * wImp[k] * tp;
+        }
+      }
+      if (k + 1 < kMax) {
+        const skN = sk * c1i + ck * s1i;
+        const ckN = ck * c1i - sk * s1i;
+        sk = skN;
+        ck = ckN;
+        tPowB *= decayBase;
+        tPowH *= decayHi;
+      }
+    }
+
+    const coreBase = (1.0 - creakAmt) * mBase + creakAmt * (imp * 1.25);
+    const coreHi = (1.0 - creakAmt) * mHi + creakAmt * (imp * 1.25);
+
+    const cc = cumCycles[i];
+    const pHalf = twoPi * (cc * 0.5 - Math.floor(cc * 0.5));
+    const pThird = twoPi * (cc / 3.0 - Math.floor(cc / 3.0));
+    const dp = dpUp[i];
+    const hiF0Gate = clamp(f - 160.0, 0, 140.0) / 140.0;
+    const oddEvenBase = 1.0 - 0.80 * dp * (0.5 * (1.0 - Math.cos(pHalf)));
+    const triBase = 1.0 - 0.40 * dp * hiF0Gate * (0.5 * (1.0 - Math.cos(pThird)));
+    const subBase = (0.75 * Math.sin(pHalf) + 0.25 * Math.sin(pThird)) * (0.14 * dp);
+
+    const cycIdx = Math.floor(cc) & randMask;
+    const rVal = randTable[cycIdx];
+    const shimBase = clamp(1.0 + 0.36 * shimUp[i] * rVal, 0.35, 1.65);
+
+    const creakKeep = clamp((dp - 0.20) / 0.25, 0, 1);
+    const purityGate = 1.0 - hc * (1.0 - creakKeep);
+    const shimHi = clamp(1.0 + 0.36 * (shimUp[i] * (0.08 + 0.92 * purityGate)) * rVal, 0.35, 1.65);
+    const dpHi = dp * purityGate;
+    const oddEvenHi = 1.0 - 0.80 * dpHi * (0.5 * (1.0 - Math.cos(pHalf)));
+    const triHi = 1.0 - 0.40 * dpHi * hiF0Gate * (0.5 * (1.0 - Math.cos(pThird)));
+    const subHi = (0.75 * Math.sin(pHalf) + 0.25 * Math.sin(pThird)) * (0.14 * dpHi);
+
+    const prScale = 0.3 + 0.7 * prUp[i];
+    let eb = (coreBase * oddEvenBase * triBase * shimBase + subBase) * vUp[i] * prScale;
+    let eh = (coreHi * oddEvenHi * triHi * shimHi + subHi) * vUpHi[i] * prScale;
+
+    const hiCreakGate = clamp((regUp[i] - 0.35) / 0.25, 0, 1) * clamp((dp - 0.30) / 0.40, 0, 1) * clamp((f - 180.0) / 80.0, 0, 1);
+    if (hiCreakGate > 1e-3) {
+      const tSec = i * invSr;
+      const pulseHz = 44.0 + 4.5 * Math.sin(twoPi * 3.7 * tSec + 0.6) + 2.5 * Math.sin(twoPi * 7.1 * tSec + 1.9);
+      pulseAcc += pulseHz * invSr;
+      const pf = pulseAcc - Math.floor(pulseAcc);
+      const pEnv = 0.20 + 0.80 * Math.pow(0.5 * (1.0 + Math.cos(twoPi * pf)), 2.4);
+      const mul = 1.0 - hiCreakGate + hiCreakGate * (pEnv * 1.35);
+      eb *= mul;
+      eh *= mul;
+    }
+
+    excBase[i] = clamp(eb, -1.5, 1.5);
+    excHi[i] = clamp(eh, -1.5, 1.5);
+  }
+
+  return { excBase, excHi };
+}
+
+function extractDeconvTractLogH24k(
+  lmProbe: Float32Array,
+  elmProbe: Float32Array,
+  frames: number,
+  f0ProbeHz = HIGH_F0_PROBE_HZ,
+): Float32Array<ArrayBuffer> {
+  const df = V5_SR / V5_N_FFT;
+  const hRaw = new Float32Array(V5_N_BINS * frames);
+  const hw = Math.max(1, Math.round((0.32 * f0ProbeHz) / df));
+  const maxK = Math.floor(11200.0 / f0ProbeHz);
+  const pkF = new Float64Array(maxK + 2);
+  const pkH = new Float64Array(maxK + 2);
+
+  for (let t = 0; t < frames; t++) {
+    let nPk = 0;
+    for (let k = 1; k <= maxK; k++) {
+      const c = Math.round((k * f0ProbeHz) / df);
+      const lo = Math.max(1, c - hw);
+      const hi = Math.min(V5_N_BINS - 2, c + hw);
+      let iPk = lo;
+      let bestE = -1e9;
+      for (let b = lo; b <= hi; b++) {
+        const ev = elmProbe[b * frames + t];
+        if (ev > bestE) {
+          bestE = ev;
+          iPk = b;
+        }
+      }
+      if (bestE < -4.5) break;
+      let bestY = -1e9;
+      const yLo = Math.max(1, iPk - 1);
+      const yHi = Math.min(V5_N_BINS - 2, iPk + 1);
+      for (let b = yLo; b <= yHi; b++) {
+        const yv = lmProbe[b * frames + t];
+        if (yv > bestY) bestY = yv;
+      }
+      nPk++;
+      pkF[nPk] = iPk * df;
+      pkH[nPk] = bestY - bestE;
+    }
+    if (nPk < 3) {
+      for (let b = 0; b < V5_N_BINS; b++) hRaw[b * frames + t] = -6.0;
+      continue;
+    }
+    pkF[0] = 0.0;
+    pkH[0] = pkH[1] - 0.8;
+    pkF[nPk + 1] = 12000.0;
+    pkH[nPk + 1] = pkH[nPk] - 1.5;
+    const totalPts = nPk + 2;
+    let seg = 0;
+    for (let b = 0; b < V5_N_BINS; b++) {
+      const fb = b * df;
+      while (seg + 2 < totalPts && pkF[seg + 1] < fb) seg++;
+      const f0 = pkF[seg];
+      const f1 = pkF[seg + 1];
+      const u = f1 > f0 ? clamp((fb - f0) / (f1 - f0), 0, 1) : 0;
+      hRaw[b * frames + t] = pkH[seg] * (1 - u) + pkH[seg + 1] * u;
+    }
+  }
+
+  // Cepstral smoothing (lifter=32, ramp=8)
+  const lifter = 32;
+  const ramp = 8;
+  const wCep = new Float64Array(V5_N_FFT);
+  for (let i = 0; i < lifter; i++) wCep[i] = 1.0;
+  for (let i = 0; i < ramp; i++) {
+    const tv = 0.5 * (1.0 + Math.cos((Math.PI * i) / (ramp - 1)));
+    wCep[lifter + i] = tv;
+    wCep[V5_N_FFT - lifter - ramp + 1 + i] = 0.5 * (1.0 + Math.cos((Math.PI * (ramp - 1 - i)) / (ramp - 1)));
+  }
+  for (let i = V5_N_FFT - lifter + 1; i < V5_N_FFT; i++) wCep[i] = 1.0;
+
+  const hSm = new Float32Array(V5_N_BINS * frames);
+  const col = new Float64Array(V5_N_BINS);
+  const cep = new Float64Array(V5_N_FFT);
+  const outRe = new Float64Array(V5_N_BINS);
+  const outIm = new Float64Array(V5_N_BINS);
+  const workRe = new Float64Array(V5_N_FFT);
+  const workIm = new Float64Array(V5_N_FFT);
+  for (let t = 0; t < frames; t++) {
+    for (let b = 0; b < V5_N_BINS; b++) col[b] = hRaw[b * frames + t];
+    irfft1024(col, null, cep, workRe, workIm);
+    for (let i = 0; i < V5_N_FFT; i++) cep[i] *= wCep[i];
+    rfft1024(cep, outRe, outIm, workRe, workIm);
+    for (let b = 0; b < V5_N_BINS; b++) hSm[b * frames + t] = outRe[b];
+  }
+
+  if (frames >= 3) {
+    const out = new Float32Array(V5_N_BINS * frames);
+    for (let b = 0; b < V5_N_BINS; b++) {
+      const row = b * frames;
+      for (let t = 0; t < frames; t++) {
+        const tm = t > 0 ? t - 1 : 0;
+        const tp = t + 1 < frames ? t + 1 : frames - 1;
+        out[row + t] = 0.20 * hSm[row + tm] + 0.60 * hSm[row + t] + 0.20 * hSm[row + tp];
+      }
+    }
+    return out;
+  }
+  return hSm;
+}
+
+function applySopranoFormantTuning24k(
+  logH: Float32Array<ArrayBuffer>,
+  f0Hz: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  frames: number,
+): Float32Array<ArrayBuffer> {
+  const T = f0Hz.length;
+  const df = V5_SR / V5_N_FFT;
+  const out = new Float32Array(logH);
+  const denom = Math.max(frames - 1, 1);
+  const bLo = Math.ceil(280.0 / df);
+  const bHi = Math.floor(3800.0 / df);
+
+  for (let t = 0; t < frames; t++) {
+    const tIdx = clamp(Math.round((t * (T - 1)) / denom), 0, T - 1);
+    const ft = f0Hz[tIdx];
+    if (voiced[tIdx] < 0.25 || ft <= 560.0) continue;
+    const u = clamp((ft - 560.0) / 280.0, 0, 1);
+    const tuneW = 0.5 * (1.0 - Math.cos(Math.PI * u));
+    let hRef = -1e9;
+    for (let b = bLo; b <= bHi; b++) {
+      const v = out[b * frames + t];
+      if (v > hRef) hRef = v;
+    }
+    const f0Bin = clamp(Math.round(ft / df), 1, V5_N_BINS - 2);
+    const hAtF0 = out[f0Bin * frames + t];
+    const deficit = Math.max(0.0, (hRef - 0.45) - hAtF0);
+    const boost = deficit > 0.05 ? Math.min(deficit, 2.3) * tuneW : 0.0;
+    const invSig2 = boost > 0 ? -0.5 / (Math.max(130.0, 0.24 * ft) ** 2) : 0;
+    const sfW = clamp((ft - 820.0) / 500.0, 0, 1) * clamp((2300.0 - ft) / 700.0, 0.35, 1.0);
+    const whistleW = clamp((ft - 720.0) / 700.0, 0, 1);
+
+    for (let b = 0; b < V5_N_BINS; b++) {
+      const fb = b * df;
+      let delta = 0;
+      if (boost > 0) delta += boost * Math.exp((fb - ft) * (fb - ft) * invSig2);
+      if (sfW > 0) delta += 0.38 * sfW * Math.exp(-0.5 * ((fb - 3150.0) / 680.0) ** 2);
+      if (whistleW > 0 && fb > 4800.0) delta -= 0.60 * whistleW * Math.min((fb - 4800.0) / 4200.0, 1.8);
+      out[b * frames + t] += delta;
+    }
+  }
+  return out;
+}
+
+export function synthesizeTract2VoxV5WidePost(
+  m33Norm: Float32Array,
+  f0Hz: Float32Array,
+  voiced: Float32Array,
+  excStft: V5ExcitationStft,
+  outputs: V5OnnxOutputs,
+  excHi: Float32Array,
+  probeLm: Float32Array,
+  probeElm: Float32Array,
+  probeNlm: Float32Array,
+  nWb: ArrayLike<number>,
+  params: Readonly<M33V5NsfParams> = DEFAULT_M33_V5_NSF_PARAMS,
+  lowCreakProbeLm?: Float32Array,
+): Float32Array<ArrayBuffer> {
+  const T = voiced.length;
+  const F = excStft.frames;
+  const L = T * params.hop_ctrl;
+
+  let lmV5: Float32Array = lowCreakProbeLm
+    ? applyLowF0SpeakerEnvelopeAnchor(outputs.log_mag, lowCreakProbeLm, f0Hz, voiced, F)
+    : outputs.log_mag;
+  let nlmOut: Float32Array = outputs.noise_log_mag;
+
+  let alphaT: Float64Array | null = null;
+  let needVtln = false;
+  for (let t = 0; t < T; t++) {
+    if (Math.abs(m33Norm[t * M33_WIDTH + 19]) > 0.15) {
+      needVtln = true;
+      break;
+    }
+  }
+  if (needVtln && T >= 1) {
+    alphaT = new Float64Array(F);
+    const denom = Math.max(F - 1, 1);
+    let anyWarp = false;
+    for (let f = 0; f < F; f++) {
+      const tIdx = clamp(Math.round((f * (T - 1)) / denom), 0, T - 1);
+      const lh = m33Norm[tIdx * M33_WIDTH + 19];
+      const mag = clamp((Math.abs(lh) - 0.15) / 0.85, 0, 1);
+      const a = Math.exp(0.22 * (lh >= 0 ? 1 : -1) * mag);
+      alphaT[f] = a;
+      if (Math.abs(a - 1.0) > 1e-4) anyWarp = true;
+    }
+    if (anyWarp) {
+      lmV5 = warpLogMagVtln2d(lmV5, F, alphaT, 22);
+      nlmOut = warpLogMagVtln2d(nlmOut, F, alphaT, 0);
+    } else {
+      alphaT = null;
+    }
+  }
+
+  // Standard V5 harmonic waveform (used 100% <= 600 Hz and smoothly blended 600-690 Hz)
+  const totalBins = V5_N_BINS * F;
+  const specRe = new Float64Array(totalBins);
+  const specIm = new Float64Array(totalBins);
+  const { excUCos, excUSin } = excStft;
+  const { delta_cos: dCos, delta_sin: dSin, free_cos: fCos, free_sin: fSin } = outputs;
+  for (let idx = 0; idx < totalBins; idx++) {
+    const ec = excUCos[idx];
+    const es = excUSin[idx];
+    const rotCos = ec * dCos[idx] - es * dSin[idx];
+    const rotSin = es * dCos[idx] + ec * dSin[idx];
+    const outCos = rotCos + fCos[idx];
+    const outSin = rotSin + fSin[idx];
+    const outNorm = Math.sqrt(outCos * outCos + outSin * outSin + 1e-7);
+    const mag = Math.exp(lmV5[idx]);
+    specRe[idx] = mag * (outCos / outNorm);
+    specIm[idx] = mag * (outSin / outNorm);
+  }
+  const wavHarV5 = istft100HzCenter(specRe, specIm, F, L);
+
+  // Deconvolved neural tract FIR harmonic path
+  let logH = extractDeconvTractLogH24k(probeLm, probeElm, F, HIGH_F0_PROBE_HZ);
+  let nlmProbeOut: Float32Array = probeNlm;
+  if (alphaT) {
+    logH = warpLogMagVtln2d(logH, F, alphaT, 0);
+    nlmProbeOut = warpLogMagVtln2d(nlmProbeOut, F, alphaT, 0);
+  }
+  logH = applySopranoFormantTuning24k(logH, f0Hz, voiced, F);
+
+  const wavHarHi = tdMinphaseFirNoiseFilter(logH, F, excHi, params, 4.2, 5.0);
+
+  // Parseval RMS calibration anchored to probe & 420-680 Hz V5 level
+  const rmsRef100 = new Float64Array(F);
+  const parsevalDen = V5_N_FFT * 384.0;
+  for (let f = 0; f < F; f++) {
+    let s = 0;
+    for (let b = 0; b < V5_N_BINS; b++) {
+      const w = (b === 0 || b === V5_N_BINS - 1) ? 1.0 : 2.0;
+      const lm = clamp(probeLm[b * F + f], -11.5, 4.5);
+      s += w * Math.exp(2.0 * lm);
+    }
+    rmsRef100[f] = Math.sqrt(s / parsevalDen + 1e-10);
+  }
+  const rmsRef50 = new Float64Array(T);
+  const rmsV5_50 = new Float64Array(T);
+  const rmsHi50 = new Float64Array(T);
+  const ratios: number[] = [];
+  for (let t = 0; t < T; t++) {
+    let rSum = 0;
+    let rCnt = 0;
+    for (let j = 2 * t; j < Math.min(F, 2 * t + 3); j++) {
+      rSum += rmsRef100[j];
+      rCnt++;
+    }
+    rmsRef50[t] = rCnt > 0 ? rSum / rCnt : 1e-5;
+    let sqV5 = 0;
+    let sqHi = 0;
+    const s0 = t * params.hop_ctrl;
+    for (let i = 0; i < params.hop_ctrl; i++) {
+      const a = wavHarV5[s0 + i];
+      const b = wavHarHi[s0 + i];
+      sqV5 += a * a;
+      sqHi += b * b;
+    }
+    rmsV5_50[t] = Math.sqrt(sqV5 / params.hop_ctrl + 1e-10);
+    rmsHi50[t] = Math.sqrt(sqHi / params.hop_ctrl + 1e-10);
+    if (voiced[t] > 0.4 && f0Hz[t] >= 420.0 && f0Hz[t] <= 680.0 && rmsRef50[t] > 1e-3 && rmsV5_50[t] > 1e-3) {
+      ratios.push(rmsV5_50[t] / rmsRef50[t]);
+    }
+  }
+  if (ratios.length >= 3) {
+    ratios.sort((a, b) => a - b);
+    const med = ratios[Math.floor(ratios.length / 2)];
+    const anchor = clamp(med, 0.55, 2.20);
+    for (let t = 0; t < T; t++) rmsRef50[t] *= anchor;
+  }
+  const rawGain50 = new Float64Array(T);
+  for (let t = 0; t < T; t++) {
+    const g = (voiced[t] > 0.25 && rmsHi50[t] > 1e-3) ? rmsRef50[t] / Math.max(rmsHi50[t], 1e-3) : 1.0;
+    rawGain50[t] = clamp(g, 0.45, 2.80);
+  }
+  const smoothGain50 = new Float64Array(T);
+  if (T >= 5) {
+    const k5 = [0.1, 0.2, 0.4, 0.2, 0.1];
+    for (let t = 0; t < T; t++) {
+      let acc = 0;
+      for (let d = -2; d <= 2; d++) acc += rawGain50[clamp(t + d, 0, T - 1)] * k5[d + 2];
+      smoothGain50[t] = acc;
+    }
+  } else {
+    smoothGain50.set(rawGain50);
+  }
+  const gain24k = interp1dAlignFalse(smoothGain50, L);
+  for (let i = 0; i < L; i++) wavHarHi[i] *= gain24k[i];
+
+  // 600-690 Hz cosine crossover + per-island phase alignment
+  const f0Fill = fillUnvoicedF0Smooth(f0Hz, voiced, F0_SYNTH_MAX);
+  const w50 = new Float64Array(T);
+  for (let t = 0; t < T; t++) {
+    const u = clamp((f0Fill[t] - HIGH_F0_XOVER_LO) / (HIGH_F0_XOVER_HI - HIGH_F0_XOVER_LO), 0, 1);
+    w50[t] = 0.5 * (1.0 - Math.cos(Math.PI * u));
+  }
+  const w24k = interp1dAlignFalse(w50, L);
+
+  const wavHarHiAligned = new Float32Array(wavHarHi);
+  let iPos = 0;
+  while (iPos < L) {
+    if (w24k[iPos] <= 1e-5) {
+      iPos++;
+      continue;
+    }
+    const sI = iPos;
+    while (iPos < L && w24k[iPos] > 1e-5) iPos++;
+    const eI = iPos;
+    const xIdx: number[] = [];
+    for (let idx = Math.max(12, sI); idx < Math.min(L - 12, eI); idx++) {
+      if (w24k[idx] > 0.05 && w24k[idx] < 0.95) xIdx.push(idx);
+    }
+    let bestLag = 0;
+    if (xIdx.length >= 48) {
+      let normA = 0;
+      for (let j = 0; j < xIdx.length; j++) {
+        const a = wavHarV5[xIdx[j]];
+        normA += a * a;
+      }
+      normA = Math.sqrt(normA) + 1e-9;
+      let bestC = -2.0;
+      for (let lag = -10; lag <= 10; lag++) {
+        let dot = 0;
+        let normB = 0;
+        for (let j = 0; j < xIdx.length; j++) {
+          const idx = xIdx[j];
+          const b = wavHarHi[idx + lag];
+          dot += wavHarV5[idx] * b;
+          normB += b * b;
+        }
+        const cval = dot / (normA * (Math.sqrt(normB) + 1e-9));
+        if (cval > bestC) {
+          bestC = cval;
+          bestLag = lag;
+        }
+      }
+    }
+    if (bestLag !== 0) {
+      for (let idx = sI; idx < eI; idx++) {
+        wavHarHiAligned[idx] = wavHarHi[clamp(idx + bestLag, 0, L - 1)];
+      }
+    }
+  }
+
+  // Clean noise branch on high voiced frames (<= 600 Hz, voiceless consonants, and explicit breathy/whisper untouched)
+  const w100 = interp1dAlignFalse(w50, F);
+  const vClip = new Float64Array(T);
+  const expBreath50 = new Float64Array(T);
+  const caRange = M33_MAX[23] - M33_MIN[23];
+  const aspRange = M33_MAX[30] - M33_MIN[30];
+  for (let t = 0; t < T; t++) {
+    vClip[t] = clamp(voiced[t], 0, 1);
+    const base = t * M33_WIDTH;
+    const aspPhys = (m33Norm[base + 30] + 1) * 0.5 * aspRange + M33_MIN[30];
+    const caPhys = (m33Norm[base + 23] + 1) * 0.5 * caRange + M33_MIN[23];
+    expBreath50[t] = clamp((aspPhys - 0.42) / 0.18, 0, 1) * clamp((caPhys - 0.045) / 0.025, 0, 1);
+  }
+  const v100 = interp1dAlignFalse(vClip, F);
+  const f0100 = interp1dAlignFalse(f0Fill, F);
+  const expBreath100 = interp1dAlignFalse(expBreath50, F);
+  const nlmClean = new Float32Array(V5_N_BINS * F);
+  const df = V5_SR / V5_N_FFT;
+  for (let f = 0; f < F; f++) {
+    const bn = w100[f] * v100[f];
+    const cleanGate = bn * (1.0 - expBreath100[f]);
+    const ft = f0100[f];
+    const hiDepth = clamp((ft - HIGH_F0_XOVER_LO) / 780.0, 0, 1);
+    const baseAtten = 1.35 + 0.80 * hiDepth;
+    const subDen = Math.max(0.18 * ft, 80.0);
+    for (let b = 0; b < V5_N_BINS; b++) {
+      const idx = b * F + f;
+      const subMask = clamp((0.92 * ft - b * df) / subDen, 0, 1);
+      const npClean = nlmProbeOut[idx] - cleanGate * (baseAtten + 1.20 * subMask);
+      nlmClean[idx] = (1.0 - bn) * nlmOut[idx] + bn * npClean;
+    }
+  }
+  const wavNoi = tdMinphaseFirNoiseFilter(nlmClean, F, nWb, params);
+  const v24k = interp1dAlignFalse(vClip, L);
+
+  const wav24k = new Float32Array(L);
+  for (let i = 0; i < L; i++) {
+    const w = w24k[i];
+    const har = (1.0 - w) * wavHarV5[i] + w * wavHarHiAligned[i];
+    const noiScale = 1.0 - (w * v24k[i]) * (1.0 - Math.min(gain24k[i], 1.0));
+    wav24k[i] = har + wavNoi[i] * noiScale;
+  }
 
   return applyV5AerodynamicSilenceGate24k(wav24k, m33Norm, voiced);
 }

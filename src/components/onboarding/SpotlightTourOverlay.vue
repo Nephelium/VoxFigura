@@ -413,6 +413,9 @@ function runStepAction(): void {
         ...completedActions.value,
         [actionId]: true,
       };
+      if (onboarding.isActive.value && step.value?.id === curStep.id) {
+        void syncStepFocus(true);
+      }
     }
   };
 

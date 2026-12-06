@@ -6,7 +6,7 @@
 
 **物理声道驱动的实验语音学、发音标注、声道重建与声乐编曲工作台**
 
-[![Version](https://img.shields.io/badge/version-v1.0.0-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
+[![Version](https://img.shields.io/badge/version-v1.0.1-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
 [![Project Home](https://img.shields.io/badge/Project%20Site-phonetictoolbox.com%2Fvoxfigura-0ea5e9.svg)](https://www.phonetictoolbox.com/voxfigura/)
 [![Web App Mirror](https://img.shields.io/badge/Live%20Web%20App-CN%20Mirror-10b981.svg)](https://www.phonetictoolbox.com/voxfigura/app/)
 [![GitHub Pages](https://img.shields.io/badge/Online%20Preview-GitHub%20Pages-6366f1.svg)](https://nephelium.github.io/VoxFigura/)
@@ -23,17 +23,17 @@
 
 **VoxFigura** 是一款面向语言学与实验语音学研究、声乐教学及语音科普创作的物理声道驱动一体化工作台。它将原本分散在三维声道仿真器（VocalTractLab 2.4）、Praat TextGrid 标注、神经声码器、方言田野调型分析、声乐简谱编曲与非线性音视频剪辑之间的工作流程整合入同一工程文件（`.vcproj`），围绕 **48,000 Hz 整数采样**与半开区间 `[start_smp, end_smp)` 构建零漂移时间轴。
 
-在 **v1.0.0（M33）** 正式版中，核心物理—神经管线全面升级至 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉高 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**、**252 词表严式 IPA 多语种与歌唱对齐/盲测标音**、**端侧 9 槽位纯 ONNX Runtime 模型矩阵（7 款自研核心模型 + 2 款第三方开源前置模型 `DPDFNet2` / `SwiftF0`，合计 80.27 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端流式合成**以及**全新表面材质 UI 视觉体系**。
+在 **v1.0.1（Core 1.0.0 M33）** 中，核心物理—神经管线运行于 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉高 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**（v1.0.1 新增 **`600–3200 Hz` 宽域高音带限合成**与 **`< 80 Hz` 极低嘎裂说话人音色保持**，常规 `80–600 Hz` 零改动）、**252 词表严式 IPA 多语种与歌唱对齐/盲测标音**、**端侧 9 槽位纯 ONNX Runtime 模型矩阵（7 款自研核心模型 + 2 款第三方开源前置模型 `DPDFNet2` / `SwiftF0`，合计 80.27 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端同源 24 kHz 推理与零后端 GIF/MP4 发音卡编码**以及**全新表面材质 UI 视觉体系**。
 
-![VoxFigura v1.0.0 工作台首页](./docs/media/screenshots/01-home.webp)
+![VoxFigura 工作台首页](./docs/media/screenshots/01-home.webp)
 
 ---
 
-## 项目定位与 v1.0.0 核心亮点
+## 项目定位与核心亮点
 
 传统实验语音学与声乐物理合成研究往往需要频繁跨软件倒手：在 Praat 中切分 TextGrid 与测共振峰、在独立仿真器里调校构音参数、在外部脚本中运行神经网络推理、再回到剪辑软件拼接声道动画与双行字幕。VoxFigura 通过统一的物理控制空间与前后端解耦架构打通全链路：
 
-| 维度 | 传统分散工作流 | VoxFigura v1.0.0 一体化工作台 |
+| 维度 | 传统分散工作流 | VoxFigura v1.0.1 一体化工作台 |
 | :--- | :--- | :--- |
 | **时间轴与物理量纲** | 多工具各自按毫秒浮点切分，反复重采样易累积偏移 | 全链路锁定 `48,000 Hz` 整数采样与 `[start_smp, end_smp)`，气压统一用 `Pa`（`0–1600 Pa`），越界即拒绝且绝不静默夹紧 |
 | **控制空间与声源** | 物理声道机械或受限于 16 kHz 窄带声码器 | **VTL 2.4（48 kHz 65 截面物理声管）** 与 **Tract2Vox-Lite M33（24 kHz 宽带 64 谐波 Glottis-NSF + 512 维声纹）** 一键实时对听 |
@@ -88,7 +88,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 | **02 调控与实验** | **[发音字典管理与方言工作室](#6-发音字典管理与方言调型工作室)** | 个人 > 内置 > 方言三层优先级；10 套汉语注音、粤语 Rime+Unihan、CMUdict、日语离线声调词典；赵氏五度 PCHIP + Hz 双画布、SwiftF0 采录与三类非递归连读变调 |
 | **03 编曲与导出** | **[声乐编曲台](#7-声乐编曲台五种简谱钢琴卷帘与辅音抢拍)** | JE 谱、Sparks NMN、jianpu-ly、jianpu-player、番茄简谱双向同步；`《...》` 单字包裹；辅音抢拍；Salamander 钢琴与 STK 数字波导伴奏；MIDI/VSQX/SVP 互通 |
 | **03 编曲与导出** | **[非线性剪辑台](#8-非线性剪辑台多层合成运镜节拍卡点与成片)** | `V0–V3`（各最多 8 子轨）与 `A1–A12`（含 `A3` 伴奏）；8 调色 × 6 运镜 × 8 缓动 × 9 转场；本地低频节拍识别卡点；1080p MP4/WebM & SRT/ASS |
-| **03 编曲与导出** | **[发音卡工坊](#9-发音卡工坊嵌套分栏排版与多格式动图视频)** | 16 个跨区模块；递归分栏树与五区拖拽吸附；6 色板 × 8 风格 × 9 字体；浏览器端 PNG（剪贴板直贴）与代理 FFmpeg 编码 MP4/GIF |
+| **03 编曲与导出** | **[发音卡工坊](#9-发音卡工坊嵌套分栏排版与多格式动图视频)** | 16 个跨区模块；递归分栏树与五区拖拽吸附；6 色板 × 8 风格 × 9 字体；支持浏览器端零后端 PNG / GIF / MP4 与桌面代理 FFmpeg 编码 |
 
 ---
 
@@ -126,7 +126,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 ### 4. 发声调音台（M33 14 维声门调制与双人器官迁移）
 
-- **单人 M33 24 kHz 时变发声调制**：内置 **14 项 M33 实测标定 VoQS 发声预设**（常态 `V`、气声 `V̤`、紧声 `V͈`、嘎裂声 `V̰`、假声 `F`、耳语声 `Ṿ`、耳语 `W`、清化、嘎裂 `C`、耳语嘎裂 `V̰̣`、喉位升降 `L̝ / L̞`、双音调嗓音 `V‼` 及实验复合假声），配合 `0–80 ms`（默认 `25 ms`）高斯防爆音平滑与 `voiced_gate / speech_gate` 软门控，保护句内清辅音与静音不被灌入周期振动；支持将任意当前录音的稳态特征一键复刻为自定义预设。
+- **单人 M33 24 kHz 时变发声调制**：内置 **14 项 M33 实测标定 VoQS 发声预设**（常态 `V`、气声 `V̤`、紧声 `V͈`、嘎裂声 `V̰`、假声 `F`、耳语声 `Ṿ`、耳语 `W`、嘎裂 `C`、耳语嘎裂 `V̰̣`、耳语假声、嘎裂假声、耳语嘎裂假声、抬喉 `L̝` 与降喉 `L̞`），配合 `0–80 ms`（默认 `25 ms`）高斯防爆音平滑与 `voiced_gate / speech_gate` 软门控，保护句内清辅音与静音不被灌入周期振动；支持将任意当前录音的稳态特征一键复刻为自定义预设。
 - **全新 M33 14 维高级声门精调弹窗**：点击左栏「高级声门参数调节 · 14 维 M33」即可分组精调全部 14 项物理发声维（驱动与喉位 `PR / LH`、声门几何 `XB / XT / CA / LAG`、周期振动与声区 `RA / SKEW / REG`、噪声与不规则微扰 `ASP_G / ASP_TILT / DP / SHIM / FL`），支持载入原声稳态、可选基频联动与自定义软门控区间，并可直接保存或更新为个人预设。
 - **双人多器官属性移植与 12 项声学验证**：支持免标注构音 DTW、模型对齐或 TextGrid 共享锚点，在左栏按 **9 条轨道**（声门、F0+PR、时长韵律、整套声道、唇部、软腭鼻化、喉位、舌颌、512 维说话人音色 SLERP）独立绘线并附幽灵参考线；按 `B` 键在原声、0% 重建基线与调音成品间无缝轮切，展开底部面板可查看窄/宽带语谱叠印、谱差 ΔdB 与经 Iseli-Alwan 共振峰校正的 **12 项发声声学指标**（`H1*−H2*`、`H1*−A1*/A2*/A3*`、Hillenbrand CPP、Boersma HNR、谱倾斜等）并导出 UTF-8 CSV。
 
@@ -288,7 +288,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 - **20 维原生 R21 声道参数（下标 `0..19`）**：`HX`（舌骨前后 `0..1`）、`HY`（舌骨高低 `-6.0..-3.5 cm`）、`JX` / `JA`（下颌前伸 `-0.5..0 cm` 与开口度 `-7..0°`）、`LP` / `LD`（唇前突 `-1..1` 与唇开度 `-2..4 cm`）、`VS` / `VO`（软腭形态 `0..1` 与腭咽开口 `-0.1..1.5`）、`TCX` / `TCY`（舌背前后/高低）、`TTX` / `TTY`（舌尖前后/高低）、`TBX` / `TBY`（舌叶前后/高低）、`TS1` / `TS2` / `TS3`（三段舌侧缘高度）、**`TRX` / `TRY`（独立舌根前后 `-4..2 cm` 与高低 `-6..0 cm`）**、**`LH`（独立喉高 `-1..1 cm`）**。
 - **13 维原生 G2019 声源与发声动力学参数（下标 `20..32`）**：`PR`（声门下压，工作台统一 `0–1600 Pa`，原生引擎边界换算 `dPa = Pa × 10`）、`XB` / `XT`（声带下缘/上缘静止位移 `-0.05..0.30 cm`）、`CA`（后声门裂面积 `-0.25..0.25 cm²`）、`LAG`（上下缘黏膜波相位滞后 `0..3.1415 rad`）、`RA`（周期振动振幅 `-1..1`，`≤ 0` 对应清音/耳语）、`FL`（低频自然微颤 `0–100%`）、**`DP`（规律双脉冲 `0..1`，次谐波嘎裂）**、**`SKEW`（声门闭合偏度 `-0.5..0.5`）**、**`REG`（声带厚薄声区 `0..1`，胸声至假声）**、**`ASP_G`（独立气声湍流噪声 `0..1`）**、**`ASP_TILT`（气声噪声明暗 `-1..1`）**、`SHIM`（正交随机振幅微扰 `0–100%`）。
-- **发声调音台 14 维发声控制向量**：由 `20..32` 声源 13 维 + 下标 `19` 独立喉高 `LH` 组成，配合宽音域基频 `F0`（神经链路支持 `20–1200 Hz` 平滑外延，VTL 2.4 物理声门保留 `40–600 Hz` 硬件边界）。
+- **发声调音台 14 维发声控制向量**：由 `20..32` 声源 13 维 + 下标 `19` 独立喉高 `LH` 组成，配合宽音域基频 `F0`（分析 `WideF0` 覆盖 `20–1200 Hz`，v1.0.1 神经声码器宽域合成支持至 `3200 Hz` 并在 `< 80 Hz` 极低嘎裂区保持说话人高次共振峰音色；VTL 2.4 物理声门保留 `40–600 Hz` 硬件边界）。
 - **帧率与采样网格**：分析与神经控制统一 `50 Hz`（20 ms 帧移）；物理声管渲染步长 `200 Hz`（5 ms/帧 = `240` 采样 @ 48 kHz）；M33 神经声码器原生输出 `24 kHz` 并与时间轴 `48,000 Hz` 整数采样严格对齐。
 
 </details>
@@ -474,7 +474,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
 
 | 部署方案 | 核心定位与引擎 | 可直接使用的能力 | 入口 |
 | :--- | :--- | :--- | :--- |
-| **官网专题与国内在线镜像** | **静态网页端**（浏览器 Pyodide VTL 2.4 WASM + 16 kHz 轻量 ONNX 合成链）+ `hosted-zhihu.mjs` 公网知乎代理 | 默认直达「知乎探索」三栏对比、无凭据精选语音学问答与刘看山伴读；完整支持前端 `Text2Prosody`/`IPA2Tract`/`Tract2Vox` 流式试听、音标表、连续统、简谱编曲与高清 PNG 发音卡导出 | [官网首页](https://www.phonetictoolbox.com/voxfigura/) · [国内 App](https://www.phonetictoolbox.com/voxfigura/app/) |
+| **官网专题与国内在线镜像** | **静态网页端**（浏览器 Pyodide VTL 2.4 WASM + 同源 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型链）+ `hosted-zhihu.mjs` 公网知乎代理 | 默认直达「知乎探索」三栏对比、无凭据精选语音学问答与刘看山伴读；完整支持前端 24 kHz `Text2Prosody`/`IPA2Tract`/`Tract2Vox` 流式试听（含 `600–3200 Hz` 宽域高音与 `< 80 Hz` 嘎裂音色保持）、33D 实录反演、音标表、连续统、简谱编曲与浏览器原生 PNG / GIF / MP4 发音卡导出 | [官网首页](https://www.phonetictoolbox.com/voxfigura/) · [国内 App](https://www.phonetictoolbox.com/voxfigura/app/) |
 | **GitHub Pages 知乎社区版** | **同源静态网页端**（由 `.github/workflows/pages.yml` 自动部署 `VITE_BASE_URL=/VoxFigura/`） | 与国内官网 `/voxfigura/app/` 同源同步；首次访问自动开启多线程 WASM 与本地缓存，免安装零后端开箱体验 | [GitHub Pages](https://nephelium.github.io/VoxFigura/) |
 | **Windows 免安装单文件桌面版** | **完整端侧引擎**（Tauri 2 WebView2 + Node + Python 3.11 + **M33 24 kHz 九模 ONNX** + FFmpeg） | 100% 全功能：24 kHz V5-Hybrid-TD-FIR 神经合成、252 严式对齐 `v3_robust`、14D VoQS 调音台、按需 `SenseVoice-Small` 转写、1080p MP4/GIF/FLAC 导出 | `npm run portable:public` / `portable:hackathon` |
 | **Linux / 自托管源码部署** | Vue 3 前端 + Node 代理 + Python ONNX 引擎 | 适合科研实验室工作站与教学课程集中部署 | [server/README.md](./server/README.md) · [engine/README.md](./engine/README.md) |
@@ -505,7 +505,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
   author  = {Jing, Liwen},
   title   = {VoxFigura: A Physical Vocal-Tract-Driven Workbench for Experimental Phonetics, Articulation Inversion, and Vocal Synthesis},
   year    = {2026},
-  version = {1.0.0},
+  version = {1.0.1},
   url     = {https://github.com/Nephelium/VoxFigura},
   license = {GPL-3.0-or-later}
 }

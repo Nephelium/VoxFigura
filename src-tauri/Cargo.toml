@@ -1,6 +1,6 @@
 [package]
 name = "voxfigura-desktop"
-version = "1.0.0"
+version = "1.0.1"
 description = "VoxFigura Portable Desktop Launcher (Tauri 2)"
 authors = ["VoxFigura"]
 edition = "2021"

@@ -10,7 +10,10 @@ import {
   REST_M33_PHYS,
 } from '@/data/browser-m33';
 import {
+  applyLowF0SpeakerEnvelopeAnchor,
   applyV5AerodynamicSilenceGate24k,
+  buildHighF0ModalProbeM33Norm,
+  buildLowCreakProbeInputs,
   computeExcitationStft100Hz,
   DEFAULT_M33_V5_NSF_PARAMS,
   fillUnvoicedF0Smooth,
@@ -18,6 +21,8 @@ import {
   istft100HzCenter,
   synthesizeGlottisNsfV4_24k,
   synthesizeTract2VoxV5Post,
+  synthesizeTract2VoxV5WidePost,
+  synthesizeWidebandGlottisExcV5_24k,
   tdMinphaseFirNoiseFilter,
   V5_HOP_CTRL,
   V5_N_BINS,
@@ -226,5 +231,62 @@ describe('M33 browser DSP & coordinate parity', () => {
     const mod = applyCreakIrregularityToM33(creakyRows, new Float32Array(nFrames).fill(60), v, Array(nFrames).fill(true));
     expect(mod.m33Phys[5][32]).toBeGreaterThanOrEqual(8.0);
     expect(mod.f0Hz[5]).not.toBeCloseTo(60, 2);
+  });
+
+  it('supports wideband high-F0 (>600 Hz up to 2000+ Hz) and <80 Hz low-creak speaker envelope anchor without perturbing 80..600 Hz', () => {
+    const T = 16;
+    const rows = Array.from({ length: T }, () => Array.from(M33_NEUTRAL));
+    const norm = normalizeM33Rows(rows);
+    const voiced = new Float32Array(T).fill(1);
+    const f0High = new Float32Array(T);
+    for (let i = 0; i < T; i++) f0High[i] = i < 4 ? 440 : 1975.5;
+    const noise = generateV5NoisePack(T, 20261206);
+
+    const { excBase, excHi } = synthesizeWidebandGlottisExcV5_24k(norm, f0High, voiced, noise, DEFAULT_M33_V5_NSF_PARAMS);
+    expect(excBase.length).toBe(T * V5_HOP_CTRL);
+    expect(excHi.length).toBe(T * V5_HOP_CTRL);
+    expect(excHi.every((v) => Number.isFinite(v) && v >= -1.5 && v <= 1.5)).toBe(true);
+
+    const stft = computeExcitationStft100Hz(excBase);
+    const F = stft.frames;
+    const total = V5_N_BINS * F;
+    const lm = new Float32Array(total).fill(-2.0);
+    const nlm = new Float32Array(total).fill(-8.0);
+    const dc = new Float32Array(total).fill(1.0);
+    const zeros = new Float32Array(total);
+    const probeNorm = buildHighF0ModalProbeM33Norm(norm, f0High, voiced);
+    expect(probeNorm.length).toBe(norm.length);
+
+    const wideOut = synthesizeTract2VoxV5WidePost(
+      norm,
+      f0High,
+      voiced,
+      stft,
+      { log_mag: lm, delta_cos: dc, delta_sin: zeros, free_cos: zeros, free_sin: zeros, noise_log_mag: nlm },
+      excHi,
+      lm,
+      stft.excLogMag,
+      nlm,
+      noise.nWb,
+      DEFAULT_M33_V5_NSF_PARAMS,
+    );
+    expect(wideOut.length).toBe(T * V5_HOP_CTRL);
+    expect(wideOut.every((v) => Number.isFinite(v) && v >= -1 && v <= 1)).toBe(true);
+
+    // Ultra-low creak speaker envelope anchor must be strictly 0-effect for frames >= 80 Hz
+    const f0MixLow = new Float32Array(T);
+    for (let i = 0; i < T; i++) f0MixLow[i] = i < 8 ? 45.0 : 220.0;
+    const { probeM33Norm, probeF0 } = buildLowCreakProbeInputs(norm, f0MixLow, voiced);
+    expect(probeM33Norm.length).toBe(norm.length);
+    expect(probeF0[0]).toBe(160.0);
+    expect(probeF0[12]).toBe(220.0);
+
+    const probeLm = new Float32Array(total).fill(-1.2);
+    const anchored = applyLowF0SpeakerEnvelopeAnchor(lm, probeLm, f0MixLow, voiced, F);
+    expect(anchored.length).toBe(total);
+    // Frames clearly in >= 80 Hz region stay identical to lm
+    for (let k = 0; k < V5_N_BINS; k++) {
+      expect(anchored[k * F + (F - 2)]).toBeCloseTo(lm[k * F + (F - 2)], 6);
+    }
   });
 });

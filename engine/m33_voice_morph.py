@@ -31,6 +31,7 @@ from m27_voice_morph.curves import (
 )
 from m27_voice_morph.morpher import DIPLOPHONIA_MODES
 from m33_onnx_runtime import (
+    F0_SYNTH_MAX,
     F0_WIDE_MAX,
     F0_WIDE_MIN,
     M33_INDEX,
@@ -762,7 +763,7 @@ def _shift_f0_register_m33(
         if not lo <= target_hz <= hi:
             raise F0ShiftOutOfRange(target_hz)
     else:
-        lo, hi = F0_WIDE_MIN, F0_WIDE_MAX
+        lo, hi = F0_WIDE_MIN, F0_SYNTH_MAX
 
     voiced = (voiced_gate >= 0.5) & (curve > 1e-4) & (f0_hz > 1.0)
     if not np.any(voiced) or config.f0_coupling_strength <= 0.0:
@@ -812,7 +813,7 @@ def apply_creak_irregularity_to_synthesis_50hz(
     creak_mask_50hz: np.ndarray,
     *,
     fps: float = 50.0,
-    f0_range_hz: Tuple[float, float] = (F0_WIDE_MIN, F0_WIDE_MAX),
+    f0_range_hz: Tuple[float, float] = (F0_WIDE_MIN, F0_SYNTH_MAX),
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Apply VoiceMixer-aligned organic low-frequency glottal pulse modulation (F0 drift + PR pulse + SHIM floor)
     to 50 Hz neural synthesis frames marked creaky (`C`, `V̰`, `V̰̣`, `F̰`, `F̰̣`, or IPA diacritic `◌̰`).
@@ -1014,7 +1015,7 @@ def apply_m33_preset_phonation_morph(
                 f0_gate,
                 semitones=semitones,
                 strength=config.f0_coupling_strength,
-                output_range_hz=config.output_f0_range_hz or (F0_WIDE_MIN, F0_WIDE_MAX),
+                output_range_hz=config.output_f0_range_hz or (F0_WIDE_MIN, F0_SYNTH_MAX),
             )
             f0_out = np.where(pos_mask, shifted, f0_in).astype(np.float32)
             applied_semitones = semitones * config.f0_coupling_strength
@@ -1045,7 +1046,7 @@ def apply_m33_preset_phonation_morph(
                 )
                 pos = f0_out > 1.0
                 f0_next = f0_out.astype(np.float64) * np.exp(j_gate * (f0_jitter_ratio * irreg_scale) * f0_wave)
-                lo_j, hi_j = config.output_f0_range_hz or (F0_WIDE_MIN, F0_WIDE_MAX)
+                lo_j, hi_j = config.output_f0_range_hz or (F0_WIDE_MIN, F0_SYNTH_MAX)
                 f0_out = np.where(pos, np.clip(f0_next, lo_j, hi_j), f0_out).astype(np.float32)
             if pr_pulse_ratio > 1e-4:
                 pr_wave = (
@@ -1084,7 +1085,7 @@ def apply_m33_preset_phonation_morph(
                 raise F0ShiftOutOfRange(float(np.min(f0_sec[active_v])))
             if float(np.max(f0_sec[active_v])) > hi_d:
                 raise F0ShiftOutOfRange(float(np.max(f0_sec[active_v])))
-        lo_c, hi_c = config.output_f0_range_hz or (F0_WIDE_MIN, F0_WIDE_MAX)
+        lo_c, hi_c = config.output_f0_range_hz or (F0_WIDE_MIN, F0_SYNTH_MAX)
         f0_sec_out = np.where(f0_out > 1.0, np.clip(f0_sec, lo_c, hi_c), 0.0).astype(np.float32)
 
         phys_sec = phys_out.copy()

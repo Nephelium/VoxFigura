@@ -1,6 +1,6 @@
 # VoxFigura 网页与 Windows EXE 同源交付规划
 
-> **2026-12-05 v1.0.0 端侧演进补充说明**：随着 Core 1.0.0（M33）正式落地，两端定位进一步明确：**静态网页端（`__APP_STATIC_WEB__`，包含开源站 `npm run build` 及同时发布于 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/` 的参赛镜像 `npm run build:hackathon:web`）**在浏览器沙箱内运行 Pyodide VTL 2.4 WASM + `assets/web-synthesis/` 锁定的 16 kHz 客户端轻量推理链（并由 `server/hosted-zhihu.mjs` 承接知乎 API 托管）；**Windows 桌面免安装版与本地 Python 引擎**则全量搭载 9 槽位 **M33 33 维物理模型组**（含 24 kHz `Tract2Vox-Lite` V5-Hybrid-TD-FIR 时域声码器、252 词表 `Vox2Align-Lite v2` 及本地 FFmpeg 音视频编码）。下文保留 2026-11-30 / 12-01 Batch-2 阶段跨端对照实测数据供历史溯源。
+> **2026-12-06 v1.0.1 端侧演进补充说明**：随着 Core 1.0.0（M33）与 v1.0.1 全量同步落地，两端模型与核心推理链已实现完全同源：**静态网页端（`__APP_STATIC_WEB__`，包含开源站 `npm run build` 及同时发布于 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/` 的参赛镜像 `npm run build:hackathon:web`）**在浏览器沙箱内运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**全套 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型**（与 Windows EXE 逐字节哈希一致，且 `browser-vocoder-v5-dsp.ts` 同步支持 `600–3200 Hz` 宽域高基频与 `< 80 Hz` 极低嘎裂音色保持，发音卡另内置纯浏览器 GIF/MP4 编码器 `browser-card-encoder.ts`，并由 `server/hosted-zhihu.mjs` 承接知乎 API 托管）；**Windows 桌面免安装版与本地 Python 引擎**则在此基础上提供原生 VTL 2.4 C++ 多核租借池、原生多核 CPU ONNX 推理、本地 FFmpeg 1080p 剪辑渲染与按需下载本地 `SenseVoice-Small` 离线转写。下文保留 2026-11-30 / 12-01 Batch-2 阶段跨端对照实测数据供历史溯源。
 
 2026-11-30 · 开发规划 · 基线 `28da02a`，工作树含并行修改
 

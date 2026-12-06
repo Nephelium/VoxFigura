@@ -610,9 +610,9 @@ class M27Bridge:
                     if src_med > 40.0:
                         ratio = float(np.clip(tgt_med / src_med, 0.50, 2.25))
                         if abs(ratio - 1.0) > 0.03:
-                            m27_work[:, 17] = np.clip(m27_work[:, 17] * ratio, 20.0, 1200.0)
+                            m27_work[:, 17] = np.clip(m27_work[:, 17] * ratio, 20.0, 3200.0)
                             if f0_work is not None:
-                                f0_work = np.where(f0_work > 1.0, np.clip(f0_work * ratio, 20.0, 1200.0), f0_work).astype(np.float32)
+                                f0_work = np.where(f0_work > 1.0, np.clip(f0_work * ratio, 20.0, 3200.0), f0_work).astype(np.float32)
 
         m27_norm = normalize_m27(m27_work)
         m33_norm_full = normalize_m33(m33_phys_50hz) if m33_phys_50hz is not None else None
@@ -1657,7 +1657,7 @@ class M27Bridge:
             voiced_mask = (m33_voiced > 0.5) if m33_voiced is not None else np.ones(len(arr_pa), dtype=bool)
             if np.any(voiced_mask & (m33_f0_hz <= 0.0)):
                 bad_val = float(m33_f0_hz[voiced_mask & (m33_f0_hz <= 0.0)][0])
-                return out_of_range_error("m33_f0_hz", bad_val, 1e-3, 1200.0, "Hz", "浊音帧 m33_f0_hz 须 > 0 Hz")
+                return out_of_range_error("m33_f0_hz", bad_val, 1e-3, 3200.0, "Hz", "浊音帧 m33_f0_hz 须 > 0 Hz")
 
         match_f0 = bool(payload.get("match_speaker_f0", bool(voice_profile)))
 

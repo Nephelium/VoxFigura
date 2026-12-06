@@ -22,6 +22,11 @@ import {
   updateSourceMode,
   type UpdateSourceMode,
 } from '@/data/app-update';
+import {
+  hasUnreadAnnouncements,
+  openAnnouncementModal,
+  unreadAnnouncementCount,
+} from '@/data/app-announcements';
 import { openStartupSplashPreview } from '@/data/startup-splash';
 import {
   activeWorkspaceBackground,
@@ -757,6 +762,21 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
       </button>
 
       <div style="margin-top: auto; padding-top: 10px; border-top: 1px solid var(--panel-border); display: flex; flex-direction: column; gap: 6px">
+        <button
+          type="button"
+          class="btn nav-item"
+          :class="{ primary: hasUnreadAnnouncements }"
+          style="width: 100%; justify-content: space-between"
+          @click="openAnnouncementModal(true)"
+        >
+          <span style="display: inline-flex; align-items: center; gap: 8px">
+            <IconSvg name="bell" :size="14" />
+            <span>公告通知</span>
+          </span>
+          <span v-if="unreadAnnouncementCount > 0" class="mono" style="font-size: 0.76rem">
+            {{ unreadAnnouncementCount }} 未读
+          </span>
+        </button>
         <button
           type="button"
           class="btn nav-item"
@@ -2027,6 +2047,15 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 <button type="button" class="btn sm" @click="openUpdateModal(true)">
                   <IconSvg name="refresh" :size="12" />
                   <span>检查更新</span>
+                </button>
+                <button
+                  type="button"
+                  class="btn sm"
+                  :class="{ primary: hasUnreadAnnouncements }"
+                  @click="openAnnouncementModal(true)"
+                >
+                  <IconSvg name="bell" :size="12" />
+                  <span>{{ hasUnreadAnnouncements ? `公告 (${unreadAnnouncementCount})` : '公告' }}</span>
                 </button>
               </div>
             </div>

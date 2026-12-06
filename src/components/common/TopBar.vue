@@ -4,6 +4,12 @@ import CustomSelect, { type SelectOption } from '@/components/common/CustomSelec
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { APP_BRAND_NAME, APP_REPO_SLUG, APP_REPO_URL } from '@/data/app-branding';
 import { hasUpdate, latestRelease, openUpdateModal } from '@/data/app-update';
+import {
+  announcementModalOpen,
+  hasUnreadAnnouncements,
+  openAnnouncementModal,
+  unreadAnnouncementCount,
+} from '@/data/app-announcements';
 import { activeWorkspaceBackground, workspaceIconUrl } from '@/data/workspace-images';
 import { EditionCardHeaderAction, exploreLabel } from '@vocalcut/edition';
 import {
@@ -329,6 +335,18 @@ onBeforeUnmount(() => {
         @click="store.toggleColorMode($event)"
       >
         <NavArtwork :item="isDarkMode ? 'moon' : 'sun'" toolbar />
+      </button>
+
+      <button
+        type="button"
+        class="hdr-announcement-trigger"
+        :class="{ active: announcementModalOpen }"
+        :title="hasUnreadAnnouncements ? `公告通知（${unreadAnnouncementCount} 条未读）` : '公告通知'"
+        aria-label="公告通知"
+        @click="menu = null; openAnnouncementModal(true)"
+      >
+        <IconSvg name="bell" :size="16" />
+        <i v-if="hasUnreadAnnouncements" class="hdr-update-dot" aria-hidden="true" />
       </button>
 
       <div class="hdr-menu-anchor">
@@ -660,6 +678,18 @@ onBeforeUnmount(() => {
         <NavArtwork item="settings" toolbar />
       </button>
 
+      <button
+        type="button"
+        class="hdr-announcement-trigger"
+        :class="{ active: announcementModalOpen }"
+        :title="hasUnreadAnnouncements ? `公告通知（${unreadAnnouncementCount} 条未读）` : '公告通知'"
+        aria-label="公告通知"
+        @click="menu = null; openAnnouncementModal(true)"
+      >
+        <IconSvg name="bell" :size="16" />
+        <i v-if="hasUnreadAnnouncements" class="hdr-update-dot" aria-hidden="true" />
+      </button>
+
       <div class="hdr-menu-anchor">
         <button
           type="button"
@@ -696,6 +726,11 @@ onBeforeUnmount(() => {
             <button type="button" @click="store.openOverlay('model-report'); menu = null">
               <NavArtwork item="technical-report" toolbar />
               <span>模型训练与技术报告</span>
+            </button>
+            <button type="button" @click="menu = null; openAnnouncementModal(true)">
+              <IconSvg name="bell" :size="15" />
+              <span>公告通知</span>
+              <span v-if="unreadAnnouncementCount > 0" class="help-upd-pill mono">{{ unreadAnnouncementCount }}</span>
             </button>
             <button type="button" @click="menu = null; openUpdateModal(true)">
               <NavArtwork item="check-updates" toolbar />
@@ -902,17 +937,18 @@ onBeforeUnmount(() => {
   height: 18px;
 }
 
-:is(.header-tools, .hdr-menu-anchor) > .hdr-icon-btn {
+:is(.header-tools, .hdr-menu-anchor) > :is(.hdr-icon-btn, .hdr-announcement-trigger) {
+  position: relative;
   width: var(--header-action-size);
   padding: 0;
   transition:
-    color var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-    background-color var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-    border-color var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1)),
-    transform var(--dur-fast, 165ms) var(--ease-out-expo, cubic-bezier(0.22, 1, 0.36, 1));
+    color var(--dur-fast) var(--ease-out-expo),
+    background-color var(--dur-fast) var(--ease-out-expo),
+    border-color var(--dur-fast) var(--ease-out-expo),
+    transform var(--dur-fast) var(--ease-out-expo);
 }
 
-:is(.header-tools, .hdr-menu-anchor) > .hdr-icon-btn.active {
+:is(.header-tools, .hdr-menu-anchor) > :is(.hdr-icon-btn, .hdr-announcement-trigger).active {
   color: var(--accent);
   border-color: var(--accent);
   background: var(--selected);

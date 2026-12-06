@@ -4,6 +4,11 @@ import { editionCorpusBoundary, editionDisplayLabel, editionIsolationNote, explo
 import { APP_BRAND_NAME, APP_BRAND_TAGLINE, APP_REPO_SLUG, APP_REPO_URL, APP_VERSION } from '@/data/app-branding';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { hasUpdate, latestRelease, openUpdateModal } from '@/data/app-update';
+import {
+  hasUnreadAnnouncements,
+  openAnnouncementModal,
+  unreadAnnouncementCount,
+} from '@/data/app-announcements';
 import { METHOD_REFERENCES } from '@/data/references';
 import { useWorkbenchStore } from '@/stores/workbench';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -269,6 +274,17 @@ onBeforeUnmount(() => {
                   <IconSvg :name="hasUpdate ? 'sparkles' : 'download'" :size="13" />
                   <span>
                     {{ hasUpdate && latestRelease ? `发现新版本 v${latestRelease.version}` : '检查更新' }}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  class="btn sm"
+                  :class="{ primary: hasUnreadAnnouncements }"
+                  @click="openAnnouncementModal(true)"
+                >
+                  <IconSvg name="bell" :size="13" />
+                  <span>
+                    {{ hasUnreadAnnouncements ? `公告通知 (${unreadAnnouncementCount})` : '公告通知' }}
                   </span>
                 </button>
                 <a

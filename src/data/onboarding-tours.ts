@@ -661,11 +661,25 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
       {
         id: 'arranger-lyrics',
         selector: ['[data-tour="arranger-score-box"]', '[data-tour="arranger-lyrics"]'],
-        title: '填歌词、批量填词与双向简谱',
-        body: '输入中英日歌词或 [IPA] 后点「解析歌词」，已有音符时点「批量填词」能一键依次落词。下方简谱框与右侧钢琴卷帘双向同步。',
-        tip: '按 Ctrl+Enter 将简谱应用到卷帘，点书本按钮可切词典与方言包。',
+        title: '第一步：输入歌词并点击「解析歌词」',
+        body: '自己写歌时，先在左侧输入中英日歌词或 [IPA] 并点「解析歌词」自动注音；也可在下方简谱框双向改谱，或给已有音符点「批量填词」。',
+        tip: '未解析歌词的人声轨无法直接画音符；点书本按钮可切换词典与方言包。',
         placement: 'right',
         padding: 8,
+      },
+      {
+        id: 'arranger-lyric-draw',
+        selector: ['[data-tour="arranger-lyric-assist"]', '[data-tour="arranger-roll-tools"]', '[data-tour="arranger-roll"]'],
+        title: '第二步：点击「逐字画旋律」落笔编曲',
+        body: '点击「解析歌词」后，卷帘上方会出现配词助手条。点击「逐字画旋律」，即可在琴键右侧按歌词顺序逐字拖画音高与时长。',
+        tip: '也能在配词助手里改点左侧琴键定音，或在左侧简谱框用《》配音按 Ctrl+Enter 同步。',
+        placement: 'bottom',
+        padding: 8,
+        action: {
+          id: 'arranger-try-lyric-draw',
+          label: '填入示范歌词并开启「逐字画旋律」',
+          icon: 'music',
+        },
       },
       {
         id: 'arranger-roll-tools',

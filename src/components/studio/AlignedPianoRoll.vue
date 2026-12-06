@@ -386,7 +386,7 @@ function beginPitchGesture(event: PointerEvent) {
   movePitchGesture(event);
 }
 
-function movePitchGesture(event: PointerEvent) {
+function movePitchGesture(event: PointerEvent, allowPreview = true) {
   if (lyricBox.value?.pointer === event.pointerId) {
     lyricBox.value.end = selectionCorner(event, event.currentTarget as HTMLElement);
     return;
@@ -412,7 +412,7 @@ function movePitchGesture(event: PointerEvent) {
         }
         if (midi !== gesture.midi) {
           gesture.midi = midi;
-          emit('previewPitch', midi);
+          if (allowPreview) emit('previewPitch', midi);
         }
         gesture.cells.set(index, midi);
       } else if (index === gesture.first && gesture.last === gesture.first && Math.abs(clampedSmp - gesture.startSmp) < MIN_FREE_NOTE_SMP) {
@@ -420,7 +420,7 @@ function movePitchGesture(event: PointerEvent) {
         if (midi !== gesture.midi) {
           gesture.midi = midi;
           gesture.cells.set(index, midi);
-          emit('previewPitch', midi);
+          if (allowPreview) emit('previewPitch', midi);
         }
       }
       gesture.last = index;
@@ -457,7 +457,7 @@ function releasePitchGesture(event: PointerEvent) {
     return;
   }
   if (pencilDrag.value?.pointer === event.pointerId) {
-    movePitchGesture(event);
+    movePitchGesture(event, false);
     const spans = pencilSpans.value;
     pencilDrag.value = undefined;
     if (spans.length && !props.locked) emit('createNotes', spans);
@@ -770,7 +770,7 @@ function selectNote(event: PointerEvent, note: RollNote) {
   emit('select', note.rowId, note.noteIndex);
 }
 
-function moveNote(event: PointerEvent) {
+function moveNote(event: PointerEvent, allowPreview = true) {
   const active = drag.value;
   if (!active || active.pointer !== event.pointerId) return;
 
@@ -780,7 +780,7 @@ function moveNote(event: PointerEvent) {
     const clamped = Math.max(min, Math.min(max, delta));
     if (clamped !== active.semitones) {
       active.semitones = clamped;
-      emit('previewPitch', active.note.midi + clamped);
+      if (allowPreview) emit('previewPitch', active.note.midi + clamped);
     }
     return;
   }
@@ -821,7 +821,7 @@ function moveNote(event: PointerEvent) {
       const nextMidi = Math.max(low, Math.min(high, n.midi + Math.round((active.y - event.clientY) / (rowH.value * active.scale))));
       if (nextMidi !== active.lastPreviewMidi) {
         active.lastPreviewMidi = nextMidi;
-        emit('previewPitch', nextMidi);
+        if (allowPreview) emit('previewPitch', nextMidi);
       }
       active.midi = nextMidi;
     }
@@ -839,7 +839,7 @@ function moveNote(event: PointerEvent) {
     const nextMidi = Math.max(min, Math.min(max, active.note.midi + delta));
     if (nextMidi !== active.lastPreviewMidi) {
       active.lastPreviewMidi = nextMidi;
-      emit('previewPitch', nextMidi);
+      if (allowPreview) emit('previewPitch', nextMidi);
     }
     active.midi = nextMidi;
   }
@@ -847,7 +847,7 @@ function moveNote(event: PointerEvent) {
 
 function releaseNote(event: PointerEvent) {
   if (!drag.value || drag.value.pointer !== event.pointerId) return;
-  moveNote(event);
+  moveNote(event, false);
   const { note, midi, beats, startBeats, group, semitones, eventStart, eventEnd, x: startX, y: startY } = drag.value;
   const movedLessThanThreshold = Math.hypot(event.clientX - startX, event.clientY - startY) < 3;
   drag.value = null;

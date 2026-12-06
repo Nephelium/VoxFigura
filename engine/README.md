@@ -34,9 +34,9 @@ Self-trained M33 weights (`77.67 M` params / `149.20 MiB` FP16s) plus 2 open-sou
 | --- | --- | --- | --- |
 | `Vox2Tract-Lite` | M33 Student XL 33D inversion + 65-tube area function | ONNX · 16 kHz → 50 Hz | `models/Vox2Tract-Lite/vox2tract_lite.onnx` |
 | `Vox2Align-Lite v2` | `v3_robust` 252 narrow-IPA guided & blind alignment + noise gate | ONNX · 16 kHz → 50 Hz | `models/Vox2Align-Lite/vox2align_lite_v2.onnx` |
-| `Tract2Vox-Lite` | **V5-Hybrid-TD-FIR** neural vocoder + `tr2v_v5_hybrid_nsf.json` | ONNX · 50 Hz → 24 kHz | `models/Tract2Vox-Lite/tract2vox_lite.onnx` |
+| `Tract2Vox-Lite` | **V5-Hybrid-TD-FIR** neural vocoder + `tract2vox_m33_24k_nsf_params.json` (v1.0.1 adds `600–3200 Hz` wideband high-F0 synthesis & `< 80 Hz` creak speaker preservation) | ONNX · 50 Hz → 24 kHz | `models/Tract2Vox-Lite/tract2vox_lite.onnx` |
 | `Vox2Spk-Lite` | `Vox2Spk-v3.1` phonation-disentangled 512-D speaker encoder | ONNX · 16 kHz → 512-D | `models/Vox2Spk-Lite/vox2spk_lite.onnx` |
-| `IPA2Tract-Lite` | M33 v4 32D narrow-IPA coarticulation + `canonical_ipa_poses_narrow.json` | ONNX · 50 Hz | `models/IPA2Tract-Lite/ipa2tract_lite.onnx` |
+| `IPA2Tract-Lite` | M33 v4 32D narrow-IPA coarticulation + `canonical_m33_poses_narrow.json` + `ref_dynamic_m33_bank.json` | ONNX · 50 Hz | `models/IPA2Tract-Lite/ipa2tract_lite.onnx` |
 | `Tract2Area-Proxy` | Differentiable 20D tract → 6-constriction & 50-tube area guard | ONNX · 50 Hz | `models/IPA2Tract-Lite/tract2area_proxy.onnx` |
 | `Text2Prosody-Lite` | M33 v3 8-language (incl. `LANG_IPA` & length contrast) prosody | ONNX · Phoneme tokens | `models/Text2Prosody-Lite/text2prosody_lite.onnx` |
 | `DPDFNet` | 48 kHz real-time wideband denoiser | ONNX · 48 kHz | `ptb/resources/neural/dpdfnet2_48khz_hr.onnx` |

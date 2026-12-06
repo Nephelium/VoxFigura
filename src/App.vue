@@ -18,12 +18,14 @@ import StyleLabBackdoor from '@/components/common/StyleLabBackdoor.vue';
 import StartupSplash from '@/components/common/StartupSplash.vue';
 import SpotlightTourOverlay from '@/components/onboarding/SpotlightTourOverlay.vue';
 import UpdateModal from '@/components/modals/UpdateModal.vue';
+import AnnouncementModal from '@/components/modals/AnnouncementModal.vue';
 import WebOfflineNoticeModal from '@/components/modals/WebOfflineNoticeModal.vue';
 import ToastHost from '@/components/common/ToastHost.vue';
 import BrowserModelStatusBanner from '@/components/common/BrowserModelStatusBanner.vue';
 import TooltipHost from '@/components/common/TooltipHost.vue';
 import { browserModelStatusSummary } from '@/data/browser-model-activity';
 import { cancelUpdateCheck, checkForAppUpdate, closeUpdateModal, updateModalOpen } from '@/data/app-update';
+import { cancelAnnouncementCheck, checkForAppAnnouncements } from '@/data/app-announcements';
 import { startupBootCompleted } from '@/data/startup-splash';
 import { useOnboardingStore } from '@/stores/onboarding';
 import AiDrawer from '@/components/ai/AiDrawer.vue';
@@ -52,8 +54,10 @@ const imageColors = ref<ArtworkImageColors>();
 const staticWebNoticeOpen = ref(false);
 let autoTourTimer: number | undefined;
 let autoUpdateTimer: number | undefined;
+let autoAnnouncementTimer: number | undefined;
 let periodicUpdateTimer: number | undefined;
 let startupUpdateChecked = false;
+let startupAnnouncementChecked = false;
 
 const backdropColorSource = computed(() => activeWorkspaceBackground.value?.url
   ?? backdropArtworkUrl(store.backdropId.value, store.resolvedColorMode.value, true));
@@ -316,8 +320,10 @@ onBeforeUnmount(() => {
   window.removeEventListener('vocalcut:download-requested', onDownloadRequested);
   window.clearTimeout(autoTourTimer);
   window.clearTimeout(autoUpdateTimer);
+  window.clearTimeout(autoAnnouncementTimer);
   window.clearInterval(periodicUpdateTimer);
   cancelUpdateCheck();
+  cancelAnnouncementCheck();
   window.removeEventListener('keydown', onGlobalKeyDown);
   window.removeEventListener('resize', updateDesktop);
 });
@@ -325,7 +331,14 @@ onBeforeUnmount(() => {
 watch(
   startupBootCompleted,
   (booted) => {
-    if (!booted || __APP_STATIC_WEB__ || startupUpdateChecked) return;
+    if (!booted) return;
+    if (!startupAnnouncementChecked) {
+      startupAnnouncementChecked = true;
+      autoAnnouncementTimer = window.setTimeout(() => {
+        void checkForAppAnnouncements({ silent: true, autoOpenUnread: true });
+      }, 2800);
+    }
+    if (__APP_STATIC_WEB__ || startupUpdateChecked) return;
     startupUpdateChecked = true;
     autoUpdateTimer = window.setTimeout(() => {
       void checkForAppUpdate({ silent: true });
@@ -544,6 +557,7 @@ watch(
     <ModuleGuideModal />
     <SpotlightTourOverlay />
     <UpdateModal />
+    <AnnouncementModal />
     <WebOfflineNoticeModal @visibility="staticWebNoticeOpen = $event" />
     <component :is="EditionCardModal" v-if="EditionCardModal" />
     <ToastHost />

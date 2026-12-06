@@ -1688,13 +1688,46 @@ function onArrangerKeyDown(event: KeyboardEvent) {
 
 async function handleArrangerTourAction(e: Event) {
   const detail = (e as CustomEvent<{ actionId?: string; done?: (ok?: boolean) => void }>).detail;
-  if (detail?.actionId !== 'arranger-load-demo') return;
-  try {
-    lyricsOpen.value = true;
-    await loadExample(everlastingRegretExample.id);
-    detail.done?.(true);
-  } catch {
-    detail.done?.(false);
+  if (detail?.actionId === 'arranger-load-demo') {
+    try {
+      lyricsOpen.value = true;
+      await loadExample(everlastingRegretExample.id);
+      detail.done?.(true);
+    } catch {
+      detail.done?.(false);
+    }
+    return;
+  }
+  if (detail?.actionId === 'arranger-try-lyric-draw') {
+    try {
+      lyricsOpen.value = true;
+      if (!hasUnboundLyrics.value || !nextLyric.value) {
+        const canReuseEmptyVocal =
+          isVocalTrack.value
+          && !active.value.locked
+          && !active.value.rows.length
+          && !active.value.events.length
+          && !active.value.lyrics.trim();
+        if (!canReuseEmptyVocal) {
+          addVocalPart();
+        }
+        if (!active.value.lyrics.trim()) {
+          active.value.lyrics = '春风吹又生';
+        }
+        await applyLyrics();
+        await nextTick();
+      }
+      if (!active.value.locked && nextLyric.value) {
+        rangeLyrics.value = false;
+        pencil.value = false;
+        pitchTool.value = 'notes';
+        lyricPencil.value = true;
+      }
+      await nextTick();
+      detail.done?.(true);
+    } catch {
+      detail.done?.(false);
+    }
   }
 }
 
@@ -2248,7 +2281,7 @@ function addVocalPart() {
     pencil.value = false;
     lyricPencil.value = false;
   });
-  store.pushToast('已新建人声轨：请先在左侧输入并点击「解析歌词」，再在钢琴卷帘画音符', 'info', 3600);
+  store.pushToast('已新建人声轨：请先在左侧输入歌词并点击「解析歌词」，再点击「逐字画旋律」画音符', 'info', 3600);
   void nextTick(() => {
     const el = document.getElementById('arranger-lyrics');
     if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.focus();
@@ -2460,7 +2493,7 @@ function createNotes(spans: NoteSpan[]) {
   if (isVocalTrack.value) {
     if (!active.value.rows.length || isLyricsDirty.value) {
       lyricsOpen.value = true;
-      store.pushToast('人声轨请先在左侧输入歌词并点击「解析歌词」，再画音符', 'warning', 3200);
+      store.pushToast('人声轨请先在左侧输入歌词并点击「解析歌词」，再点击「逐字画旋律」画音符', 'warning', 3200);
       void nextTick(() => {
         const el = document.getElementById('arranger-lyrics');
         if (el instanceof HTMLTextAreaElement || el instanceof HTMLInputElement) el.focus();
@@ -2490,7 +2523,6 @@ function createNotes(spans: NoteSpan[]) {
   });
   activeRowId.value = row?.id ?? notes[0].id;
   activeNoteIndex.value = 0;
-  void ringKey(notes[notes.length - 1].midi);
   if (bindLyric && !nextLyric.value) lyricPencil.value = false;
 }
 
@@ -5722,7 +5754,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Contextual Lyric-Binding Assistant Strip (only when vocal track has unscored syllables) -->
-        <div v-if="hasUnboundLyrics && nextLyric" class="context-bar lyric-assist-bar" aria-label="配词助手">
+        <div v-if="hasUnboundLyrics && nextLyric" class="context-bar lyric-assist-bar" data-tour="arranger-lyric-assist" aria-label="配词助手">
           <span class="context-label">
             待定音：<b>{{ nextLyric.char }}</b>
             <small class="muted">（剩余 {{ unboundLyrics.length }} 字）</small>
@@ -5809,7 +5841,7 @@ onBeforeUnmount(() => {
 
         <!-- Non-blocking Quick-Start Banner when project has no notes/lyrics yet -->
         <div v-if="isTotallyEmpty" class="starter-banner">
-          <span>当前编曲为空，可直接双击卷帘画音符、在左栏输入 {{ activeNotationMeta.shortLabel }} 简谱，或快速开始：</span>
+          <span>当前编曲为空：请在左栏输入歌词并点「解析歌词」，再点「逐字画旋律」在卷帘画音符（或写 {{ activeNotationMeta.shortLabel }} 简谱），也可快速开始：</span>
           <CustomSelect
             model-value=""
             :options="exampleOptions"
@@ -5825,7 +5857,7 @@ onBeforeUnmount(() => {
 
         <!-- Vocal-first workflow reminder when active vocal track has no parsed lyrics yet -->
         <div v-if="!isTotallyEmpty && isVocalTrack && !active.rows.length && !active.events.length" class="starter-banner">
-          <span>人声轨请先在左侧输入歌词并点击「解析歌词」，再在钢琴卷帘画音符或输入简谱（纯人声轨不会自动附带钢琴声）。</span>
+          <span>人声轨请先在左侧输入歌词并点击「解析歌词」，再点击「逐字画旋律」在钢琴卷帘画音符或输入简谱（纯人声轨不会自动附带钢琴声）。</span>
         </div>
 
         <AlignedPianoRoll

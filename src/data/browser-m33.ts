@@ -1,6 +1,12 @@
 export const M33_WIDTH = 33;
 export const F0_WIDE_MIN = 20.0;
 export const F0_WIDE_MAX = 1200.0;
+export const F0_SYNTH_MAX = 3200.0;
+export const HIGH_F0_XOVER_LO = 600.0;
+export const HIGH_F0_XOVER_HI = 690.0;
+export const HIGH_F0_PROBE_HZ = 240.0;
+export const LOW_F0_TIMBRE_HI = 80.0;
+export const LOW_F0_PROBE_HZ = 160.0;
 
 export const M33_NAMES = [
   'HX', 'HY', 'JX', 'JA', 'LP', 'LD', 'VS', 'VO', 'TCX', 'TCY',
@@ -291,7 +297,7 @@ export function applyCreakIrregularityToM33(
       + 0.30 * Math.sin(2 * Math.PI * 8.3 * tSec + 2.5)
       + 0.15 * Math.sin(2 * Math.PI * 4.9 * tSec + 0.2);
 
-    outF0[i] = clamp(f0 * Math.exp(jGate * f0JitRatio * f0Wave), F0_WIDE_MIN, F0_WIDE_MAX);
+    outF0[i] = clamp(f0 * Math.exp(jGate * f0JitRatio * f0Wave), F0_WIDE_MIN, F0_SYNTH_MAX);
     const prMod = clamp(1.0 + jGate * prPlsRatio * prWave, 0.35, 1.35);
     row[20] = clamp(pr * prMod, 0.0, 1600.0);
   }

@@ -20,6 +20,8 @@ const ENGINE_ROUTE_TIMEOUTS_MS = Object.freeze({
   '/api/m27/reconstruct': 185_000,
 });
 const UPDATE_TIMEOUT_MS = 8_000;
+const ANNOUNCEMENTS_TIMEOUT_MS = 5_000;
+const MAX_ANNOUNCEMENTS_BYTES = 65_536;
 const REGION_DETECT_TIMEOUT_MS = 2_500;
 const REGION_TRACE_URL = 'https://www.cloudflare.com/cdn-cgi/trace';
 export const GITHUB_RELEASE_API_URL = 'https://api.github.com/repos/Nephelium/VoxFigura/releases/latest';
@@ -27,6 +29,8 @@ export const GITHUB_RELEASES_PAGE_URL = 'https://github.com/Nephelium/VoxFigura/
 export const DEFAULT_UPDATE_MANIFEST_URLS = Object.freeze([
   'https://www.phonetictoolbox.com/voxfigura/updates/latest.json',
 ]);
+export const DEFAULT_ANNOUNCEMENTS_URL =
+  'https://www.phonetictoolbox.com/voxfigura/updates/announcements.json';
 export const ALLOWED_UPDATE_HOSTS = Object.freeze([
   'phonetictoolbox.com',
   'www.phonetictoolbox.com',
@@ -845,6 +849,47 @@ async function handleUpdateCheck(req, res, url) {
   return sendJson(res, 502, { ok: false, hint, region, source_mode: sourceMode });
 }
 
+async function handleAnnouncementsCheck(req, res) {
+  const override = typeof process.env.VOXFIGURA_ANNOUNCEMENTS_URL === 'string'
+    ? process.env.VOXFIGURA_ANNOUNCEMENTS_URL.trim()
+    : '';
+  const targetUrl = override || DEFAULT_ANNOUNCEMENTS_URL;
+  if (override && !isAllowedUpdateUrl(override)) {
+    return sendJson(res, 400, { ok: false, hint: '公告清单地址须为受信任域名的 HTTPS 链接' });
+  }
+  const cancel = new AbortController();
+  res.once('close', () => cancel.abort());
+  try {
+    const resp = await fetch(targetUrl, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      redirect: 'error',
+      signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(ANNOUNCEMENTS_TIMEOUT_MS)]),
+    });
+    if (res.destroyed || cancel.signal.aborted) return;
+    if (!resp.ok) {
+      return sendJson(res, 502, { ok: false, hint: '暂时无法获取公告列表' });
+    }
+    const contentLength = resp.headers.get('content-length');
+    if (contentLength !== null && (!/^\d+$/.test(contentLength) || Number(contentLength) > MAX_ANNOUNCEMENTS_BYTES)) {
+      return sendJson(res, 502, { ok: false, hint: '公告清单体积超出限制' });
+    }
+    const text = await resp.text();
+    if (Buffer.byteLength(text, 'utf8') > MAX_ANNOUNCEMENTS_BYTES) {
+      return sendJson(res, 502, { ok: false, hint: '公告清单体积超出限制' });
+    }
+    const manifest = JSON.parse(text);
+    if (!manifest || manifest.schema !== 'voxfigura-announcements/1' || !Array.isArray(manifest.items)) {
+      return sendJson(res, 502, { ok: false, hint: '公告清单格式无效' });
+    }
+    return sendJson(res, 200, { ok: true, source: targetUrl, manifest });
+  } catch {
+    if (!res.destroyed && !cancel.signal.aborted) {
+      return sendJson(res, 502, { ok: false, hint: '暂时无法连接公告服务器' });
+    }
+  }
+}
+
 export function createProxyServer(extension, { expectedOrigin, serveStatic, listenPort } = {}) {
   return http.createServer(async (req, res) => {
     try {
@@ -862,6 +907,7 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
       if (serveStatic && !path.startsWith('/api/')) return await serveStatic(req, res, url);
       if (path === '/api/health') return sendJson(res, 200, { ok: true, service: 'vocalcut-node-proxy', engine_url: ENGINE_BASE_URL });
       if (req.method === 'GET' && path === '/api/app/update-check') return await handleUpdateCheck(req, res, url);
+      if (req.method === 'GET' && path === '/api/app/announcements') return await handleAnnouncementsCheck(req, res);
       if (path.startsWith('/api/portable/cache') && await handlePortableCacheRequest(req, res, url)) return;
       if (path.startsWith('/api/studio/')) return await studioEncoding(req, res, url);
       if (req.method === 'POST' && path === '/api/ai/chat') return await handleAiChat(req, res);

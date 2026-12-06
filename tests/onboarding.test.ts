@@ -136,12 +136,35 @@ describe('onboarding spotlight tour definitions', () => {
     expect(dialectIds).toContain('dialect-sandhi-tab');
     expect(dialectIds).toContain('dialect-tone-board');
 
-    expect(BASE_TOUR_DEFINITIONS.arranger.steps.length).toBeGreaterThanOrEqual(6);
+    expect(BASE_TOUR_DEFINITIONS.arranger.steps.length).toBeGreaterThanOrEqual(7);
     const arrangerIds = BASE_TOUR_DEFINITIONS.arranger.steps.map((s) => s.id);
+    expect(arrangerIds).toContain('arranger-lyrics');
+    expect(arrangerIds).toContain('arranger-lyric-draw');
+    expect(arrangerIds.indexOf('arranger-lyrics')).toBeLessThan(arrangerIds.indexOf('arranger-lyric-draw'));
     expect(arrangerIds).toContain('arranger-roll-tools');
     expect(arrangerIds).toContain('arranger-tracks');
     expect(arrangerIds).toContain('arranger-footer');
     expect(BASE_TOUR_DEFINITIONS.arranger.steps.find((s) => s.id === 'arranger-tracks')?.action?.id).toBe('arranger-load-demo');
+    const arrangerLyricsStep = BASE_TOUR_DEFINITIONS.arranger.steps.find((s) => s.id === 'arranger-lyrics');
+    const arrangerDrawStep = BASE_TOUR_DEFINITIONS.arranger.steps.find((s) => s.id === 'arranger-lyric-draw');
+    expect(arrangerLyricsStep?.body).toContain('解析歌词');
+    expect(arrangerDrawStep?.body).toContain('逐字画旋律');
+    expect(arrangerDrawStep?.action?.id).toBe('arranger-try-lyric-draw');
+
+    const arrangerViewSrc = readFileSync(
+      resolve(__dirname, '../src/components/studio/StudioArrangerView.vue'),
+      'utf8',
+    );
+    const pianoRollSrc = readFileSync(
+      resolve(__dirname, '../src/components/studio/AlignedPianoRoll.vue'),
+      'utf8',
+    );
+    expect(arrangerViewSrc).toContain('data-tour="arranger-lyric-assist"');
+    expect(arrangerViewSrc).toContain("actionId === 'arranger-try-lyric-draw'");
+    const createNotesMatch = arrangerViewSrc.match(/function createNotes\([\s\S]*?\n\}/);
+    expect(createNotesMatch?.[0]).toBeTruthy();
+    expect(createNotesMatch?.[0]).not.toContain('ringKey(');
+    expect(pianoRollSrc).toContain('movePitchGesture(event, false)');
 
     expect(BASE_TOUR_DEFINITIONS.stage.steps.length).toBeGreaterThanOrEqual(7);
     const stageIds = BASE_TOUR_DEFINITIONS.stage.steps.map((s) => s.id);
