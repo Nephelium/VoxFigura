@@ -396,24 +396,25 @@ a { color: inherit; }
 /* ---- ACT III: Night-Indigo 「琵琶行」 Full-Song Live Stage ---- */
 .act-3-stage {
   position: relative; width: 100%; height: 100%;
-  display: grid; grid-template-columns: 27vw minmax(0, 1fr) 21vw;
-  align-items: center; padding: 0 28px; gap: 18px;
+  display: grid; grid-template-columns: 31vw minmax(0, 1fr) 17vw;
+  align-items: center; padding: 0 24px; gap: 16px;
 }
 .act-3-center {
   display: flex; flex-direction: column; gap: 10px;
-  height: min(74vh, 660px); justify-content: center;
+  height: min(74vh, 660px); justify-content: center; min-width: 0;
 }
-.pipa-topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: nowrap; }
-.pipa-brand-lockup { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+.pipa-topbar { display: flex; align-items: center; justify-content: space-between; gap: 8px 10px; flex-wrap: wrap; }
+.pipa-brand-lockup { display: flex; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 220px; flex-wrap: wrap; }
 .pipa-brand-lockup strong {
   font-family: var(--font-serif); font-size: 18px; color: var(--cream); letter-spacing: 0.02em; white-space: nowrap;
 }
-.pipa-brand-lockup span {
-  font-size: 11.5px; color: rgba(244, 234, 216, 0.64); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+.pipa-brand-lockup .pipa-credit {
+  font-size: 11px; color: rgba(244, 234, 216, 0.56); white-space: nowrap;
 }
-.pipa-controls { display: flex; align-items: center; gap: 5px; flex-shrink: 0; }
+.pipa-controls { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.pipa-ctrl-sep { width: 1px; height: 14px; background: rgba(244, 234, 216, 0.20); margin: 0 2px; }
 .pipa-chip {
-  padding: 5px 11px; border-radius: 999px; font-size: 12px; font-weight: 600;
+  padding: 4px 10px; border-radius: 999px; font-size: 11.5px; font-weight: 600;
   border: 1px solid rgba(244, 234, 216, 0.22);
   background: rgba(244, 234, 216, 0.07); color: rgba(244, 234, 216, 0.85);
   transition: all 0.2s;
@@ -421,6 +422,12 @@ a { color: inherit; }
 .pipa-chip:hover { background: rgba(244, 234, 216, 0.16); color: var(--cream); }
 .pipa-chip[aria-pressed="true"], .pipa-play-primary {
   background: var(--vermilion-bright); border-color: var(--vermilion-bright); color: var(--cream);
+}
+.pipa-chip[data-pipa-track="xiao"][aria-pressed="true"] {
+  background: #2563eb; border-color: #60a5fa; color: #f8fafc;
+}
+.pipa-chip[data-pipa-track="pipa"][aria-pressed="true"] {
+  background: #b45309; border-color: #f5b870; color: #fffbeb;
 }
 .pipa-play-primary:hover { background: #ef5335; }
 
@@ -460,7 +467,7 @@ a { color: inherit; }
   position: relative; height: min(74vh, 640px);
   display: flex; align-items: center; justify-content: center; user-select: none;
 }
-.moon-svg { width: 100%; height: 100%; max-width: 280px; overflow: visible; }
+.moon-svg { width: 100%; height: 100%; max-width: 230px; overflow: visible; }
 
 .story-dock {
   position: absolute; left: 50%; bottom: 18px; transform: translateX(-50%);

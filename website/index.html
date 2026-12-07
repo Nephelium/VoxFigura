@@ -12,8 +12,8 @@
   <link rel="preload" href="media/examples/head-atlas.json" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/pipa-stage.json" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/experiment-atlas.json" as="fetch" crossorigin>
-  <link rel="stylesheet" href="editions/figura-site.css?v=20261207f12">
-  <script defer src="editions/figura-site.js?v=20261207f12"></script>
+  <link rel="stylesheet" href="editions/figura-site.css?v=20261207f14">
+  <script defer src="editions/figura-site.js?v=20261207f14"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -183,10 +183,15 @@
               <div class="pipa-topbar">
                 <div class="pipa-brand-lockup">
                   <strong>《琵琶行》全曲实时演唱</strong>
-                  <span>默认女声 · 1=E3 · 洞箫与琵琶伴奏 · 拖动钢琴卷帘或下方基频曲线任意定位</span>
+                  <span class="pipa-credit">〔唐〕白居易词 · 徒有琴曲 · 桃李醉春风记谱</span>
                 </div>
                 <div class="pipa-controls" role="group" aria-label="琵琶行舞台交互控制">
                   <button type="button" class="pipa-chip pipa-play-primary" id="pipa-play-btn" aria-pressed="false">▶ 播放演唱</button>
+                  <span class="pipa-ctrl-sep" aria-hidden="true"></span>
+                  <button type="button" class="pipa-chip" data-pipa-track="vocal" aria-pressed="true">人声</button>
+                  <button type="button" class="pipa-chip" data-pipa-track="xiao" aria-pressed="false">洞箫</button>
+                  <button type="button" class="pipa-chip" data-pipa-track="pipa" aria-pressed="false">琵琶</button>
+                  <span class="pipa-ctrl-sep" aria-hidden="true"></span>
                   <button type="button" class="pipa-chip" data-pipa-key="note" aria-pressed="true">音名 C4</button>
                   <button type="button" class="pipa-chip" data-pipa-key="jianpu" aria-pressed="false">简谱 1 2 3</button>
                   <button type="button" class="pipa-chip" data-pipa-key="hz" aria-pressed="false">频率 Hz</button>

@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261207f12';
+  const ASSET_VER = '20261207f14';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -335,6 +335,7 @@
   let dualOverlayOn = true;
   let pipaTime = 62.75;
   let pipaKeyMode = 'note';
+  let pipaTrack = 'vocal'; // 'vocal' | 'xiao' | 'pipa' (visual track focus)
   let pipaPlaying = false;
   let pipaSeeking = false;
   let pipaRaf = 0;
@@ -484,13 +485,17 @@
 
     const span = w < 520 ? 3.8 : 6.2;
     const t0 = pipaTime - span * 0.34;
-    const notes = pipaStage.vocal;
-    const visible = notes.filter(n => n[1] > t0 && n[0] < t0 + span);
+    const vocalNotes = pipaStage.vocal || [];
+    const xiaoNotes = pipaStage.xiao || [];
+    const pipaNotes = pipaStage.pipa || [];
+    const focusNotes = pipaTrack === 'xiao' ? xiaoNotes : pipaTrack === 'pipa' ? pipaNotes : vocalNotes;
+    const visibleVocal = vocalNotes.filter(n => n[1] > t0 && n[0] < t0 + span);
+    const visibleFocus = focusNotes.filter(n => n[1] > t0 && n[0] < t0 + span);
 
-    // Melody-following pitch centre (falls back to xiao/pipa during instrumental interludes!)
+    // Track-aware pitch centre (follows currently selected display track smoothly)
     let sw = 0, sp = 0;
     const tc = t0 + span * 0.5;
-    const srcForCentre = visible.length ? notes : (pipaStage.xiao?.length ? pipaStage.xiao : notes);
+    const srcForCentre = visibleFocus.length ? focusNotes : (xiaoNotes.length ? xiaoNotes : vocalNotes);
     for (const n of srcForCentre) {
       const d = ((n[0] + n[1]) * 0.5 - tc) / 3.0;
       if (Math.abs(d) > 3.2) continue;
@@ -499,9 +504,9 @@
     }
     const rows = 14;
     let centre = sw > 0 ? sp / sw : 72;
-    if (visible.length) {
-      const vmin = Math.min(...visible.map(n => n[2]));
-      const vmax = Math.max(...visible.map(n => n[2]));
+    if (visibleFocus.length) {
+      const vmin = Math.min(...visibleFocus.map(n => n[2]));
+      const vmax = Math.max(...visibleFocus.map(n => n[2]));
       const half = rows / 2 - 1.3;
       if (vmax - vmin <= half * 2) centre = clamp(centre, vmax - half, vmin + half);
       else centre = (vmin + vmax) / 2;
@@ -563,63 +568,103 @@
 
     ctx.save();
     ctx.beginPath(); ctx.rect(gx0, 0, gx1 - gx0, h); ctx.clip();
-    // Accompaniment ghosts: 洞箫 (sky blue) & 琵琶 (warm amber)
-    for (const n of pipaStage.xiao || []) {
-      if (n[1] <= t0 || n[0] >= t0 + span) continue;
-      ctx.fillStyle = 'rgba(96, 165, 250, 0.20)';
-      ctx.fillRect(gx(n[0]), gy(n[2]) + 2, Math.max(4, gx(n[1]) - gx(n[0]) - 2), rowH - 4);
-    }
-    for (const n of pipaStage.pipa || []) {
-      if (n[1] <= t0 || n[0] >= t0 + span) continue;
-      ctx.fillStyle = 'rgba(245, 184, 112, 0.14)';
-      ctx.fillRect(gx(n[0]), gy(n[2]) + 3, Math.max(3, gx(n[1]) - gx(n[0]) - 2), rowH - 6);
-    }
 
-    // Vocal note pills
+    // Helper to draw a track as muted background ghost or highlighted foreground focus
+    const drawGhostTrack = (list, fill) => {
+      ctx.fillStyle = fill;
+      for (const n of list) {
+        if (n[1] <= t0 || n[0] >= t0 + span) continue;
+        ctx.fillRect(gx(n[0]) + 1, gy(n[2]) + 3, Math.max(3, gx(n[1]) - gx(n[0]) - 2), rowH - 6);
+      }
+    };
+
     let activeNote = null;
-    for (const n of visible) {
-      const active = n[0] <= pipaTime && pipaTime < n[1];
-      if (active) activeNote = n;
-      const x = gx(n[0]) + 1.5, wn = Math.max(6, gx(n[1]) - gx(n[0]) - 3);
-      ctx.fillStyle = active ? '#e5482b' : '#f4ead8';
-      ctx.globalAlpha = n[1] <= pipaTime ? 0.55 : 1;
-      ctx.beginPath();
-      ctx.roundRect(x, gy(n[2]) + 2, wn, rowH - 4, Math.min(5, rowH * 0.28));
-      ctx.fill();
-    }
-    ctx.globalAlpha = 1;
-
-    // Smooth qTA-style vocal melody curve
-    const pathPts = [];
-    for (const n of visible) {
-      const yc = gy(n[2]) + rowH / 2;
-      pathPts.push([gx(n[0]) + 3, yc], [gx(n[1]) - 3, yc]);
-    }
-    if (pathPts.length > 1) {
-      const sm = chaikin(pathPts, 3);
-      ctx.strokeStyle = '#e5482b';
-      ctx.lineWidth = 2.6;
-      ctx.lineJoin = 'round';
-      ctx.beginPath();
-      sm.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
-      ctx.stroke();
+    for (const n of visibleVocal) {
+      if (n[0] <= pipaTime && pipaTime < n[1]) { activeNote = n; break; }
     }
 
-    // Lyrics above vocal notes
-    ctx.font = `700 ${Math.round(clamp(rowH * 0.85, 13, 21))}px "FZQingKeBenYueSongS-R-GB","VoxDisplay","Noto Serif SC",serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'alphabetic';
-    for (const n of visible) {
-      if (!n[3]) continue;
-      ctx.fillStyle = '#f4ead8';
-      ctx.globalAlpha = n[1] <= pipaTime ? 0.58 : 1;
-      ctx.fillText(n[3], (gx(n[0]) + gx(n[1])) / 2, gy(n[2]) - 4);
+    if (pipaTrack === 'vocal') {
+      drawGhostTrack(xiaoNotes, 'rgba(96, 165, 250, 0.20)');
+      drawGhostTrack(pipaNotes, 'rgba(245, 184, 112, 0.14)');
+      for (const n of visibleVocal) {
+        const active = n[0] <= pipaTime && pipaTime < n[1];
+        const x = gx(n[0]) + 1.5, wn = Math.max(6, gx(n[1]) - gx(n[0]) - 3);
+        ctx.fillStyle = active ? '#e5482b' : '#f4ead8';
+        ctx.globalAlpha = n[1] <= pipaTime ? 0.55 : 1;
+        ctx.beginPath();
+        ctx.roundRect(x, gy(n[2]) + 2, wn, rowH - 4, Math.min(5, rowH * 0.28));
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      const pathPts = [];
+      for (const n of visibleVocal) {
+        const yc = gy(n[2]) + rowH / 2;
+        pathPts.push([gx(n[0]) + 3, yc], [gx(n[1]) - 3, yc]);
+      }
+      if (pathPts.length > 1) {
+        const sm = chaikin(pathPts, 3);
+        ctx.strokeStyle = '#e5482b';
+        ctx.lineWidth = 2.6;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        sm.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.stroke();
+      }
+      ctx.font = `700 ${Math.round(clamp(rowH * 0.85, 13, 21))}px "FZQingKeBenYueSongS-R-GB","VoxDisplay","Noto Serif SC",serif`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'alphabetic';
+      for (const n of visibleVocal) {
+        if (!n[3]) continue;
+        ctx.fillStyle = '#f4ead8';
+        ctx.globalAlpha = n[1] <= pipaTime ? 0.58 : 1;
+        ctx.fillText(n[3], (gx(n[0]) + gx(n[1])) / 2, gy(n[2]) - 4);
+      }
+      ctx.globalAlpha = 1;
+    } else if (pipaTrack === 'xiao') {
+      drawGhostTrack(vocalNotes, 'rgba(244, 234, 216, 0.14)');
+      drawGhostTrack(pipaNotes, 'rgba(245, 184, 112, 0.12)');
+      for (const n of visibleFocus) {
+        const active = n[0] <= pipaTime && pipaTime < n[1];
+        const x = gx(n[0]) + 1.5, wn = Math.max(6, gx(n[1]) - gx(n[0]) - 3);
+        ctx.fillStyle = active ? '#93c5fd' : '#3b82f6';
+        ctx.globalAlpha = n[1] <= pipaTime ? 0.48 : 0.92;
+        ctx.beginPath();
+        ctx.roundRect(x, gy(n[2]) + 2, wn, rowH - 4, Math.min(5, rowH * 0.28));
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+      const xPts = [];
+      for (const n of visibleFocus) {
+        const yc = gy(n[2]) + rowH / 2;
+        xPts.push([gx(n[0]) + 3, yc], [gx(n[1]) - 3, yc]);
+      }
+      if (xPts.length > 1) {
+        const sm = chaikin(xPts, 2);
+        ctx.strokeStyle = '#93c5fd';
+        ctx.lineWidth = 2.2;
+        ctx.lineJoin = 'round';
+        ctx.beginPath();
+        sm.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+        ctx.stroke();
+      }
+    } else {
+      drawGhostTrack(vocalNotes, 'rgba(244, 234, 216, 0.14)');
+      drawGhostTrack(xiaoNotes, 'rgba(96, 165, 250, 0.14)');
+      for (const n of visibleFocus) {
+        const active = n[0] <= pipaTime && pipaTime < n[1];
+        const x = gx(n[0]) + 1.5, wn = Math.max(5, gx(n[1]) - gx(n[0]) - 3);
+        ctx.fillStyle = active ? '#fde68a' : '#f5b870';
+        ctx.globalAlpha = n[1] <= pipaTime ? 0.48 : 0.94;
+        ctx.beginPath();
+        ctx.roundRect(x, gy(n[2]) + 2.5, wn, rowH - 5, Math.min(4, rowH * 0.24));
+        ctx.fill();
+      }
+      ctx.globalAlpha = 1;
     }
-    ctx.globalAlpha = 1;
 
     // Playhead
     const px = gx(pipaTime);
-    ctx.strokeStyle = 'rgba(229, 72, 43, 0.88)';
+    ctx.strokeStyle = pipaTrack === 'xiao' ? 'rgba(147, 197, 253, 0.92)' : pipaTrack === 'pipa' ? 'rgba(253, 230, 138, 0.92)' : 'rgba(229, 72, 43, 0.88)';
     ctx.lineWidth = 1.8;
     ctx.beginPath(); ctx.moveTo(px, 0); ctx.lineTo(px, h); ctx.stroke();
     ctx.restore();
@@ -628,21 +673,32 @@
     const chEl = document.querySelector('#pipa-char');
     const ipaEl = document.querySelector('#pipa-ipa');
     const phEl = document.querySelector('#pipa-phrase');
-    if (activeNote) {
-      let displayChar = activeNote[3];
-      if (!displayChar) {
-        const ci = notes.indexOf(activeNote);
-        for (let i = ci; i >= 0; i--) { if (notes[i][3]) { displayChar = notes[i][3]; break; } }
+    if (pipaTrack === 'xiao' || pipaTrack === 'pipa') {
+      const instNote = visibleFocus.find(n => n[0] <= pipaTime && pipaTime < n[1]);
+      if (chEl) chEl.textContent = pipaTrack === 'xiao' ? '箫' : '琶';
+      if (ipaEl) ipaEl.textContent = instNote ? pipaKeyText(instNote[2]).text : '♪';
+      if (phEl) {
+        const ph = pipaStage.phrases.find(p => pipaTime >= p[0] - 0.3 && pipaTime <= p[1] + 0.4);
+        const tag = pipaTrack === 'xiao' ? '洞箫伴奏与间奏轨' : '琵琶弹挑与轮指轨';
+        phEl.textContent = ph ? `${tag} · ${ph[2]}` : `${tag} · 器乐间奏`;
       }
-      if (chEl && displayChar) chEl.textContent = displayChar;
-      if (ipaEl) ipaEl.textContent = activeNote[5] || '';
-    } else if (!visible.length) {
-      if (chEl) chEl.textContent = '♪';
-      if (ipaEl) ipaEl.textContent = '间奏';
-    }
-    if (phEl) {
-      const ph = pipaStage.phrases.find(p => pipaTime >= p[0] - 0.3 && pipaTime <= p[1] + 0.4);
-      phEl.textContent = ph ? ph[2] : '洞箫 · 琵琶器乐间奏';
+    } else {
+      if (activeNote) {
+        let displayChar = activeNote[3];
+        if (!displayChar) {
+          const ci = vocalNotes.indexOf(activeNote);
+          for (let i = ci; i >= 0; i--) { if (vocalNotes[i][3]) { displayChar = vocalNotes[i][3]; break; } }
+        }
+        if (chEl && displayChar) chEl.textContent = displayChar;
+        if (ipaEl) ipaEl.textContent = activeNote[5] || '';
+      } else if (!visibleVocal.length) {
+        if (chEl) chEl.textContent = '♪';
+        if (ipaEl) ipaEl.textContent = '间奏';
+      }
+      if (phEl) {
+        const ph = pipaStage.phrases.find(p => pipaTime >= p[0] - 0.3 && pipaTime <= p[1] + 0.4);
+        phEl.textContent = ph ? ph[2] : '洞箫 · 琵琶器乐间奏';
+      }
     }
 
     // Bottom Whole-Song Fine F0 Contour = Integrated Draggable Progress Bar (0:00 .. 5:09)
@@ -811,9 +867,9 @@
     if (bgBone) bgBone.style.opacity = String((t12 * (1 - t23)).toFixed(3));
     if (bgIndigo) bgIndigo.style.opacity = String(t23.toFixed(3));
 
-    const txVw = lerp(lerp(22, -23, t12), -37, t23);
+    const txVw = lerp(lerp(22, -23, t12), -28.5, t23);
     const tyVh = lerp(lerp(2, 1, t12), 2, t23);
-    const sc = lerp(lerp(1.06, 0.94, t12), 1.18, t23);
+    const sc = lerp(lerp(1.06, 0.94, t12), 0.98, t23);
     let flipX = lerp(-1, 1, t12);
     if (Math.abs(flipX) < 0.06) flipX = flipX < 0 ? -0.06 : 0.06;
     headWrap.style.transform = `translate(calc(-50% + ${txVw.toFixed(2)}vw), calc(-50% + ${tyVh.toFixed(2)}vh)) scale(${(sc * flipX).toFixed(3)}, ${sc.toFixed(3)})`;
@@ -968,8 +1024,15 @@
     });
   });
 
-  // Act III Pipa Stage Interactions (Piano Roll Drag + Whole-Song Overview Scrub)
+  // Act III Pipa Stage Interactions (Piano Roll Drag + Track Switch + Whole-Song Overview Scrub)
   document.querySelector('#pipa-play-btn')?.addEventListener('click', togglePipaPlay);
+  document.querySelectorAll('[data-pipa-track]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      pipaTrack = btn.dataset.pipaTrack || 'vocal';
+      document.querySelectorAll('[data-pipa-track]').forEach(b => b.setAttribute('aria-pressed', String(b === btn)));
+      drawPipaStage();
+    });
+  });
   document.querySelectorAll('[data-pipa-key]').forEach(btn => {
     btn.addEventListener('click', () => {
       pipaKeyMode = btn.dataset.pipaKey;
