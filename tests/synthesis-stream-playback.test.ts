@@ -160,4 +160,41 @@ describe('workspace synthesis streaming', () => {
     expect(nodes).toHaveLength(1);
     expect(nodes[0].stop).toHaveBeenCalledOnce();
   });
+
+  it('delivers NDJSON chunks via onStreamChunk without auto-playing on store audio output', async () => {
+    const overlap = 480;
+    const length = 2 * WINDOW - overlap;
+    const events = stream();
+    events.meta(length);
+    events.chunk(0);
+    vi.spyOn(defaultVtlTransport, 'requestSynthesizeStream').mockResolvedValueOnce(events.response);
+
+    const received: Array<{ startSample: number; length: number; overlapLeftSamples: number }> = [];
+    const rendering = store.synthesizeRange({
+      mode: 'neural',
+      audioGain: 'original',
+      annotation: true,
+      cacheWaveform: false,
+      phrase,
+      startSmp: phrase.start_smp,
+      endSmp: phrase.start_smp + length,
+      onStreamChunk: (chunk) => {
+        received.push({
+          startSample: chunk.startSample,
+          length: chunk.samples.length,
+          overlapLeftSamples: chunk.overlapLeftSamples,
+        });
+      },
+    });
+    await vi.waitFor(() => expect(received).toHaveLength(1));
+    expect(received[0]).toEqual({ startSample: 0, length: WINDOW, overlapLeftSamples: 0 });
+    expect(nodes).toHaveLength(0);
+    events.chunk(WINDOW - overlap, overlap);
+    events.done();
+    const buffer = await rendering;
+    expect(buffer?.length).toBe(length);
+    expect(received).toHaveLength(2);
+    expect(received[1]).toEqual({ startSample: WINDOW - overlap, length: WINDOW, overlapLeftSamples: overlap });
+    expect(nodes).toHaveLength(0);
+  });
 });

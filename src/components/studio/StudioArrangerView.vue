@@ -172,6 +172,7 @@ import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
 import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis } from '@/data/ipa-pose-sets';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
+import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { localModelsRevision } from '@/data/local-models';
 import {
@@ -180,7 +181,7 @@ import {
   speakerReferenceLabelById,
   speakerReferenceRevision,
 } from '@/data/synthesis-speaker';
-import { voicePlaybackGain } from '@/data/voice-playback-gain';
+import { measureVoicePlaybackGain, voicePlaybackGain } from '@/data/voice-playback-gain';
 import { getFullPoseForIpa, splitIpaToPhonemes } from '@/components/research/research-utils';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
@@ -214,6 +215,7 @@ import {
   scoreRowSpans,
   sourceArrangement,
   type ArrangerPhonationMode,
+  type ArrangerTimeRange,
 } from './arranger-edit';
 import {
   convertRowsToEvents,
@@ -1607,8 +1609,12 @@ function toggleSpaceTransport() {
     stopVoicePreview();
     return;
   }
-  if (selectedRange.value && rangeNotes.value.length > 0) {
-    void previewInstrument(true);
+  if (selectedRange.value && rangeHasEnabledTracks.value) {
+    if (rangeHasEnabledVocals.value || parts.value.filter(includedInMix).length > 1) {
+      void previewSelectionMix('all');
+    } else if (rangeNotes.value.length > 0) {
+      void previewInstrument(true);
+    }
     return;
   }
   if (parts.value.filter(includedInMix).length > 1) {
@@ -2818,6 +2824,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         part.midiLyrics = melody.lyrics;
         part.beatsPerMeasure = song.beatsPerMeasure;
         part.interludeInstrument = 'piano';
+        part.gain = song.vocalGain ?? 1;
         if (song.speakerReferenceId !== undefined) part.speakerReferenceId = song.speakerReferenceId;
         if (song.dampingRate !== undefined) part.dampingRate = song.dampingRate;
         const fmt = formatEventsAsNotation(part.events, part.rows, nextTonic, nextBpm, song.notation, leadingSmp, beatMap);
@@ -2898,6 +2905,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         part.meters = [{ beat: 0, numerator: song.beatsPerMeasure, denominator: 4 }];
         part.beatsPerMeasure = song.beatsPerMeasure;
         part.interludeInstrument = parsedAccompaniments.length > 0 ? 'piano' : (song.interludeInstrument ?? 'piano');
+        part.gain = song.vocalGain ?? 1;
         if (song.speakerReferenceId !== undefined) part.speakerReferenceId = song.speakerReferenceId;
         if (song.dampingRate !== undefined) part.dampingRate = song.dampingRate;
         part.scoreEditor = song.score;
@@ -3980,8 +3988,25 @@ const instrumentPreparing = ref(false);
 const stageSendStatus = ref('');
 const mixState = ref<'rendering' | 'starting' | 'playing'>();
 const mixMode = ref<'all' | 'vocals'>('all');
+const mixRangeActive = ref(false);
 const mixEndSmp = ref(0);
 const hasEnabledVocalTracks = computed(() => parts.value.some((part) => includedInMix(part) && voiceRowsFor(part).length > 0));
+const rangeHasEnabledTracks = computed(() => {
+  const range = selectedRange.value;
+  if (!range) return false;
+  return parts.value.filter(includedInMix).some((part) => {
+    const timeline = part === active.value ? timing.value : trackTimelines.value.get(part.id);
+    return Boolean(timeline?.notes.some((n) => n.endSmp > range.startSmp && n.startSmp < range.endSmp));
+  });
+});
+const rangeHasEnabledVocals = computed(() => {
+  const range = selectedRange.value;
+  if (!range) return false;
+  return parts.value.filter((part) => includedInMix(part) && voiceRowsFor(part).length > 0).some((part) => {
+    const timeline = part === active.value ? timing.value : trackTimelines.value.get(part.id);
+    return Boolean(timeline?.notes.some((n) => !n.instrumental && n.endSmp > range.startSmp && n.startSmp < range.endSmp));
+  });
+});
 const pressedMidi = ref<number | null>(null);
 const playheadSmp = ref<number | null>(null);
 let cancelInstrument: (() => void) | undefined;
@@ -4109,6 +4134,7 @@ function stopMixPreview() {
   cancelMix?.();
   cancelMix = undefined;
   mixState.value = undefined;
+  mixRangeActive.value = false;
   playheadSmp.value = null;
 }
 
@@ -4244,8 +4270,11 @@ function setPlaybackCursor(sample: number) {
 function seekPlayback(sample: number) {
   setPlaybackCursor(sample);
   if (mixState.value === 'rendering') mixStartSmp = cursorSmp.value;
-  else if (mixState.value) void previewMix(cursorSmp.value, mixMode.value);
-  else if (instrumentPlaying.value) {
+  else if (mixState.value) {
+    const range = mixRangeActive.value ? selectedRange.value : undefined;
+    const withinRange = range && cursorSmp.value >= range.startSmp && cursorSmp.value < range.endSmp;
+    void previewMix(cursorSmp.value, mixMode.value, withinRange ? range : undefined);
+  } else if (instrumentPlaying.value) {
     const range = selectedRange.value;
     const withinRange = range && cursorSmp.value >= range.startSmp && cursorSmp.value < range.endSmp;
     void previewInstrument(playingInstrumentRange && Boolean(withinRange), cursorSmp.value);
@@ -4296,6 +4325,7 @@ function deleteRangeKey(event: KeyboardEvent) {
 
 function clearRange() {
   if (instrumentPlaying.value && playingInstrumentRange) stopInstrumentPreview();
+  if (mixState.value && mixRangeActive.value) stopMixPreview();
   selectedRange.value = undefined;
 }
 
@@ -4505,6 +4535,73 @@ async function applyModelIpaPosesToArrangerClip(clip: Clip, part: VoiceDraft, si
   }
 }
 
+interface CompiledVoiceCacheEntry {
+  signature: string;
+  clip: Clip;
+  sourceKind: VocalSourceKind;
+  partSpeakerWav: string | null;
+}
+
+const compiledVoiceCache = new Map<string, CompiledVoiceCacheEntry>();
+
+async function prepareCompiledVoice(
+  part: VoiceDraft,
+  timeline: ReturnType<typeof timingForPart>,
+  voiceId: string,
+  signal: AbortSignal,
+  signature: string,
+): Promise<CompiledVoiceCacheEntry | undefined> {
+  const key = voiceRenderKey(part);
+  const cached = compiledVoiceCache.get(key);
+  if (cached?.signature === signature) return cached;
+  const sourceKind: VocalSourceKind = part.reconstructedRef && part.useReconstructedPose !== false ? 'audio-reconstruct' : 'ipa-synth';
+  if (sourceKind === 'ipa-synth' && textPoseSource.value === 'model') {
+    const speaker = store.project.value.voices[voiceId]?.speaker ?? 'JD2';
+    if (speaker === 'JD2' || speaker === 'JD2-2D') prepareModelDefaultIpaSynthesis();
+  }
+  const result = compileVoicePart(`arranged-${crypto.randomUUID()}`, voiceId, part, timeline);
+  if (!result.clip) throw new Error(result.issue);
+  const clip = result.clip;
+  await applyModelIpaPosesToArrangerClip(clip, part, signal);
+  if (signal.aborted) return;
+  const partSpeakerWav = voiceRenderMode.value === 'neural'
+    ? await resolveSpeakerReferenceAudio(effectivePartSpeakerRefId(part))
+    : null;
+  if (signal.aborted) return;
+  const entry: CompiledVoiceCacheEntry = { signature, clip, sourceKind, partSpeakerWav };
+  compiledVoiceCache.set(key, entry);
+  if (compiledVoiceCache.size > 12) {
+    const oldest = compiledVoiceCache.keys().next().value;
+    if (oldest && oldest !== key) compiledVoiceCache.delete(oldest);
+  }
+  return entry;
+}
+
+function buildRenderedVoiceFromSynthesis(
+  signature: string,
+  clip: Clip,
+  sourceKind: VocalSourceKind,
+  warpedRef: ReturnType<typeof warpReconstructedReference> | undefined,
+  synthesis: { audio: AudioBuffer; frames?: AnnotationTractFrame[]; m27RowsPa?: number[][] },
+): RenderedVoice {
+  const frames = synthesis.frames ?? warpedRef?.frames ?? clip.syllable_order
+    .flatMap((id) => clip.syllables[id].segments)
+    .filter((segment) => segment.params?.length === 19)
+    .map((segment) => ({
+      u: (segment.start_smp - clip.start_smp) / Math.max(1, clip.end_smp - clip.start_smp),
+      params: [...segment.params!],
+    }));
+  return {
+    signature,
+    clip,
+    frames,
+    sourceKind,
+    audio: synthesis.audio,
+    m27RowsPa: synthesis.m27RowsPa ?? warpedRef?.m27RowsPa,
+    actualF0Points: synthesis.m27RowsPa?.length ? extractF0PointsFromRows(synthesis.m27RowsPa) : undefined,
+  };
+}
+
 function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForPart>, voiceId: string, streamPlay?: PlayAudioOptions) {
   const signature = renderSignature(part);
   const key = voiceRenderKey(part);
@@ -4514,42 +4611,22 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
   const controller = new AbortController();
   const projectId = store.project.value.id;
   const clipKey = currentDraftKey.value;
-  const sourceKind: VocalSourceKind = part.reconstructedRef && part.useReconstructedPose !== false ? 'audio-reconstruct' : 'ipa-synth';
   const isCurrent = () => alive && !controller.signal.aborted && projectId === store.project.value.id
     && clipKey === currentDraftKey.value && parts.value.includes(part) && renderSignature(part) === signature;
-  if (sourceKind === 'ipa-synth' && textPoseSource.value === 'model') {
-    const speaker = store.project.value.voices[voiceId]?.speaker ?? 'JD2';
-    if (speaker === 'JD2' || speaker === 'JD2-2D') prepareModelDefaultIpaSynthesis();
-  }
   const task = Promise.resolve().then(async (): Promise<RenderedVoice | undefined> => {
-    const result = compileVoicePart(`arranged-${crypto.randomUUID()}`, voiceId, part, timeline);
-    if (!result.clip) throw new Error(result.issue);
-    const clip = result.clip;
-    await applyModelIpaPosesToArrangerClip(clip, part, controller.signal);
-    if (!isCurrent()) return;
-    const partSpeakerWav = voiceRenderMode.value === 'neural'
-      ? await resolveSpeakerReferenceAudio(effectivePartSpeakerRefId(part))
-      : null;
-    if (!isCurrent()) return;
+    const prepared = await prepareCompiledVoice(part, timeline, voiceId, controller.signal, signature);
+    if (!prepared || !isCurrent()) return;
+    const { clip, sourceKind, partSpeakerWav } = prepared;
     const { warpedRef, options } = voiceSynthesisOptions(part, clip, controller.signal, partSpeakerWav);
-    const synthesis = await synthesizeArrangement(store, clip, { ...options, returnControlTrack: true, streamPlay }, isCurrent);
-    if (!synthesis) return;
-    const frames = synthesis.frames ?? warpedRef?.frames ?? clip.syllable_order
-      .flatMap((id) => clip.syllables[id].segments)
-      .filter((segment) => segment.params?.length === 19)
-      .map((segment) => ({
-        u: (segment.start_smp - clip.start_smp) / Math.max(1, clip.end_smp - clip.start_smp),
-        params: [...segment.params!],
-      }));
-    const rendered: RenderedVoice = {
-      signature,
+    const synthesis = await synthesizeArrangement(
+      store,
       clip,
-      frames,
-      sourceKind,
-      audio: synthesis.audio,
-      m27RowsPa: synthesis.m27RowsPa ?? warpedRef?.m27RowsPa,
-      actualF0Points: synthesis.m27RowsPa?.length ? extractF0PointsFromRows(synthesis.m27RowsPa) : undefined,
-    };
+      { ...options, returnControlTrack: true, streamPlay },
+      isCurrent,
+      streamPlay ? { firstWindowSeconds: 4, maxWindowSeconds: 16 } : undefined,
+    );
+    if (!synthesis) return;
+    const rendered = buildRenderedVoiceFromSynthesis(signature, clip, sourceKind, warpedRef, synthesis);
     job.ready = rendered;
     if (active.value === part) renderedVoice.value = rendered;
     return rendered;
@@ -4565,11 +4642,54 @@ function getVoiceRender(part: VoiceDraft, timeline: ReturnType<typeof timingForP
   return { job, startsStream: Boolean(streamPlay) };
 }
 
-async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all') {
+function clipWindowBufferToPlaybackRange(
+  audio: AudioBuffer,
+  chunkStartSmp: number,
+  rangeStartSmp: number,
+  rangeEndSmp: number,
+  fadeOuterStart: boolean,
+  fadeOuterEnd: boolean,
+): { audio: AudioBuffer; startSmp: number } | undefined {
+  const chunkEndSmp = chunkStartSmp + audio.length;
+  const clampedStart = Math.max(chunkStartSmp, rangeStartSmp);
+  const clampedEnd = Math.min(chunkEndSmp, rangeEndSmp);
+  if (clampedEnd <= clampedStart) return undefined;
+  const needsCrop = clampedStart > chunkStartSmp || clampedEnd < chunkEndSmp;
+  const out = needsCrop
+    ? cropVoicePreview(audio, clampedStart - chunkStartSmp, clampedEnd - chunkStartSmp)
+    : audio;
+  if (!out) return undefined;
+  if ((fadeOuterStart && clampedStart === rangeStartSmp) || (fadeOuterEnd && clampedEnd === rangeEndSmp)) {
+    const copy = needsCrop
+      ? out
+      : cropVoicePreview(out, 0, out.length)!;
+    const fadeLen = Math.min(Math.round(copy.sampleRate * 0.008), Math.floor(copy.length / 2));
+    for (let ch = 0; ch < copy.numberOfChannels; ch++) {
+      const data = copy.getChannelData(ch);
+      if (fadeOuterStart && clampedStart === rangeStartSmp) {
+        for (let i = 0; i < fadeLen; i++) data[i] *= i / fadeLen;
+      }
+      if (fadeOuterEnd && clampedEnd === rangeEndSmp) {
+        for (let i = 0; i < fadeLen; i++) data[data.length - 1 - i] *= i / fadeLen;
+      }
+    }
+    return { audio: copy, startSmp: clampedStart };
+  }
+  return { audio: out, startSmp: clampedStart };
+}
+
+async function previewSelectionMix(mode: 'all' | 'vocals') {
+  const range = selectedRange.value;
+  if (!range || range.endSmp <= range.startSmp) return;
+  await previewMix(undefined, mode, range);
+}
+
+async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rangeBounds?: ArrangerTimeRange) {
+  const isRange = Boolean(rangeBounds);
   const wasActive = Boolean(mixState.value);
-  const sameMode = mixMode.value === mode;
+  const sameTarget = mixMode.value === mode && mixRangeActive.value === isRange;
   if (wasActive) stopMixPreview();
-  if (wasActive && sameMode && seekSmp === undefined) return;
+  if (wasActive && sameTarget && seekSmp === undefined) return;
   if (rendering.value === 'send') return;
   const allIncluded = parts.value.filter(includedInMix).map((part) => ({
     part,
@@ -4594,16 +4714,30 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all') {
       return;
     }
   }
+  const totalEndSmp = Math.max(...tracks.map((track) => track.timeline.endSmp));
+  const rangeStart = rangeBounds ? Math.max(0, Math.min(rangeBounds.startSmp, Math.max(0, totalEndSmp - 1))) : 0;
+  const boundedEndSmp = rangeBounds
+    ? Math.min(totalEndSmp, Math.max(rangeStart, rangeBounds.endSmp))
+    : totalEndSmp;
+  const boundedStartSmp = rangeBounds
+    ? Math.max(rangeStart, Math.min(seekSmp ?? rangeStart, Math.max(rangeStart, boundedEndSmp - 1)))
+    : Math.min(seekSmp ?? cursorSmp.value, Math.max(0, totalEndSmp - 1));
+  if (boundedEndSmp <= boundedStartSmp) {
+    store.pushToast('选区内没有可试听的音符', 'warning');
+    return;
+  }
+
   stopInstrumentPreview();
   stopVoicePreview();
   const request = new AbortController();
   mixRequest = request;
   mixMode.value = mode;
+  mixRangeActive.value = isRange;
   const isCurrent = () => alive && mixRequest === request && !request.signal.aborted;
-  mixEndSmp.value = Math.max(...tracks.map((track) => track.timeline.endSmp));
-  mixStartSmp = Math.min(seekSmp ?? cursorSmp.value, Math.max(0, mixEndSmp.value - 1));
+  mixEndSmp.value = boundedEndSmp;
+  mixStartSmp = boundedStartSmp;
   mixState.value = 'rendering';
-  const wholeRange = { startSmp: 0, endSmp: mixEndSmp.value };
+  const playRange = { startSmp: boundedStartSmp, endSmp: boundedEndSmp };
 
   // Never secretly double pure vocal tracks with hidden piano; in vocals-only mode skip instruments completely
   const instrumentTracks = mode === 'vocals'
@@ -4613,7 +4747,7 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all') {
       gain,
       cues: arrangementInstrumentCues(
         timeline.notes,
-        wholeRange,
+        playRange,
         part.interludeInstrument ?? instrument.value,
         arrangementInstrumentRegions(timeline.notes, part.interludeInstrument, part.instrumentRegions),
         false,
@@ -4625,34 +4759,190 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all') {
     const context = studioAudioContext();
     if (context.state !== 'running') await context.resume();
     if (!isCurrent()) return;
-    const rendered = await Promise.all(tracks.filter((track) => track.voice).map(async ({ part, timeline, gain }) => {
-      const { job } = getVoiceRender(part, timeline, voiceId);
-      const v = await job.task;
-      if (!isCurrent()) return undefined;
-      if (!v || renderSignature(part) !== job.signature) throw new Error(`${part.name} 的人声合成未完成，请重试`);
-      return { audio: v.audio, startSmp: v.clip.start_smp, gain };
+
+    const voiceTracks = tracks.filter((track) => track.voice);
+    const voiceTrackCount = Math.max(1, voiceTracks.length);
+    const initialStems: PlaybackStem[] = [];
+    const deferredPushQueue: PlaybackStem[] = [];
+    let pushLiveStem: ((stem: PlaybackStem) => void) | undefined;
+    const enqueueOrPushStem = (stem: PlaybackStem) => {
+      if (pushLiveStem) pushLiveStem(stem);
+      else deferredPushQueue.push(stem);
+    };
+
+    const backgroundTasks: Promise<void>[] = [];
+    const marginSmp = msToSamples(80);
+    const startSec = boundedStartSmp / SAMPLE_RATE_HZ;
+    const useAutoGain = synthesisGainMode.value === 'peak';
+
+    await Promise.all(voiceTracks.map(async ({ part, timeline, gain }) => {
+      const signature = renderSignature(part);
+      const key = voiceRenderKey(part);
+      const ready = voiceJobs.get(key)?.ready;
+
+      // Fast path: full-track render is already cached in memory -> crop & play in 0 ms
+      if (ready && ready.signature === signature) {
+        const clipped = clipWindowBufferToPlaybackRange(
+          ready.audio,
+          ready.clip.start_smp,
+          boundedStartSmp,
+          boundedEndSmp,
+          isRange,
+          isRange,
+        );
+        if (clipped) {
+          initialStems.push({
+            audio: clipped.audio,
+            at: Math.max(0, clipped.startSmp / SAMPLE_RATE_HZ - startSec),
+            offset: 0,
+            gain: ((useAutoGain ? voicePlaybackGain(ready.audio) : 1) / Math.sqrt(voiceTrackCount)) * gain,
+          });
+        }
+        return;
+      }
+
+      // Real-time range-scoped & sub-window streaming synthesis: synthesize ONLY [boundedStartSmp, boundedEndSmp)
+      // with a short ~4s opening window and live sub-chunk streaming so playback starts almost immediately
+      // and subsequent chunks stream continuously behind the playhead on both local CPU and browser WASM.
+      const prepared = await prepareCompiledVoice(part, timeline, voiceId, request.signal, signature);
+      if (!prepared || !isCurrent()) return;
+      const { clip, sourceKind, partSpeakerWav } = prepared;
+      if (clip.end_smp <= boundedStartSmp || clip.start_smp >= boundedEndSmp) return;
+
+      const rawFrom = boundedStartSmp > clip.start_smp
+        ? Math.floor((boundedStartSmp - marginSmp) / FRAME_SMP) * FRAME_SMP
+        : clip.start_smp;
+      const rawTo = boundedEndSmp < clip.end_smp
+        ? Math.ceil((boundedEndSmp + marginSmp) / FRAME_SMP) * FRAME_SMP
+        : clip.end_smp;
+      const synthFromSmp = Math.max(clip.start_smp, rawFrom);
+      const synthToSmp = Math.min(clip.end_smp, rawTo);
+      if (synthToSmp <= synthFromSmp) return;
+
+      const isFullSongFromZero = !isRange && synthFromSmp <= clip.start_smp && synthToSmp >= clip.end_smp;
+      const { warpedRef, options } = voiceSynthesisOptions(part, clip, request.signal, partSpeakerWav);
+
+      let resolveFirstChunk!: () => void;
+      let rejectFirstChunk!: (err: unknown) => void;
+      let firstSettled = false;
+      const firstChunkReady = new Promise<void>((resolve, reject) => {
+        resolveFirstChunk = resolve;
+        rejectFirstChunk = reject;
+      });
+      const baseTrackGain = (1 / Math.sqrt(voiceTrackCount)) * gain;
+      let streamedVoiceGain = baseTrackGain;
+      let streamedGainMeasured = !useAutoGain;
+      let cachedVoiceGain = baseTrackGain;
+      let cachedGainMeasured = !useAutoGain;
+      let emittedToMix = 0;
+
+      const synthPromise = synthesizeArrangement(
+        store,
+        clip,
+        {
+          ...options,
+          startSmp: synthFromSmp,
+          endSmp: synthToSmp,
+          returnControlTrack: isFullSongFromZero,
+        },
+        isCurrent,
+        {
+          firstWindowSeconds: 4,
+          maxWindowSeconds: 16,
+          onChunkReady: (chunk) => {
+            if (!isCurrent()) return;
+            let chunkGain: number;
+            if (chunk.fromCache) {
+              if (!cachedGainMeasured) {
+                const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
+                const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
+                if (measured !== undefined) {
+                  cachedVoiceGain = measured * baseTrackGain;
+                  cachedGainMeasured = true;
+                }
+              }
+              chunkGain = cachedVoiceGain;
+            } else {
+              if (!streamedGainMeasured) {
+                const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
+                const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
+                if (measured !== undefined) {
+                  streamedVoiceGain = measured * baseTrackGain;
+                  streamedGainMeasured = true;
+                }
+              }
+              chunkGain = streamedVoiceGain;
+            }
+            const clipped = clipWindowBufferToPlaybackRange(
+              chunk.audio,
+              chunk.startSmp,
+              boundedStartSmp,
+              boundedEndSmp,
+              isRange && emittedToMix === 0,
+              isRange && chunk.endSmp >= boundedEndSmp,
+            );
+            if (clipped) {
+              const trimLeftSmp = clipped.startSmp - chunk.startSmp;
+              const effectiveOverlapSmp = emittedToMix === 0 ? 0 : Math.max(0, chunk.overlapInSmp - trimLeftSmp);
+              const stem: PlaybackStem = {
+                audio: clipped.audio,
+                at: Math.max(0, clipped.startSmp / SAMPLE_RATE_HZ - startSec),
+                offset: 0,
+                gain: chunkGain,
+                trackKey: part.id,
+                overlapInSec: effectiveOverlapSmp / SAMPLE_RATE_HZ,
+              };
+              const isFirstStem = emittedToMix++ === 0;
+              if (isFirstStem && !pushLiveStem) initialStems.push(stem);
+              else enqueueOrPushStem(stem);
+            }
+            if (!firstSettled && (clipped || chunk.endSmp >= boundedEndSmp)) {
+              firstSettled = true;
+              resolveFirstChunk();
+            }
+          },
+        },
+      ).then((synthesis) => {
+        if (!firstSettled) {
+          firstSettled = true;
+          resolveFirstChunk();
+        }
+        if (synthesis && isFullSongFromZero && isCurrent() && renderSignature(part) === signature) {
+          const rendered = buildRenderedVoiceFromSynthesis(signature, clip, sourceKind, warpedRef, synthesis);
+          const readyJob: VoiceRenderJob = {
+            signature,
+            controller: new AbortController(),
+            task: Promise.resolve(rendered),
+            ready: rendered,
+          };
+          voiceJobs.set(key, readyJob);
+          if (active.value === part) renderedVoice.value = rendered;
+        }
+      }).catch((err) => {
+        if (!firstSettled) {
+          firstSettled = true;
+          rejectFirstChunk(err);
+        } else if (isCurrent()) {
+          store.pushToast(err instanceof Error ? err.message : `${part.name} 后续段落合成中断`, 'warning');
+        }
+      });
+
+      backgroundTasks.push(synthPromise);
+      await firstChunkReady;
     }));
+
     if (!isCurrent()) return;
-    const startSmp = mixStartSmp;
-    const start = startSmp / SAMPLE_RATE_HZ;
-    const duration = (mixEndSmp.value - startSmp) / SAMPLE_RATE_HZ;
-    const voiceBuffers = rendered.filter((buffer): buffer is NonNullable<typeof buffer> => Boolean(buffer))
-      .filter((buffer) => buffer.startSmp / SAMPLE_RATE_HZ + buffer.audio.duration > start);
-    const stems: PlaybackStem[] = voiceBuffers.map(({ audio, startSmp: voiceStart, gain }) => ({
-      audio,
-      at: Math.max(0, voiceStart / SAMPLE_RATE_HZ - start),
-      offset: Math.max(0, start - voiceStart / SAMPLE_RATE_HZ),
-      gain: (voicePlaybackGain(audio) / Math.sqrt(voiceBuffers.length)) * gain,
-    }));
-    const instrumentGainBase = (stems.length ? 0.48 : 1) / Math.sqrt(Math.max(1, instrumentTracks.length));
-    const cues = instrumentTracks.flatMap(({ part, gain, cues: trackCues }) => trackCues.flatMap((cue): InstrumentCue[] => {
-      const end = cue.at + cue.duration;
-      if (end <= start) return [];
-      const at = Math.max(cue.at, start);
-      return [{ ...cue, at: at - start, duration: end - at, volume: cue.volume * instrumentGainBase * gain, lane: part.id }];
-    }));
-    if (!stems.length && !cues.length) {
+    const duration = (boundedEndSmp - boundedStartSmp) / SAMPLE_RATE_HZ;
+    const hasVocalStems = initialStems.length > 0 || backgroundTasks.length > 0;
+    const instrumentGainBase = (hasVocalStems ? 0.48 : 1) / Math.sqrt(Math.max(1, instrumentTracks.length));
+    const cues = instrumentTracks.flatMap(({ part, gain, cues: trackCues }) => trackCues.map((cue): InstrumentCue => ({
+      ...cue,
+      volume: cue.volume * instrumentGainBase * gain,
+      lane: part.id,
+    })));
+    if (!initialStems.length && !cues.length) {
       stopMixPreview();
+      store.pushToast(isRange ? '选区内没有可播放的音符' : '播放起点之后没有可播放的内容', 'warning');
       return;
     }
     mixState.value = 'starting';
@@ -4661,14 +4951,22 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all') {
       instrument.value,
       cues,
       duration,
-      (seconds) => { playheadSmp.value = startSmp + Math.round(seconds * SAMPLE_RATE_HZ); },
+      (seconds) => { playheadSmp.value = boundedStartSmp + Math.round(seconds * SAMPLE_RATE_HZ); },
       stopMixPreview,
       isCurrent,
       () => {
         stopMixPreview();
         store.pushToast('合奏乐器未能播放', 'warning');
       },
-      stems,
+      initialStems,
+      backgroundTasks.length
+        ? (pushStem) => {
+          pushLiveStem = pushStem;
+          while (deferredPushQueue.length) {
+            pushStem(deferredPushQueue.shift()!);
+          }
+        }
+        : undefined,
     );
     if (!isCurrent()) cancel?.();
     else {
@@ -4781,7 +5079,7 @@ function onSelectArrangerSend(id: string) {
 }
 
 async function previewAllVocals(seekSmp?: number) {
-  if (mixState.value && mixMode.value === 'vocals' && seekSmp === undefined) {
+  if (mixState.value && !mixRangeActive.value && mixMode.value === 'vocals' && seekSmp === undefined) {
     stopMixPreview();
     return;
   }
@@ -4963,11 +5261,63 @@ async function renderVoice(
       await store.playAudioBuffer(cached.audio, { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: cached.startSmp, onEnded: ended });
       return;
     }
+    const readyFull = voiceJobs.get(voiceRenderKey(part))?.ready;
+    if (readyFull && readyFull.signature === signature) {
+      renderedVoice.value = readyFull;
+      await store.playAudioBuffer(readyFull.audio, {
+        voiceAutoGain: synthesisGainMode.value === 'peak',
+        offsetSeconds: Math.max(0, fromSmp - readyFull.clip.start_smp) / SAMPLE_RATE_HZ,
+        playheadStartSmp: fromSmp,
+        onEnded: ended,
+      });
+      return;
+    }
+
+    // Seeking mid-song on an uncached long track: stream directly from `fromSmp` instead of rendering 0..fromSmp first
+    if (fromSmp > 0) {
+      const prepared = await prepareCompiledVoice(part, timing.value, renderVoiceId, request.signal, signature);
+      if (!prepared || !isCurrent()) return;
+      const { clip, partSpeakerWav } = prepared;
+      if (fromSmp >= clip.end_smp) {
+        store.pushToast('播放起点之后没有可播放的人声', 'warning');
+        return;
+      }
+      const { options } = voiceSynthesisOptions(part, clip, request.signal, partSpeakerWav);
+      const streamOpts: PlayAudioOptions = {
+        voiceAutoGain: synthesisGainMode.value === 'peak',
+        playheadStartSmp: Math.max(clip.start_smp, fromSmp),
+        onEnded: ended,
+        shouldStreamPlay: isCurrent,
+      };
+      const synthesis = await synthesizeArrangement(
+        store,
+        clip,
+        {
+          ...options,
+          startSmp: Math.max(clip.start_smp, fromSmp),
+          endSmp: clip.end_smp,
+          returnControlTrack: false,
+          streamPlay: streamOpts,
+        },
+        isCurrent,
+        { firstWindowSeconds: 4, maxWindowSeconds: 16 },
+      );
+      if (!synthesis || !isCurrent()) return;
+      if (!store.consumeStreamPlayed(synthesis.audio)) {
+        await store.playAudioBuffer(synthesis.audio, {
+          voiceAutoGain: synthesisGainMode.value === 'peak',
+          playheadStartSmp: Math.max(clip.start_smp, fromSmp),
+          onEnded: ended,
+        });
+      }
+      return;
+    }
+
     const { job, startsStream } = getVoiceRender(
       part,
       timing.value,
       renderVoiceId,
-      !fromSmp ? { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent } : undefined,
+      { voiceAutoGain: synthesisGainMode.value === 'peak', playheadStartSmp: fromSmp, onEnded: ended, shouldStreamPlay: isCurrent },
     );
     const current = await job.task;
     if (!current || !isCurrent()) return;
@@ -5078,23 +5428,23 @@ onBeforeUnmount(() => {
           title="从标尺位置合奏试听全部已启用轨道（若开启轨道独奏 S 则仅播独奏轨；Space 播放/暂停）"
           @click="previewMix(undefined, 'all')"
         >
-          <IconSvg :name="mixState && mixMode === 'all' ? 'stop' : 'play'" :size="13" />
-          <span class="lbl-pri">{{ mixState && mixMode === 'all' ? (mixState === 'playing' ? '停止合奏' : '准备合奏…') : '合奏试听' }}</span>
+          <IconSvg :name="mixState && !mixRangeActive && mixMode === 'all' ? 'stop' : 'play'" :size="13" />
+          <span class="lbl-pri">{{ mixState && !mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? '停止合奏' : '准备合奏…') : '合奏试听' }}</span>
         </button>
         <button
           type="button"
           class="btn sm"
-          :class="{ active: voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && mixMode === 'vocals') }"
+          :class="{ active: voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && !mixRangeActive && mixMode === 'vocals') }"
           :disabled="rendering === 'send' || !hasEnabledVocalTracks"
           title="试听全部已启用人声轨（若开启轨道独奏 S 则仅播独奏轨，不叠加乐器伴奏）"
           @click="previewAllVocals()"
         >
-          <IconSvg :name="voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && mixMode === 'vocals') ? 'stop' : 'volume'" :size="13" />
+          <IconSvg :name="voicePlaybackSource === 'ipa-synth' || (Boolean(mixState) && !mixRangeActive && mixMode === 'vocals') ? 'stop' : 'volume'" :size="13" />
           <span class="lbl-mid">
             {{
               voicePlaybackSource === 'ipa-synth'
                 ? (store.isPlaying.value ? '停止人声' : '合成中…')
-                : mixState && mixMode === 'vocals'
+                : mixState && !mixRangeActive && mixMode === 'vocals'
                   ? (mixState === 'playing' ? '停止人声' : '合成中…')
                   : '人声试听'
             }}
@@ -5924,6 +6274,29 @@ onBeforeUnmount(() => {
             <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="transposeRange(-12)">-8 度</button>
           </div>
           <div class="range-group">
+            <button
+              type="button"
+              class="btn xs primary"
+              :disabled="!rangeHasEnabledTracks || rendering === 'send'"
+              title="仅合成并合奏试听选区内的全部已启用轨道（人声 + 伴奏）"
+              @click="previewSelectionMix('all')"
+            >
+              <IconSvg :name="mixState && mixRangeActive && mixMode === 'all' ? 'stop' : 'play'" :size="11" />
+              <span>{{ mixState && mixRangeActive && mixMode === 'all' ? (mixState === 'playing' ? '停止选区合奏' : '合成选区…') : '选区合奏' }}</span>
+            </button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ primary: Boolean(mixState) && mixRangeActive && mixMode === 'vocals' }"
+              :disabled="!rangeHasEnabledVocals || rendering === 'send'"
+              title="仅合成并试听选区内已启用的人声轨（不叠加乐器伴奏）"
+              @click="previewSelectionMix('vocals')"
+            >
+              <IconSvg :name="mixState && mixRangeActive && mixMode === 'vocals' ? 'stop' : 'volume'" :size="11" />
+              <span>{{ mixState && mixRangeActive && mixMode === 'vocals' ? (mixState === 'playing' ? '停止选区人声' : '合成选区…') : '选区人声' }}</span>
+            </button>
+          </div>
+          <div class="range-group">
             <CustomSelect
               :model-value="rangeInstrument"
               :options="instruments"
@@ -5931,8 +6304,8 @@ onBeforeUnmount(() => {
               size="xs"
               @update:model-value="rangeInstrument = $event as Instrument"
             />
-            <button type="button" class="btn xs primary" :disabled="!rangeNotes.length" @click="previewInstrument(true)">
-              {{ instrumentPlaying && playingInstrumentRange ? (instrumentPreparing ? '合成中…' : '停止选段') : '试听选段' }}
+            <button type="button" class="btn xs" :class="{ primary: instrumentPlaying && playingInstrumentRange }" :disabled="!rangeNotes.length" @click="previewInstrument(true)">
+              {{ instrumentPlaying && playingInstrumentRange ? (instrumentPreparing ? '合成中…' : '停止选区乐器') : '选区乐器' }}
             </button>
             <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="assignRangeInstrument">应用音色</button>
           </div>

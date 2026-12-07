@@ -254,6 +254,13 @@ export interface SynthesizeRangeOptions {
   speakerWavBase64?: string | null;
   /** Start Web Audio as chunks arrive for supported long or chained synthesis. */
   streamPlay?: PlayAudioOptions;
+  /** Receive 48 kHz mono chunks immediately as streaming synthesis emits them (for custom mix timelines). */
+  onStreamChunk?: (chunk: {
+    samples: Float32Array<ArrayBuffer>;
+    sampleRate: number;
+    startSample: number;
+    overlapLeftSamples: number;
+  }) => void;
   /** Optional callback notified as soon as streaming synthesis metadata delivers the 50 Hz tract trajectory. */
   onStreamTractFrames?: (frames: AnnotationTractFrame[]) => void;
   /** Optional shared timeline state for multi-window gapless streaming (e.g. >60 s songs). */
@@ -3063,14 +3070,17 @@ function createWorkbenchStore(): WorkbenchStore {
           }
         }
         const playback = streamPlayback;
+        const wantsChunkStream = Boolean(opts.onStreamChunk);
 
         if (__APP_STATIC_WEB__ && mode === 'neural') {
           const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
           const rendered = await synthesizeBrowserDense(
             { ...body, audio_gain: audioGain }, ctx, synthController.signal,
-            playback ? ({ samples, startSample, overlapLeftSamples }) =>
-              playback.append(samples, SAMPLE_RATE_HZ, startSample, overlapLeftSamples) : undefined,
-            playback && opts.onStreamTractFrames && typeof sampleCount === 'number' ? rows => {
+            (playback || wantsChunkStream) ? ({ samples, startSample, overlapLeftSamples }) => {
+              playback?.append(samples, SAMPLE_RATE_HZ, startSample, overlapLeftSamples);
+              opts.onStreamChunk?.({ samples, sampleRate: SAMPLE_RATE_HZ, startSample, overlapLeftSamples });
+            } : undefined,
+            (playback || wantsChunkStream) && opts.onStreamTractFrames && typeof sampleCount === 'number' ? rows => {
               if (isCurrent()) {
                 const frames = synthesisTractFrames(undefined, rows, sampleCount);
                 if (frames?.length) opts.onStreamTractFrames?.(frames);
@@ -3117,7 +3127,7 @@ function createWorkbenchStore(): WorkbenchStore {
           return buffer;
         }
 
-        if (playback) {
+        if (playback || (wantsChunkStream && !__APP_STATIC_WEB__ && engineStatus.value === 'python-vtl')) {
           const streamResp = await defaultVtlTransport.requestSynthesizeStream(
             { ...body, audio_gain: audioGain },
             { signal: synthController.signal },
@@ -3145,7 +3155,7 @@ function createWorkbenchStore(): WorkbenchStore {
                   throw new Error('本地合成流返回了无效的采样信息。');
                 }
                 fullPcm = new Float32Array(totalSamples);
-                if (!opts.streamChain) playback.state.totalSamples = totalSamples;
+                if (playback && !opts.streamChain) playback.state.totalSamples = totalSamples;
                 const m27Rows = Array.isArray(evt.m27_control_50hz_pa) ? (evt.m27_control_50hz_pa as number[][]) : undefined;
                 const tractRows = Array.isArray(evt.tract_control_50hz) ? (evt.tract_control_50hz as number[][]) : undefined;
                 const resolvedMode: VoiceRenderMode = evt.synth_mode === 'physical' ? 'physical' : mode;
@@ -3201,7 +3211,8 @@ function createWorkbenchStore(): WorkbenchStore {
                 }
                 fullPcm.set(floats.subarray(overlapL), startSmpChunk + overlapL);
                 writtenSamples = endSample;
-                playback.append(floats, sampleRate, startSmpChunk, overlapL);
+                playback?.append(floats, sampleRate, startSmpChunk, overlapL);
+                opts.onStreamChunk?.({ samples: floats, sampleRate, startSample: startSmpChunk, overlapLeftSamples: overlapL });
                 return;
               }
               if (etype === 'done' && !receivedDone && fullPcm && writtenSamples === fullPcm.length) {
@@ -3232,7 +3243,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 }
               }
               if (!isCurrent()) {
-                if (playback.isActive()) stopPlayback();
+                if (playback?.isActive()) stopPlayback();
                 return null;
               }
               const tailLine = (lineBuf + decoder.decode()).trim();
@@ -3241,7 +3252,7 @@ function createWorkbenchStore(): WorkbenchStore {
             } finally {
               void reader.cancel().catch(() => {});
             }
-            playback.finish();
+            playback?.finish();
             const finalPcm = fullPcm as Float32Array<ArrayBuffer> | null;
             if (finalPcm && !isStaleGeneration()) {
               const assembled = ctx.createBuffer(1, finalPcm.length, sampleRate);
@@ -3250,7 +3261,7 @@ function createWorkbenchStore(): WorkbenchStore {
               generatedVoiceModes.set(assembled, mode);
               generatedGainModes.set(assembled, audioGain);
               renderedSynthesisInfo.set(assembled, details);
-              if (playback.completedPlayback()) streamPlayedBuffers.add(assembled);
+              if (playback?.completedPlayback()) streamPlayedBuffers.add(assembled);
               if (opts.cacheWaveform !== false) {
                 lastAudioBuffer.value = assembled;
                 if (opts.annotation) {
@@ -3263,8 +3274,8 @@ function createWorkbenchStore(): WorkbenchStore {
             return null;
           }
           if (streamResp.ok) throw new Error('本地合成流返回了无效的响应格式。');
-          if (!streamResp.ok && (streamResp.status !== 404 || playback.isActive())) {
-            if (playback.isActive()) stopPlayback();
+          if (!streamResp.ok && (streamResp.status !== 404 || playback?.isActive())) {
+            if (playback?.isActive()) stopPlayback();
             const result = await streamResp.json().catch(() => null) as { hint?: string; error?: { hint?: string } } | null;
             pushToast(result?.error?.hint ?? result?.hint ?? (voiceRenderLabels[mode] + '未返回可播放的音频'), 'warning');
             return null;

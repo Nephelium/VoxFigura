@@ -1,5 +1,6 @@
 import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
 import { createStreamPlaybackChain, type SynthesizeRangeOptions, type WorkbenchStore } from '@/stores/workbench';
+import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import type { ArrangerTimeRange } from './arranger-edit';
 import type { Instrument, InstrumentCue } from './instrument-voices';
@@ -122,19 +123,280 @@ export function arrangementInstrumentCues(
   });
 }
 
-export function arrangementAudioWindows(clip: Clip, fromSmp = clip.start_smp) {
-  const windows: { startSmp: number; endSmp: number; coreStartSmp: number; coreEndSmp: number }[] = [];
+export interface ArrangementAudioWindow {
+  startSmp: number;
+  endSmp: number;
+  coreStartSmp: number;
+  coreEndSmp: number;
+}
+
+export interface ArrangementWindowOptions {
+  /** Optional shorter opening window (seconds) so progressive playback starts much faster on long songs. */
+  firstWindowSeconds?: number;
+  /** Optional maximum window duration (seconds, clamped to MAX_SEQUENCE_SECONDS). */
+  maxWindowSeconds?: number;
+}
+
+export interface ArrangementStreamWindow {
+  audio: AudioBuffer;
+  startSmp: number;
+  endSmp: number;
+  coreStartSmp: number;
+  coreEndSmp: number;
+  windowIndex: number;
+  totalWindows: number;
+  fromCache: boolean;
+}
+
+export interface ArrangementStreamChunk {
+  audio: AudioBuffer;
+  startSmp: number;
+  endSmp: number;
+  /** Left-edge overlap (samples @ 48 kHz) against the previous emitted chunk for seamless crossfading. */
+  overlapInSmp: number;
+  windowIndex: number;
+  totalWindows: number;
+  chunkIndex: number;
+  fromCache: boolean;
+}
+
+export interface SynthesizeArrangementCallbacks {
+  firstWindowSeconds?: number;
+  maxWindowSeconds?: number;
+  /** Called immediately as each crossfade-shaped window becomes ready (cache hit or fresh synthesis). */
+  onWindowReady?: (window: ArrangementStreamWindow) => void | Promise<void>;
+  /** Called immediately as each sub-window audio chunk arrives (for real-time multi-track streaming). */
+  onChunkReady?: (chunk: ArrangementStreamChunk) => void | Promise<void>;
+}
+
+interface CachedWindowEntry {
+  audio: AudioBuffer;
+  frames?: AnnotationTractFrame[];
+  m27RowsPa?: number[][];
+  sampleCount: number;
+}
+
+const MAX_CACHED_WINDOW_ENTRIES = 48;
+const MAX_CACHED_WINDOW_SAMPLES = 360 * SAMPLE_RATE_HZ; // ~69 MiB mono 48 kHz upper bound
+const windowRenderCache = new Map<string, CachedWindowEntry>();
+let cachedWindowSamplesTotal = 0;
+
+function fnv1aHash(text: string): string {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < text.length; i++) {
+    h ^= text.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return (h >>> 0).toString(36);
+}
+
+export function clearArrangementWindowCache() {
+  windowRenderCache.clear();
+  cachedWindowSamplesTotal = 0;
+}
+
+function getCachedWindow(key: string): CachedWindowEntry | undefined {
+  const hit = windowRenderCache.get(key);
+  if (!hit) return undefined;
+  // Refresh LRU recency
+  windowRenderCache.delete(key);
+  windowRenderCache.set(key, hit);
+  return hit;
+}
+
+function putCachedWindow(key: string, entry: CachedWindowEntry) {
+  const existing = windowRenderCache.get(key);
+  if (existing) {
+    cachedWindowSamplesTotal -= existing.sampleCount;
+    windowRenderCache.delete(key);
+  }
+  windowRenderCache.set(key, entry);
+  cachedWindowSamplesTotal += entry.sampleCount;
+  while (
+    windowRenderCache.size > MAX_CACHED_WINDOW_ENTRIES
+    || (windowRenderCache.size > 1 && cachedWindowSamplesTotal > MAX_CACHED_WINDOW_SAMPLES)
+  ) {
+    const oldestKey = windowRenderCache.keys().next().value;
+    if (oldestKey === undefined) break;
+    const evicted = windowRenderCache.get(oldestKey);
+    windowRenderCache.delete(oldestKey);
+    if (evicted) cachedWindowSamplesTotal -= evicted.sampleCount;
+  }
+}
+
+/**
+ * Deterministic cache key scoped strictly to the syllables and controls overlapping one window.
+ * Editing a note in window K only invalidates window K while keeping all other windows hot in cache.
+ */
+export function computeArrangementWindowKey(
+  clip: Clip,
+  window: Pick<ArrangementAudioWindow, 'startSmp' | 'endSmp'>,
+  meta: {
+    mode: string;
+    audioGain: string;
+    speaker?: string;
+    speakerProfile?: string;
+    ipaPoseSource?: string;
+    speakerWavBase64?: string | null;
+    f0RefHz?: number;
+  },
+): string {
+  const pad = SAMPLE_RATE_HZ;
+  const lo = window.startSmp - pad;
+  const hi = window.endSmp + pad;
+  const syls: unknown[] = [];
+  for (const id of clip.syllable_order) {
+    const syl = clip.syllables[id];
+    if (!syl || syl.end_smp < lo || syl.start_smp > hi) continue;
+    syls.push([
+      syl.start_smp,
+      syl.end_smp,
+      syl.text,
+      syl.tone_levels ?? '',
+      syl.checked ?? false,
+      syl.coda_release ?? '',
+      syl.targets,
+      syl.overrides,
+      syl.segments.map((seg) => [
+        seg.ipa,
+        seg.start_smp,
+        seg.end_smp,
+        seg.role,
+        seg.voiced,
+        seg.params,
+        seg.lip_width,
+        seg.larynx_height_cm,
+        seg.manual_root,
+        seg.tongue_shape,
+        seg.lip_shape,
+        seg.stop_timing,
+        seg.stress,
+      ]),
+    ]);
+  }
+  const controls = clip.annotation_controls;
+  const pins = (controls?.f0_pins ?? []).filter((p) => p.end_smp >= lo && p.start_smp <= hi);
+  const anchors = Object.values(controls?.phonation_anchors ?? {})
+    .filter((a) => a.t_smp >= lo && a.t_smp <= hi)
+    .sort((a, b) => a.t_smp - b.t_smp);
+  const spkHash = meta.speakerWavBase64
+    ? `${meta.speakerWavBase64.length}:${fnv1aHash(meta.speakerWavBase64.slice(0, 2048))}:${fnv1aHash(meta.speakerWavBase64.slice(-2048))}`
+    : '';
+  const payload = JSON.stringify({
+    s: window.startSmp,
+    e: window.endSmp,
+    m: meta.mode,
+    g: meta.audioGain,
+    spk: meta.speaker ?? '',
+    prof: meta.speakerProfile ?? '',
+    pose: meta.ipaPoseSource ?? '',
+    wav: spkHash,
+    ref: meta.f0RefHz ?? 0,
+    vib: controls?.vibrato,
+    pert: controls?.perturbation,
+    syls,
+    pins,
+    anchors,
+  });
+  return `${window.startSmp}:${window.endSmp}:${payload.length}:${fnv1aHash(payload)}`;
+}
+
+/** True if any non-rest vocal segment overlaps `[window.startSmp - 150ms, window.endSmp + 150ms]`. */
+export function windowHasVoiceContent(
+  clip: Clip,
+  window: Pick<ArrangementAudioWindow, 'startSmp' | 'endSmp'>,
+): boolean {
+  const pad = msToSamples(150);
+  const lo = window.startSmp - pad;
+  const hi = window.endSmp + pad;
+  for (const id of clip.syllable_order) {
+    const syl = clip.syllables[id];
+    if (!syl || syl.end_smp < lo || syl.start_smp > hi) continue;
+    if (syl.segments.some((seg) => seg.role !== 'rest' && seg.end_smp > lo && seg.start_smp < hi)) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * In-place raised-cosine edge tapers across adjacent window overlaps.
+ * Because `0.5 + 0.5*cos(u)` and `0.5 - 0.5*cos(u)` sum to 1.0 everywhere, two overlapping
+ * buffers scheduled on Web Audio reconstruct the offline crossfade with zero seam or gain dip.
+ */
+export function applyRaisedCosineTaper(
+  samples: Float32Array,
+  fadeInSmp: number,
+  fadeOutSmp: number,
+): void {
+  const len = samples.length;
+  const inLen = Math.max(0, Math.min(len, fadeInSmp));
+  const outLen = Math.max(0, Math.min(len, fadeOutSmp));
+  for (let i = 0; i < inLen; i++) {
+    samples[i] *= 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / inLen);
+  }
+  const outStart = len - outLen;
+  for (let i = 0; i < outLen; i++) {
+    samples[outStart + i] *= 0.5 + 0.5 * Math.cos((Math.PI * (i + 0.5)) / outLen);
+  }
+}
+
+/**
+ * Copy a window AudioBuffer with raised-cosine edge tapers across adjacent window overlaps.
+ */
+export function shapeStreamWindowBuffer(
+  source: AudioBuffer,
+  fadeInSmp: number,
+  fadeOutSmp: number,
+): AudioBuffer {
+  const shaped = new AudioBuffer({
+    numberOfChannels: source.numberOfChannels,
+    sampleRate: source.sampleRate,
+    length: source.length,
+  });
+  for (let ch = 0; ch < source.numberOfChannels; ch++) {
+    const dst = shaped.getChannelData(ch);
+    dst.set(source.getChannelData(ch));
+    applyRaisedCosineTaper(dst, fadeInSmp, fadeOutSmp);
+  }
+  return shaped;
+}
+
+export function arrangementAudioWindows(
+  clip: Clip,
+  fromSmp = clip.start_smp,
+  toSmp = clip.end_smp,
+  options?: ArrangementWindowOptions,
+): ArrangementAudioWindow[] {
+  const safeFrom = Math.max(clip.start_smp, fromSmp);
+  const safeTo = Math.min(clip.end_smp, toSmp);
+  if (safeTo <= safeFrom) return [];
+
+  const maxWinSmp = Math.min(
+    maxSmp,
+    Math.max(4 * SAMPLE_RATE_HZ, Math.round((options?.maxWindowSeconds ?? MAX_SEQUENCE_SECONDS) * SAMPLE_RATE_HZ)),
+  );
+  const firstWinSmp = options?.firstWindowSeconds
+    ? Math.min(maxWinSmp, Math.max(Math.round(2.5 * SAMPLE_RATE_HZ), Math.round(options.firstWindowSeconds * SAMPLE_RATE_HZ)))
+    : maxWinSmp;
+
+  const windows: ArrangementAudioWindow[] = [];
   const syllables = clip.syllable_order.map(id => clip.syllables[id]);
-  let coreStartSmp = fromSmp;
-  while (coreStartSmp < clip.end_smp) {
-    const startSmp = coreStartSmp === fromSmp ? coreStartSmp : coreStartSmp - overlapSmp;
-    const lastWindow = clip.end_smp - startSmp <= maxSmp;
-    const latest = startSmp + maxSmp - overlapSmp;
+  let coreStartSmp = safeFrom;
+  while (coreStartSmp < safeTo) {
+    const isFirst = windows.length === 0;
+    const budgetSmp = isFirst ? firstWinSmp : maxWinSmp;
+    const startSmp = coreStartSmp === safeFrom ? coreStartSmp : Math.max(clip.start_smp, coreStartSmp - overlapSmp);
+    const lastWindow = safeTo - startSmp <= budgetSmp;
+    const latest = startSmp + budgetSmp - overlapSmp;
     let boundary = latest;
     if (!lastWindow) {
-      const earliest = latest - 8 * SAMPLE_RATE_HZ;
+      const lookback = Math.min(8 * SAMPLE_RATE_HZ, Math.max(2 * SAMPLE_RATE_HZ, Math.floor(budgetSmp * 0.4)));
+      const earliest = Math.max(coreStartSmp + 2 * SAMPLE_RATE_HZ, latest - lookback);
       // Prefer silence near the request limit so independent engine requests don't split a phoneme.
       for (let i = syllables.length - 2; i >= 0; i--) {
+        if (syllables[i].end_smp > latest) continue;
+        if (syllables[i + 1].start_smp < earliest) break;
         const left = Math.max(earliest, syllables[i].end_smp + overlapSmp);
         const right = Math.min(latest, syllables[i + 1].start_smp - overlapSmp);
         if (right - left >= frameSmp) {
@@ -143,8 +405,8 @@ export function arrangementAudioWindows(clip: Clip, fromSmp = clip.start_smp) {
         }
       }
     }
-    const coreEndSmp = lastWindow ? clip.end_smp : Math.floor(boundary / frameSmp) * frameSmp;
-    const endSmp = Math.min(clip.end_smp, coreEndSmp + overlapSmp);
+    const coreEndSmp = lastWindow ? safeTo : Math.floor(boundary / frameSmp) * frameSmp;
+    const endSmp = lastWindow ? safeTo : Math.min(safeTo, coreEndSmp + overlapSmp);
     windows.push({ startSmp, endSmp, coreStartSmp, coreEndSmp });
     coreStartSmp = coreEndSmp;
   }
@@ -152,76 +414,203 @@ export function arrangementAudioWindows(clip: Clip, fromSmp = clip.start_smp) {
 }
 
 export async function synthesizeArrangement(
-  store: WorkbenchStore, clip: Clip, options: SynthesizeRangeOptions, isCurrent: () => boolean,
+  store: WorkbenchStore,
+  clip: Clip,
+  options: SynthesizeRangeOptions,
+  isCurrent: () => boolean,
+  callbacks?: SynthesizeArrangementCallbacks,
 ): Promise<{ audio: AudioBuffer; frames?: AnnotationTractFrame[]; m27RowsPa?: number[][] } | undefined> {
-  const fromSmp = options.startSmp ?? clip.start_smp;
-  const windows = arrangementAudioWindows(clip, fromSmp);
-  if (windows.length === 1) {
-    const audio = await store.synthesizeRange(options);
-    if (!audio || !isCurrent()) return;
-    const details = store.synthesisInfo(audio);
-    return { audio, frames: details?.tractFrames, m27RowsPa: details?.m27RowsPa };
-  }
+  const fromSmp = Math.max(clip.start_smp, options.startSmp ?? clip.start_smp);
+  const toSmp = Math.min(clip.end_smp, options.endSmp ?? clip.end_smp);
+  const windows = arrangementAudioWindows(clip, fromSmp, toSmp, {
+    firstWindowSeconds: callbacks?.firstWindowSeconds,
+    maxWindowSeconds: callbacks?.maxWindowSeconds,
+  });
+  if (!windows.length) return;
 
-  const duration = clip.end_smp - fromSmp;
+  const canCacheWindows = !options.referenceTrack;
+  const voiceInfo = clip.voice_id ? store.project.value.voices[clip.voice_id] : undefined;
+  const keyMeta = {
+    mode: options.mode ?? voiceRenderMode.value,
+    audioGain: options.audioGain ?? synthesisGainMode.value,
+    speaker: options.speaker ?? voiceInfo?.speaker,
+    speakerProfile: options.speakerProfile,
+    ipaPoseSource: options.ipaPoseSource,
+    speakerWavBase64: options.speakerWavBase64,
+    f0RefHz: voiceInfo?.f0_ref_hz,
+  };
+  const keys = canCacheWindows
+    ? windows.map((w) => computeArrangementWindowKey(clip, w, keyMeta))
+    : windows.map(() => '');
+  const uncachedCount = canCacheWindows
+    ? keys.filter((k) => !windowRenderCache.has(k)).length
+    : windows.length;
+
+  const duration = toSmp - fromSmp;
   const frames: AnnotationTractFrame[] = [];
   const rows: number[][] = [];
   let combined: AudioBuffer | undefined;
   let previousEndSmp = fromSmp;
-  const streamChain = options.streamPlay
-    ? createStreamPlaybackChain(duration)
+  // Use direct sub-chunk streaming on cold/mostly-uncached single-track runs, while reusing
+  // per-window cache when almost all windows are already warm (e.g. after editing 1-2 notes).
+  const hasCustomCallback = Boolean(callbacks?.onWindowReady || callbacks?.onChunkReady);
+  const useDirectStream = Boolean(options.streamPlay && uncachedCount > 2 && !hasCustomCallback);
+  const streamChain = useDirectStream
+    ? createStreamPlaybackChain(duration, windows.length === 1)
     : undefined;
+
   for (let wi = 0; wi < windows.length; wi++) {
     const window = windows[wi];
     if (!isCurrent()) {
       if (streamChain?.started) store.stopStreamPlayback(streamChain);
       return;
     }
-    if (streamChain) {
-      streamChain.windowOffsetSmp = window.startSmp - fromSmp;
-      streamChain.windowOverlapSmp = wi > 0 ? Math.max(0, previousEndSmp - window.startSmp) : 0;
-      streamChain.finalWindow = wi === windows.length - 1;
+
+    const cacheKey = keys[wi];
+    const cached = !useDirectStream && canCacheWindows ? getCachedWindow(cacheKey) : undefined;
+    const isSilentSkip = !useDirectStream
+      && !cached
+      && !options.referenceTrack
+      && !options.returnControlTrack
+      && !windowHasVoiceContent(clip, window);
+    const windowOverlapSmp = wi > 0 ? Math.max(0, previousEndSmp - window.startSmp) : 0;
+    let audio: AudioBuffer | null;
+    let winFrames: AnnotationTractFrame[] | undefined;
+    let winRows: number[][] | undefined;
+    let streamedChunkCount = 0;
+
+    if (cached) {
+      audio = cached.audio;
+      winFrames = cached.frames;
+      winRows = cached.m27RowsPa;
+    } else if (isSilentSkip) {
+      audio = new AudioBuffer({
+        numberOfChannels: 1,
+        sampleRate: SAMPLE_RATE_HZ,
+        length: window.endSmp - window.startSmp,
+      });
+    } else {
+      if (streamChain) {
+        streamChain.windowOffsetSmp = window.startSmp - fromSmp;
+        streamChain.windowOverlapSmp = windowOverlapSmp;
+        streamChain.finalWindow = wi === windows.length - 1;
+      }
+      const onChunkReady = callbacks?.onChunkReady;
+      audio = await store.synthesizeRange({
+        ...options,
+        startSmp: window.startSmp,
+        endSmp: window.endSmp,
+        streamPlay: streamChain ? options.streamPlay : undefined,
+        streamChain,
+        onStreamChunk: onChunkReady
+          ? ({ samples, sampleRate, startSample, overlapLeftSamples }) => {
+            if (!isCurrent() || !samples.length || sampleRate !== SAMPLE_RATE_HZ) return;
+            const chunkBuf = new AudioBuffer({
+              numberOfChannels: 1,
+              sampleRate,
+              length: samples.length,
+            });
+            chunkBuf.copyToChannel(samples, 0);
+            const absStartSmp = window.startSmp + startSample;
+            const chunkIndex = streamedChunkCount++;
+            void onChunkReady({
+              audio: chunkBuf,
+              startSmp: absStartSmp,
+              endSmp: absStartSmp + samples.length,
+              overlapInSmp: chunkIndex === 0 ? windowOverlapSmp : overlapLeftSamples,
+              windowIndex: wi,
+              totalWindows: windows.length,
+              chunkIndex,
+              fromCache: false,
+            });
+          }
+          : undefined,
+      });
+      if (!audio || !isCurrent()) {
+        if (streamChain?.started) store.stopStreamPlayback(streamChain);
+        return;
+      }
+      const details = store.synthesisInfo(audio);
+      winFrames = details?.tractFrames;
+      winRows = details?.m27RowsPa;
+      if (canCacheWindows && audio.sampleRate === SAMPLE_RATE_HZ && audio.length === window.endSmp - window.startSmp) {
+        putCachedWindow(cacheKey, {
+          audio,
+          frames: winFrames,
+          m27RowsPa: winRows,
+          sampleCount: audio.length,
+        });
+      }
     }
-    const audio = await store.synthesizeRange({
-      ...options,
-      startSmp: window.startSmp,
-      endSmp: window.endSmp,
-      streamPlay: streamChain ? options.streamPlay : undefined,
-      streamChain,
-    });
-    if (!audio || !isCurrent()) {
-      if (streamChain?.started) store.stopStreamPlayback(streamChain);
-      return;
-    }
+
     if (audio.sampleRate !== SAMPLE_RATE_HZ || audio.length !== window.endSmp - window.startSmp) {
       throw new Error('分段人声采样长度与工程时间轴不一致');
     }
-    combined ??= new AudioBuffer({ numberOfChannels: audio.numberOfChannels, sampleRate: SAMPLE_RATE_HZ, length: duration });
-    const offset = window.startSmp - fromSmp;
-    const overlap = previousEndSmp - window.startSmp;
-    for (let channel = 0; channel < combined.numberOfChannels; channel++) {
-      const target = combined.getChannelData(channel);
-      const samples = audio.getChannelData(channel);
-      for (let i = 0; i < overlap; i++) {
-        const weight = .5 - .5 * Math.cos(Math.PI * (i + .5) / overlap);
-        target[offset + i] = target[offset + i] * (1 - weight) + samples[i] * weight;
+
+    if (callbacks?.onChunkReady && streamedChunkCount === 0) {
+      await callbacks.onChunkReady({
+        audio,
+        startSmp: window.startSmp,
+        endSmp: window.endSmp,
+        overlapInSmp: windowOverlapSmp,
+        windowIndex: wi,
+        totalWindows: windows.length,
+        chunkIndex: 0,
+        fromCache: Boolean(cached || isSilentSkip),
+      });
+      if (!isCurrent()) return;
+    }
+
+    if (callbacks?.onWindowReady) {
+      const fadeInSmp = windowOverlapSmp;
+      const fadeOutSmp = wi < windows.length - 1 ? Math.max(0, window.endSmp - windows[wi + 1].startSmp) : 0;
+      const shaped = fadeInSmp > 0 || fadeOutSmp > 0
+        ? shapeStreamWindowBuffer(audio, fadeInSmp, fadeOutSmp)
+        : audio;
+      await callbacks.onWindowReady({
+        audio: shaped,
+        startSmp: window.startSmp,
+        endSmp: window.endSmp,
+        coreStartSmp: window.coreStartSmp,
+        coreEndSmp: window.coreEndSmp,
+        windowIndex: wi,
+        totalWindows: windows.length,
+        fromCache: Boolean(cached || isSilentSkip),
+      });
+      if (!isCurrent()) return;
+    }
+
+    if (windows.length === 1) {
+      combined = audio;
+      if (winFrames) frames.push(...winFrames);
+      if (winRows) rows.push(...winRows);
+    } else {
+      combined ??= new AudioBuffer({ numberOfChannels: audio.numberOfChannels, sampleRate: SAMPLE_RATE_HZ, length: duration });
+      const offset = window.startSmp - fromSmp;
+      const overlap = wi > 0 ? Math.max(0, previousEndSmp - window.startSmp) : 0;
+      for (let channel = 0; channel < combined.numberOfChannels; channel++) {
+        const target = combined.getChannelData(channel);
+        const samples = audio.getChannelData(channel);
+        for (let i = 0; i < overlap; i++) {
+          const weight = .5 - .5 * Math.cos(Math.PI * (i + .5) / overlap);
+          target[offset + i] = target[offset + i] * (1 - weight) + samples[i] * weight;
+        }
+        target.set(samples.subarray(overlap), offset + overlap);
       }
-      target.set(samples.subarray(overlap), offset + overlap);
+      winFrames?.forEach(frame => {
+        const sample = window.startSmp + frame.u * audio!.length;
+        if (sample >= window.coreStartSmp && sample < window.coreEndSmp) {
+          frames.push({ ...frame, u: (sample - fromSmp) / duration });
+        }
+      });
+      winRows?.forEach((row, index) => {
+        const sample = window.startSmp + (index + .5) * frameSmp;
+        if (sample >= window.coreStartSmp && sample < window.coreEndSmp) {
+          rows[Math.floor((sample - fromSmp) / frameSmp)] = row;
+        }
+      });
     }
     previousEndSmp = window.endSmp;
-    const details = store.synthesisInfo(audio);
-    details?.tractFrames?.forEach(frame => {
-      const sample = window.startSmp + frame.u * audio.length;
-      if (sample >= window.coreStartSmp && sample < window.coreEndSmp) {
-        frames.push({ ...frame, u: (sample - fromSmp) / duration });
-      }
-    });
-    details?.m27RowsPa?.forEach((row, index) => {
-      const sample = window.startSmp + (index + .5) * frameSmp;
-      if (sample >= window.coreStartSmp && sample < window.coreEndSmp) {
-        rows[Math.floor((sample - fromSmp) / frameSmp)] = row;
-      }
-    });
   }
   if (!combined) return;
   if (streamChain) store.markStreamPlayed(combined, streamChain);

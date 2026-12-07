@@ -38,6 +38,7 @@ describe('Built-in《琵琶行》multi-track arrangement example', () => {
     expect(pipaXingExample.tonic).toBe('E3');
     expect(pipaXingExample.speakerReferenceId).toBe('default-female');
     expect(pipaXingExample.dampingRate).toBe(60);
+    expect(pipaXingExample.vocalGain).toBe(2);
 
     const rows = makeVocalRows(pipaXingExample.lyrics);
     expect(rows.length).toBe(609);

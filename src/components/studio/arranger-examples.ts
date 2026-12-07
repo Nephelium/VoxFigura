@@ -38,6 +38,8 @@ export interface ArrangerExampleSpec {
   speakerReferenceId?: string;
   /** Optional default vocal portamento damping rate (`18..65`, higher = snappier transitions). */
   dampingRate?: number;
+  /** Optional default relative gain (`0..2`, where `2` = 200%) for the main vocal track. */
+  vocalGain?: number;
   interludeInstrument?: Instrument;
   /** Optional relative file under `public/examples/` (e.g. `'琵琶行.mid'`). */
   midiFile?: string;

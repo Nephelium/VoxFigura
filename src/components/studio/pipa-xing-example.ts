@@ -528,6 +528,7 @@ export const pipaXingExample: ArrangerExampleSpec = {
   beatsPerMeasure: 4,
   speakerReferenceId: 'default-female',
   dampingRate: 60,
+  vocalGain: 2,
   interludeInstrument: 'xiao',
   midiFile: '琵琶行.mid',
   readingOverrides: {

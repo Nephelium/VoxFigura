@@ -264,18 +264,47 @@ function scheduleInstrumentBuffer(
   return scheduleBuffer(context, buffer, origin + note.at, 0, note.volume, destination);
 }
 
-export interface PlaybackStem { audio: AudioBuffer; at: number; offset: number; gain: number }
+export interface PlaybackStem {
+  audio: AudioBuffer;
+  at: number;
+  offset: number;
+  gain: number;
+  /** Optional track identifier used to seamlessly crossfade consecutive streamed chunks. */
+  trackKey?: string;
+  /** Optional overlap duration (seconds) to crossfade against the previous chunk on `trackKey`. */
+  overlapInSec?: number;
+}
 
-function scheduleBuffer(context: BaseAudioContext, buffer: AudioBuffer, start: number, offset: number, level: number, destination: AudioNode) {
+function scheduleBuffer(
+  context: BaseAudioContext,
+  buffer: AudioBuffer,
+  start: number,
+  offset: number,
+  level: number,
+  destination: AudioNode,
+  crossfade?: { prevGainNode: GainNode; prevLevel: number; overlapSec: number },
+  declickFadeInSec = 0,
+) {
   const source = context.createBufferSource();
   const gain = context.createGain();
   source.buffer = buffer;
-  gain.gain.setValueAtTime(level, start);
+  if (crossfade && crossfade.overlapSec > 0.0005) {
+    crossfade.prevGainNode.gain.setValueAtTime(crossfade.prevLevel, start);
+    crossfade.prevGainNode.gain.linearRampToValueAtTime(0, start + crossfade.overlapSec);
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(level, start + crossfade.overlapSec);
+  } else if (declickFadeInSec > 0.0005) {
+    gain.gain.setValueAtTime(0, start);
+    gain.gain.linearRampToValueAtTime(level, start + declickFadeInSec);
+  } else {
+    gain.gain.setValueAtTime(level, start);
+  }
   source.connect(gain).connect(destination);
   source.addEventListener('ended', () => { source.disconnect(); gain.disconnect(); }, { once: true });
   source.start(start, offset);
   return {
     tailEnd: start + buffer.duration - offset,
+    gainNode: gain,
     stop() {
       const now = context.currentTime;
       holdAndRampZero(gain.gain, now, 0.007);
@@ -390,6 +419,7 @@ export async function playInstrumentTimeline(
   isCurrent: () => boolean = () => true,
   onError: () => void = onEnded,
   stems?: readonly PlaybackStem[],
+  onVoiceBusReady?: (pushStem: (stem: PlaybackStem) => void) => void,
 ): Promise<(() => void) | undefined> {
   const jobs = instrumentJobs(instrument, events);
 
@@ -402,29 +432,80 @@ export async function playInstrumentTimeline(
   const prepared = await Promise.all(opening);
   if (!isCurrent()) return;
 
+  const hasVoiceBus = Boolean(stems?.length || onVoiceBusReady);
   const compressor = context.createDynamicsCompressor();
-  compressor.threshold.value = stems ? -6 : -4.5;
+  compressor.threshold.value = hasVoiceBus ? -6 : -4.5;
   compressor.knee.value = 12;
-  compressor.ratio.value = stems ? 6 : 4;
+  compressor.ratio.value = hasVoiceBus ? 6 : 4;
   compressor.attack.value = 0.008;
   compressor.release.value = 0.16;
-  const ceiling = stems?.length ? createPlaybackCeiling(context) : undefined;
+  const ceiling = hasVoiceBus ? createPlaybackCeiling(context) : undefined;
   if (ceiling) compressor.connect(ceiling).connect(context.destination);
   else compressor.connect(context.destination);
 
   const stage = createAcousticStage(context, compressor);
-  const voiceBus = stems?.length ? createVoicePlaybackBus(context, compressor) : undefined;
+  const voiceBus = hasVoiceBus ? createVoicePlaybackBus(context, compressor) : undefined;
   const origin = context.currentTime + 0.035;
-  const sources = [
+  const lastTrackStem = new Map<string, { gainNode: GainNode; gain: number; endTime: number }>();
+
+  function scheduleVoiceStem(stem: PlaybackStem, allowCatchUp: boolean) {
+    let start = origin + stem.at;
+    let offset = stem.offset;
+    let caughtUp = false;
+    if (allowCatchUp) {
+      const minStart = context.currentTime + 0.004;
+      if (start < minStart) {
+        offset += minStart - start;
+        start = minStart;
+        caughtUp = true;
+      }
+    }
+    const playableDur = stem.audio.duration - offset;
+    if (playableDur <= 0.004) return undefined;
+    const prev = stem.trackKey ? lastTrackStem.get(stem.trackKey) : undefined;
+    const requestedOverlap = stem.overlapInSec ?? 0;
+    const overlapSec = !caughtUp && prev && requestedOverlap > 0.0005
+      ? Math.min(requestedOverlap, Math.max(0, prev.endTime - start), playableDur)
+      : 0;
+    const scheduled = scheduleBuffer(
+      context,
+      stem.audio,
+      start,
+      offset,
+      stem.gain,
+      voiceBus?.input ?? compressor,
+      overlapSec > 0.0005 && prev ? { prevGainNode: prev.gainNode, prevLevel: prev.gain, overlapSec } : undefined,
+      caughtUp ? Math.min(0.005, playableDur * 0.5) : 0,
+    );
+    if (stem.trackKey) {
+      lastTrackStem.set(stem.trackKey, { gainNode: scheduled.gainNode, gain: stem.gain, endTime: scheduled.tailEnd });
+    }
+    return scheduled;
+  }
+
+  const sources: { tailEnd: number; stop: () => void }[] = [
     ...prepared.map(play => play(origin, stage)),
-    // Vocal stems bypass the instrument hall convolver to keep diction crisp and front-center
-    ...(stems ?? []).map(stem => scheduleBuffer(context, stem.audio, origin + stem.at, stem.offset, stem.gain, voiceBus?.input ?? compressor)),
   ];
+  // Vocal stems bypass the instrument hall convolver to keep diction crisp and front-center
+  for (const stem of stems ?? []) {
+    const scheduled = scheduleVoiceStem(stem, false);
+    if (scheduled) sources.push(scheduled);
+  }
   let end = sources.reduce((at, source) => Math.max(at, source.tailEnd), origin + duration);
   let frame = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
   let stopped = false;
   let disposed = false;
+
+  if (onVoiceBusReady) {
+    onVoiceBusReady((stem) => {
+      if (stopped || disposed || !isCurrent()) return;
+      const source = scheduleVoiceStem(stem, true);
+      if (!source) return;
+      sources.push(source);
+      end = Math.max(end, source.tailEnd);
+    });
+  }
 
   function cleanupAudioGraph(delayMs: number) {
     if (disposed) return;
