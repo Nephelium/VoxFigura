@@ -98,7 +98,7 @@ flowchart TD
 
 - 开源版入口：`src/editions/public.ts`（`npm run dev` 5173 + `npm run server` 3001；静态构建 `npm run build` → `dist-public/`，本地引擎构建 `npm run build:engine` → `dist-public-engine/`）。默认进入首页，保留通用科研导出（`check-edition.mjs` 显式白名单仅允许 `./hackathon/branded-card`）。
 - 参赛版入口：`src/editions/hackathon/index.ts`（`npm run dev:hackathon` 5174 + `npm run server:hackathon` 3002；纯静态参赛构建 `npm run build:hackathon:web` → `dist-hackathon-web/`，同步部署到 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/`），挂载知乎内容路由（`server/contest-routes.mjs`）与刘看山伴读。
-- **公网静态站知乎托管连接器（`server/hosted-zhihu.mjs`）**：部署于官网 Nginx `/voxfigura/app/api/zhihu/` 反代后（默认监听 `127.0.0.1:26763`），仅暴露安全的知乎搜索/直答/OAuth 接口；当静态站用户尚未配置凭据时，前端直接展示免凭据精选语音学问答与刘看山离线科普示例，不阻塞体验。
+- **公网静态站知乎托管连接器（`server/hosted-zhihu.mjs`）**：部署于官网 Nginx `/voxfigura/app/api/zhihu/` 与 `/voxfigura/app/api/ai/` 反代后（默认监听 `127.0.0.1:26763`），暴露单 IP 每日限流保护的免登录知乎公开检索（默认 50 次/IP/日）、知乎直答（默认 5 次/IP/日）、默认 DeepSeek 对话（默认 10 次/IP/日，支持 `/api/zhihu/ai-chat` 兼容路由）及知乎 OAuth 个人数据接口；单 IP 免费额度用尽后前端引导填写个人 API Key 或 Access Secret，未接入后端时展示离线精选语音学问答与科普示例。
 - **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（开源版 `26751`，参赛版 `26753`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
 - 两版共用 `src/components/phonetic-card/` 的卡片组件。桌面与本地代理端支持浏览器 PNG 与代理 FFmpeg 编码 MP4/GIF；静态网页端同时具备零后端纯浏览器动画编码器 `src/components/phonetic-card/card/browser-card-encoder.ts`（GIF89a 与 WebCodecs ISO-BMFF H.264/AAC MP4）。开源版在本地含演示音频时优先使用演示音频，云端构建或未随仓附带时回退 `public/prewarm/` 资源。
 - 自定义工作区背景和应用图标按应用地址保存在浏览器 IndexedDB，上次选中项由本地偏好恢复。切回预设背景或默认图标后，已保存图片仍可在设置中选取。
@@ -131,3 +131,5 @@ flowchart TD
 | `VOCALCUT_PORTABLE` / `VOCALCUT_PORTABLE_ROOT` / `VOCALCUT_PORTABLE_ACTIVE` / `VOCALCUT_LAUNCHER_CONFIG` | `src-tauri/`、`server/portable.mjs`、`server/portable-cache.mjs` | 便携态自动注入 | 标识便携模式、用户缓存根目录、活动版本目录与启动器配置文件路径 |
 | `VOXFIGURA_UPDATE_URL` / `VOXFIGURA_ANNOUNCEMENTS_URL` | `server/proxy.mjs` | 官方 HTTPS `latest.json` / `announcements.json` | 覆盖更新或公告清单 URL（仅接受白名单域名的 HTTPS 地址） |
 | `ZHIHU_ACCESS_SECRET` / `ZHIHU_RANDOM_BLOCKED_AUTHORS` / `VOCALCUT_ZHIHU_CLI` | `server/contest-routes.mjs`（仅参赛版） | `.env.local` 加载 | 参赛版知乎接口凭据与过滤配置（严禁写入日志、公开版或群友版） |
+| `DEEPSEEK_API_KEY` / `HOSTED_LLM_BASE_URL` / `HOSTED_LLM_MODEL` | `server/proxy.mjs`、`server/hosted-zhihu.mjs` | DeepSeek / `deepseek-flash` | 托管默认 DeepSeek 密钥与模型锁定配置（仅服务端环境变量注入，不进入前端） |
+| `HOSTED_AI_DAILY_LIMIT` / `HOSTED_ZHIHU_SEARCH_DAILY_LIMIT` / `HOSTED_ZHIHU_ZHIDA_DAILY_LIMIT` | `server/hosted-quota.mjs` | `10` / `50` / `5` | 官网免登录体验单 IP 每日限额（北京时间 00:00 重置；用户自带 BYOK 密钥不受限） |

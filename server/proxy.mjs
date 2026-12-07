@@ -6,6 +6,14 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { studioEncoding } from './studio-encoding.mjs';
 import { handlePortableCacheRequest, isJsonContentType } from './portable-cache.mjs';
+import {
+  consumeHostedTurnToken,
+  issueHostedTurnToken,
+  peekHostedQuota,
+  readHostedLlmConfig,
+  reserveHostedQuota,
+  resolveClientIp,
+} from './hosted-quota.mjs';
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEV_ENGINE_TOKEN_PATH = join(REPO_ROOT, '.cache', 'local-engine.token');
@@ -354,37 +362,163 @@ function extractUpstreamErrorSummary(rawText) {
   return '';
 }
 
-async function handleAiChat(req, res) {
+function responseHasToolFollowup(data) {
+  const msg = data?.choices?.[0]?.message;
+  if (!msg || typeof msg !== 'object') return false;
+  if (Array.isArray(msg.tool_calls) && msg.tool_calls.length > 0) return true;
+  if (typeof msg.content === 'string' && /(?:[|｜]\s*){2}DSML/u.test(msg.content)) return true;
+  return false;
+}
+
+export async function handleAiStatus(req, res, { trustProxy = false } = {}) {
+  const cfg = readHostedLlmConfig();
+  const clientIp = resolveClientIp(req, { trustProxy });
+  const quota = peekHostedQuota('ai', clientIp, cfg.dailyLimit);
+  return sendJson(res, 200, {
+    ok: true,
+    hosted: {
+      available: cfg.available,
+      providerName: cfg.providerName,
+      model: cfg.model,
+      limit: quota.limit,
+      used: quota.used,
+      remaining: cfg.available ? quota.remaining : 0,
+      day: quota.day,
+    },
+  });
+}
+
+function isPublicHttpsByokHost(hostname) {
+  const host = String(hostname || '').trim().toLowerCase().replace(/\.$/, '');
+  if (!host || host === 'localhost' || host.endsWith('.localhost') || host.endsWith('.local') || host.endsWith('.internal')) {
+    return false;
+  }
+  // Reject bare IPv4 / IPv6 literals on public hosted relays to prevent SSRF against loopback/private/metadata IPs.
+  if (host.startsWith('[') || host.includes(':') || /^\d+(?:\.\d+){1,3}$/.test(host) || /^0x[0-9a-f]+$/i.test(host) || /^\d+$/.test(host)) {
+    return false;
+  }
+  return host.includes('.');
+}
+
+function validateHostedPayloadBounds(payload) {
+  if (!Array.isArray(payload?.messages) || payload.messages.length === 0) return '缺少对话内容';
+  if (payload.messages.length > 48) return '单次免费体验对话消息条数过多，请清空对话或填写个人 API Key 后继续';
+  let textChars = 0;
+  let imageCount = 0;
+  for (const msg of payload.messages) {
+    if (typeof msg?.content === 'string') {
+      textChars += msg.content.length;
+    } else if (Array.isArray(msg?.content)) {
+      for (const part of msg.content) {
+        if (part?.type === 'text' && typeof part.text === 'string') textChars += part.text.length;
+        else if (part?.type === 'image_url') imageCount += 1;
+      }
+    }
+  }
+  if (textChars > 64_000) return '单次免费体验对话文本过长，请精简上下文或填写个人 API Key';
+  if (imageCount > 4) return '单次免费体验对话最多附带 4 张图片';
+  return '';
+}
+
+export async function handleAiChat(req, res, { trustProxy = false, allowLocalEndpoint = true } = {}) {
+  const byokKeyHeader = typeof req.headers['x-llm-byok-key'] === 'string' ? req.headers['x-llm-byok-key'].trim() : '';
+  const bodyLimitBytes = byokKeyHeader ? MAX_AI_CHAT_BYTES : Math.min(MAX_AI_CHAT_BYTES, 6 * 1024 * 1024);
   let payload;
   try {
-    payload = JSON.parse((await readBody(req, MAX_AI_CHAT_BYTES)).toString('utf8'));
+    payload = JSON.parse((await readBody(req, bodyLimitBytes)).toString('utf8'));
   } catch (err) {
     if (err instanceof BodyTooLargeError) {
       res.setHeader('Connection', 'close');
-      const hint = '对话请求体过大（超过 20 MB），请减少附加图片数量或缩短内容';
+      const hint = byokKeyHeader
+        ? '对话请求体过大（超过 20 MB），请减少附加图片数量或缩短内容'
+        : '免费体验单次请求体过大（超过 6 MB），请减少图片或填写个人 API Key';
       return sendJson(res, 413, { ok: false, hint, error: { code: 'payload_too_large', hint } });
     }
     return sendJson(res, 400, { hint: '对话请求格式无效' });
   }
-  const apiKey = req.headers['x-llm-byok-key'];
-  const baseUrl = req.headers['x-llm-byok-base-url'];
-  if (typeof apiKey !== 'string' || !apiKey.trim() || typeof baseUrl !== 'string' || !payload?.model?.trim?.()) {
+  const byokKey = byokKeyHeader;
+  const byokBaseUrl = typeof req.headers['x-llm-byok-base-url'] === 'string' ? req.headers['x-llm-byok-base-url'].trim() : '';
+  const usingHostedDefault = !byokKey;
+  const hostedCfg = usingHostedDefault ? readHostedLlmConfig() : null;
+
+  let apiKey = byokKey;
+  let baseUrl = byokBaseUrl;
+  let model = typeof payload?.model === 'string' ? payload.model.trim() : '';
+
+  if (usingHostedDefault) {
+    if (!hostedCfg?.available) {
+      return sendJson(res, 400, { hint: '请填写服务地址、模型名称和 API Key' });
+    }
+    // Hosted mode locks both upstream base URL and model to prevent SSRF or switching to pricier models.
+    apiKey = hostedCfg.apiKey;
+    baseUrl = hostedCfg.baseUrl;
+    model = hostedCfg.model;
+  } else if (!baseUrl || !model) {
     return sendJson(res, 400, { hint: '请填写服务地址、模型名称和 API Key' });
   }
+
   let endpoint;
   try {
     endpoint = new URL(baseUrl);
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
-    if (!(endpoint.protocol === 'https:' || local && endpoint.protocol === 'http:') ||
-        endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error();
+    if (!usingHostedDefault && !allowLocalEndpoint) {
+      if (endpoint.protocol !== 'https:' || !isPublicHttpsByokHost(endpoint.hostname) ||
+          endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error();
+    } else if (!(endpoint.protocol === 'https:' || local && endpoint.protocol === 'http:') ||
+        endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
+      throw new Error();
+    }
     endpoint.pathname = endpoint.pathname.replace(/\/+$/, '');
     if (!endpoint.pathname.endsWith('/chat/completions')) endpoint.pathname += (endpoint.pathname.endsWith('/') ? '' : '/') + 'chat/completions';
   } catch {
-    return sendJson(res, 400, { hint: '需要 HTTPS 接口地址，本机服务也支持 HTTP' });
+    return sendJson(res, 400, {
+      hint: allowLocalEndpoint ? '需要 HTTPS 接口地址，本机服务也支持 HTTP' : '在线托管代理仅支持公网 HTTPS 模型接口地址',
+    });
   }
   if (!Array.isArray(payload.messages) || !payload.messages.length) {
     return sendJson(res, 400, { hint: '缺少对话内容' });
   }
+  if (usingHostedDefault) {
+    const boundErr = validateHostedPayloadBounds(payload);
+    if (boundErr) return sendJson(res, 400, { hint: boundErr });
+  }
+
+  const clientIp = usingHostedDefault ? resolveClientIp(req, { trustProxy }) : '';
+  let reservation = null;
+  let continuedToken = null;
+  if (usingHostedDefault && hostedCfg) {
+    const rawTurnToken = req.headers['x-hosted-turn-token'];
+    const turnMatch = rawTurnToken ? consumeHostedTurnToken(rawTurnToken, clientIp) : null;
+    if (turnMatch) {
+      continuedToken = turnMatch.token;
+    } else {
+      reservation = reserveHostedQuota('ai', clientIp, hostedCfg.dailyLimit);
+      if (!reservation.allowed) {
+        if (reservation.busy) {
+          return sendJson(res, 429, {
+            ok: false,
+            code: 'HOSTED_AI_BUSY',
+            hint: '当前已有对话正在处理，请等待本轮完成后再发送。',
+          });
+        }
+        return sendJson(res, 429, {
+          ok: false,
+          code: 'HOSTED_AI_LIMIT_EXCEEDED',
+          hosted: {
+            available: true,
+            providerName: hostedCfg.providerName,
+            model: hostedCfg.model,
+            limit: reservation.limit,
+            used: reservation.used,
+            remaining: 0,
+            day: reservation.day,
+          },
+          hint: `今日免登录免费 AI 对话额度（${hostedCfg.dailyLimit} 次/日）已用完，请点击右上角填写您自己的 API Key 继续使用。`,
+        });
+      }
+    }
+  }
+
   const hasImageInput = payload.messages.some(
     msg => Array.isArray(msg?.content) && msg.content.some(part => part && part.type === 'image_url'),
   );
@@ -395,10 +529,11 @@ async function handleAiChat(req, res) {
     const upstream = await fetch(endpoint, {
       method: 'POST', redirect: 'error', signal: cancel.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
-      body: JSON.stringify({ model: payload.model, messages: payload.messages,
+      body: JSON.stringify({ model, messages: payload.messages,
         ...(Array.isArray(payload.tools) && payload.tools.length ? { tools: payload.tools } : {}), stream: false }),
     });
     if (!upstream.ok) {
+      reservation?.release();
       const rawErrText = await readUpstreamPreviewText(upstream);
       const extracted = extractUpstreamErrorSummary(rawErrText);
       const safeReason = sanitizeUpstreamMessage(extracted, apiKey);
@@ -411,10 +546,35 @@ async function handleAiChat(req, res) {
         : `模型服务返回 HTTP ${upstream.status}，请检查模型、权限与额度`;
       return sendJson(res, upstream.status, { hint });
     }
-    return sendJson(res, 200, await upstream.json());
+    const data = await upstream.json();
+    if (usingHostedDefault && hostedCfg) {
+      const quota = reservation
+        ? reservation.commit()
+        : peekHostedQuota('ai', clientIp, hostedCfg.dailyLimit);
+      const needsToolFollowup = responseHasToolFollowup(data);
+      const nextTurnToken = needsToolFollowup
+        ? (continuedToken || issueHostedTurnToken(clientIp))
+        : undefined;
+      return sendJson(res, 200, {
+        ...data,
+        _hosted: {
+          usedDefault: true,
+          providerName: hostedCfg.providerName,
+          model: hostedCfg.model,
+          limit: quota.limit,
+          used: quota.used,
+          remaining: quota.remaining,
+          day: quota.day,
+          ...(nextTurnToken ? { turnToken: nextTurnToken } : {}),
+        },
+      });
+    }
+    return sendJson(res, 200, data);
   } catch {
+    reservation?.release();
     if (!res.destroyed) return sendJson(res, 502, { hint: '模型服务未返回有效响应，请检查地址和网络后重试' });
   } finally {
+    reservation?.release();
     clearTimeout(timeout);
   }
 }
@@ -910,6 +1070,7 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
       if (req.method === 'GET' && path === '/api/app/announcements') return await handleAnnouncementsCheck(req, res);
       if (path.startsWith('/api/portable/cache') && await handlePortableCacheRequest(req, res, url)) return;
       if (path.startsWith('/api/studio/')) return await studioEncoding(req, res, url);
+      if (req.method === 'GET' && path === '/api/ai/status') return await handleAiStatus(req, res);
       if (req.method === 'POST' && path === '/api/ai/chat') return await handleAiChat(req, res);
       if (req.method === 'POST' && path === '/api/ai/deepseek-asr') return await handleDeepSeekAsr(req, res);
       if (/^\/api\/(vtl|m27|models)\//.test(path)) return await handleEngineProxy(req, res, url);

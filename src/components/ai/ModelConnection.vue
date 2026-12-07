@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { computed, ref, useId } from 'vue';
+import { computed, onMounted, ref, useId } from 'vue';
 import { DEEPSEEK_API_BASE, isDeepSeekApiBase } from '@/data/deepseek';
+import { hostedAiStatus, refreshHostedAiStatus } from '@/data/hosted-ai';
 import { useWorkbenchStore } from '@/stores/workbench';
 
 const props = defineProps<{
@@ -17,10 +18,21 @@ const asrHelpId = useId();
 const deepSeekChatModel = 'deepseek-flash';
 const error = ref('');
 const presets = [
-  { name: 'OpenAI', url: 'https://api.openai.com/v1' },
   { name: 'DeepSeek', url: DEEPSEEK_API_BASE },
+  { name: 'OpenAI', url: 'https://api.openai.com/v1' },
   { name: '自定义', url: '' },
 ];
+
+const hostedFreeReady = computed(() =>
+  !store.aiToolsApiKey.value.trim() && hostedAiStatus.value.available && hostedAiStatus.value.remaining > 0,
+);
+const hostedFreeExhausted = computed(() =>
+  !store.aiToolsApiKey.value.trim() && hostedAiStatus.value.available && hostedAiStatus.value.remaining <= 0,
+);
+
+onMounted(() => {
+  void refreshHostedAiStatus();
+});
 
 function choose(baseUrl: string) {
   emit('choosePreset', baseUrl);
@@ -83,6 +95,13 @@ function forget() {
     </div>
     <slot v-if="props.externalMode" name="external-panel" />
     <form v-else class="model-config" @submit.prevent="save">
+      <p v-if="hostedFreeReady" class="hosted-free-banner" role="status">
+        当前默认已连接 {{ hostedAiStatus.providerName }}（<code>{{ hostedAiStatus.model }}</code>）免登录免费体验，今日剩余
+        <strong>{{ hostedAiStatus.remaining }} / {{ hostedAiStatus.limit }}</strong> 次。如需更高额度或自选其他模型，可填写下方个人 API Key。
+      </p>
+      <p v-else-if="hostedFreeExhausted" class="hosted-free-banner is-exhausted" role="status">
+        今日免登录免费 AI 对话额度（{{ hostedAiStatus.limit }} 次/日）已用完，请填写您自己的 API Key 继续使用。
+      </p>
       <label>服务地址 <input v-model="base" class="inp mono" type="url" autocomplete="off" required placeholder="https://…/v1" @input="key = ''" /></label>
       <label>模型 ID <input v-model="model" class="inp mono" autocomplete="off" :required="!isDeepSeek" :placeholder="isDeepSeek ? deepSeekChatModel : '填写平台提供的模型 ID'" /></label>
       <label>API Key <input v-model="key" class="inp mono" type="password" autocomplete="off" spellcheck="false" required placeholder="输入此服务的 API Key" /></label>
@@ -111,6 +130,17 @@ function forget() {
 .model-config .asr-option { display:flex; align-items:center; gap:8px; }
 .model-config .asr-option input { width:16px; height:16px; margin:0; }
 .model-config p { margin:0; font-size:0.916667rem; line-height:1.65; color:var(--muted); }
+.model-config .hosted-free-banner {
+  padding:8px 10px;
+  border-radius:var(--r-ctrl);
+  background:color-mix(in srgb, var(--selected) 55%, var(--panel));
+  border:var(--border-w) solid var(--border);
+  color:var(--text);
+}
+.model-config .hosted-free-banner.is-exhausted {
+  background:color-mix(in srgb, var(--danger) 10%, var(--panel));
+  border-color:color-mix(in srgb, var(--danger) 42%, var(--border));
+}
 .model-config .config-error { color:var(--danger); }
 .config-actions { display:flex; gap:8px; }
 </style>

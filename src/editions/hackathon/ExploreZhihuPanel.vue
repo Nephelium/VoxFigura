@@ -1,6 +1,14 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { publicAssetUrl } from '@/utils/asset-url';
+import {
+  getHostedAiChatEndpoint,
+  HOSTED_AI_LIMIT_EXCEEDED,
+  hostedAiStatus,
+  markHostedAiExhausted,
+  refreshHostedAiStatus,
+  syncHostedAiFromResponse,
+} from '@/data/hosted-ai';
 import { useWorkbenchStore } from '@/stores/workbench';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
@@ -153,9 +161,33 @@ function applyShowcaseFallback(notice?: string): void {
   resetOAuthFeedState();
   rawSearchHits.value = CURATED_ZHIHU_SHOWCASE;
   searchJitterMap.value = new Map();
-  lastSearchKeyword.value = '内置严式 IPA 示例（未登录预览）';
+  lastSearchKeyword.value = '内置严式 IPA 语音学示例';
   dailySearch.value = false;
   searchStatus.value = notice ?? '';
+}
+
+function enterGuestDemoMode(): void {
+  closeOAuthAccount();
+  closePreferences();
+  closeConnection();
+  applyShowcaseFallback();
+  showSearchList.value = false;
+  if (!isCuratedSample.value) {
+    void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
+  }
+  const quotaNotes: string[] = [];
+  if (hostedZhihuInfo.value.searchAvailable) {
+    quotaNotes.push(`知乎检索余 ${hostedZhihuInfo.value.searchRemaining}/${hostedZhihuInfo.value.searchLimit}`);
+  }
+  if (hostedAiStatus.value.available) {
+    quotaNotes.push(`${hostedAiStatus.value.providerName} 对话余 ${hostedAiStatus.value.remaining}/${hostedAiStatus.value.limit}`);
+  }
+  if (hostedZhihuInfo.value.zhidaAvailable) {
+    quotaNotes.push(`知乎直答余 ${hostedZhihuInfo.value.zhidaRemaining}/${hostedZhihuInfo.value.zhidaLimit}`);
+  }
+  const suffix = quotaNotes.length ? `（免登录体验：${quotaNotes.join(' · ')}）` : '（内置 5 篇语音学示例可直接点选试听）';
+  session.exploreKanshanText.value = `已处于免登录体验模式${suffix}，左侧可随时点听示例音标或直接输入关键词检索知乎。`;
+  wb.pushToast(`已进入免登录体验 Demo 版${suffix}`, 'info', 3400);
 }
 
 const isCuratedSample = computed(() => Boolean(selectedSource.value?.id.startsWith('curated:')));
@@ -189,7 +221,15 @@ const quotaEntries = ref<Array<{ id: string; name: string; used: number; limit: 
 let quotaAbort: AbortController | null = null;
 
 const hasZhihuCredential = computed(() =>
-  Boolean(accessSecret.value.trim() || (oauthStatus.value?.authorized && oauthStatus.value?.hasServerAccessSecret)),
+  Boolean(
+    accessSecret.value.trim() ||
+    session.hostedZhihuQuota.value.searchAvailable ||
+    oauthStatus.value?.hasServerAccessSecret,
+  ),
+);
+const hostedZhihuInfo = session.hostedZhihuQuota;
+const hasHostedOverview = computed(
+  () => hostedZhihuInfo.value.searchAvailable || hostedZhihuInfo.value.zhidaAvailable || hostedAiStatus.value.available,
 );
 const oauthDisplayName = computed(() => oauthStatus.value?.profile?.name?.trim() || '已登录知乎');
 
@@ -249,7 +289,7 @@ watch(
 );
 
 const sourceLabel = computed(() => {
-  if (isCuratedSample.value) return '内置示例文章（未登录预览）';
+  if (isCuratedSample.value) return '内置默认示例';
   if (fullSource.value) return '本人授权正文';
   const selected = selectedSource.value;
   if (!selected?.summary) return '知乎原文链接';
@@ -269,8 +309,11 @@ const sourceHtml = computed(() =>
   ),
 );
 
-const modelConfigured = computed(
+const modelByokConfigured = computed(
   () => Boolean(wb.aiToolsApiKey.value.trim() && wb.aiToolsBaseUrl.value.trim() && wb.aiToolsModel.value.trim()),
+);
+const modelConfigured = computed(
+  () => modelByokConfigured.value || (hostedAiStatus.value.available && hostedAiStatus.value.remaining > 0),
 );
 const confirmModelAnalysis = ref(false);
 const confirmModalRef = ref<HTMLElement | null>(null);
@@ -385,11 +428,13 @@ async function fetchOAuthStatus(): Promise<ZhihuOAuthStatus | null> {
         appId: json.appId ?? null,
         redirectUri: json.redirectUri ?? null,
         hasServerAccessSecret: Boolean(json.hasServerAccessSecret),
+        hosted: json.hosted ?? null,
         profile: json.profile ?? null,
         stateVerified: json.stateVerified ?? null,
         expiresAt: json.expiresAt ?? null,
         error: json.error ?? null,
       };
+      session.applyHostedZhihuStatus(json.hosted ?? null);
       return oauthStatus.value;
     }
   } catch {
@@ -674,14 +719,6 @@ async function handleOAuthStartupCheck(): Promise<void> {
   if (outcome === 'ok' && status?.authorized) {
     const suffix = status.profile?.name ? ` · ${status.profile.name}` : '';
     wb.pushToast(`已完成知乎账号登录${suffix}`, 'info', 2800);
-    if (status.hasServerAccessSecret && isCuratedSample.value) {
-      const today = new Date();
-      const day = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000;
-      const dailyKeywords = ZHIHU_EXPLORE_KEYWORD_POOL.filter(
-        (word) => !hasBlockedKeyword(word, preferences.value.keywords.blocked),
-      );
-      if (dailyKeywords.length) void runZhihuSearch(dailyKeywords[(day * 17) % dailyKeywords.length], true);
-    }
   } else if (outcome === 'error') {
     wb.pushToast(oauthCallbackErrorMessage(reason), 'warning', 3600);
   }
@@ -697,6 +734,9 @@ async function openConnection(): Promise<void> {
   secretInput.value?.focus();
   if (accessSecret.value.trim() && !quotaEntries.value.length) {
     void fetchQuota(accessSecret.value.trim());
+  } else if (!accessSecret.value.trim()) {
+    void fetchOAuthStatus();
+    void refreshHostedAiStatus(true);
   }
 }
 
@@ -948,6 +988,10 @@ async function savePreferences(): Promise<void> {
 }
 
 function zhihuError(code: ZhihuResult['code']): string {
+  if (code === session.HOSTED_ZHIHU_SEARCH_LIMIT) {
+    return `今日免登录知乎检索额度（${hostedZhihuInfo.value.searchLimit} 次/日）已用完，请点击右上角「连接配置」填写个人 Access Secret 继续检索。`;
+  }
+  if (code === 'HOSTED_ZHIHU_BUSY') return '当前已有知乎检索正在进行，请稍候片刻重试。';
   if (code === 'NO_SECRET') return '请填写知乎 Access Secret 后再检索。';
   if (code === 'CLI_AUTH_REQUIRED') return '本机知乎 CLI 需要登录，也可填写个人 Access Secret。';
   if (code === 'CLI_UNAVAILABLE') return '本机知乎 CLI 暂不可用，可填写个人 Access Secret。';
@@ -977,7 +1021,9 @@ async function requestZhihu(path: string, body?: object, signal?: AbortSignal): 
   if (!resp.headers.get('content-type')?.includes('application/json')) {
     return { ok: false };
   }
-  return (await resp.json()) as ZhihuResult;
+  const json = (await resp.json()) as ZhihuResult;
+  session.applyHostedZhihuQuotaFromPayload(json);
+  return json;
 }
 
 function clearDetail(): void {
@@ -1045,16 +1091,18 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
     const json = await requestZhihu(`/api/zhihu/search?q=${encodeURIComponent(q)}`, undefined, ctrl.signal);
     if (seq !== sourceSequence || ctrl.signal.aborted) return;
     const hits = readZhihuHits(json);
+    const hostedLimitHit = json.code === session.HOSTED_ZHIHU_SEARCH_LIMIT;
     const unauthenticated =
-      json.code === 'NO_SECRET' ||
-      json.code === 'CLI_AUTH_REQUIRED' ||
-      json.code === 'CLI_UNAVAILABLE' ||
-      (!json.ok && !accessSecret.value.trim());
+      !hostedLimitHit &&
+      (json.code === 'NO_SECRET' ||
+        json.code === 'CLI_AUTH_REQUIRED' ||
+        json.code === 'CLI_UNAVAILABLE' ||
+        (!json.ok && !hasZhihuCredential.value));
     if (!hits.length && unauthenticated) {
       applyShowcaseFallback(
         daily
           ? ''
-          : '当前尚未登录知乎，已展示内置严式音标示例文章与精选问答供直接试听；点击右上角「连接配置」接入凭据即可实时检索知乎。',
+          : '当前尚未接入知乎代理，已展示内置严式音标示例文章与精选问答供直接试听；点击右上角「连接配置」接入凭据即可实时检索知乎。',
       );
       if (daily) {
         showSearchList.value = false;
@@ -1068,7 +1116,7 @@ async function runZhihuSearch(queryOverride?: string, daily = false): Promise<vo
       ? hits.length
         ? ''
         : '未找到带原文链接的知乎内容。'
-      : zhihuError(json.code);
+      : json.message || zhihuError(json.code);
     if (hits.length) {
       rawSearchHits.value = hits;
       searchJitterMap.value = createSearchJitterMap(hits, {
@@ -1122,6 +1170,11 @@ async function runRandomQuestion(): Promise<void> {
     const result = await requestZhihu('/api/zhihu/random', { authors: { preferred, blocked }, keywords }, ctrl.signal);
     if (seq !== sourceSequence || ctrl.signal.aborted) return;
     const hits = hasBlockedKeyword(result.keyword ?? '', preferences.value.keywords.blocked) ? [] : readZhihuHits(result);
+    if (!hits.length && result.code === session.HOSTED_ZHIHU_SEARCH_LIMIT) {
+      searchStatus.value = result.message || zhihuError(result.code);
+      session.exploreKanshanText.value = searchStatus.value;
+      return;
+    }
     if (!hits.length && (result.code === 'NO_SECRET' || (!result.ok && __APP_STATIC_WEB__ && !hasZhihuCredential.value))) {
       applyShowcaseFallback(
         oauthStatus.value?.authorized
@@ -1532,21 +1585,24 @@ function onReaderKey(event: KeyboardEvent): void {
 async function analyzeSourceSounds(): Promise<void> {
   if (!modelConfigured.value || !confirmModelAnalysis.value || !sourceText.value || modelBusy.value) return;
   const text = fullSource.value ? sourceText.value.slice(0, 24000) : sourceText.value;
-  const model = wb.aiToolsModel.value;
+  const useByok = modelByokConfigured.value;
+  const model = useByok ? wb.aiToolsModel.value : hostedAiStatus.value.model;
   const controller = new AbortController();
   modelRequest = controller;
   confirmModelAnalysis.value = false;
   modelBusy.value = true;
   sourceMessage.value = 'AI 正在定位文中提到的发音。';
   try {
-    const response = await fetch(publicAssetUrl('/api/ai/chat'), {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (useByok) {
+      headers['X-LLM-BYOK-Key'] = wb.aiToolsApiKey.value;
+      headers['X-LLM-BYOK-Base-Url'] = wb.aiToolsBaseUrl.value;
+    }
+    const response = await fetch(getHostedAiChatEndpoint(), {
       method: 'POST',
       signal: controller.signal,
-      headers: {
-        'Content-Type': 'application/json',
-        'X-LLM-BYOK-Key': wb.aiToolsApiKey.value,
-        'X-LLM-BYOK-Base-Url': wb.aiToolsBaseUrl.value,
-      },
+      credentials: 'same-origin',
+      headers,
       body: JSON.stringify({
         model,
         messages: [
@@ -1559,8 +1615,20 @@ async function analyzeSourceSounds(): Promise<void> {
         ],
       }),
     });
-    if (!response.ok) throw new Error('model request failed');
-    const data = (await response.json()) as { choices?: Array<{ message?: { content?: string } }> };
+    const data = (await response.json().catch(() => ({}))) as {
+      choices?: Array<{ message?: { content?: string } }>;
+      code?: string;
+      hint?: string;
+      hosted?: { limit?: number };
+    };
+    syncHostedAiFromResponse(data);
+    if (!response.ok) {
+      if (data.code === HOSTED_AI_LIMIT_EXCEEDED) {
+        markHostedAiExhausted(data.hosted?.limit);
+        throw new Error(data.hint || '今日免登录免费 AI 对话额度已用完，请在 AI 助手中填写个人 API Key 后重试。');
+      }
+      throw new Error(data.hint || 'model request failed');
+    }
     if (modelRequest !== controller) return;
     modelSounds.value = readModelSounds(data.choices?.[0]?.message?.content ?? '', text);
     const highlighted = [...sourceHtml.value.matchAll(/data-inferred="true"/g)].length;
@@ -1568,8 +1636,13 @@ async function analyzeSourceSounds(): Promise<void> {
     sourceMessage.value = highlighted
       ? `AI 分析标出 ${highlighted} 处发音，点击标记可试听。`
       : 'AI 未添加新标注。原文中可识别的音标仍可试听。';
-  } catch {
-    if (!controller.signal.aborted) sourceMessage.value = 'AI 分析请求失败，请检查助手模型配置后重试。';
+  } catch (err) {
+    if (!controller.signal.aborted) {
+      sourceMessage.value =
+        err instanceof Error && err.message && err.message !== 'model request failed'
+          ? err.message
+          : 'AI 分析请求失败，请检查助手模型配置后重试。';
+    }
   } finally {
     if (modelRequest === controller) {
       modelBusy.value = false;
@@ -1620,18 +1693,11 @@ onMounted(() => {
   window.addEventListener('keydown', onWindowKeydown);
   window.addEventListener('mouseup', onWindowReaderMouseup);
   void handleOAuthStartupCheck();
-  if (!hasZhihuCredential.value) {
-    applyShowcaseFallback();
-    showSearchList.value = false;
-    void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
-    if (__APP_STATIC_WEB__) return;
-  }
-  const today = new Date();
-  const day = Date.UTC(today.getFullYear(), today.getMonth(), today.getDate()) / 86400000;
-  const dailyKeywords = ZHIHU_EXPLORE_KEYWORD_POOL.filter(
-    (word) => !hasBlockedKeyword(word, preferences.value.keywords.blocked),
-  );
-  if (dailyKeywords.length) void runZhihuSearch(dailyKeywords[(day * 17) % dailyKeywords.length], true);
+  void refreshHostedAiStatus();
+  // Always display the curated local phonetic showcase by default without overwriting it with a live Zhihu search.
+  applyShowcaseFallback();
+  showSearchList.value = false;
+  void pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
 });
 
 onBeforeUnmount(() => {
@@ -1677,6 +1743,16 @@ defineExpose({
         >
           <IconSvg name="user" :size="11" />
           <span>知乎登录</span>
+        </button>
+        <button
+          v-if="!oauthStatus?.authorized"
+          type="button"
+          class="btn sm"
+          data-zhihu-demo="guest"
+          title="免登录直接体验内置示例、托管知乎检索与 DeepSeek 伴读"
+          @click="enterGuestDemoMode"
+        >
+          <span>免登录体验 Demo</span>
         </button>
         <button
           v-else
@@ -1980,6 +2056,20 @@ defineExpose({
           <span>余 {{ q.remaining }} / {{ q.limit }}</span>
         </div>
       </div>
+      <div v-else-if="hasHostedOverview && !accessSecret.trim()" class="quota-box">
+        <div v-if="hostedZhihuInfo.searchAvailable" class="quota-row mono">
+          <span class="quota-name">免登录知乎检索（本机 IP 今日）</span>
+          <span>余 {{ hostedZhihuInfo.searchRemaining }} / {{ hostedZhihuInfo.searchLimit }}</span>
+        </div>
+        <div v-if="hostedZhihuInfo.zhidaAvailable" class="quota-row mono">
+          <span class="quota-name">免登录知乎直答（本机 IP 今日）</span>
+          <span>余 {{ hostedZhihuInfo.zhidaRemaining }} / {{ hostedZhihuInfo.zhidaLimit }}</span>
+        </div>
+        <div v-if="hostedAiStatus.available" class="quota-row mono">
+          <span class="quota-name">默认 {{ hostedAiStatus.providerName }} 对话（本机 IP 今日）</span>
+          <span>余 {{ hostedAiStatus.remaining }} / {{ hostedAiStatus.limit }}</span>
+        </div>
+      </div>
       <p v-else-if="quotaError" class="author-pref-note quota-error" role="status">{{ quotaError }}</p>
 
       <div class="oauth-connect-row">
@@ -1995,15 +2085,22 @@ defineExpose({
             }}
           </span>
         </div>
-        <button
-          v-if="!oauthStatus?.authorized"
-          type="button"
-          class="btn sm primary"
-          style="flex: none"
-          @click="startZhihuOAuthLogin"
-        >
-          知乎登录
-        </button>
+        <div v-if="!oauthStatus?.authorized" class="oauth-connect-actions">
+          <button
+            type="button"
+            class="btn sm primary"
+            @click="startZhihuOAuthLogin"
+          >
+            知乎登录
+          </button>
+          <button
+            type="button"
+            class="btn sm"
+            @click="enterGuestDemoMode"
+          >
+            免登录体验 Demo
+          </button>
+        </div>
         <button
           v-else
           type="button"
@@ -2218,17 +2315,24 @@ defineExpose({
           <div v-if="isCuratedSample" class="curated-sample-banner">
             <span class="curated-sample-lead">
               <IconSvg name="info" :size="12" />
-              <span>内置示例文章 · 方框音标可点击听音，文末裸音标（如 tɕʰy̯ɛn³⁵）从左到右拖选松手即可变按钮播放</span>
+              <span>内置默认示例 · 方框音标可点击听音，文末裸音标（如 tɕʰy̯ɛn³⁵）从左到右拖选松手即可变按钮播放</span>
             </span>
-            <button
-              v-if="!oauthStatus?.authorized"
-              type="button"
-              class="btn xs primary"
-              style="flex: none"
-              @click="startZhihuOAuthLogin"
-            >
-              知乎登录
-            </button>
+            <div v-if="!oauthStatus?.authorized" class="curated-banner-actions">
+              <button
+                type="button"
+                class="btn xs primary"
+                @click="startZhihuOAuthLogin"
+              >
+                知乎登录
+              </button>
+              <button
+                type="button"
+                class="btn xs"
+                @click="enterGuestDemoMode"
+              >
+                免登录体验 Demo
+              </button>
+            </div>
           </div>
           <div class="q-title selectable">
             {{
@@ -3117,6 +3221,7 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 5px 8px;
   border-radius: var(--r-ctrl);
@@ -3125,6 +3230,15 @@ defineExpose({
   color: var(--text);
   font-size: 0.8125rem;
   line-height: 1.42;
+}
+
+.curated-banner-actions,
+.oauth-connect-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  flex: none;
 }
 
 .curated-sample-lead {

@@ -1,9 +1,14 @@
 <script setup lang="ts">
 import { publicAssetUrl } from '@/utils/asset-url';
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import ModelConnection from '@/components/ai/ModelConnection.vue';
 import { renderMarkdown } from '@/components/ai/markdown-render';
+import {
+  HOSTED_AI_LIMIT_EXCEEDED,
+  hostedAiStatus,
+  refreshHostedAiStatus,
+} from '@/data/hosted-ai';
 import { renderChatMath } from './explore-math';
 import { enhanceChatRichHtml } from './zhihu-content';
 import type { ZhihuPreferences } from './zhihu-author-preferences';
@@ -12,6 +17,7 @@ import { KANSHAN_ASSETS, KANSHAN_QUIPS } from './cases';
 import * as session from './session';
 import type { KanshanMood } from './session';
 import {
+  KanshanApiError,
   runKanshanChatTurn,
   type KanshanExploreSnapshot,
   type KanshanUiMessage,
@@ -35,22 +41,53 @@ const wb = useWorkbenchStore();
 const llmConfigured = computed(() =>
   Boolean(wb.aiToolsApiKey.value.trim() && wb.aiToolsBaseUrl.value.trim() && wb.aiToolsModel.value.trim()),
 );
+const hostedLlmReady = computed(() =>
+  hostedAiStatus.value.available && hostedAiStatus.value.remaining > 0,
+);
+const hostedLlmExhausted = computed(() =>
+  hostedAiStatus.value.available && hostedAiStatus.value.remaining <= 0,
+);
+const llmReady = computed(() => llmConfigured.value || hostedLlmReady.value);
 
 const configOpen = ref(false);
-const configMode = ref<'llm' | 'zhida'>(__APP_STATIC_WEB__ ? 'zhida' : 'llm');
-const preferredBackend = ref<'llm' | 'zhida'>(__APP_STATIC_WEB__ ? 'zhida' : 'llm');
+const configMode = ref<'llm' | 'zhida'>('llm');
+const preferredBackend = ref<'llm' | 'zhida'>('llm');
 const heroCompact = ref(false);
 const attachZhidaContext = ref(true);
 
 const hasSecret = computed(() => Boolean(session.accessSecret.value.trim()));
+const hostedZhidaReady = computed(() =>
+  session.hostedZhihuQuota.value.zhidaAvailable && session.hostedZhihuQuota.value.zhidaRemaining > 0,
+);
+const hostedZhidaExhausted = computed(() =>
+  session.hostedZhihuQuota.value.zhidaAvailable && session.hostedZhihuQuota.value.zhidaRemaining <= 0,
+);
+const zhidaReady = computed(() => hasSecret.value || hostedZhidaReady.value);
+
 const effectiveBackend = computed<'llm' | 'zhida'>(() => {
-  if (preferredBackend.value === 'zhida' && hasSecret.value) return 'zhida';
-  if (preferredBackend.value === 'llm' && llmConfigured.value) return 'llm';
-  if (hasSecret.value) return 'zhida';
-  return __APP_STATIC_WEB__ ? 'zhida' : 'llm';
+  if (preferredBackend.value === 'zhida' && zhidaReady.value) return 'zhida';
+  if (preferredBackend.value === 'llm' && llmReady.value) return 'llm';
+  if (llmReady.value) return 'llm';
+  if (zhidaReady.value) return 'zhida';
+  return preferredBackend.value;
 });
-const isZhidaActive = computed(() => effectiveBackend.value === 'zhida');
-const configured = computed(() => llmConfigured.value || hasSecret.value);
+const isZhidaActive = computed(() => effectiveBackend.value === 'zhida' && zhidaReady.value);
+const usingHostedLlm = computed(() => !isZhidaActive.value && !llmConfigured.value && hostedLlmReady.value);
+const usingHostedZhida = computed(() => isZhidaActive.value && !hasSecret.value && hostedZhidaReady.value);
+const configured = computed(() => llmReady.value || zhidaReady.value);
+
+const statusButtonLabel = computed(() => {
+  if (isZhidaActive.value) {
+    return usingHostedZhida.value
+      ? `知乎直答 · 剩 ${session.hostedZhihuQuota.value.zhidaRemaining}/${session.hostedZhihuQuota.value.zhidaLimit}`
+      : '已连知乎直答';
+  }
+  if (llmConfigured.value) return '已连模型';
+  if (usingHostedLlm.value) {
+    return `${hostedAiStatus.value.providerName} · 剩 ${hostedAiStatus.value.remaining}/${hostedAiStatus.value.limit}`;
+  }
+  return '配置 API';
+});
 
 const zhidaSecretDraft = ref(session.accessSecret.value);
 const zhidaConfigError = ref('');
@@ -80,17 +117,17 @@ const zhidaStarterPrompts = [
 
 const OFFLINE_DEMO_ANSWERS: Record<string, string> = {
   [zhidaStarterPrompts[0]]:
-    '以默认的跨语言对照为例：汉语「算」`[swan⁵¹]` 的核元音靠近央低不圆唇 `[a]`，声道开口度集中在口腔中部、`F1` 偏高且鼻韵尾 `[n]` 前保持强降调 `[⁵¹]`；英语 `swan` `[swɒn]` 则使用后低圆唇元音 `[ɒ]`，伴随圆唇突度（`LP`）增大与舌根微后缩，整体 `F2` 显著降低，听感更浑厚。\n\n左栏正文或下方芯片里的 `[swan⁵¹]`、`[swɒn]` 与 `[a]` 都可以直接左键点击试听，右键点击可设为对比音 B。\n\n> 当前处于免凭据演示模式；在右上角「配置 API」填入知乎开放平台 Access Secret 或大模型 API Key，即可实时追问知乎直答。',
+    '以默认的跨语言对照为例：普通话「算」`[swan⁵¹]` 的核元音为偏前低不圆唇元音 `[a]`，下颌与口腔开口度较大、`F1` 较高，整体读全降调 `51`（去声）；英式英语（RP）`swan` `[swɒn]` 则使用后低圆唇元音 `[ɒ]`，伴随舌体后缩与唇突度（`LP`）增大，第二共振峰 `F2` 显著降低，听感更低沉圆润。\n\n左栏正文或下方芯片里的 `[swan⁵¹]`、`[swɒn]` 与 `[a]` 都可以直接左键点击试听，右键点击可设为对比音 B。\n\n> 当前处于离线科普示例模式；访问官网托管版可直接免登录使用 DeepSeek / 知乎直答，或在右上角「配置 API」填入个人密钥。',
   [zhidaStarterPrompts[1]]:
-    '汉语学习者最常见的两个偏误点：一是用普通话的前响复元音 `[swan]` 直接替代英语圆唇后低元音 `[swɒn]`，导致圆唇度和舌背收缩不足；二是把粤语清边擦音 `[ɬ]`（如「三」`[ɬaːm⁵⁵]`）误读成普通话齿龈擦音 `[s]`，区别在于舌中线须抵住上齿龈、气流从舌两侧溢出。\n\n点击 `[ɬ]` 与 `[s]` 可立刻在中央 3D 声道对比两者在横截面积与舌尖接触上的差异。\n\n> 配置个人 Access Secret 后，刘看山会自动检索知乎上的实际语音学讨论并补充参考来源。',
+    '汉语母语者常见的两个发音偏误：一是用普通话不圆唇低元音 `[a]`（如 `[swan⁵¹]`）替代英式英语后低圆唇元音 `[ɒ]`（如 `[swɒn]`），导致圆唇度与舌体后缩不足；二是听辨部分粤语方言（如桂南白话或四邑片口音）中的清齿龈边擦音 `[ɬ]`（如「三」`[ɬaːm⁵⁵]`）时，容易用清齿龈擦音 `[s]` 替代，二者区别在于 `[ɬ]` 须由舌尖/舌叶中线抵住齿龈，气流从舌体两侧溢出。\n\n点击 `[ɬ]` 与 `[s]` 可立刻在中央 3D 声道对比两者在横截面积与舌尖接触上的差异。\n\n> 连接默认 DeepSeek 或知乎直答后，刘看山会自动检索知乎上的语音学讨论并补充参考来源。',
   [zhidaStarterPrompts[2]]:
-    '入门理解发声生理与共振峰可以从三条主线切入：\n1. **源—滤器耦合**：声带周期振动的基频 `F0`（对比模态 `[a]`、假声 `{F a F}` 与嘎裂 `{C a C}`）与口腔声道截面积曲线共同决定音色。\n2. **共振峰几何意义**：第一共振峰 `F1` 主要受下颌开度与舌位高低反向调制；`F2` 主要反映舌前/后伸展与圆唇长度延伸。\n3. **鼻音与边音耦合**：软腭下垂（`VO` 参数）会引入鼻腔反共振零点，可直接在中间声道调参滑块拖拽体验。\n\n> 配置 API Key 或知乎 Access Secret 后，可以继续让刘看山联动本地模型与知乎知识库检索文献。',
+    '入门理解发声生理与共振峰可以从三条主线切入：\n1. **声源—滤波器理论**：声带周期振动的基频 `F0`（对比常态发声 `[a]`、假声 `{F a F}` 与嘎裂声 `{C a C}`）与声道截面积函数的声学传递特性共同决定元音音色。\n2. **共振峰的发音生理对应**：第一共振峰 `F1` 与舌位高低（下颌开度）呈负相关，开口度越大 `F1` 越高；第二共振峰 `F2` 主要受舌位前后与圆唇唇道延长调制。\n3. **鼻音耦合与反共振**：软腭下垂（腭咽开启，`VO` 参数）会接通鼻腔旁路并引入反共振零点，可直接在中间声道调参滑块拖拽体验。\n\n> 配置 API Key 或接入官网免费托管后，可以继续让刘看山联动知乎讨论与实时声道参数答疑。',
   '检索知乎上关于当前音的讨论，并结合声道构型讲讲发音要领':
-    '以当前「算 vs swan」为例：汉语 `[swan⁵¹]` 唇部只在介音 `[w]` 处短暂收圆随后迅速展开；英语 `[swɒn]` 则持续保留较小的唇距（`LD`）与舌后缩（`TBX/TBY`）。你可以点击中间的「重叠对照」或「双音对照」直观对比声道轮廓。\n\n> 若需实时调用知乎检索和工具联动，请在右上角「配置 API」填入 API Key 或知乎 Access Secret。',
+    '以当前「算 vs swan」为例：普通话 `[swan⁵¹]` 仅在介音 `[w]` 处短暂圆唇，进入核元音 `[a]` 后迅速展唇；英式英语 `[swɒn]` 则持续保持较小的唇距（`LD`）、较大的唇突度（`LP`）与舌体后缩（`TBX/TBY`）。你可以点击中间的「重叠对照」或「双音对照」直观观察声道轮廓。\n\n> 若需实时检索知乎讨论与工具联动，可在右上角「配置 API」接入 DeepSeek、个人 API Key 或知乎直答。',
   '对比当前音 A 与音 B 的舌位、唇形和共振峰差异':
-    '音 A `[swan⁵¹]` 舌体相对居中偏前，`F2` 较高，音色清亮；音 B `[swɒn]` 舌体后缩、下颌开度略降且持续圆唇，`F1/F2` 同步下移。点击中央的「过渡演示」可以听辨中间连续统变化。\n\n> 配置 API Key 或知乎 Access Secret 后，刘看山会结合你当前选中的任意音标实时计算参数差异并解答。',
+    '音 A `[swan⁵¹]` 核元音舌位偏前低且不圆唇，`F2` 较高；音 B `[swɒn]` 舌体后缩且持续圆唇，`F2` 显著下移。点击中央的「过渡演示」可以听辨两个构型之间的连续统过渡。\n\n> 连接模型后，刘看山会结合你当前选中的任意音标实时计算参数差异并解答。',
   '查查本地项目知识库里 VTL 2.4 与 Tract2Vox-Lite 是怎么协同工作的':
-    '在 VoxFigura 中，VocalTractLab 2.4（`JD2` 解剖几何）负责提供精确的 19 维生理构型与截面传递函数解释；神经声学前端与 `Tract2Vox-Lite`（`V5-Hybrid-TD-FIR`）则在同构的 M33 物理控制空间内执行高保真 24 kHz 神经合成与时域混合激励滤波，实现「同一组声道动作既可纯物理发声、也可神经拟真合成」的双模同源。\n\n> 当前为离线示例回复；配置 API Key 后可检索完整技术文档与实时工程上下文。',
+    '在 VoxFigura 中，VocalTractLab 2.4（`JD2` 解剖几何）负责提供精确的 19 维生理构型与截面传递函数解释；神经声学前端与 `Tract2Vox-Lite`（`V5-Hybrid-TD-FIR`）则在同构的 M33 物理控制空间内执行高保真 24 kHz 神经合成与时域混合激励滤波，实现「同一组声道动作既可纯物理发声、也可神经拟真合成」的双模同源。\n\n> 当前为离线示例回复；连接模型后可检索完整技术文档与实时工程上下文。',
 };
 
 const MOOD_CYCLE: KanshanMood[] = ['idle', 'greet', 'sway', 'computer', 'dribble', 'sleepy'];
@@ -191,11 +228,22 @@ function saveZhidaSecret(): void {
   wb.pushToast('已配置知乎开放平台 Access Secret，刘看山将通过知乎直答回复', 'success');
 }
 
+function useHostedZhidaMode(): void {
+  if (!hostedZhidaReady.value) return;
+  zhidaConfigError.value = '';
+  preferredBackend.value = 'zhida';
+  configOpen.value = false;
+  wb.pushToast(
+    `已切换至免登录知乎直答体验（今日剩余 ${session.hostedZhihuQuota.value.zhidaRemaining}/${session.hostedZhihuQuota.value.zhidaLimit} 次）`,
+    'success',
+  );
+}
+
 function clearZhidaSecret(): void {
   zhidaSecretDraft.value = '';
   zhidaConfigError.value = '';
   session.accessSecret.value = '';
-  if (preferredBackend.value === 'zhida' && llmConfigured.value) {
+  if (preferredBackend.value === 'zhida' && llmReady.value) {
     preferredBackend.value = 'llm';
   }
   wb.pushToast('已清除当前会话的知乎 Access Secret', 'info');
@@ -228,13 +276,23 @@ async function askZhida(history: KanshanUiMessage[], question: string, signal: A
   const enriched = attachZhidaContext.value ? buildZhidaContextPrefix() + question : question;
   const response = await fetch(publicAssetUrl('/api/zhihu/zhida'), {
     method: 'POST',
+    credentials: 'same-origin',
     headers: { 'Content-Type': 'application/json', ...session.getZhihuHeaders() },
     body: JSON.stringify({ messages: [...turns, { role: 'user', content: enriched }] }),
     signal: AbortSignal.any([signal, AbortSignal.timeout(95000)]),
   });
-  const data = await response.json();
-  if (!response.ok || typeof data.reply !== 'string') throw new Error(data.hint || '知乎直答未返回回答。');
-  return { reply: data.reply as string, sources: ['知乎直答'], continuation: undefined };
+  const data = (await response.json().catch(() => ({}))) as {
+    reply?: string;
+    hint?: string;
+    code?: string;
+    limit?: number;
+    _hostedQuota?: unknown;
+  };
+  session.applyHostedZhihuQuotaFromPayload(data);
+  if (!response.ok || typeof data.reply !== 'string') {
+    throw new KanshanApiError(data.hint || '知乎直答未返回回答。', data.code);
+  }
+  return { reply: data.reply, sources: ['知乎直答'], continuation: undefined };
 }
 
 async function sendQuestion(overrideText?: string): Promise<void> {
@@ -260,11 +318,18 @@ async function sendQuestion(overrideText?: string): Promise<void> {
     }
     openModelConfig();
     if (!overrideText) askInput.value = q;
-    wb.pushToast('请先在此配置模型 API Key 或知乎 Access Secret，即可与刘看山对话', 'info', 2600);
+    wb.pushToast(
+      hostedLlmExhausted.value
+        ? `今日免登录免费 AI 对话额度（${hostedAiStatus.value.limit} 次/日）已用完，请填写个人 API Key 继续对话`
+        : '请先在此配置模型 API Key 或知乎 Access Secret，即可与刘看山对话',
+      'info',
+      3000,
+    );
     return;
   }
 
   const useZhida = isZhidaActive.value;
+  const useHostedDefaultLlm = usingHostedLlm.value;
   configOpen.value = false;
   if (messages.value.length === 0) {
     heroCompact.value = true;
@@ -280,7 +345,11 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   activeAbort = ctrl;
   chatBusy.value = true;
   toolSteps.value = [];
-  chatStage.value = useZhida ? '刘看山正在通过知乎直答回答…' : '刘看山正在回答…';
+  chatStage.value = useZhida
+    ? '刘看山正在通过知乎直答回答…'
+    : useHostedDefaultLlm
+      ? `刘看山正在通过 ${hostedAiStatus.value.providerName} 回答…`
+      : '刘看山正在回答…';
   session.exploreKanshanMood.value = 'computer';
   void scrollFeedToBottom();
 
@@ -290,9 +359,10 @@ async function sendQuestion(overrideText?: string): Promise<void> {
       : await runKanshanChatTurn({
           history: priorHistory,
           userText: q,
-          apiKey: wb.aiToolsApiKey.value.trim(),
-          baseUrl: wb.aiToolsBaseUrl.value.trim(),
-          model: wb.aiToolsModel.value.trim(),
+          apiKey: useHostedDefaultLlm ? '' : wb.aiToolsApiKey.value.trim(),
+          baseUrl: useHostedDefaultLlm ? '' : wb.aiToolsBaseUrl.value.trim(),
+          model: useHostedDefaultLlm ? hostedAiStatus.value.model : wb.aiToolsModel.value.trim(),
+          useHostedDefault: useHostedDefaultLlm,
           getSnapshot: props.getExploreSnapshot,
           getZhihuHeaders: () => session.getZhihuHeaders(),
           getPreferences: props.getPreferences,
@@ -318,6 +388,17 @@ async function sendQuestion(overrideText?: string): Promise<void> {
   } catch (err) {
     if (ctrl.signal.aborted) return;
     const errMsg = err instanceof Error ? err.message : '刘看山请求失败，请检查连接。';
+    if (err instanceof KanshanApiError) {
+      if (err.code === HOSTED_AI_LIMIT_EXCEEDED) {
+        configMode.value = 'llm';
+        configOpen.value = true;
+        wb.pushToast(errMsg, 'warning', 4200);
+      } else if (err.code === session.HOSTED_ZHIHU_ZHIDA_LIMIT) {
+        configMode.value = 'zhida';
+        configOpen.value = true;
+        wb.pushToast(errMsg, 'warning', 4200);
+      }
+    }
     messages.value.push({
       id: `e_${msgSeq++}`,
       role: 'assistant',
@@ -393,6 +474,10 @@ watch(configured, (ok) => {
   }
 });
 
+onMounted(() => {
+  void refreshHostedAiStatus();
+});
+
 onBeforeUnmount(() => {
   activeAbort?.abort();
   if (bounceTimer !== null) {
@@ -415,6 +500,7 @@ defineExpose({ openModelConfig, ask });
       <div class="kanshan-bar-heading">
         <strong>刘看山</strong>
         <span v-if="isZhidaActive" class="kanshan-mode-tag">知乎直答</span>
+        <span v-else-if="usingHostedLlm" class="kanshan-mode-tag">{{ hostedAiStatus.providerName }}</span>
       </div>
       <div class="chat-bar-right">
         <button
@@ -433,7 +519,7 @@ defineExpose({ openModelConfig, ask });
           @click="toggleConfigPopover"
         >
           <i :class="configured ? 'dot-ok' : 'dot-warn'" style="margin-right: 4px" />
-          <span>{{ isZhidaActive ? '已连知乎直答' : llmConfigured ? '已连模型' : '配置 API' }}</span>
+          <span>{{ statusButtonLabel }}</span>
         </button>
       </div>
     </div>
@@ -455,6 +541,16 @@ defineExpose({ openModelConfig, ask });
         </template>
         <template #external-panel>
           <form class="zhida-config-form" @submit.prevent="saveZhidaSecret">
+            <div v-if="hostedZhidaReady && !hasSecret" class="zhida-hosted-box" role="status">
+              <p class="zhida-config-note">
+                官网托管已开启免登录知乎直答体验，今日剩余
+                <strong>{{ session.hostedZhihuQuota.value.zhidaRemaining }} / {{ session.hostedZhihuQuota.value.zhidaLimit }}</strong> 次。
+              </p>
+              <button class="btn sm primary" type="button" @click="useHostedZhidaMode">使用免登录知乎直答</button>
+            </div>
+            <p v-else-if="hostedZhidaExhausted && !hasSecret" class="zhida-config-error" role="status">
+              今日免登录知乎直答额度（{{ session.hostedZhihuQuota.value.zhidaLimit }} 次/日）已用完，请填写下方个人 Access Secret 或切回 DeepSeek 继续对话。
+            </p>
             <label>
               <span>知乎开放平台 Access Secret</span>
               <input
@@ -463,11 +559,11 @@ defineExpose({ openModelConfig, ask });
                 type="password"
                 autocomplete="off"
                 spellcheck="false"
-                placeholder="填写知乎开放平台个人 Access Secret"
+                placeholder="填写知乎开放平台个人 Access Secret（超出免费额度或自用）"
               />
             </label>
             <p class="muted zhida-config-note">
-              填写个人 Access Secret 后，刘看山即可直接使用「知乎直答」接口回答（凭据同步用于左侧知乎检索与正文授权，仅留存当前会话内存）。
+              填写个人 Access Secret 后，刘看山将使用您本人的「知乎直答」额度回答（凭据同步用于左侧知乎检索与正文授权，仅留存当前会话内存）。
             </p>
             <p v-if="zhidaConfigError" class="zhida-config-error" role="alert">{{ zhidaConfigError }}</p>
             <div class="zhida-config-actions">
@@ -554,8 +650,12 @@ defineExpose({ openModelConfig, ask });
           <p class="muted">
             {{
               isZhidaActive
-                ? '刘看山当前使用个人知乎直答额度回答，回复中的 [IPA] 和知乎链接可直接联动左中两栏。'
-                : '可以问当前发音，也可以查询知乎讨论和项目资料；回答中的 [IPA] 与知乎链接可直接联动。'
+                ? usingHostedZhida
+                  ? `刘看山当前使用官网免登录知乎直答体验（今日剩余 ${session.hostedZhihuQuota.value.zhidaRemaining}/${session.hostedZhihuQuota.value.zhidaLimit} 次），回复中的 [IPA] 和知乎链接可直接联动左中两栏。`
+                  : '刘看山当前使用个人知乎直答额度回答，回复中的 [IPA] 和知乎链接可直接联动左中两栏。'
+                : usingHostedLlm
+                  ? `刘看山默认已连接 ${hostedAiStatus.providerName} 免登录免费体验（今日剩余 ${hostedAiStatus.remaining}/${hostedAiStatus.limit} 次），可直接查询知乎讨论与当前声道构型；超出后可点右上角填写个人 API Key 或切至知乎直答。`
+                  : '可以问当前发音，也可以查询知乎讨论和项目资料；回答中的 [IPA] 与知乎链接可直接联动。'
             }}
           </p>
           <div class="starter-list">
@@ -641,7 +741,9 @@ defineExpose({ openModelConfig, ask });
             ? '向刘看山提问（当前使用知乎直答；回车发送，Shift+回车换行）…'
             : llmConfigured
               ? '向刘看山提问（回车发送，Shift+回车换行；可查知乎与本地知识库）…'
-              : '先点击上方「配置 API」（支持 OpenAI / DeepSeek / 知乎直答），即可在此与刘看山直接对话…'
+              : usingHostedLlm
+                ? `向刘看山提问（默认 ${hostedAiStatus.providerName} 免登录体验，今日剩余 ${hostedAiStatus.remaining}/${hostedAiStatus.limit} 次；回车发送）…`
+                : '先点击上方「配置 API」（支持 DeepSeek / OpenAI / 知乎直答），即可在此与刘看山直接对话…'
         "
         @keydown="onInputKeydown"
       />
@@ -1204,6 +1306,17 @@ defineExpose({ openModelConfig, ask });
   gap: 6px;
   align-items: end;
   flex: none;
+}
+
+.zhida-hosted-box {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding: 8px 10px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) solid var(--panel-border);
+  background: color-mix(in srgb, var(--selected) 52%, var(--panel));
 }
 
 .kanshan-textarea {

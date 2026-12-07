@@ -22,7 +22,7 @@ describe('ExploreZhihu pre-login default showcase, VoQS parsing & showcase expan
     const demo = CURATED_ZHIHU_SHOWCASE[0];
     expect(demo).toBeDefined();
     expect(demo.id).toBe(CURATED_NARROW_IPA_DEMO_ID);
-    expect(demo.summary).toContain('未登录默认示例');
+    expect(demo.summary).toContain('内置默认示例');
 
     const detected = findSourceSounds(demo.summary);
     const detectedTokens = detected.map((s) => s.ipa);

@@ -74,6 +74,7 @@ OFFICIAL_ONNX_SLOTS = frozenset({
 })
 ALLOWED_SERVER_FILES = frozenset({
     "server/card-encoding.mjs",
+    "server/hosted-quota.mjs",
     "server/portable.mjs",
     "server/portable-cache.mjs",
     "server/proxy.mjs",

@@ -19,5 +19,6 @@ export const EditionCardModal = defineAsyncComponent(() => import('@/components/
 export const EditionCardHeaderAction = defineAsyncComponent(() => import('@/components/phonetic-card/CardHeaderButton.vue'));
 export { brandedCard as cardOptions } from './hackathon/branded-card';
 export const editionReferences: MethodReference[] = [];
+export const hostedAiFallbackPaths: { status: string; chat: string } | null = null;
 
 export const exploreMark = '';

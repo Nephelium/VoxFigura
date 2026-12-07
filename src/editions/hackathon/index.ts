@@ -43,4 +43,9 @@ export const editionReferences: MethodReference[] = [
   },
 ];
 
+export const hostedAiFallbackPaths: { status: string; chat: string } | null = {
+  status: '/api/zhihu/ai-status',
+  chat: '/api/zhihu/ai-chat',
+};
+
 export { default as exploreMark } from './assets/zhihu-mark.png';

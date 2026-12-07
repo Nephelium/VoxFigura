@@ -3,6 +3,11 @@ import { handleCardRequest } from './card-encoding.mjs';
 import { handleRepoRead, handleRepoSearch } from './repo-knowledge.mjs';
 import { canReuseLocalZhihu, readLocalZhihu } from './zhihu-cli.mjs';
 import { getOAuthToken, handleZhihuOAuthRequest } from './zhihu-oauth.mjs';
+import {
+  readHostedZhihuLimits,
+  reserveHostedQuota,
+  resolveClientIp,
+} from './hosted-quota.mjs';
 
 import { applyZhihuAuthorDefaults, readZhihuAuthorDefaults } from './zhihu-author-defaults.mjs';
 import { readZhihuAuthorIdentity, zhihuProfileUrl } from '../src/editions/hackathon/zhihu-author-identity.mjs';
@@ -146,7 +151,36 @@ async function fetchZhihuJson(pathWithQuery, secret, signal, oauthToken = '') {
   }
 }
 
-async function handleZhihuSearch(req, res, urlObj) {
+function reserveHostedZhihuSearch(req, isByok, secret, opts) {
+  if (isByok || !secret) return { ok: true, reservation: null };
+  const limits = readHostedZhihuLimits();
+  const clientIp = resolveClientIp(req, opts);
+  const reservation = reserveHostedQuota('zhihu_search', clientIp, limits.searchDailyLimit);
+  if (!reservation.allowed) {
+    return {
+      ok: false,
+      payload: reservation.busy
+        ? {
+            ok: false,
+            fallback: true,
+            code: 'HOSTED_ZHIHU_BUSY',
+            message: '当前已有知乎检索正在进行，请稍候片刻重试。',
+          }
+        : {
+            ok: false,
+            fallback: true,
+            code: 'HOSTED_ZHIHU_SEARCH_LIMIT',
+            limit: reservation.limit,
+            used: reservation.used,
+            remaining: 0,
+            message: `今日免登录知乎检索额度（${limits.searchDailyLimit} 次/日）已用完，请点击右上角「连接配置」填写个人 Access Secret 继续检索。`,
+          },
+    };
+  }
+  return { ok: true, reservation };
+}
+
+async function handleZhihuSearch(req, res, urlObj, opts = {}) {
   const q = (urlObj.searchParams.get('q') || '').trim();
   const count = Math.min(10, Math.max(1, Math.trunc(Number(urlObj.searchParams.get('count'))) || 10));
   if (!q || q.length > 320 || /[\u0000-\u001f\u007f]/u.test(q)) {
@@ -154,23 +188,41 @@ async function handleZhihuSearch(req, res, urlObj) {
   }
   const { secret, isByok } = resolveZhihuSecret(req);
   if (!secret && !canReuseLocalZhihu(req)) return sendJson(res, 200, { ok: false, code: 'NO_SECRET' });
+  const gate = reserveHostedZhihuSearch(req, isByok, secret, opts);
+  if (!gate.ok) return sendJson(res, 200, gate.payload);
+  const { reservation } = gate;
   const signal = createRequestAbort(res);
-  const preferences = await readZhihuAuthorDefaults();
-  if (signal.aborted || res.destroyed) return;
-  const cacheKey = `search:${secret ? 'server' : 'cli'}:${q}:${count}`;
-  if (!isByok) {
-    const cached = cacheGet(cacheKey);
-    if (cached) return sendJson(res, 200, { ...applyZhihuAuthorDefaults(cached, preferences), cached: true });
+  try {
+    const preferences = await readZhihuAuthorDefaults();
+    if (signal.aborted || res.destroyed) return;
+    const cacheKey = `search:${secret ? 'server' : 'cli'}:${q}:${count}`;
+    if (!isByok) {
+      const cached = cacheGet(cacheKey);
+      if (cached) {
+        const quota = reservation ? reservation.commit() : null;
+        return sendJson(res, 200, {
+          ...applyZhihuAuthorDefaults(cached, preferences),
+          cached: true,
+          ...(quota ? { _hostedQuota: { kind: 'zhihu_search', ...quota } } : {}),
+        });
+      }
+    }
+    const apiPath = `/api/v1/content/zhihu_search?Query=${encodeURIComponent(q)}&Count=${count}`;
+    const result = secret
+      ? await fetchZhihuJson(apiPath, secret, signal)
+      : await readLocalZhihu(req, 'search', q, count, signal);
+    if (signal.aborted || res.destroyed) return;
+    if (result.ok && !isByok) {
+      cacheSet(cacheKey, result, 5 * 60 * 1000);
+    }
+    const quota = result.ok && reservation ? reservation.commit() : null;
+    return sendJson(res, 200, {
+      ...applyZhihuAuthorDefaults(result, preferences),
+      ...(quota ? { _hostedQuota: { kind: 'zhihu_search', ...quota } } : {}),
+    });
+  } finally {
+    reservation?.release();
   }
-  const apiPath = `/api/v1/content/zhihu_search?Query=${encodeURIComponent(q)}&Count=${count}`;
-  const result = secret
-    ? await fetchZhihuJson(apiPath, secret, signal)
-    : await readLocalZhihu(req, 'search', q, count, signal);
-  if (signal.aborted || res.destroyed) return;
-  if (result.ok && !isByok) {
-    cacheSet(cacheKey, result, 5 * 60 * 1000);
-  }
-  return sendJson(res, 200, applyZhihuAuthorDefaults(result, preferences));
 }
 
 async function handleZhihuProfile(res, urlObj) {
@@ -210,7 +262,7 @@ async function handleZhihuProfile(res, urlObj) {
   if (!signal.aborted && !res.destroyed) return sendJson(res, 200, { ok: false, code: 'PROFILE_UNAVAILABLE' });
 }
 
-async function handleZhihuRandom(req, res) {
+async function handleZhihuRandom(req, res, opts = {}) {
   let personal = {};
   if (req.method === 'POST') {
     try {
@@ -229,63 +281,91 @@ async function handleZhihuRandom(req, res) {
   if (!candidates.length) return sendJson(res, 200, { ok: false, code: 'NO_RANDOM_KEYWORDS' });
   const { secret, isByok } = resolveZhihuSecret(req);
   if (!secret && !canReuseLocalZhihu(req)) return sendJson(res, 200, { ok: false, code: 'NO_SECRET' });
+  const gate = reserveHostedZhihuSearch(req, isByok, secret, opts);
+  if (!gate.ok) return sendJson(res, 200, { ...gate.payload, items: [] });
+  const { reservation } = gate;
   const signal = createRequestAbort(res);
-  const preferences = await readZhihuAuthorDefaults();
-  if (signal.aborted || res.destroyed) return;
-
-  for (const kw of candidates) {
+  try {
+    const preferences = await readZhihuAuthorDefaults();
     if (signal.aborted || res.destroyed) return;
-    const cacheKey = `search:${secret ? 'server' : 'cli'}:${kw}:10`;
-    let result = !isByok ? cacheGet(cacheKey) : null;
-    if (!result) {
-      const apiPath = `/api/v1/content/zhihu_search?Query=${encodeURIComponent(kw)}&Count=10`;
-      result = secret
-        ? await fetchZhihuJson(apiPath, secret, signal)
-        : await readLocalZhihu(req, 'search', kw, 10, signal);
+
+    for (const kw of candidates) {
       if (signal.aborted || res.destroyed) return;
-      if (result.ok && !isByok) {
-        cacheSet(cacheKey, result, 10 * 60 * 1000);
+      const cacheKey = `search:${secret ? 'server' : 'cli'}:${kw}:10`;
+      let result = !isByok ? cacheGet(cacheKey) : null;
+      if (!result) {
+        const apiPath = `/api/v1/content/zhihu_search?Query=${encodeURIComponent(kw)}&Count=10`;
+        result = secret
+          ? await fetchZhihuJson(apiPath, secret, signal)
+          : await readLocalZhihu(req, 'search', kw, 10, signal);
+        if (signal.aborted || res.destroyed) return;
+        if (result.ok && !isByok) {
+          cacheSet(cacheKey, result, 10 * 60 * 1000);
+        }
+      }
+      if (result.ok) {
+        const ranked = applyZhihuAuthorDefaults(result, preferences, { random: true, personal: personal.authors });
+        const items = ranked.items.filter(item => !hasBlockedKeyword(zhihuSearchText(item.Title), blocked) &&
+          !hasBlockedKeyword(zhihuSearchText(item.ContentText ?? item.Summary), blocked));
+        if (items.length) {
+          const quota = reservation ? reservation.commit() : null;
+          return sendJson(res, 200, {
+            ...ranked,
+            items,
+            keyword: kw,
+            ...(quota ? { _hostedQuota: { kind: 'zhihu_search', ...quota } } : {}),
+          });
+        }
+      } else if (result.fallback) {
+        return sendJson(res, 200, { ...result, keyword: kw, items: [] });
       }
     }
-    if (result.ok) {
-      const ranked = applyZhihuAuthorDefaults(result, preferences, { random: true, personal: personal.authors });
-      const items = ranked.items.filter(item => !hasBlockedKeyword(zhihuSearchText(item.Title), blocked) &&
-        !hasBlockedKeyword(zhihuSearchText(item.ContentText ?? item.Summary), blocked));
-      if (items.length) return sendJson(res, 200, { ...ranked, items, keyword: kw });
-    } else if (result.fallback) {
-      return sendJson(res, 200, { ...result, keyword: kw, items: [] });
-    }
-  }
 
-  if (!signal.aborted && !res.destroyed) {
-    return sendJson(res, 200, {
-      ok: false,
-      fallback: true,
-      code: 'NO_RANDOM_RESULTS',
-      items: [],
-      message: '随机主题暂无可用结果',
-    });
+    if (!signal.aborted && !res.destroyed) {
+      return sendJson(res, 200, {
+        ok: false,
+        fallback: true,
+        code: 'NO_RANDOM_RESULTS',
+        items: [],
+        message: '随机主题暂无可用结果',
+      });
+    }
+  } finally {
+    reservation?.release();
   }
 }
 
-async function handleZhihuHot(req, res) {
+async function handleZhihuHot(req, res, opts = {}) {
   const { secret, isByok } = resolveZhihuSecret(req);
   if (!secret && !canReuseLocalZhihu(req)) return sendJson(res, 200, { ok: false, code: 'NO_SECRET' });
+  const gate = reserveHostedZhihuSearch(req, isByok, secret, opts);
+  if (!gate.ok) return sendJson(res, 200, gate.payload);
+  const { reservation } = gate;
   const signal = createRequestAbort(res);
-  const key = `hot:${secret ? 'server' : 'cli'}`;
-  const existing = !isByok && cacheGet(key);
-  const result = existing || (secret
-    ? await fetchZhihuJson('/api/v1/content/hot_list?Limit=10', secret, signal)
-    : await readLocalZhihu(req, 'hot', null, 10, signal));
-  if (signal.aborted || res.destroyed) return;
-  if (!result.ok) return sendJson(res, 200, result);
-  if (!isByok && !existing) cacheSet(key, result, 5 * 60 * 1000);
-  const hits = result.data?.Data?.Items;
-  const items = Array.isArray(hits) ? hits.map(item => ({
-    Title: item.Title, Url: item.Url, Summary: item.Summary,
-    ContentType: String(item.Url ?? '').includes('/answer/') ? 'Answer' : String(item.Url ?? '').includes('/p/') ? 'Article' : 'Question',
-  })) : [];
-  return sendJson(res, 200, { ok: true, source: result.source, items });
+  try {
+    const key = `hot:${secret ? 'server' : 'cli'}`;
+    const existing = !isByok && cacheGet(key);
+    const result = existing || (secret
+      ? await fetchZhihuJson('/api/v1/content/hot_list?Limit=10', secret, signal)
+      : await readLocalZhihu(req, 'hot', null, 10, signal));
+    if (signal.aborted || res.destroyed) return;
+    if (!result.ok) return sendJson(res, 200, result);
+    if (!isByok && !existing) cacheSet(key, result, 5 * 60 * 1000);
+    const quota = reservation ? reservation.commit() : null;
+    const hits = result.data?.Data?.Items;
+    const items = Array.isArray(hits) ? hits.map(item => ({
+      Title: item.Title, Url: item.Url, Summary: item.Summary,
+      ContentType: String(item.Url ?? '').includes('/answer/') ? 'Answer' : String(item.Url ?? '').includes('/p/') ? 'Article' : 'Question',
+    })) : [];
+    return sendJson(res, 200, {
+      ok: true,
+      source: result.source,
+      items,
+      ...(quota ? { _hostedQuota: { kind: 'zhihu_search', ...quota } } : {}),
+    });
+  } finally {
+    reservation?.release();
+  }
 }
 
 async function handleZhihuRecommendations(req, res, urlObj) {
@@ -308,7 +388,7 @@ async function handleZhihuRecommendations(req, res, urlObj) {
   return sendJson(res, 200, result);
 }
 
-async function handleZhihuAnswers(req, res, urlObj) {
+async function handleZhihuAnswers(req, res, urlObj, opts = {}) {
   const questionUrl = (urlObj.searchParams.get('questionUrl') || '').trim();
   const offset = Math.max(0, Number(urlObj.searchParams.get('offset') || 0));
   if (questionUrl.length > 512
@@ -325,21 +405,39 @@ async function handleZhihuAnswers(req, res, urlObj) {
       message: '可在探索面板输入个人 Access Secret，或在启动服务时设置 ZHIHU_ACCESS_SECRET',
     });
   }
+  const gate = reserveHostedZhihuSearch(req, isByok, secret, opts);
+  if (!gate.ok) return sendJson(res, 200, gate.payload);
+  const { reservation } = gate;
   const signal = createRequestAbort(res);
-  const preferences = await readZhihuAuthorDefaults();
-  if (signal.aborted || res.destroyed) return;
-  const cacheKey = `ans:${questionUrl}:${offset}`;
-  if (!isByok) {
-    const cached = cacheGet(cacheKey);
-    if (cached) return sendJson(res, 200, { ...applyZhihuAuthorDefaults(cached, preferences), cached: true });
+  try {
+    const preferences = await readZhihuAuthorDefaults();
+    if (signal.aborted || res.destroyed) return;
+    const cacheKey = `ans:${questionUrl}:${offset}`;
+    if (!isByok) {
+      const cached = cacheGet(cacheKey);
+      if (cached) {
+        const quota = reservation ? reservation.commit() : null;
+        return sendJson(res, 200, {
+          ...applyZhihuAuthorDefaults(cached, preferences),
+          cached: true,
+          ...(quota ? { _hostedQuota: { kind: 'zhihu_search', ...quota } } : {}),
+        });
+      }
+    }
+    const apiPath = `/api/v1/content/question_answers?QuestionUrl=${encodeURIComponent(questionUrl)}&Offset=${offset}&Limit=10`;
+    const result = await fetchZhihuJson(apiPath, secret, signal);
+    if (signal.aborted || res.destroyed) return;
+    if (result.ok && !isByok) {
+      cacheSet(cacheKey, result, 30 * 60 * 1000);
+    }
+    const quota = result.ok && reservation ? reservation.commit() : null;
+    return sendJson(res, 200, {
+      ...applyZhihuAuthorDefaults(result, preferences),
+      ...(quota ? { _hostedQuota: { kind: 'zhihu_search', ...quota } } : {}),
+    });
+  } finally {
+    reservation?.release();
   }
-  const apiPath = `/api/v1/content/question_answers?QuestionUrl=${encodeURIComponent(questionUrl)}&Offset=${offset}&Limit=10`;
-  const result = await fetchZhihuJson(apiPath, secret, signal);
-  if (signal.aborted || res.destroyed) return;
-  if (result.ok && !isByok) {
-    cacheSet(cacheKey, result, 30 * 60 * 1000);
-  }
-  return sendJson(res, 200, applyZhihuAuthorDefaults(result, preferences));
 }
 
 async function handleZhihuContentDetail(req, res, urlObj) {
@@ -359,8 +457,8 @@ async function handleZhihuContentDetail(req, res, urlObj) {
   return sendJson(res, 200, result);
 }
 
-async function handleZhidaChat(req, res) {
-  const secret = req.headers['x-zhihu-byok-secret']?.trim();
+async function handleZhidaChat(req, res, opts = {}) {
+  const { secret, isByok } = resolveZhihuSecret(req);
   if (!secret) return sendJson(res, 401, { hint: '请在连接配置中填写个人 Access Secret。' });
 
   let messages;
@@ -374,6 +472,30 @@ async function handleZhidaChat(req, res) {
   if (!Array.isArray(messages) || !messages.length || messages.at(-1)?.role !== 'user' ||
       messages.some(m => !['user', 'assistant'].includes(m?.role) || typeof m.content !== 'string' || !m.content.trim())) {
     return sendJson(res, 400, { hint: '请提供有效的对话和问题。' });
+  }
+
+  let reservation = null;
+  if (!isByok) {
+    const limits = readHostedZhihuLimits();
+    const clientIp = resolveClientIp(req, opts);
+    reservation = reserveHostedQuota('zhihu_zhida', clientIp, limits.zhidaDailyLimit);
+    if (!reservation.allowed) {
+      if (reservation.busy) {
+        return sendJson(res, 429, {
+          ok: false,
+          code: 'HOSTED_ZHIHU_BUSY',
+          hint: '当前已有知乎直答请求正在处理，请稍等完成后再试。',
+        });
+      }
+      return sendJson(res, 429, {
+        ok: false,
+        code: 'HOSTED_ZHIHU_ZHIDA_LIMIT',
+        limit: reservation.limit,
+        used: reservation.used,
+        remaining: 0,
+        hint: `今日免登录知乎直答额度（${limits.zhidaDailyLimit} 次/日）已用完，请填写个人 Access Secret 或切换至 DeepSeek / 自备 API Key 继续对话。`,
+      });
+    }
   }
 
   const cancel = new AbortController();
@@ -396,18 +518,36 @@ async function handleZhidaChat(req, res) {
     const data = await upstream.json().catch(() => null);
     const code = data?.error?.code ?? data?.Code;
     if (upstream.status === 429 || String(code) === '30001' || String(code) === '30002') {
-      return sendJson(res, 429, { hint: '知乎直答已达到频率或额度上限，请查看个人中心的用量统计。' });
+      reservation?.release();
+      return sendJson(res, 429, {
+        hint: isByok
+          ? '知乎直答已达到频率或额度上限，请查看个人中心的用量统计。'
+          : '托管知乎直答今日总配额已达上限，请切换至 DeepSeek 或填写个人 Access Secret 继续使用。',
+      });
     }
     if ([401, 403].includes(upstream.status) || code === 'model_not_found') {
-      return sendJson(res, 403, { hint: '请检查个人 Access Secret 以及该账号的直答模型权限。' });
+      reservation?.release();
+      return sendJson(res, 403, {
+        hint: isByok
+          ? '请检查个人 Access Secret 以及该账号的直答模型权限。'
+          : '托管知乎直答凭据暂不可用，请填写个人 Access Secret 或切换至 DeepSeek。',
+      });
     }
     const reply = data?.choices?.[0]?.message?.content;
     if (!upstream.ok || data?.error || typeof reply !== 'string' || !reply.trim()) {
+      reservation?.release();
       return sendJson(res, 502, { hint: '知乎直答未返回有效回答，请稍后重试。' });
     }
-    return sendJson(res, 200, { reply });
+    const quota = reservation ? reservation.commit() : null;
+    return sendJson(res, 200, {
+      reply,
+      ...(quota ? { _hostedQuota: { kind: 'zhihu_zhida', ...quota } } : {}),
+    });
   } catch {
+    reservation?.release();
     if (!res.destroyed) return sendJson(res, 502, { hint: '知乎直答连接失败或超时，请稍后重试。' });
+  } finally {
+    reservation?.release();
   }
 }
 
@@ -433,21 +573,21 @@ async function handleZhihuQuota(req, res) {
   return sendJson(res, 200, result);
 }
 
-export function handleContestRequest(req, res, urlObj) {
+export function handleContestRequest(req, res, urlObj, opts = {}) {
   const cardResponse = handleCardRequest(req, res, urlObj);
   if (cardResponse !== false) return cardResponse;
   const path = urlObj.pathname;
   if (req.method === 'GET' && path === '/api/explore/repo-search') return handleRepoSearch(req, res, urlObj);
   if (req.method === 'GET' && path === '/api/explore/repo-read') return handleRepoRead(req, res, urlObj);
-  if (path.startsWith('/api/zhihu/oauth/')) return handleZhihuOAuthRequest(req, res, urlObj);
-  if (req.method === 'GET' && path === '/api/zhihu/search') return handleZhihuSearch(req, res, urlObj);
+  if (path.startsWith('/api/zhihu/oauth/')) return handleZhihuOAuthRequest(req, res, urlObj, opts);
+  if (req.method === 'GET' && path === '/api/zhihu/search') return handleZhihuSearch(req, res, urlObj, opts);
   if (req.method === 'GET' && path === '/api/zhihu/profile') return handleZhihuProfile(res, urlObj);
-  if ((req.method === 'GET' || req.method === 'POST') && path === '/api/zhihu/random') return handleZhihuRandom(req, res);
-  if (req.method === 'GET' && path === '/api/zhihu/hot') return handleZhihuHot(req, res);
+  if ((req.method === 'GET' || req.method === 'POST') && path === '/api/zhihu/random') return handleZhihuRandom(req, res, opts);
+  if (req.method === 'GET' && path === '/api/zhihu/hot') return handleZhihuHot(req, res, opts);
   if (req.method === 'GET' && path === '/api/zhihu/recommendations') return handleZhihuRecommendations(req, res, urlObj);
-  if (req.method === 'GET' && path === '/api/zhihu/answers') return handleZhihuAnswers(req, res, urlObj);
+  if (req.method === 'GET' && path === '/api/zhihu/answers') return handleZhihuAnswers(req, res, urlObj, opts);
   if (req.method === 'GET' && path === '/api/zhihu/content-detail') return handleZhihuContentDetail(req, res, urlObj);
-  if (req.method === 'POST' && path === '/api/zhihu/zhida') return handleZhidaChat(req, res);
+  if (req.method === 'POST' && path === '/api/zhihu/zhida') return handleZhidaChat(req, res, opts);
   if (req.method === 'GET' && path === '/api/zhihu/quota') return handleZhihuQuota(req, res);
 
   return false;

@@ -23,6 +23,7 @@ export interface ZhihuHit {
 export interface ZhihuResult {
   ok: boolean;
   code?: number | string;
+  message?: string;
   source?: string;
   keyword?: string;
   items?: ZhihuItem[];

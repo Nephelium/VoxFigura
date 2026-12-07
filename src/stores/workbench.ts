@@ -30,6 +30,7 @@ import {
 import { defaultVtlTransport, type SynthesisGainMode } from '@vocalcut/model-adapters';
 import { normalizeInterfaceFonts, type InterfaceFonts } from '@/styles/interface-fonts';
 import { normalizeAnatomyAppearance, type AnatomyAppearance } from '@/styles/anatomy-appearance';
+import { DEEPSEEK_API_BASE } from '@/data/deepseek';
 import { isWhisperModelId, type WhisperModelId } from '@/data/whisper-models';
 import { initialWorkspace, exploreLabel } from '@vocalcut/edition';
 import { activeWorkspaceBackground, selectWorkspaceBackground } from '@/data/workspace-images';
@@ -1110,9 +1111,9 @@ function createWorkbenchStore(): WorkbenchStore {
 
   // Explore Lab Shared Context
 
-  // AI & BYOK (session-only secret)
-  const aiToolsModel = ref<string>(savedPrefs?.aiToolsModel ?? 'gpt-4o-mini');
-  const aiToolsBaseUrl = ref<string>(savedPrefs?.aiToolsBaseUrl || 'https://api.openai.com/v1');
+  // AI & BYOK (session-only secret; defaults to DeepSeek)
+  const aiToolsModel = ref<string>(savedPrefs?.aiToolsModel ?? 'deepseek-flash');
+  const aiToolsBaseUrl = ref<string>(savedPrefs?.aiToolsBaseUrl || DEEPSEEK_API_BASE);
   const aiToolsApiKey = ref<string>('');
   const deepSeekAsrEnabled = ref(savedPrefs?.deepSeekAsrEnabled === true);
   const localWhisperModel = ref<WhisperModelId | null>(

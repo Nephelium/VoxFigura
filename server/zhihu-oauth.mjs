@@ -1,5 +1,6 @@
 import { randomBytes, timingSafeEqual } from 'node:crypto';
 import { sendJson } from './proxy.mjs';
+import { peekHostedQuota, readHostedZhihuLimits, resolveClientIp } from './hosted-quota.mjs';
 
 const ZHIHU_OAUTH_AUTHORIZE_URL = 'https://openapi.zhihu.com/authorize';
 const ZHIHU_OAUTH_TOKEN_URL = 'https://openapi.zhihu.com/access_token';
@@ -378,11 +379,16 @@ export function hasAuthorizedOAuthSession(req) {
   return Boolean(getOAuthToken(req));
 }
 
-async function handleOAuthStatus(req, res) {
+async function handleOAuthStatus(req, res, opts = {}) {
   const cfg = readOAuthConfig();
   const entry = findSession(req);
   expireTokenIfNeeded(entry);
   const accessSecret = resolveAccessSecret(req);
+  const hasServerAccessSecret = Boolean(String(process.env.ZHIHU_ACCESS_SECRET || '').trim());
+  const clientIp = resolveClientIp(req, opts);
+  const zhihuLimits = readHostedZhihuLimits();
+  const searchQuota = peekHostedQuota('zhihu_search', clientIp, zhihuLimits.searchDailyLimit);
+  const zhidaQuota = peekHostedQuota('zhihu_zhida', clientIp, zhihuLimits.zhidaDailyLimit);
 
   if (entry?.token && !entry.profile && accessSecret) {
     const fetched = await fetchOAuthProfile(entry.token, accessSecret);
@@ -396,7 +402,18 @@ async function handleOAuthStatus(req, res) {
     authorized: Boolean(entry?.token),
     appId: cfg.appId || null,
     redirectUri: cfg.redirectUri || null,
-    hasServerAccessSecret: Boolean(String(process.env.ZHIHU_ACCESS_SECRET || '').trim()),
+    hasServerAccessSecret,
+    hosted: {
+      searchAvailable: hasServerAccessSecret,
+      searchLimit: searchQuota.limit,
+      searchUsed: searchQuota.used,
+      searchRemaining: hasServerAccessSecret ? searchQuota.remaining : 0,
+      zhidaAvailable: hasServerAccessSecret,
+      zhidaLimit: zhidaQuota.limit,
+      zhidaUsed: zhidaQuota.used,
+      zhidaRemaining: hasServerAccessSecret ? zhidaQuota.remaining : 0,
+      day: searchQuota.day,
+    },
     profile: entry?.profile ?? null,
     stateVerified: entry?.stateVerified ?? null,
     expiresAt: entry?.expiresAt ? new Date(entry.expiresAt).toISOString() : null,
@@ -786,13 +803,13 @@ async function handleOAuthUserData(req, res, urlObj) {
   }
 }
 
-export async function handleZhihuOAuthRequest(req, res, urlObj) {
+export async function handleZhihuOAuthRequest(req, res, urlObj, opts = {}) {
   const pathname = urlObj.pathname;
   const idx = pathname.indexOf('/oauth/');
   if (idx === -1) return false;
   const sub = pathname.slice(idx + '/oauth/'.length);
 
-  if (req.method === 'GET' && sub === 'status') return handleOAuthStatus(req, res);
+  if (req.method === 'GET' && sub === 'status') return handleOAuthStatus(req, res, opts);
   if (req.method === 'GET' && sub === 'login') return handleOAuthLogin(req, res, urlObj);
   if (req.method === 'GET' && sub === 'callback') return handleOAuthCallback(req, res, urlObj);
   if (req.method === 'POST' && sub === 'logout') return handleOAuthLogout(req, res);

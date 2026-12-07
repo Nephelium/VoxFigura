@@ -7,7 +7,14 @@ import { compressImageFile, MAX_IMAGE_ATTACHMENTS, type AttachedImage } from './
 import { renderMarkdown } from './markdown-render';
 import { resolveActiveClipId } from './project-tools';
 import { useWorkbenchStore, type WorkbenchCommand } from '@/stores/workbench';
-import { publicAssetUrl } from '@/utils/asset-url';
+import {
+  getHostedAiChatEndpoint,
+  HOSTED_AI_LIMIT_EXCEEDED,
+  hostedAiStatus,
+  markHostedAiExhausted,
+  refreshHostedAiStatus,
+  syncHostedAiFromResponse,
+} from '@/data/hosted-ai';
 import type { VcProject } from '@vocalcut/core';
 
 interface Proposal {
@@ -51,7 +58,24 @@ interface ChatMessage {
 }
 
 const store = useWorkbenchStore();
-const configured = computed(() => !!(store.aiToolsApiKey.value && store.aiToolsBaseUrl.value && store.aiToolsModel.value));
+const hasUserByok = computed(() =>
+  Boolean(store.aiToolsApiKey.value.trim() && store.aiToolsBaseUrl.value.trim() && store.aiToolsModel.value.trim()),
+);
+const usingHostedDefault = computed(() =>
+  !hasUserByok.value && hostedAiStatus.value.available && hostedAiStatus.value.remaining > 0,
+);
+const hostedExhausted = computed(() =>
+  !hasUserByok.value && hostedAiStatus.value.available && hostedAiStatus.value.remaining <= 0,
+);
+const configured = computed(() => hasUserByok.value || usingHostedDefault.value);
+const headerSubtitle = computed(() => {
+  if (hasUserByok.value) return store.aiToolsModel.value;
+  if (usingHostedDefault.value) {
+    return `${hostedAiStatus.value.providerName} 免费体验 · 剩 ${hostedAiStatus.value.remaining}/${hostedAiStatus.value.limit}`;
+  }
+  if (hostedExhausted.value) return '免费次数已用完 · 请填 API Key';
+  return '配置模型连接';
+});
 const configOpen = ref(false);
 const allowTools = ref(true);
 const text = ref('');
@@ -382,32 +406,53 @@ async function send() {
   void scrollEnd();
 
   try {
-    if (__APP_STATIC_WEB__) {
-      throw new Error('纯网页静态版暂不提供本地 AI 代理服务；请下载 Windows 桌面版或在本地启动代理后使用工程助手。');
+    const useByok = hasUserByok.value;
+    if (!useByok && !usingHostedDefault.value) {
+      throw new Error('请先配置 API Key 后再继续对话。');
     }
     const commands: WorkbenchCommand[] = [];
     const errors = new Map<string, string>();
     let changes: Proposal['changes'] = [];
+    let hostedTurnToken = '';
     for (let round = 0; round < 8; round++) {
-      const res = await fetch(publicAssetUrl('/api/ai/chat'), {
+      const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+      if (useByok) {
+        headers['X-LLM-BYOK-Key'] = store.aiToolsApiKey.value.trim();
+        headers['X-LLM-BYOK-Base-Url'] = store.aiToolsBaseUrl.value.trim();
+      } else if (hostedTurnToken) {
+        headers['X-Hosted-Turn-Token'] = hostedTurnToken;
+      }
+      const res = await fetch(getHostedAiChatEndpoint(), {
         method: 'POST',
         signal: controller.signal,
-        headers: {
-          'Content-Type': 'application/json',
-          'X-LLM-BYOK-Key': store.aiToolsApiKey.value,
-          'X-LLM-BYOK-Base-Url': store.aiToolsBaseUrl.value,
-        },
+        credentials: 'same-origin',
+        headers,
         body: JSON.stringify({
-          model: store.aiToolsModel.value,
+          model: useByok ? store.aiToolsModel.value.trim() : hostedAiStatus.value.model,
           messages,
           ...(useTools ? { tools: editorTools } : {}),
         }),
       });
       if (!res.headers.get('content-type')?.includes('application/json')) {
-        throw new Error('本地模型代理未就绪，请检查 API 服务。');
+        throw new Error(
+          __APP_STATIC_WEB__
+            ? '当前纯静态网页未连接 AI 托管代理；请访问官网托管版或使用 Windows 桌面版。'
+            : '本地模型代理未就绪，请检查 API 服务。',
+        );
       }
       const data = await res.json();
-      if (!res.ok) throw new Error(data.hint || data.error?.hint || '模型服务未完成请求。');
+      const hostedMeta = syncHostedAiFromResponse(data);
+      if (hostedMeta.turnToken) {
+        hostedTurnToken = hostedMeta.turnToken;
+      }
+      if (!res.ok) {
+        if (data?.code === HOSTED_AI_LIMIT_EXCEEDED) {
+          markHostedAiExhausted(data?.hosted?.limit);
+          configOpen.value = true;
+          store.pushToast(data.hint || '今日免登录免费 AI 对话额度已用完，请填写个人 API Key 继续使用。', 'warning', 4200);
+        }
+        throw new Error(data.hint || data.error?.hint || '模型服务未完成请求。');
+      }
       const answer = data.choices?.[0]?.message as ChatMessage | undefined;
       if (!answer) throw new Error('模型端点未返回 Chat Completions 消息。');
       if (!answer.tool_calls?.length) {
@@ -504,6 +549,7 @@ watch([store.aiToolsBaseUrl, store.aiToolsApiKey, store.aiToolsModel], () => {
 });
 
 onMounted(() => {
+  void refreshHostedAiStatus();
   window.addEventListener('vocalcut:ai-ask', onExternalAsk);
   window.addEventListener('vocalcut:ai-config', onExternalConfig);
   window.addEventListener('keydown', onKeydownGlobal);
@@ -536,7 +582,7 @@ onBeforeUnmount(() => {
       <span class="assistant-symbol"><IconSvg name="sparkles" :size="17" /></span>
       <div>
         <strong>AI 助手</strong>
-        <small>{{ configured ? store.aiToolsModel.value : '配置模型连接' }}</small>
+        <small>{{ headerSubtitle }}</small>
       </div>
       <button class="btn sm icon-only" type="button" title="配置模型" @click="configOpen = !configOpen">
         <IconSvg name="settings" :size="14" />
@@ -555,7 +601,13 @@ onBeforeUnmount(() => {
       <div ref="feed" class="assistant-feed" role="log" aria-live="polite" @click="onFeedClick">
         <div v-if="!entries.length" class="starter">
           <h3>从当前工程开始</h3>
-          <p class="starter-hint">支持查询音素、通用简谱编曲试听，也可粘贴或拖入乐谱与语图图片。</p>
+          <p class="starter-hint">
+            {{
+              usingHostedDefault
+                ? `默认由 ${hostedAiStatus.providerName} 提供免登录免费对话（今日剩余 ${hostedAiStatus.remaining}/${hostedAiStatus.limit} 次），支持查询音素、通用简谱编曲与图片识别；超出后可在右上角填写个人 API Key。`
+                : '支持查询音素、通用简谱编曲试听，也可粘贴或拖入乐谱与语图图片。'
+            }}
+          </p>
           <button v-for="p in promptOptions" :key="p" class="btn" type="button" @click="compose(p)">
             <span>{{ p }}</span>
             <IconSvg name="chevron-right" :size="12" />
