@@ -10,12 +10,12 @@
 
 <a href="https://www.phonetictoolbox.com/voxfigura/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E5%AE%98%E7%BD%91_%C2%B7_%E5%A3%B0%E5%BD%A2%E6%BC%94%E7%A4%BA_(%E5%9B%BD%E5%86%85%E9%AB%98%E9%80%9F)-d94326?style=for-the-badge&logo=googlechrome&logoColor=white" height="36" alt="项目官网（国内高速）"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/app/"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C%E5%9C%A8%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0_(%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F)-059669?style=for-the-badge&logo=vercel&logoColor=white" height="36" alt="立即体验在线工作台（国内镜像）"/></a>&nbsp;
-<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.0.1-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E5%8D%95%E6%96%87%E4%BB%B6%E6%A1%8C%E9%9D%A2%E7%89%88-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows 单文件桌面版下载"/></a>&nbsp;
+<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.0.2-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E5%8D%95%E6%96%87%E4%BB%B6%E6%A1%8C%E9%9D%A2%E7%89%88-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows 单文件桌面版下载"/></a>&nbsp;
 <a href="https://nephelium.github.io/VoxFigura/"><img src="https://img.shields.io/badge/GitHub_Pages_%E5%AE%98%E7%BD%91%E9%95%9C%E5%83%8F-4f46e5?style=for-the-badge&logo=github&logoColor=white" height="36" alt="GitHub Pages 官网镜像"/></a>
 
 <br/><br/>
 
-[![Version](https://img.shields.io/badge/version-v1.0.1-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
+[![Version](https://img.shields.io/badge/version-v1.0.2-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
 [![Project Home](https://img.shields.io/badge/Project%20Site-phonetictoolbox.com%2Fvoxfigura-d94326.svg)](https://www.phonetictoolbox.com/voxfigura/)
 [![Web App Mirror](https://img.shields.io/badge/Live%20Web%20App-CN%20Mirror-10b981.svg)](https://www.phonetictoolbox.com/voxfigura/app/)
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Web%20App-6366f1.svg)](https://nephelium.github.io/VoxFigura/app/)
@@ -32,7 +32,7 @@
 
 **VoxFigura** 是一款面向语言学与实验语音学研究、声乐教学及语音科普创作的物理声道驱动一体化工作台。它将原本分散在三维声道仿真器（VocalTractLab 2.4）、Praat TextGrid 标注、神经声码器、方言田野调型分析、声乐简谱编曲与非线性音视频剪辑之间的工作流程整合入同一工程文件（`.vcproj`），围绕 **48,000 Hz 整数采样**与半开区间 `[start_smp, end_smp)` 构建零漂移时间轴。
 
-在 **v1.0.1（Core 1.0.0 M33）** 中，核心物理—神经管线运行于 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉高 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**（v1.0.1 新增 **`600–3200 Hz` 宽域高音带限合成**与 **`< 80 Hz` 极低嘎裂说话人音色保持**，常规 `80–600 Hz` 零改动）、**252 词表严式 IPA 多语种与歌唱对齐/盲测标音**、**端侧 9 槽位纯 ONNX Runtime 模型矩阵（7 款自研核心模型 + 2 款第三方开源前置模型 `DPDFNet2` / `SwiftF0`，合计 80.27 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端同源 24 kHz 推理与零后端 GIF/MP4 发音卡编码**以及**全新表面材质 UI 视觉体系**。
+在 **v1.0.2（Core 1.0.0 M33）** 中，核心物理—神经管线运行于 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉高 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**（v1.0.1 新增 **`600–3200 Hz` 宽域高音带限合成**与 **`< 80 Hz` 极低嘎裂说话人音色保持**，常规 `80–600 Hz` 零改动）、**252 词表严式 IPA 多语种与歌唱对齐/盲测标音**、**端侧 9 槽位纯 ONNX Runtime 模型矩阵（7 款自研核心模型 + 2 款第三方开源前置模型 `DPDFNet2` / `SwiftF0`，合计 80.27 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端同源 24 kHz 推理与零后端 GIF/MP4 发音卡编码**以及**全新表面材质 UI 视觉体系**。
 
 ![VoxFigura 工作台首页](./docs/media/screenshots/01-home.webp)
 
@@ -42,7 +42,7 @@
 
 传统实验语音学与声乐物理合成研究往往需要频繁跨软件倒手：在 Praat 中切分 TextGrid 与测共振峰、在独立仿真器里调校构音参数、在外部脚本中运行神经网络推理、再回到剪辑软件拼接声道动画与双行字幕。VoxFigura 通过统一的物理控制空间与前后端解耦架构打通全链路：
 
-| 维度 | 传统分散工作流 | VoxFigura v1.0.1 一体化工作台 |
+| 维度 | 传统分散工作流 | VoxFigura v1.0.2 一体化工作台 |
 | :--- | :--- | :--- |
 | **时间轴与物理量纲** | 多工具各自按毫秒浮点切分，反复重采样易累积偏移 | 全链路锁定 `48,000 Hz` 整数采样与 `[start_smp, end_smp)`，气压统一用 `Pa`（`0–1600 Pa`），越界即拒绝且绝不静默夹紧 |
 | **控制空间与声源** | 物理声道机械或受限于 16 kHz 窄带声码器 | **VTL 2.4（48 kHz 65 截面物理声管）** 与 **Tract2Vox-Lite M33（24 kHz 宽带 64 谐波 Glottis-NSF + 512 维声纹）** 一键实时对听 |
@@ -514,8 +514,15 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
   author  = {Jing, Liwen},
   title   = {VoxFigura: A Physical Vocal-Tract-Driven Workbench for Experimental Phonetics, Articulation Inversion, and Vocal Synthesis},
   year    = {2026},
-  version = {1.0.1},
+  version = {1.0.2},
   url     = {https://github.com/Nephelium/VoxFigura},
   license = {GPL-3.0-or-later}
 }
 ```
+
+---
+
+## 联系方式与交流
+
+- **邮箱**：[jinglw3@mail2.sysu.edu.cn](mailto:jinglw3@mail2.sysu.edu.cn)
+- **QQ 交流群**：`PhoneticToolbox & VoxFigura`（群号：`698116028`）

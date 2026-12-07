@@ -19,8 +19,8 @@
 
 | 文件组 | 来源和用途 |
 | --- | --- |
-| 网页 | 当次目标版本的 Vite 输出。保留生成的 JS/CSS、字体、词典分片（含 `cmudict.dict`、`ja-mfa-v3/*` 与精简日语声调词典 `ja-accent-v1/*`）、三维声道、MediaPipe、预渲染与其他正常网页资源。生产 source map 走单独内部调试流程。 |
-| Node 与代理 | 固定官方 Windows x64 Node 二进制及许可。只装入本机启动器、共用代理、发音卡编码、剪辑编码。 |
+| 网页 | 当次目标版本的 Vite 输出。保留生成的 JS/CSS、字体、词典分片（含 `cmudict.dict`、`ja-mfa-v3/*`、精简日语声调词典 `ja-accent-v1/*` 与粤语词典 `yue-jyutping-v1/*`）、内置示例曲目（含默认《琵琶行.mid》）、三维声道、MediaPipe、预渲染与其他正常网页资源。生产 source map 走单独内部调试流程。 |
+| Node 与代理 | 固定官方 Windows x64 Node 二进制及许可。只装入本机启动器、共用代理（`proxy.mjs`）、共享配额逻辑（`hosted-quota.mjs`，不内置密钥）、便携缓存管理（`portable-cache.mjs`）、发音卡编码（`card-encoding.mjs`）、剪辑编码（`studio-encoding.mjs`）。 |
 | Python | 官方嵌入式 CPython x64 及受控的 `._pth`。只装入锁定的 wheel 闭包、按 `inputs.lock.json`（`vendor_packages` / `vendor_files`）逐文件校验拷贝的 Pillow 运行文件和原生 ABI 依赖；入包时排除 `direct_url.json` 并清理 `.dist-info/RECORD` 中对应行以防泄露本机路径。`._pth` 与启动器禁止从宿主用户 site-packages、外部虚拟环境或 `PYTHONPATH` 加载。 |
 | 声道与语音模型 | 注册表的全部 9 个 Core 1.0.0（M33）ONNX 文件（`Vox2Tract-Lite` M33 Student XL、`Vox2Align-Lite v2` `v3_robust` 252 严式抗房噪对齐、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.1、`IPA2Tract-Lite` v4、`Text2Prosody-Lite` v3、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`，共 `80.27 M` / `159.34 MiB`，逐项在 `inputs.lock.json` `onnx_models` 锁定 SHA-256），配套 `canonical_m33_poses_narrow.json`、`ref_dynamic_m33_bank.json`、M33 sidecar JSONs（`tract2vox_m33_24k_nsf_params.json`、`vox2align_m33_vocab.json` 等）、模型与来源清单、必需 NumPy SDK 子集、构型、声纹、VTL DLL、speaker、factory、词表。已被新训练版本替代的旧权重与已删除的 V6 HiFiGAN 严禁入包。范围变更须联动核对 `engine/model_registry_runtime.py`、延迟导入和测试。 |
 | 单文件启动器 | 由 `src-tauri/` 以 `cargo build --release --locked` 编译 Tauri 2 桌面启动壳（默认内嵌蓝色款 `scripts/portable/VoxFigura.ico` 与 `public/app-icon.png` 应用图标，并在运行时经 `core:window:allow-set-icon` 随工作台配色及自定义图标动态更新任务栏与窗口图标），尾部拼装锁定的 7zr、LZMA2 应用归档及含 `extractor_sha256` 的 `OverlayMeta`。目标机使用 Windows 自带的 Microsoft Edge WebView2 运行时，后端代理与 Python 引擎默认无控制台窗口静默运行。 |
@@ -29,14 +29,14 @@
 | 媒体导出 | 单个锁定 FFmpeg CLI，剪辑导出固定 CPU `libx264`，保留 AAC、FLAC、MP3、WAV、PNG/JPEG 读取、GIF 调色板等实际编码链。 |
 | 许可及清单 | 项目许可、第三方披露、依赖许可证、上游版本与 SHA-256、逐文件清单；`bundle-manifest.json` 同步记录 `build_toolchain`（`rustc_version`、`cargo_lock_sha256`、`shell_exe_sha256`、`archive_tool_sha256`）与 `size_breakdown`（按 `web` / `native_inference` / `models` / `reference_library` / `media_encoding` / `runtime` / `application` 汇总 `total_unpacked_bytes`），并输出配套 `size-report.json`。 |
 
-禁止装入 `.env*`、凭据、`node_modules`、旧 `dist-*`、开发与研究缓存、测试夹具、调试符号、整套训练 SDK、`.pt/.pth/.ckpt/.safetensors/.bin/.onnx_data` 权重、已删除的 V6 HiFiGAN 与被新训练版本替代的旧版权重、九个入包槽位之外的 `.onnx`、`torch/`、`c10.dll`、`torch_cpu.dll`、CUDA/cuDNN、`nvidia/`、`triton`、`DirectML.dll`、`onnxruntime-gpu`、知乎作者私参、`direct_url.json`。开源版还须排除参赛版专属内容（含 `contest-routes.mjs`、`hosted-zhihu.mjs`、`repo-knowledge.mjs`、`zhihu-cli.mjs`、`zhihu-author-defaults.mjs`）。禁止随包内置本地转写权重及专用运行库，包括 Whisper（`whisper/`）、CTranslate2、faster-whisper 及转写用 PyAV，亦禁止装入 `pyopenjtalk` 运行时及百兆级 MeCab 二进制词典（日语声调仅通过前端精简静态分片 `ja-accent-v1` 离线提供）。本地转写通过纯 Python 代码复用包内 `onnxruntime`，由用户在界面按需下载 `SenseVoice-Small`（int8 ONNX）至用户持久缓存目录（`VOCALCUT_ASR_CACHE_DIR`）。
+禁止装入 `.env*`、凭据、`node_modules`、旧 `dist-*`、开发与研究缓存、测试夹具、调试符号、整套训练 SDK、`.pt/.pth/.ckpt/.safetensors/.bin/.onnx_data` 权重、已删除的 V6 HiFiGAN 与被新训练版本替代的旧版权重、九个入包槽位之外的 `.onnx`、`torch/`、`c10.dll`、`torch_cpu.dll`、CUDA/cuDNN、`nvidia/`、`triton`、`DirectML.dll`、`onnxruntime-gpu`、知乎作者私参、`direct_url.json` 以及未获再分发许可的商业字体（如方正清刻本悦宋，仅允许作用户本机优先回退栈声明）。开源版还须排除参赛版专属内容（含 `contest-routes.mjs`、`hosted-zhihu.mjs`、`repo-knowledge.mjs`、`zhihu-cli.mjs`、`zhihu-author-defaults.mjs`、`zhihu-oauth.mjs`）。禁止随包内置本地转写权重及专用运行库，包括 Whisper（`whisper/`）、CTranslate2、faster-whisper 及转写用 PyAV，亦禁止装入 `pyopenjtalk` 运行时及百兆级 MeCab 二进制词典（日语声调仅通过前端精简静态分片 `ja-accent-v1` 离线提供）。本地转写通过纯 Python 代码复用包内 `onnxruntime`，由用户在界面按需下载 `SenseVoice-Small`（int8 ONNX）至用户持久缓存目录（`VOCALCUT_ASR_CACHE_DIR`）。
 
 每次纳入、升级或裁切大文件，要记录功能、提供者、版本、哈希、许可证、压缩体积差以及对应运行实测。不能通过部件外移、关闭功能或让用户自行装依赖来达到主包的体积目标。仓库源 WAV 用于保留原始采样值。包内试听和资料导出兼容 WAV 接口，导出清单会注明录音取自 MP3。涉及模型精度、音频参数或资产授权变化时，先取得相应的产品和授权决定。
 
 ### 近期新增静态资产记录
 
 - **日语精简声调词典（`public/vocal-tract/assets/ja-accent-v1/*`）**：用于纯前端离线日语汉字/假名分词、重音短语合并与东京高低音调 F0 轮廓生成。通过 `scripts/build_ja_accent_dict.py` 只读提取自 Open JTalk / NAIST-JDIC（源 `sys.dic` SHA-256 `23287ce5d518164b8b97683b1d9534df095556e446f3470a6c52bd737be74527`），许可为 Modified BSD License（原始文本随包附于 `public/licenses/naist-jdic.txt` 与 `licenses/NAIST-JDIC-COPYING.txt`）。共 408,422 条词条、16 个 `.tsv.gz` 分片加 `manifest.json`，总占 **2,449,061 字节（2.34 MB）**（替代 107.9 MB 的 `pyopenjtalk-plus` 运行时），由 `packages/g2p-ts/src/g2p.test.ts` 与 `scripts/portable/build.py` 逐分片 SHA-256 核验。
-- **工作台预设壁纸（`public/workspace-art/*`）**：共 34 个 `.webp` 文件（7 组日夜间全幅壁纸与设置页缩略图，由内置 ImageGen 生成并记录于 [WORKSPACE_WALLPAPERS.md](../WORKSPACE_WALLPAPERS.md)），总占 **3,351,356 字节（3.20 MiB）**。
+- **工作台预设壁纸（`public/workspace-art/*`）**：共 34 个 `.webp` 文件（7 组日夜间全幅壁纸与设置页缩略图，由内置 ImageGen 生成并记录于 [WORKSPACE_WALLPAPERS.md](./WORKSPACE_WALLPAPERS.md)），总占 **3,351,356 字节（3.20 MiB）**。
 
 ## 3. 构建步骤
 
@@ -67,7 +67,7 @@ py -3.11 -B -X utf8 scripts/portable/verify.py "<成品 EXE 或仅组装的目�
 
 | 阶段 | 必验内容与通过条件 |
 | --- | --- |
-| 单文件 EXE | 指定版本、x64、CPU、哈希命中。逐文件清单、9 个 Core 1.0.0（M33）ONNX 槽位（含 `canonical_m33_poses_narrow.json`、`tract2vox_m33_24k_nsf_params.json` 等 sidecars）与 `server/` 对应版本的允许文件精确匹配；`check-edition.mjs` 通过知乎凭据字符串扫描与开源版导入白名单断言；开源版无 `contest-routes.mjs`/`hosted-zhihu.mjs`/`repo-knowledge.mjs`/`zhihu-cli.mjs`/`zhihu-author-defaults.mjs`、无 `direct_url.json` 与本机路径泄露；输出 `cache_unpacked_bytes`、`size_breakdown` 与 `mp3_verification`。 |
+| 单文件 EXE | 指定版本、x64、CPU、哈希命中。逐文件清单、9 个 Core 1.0.0（M33）ONNX 槽位（含 `canonical_m33_poses_narrow.json`、`tract2vox_m33_24k_nsf_params.json` 等 sidecars）与 `server/` 对应版本的允许文件精确匹配；`check-edition.mjs` 通过知乎凭据字符串扫描与开源版导入白名单断言；开源版无 `contest-routes.mjs`/`hosted-zhihu.mjs`/`repo-knowledge.mjs`/`zhihu-cli.mjs`/`zhihu-author-defaults.mjs`/`zhihu-oauth.mjs`、无 `direct_url.json` 与本机路径泄露；输出 `cache_unpacked_bytes`、`size_breakdown` 与 `mp3_verification`。 |
 | 启停 | 双击 EXE 校验内嵌 `7zr.exe` 哈希并自动准备运行文件，不弹黑色终端窗口，直接在独立桌面窗口打开所属端口，任务栏图标默认蓝色并在加载工作台后随配色/自定义图标实时同步。在独立桌面窗口内实测顶栏最小化/最大化/关闭按钮（`.win-ctrl`）及各弹出菜单、下拉面板、悬浮提示位置，确认不会因额外窗控按钮导致提示或菜单向右偏移与遮挡。再次启动核验关键 DLL/模型长度后复用运行目录。从不同当前目录启动。单实例互斥量与端口冲突时清楚报错且早期错误不丢失。关闭桌面窗口后代理与自有 Python 引擎自动退出。 |
 | 本地推理 | 9 个 M33 核心 ONNX 槽位有文件，真实 CPU 装载并过推理回归。测试 VTL、M33 33 维声道重建、`Vox2Align-Lite v2` `v3_robust` 252 词表强制对齐与抗房噪门控、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz 合成（确认无 HiFiGAN 回退）、韵律（含 `[IPA]` 8 语种与长音对比）、说话人、连续统、降噪、F0 和模型挂载/卸载。 |
 | 素材 | 三维视图、模型和字体加载。逐条核对录音编码清单与全量内置 `.mp3` 帧头（192 kbps、采样率、声道）及源 WAV 时长。检查 MP3 来源的 IPA、VoQS 实录，颤音样例、TextGrid、轨迹、参考音及包含声带视频的导出。另验全库归档的流式下载。 |

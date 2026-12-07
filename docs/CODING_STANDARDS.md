@@ -1,6 +1,6 @@
 # VoxFigura 工程与代码规范（CODING_STANDARDS）
 
-> 文档版本：1.3 · 2026-12-06（v1.0.1）
+> 文档版本：1.4 · 2026-12-07（v1.0.1）
 > 配合 [AGENTS.md](../AGENTS.md)、[ARCHITECTURE.md](./ARCHITECTURE.md) 与 [02-ui-spec.md](./specs/02-ui-spec.md) 共同生效
 
 ## 1. 模型官方命名铁律
@@ -34,7 +34,7 @@
 1. **VTL 原生引擎租借**：任何需要调用 `VocalTractLab` 原生几何或声管的对象，必须通过 `with DENSE_MANAGER.lease(speaker, manual_root=..., section_count=...):` 获取，严禁在业务代码直接持有 `eng` 后修改 `manual_root` 或 `section_count` 而不复位。
 2. **共享缓存线程安全**：跨请求缓存在按说话人加锁的前提下独立持有（如 `_resonance_caches[speaker]`），缓存键必须包含完整几何上下文 `(speaker, section_count, manual_root, pose)`。
 3. **细粒度锁与共享模型池**：I/O 解码、音频重采样不得持推理锁；反演锁与声码器锁分离；`VoiceMorphBridge` 必须复用 `M27Bridge` 共享的 `VoiceMorphEngine`；`Tract2Vox-Lite` 模型按设备字典缓存，避免 CUDA/CPU 单槽互踢。
-4. **HTTP 与代理防线**：Python 服务绑定 socket 超时（`120 s`）、限制请求体上限（`64 MiB`）、静默处理空闲保活断连异常、CORS 限制为回环来源。Node 代理对全部 `/api/(vtl|m27|models)/*` 透传 `AbortController` 并限制 `64 MiB` 包体。
+4. **HTTP、代理防线与托管配额隔离**：Python 服务绑定 socket 超时（`200 s`）、限制请求体上限（`64 MiB`）、静默处理空闲保活断连异常、CORS 限制为回环来源。Node 代理默认转发超时 `120 s`（`/api/m27/reconstruct` 为 `185 s`），对全部 `/api/(vtl|m27|models)/*` 透传 `AbortController` 并限制 `64 MiB` 包体；默认托管大模型与知乎免登录配额由 `server/hosted-quota.mjs` 统一执行单 IP 每日限流、并发与续轮令牌守卫，托管密钥仅存服务端环境变量、严禁下发前端或写入日志，用户自带 BYOK 请求头不扣减托管配额且全程零落盘。
 
 ## 5. 前端异步安全、资源回收与 G2P/简谱约定
 
@@ -48,6 +48,12 @@
 5. **通用简谱与音标切分**：
    - 简谱支持通用键盘记号（`1-7`、`0` 休止、`'`/`+` 高八度、`,`/`-` 低八度、`/`/`_` 减时、`.` 附点、`*`/独立 `-` 增时、`(3//5//)` 多音连奏、`p/pp/ppp/f/ff/fff` 及 `(1p23)ff`），序列化优先输出标准时值符号与无竖线连奏括号，从语音导入时量化至 1/4 拍网格（非标准时值最多保留 2 位小数）。
    - IPA 音标切分（`splitPhoneNotation`）仅合并双字符塞擦音对，不将双元音强行合并为单符号；录音构型查表在别名与剥离附加符回退时不泄露 PTB 工厂非默认 `tongue_shape`/`lip_shape` 通道。
+6. **长曲编曲窗口化合成与钢琴卷帘虚拟化（`src/components/studio/`）**：
+   - 长曲人声合成须经 `arranger-audio.ts` 分段重叠窗口（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗，内部接缝采用 80 ms 余弦交叉淡入淡出 `applyRaisedCosineTaper`）与有界窗口级 LRU 缓存（`computeArrangementWindowKey`，上限 48 窗 / 360 s 采样），由 `windowHasVoiceContent` 跳过纯器乐或静音间奏窗，并支持任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染，严禁为单音符微调或短选区试听触发全曲重算。
+   - 长曲钢琴卷帘与曲线渲染须经 `piano-roll-window.ts` 滞回横向渲染窗口（`computeHorizontalRenderWindow`）、恒速网格合并（`coalesceGridSections`）与二分切片（`sliceSortedBySampleRange`），禁止全量挂载长曲 DOM。
+7. **舞台 Canvas 2D / SVG 预览与导出同源约束**：
+   - 舞台视觉风格（默认 `figura`「声形海报」及其他 `StageLookId`）须由 `stage-scene.ts`、`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts` 使用纯 Canvas 2D 与序列化 SVG 统一渲染，使用固定导出色表（不跟随 UI 皮肤 token）并在绘制前经 `ensureStageFontsReady` 显式触发字体加载，确保监控预览与 MP4/WebM 导出画面一致。
+   - 未获再分发许可的商业字体（如方正清刻本悦宋）仅允许作为用户本机优先回退栈声明（如 `LYRIC_FONT_STACK`），严禁入仓或随包分发，必须稳定回退至随包思源宋体（`VC Noto Serif SC`）。
 
 ## 6. 界面与代码质量守则
 
@@ -61,11 +67,11 @@
   - 按钮用 `.btn` 及变体 `primary / success / danger / active / icon-only / sm / xs`，禁止新建 `*-btn` 视觉类；
   - 分段用 `.seg` / `.seg.control-seg`，输入用 `.inp`，面板用 `.panel` + `.p-head` + `.p-body`，数据展示用 `.mini-tbl` / `.metric-chip`，模态用 `.export-modal-mask` + `.export-modal-card`（`var(--overlay)`、`var(--z-modal)`）。
 - **颜色、尺寸与皮肤约束**：
-  - 新增或修改样式中禁止出现 `#hex`、`rgb()`、`rgba()`、`hsl()` 字面量，一律使用 `var(--token)`；透明度使用 `color-mix(in srgb, var(--accent) 20%, transparent)`；
+  - 新增或修改的 UI 壳层样式中禁止出现 `#hex`、`rgb()`、`rgba()`、`hsl()` 字面量，一律使用 `var(--token)`；透明度使用 `color-mix(in srgb, var(--accent) 20%, transparent)`；仅 Canvas 2D / SVG 舞台成片渲染器（`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts`）可使用独立固定导出色表；
   - 禁止新增 `var(--x, #fallback)` 硬编码回退色，禁止在组件内重定义 `--text`、`--accent` 等全局 token；
   - 圆角、阴影、动效、层级分别复用 `--r-*`、`--panel-shadow / --ctrl-shadow / --ctrl-inset`、`--dur-fast / --dur-med / --ease-out-expo`、`--z-*`；
-  - 新界面按 `2560×1600` 桌面基准设计，须在默认（`neumorphism`）、`glass`、`brutal` 三种皮肤及明暗双主题下复核。存量偏离不顺手大改，触及相关文件时只迁移改动区块。
-- **交付前界面自检（PowerShell，仅检查本次改动，新增命中须清零或逐条说明）**：
+  - 首次启动默认外观真源为 `src/styles/skin-registry.ts`（`light` + `neumorphism` + `radar` 叠色套印 + `original` 原始配色；共 8 套皮肤、12 档背景）；新界面按 `2560×1600` 桌面基准设计，须在默认（`neumorphism`）、`glass`、`brutal` 三种皮肤及明暗双主题下复核。存量偏离不顺手大改，触及相关文件时只迁移改动区块。
+- **交付前界面自检（PowerShell，仅检查本次改动，UI 壳层新增命中须清零，Canvas 成片导出色表等合理例外须逐条说明）**：
   - `git diff -U0 -- src | Select-String '^\+' | Select-String '#[0-9a-fA-F]{3,8}\b|rgba?\(|hsla?\('`
   - `git diff -U0 -- src | Select-String '^\+' | Select-String '<select\b|z-index:\s*\d'`
   - `git diff -U0 -- src | Select-String '^\+' | Select-String 'class="[^"]*-btn\b'`

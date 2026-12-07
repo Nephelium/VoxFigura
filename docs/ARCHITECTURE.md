@@ -1,6 +1,6 @@
 # VoxFigura 系统架构规范
 
-> 文档版本：2.1 · 更新于 2026-12-06（v1.0.1 · Core 1.0.0 M33 基线）
+> 文档版本：2.2 · 更新于 2026-12-07（v1.0.1 · Core 1.0.0 M33 基线）
 > 适用范围：全仓前后端模块、Node 代理（含免安装入口）、Python 推理引擎与独立包
 > **品牌与内部代号边界**：面向用户的界面与正式文档统一使用 **VoxFigura**；`VocalCut` 仅作为内部工程代号保留于包别名（`@vocalcut/*`）、事件名（`vocalcut:*`）、环境变量（`VOCALCUT_*`）与代理服务名（`vocalcut-node-proxy`）。
 
@@ -14,9 +14,9 @@ flowchart TD
     Client["Adapters & Clients (M27Adapter / VocalEngineTransport)"]
   end
 
-  subgraph Proxy["Node Proxy (server/proxy.mjs + portable.mjs / portable-cache.mjs / *-encoding.mjs)"]
-    Limit["64 MiB Body + Host/Origin/CSRF Guard + Token + Per-Route Timeout + BYOK Isolation"]
-    Contest["Contest Extension (server/contest-routes.mjs, Hackathon only)"]
+  subgraph Proxy["Node Proxy (server/proxy.mjs + hosted-quota.mjs + portable.mjs / portable-cache.mjs / *-encoding.mjs)"]
+    Limit["64 MiB Body + Host/Origin/CSRF Guard + Token + Per-Route Timeout + Hosted IP Quota + BYOK Isolation"]
+    Contest["Contest Extension (server/contest-routes.mjs / hosted-zhihu.mjs / zhihu-oauth.mjs, Hackathon only)"]
   end
 
   subgraph Py["Python Engine (engine/, 127.0.0.1:8765 / Portable Dynamic Port)"]
@@ -56,15 +56,15 @@ flowchart TD
 | --- | --- | --- | --- | --- |
 | `Vox2Tract-Lite` | M33 Student XL 反演 33 维 M33 声道声门轨迹与 65 管截面积（`12.04 M` / `23.17 MiB`） | `onnx_inference.py` + `models/Vox2Tract-Lite/vox2tract_lite.onnx` | 输入 16 kHz / 输出 50 Hz（hop 320） | ORT CPU / CUDA |
 | `Vox2Align-Lite v2` | M33 `v3_robust` 多语种 252 词表严式窄标 IPA 同位音引导对齐、盲测标音与抗房噪静音门控（`19.29 M` / `37.10 MiB`） | `onnx_inference.py` + `onnx_guided_alignment.py` + `models/Vox2Align-Lite/vox2align_lite_v2.onnx` | 输入 16 kHz / 50 Hz 帧与音素边界 | ORT CPU / CUDA |
-| `Tract2Vox-Lite` | 24 kHz V5-Hybrid-TD-FIR（Conformer-Vocos + 纯时域最小相位 FIR；支持 80–600 Hz 单程原生快路径、`600–3200 Hz` 宽域带限激励与神经声道包络分解、`< 80 Hz` 极低嘎裂说话人高频共振峰锚定）神经声码器（`22.75 M` / `43.57 MiB`） | `m33_onnx_runtime.py` + `models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json` | 控制 50 Hz / 直出 24 kHz（升采样至 48 kHz） | ORT CPU / CUDA / Web WASM |
+| `Tract2Vox-Lite` | 24 kHz V5-Hybrid-TD-FIR（Conformer-Vocos + 纯时域最小相位 FIR；支持 `80–360 Hz` 单程原生快路径、`> 360 Hz` 模态泛音空谷漏噪压制、`600–3200 Hz` 宽域带限激励与神经声道包络分解、`< 80 Hz` 极低嘎裂说话人高频共振峰锚定）神经声码器（`22.75 M` / `43.57 MiB`） | `m33_onnx_runtime.py` + `models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json` | 控制 50 Hz / 直出 24 kHz（升采样至 48 kHz） | ORT CPU / CUDA / Web WASM |
 | `Vox2Spk-Lite` | Vox2Spk-v3.1 跨发声态解耦 512 维说话人音色向量编码（`4.59 M` / `8.79 MiB`） | `onnx_inference.py` + `models/Vox2Spk-Lite/vox2spk_lite.onnx` | 输入 16 kHz / 80-Mel CMN | ORT CPU / CUDA |
-| `IPA2Tract-Lite` | M33 v4 基于 32 维窄标 IPA 与 3 阶临界阻尼 qTA 的 33 维协同动腔规划（`11.11 M` / `21.35 MiB`） | `m33_onnx_runtime.py` + `keyframe_lite.py` + `models/IPA2Tract-Lite/ipa2tract_lite.onnx` | 50 Hz 协同规划 | ORT CPU / CUDA |
+| `IPA2Tract-Lite` | M33 v4 基于 32 维窄标 IPA 与 3 阶临界阻尼 qTA 的 33 维协同动腔规划（`<= 330 Hz` 单程快路径，未锁定常态有声帧 `> 330 Hz` 锚定 `200 Hz` 模态声源维 `20..32` 并保留高音声道几何 `0..19`，`11.11 M` / `21.35 MiB`） | `m33_onnx_runtime.py` + `keyframe_lite.py` + `models/IPA2Tract-Lite/ipa2tract_lite.onnx` | 50 Hz 协同规划 | ORT CPU / CUDA |
 | `Tract2Area-Proxy` | M33 v2 20 维声道预测 6 区最小截面积与 50 管截面积可微物理守卫（`1.51 M` / `2.91 MiB`） | `keyframe_lite.py` + `models/IPA2Tract-Lite/tract2area_proxy.onnx` | 50 Hz 逐帧 | ORT CPU / CUDA |
 | `Text2Prosody-Lite` | M33 v3 8 语种（中/英/日/韩/阿/波斯/IPA）含长音对比时长与相对半音韵律预测（`6.37 M` / `12.31 MiB`） | `prosody_bridge.py` + `models/Text2Prosody-Lite/text2prosody_lite.onnx` | 输出音素帧与正有限基频控制点 | ORT CPU / CUDA |
 | `DPDFNet` | 48 kHz 实时宽带语音增强与底噪抑制（第三方开源前置，`2.58 M` / `10.01 MiB`） | `dpdf_audio.py` + `ptb/resources/neural/dpdfnet2_48khz_hr.onnx` | 保持 48 kHz | ORT CPU |
 | `SwiftF0` | 超轻量低延迟实测基频提取前端（第三方开源前置，`0.03 M` / `0.13 MiB`） | `swift_pitch.py` + `ptb/resources/neural/swift-f0-0.3.0.onnx` | 输入 16 kHz / 输出 50 Hz | ORT CPU |
 
-> `LocalModelManager` 统一管理表中全部 9 个活跃纯 ONNX 槽位（合计 `80.27 M` / `159.34 MiB`，含 7 项自研 M33 模型与 2 项开源前端）。静态网页端（`__APP_STATIC_WEB__`）在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的同源 **9 槽位 M33 24 kHz ONNX 模型链**（`src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步实现宽域高基频 `600–3200 Hz` 及 `< 80 Hz` 嘎裂音色保持）。包内发布权重与 sidecar JSON 按 [入包锁文件](../scripts/portable/inputs.lock.json) 核对，接口契约见 [模型接口规范](./MODEL_INTERFACE_SPEC.md)。
+> `LocalModelManager` 统一管理表中全部 9 个活跃纯 ONNX 槽位（合计 `80.27 M` / `159.34 MiB`，含 7 项自研 M33 模型与 2 项开源前端）。静态网页端（`__APP_STATIC_WEB__`）在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的同源 **9 槽位 M33 24 kHz ONNX 模型链**（`src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步实现 `330–600 Hz` 中高基频防沙哑守卫、`600–3200 Hz` 宽域高基频及 `< 80 Hz` 嘎裂音色保持）。包内发布权重与 sidecar JSON 按 [入包锁文件](../scripts/portable/inputs.lock.json) 核对，接口契约见 [模型接口规范](./MODEL_INTERFACE_SPEC.md)。
 
 ## 2.5 核心内核语义与模型适配器边界
 
@@ -90,7 +90,7 @@ flowchart TD
 3. **链路 C · 单构型、连续统与持音试听**：
    IPA / extIPA / VoQS 构型 → `resolveVtlPose` → `/api/vtl/pose`（VTL `lease`）；连续统网格 → `/api/vtl/batch-contours` + `/api/vtl/synthesize` 或 `/api/m27/resynthesize`；参赛版持音试听 → `/api/m27/hold-preview`（补齐高通与斜坡）。
 4. **链路 D · 编曲简谱与舞台成片**：
-   歌词 + 通用文本简谱 → `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍）→ `synthesizeRange`（带 `AbortController` 单飞取消）→ 舞台合成视频导出（桌面支持 FFmpeg MP4 / WebM，静态网页自动选用原生 WebM 与 WAV）。
+   歌词 + 通用文本简谱 / 多轨 MIDI（默认多轨示范曲目为《琵琶行》`pipa-xing-example.ts`，支持按音符 `tremolo` 轮指/摇指与分段器乐伴奏；《长恨歌》与纯 MIDI 示范保留于示例列表）→ `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍，钢琴卷帘由 `piano-roll-window.ts` 执行滞回横向视口虚拟化与恒速网格合并）→ `arranger-audio.ts` 分段窗口合成（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗、80 ms 余弦交叉淡入淡出接缝、跳过纯器乐/静音间奏窗、48 窗 / 360 s 上限的按窗哈希 LRU 缓存，以及任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染与 `AbortController` 单飞取消）→ 舞台合成视频导出（默认「声形海报 `figura`」风格，经 `stage-figura.ts` / `stage-fx.ts` / `stage-scene.ts` / `stage-caption.ts` 以纯 Canvas 2D + 序列化 SVG 与固定导出色表保证预览与成片一致；桌面支持 FFmpeg MP4 / WebM，静态网页自动选用原生 WebM 与 WAV）。
 5. **链路 E · 方言提取、降噪与双人声音迁移**：
    方言音频 → `SwiftF0` → 词条变调；降噪 → `DPDFNet`；双人迁移 → `M33VoiceMorphEngine` / `VoiceMorphBridge`（复用 `M27Bridge` 共享池，基于 33 维声道声源与 512 维音色向量平滑调制与跨人移植）。
 
@@ -98,7 +98,7 @@ flowchart TD
 
 - 开源版入口：`src/editions/public.ts`（`npm run dev` 5173 + `npm run server` 3001；静态构建 `npm run build` → `dist-public/`，本地引擎构建 `npm run build:engine` → `dist-public-engine/`）。默认进入首页，保留通用科研导出（`check-edition.mjs` 显式白名单仅允许 `./hackathon/branded-card`）。
 - 参赛版入口：`src/editions/hackathon/index.ts`（`npm run dev:hackathon` 5174 + `npm run server:hackathon` 3002；纯静态参赛构建 `npm run build:hackathon:web` → `dist-hackathon-web/`，同步部署到 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/`），挂载知乎内容路由（`server/contest-routes.mjs`）与刘看山伴读。
-- **公网静态站知乎托管连接器（`server/hosted-zhihu.mjs`）**：部署于官网 Nginx `/voxfigura/app/api/zhihu/` 与 `/voxfigura/app/api/ai/` 反代后（默认监听 `127.0.0.1:26763`），暴露单 IP 每日限流保护的免登录知乎公开检索（默认 50 次/IP/日）、知乎直答（默认 5 次/IP/日）、默认 DeepSeek 对话（默认 10 次/IP/日，支持 `/api/zhihu/ai-chat` 兼容路由）及知乎 OAuth 个人数据接口；单 IP 免费额度用尽后前端引导填写个人 API Key 或 Access Secret，未接入后端时展示离线精选语音学问答与科普示例。
+- **公网静态站知乎托管连接器与共享配额层（`server/hosted-zhihu.mjs` + `server/hosted-quota.mjs`）**：`server/hosted-zhihu.mjs` 部署于官网 Nginx `/voxfigura/app/api/zhihu/` 与 `/voxfigura/app/api/ai/` 反代后（默认监听 `127.0.0.1:26763`）；`server/hosted-quota.mjs` 为 `server/proxy.mjs`、`server/contest-routes.mjs` 与 `server/hosted-zhihu.mjs` 共用的无状态内存配额模块（单 IP 每日限流、北京时间 00:00 重置、单 IP 最大并发 `3`、工具调用续轮令牌 TTL `2 min` 且最多 `5` 次续轮，仅在 `HOSTED_TRUST_PROXY=1` 时采信 `X-Real-Ip` / `X-Forwarded-For`），保护免登录知乎公开检索（默认 50 次/IP/日）、知乎直答（默认 5 次/IP/日）、默认 DeepSeek 对话（默认 10 次/IP/日，经 `/api/ai/status`、`/api/ai/chat` 及 `/api/zhihu/ai-chat` 兼容路由）及知乎 OAuth（`server/zhihu-oauth.mjs`，参赛版独占）；用户自带 BYOK 密钥直通不扣减配额，单 IP 免费额度用尽后前端引导填写个人 API Key 或 Access Secret，未接入后端时展示离线精选语音学问答与科普示例。
 - **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（开源版 `26751`，参赛版 `26753`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
 - 两版共用 `src/components/phonetic-card/` 的卡片组件。桌面与本地代理端支持浏览器 PNG 与代理 FFmpeg 编码 MP4/GIF；静态网页端同时具备零后端纯浏览器动画编码器 `src/components/phonetic-card/card/browser-card-encoder.ts`（GIF89a 与 WebCodecs ISO-BMFF H.264/AAC MP4）。开源版在本地含演示音频时优先使用演示音频，云端构建或未随仓附带时回退 `public/prewarm/` 资源。
 - 自定义工作区背景和应用图标按应用地址保存在浏览器 IndexedDB，上次选中项由本地偏好恢复。切回预设背景或默认图标后，已保存图片仍可在设置中选取。
@@ -133,3 +133,4 @@ flowchart TD
 | `ZHIHU_ACCESS_SECRET` / `ZHIHU_RANDOM_BLOCKED_AUTHORS` / `VOCALCUT_ZHIHU_CLI` | `server/contest-routes.mjs`（仅参赛版） | `.env.local` 加载 | 参赛版知乎接口凭据与过滤配置（严禁写入日志、公开版或群友版） |
 | `DEEPSEEK_API_KEY` / `HOSTED_LLM_BASE_URL` / `HOSTED_LLM_MODEL` | `server/proxy.mjs`、`server/hosted-zhihu.mjs` | DeepSeek / `deepseek-flash` | 托管默认 DeepSeek 密钥与模型锁定配置（仅服务端环境变量注入，不进入前端） |
 | `HOSTED_AI_DAILY_LIMIT` / `HOSTED_ZHIHU_SEARCH_DAILY_LIMIT` / `HOSTED_ZHIHU_ZHIDA_DAILY_LIMIT` | `server/hosted-quota.mjs` | `10` / `50` / `5` | 官网免登录体验单 IP 每日限额（北京时间 00:00 重置；用户自带 BYOK 密钥不受限） |
+| `HOSTED_TRUST_PROXY` / `HOSTED_ORIGINS` | `server/hosted-quota.mjs`、`server/hosted-zhihu.mjs` | 未设置 / 官方静态站白名单 | 设为 `1` 时信任反代传入的 `X-Real-Ip` / `X-Forwarded-For` 解析客户端 IP；`HOSTED_ORIGINS` 指定公网托管允许的前端 Origin 白名单 |

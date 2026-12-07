@@ -207,7 +207,7 @@ onBeforeUnmount(() => {
         @click="session.openCardStudio('explore')"
       >
         <IconSvg name="grid" :size="12" />
-        <span>定制并导出知乎发音卡</span>
+        <span class="entry-open-label">定制并导出知乎发音卡</span>
         <span class="mono muted entry-badge">{{ cardRatioLabel }}</span>
       </button>
       <button
@@ -286,6 +286,12 @@ onBeforeUnmount(() => {
   flex: 1;
   min-width: 0;
   justify-content: space-between;
+}
+
+.entry-open-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .entry-badge {

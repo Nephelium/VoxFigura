@@ -11,7 +11,10 @@ export const APP_BRAND_TAGLINE = '物理声道驱动的语音实验、标注与�
 export const APP_WINDOW_TITLE = 'VoxFigura · 语音实验与声乐编曲';
 export const APP_REPO_SLUG = 'Nephelium/VoxFigura';
 export const APP_REPO_URL = 'https://github.com/Nephelium/VoxFigura';
-export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.1';
+export const APP_CONTACT_EMAIL = 'jinglw3@mail2.sysu.edu.cn';
+export const APP_QQ_GROUP_NAME = 'PhoneticToolbox & VoxFigura';
+export const APP_QQ_GROUP_NUMBER = '698116028';
+export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.0.2';
 export const APP_EDITION: 'public' | 'friends' | 'hackathon' =
   typeof __APP_EDITION__ !== 'undefined' ? __APP_EDITION__ : 'public';
 

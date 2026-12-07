@@ -1,7 +1,16 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
 import { editionCorpusBoundary, editionDisplayLabel, editionIsolationNote, exploreLabel } from '@vocalcut/edition';
-import { APP_BRAND_NAME, APP_BRAND_TAGLINE, APP_REPO_SLUG, APP_REPO_URL, APP_VERSION } from '@/data/app-branding';
+import {
+  APP_BRAND_NAME,
+  APP_BRAND_TAGLINE,
+  APP_CONTACT_EMAIL,
+  APP_QQ_GROUP_NAME,
+  APP_QQ_GROUP_NUMBER,
+  APP_REPO_SLUG,
+  APP_REPO_URL,
+  APP_VERSION,
+} from '@/data/app-branding';
 import { workspaceIconUrl } from '@/data/workspace-images';
 import { hasUpdate, latestRelease, openUpdateModal } from '@/data/app-update';
 import {
@@ -26,6 +35,7 @@ const NAV_ITEMS = [
   { id: 'aboutPtb', icon: 'book', label: '前序开源项目 PhoneticToolbox' },
   { id: 'aboutCompliance', icon: 'shield', label: '科研红线与隐私边界' },
   { id: 'aboutCredits', icon: 'folder-open', label: `开源许可与学术引用 (${METHOD_REFERENCES.length})` },
+  { id: 'aboutContact', icon: 'mail', label: '联系方式与交流群' },
 ] as const;
 
 const CAPABILITY_CLUSTERS = [
@@ -134,6 +144,17 @@ const LICENSE_LAYERS = [
   },
   { scope: '语料与版本素材边界', license: '原语料协议 / 版本授权', detail: editionCorpusBoundary },
 ] as const;
+
+function copyContactText(text: string, label: string): void {
+  if (!navigator.clipboard?.writeText) {
+    store.pushToast(`请手动复制${label}：${text}`, 'info', 2600);
+    return;
+  }
+  void navigator.clipboard.writeText(text).then(
+    () => store.pushToast(`已复制${label}：${text}`, 'info', 2000),
+    () => store.pushToast(`复制失败，请手动复制${label}：${text}`, 'warning', 2600),
+  );
+}
 
 function scrollToId(id: string): void {
   activeSec.value = id;
@@ -481,6 +502,55 @@ onBeforeUnmount(() => {
             </div>
           </div>
         </div>
+
+        <!-- 7. Contact & Community -->
+        <div id="aboutContact" class="panel">
+          <div class="p-head">
+            <span>联系方式与交流群</span>
+            <span class="tree-tag mono">Email · QQ Group</span>
+          </div>
+          <div class="p-body about-body">
+            <div class="ptb-links-grid selectable">
+              <div class="ptb-link-card about-contact-card">
+                <div class="ptb-link-top">
+                  <strong class="about-contact-head">
+                    <IconSvg name="mail" :size="14" />
+                    <span>作者邮箱</span>
+                  </strong>
+                  <button
+                    type="button"
+                    class="btn xs"
+                    @click="copyContactText(APP_CONTACT_EMAIL, '邮箱')"
+                  >
+                    <IconSvg name="copy" :size="11" />
+                    <span>复制邮箱</span>
+                  </button>
+                </div>
+                <a :href="`mailto:${APP_CONTACT_EMAIL}`" class="mono ptb-link-url">{{ APP_CONTACT_EMAIL }}</a>
+                <span class="muted ptb-link-desc">欢迎就实验语音学功能建议、模型合作与问题反馈来信交流。</span>
+              </div>
+
+              <div class="ptb-link-card about-contact-card">
+                <div class="ptb-link-top">
+                  <strong class="about-contact-head">
+                    <IconSvg name="users" :size="14" />
+                    <span>QQ 交流群 · {{ APP_QQ_GROUP_NAME }}</span>
+                  </strong>
+                  <button
+                    type="button"
+                    class="btn xs"
+                    @click="copyContactText(APP_QQ_GROUP_NUMBER, 'QQ 群号')"
+                  >
+                    <IconSvg name="copy" :size="11" />
+                    <span>复制群号</span>
+                  </button>
+                </div>
+                <span class="mono ptb-link-url">群号：{{ APP_QQ_GROUP_NUMBER }}</span>
+                <span class="muted ptb-link-desc">PhoneticToolbox 与 VoxFigura 共同交流群，分享版本动态、使用答疑与语音学讨论。</span>
+              </div>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
   </div>
@@ -655,6 +725,16 @@ onBeforeUnmount(() => {
 .ptb-link-desc {
   font-size: 0.85rem;
   line-height: 1.5;
+}
+
+.about-contact-card:hover {
+  transform: none;
+}
+
+.about-contact-head {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
 }
 
 .about-tbl th,

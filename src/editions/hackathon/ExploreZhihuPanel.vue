@@ -47,7 +47,6 @@ import {
   type ZhihuAuthorIdentity,
 } from './zhihu-author-identity.mjs';
 import { hasBlockedKeyword, readZhihuKeywords, splitZhihuEntries } from './zhihu-keyword-preferences.mjs';
-import { ZHIHU_EXPLORE_KEYWORD_POOL } from './zhihu-keyword-pool.mjs';
 import { createSearchJitterMap, rankAndDiversifyZhihuHits } from './zhihu-search-ranking';
 import * as session from './session';
 import { accessSecret, oauthChecked, oauthStatus, type ZhihuOAuthStatus } from './session';
@@ -188,6 +187,16 @@ function enterGuestDemoMode(): void {
   const suffix = quotaNotes.length ? `（免登录体验：${quotaNotes.join(' · ')}）` : '（内置 5 篇语音学示例可直接点选试听）';
   session.exploreKanshanText.value = `已处于免登录体验模式${suffix}，左侧可随时点听示例音标或直接输入关键词检索知乎。`;
   wb.pushToast(`已进入免登录体验 Demo 版${suffix}`, 'info', 3400);
+}
+
+function canFetchOwnedDetail(source: ZhihuHit | null | undefined): source is ZhihuHit {
+  return Boolean(
+    source &&
+      !source.id.startsWith('curated:') &&
+      source.type !== 'question' &&
+      hasZhihuCredential.value &&
+      zhihuContentUrl(source.url),
+  );
 }
 
 const isCuratedSample = computed(() => Boolean(selectedSource.value?.id.startsWith('curated:')));
@@ -819,7 +828,7 @@ async function applyAccessSecret(): Promise<void> {
     undoVersion.value++;
     sourceSequence++;
     clearDetail();
-    if (selectedSource.value && selectedSource.value.type !== 'question') {
+    if (canFetchOwnedDetail(selectedSource.value)) {
       void fetchOwnedDetail(selectedSource.value);
     }
   }
@@ -1335,7 +1344,7 @@ async function pickSearchHit(hit: ZhihuHit): Promise<void> {
   activeLiveHit.value = hit;
   showSearchList.value = false;
   if (hit.type === 'question') await loadQuestionAnswers();
-  else if (hasZhihuCredential.value) await fetchOwnedDetail(hit);
+  else if (canFetchOwnedDetail(hit)) await fetchOwnedDetail(hit);
 }
 
 function stepAnswer(delta: number): void {
@@ -1345,7 +1354,7 @@ function stepAnswer(delta: number): void {
   liveAnswerIndex.value = (liveAnswerIndex.value + delta + total) % total;
   sourceSequence++;
   clearDetail();
-  if (hasZhihuCredential.value && selectedSource.value) void fetchOwnedDetail(selectedSource.value);
+  if (canFetchOwnedDetail(selectedSource.value)) void fetchOwnedDetail(selectedSource.value);
 }
 
 // Reader manual annotation & non-intrusive selection toolbar
@@ -1795,7 +1804,8 @@ defineExpose({
       </div>
     </div>
 
-    <!-- Zhihu OAuth Account Popover -->
+    <div class="p-body exp-left-body">
+      <!-- Zhihu OAuth Account Popover -->
     <div v-if="oauthAccountOpen && oauthStatus?.authorized" class="contest-credential-pop zhihu-oauth-pop">
       <div class="cred-pop-head">
         <strong>知乎账号授权</strong>
@@ -2131,7 +2141,6 @@ defineExpose({
       </form>
     </div>
 
-    <div class="p-body exp-left-body">
       <!-- Search Bar -->
       <div class="search-pill">
         <IconSvg name="search" :size="13" style="color: var(--muted); flex: none" />
@@ -2425,7 +2434,7 @@ defineExpose({
             </button>
           </div>
           <button
-            v-if="!fullSource && selectedSource && selectedSource.type !== 'question' && hasZhihuCredential"
+            v-if="!fullSource && canFetchOwnedDetail(selectedSource)"
             type="button"
             class="btn sm read-owned-button"
             :disabled="readingSource"
@@ -2628,7 +2637,21 @@ defineExpose({
   position: relative;
 }
 
+.exp-left-panel > .exp-left-head {
+  height: auto;
+  min-height: 34px;
+  padding-block: 4px;
+  flex-wrap: wrap;
+  row-gap: 5px;
+  column-gap: 8px;
+}
+
+.exp-left-panel > .exp-left-head > span:first-child {
+  flex: 0 0 auto;
+}
+
 .exp-left-body {
+  position: relative;
   display: flex;
   flex-direction: column;
   gap: 7px;
@@ -2638,9 +2661,12 @@ defineExpose({
 .search-header-actions {
   display: flex;
   flex-wrap: wrap;
-  gap: 5px;
-  justify-content: flex-end;
+  gap: 4px 5px;
+  justify-content: flex-start;
   align-items: center;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .zhihu-oauth-trigger {
@@ -2750,6 +2776,7 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
+  flex-wrap: wrap;
   gap: 8px;
   padding: 6px 8px;
   border-radius: var(--r-ctrl);
@@ -2761,15 +2788,19 @@ defineExpose({
   display: flex;
   flex-direction: column;
   gap: 2px;
+  flex: 1 1 180px;
   min-width: 0;
   font-size: 0.8125rem;
 }
 
 .contest-credential-pop {
   position: absolute;
-  top: 38px;
+  top: 6px;
   left: 8px;
   right: 8px;
+  max-height: calc(100% - 14px);
+  overflow-y: auto;
+  scrollbar-width: thin;
   z-index: var(--z-popover);
   padding: 10px 12px;
   border-radius: var(--r-panel);
@@ -2840,7 +2871,8 @@ defineExpose({
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  flex-wrap: wrap;
+  gap: 6px 8px;
   font-size: 0.85rem;
   line-height: 1.4;
 }
@@ -2885,11 +2917,6 @@ defineExpose({
 
 .search-action {
   flex: none;
-}
-
-.zhihu-preferences {
-  max-height: 80%;
-  overflow-y: auto;
 }
 
 .zhihu-preferences textarea {
@@ -3042,7 +3069,7 @@ defineExpose({
 
 .stretch-bottom {
   flex: 1;
-  min-height: 180px;
+  min-height: 0;
   overflow-y: auto;
   scrollbar-width: thin;
   background: color-mix(in srgb, var(--panel) 94%, transparent);
@@ -3056,7 +3083,8 @@ defineExpose({
   display: flex;
   justify-content: space-between;
   align-items: center;
-  gap: 6px;
+  flex-wrap: wrap;
+  gap: 4px 6px;
   flex: none;
 }
 
@@ -3246,7 +3274,7 @@ defineExpose({
   align-items: center;
   gap: 6px;
   min-width: 0;
-  flex: 1;
+  flex: 1 1 180px;
 }
 
 .ans-quote {

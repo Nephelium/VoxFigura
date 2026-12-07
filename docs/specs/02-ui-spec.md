@@ -2,7 +2,7 @@
 
 > **真源声明（2026-11-26 修订）**：本文档记录 UI 视觉意图、布局标尺与组件约定；**全部 CSS Design Token 的实时真源为 [`src/styles/tokens.css`](../../src/styles/tokens.css)**（运行时配色覆盖见 `src/styles/themes.ts`，皮肤与背景注册表见 `src/styles/skin-registry.ts` 与 `src/styles/skins.css`，共享类见 `src/styles/base.css` 与 `src/styles/workstation.css`，共享组件见 `src/components/common/`）。若本文档数值与代码真源存在差异，一律以 `src/styles/tokens.css` 等代码文件为准，并遵守 [AGENTS.md §5](../../AGENTS.md)。
 
-> **当前版本边界（2026-11-28）**　开源版合并原群友版功能，前端/代理使用 5173/3001，产物为 `dist-public/`。参赛版单独增加知乎探索、内容接口及赛事素材，前端/代理使用 5174/3002，产物为 `dist-hackathon/`。两版助手均使用用户选择的平台。 [系统架构](../ARCHITECTURE.md)
+> **当前版本边界（2026-12-07 同步）**　开源版合并原群友版功能，前端/代理使用 5173/3001，产物为 `dist-public/`（静态网页）与 `dist-public-engine/`（本地引擎）。参赛版单独增加知乎探索、内容/OAuth 接口及赛事素材，前端/代理使用 5174/3002，产物为 `dist-hackathon/` 与 `dist-hackathon-web/`。首次启动默认外观真源为 `src/styles/skin-registry.ts`（`light` 浅色、`neumorphism` 轻新拟态、`radar` 叠色套印背景、`original` 原始配色；共 8 套皮肤、12 档背景）；顶栏品牌标识旁已移除无标题工程名标签；剪辑舞台默认视觉风格为 `figura`「声形海报」（纯 Canvas 2D / 序列化 SVG 与固定导出色表，右侧竖排月轮标题 + 中部实时演唱钢琴卷帘及音名/简谱/Hz/不显示琴键标注），编曲台默认多轨示范曲目为《琵琶行》（含按音符轮指/摇指与滞回横向虚拟化钢琴卷帘）；托管静态站默认提供免登录单 IP 每日免费额度（DeepSeek 10 次/日、知乎搜索 50 次/日、知乎直答 5 次/日），超额后引导填写个人 BYOK 密钥。 [系统架构](../ARCHITECTURE.md)
 >
 > 桌面以 2560×1600 为基准。工作区宽高比 ≥16:10 时完整显示，窄于 16:10 时允许横向滚动。M27 声道重建和 IPA 合成的模型流程见 [模型接口规范](../MODEL_INTERFACE_SPEC.md)。
 >
@@ -246,7 +246,7 @@ VoxFigura 是一款面向高密度全屏桌面场景的**精密声学仪器与�
 
 1. **禁止引入重型 UI 组件库**：严禁引入 Element Plus、Ant Design Vue、Naive UI 等自带厚重样式体系的框架，避免破坏 12 px / 27 px 极紧凑密度和 29+1 套动态配色一致性。
 2. **推荐实现栈与现行组件/类清单**：Vue 3 `<script setup>` + TypeScript + Vite + 纯语义 CSS Custom Properties（以 `src/styles/tokens.css` 为真源，`src/styles/themes.ts` 驱动运行时配色）+ 轻量自研工作站组件与共享样式类：
-   - **已落地共享组件（`src/components/common/`）**：`IconSvg`、`CustomSelect`（`.vc-sel` + `#vcSelectMenu` 浮层）、`CompactSlider`、`SplitPane`、`VocalTractViewport`、`VoiceRenderSelect`、`SpeakerReferenceSelect`、`SpeakerReferenceControls`、`TopBar`、`ToastHost`、`TechBackdrop`、`NavArtwork`、`StartupSplash`、`StyleLabBackdoor`。
+   - **已落地共享组件（`src/components/common/`）**：`IconSvg`、`CustomSelect`（`.vc-sel` + `#vcSelectMenu` 浮层）、`CompactSlider`、`SplitPane`、`VocalTractViewport`、`VoiceRenderSelect`、`SpeakerReferenceSelect`、`SpeakerReferenceControls`、`TopBar`、`ToastHost`、`TooltipHost`、`TechBackdrop`、`NavArtwork`、`SkinPreviewThumb`、`SendAudioMenu`、`BrowserModelStatusBanner`、`StartupSplash`、`StyleLabBackdoor`。
    - **规划中组件原语与现行 CSS 类替代（`src/styles/base.css`）**：
      - `SegmentedControl`（规划中）→ 现行替代：`.seg`、`.seg.control-seg`；
      - `FloatingPopover`（规划中）→ 现行替代：下拉浮层用 `CustomSelect` / `.vc-sel` + `#vcSelectMenu`，模态弹层用 `.export-modal-mask` + `.export-modal-card`（遮罩 `var(--overlay)`、层级 `var(--z-modal)`）；

@@ -226,6 +226,7 @@ import {
 } from './dictionary-save';
 import { buildQuickIpaClip, buildQuickIpaGroups, canSynthesizeQuickIpa, findQuickIpaTake, quickIpaKey, type QuickIpaCatalog, type QuickIpaGroup } from './quick-ipa';
 import AssignIpaPoseModal from './AssignIpaPoseModal.vue';
+import { createFirstUserSynthesisNoticeTracker } from './first-synthesis-notice';
 import { createLiveTractPlayer } from './tract-audition';
 import { BUILTIN_CORPUS_SAMPLES, fetchOnboardingProjectFile } from '@/data/onboarding-samples';
 import {
@@ -1563,7 +1564,33 @@ const SENTENCE_LANG_LABELS: Record<SentenceLanguage, string> = {
   rule: '音标/规则',
 };
 
-async function compileG2pToTrack(): Promise<void> {
+const firstUserSynthesisNoticeTracker = createFirstUserSynthesisNoticeTracker();
+const firstUserSynthesisNoticeOpen = ref(false);
+const firstUserSynthesisNoticeConfirmBtnRef = ref<HTMLButtonElement | null>(null);
+
+function maybeShowFirstUserSynthesisNotice(): void {
+  if (
+    firstUserSynthesisNoticeTracker.consumeOnSynthesis({
+      suppressed: onboardingStore.isActive.value,
+    })
+  ) {
+    firstUserSynthesisNoticeOpen.value = true;
+    void nextTick(() => {
+      firstUserSynthesisNoticeConfirmBtnRef.value?.focus();
+    });
+  }
+}
+
+function closeFirstUserSynthesisNotice(): void {
+  firstUserSynthesisNoticeOpen.value = false;
+}
+
+function onUserCompileG2pToTrack(): void {
+  void compileG2pToTrack({ userInitiated: true });
+}
+
+async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise<void> {
+  const userInitiated = Boolean(options?.userInitiated);
   const text = g2pText.value.trim();
   const standard = g2pStandard.value;
   const projectId = store.project.value.id;
@@ -1583,7 +1610,7 @@ async function compileG2pToTrack(): Promise<void> {
     if (poseSource !== 'model') await loadDefaultIpaPoses();
     if (!stillCurrent()) return;
     if (selectedDictionary.value && !splitTextByDictionaryDirectives(text).hasDirective) {
-      await compileDialectToTrack(stillCurrent);
+      await compileDialectToTrack(stillCurrent, userInitiated);
       return;
     }
 
@@ -1905,7 +1932,7 @@ async function compileG2pToTrack(): Promise<void> {
                   ? '粤语不在 Text2Prosody-Lite 训练集内，当前严格按粤拼声调、连读变调与入声闭塞规则合成。'
                   : '直写标调 [IPA]、自定义方言或词条固定韵律：严格按所写声调、调型与规则时长合成。',
               };
-      completeTextCompile(clip, summaryToast, { prosodySummary });
+      completeTextCompile(clip, summaryToast, { prosodySummary, userInitiated });
       if (warningsList.length > 0) {
         store.pushToast(warningsList[0], 'warning', 3600);
       }
@@ -2112,7 +2139,7 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
   return { substitutedCount };
 }
 
-async function compileDialectToTrack(stillCurrent: () => boolean) {
+async function compileDialectToTrack(stillCurrent: () => boolean, userInitiated = false) {
   const dictionary = selectedDictionary.value;
   if (!dictionary) return;
   try {
@@ -2153,6 +2180,7 @@ async function compileDialectToTrack(stillCurrent: () => boolean) {
     if (!await applyModelIpaPoses(clip, stillCurrent)) return;
     if (store.applyProposal(commands, `编译方言 ${dictionary.name}`).ok) {
       completeTextCompile(clip, `${dictionary.name} · ${fragment.syllableOrder.length} 个音节`, {
+        userInitiated,
         prosodySummary: {
           tone: 'rule',
           icon: 'book',
@@ -2176,10 +2204,15 @@ const lastCompileProsody = ref<CompileProsodySummary | null>(null);
 function completeTextCompile(
   clip: Clip,
   message: string,
-  options?: { preserveEntryTarget?: boolean; prosodySummary?: CompileProsodySummary | null },
+  options?: { preserveEntryTarget?: boolean; prosodySummary?: CompileProsodySummary | null; userInitiated?: boolean },
 ): void {
   const first = clip.syllable_order[0];
   if (!first) return;
+  if (options?.userInitiated) {
+    firstUserSynthesisNoticeTracker.markUserCompiled();
+  } else {
+    firstUserSynthesisNoticeTracker.clearPending();
+  }
   loadedBuiltinCorpusName.value = null;
   if (options?.prosodySummary !== undefined) {
     lastCompileProsody.value = options.prosodySummary;
@@ -3276,6 +3309,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
       const res = store.importProjectJson(checked.text);
       if (!res.ok) return;
       annotationPlaybackIntent++;
+      firstUserSynthesisNoticeTracker.clearPending();
       loadedAnnotationRecording.value = null;
       loadedBuiltinCorpusName.value = projectCandidate.name;
       activeDictionaryEntryTarget.value = null;
@@ -3326,6 +3360,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
       followImportedTract.value = false;
       playheadScrubActive.value = false;
       store.playheadSmp.value = 0;
+      firstUserSynthesisNoticeTracker.clearPending();
       loadedBuiltinCorpusName.value = null;
       activeDictionaryEntryTarget.value = null;
       saveEntryWordDraft.value = '';
@@ -3366,6 +3401,7 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
   if (gridFile) {
     const parsedGrid = await applyTextGridFileToTimeline(gridFile);
     if (loadSeq === timelineLoadSeq && parsedGrid) {
+      firstUserSynthesisNoticeTracker.clearPending();
       corpusDrawerOpen.value = false;
       store.pushToast(`已加载 TextGrid ${gridFile.name} 至时间轴`, 'success');
     }
@@ -5148,6 +5184,7 @@ async function renderCurrentAnnotation(streamPlay?: PlayAudioOptions): Promise<A
           ? (frames) => {
               if (annotationRenderKey.value === key) {
                 streamingTractFrames.value = frames;
+                maybeShowFirstUserSynthesisNotice();
               }
             }
           : undefined,
@@ -5162,6 +5199,7 @@ async function renderCurrentAnnotation(streamPlay?: PlayAudioOptions): Promise<A
       const oldest = annotationRenderCache.keys().next().value;
       if (oldest) annotationRenderCache.delete(oldest);
     }
+    maybeShowFirstUserSynthesisNotice();
     return result;
   })().finally(() => {
     pendingAnnotationRenders.delete(key);
@@ -5203,6 +5241,7 @@ async function toggleTransportPlay(): Promise<void> {
     );
     if (!rendered || intent !== annotationPlaybackIntent || rendered.key !== annotationRenderKey.value) return;
     applyAnnotationRender(rendered);
+    maybeShowFirstUserSynthesisNotice();
     if (store.consumeStreamPlayed(rendered.buffer)) return;
   }
   const buffer = store.annotationAudioBuffer.value;
@@ -5370,6 +5409,11 @@ function onSynthesisPageKeyDown(e: KeyboardEvent): void {
     e.preventDefault();
     return;
   }
+  if (firstUserSynthesisNoticeOpen.value) {
+    closeFirstUserSynthesisNotice();
+    e.preventDefault();
+    return;
+  }
   if (reconstructConfirmOpen.value) {
     reconstructConfirmOpen.value = false;
     e.preventDefault();
@@ -5414,6 +5458,7 @@ async function playTimelineSelection(range: { startSmp?: number; endSmp?: number
     const offsetSeconds = Math.max(0, (startSmp - cachedRender.start) / SAMPLE_RATE_HZ);
     const durationSeconds = Math.min(cachedRender.buffer.duration, Math.max(0, (endSmp - cachedRender.start) / SAMPLE_RATE_HZ)) - offsetSeconds;
     if (durationSeconds > 0.005) {
+      maybeShowFirstUserSynthesisNotice();
       await store.playAudioBuffer(cachedRender.buffer, {
         gain: range.gain,
         offsetSeconds,
@@ -5449,12 +5494,15 @@ async function playTimelineSelection(range: { startSmp?: number; endSmp?: number
     },
     () => intent === annotationPlaybackIntent && activeClip.value?.id === clip.id,
   );
-  if (buf && intent === annotationPlaybackIntent && !store.consumeStreamPlayed(buf)) {
-    await store.playAudioBuffer(buf, {
-      gain: range.gain,
-      playheadStartSmp: range.startSmp ?? 0,
-      voiceAutoGain: synthesisGainMode.value === 'peak',
-    });
+  if (buf && intent === annotationPlaybackIntent) {
+    maybeShowFirstUserSynthesisNotice();
+    if (!store.consumeStreamPlayed(buf)) {
+      await store.playAudioBuffer(buf, {
+        gain: range.gain,
+        playheadStartSmp: range.startSmp ?? 0,
+        voiceAutoGain: synthesisGainMode.value === 'peak',
+      });
+    }
   }
 }
 
@@ -5988,6 +6036,7 @@ async function receiveAnnotationAudio(): Promise<void> {
       speakerWavBase64: resolvedSpkB64,
     });
     store.clearAnnotationAudio();
+    firstUserSynthesisNoticeTracker.clearPending();
     loadedBuiltinCorpusName.value = null;
     activeDictionaryEntryTarget.value = null;
     saveEntryWordDraft.value = '';
@@ -7183,7 +7232,7 @@ onBeforeUnmount(() => {
               translate="no"
               placeholder="输入文本、用【汉语】【英语】【日语】【粤语】切词典，或写 [IPA]（空格连读 / 轻顿）与 {VoQS}"
               title="支持【汉语】【英语】【日语】【粤语】及自定义词典；[IPA] 内空格 0 ms 连读、/ 80 ms 轻顿、,/| 180 ms、./‖ 350 ms；{VoQS ...} 切换发声态"
-              @keydown.enter="compileG2pToTrack"
+              @keydown.enter="onUserCompileG2pToTrack"
             />
           </div>
 
@@ -7220,7 +7269,7 @@ onBeforeUnmount(() => {
           <CustomSelect v-model="speechRate" :options="speechRateOptions" size="xs"
             aria-label="合成语速" title="切换语速后立即缩放当前合成轨时长，并在编译入轨时作用于神经韵律与规则合成" />
           <button v-if="hasKanaPlaceholders" type="button" class="btn xs" @click="convertLegacyKana">假名转 IPA</button>
-          <button type="button" class="btn xs primary" :disabled="compilingText" @click="compileG2pToTrack">
+          <button type="button" class="btn xs primary" :disabled="compilingText" @click="onUserCompileG2pToTrack">
             <IconSvg name="send" :size="11" />
             <span>{{ compilingText ? '编译中…' : '编译入轨' }}</span>
           </button>
@@ -7755,6 +7804,56 @@ onBeforeUnmount(() => {
             <div class="rm-recon-actions">
               <button type="button" class="btn sm" @click="reconstructConfirmOpen = false">取消</button>
               <button type="button" class="btn sm danger" @click="confirmOverwriteReconstruct">确认覆盖并重建</button>
+            </div>
+          </div>
+        </div>
+      </div>
+      <!-- One-Time Notice on First User-Input Speech Synthesis -->
+      <div
+        v-if="firstUserSynthesisNoticeOpen"
+        class="export-modal-mask"
+        role="presentation"
+        @click.self="closeFirstUserSynthesisNotice"
+      >
+        <div
+          class="export-modal-card rm-first-synth-card"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rm-first-synth-notice-title"
+        >
+          <div class="p-head">
+            <div class="rm-first-synth-title-wrap">
+              <span class="rm-first-synth-badge" aria-hidden="true">
+                <IconSvg name="info" :size="14" />
+              </span>
+              <strong id="rm-first-synth-notice-title">合成听感提示</strong>
+            </div>
+            <button
+              type="button"
+              class="btn xs icon-only"
+              aria-label="关闭提示框"
+              @click="closeFirstUserSynthesisNotice"
+            >
+              <IconSvg name="close" :size="11" />
+            </button>
+          </div>
+          <div class="p-body rm-first-synth-body">
+            <p class="rm-first-synth-lead">
+              当前模型训练时所用语料较少，仍有多种语言及方言尚未涉及，自动预测的默认音素时长可能不够自然。
+            </p>
+            <div class="rm-first-synth-tip">
+              为获得更好的听感，请在下方多轨时间轴的「音素」轨中拖动音素边界，对各音素的时长进行手动调整后再试听。
+            </div>
+            <div class="rm-first-synth-foot">
+              <span class="rm-first-synth-once muted">本提示仅展示一次</span>
+              <button
+                ref="firstUserSynthesisNoticeConfirmBtnRef"
+                type="button"
+                class="btn sm primary"
+                @click="closeFirstUserSynthesisNotice"
+              >
+                知道了
+              </button>
             </div>
           </div>
         </div>
@@ -9109,6 +9208,64 @@ onBeforeUnmount(() => {
   margin: 0;
   line-height: 1.55;
   color: var(--text);
+}
+
+.rm-first-synth-card {
+  width: min(460px, 94vw);
+}
+
+.rm-first-synth-title-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.rm-first-synth-badge {
+  width: 22px;
+  height: 22px;
+  border-radius: var(--r-pill);
+  border: var(--border-w) solid color-mix(in srgb, var(--warning) 44%, var(--panel-border));
+  background: color-mix(in srgb, var(--warning) 14%, var(--panel));
+  color: var(--warning);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: none;
+}
+
+.rm-first-synth-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+}
+
+.rm-first-synth-lead {
+  margin: 0;
+  line-height: 1.6;
+  color: var(--text);
+}
+
+.rm-first-synth-tip {
+  padding: 9px 11px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) solid color-mix(in srgb, var(--accent) 26%, var(--panel-border));
+  background: color-mix(in srgb, var(--selected) 68%, var(--panel));
+  color: var(--text);
+  line-height: 1.58;
+}
+
+.rm-first-synth-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 4px;
+}
+
+.rm-first-synth-once {
+  font-size: var(--control-font-size-xs);
 }
 
 .rm-syntax-trigger {

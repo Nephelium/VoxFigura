@@ -1347,19 +1347,20 @@ onBeforeUnmount(() => {
 .panel > .stage-hero-head {
   height: auto;
   min-height: 34px;
-  padding-block: 3px;
-  gap: 8px;
+  padding-block: 4px;
+  row-gap: 5px;
+  column-gap: 8px;
   flex-wrap: wrap;
-  overflow-x: auto;
-  scrollbar-width: thin;
+  overflow: visible;
 }
 
 .hero-phonetic {
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 1 0 auto;
-  flex-wrap: nowrap;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
+  min-width: 0;
 }
 
 .hero-topic {
@@ -1391,6 +1392,8 @@ onBeforeUnmount(() => {
   flex: 0 1 auto;
   flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .single-recording-bar {
@@ -1665,15 +1668,35 @@ onBeforeUnmount(() => {
   flex-direction: column;
 }
 
+.exp-right-panel > .p-head {
+  height: auto;
+  min-height: 34px;
+  padding-block: 4px;
+  flex-wrap: wrap;
+  row-gap: 4px;
+  column-gap: 8px;
+}
+
+.exp-right-panel > .p-head > span:first-child {
+  flex: 0 0 auto;
+}
+
 .right-head-meta {
   display: inline-flex;
   align-items: center;
+  flex-wrap: wrap;
   gap: 6px;
+  min-width: 0;
+  max-width: 100%;
 }
 
 .speaker-badge {
   color: var(--success);
   font-size: 0.833333rem;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .exp-right-split-body {

@@ -14,9 +14,9 @@ VoxFigura 采用正交的三维主题架构，全部基于原生 CSS 自定义�
    - `bauhaus`：包豪斯几何
    - `brutal`：轻新粗野
 2. **12 档背景（`data-bg`，注册表在 `src/styles/skin-registry.ts`）**：
-   - `aurora`：折光纸幕（默认）
+   - `aurora`：折光纸幕
    - `spectrum`：潮汐海岸
-   - `radar`：叠色套印
+   - `radar`：叠色套印（首次启动默认）
    - `topo`：岸边芦影
    - `plain`：雾面底色
    - `red-canyon`：赭岩峡谷
@@ -26,7 +26,7 @@ VoxFigura 采用正交的三维主题架构，全部基于原生 CSS 自定义�
    - `lunar-crater`：月面环山
    - `glazed-tiles`：金釉拼砖
    - `ringed-world`：紫暮星环
-   - 七款新增壁纸各有独立日间、夜间图与设置页缩略图。旧设置中的 `nebula` 转为 `radar`。
+   - 七款新增壁纸各有独立日间、夜间图与设置页缩略图。旧设置中的 `nebula` 转为 `radar`。首次启动默认外观真源为 `defaultAppearance()`：`themeMode: 'light'`、`surfaceStyle: 'neumorphism'`、`backdropId: 'radar'`、`styleColorMode: 'original'`。
    - 配套实时调节参数：`--glass-blur`（默认 `7px`，滑块范围 `0–22px`）、`--glass-alpha`（默认 `68%` 浅色 / `64%` 深色，真源为 `src/styles/tokens.css`）、背景饱和度与覆盖度。
 3. **29 + 1 套配色体系（默认 `codex`，支持 `light` / `dark` 明暗双模）**：
    - 29 套预设：`absolutely`, `ayu`, `catppuccin`, `codex`, `dracula`, `everforest`, `github`, `gruvbox`, `linear`, `lobster`, `material`, `matrix`, `monokai`, `night-owl`, `nord`, `notion`, `og`, `oscurange`, `one`, `proof`, `raycast`, `rose-pine`, `sentry`, `solarized`, `temple`, `tokyo-night`, `vercel`, `vscode-plus`, `xcode`。
@@ -67,3 +67,4 @@ VoxFigura 采用正交的三维主题架构，全部基于原生 CSS 自定义�
 - 全界面禁用任何操作系统原生暗黑 `<select>`，统一下拉菜单必须挂载主题浮层组件（`.vc-sel`）。
 - 全仓库禁用任何 UI Emoji 字符；状态图标统一使用纯矢量 SVG 或单色几何标记。
 - 术语拼写必须严格使用 `轻新拟态`、`声道重建`、`刘看山`、`VoQS`、`extIPA`。
+- 舞台成片渲染层（`stage-figura.ts`、`stage-fx.ts`、`stage-caption.ts`）为保证监控预览与 MP4/WebM 导出画面一致而采用独立固定导出色表，不跟随 UI 皮肤 token；应用 UI 壳层样式仍严禁硬编码颜色字面量。

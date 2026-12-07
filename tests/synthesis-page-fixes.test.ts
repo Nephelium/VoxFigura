@@ -47,6 +47,11 @@ import {
   prefetchVtlPoseBatch,
 } from '@/data/vtl-pose-client';
 import { sendWorkspaceAudio, takeWorkspaceAudio } from '@/data/workspace-transfer';
+import {
+  FIRST_USER_SYNTHESIS_NOTICE_STORAGE_KEY,
+  createFirstUserSynthesisNoticeTracker,
+  type SimpleKeyValueStorage,
+} from '@/components/research/first-synthesis-notice';
 
 class FakeAudioBuffer {
   readonly length: number;
@@ -1613,5 +1618,87 @@ describe('research timeline layout stability and header alignment', () => {
       expect(midS14[9]).toBeCloseTo(0.6, 2); // REG
       expect(midS14[4]).toBeCloseTo(0.76, 2); // LAG
     }
+  });
+});
+
+describe('first user-input speech synthesis notice tracker', () => {
+  function createMemoryStorage(): { store: SimpleKeyValueStorage; map: Map<string, string> } {
+    const map = new Map<string, string>();
+    return {
+      map,
+      store: {
+        getItem: (key) => map.get(key) ?? null,
+        setItem: (key, value) => {
+          map.set(key, value);
+        },
+      },
+    };
+  }
+
+  it('triggers exactly once on the first user-compiled synthesis and persists across reloads', () => {
+    const { store, map } = createMemoryStorage();
+    const tracker = createFirstUserSynthesisNoticeTracker(store);
+
+    // Non-user-input synthesis (e.g., builtin corpus or imported recording) never triggers
+    expect(tracker.hasSeen()).toBe(false);
+    expect(tracker.consumeOnSynthesis()).toBe(false);
+
+    // User compiles input into timeline, then synthesizes for the first time
+    tracker.markUserCompiled();
+    expect(tracker.isPendingForCurrentClip()).toBe(true);
+    expect(tracker.consumeOnSynthesis()).toBe(true);
+    expect(tracker.hasSeen()).toBe(true);
+    expect(tracker.isPendingForCurrentClip()).toBe(false);
+    expect(map.get(FIRST_USER_SYNTHESIS_NOTICE_STORAGE_KEY)).toBe('1');
+
+    // Second compile + synthesis in the same session does not trigger again
+    tracker.markUserCompiled();
+    expect(tracker.isPendingForCurrentClip()).toBe(false);
+    expect(tracker.consumeOnSynthesis()).toBe(false);
+
+    // Fresh tracker after page reload reads persisted state and stays silent
+    const reloadedTracker = createFirstUserSynthesisNoticeTracker(store);
+    expect(reloadedTracker.hasSeen()).toBe(true);
+    reloadedTracker.markUserCompiled();
+    expect(reloadedTracker.consumeOnSynthesis()).toBe(false);
+  });
+
+  it('clears pending state when timeline is replaced by non-user content and preserves one-time notice when tour suppresses it', () => {
+    const { store } = createMemoryStorage();
+    const tracker = createFirstUserSynthesisNoticeTracker(store);
+
+    // User compiles, then loads an external project/corpus before synthesizing
+    tracker.markUserCompiled();
+    tracker.clearPending();
+    expect(tracker.consumeOnSynthesis()).toBe(false);
+    expect(tracker.hasSeen()).toBe(false);
+
+    // While onboarding tour suppresses modal, do not consume the one-time notice
+    tracker.markUserCompiled();
+    expect(tracker.consumeOnSynthesis({ suppressed: true })).toBe(false);
+    expect(tracker.hasSeen()).toBe(false);
+    expect(tracker.isPendingForCurrentClip()).toBe(true);
+
+    // Once suppression lifts, synthesizing triggers the notice once
+    expect(tracker.consumeOnSynthesis({ suppressed: false })).toBe(true);
+    expect(tracker.hasSeen()).toBe(true);
+    expect(tracker.consumeOnSynthesis()).toBe(false);
+  });
+
+  it('falls back gracefully to in-memory one-time state when storage throws', () => {
+    const throwingStorage: SimpleKeyValueStorage = {
+      getItem: () => {
+        throw new Error('storage blocked');
+      },
+      setItem: () => {
+        throw new Error('quota exceeded');
+      },
+    };
+    const tracker = createFirstUserSynthesisNoticeTracker(throwingStorage);
+    tracker.markUserCompiled();
+    expect(tracker.consumeOnSynthesis()).toBe(true);
+    expect(tracker.hasSeen()).toBe(true);
+    tracker.markUserCompiled();
+    expect(tracker.consumeOnSynthesis()).toBe(false);
   });
 });

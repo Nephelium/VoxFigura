@@ -5,7 +5,12 @@ import NavArtwork from '@/components/common/NavArtwork.vue';
 import SpeakerReferenceControls from '@/components/common/SpeakerReferenceControls.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import { openCardStudio } from '@/components/phonetic-card/session';
-import { APP_BRAND_NAME } from '@/data/app-branding';
+import {
+  APP_BRAND_NAME,
+  APP_CONTACT_EMAIL,
+  APP_QQ_GROUP_NAME,
+  APP_QQ_GROUP_NUMBER,
+} from '@/data/app-branding';
 import { describeEngineStatus } from '@/data/engine-status';
 import { recentToolIds, type RecentToolId } from '@/data/recent-tools';
 import { selectWorkbenchNav, WORKBENCH_NAV_ITEMS } from '@/data/workbench-nav';
@@ -140,6 +145,17 @@ const engineBadge = computed(() => {
   const info = describeEngineStatus(store.engineStatus.value);
   return { tone: info.tone, text: info.label };
 });
+
+function copyContactText(text: string, label: string): void {
+  if (!navigator.clipboard?.writeText) {
+    store.pushToast(`请手动复制${label}：${text}`, 'info', 2600);
+    return;
+  }
+  void navigator.clipboard.writeText(text).then(
+    () => store.pushToast(`已复制${label}：${text}`, 'info', 2000),
+    () => store.pushToast(`复制失败，请手动复制${label}：${text}`, 'warning', 2600),
+  );
+}
 </script>
 
 <template>
@@ -350,6 +366,42 @@ const engineBadge = computed(() => {
           </span>
         </button>
       </div>
+
+      <!-- Footer Contact & Community Strip -->
+      <footer class="home-contact-strip selectable" aria-label="联系方式与交流群">
+        <span class="contact-strip-title">联系与交流</span>
+        <div class="contact-strip-items">
+          <div class="contact-item">
+            <IconSvg name="mail" :size="13" class="contact-icon" />
+            <span class="contact-label">邮箱</span>
+            <a :href="`mailto:${APP_CONTACT_EMAIL}`" class="contact-value mono">{{ APP_CONTACT_EMAIL }}</a>
+            <button
+              type="button"
+              class="btn xs icon-only"
+              title="复制邮箱地址"
+              aria-label="复制邮箱地址"
+              @click="copyContactText(APP_CONTACT_EMAIL, '邮箱')"
+            >
+              <IconSvg name="copy" :size="11" />
+            </button>
+          </div>
+          <div class="contact-item">
+            <IconSvg name="users" :size="13" class="contact-icon" />
+            <span class="contact-label">QQ 交流群</span>
+            <span class="contact-group">{{ APP_QQ_GROUP_NAME }}</span>
+            <span class="contact-value mono">{{ APP_QQ_GROUP_NUMBER }}</span>
+            <button
+              type="button"
+              class="btn xs icon-only"
+              title="复制 QQ 群号"
+              aria-label="复制 QQ 群号"
+              @click="copyContactText(APP_QQ_GROUP_NUMBER, 'QQ 群号')"
+            >
+              <IconSvg name="copy" :size="11" />
+            </button>
+          </div>
+        </div>
+      </footer>
     </div>
   </main>
 </template>
@@ -996,6 +1048,62 @@ const engineBadge = computed(() => {
 .guide-banner:hover .banner-action,
 .guide-banner:focus-visible .banner-action {
   transform: translateX(2px);
+}
+
+/* Footer Contact & Community Strip */
+.home-contact-strip {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+  padding: 10px 16px;
+  border-radius: var(--r-panel);
+  background: var(--panel-bg);
+  backdrop-filter: var(--glass-backdrop);
+  -webkit-backdrop-filter: var(--glass-backdrop);
+  border: var(--border-w) solid var(--panel-border);
+  box-shadow: var(--panel-shadow);
+  font-size: 0.9rem;
+}
+
+.contact-strip-title {
+  font-weight: 620;
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.contact-strip-items {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px 18px;
+}
+
+.contact-item {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text);
+}
+
+.contact-icon {
+  color: var(--accent);
+}
+
+.contact-label {
+  color: var(--muted);
+  white-space: nowrap;
+}
+
+.contact-group {
+  font-weight: 560;
+}
+
+.contact-value {
+  color: var(--accent);
+  font-weight: 560;
 }
 
 /* Responsive container queries */

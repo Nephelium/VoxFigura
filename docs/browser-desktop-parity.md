@@ -1,6 +1,6 @@
 # VoxFigura 网页与 Windows EXE 同源交付规划
 
-> **2026-12-06 v1.0.1 端侧演进补充说明**：随着 Core 1.0.0（M33）与 v1.0.1 全量同步落地，两端模型与核心推理链已实现完全同源：**静态网页端（`__APP_STATIC_WEB__`，包含开源站 `npm run build` 及同时发布于 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/` 的参赛镜像 `npm run build:hackathon:web`）**在浏览器沙箱内运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**全套 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型**（与 Windows EXE 逐字节哈希一致，且 `browser-vocoder-v5-dsp.ts` 同步支持 `600–3200 Hz` 宽域高基频与 `< 80 Hz` 极低嘎裂音色保持，发音卡另内置纯浏览器 GIF/MP4 编码器 `browser-card-encoder.ts`，并由 `server/hosted-zhihu.mjs` 承接知乎 API 托管）；**Windows 桌面免安装版与本地 Python 引擎**则在此基础上提供原生 VTL 2.4 C++ 多核租借池、原生多核 CPU ONNX 推理、本地 FFmpeg 1080p 剪辑渲染与按需下载本地 `SenseVoice-Small` 离线转写。下文保留 2026-11-30 / 12-01 Batch-2 阶段跨端对照实测数据供历史溯源。
+> **2026-12-07 v1.0.1 端侧演进补充说明**：随着 Core 1.0.0（M33）与 v1.0.1 全量同步落地，两端模型与核心推理链已实现完全同源：**静态网页端（`__APP_STATIC_WEB__`，包含开源站 `npm run build` 及同时发布于 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/` 的参赛镜像 `npm run build:hackathon:web`）**在浏览器沙箱内运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**全套 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型**（与 Windows EXE 逐字节哈希一致，且 `browser-ipa2tract-bridge.py`、`browser-m33.ts`、`browser-vocoder-v5-dsp.ts` 同步支持 `330–600 Hz` 中高基频防沙哑守卫、`600–3200 Hz` 宽域高基频与 `< 80 Hz` 极低嘎裂音色保持，由 `tests/browser-m33-dsp-parity.test.ts` 跨端对齐守卫；发音卡另内置纯浏览器 GIF/MP4 编码器 `browser-card-encoder.ts`，并由 `server/hosted-zhihu.mjs` + `server/hosted-quota.mjs` 承接知乎 API 与默认 DeepSeek 单 IP 每日配额托管）；**Windows 桌面免安装版与本地 Python 引擎**则在此基础上提供原生 VTL 2.4 C++ 多核租借池、原生多核 CPU ONNX 推理、本地 FFmpeg 1080p 剪辑渲染与按需下载本地 `SenseVoice-Small` 离线转写。下文保留 2026-11-30 / 12-01 Batch-2 阶段跨端对照实测数据供历史溯源。
 
 2026-11-30 · 开发规划 · 基线 `28da02a`，工作树含并行修改
 
@@ -118,7 +118,7 @@ VTL 与媒体编码可独立推进。各阶段有自己的能力开关和验收�
 
 1. **共享代码**。按改动范围运行 `npm run typecheck`、`npm test`、引擎测试和版本隔离检查。固定一组录音、构型、文本与工程夹具。整数时间戳、轨道顺序、采样数、缺失值和错误码精确核对。浮点误差按模型及结果字段在验收前建立容差，记录环境、执行提供方、权重哈希与有声帧差异。网页与 EXE 双向打开 `.vcproj`，检查原始录音、标注、设置和可用依赖。
 2. **静态网页成品**。以 `/VoxFigura/` 在本地提供本次 `dist-public/`，使用干净浏览器配置，停止或隔绝开发代理与 Python 引擎。检查静态资源、Worker 和权重请求、录音权限、只读缓存、断网时的已加载能力、下载失败、取消以及格式不可用提示。记下浏览器版本、设备、页面及模型来源、网络记录和实际文件。仅服务静态构建即可通过的步骤计入网页成绩。
-3. **Windows EXE 成品**。从此次生成的 EXE 运行 `scripts/portable/verify.py`，保存 EXE SHA-256 和实际包清单。用全新、含中文与空格的缓存启动，测试 WebView2 菜单、窗控、退出清理、八个核心模型、VTL、媒体导出和冷启动。干净 Windows x64 标准账户断网验收单列，用户按需下载和 BYOK 在单独获授权、有网络的条件下验收。 [成品验收矩阵](./PACKAGING_WINDOWS.md#4-成品验收矩阵)
+3. **Windows EXE 成品**。从此次生成的 EXE 运行 `scripts/portable/verify.py`，保存 EXE SHA-256 和实际包清单。用全新、含中文与空格的缓存启动，测试 WebView2 菜单、窗控、退出清理、九个核心模型、VTL、媒体导出和冷启动。干净 Windows x64 标准账户断网验收单列，用户按需下载和 BYOK 在单独获授权、有网络的条件下验收。 [成品验收矩阵](./PACKAGING_WINDOWS.md#4-成品验收矩阵)
 4. **各渠道分别授权**。网页与 EXE 各记录冻结源码提交、构建参数、模型清单、产物证据和能力表。训练产物先验收再选定候选锁版本，按渠道复核权重、素材、字体及运行库授权和相应源码义务。网页资产可用、项目本地集成、群内分发和公开发行分别确认。现有 Pages workflow 在 `master` 或 `main` 推送后会发布静态构建，向会触发部署的分支推送本身视为发布动作。两端分别取得授权后发布，回退各自已验收的前端与配套资产版本。
 
 ## 首阶段 SwiftF0 端到端验收（2026-11-30）
