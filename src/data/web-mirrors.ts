@@ -10,7 +10,7 @@ export interface WebMirrorSwitchInfo {
 }
 
 export const SERVER_WEB_APP_URL = 'https://www.phonetictoolbox.com/voxfigura/app/';
-export const GITHUB_PAGES_APP_URL = 'https://nephelium.github.io/VoxFigura/';
+export const GITHUB_PAGES_APP_URL = 'https://nephelium.github.io/VoxFigura/app/';
 
 export function isGitHubPagesHost(hostname?: string): boolean {
   const host = (hostname ?? (typeof window !== 'undefined' ? window.location.hostname : '')).trim().toLowerCase();

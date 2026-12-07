@@ -119,11 +119,32 @@ GEMINI.md
 /docs/OPEN_QUESTIONS.md
 /docs/specs/ui-preview.html
 /docs/specs/VocalCut_Studio_产品与技术设计方案.md
-/website/
+/website/*
+!/website/index.html
+!/website/editions/
+/website/editions/*
+!/website/editions/figura-site.css
+!/website/editions/figura-site.js
+!/website/media/
+/website/media/*
+!/website/media/app-icon-blue.png
+!/website/media/fonts/
+!/website/media/examples/
+/website/media/examples/card-demo-*
+/website/media/examples/eight-skins.webp
+/website/media/examples/spec-voice-poem-dry-b.webp
+/website/media/examples/spec-voice-poem-en.webp
+/website/media/examples/voice-poem-dry-b.mp3
+/website/media/examples/voice-poem-en.mp3
+!/website/media/examples/pipa-tract.bin
+!/website/media/tour/
+/website/media/tour/*
+!/website/media/tour/swan-steps/
 /deliverables/
 /exports/
 /recordings/
 /captures/
+/papers/
 
 # 办公文档、排版成稿、设计源文件与视频录屏（仅精准放行 README 演示视频）
 *.pdf

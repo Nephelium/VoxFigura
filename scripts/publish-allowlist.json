@@ -14,7 +14,8 @@
     "server",
     "src",
     "src-tauri",
-    "tests"
+    "tests",
+    "website"
   ],
   "allowedRootFiles": [
     ".env.example",
@@ -61,7 +62,8 @@
   "htmlAllowlistExact": [
     "index.html",
     "packages/vocal-tract-view/demo.html",
-    "src-tauri/dist/index.html"
+    "src-tauri/dist/index.html",
+    "website/index.html"
   ],
   "blockedExtensions": [
     ".pdf",
@@ -127,7 +129,8 @@
     "assets/web-synthesis/DPDFNet.onnx",
     "engine/model_bundle/ptb/resources/neural/swift-f0-0.3.0.onnx",
     "packages/model-adapters/src/browser-vtl-assets/corresponding-source.zip",
-    "packages/model-adapters/src/browser-vtl-assets/vocal-runtime.zip"
+    "packages/model-adapters/src/browser-vtl-assets/vocal-runtime.zip",
+    "website/media/examples/pipa-tract.bin"
   ],
   "extensionAllowlistSuffixes": [
     {
@@ -146,7 +149,7 @@
   "blockedPathPatterns": [
     "(^|/)docs/submission(/|$)",
     "(^|/)docs/(plans|devlog|review|reviews|试听)(/|$)",
-    "(^|/)website(/|$)",
+    "(^|/)website/(media/(hd|v1)(/|$)|web-locations\\.conf$|voxfigura-web\\.service$|index-v1-backup\\.html$|build_.*\\.py$|site\\.(css|js)$)",
     "^(experiments|refs|deliverables|exports|recordings|captures|dist|dist-[^/]+|build|src/editions/hackathon/recordings)(/|$)",
     "(^|/)(\\.cache|\\.venv|venv|node_modules)(/|$)",
     "(^|/)(AGENTS|CLAUDE|GEMINI)\\.md$",
@@ -180,6 +183,8 @@
     "engine/model_bundle/packages/kf_ipa_synth/assets/lexicon/mandarin_beijing_ipa.json",
     "assets/web-synthesis/phonetic-lexicon-mandarin.vfpack",
     "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json",
-    "public/data/ipa-plus-catalog.json"
+    "public/data/ipa-plus-catalog.json",
+    "website/media/examples/pipa-xing-full.mp3",
+    "website/media/examples/pipa-tract.bin"
   ]
 }

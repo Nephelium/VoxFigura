@@ -1,0 +1,730 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#d94326">
+  <meta name="description" content="VoxFigura v1.0.1 Core M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真声声道重构、发声调音与声乐编曲工作台。">
+  <title>VoxFigura · 声音的形状 — Core 1.0.0 M33 声腔谱一体化工作台</title>
+  <link rel="icon" href="media/app-icon-blue.png">
+  <link rel="preload" href="media/fonts/display-serif.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="media/fonts/ipa-subset.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="preload" href="media/examples/head-atlas.json" as="fetch" crossorigin>
+  <link rel="preload" href="media/examples/pipa-stage.json" as="fetch" crossorigin>
+  <link rel="preload" href="media/examples/experiment-atlas.json" as="fetch" crossorigin>
+  <link rel="stylesheet" href="editions/figura-site.css?v=20261207f12">
+  <script defer src="editions/figura-site.js?v=20261207f12"></script>
+</head>
+<body>
+  <a class="skip" href="#main">跳到正文</a>
+  <div class="paper-grain" aria-hidden="true"></div>
+
+  <!-- ==================== ADAPTIVE FLOATING HEADER ==================== -->
+  <header class="site-header" id="site-header" data-tone="vermilion">
+    <div class="nav-bar">
+      <div class="brand-cluster">
+        <a href="#top" class="brand" aria-label="VoxFigura 首页">
+          <img src="media/app-icon-blue.png" width="28" height="28" alt="">
+          <span>VoxFigura</span>
+          <span class="brand-tag mono">v1.0.1 · M33</span>
+        </a>
+        <a class="sister-link" href="https://www.phonetictoolbox.com/" title="返回 PhoneticToolbox 主站">PhoneticToolbox ↗</a>
+      </div>
+
+      <nav class="nav-links" aria-label="主导航">
+        <a href="#top">声音的形状</a>
+        <a href="#zhihu-live">知乎伴读</a>
+        <a href="#lab">真人实证</a>
+        <a href="#voice">声门语谱</a>
+        <a href="#engine">M33 引擎</a>
+        <a href="#access">下载体验</a>
+      </nav>
+
+      <div class="nav-actions">
+        <a class="btn btn-sm nav-cta" href="app/">
+          <span>打开在线工作台</span>
+          <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10"/></svg>
+        </a>
+      </div>
+      <div class="read-progress" id="read-progress" aria-hidden="true"></div>
+    </div>
+  </header>
+
+  <!-- ==================== RIGHT CHAPTER RAIL (8 CHAPTERS) ==================== -->
+  <aside class="chapter-rail" id="chapter-rail" aria-label="章节快速跳转">
+    <button type="button" class="chapter-dot is-active" data-jump="act1"><span class="dot-label">01 声音的形状</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="act2"><span class="dot-label">02 舌位分叉</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="act3"><span class="dot-label">03 琵琶行舞台</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#zhihu-live"><span class="dot-label">04 知乎伴读</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#lab"><span class="dot-label">05 真人实证</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#voice"><span class="dot-label">06 声门语谱</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#engine"><span class="dot-label">07 M33 九模</span><span class="dot-pip"></span></button>
+    <button type="button" class="chapter-dot" data-jump="#access"><span class="dot-label">08 下载体验</span><span class="dot-pip"></span></button>
+  </aside>
+
+  <main id="main">
+    <!-- ======================================================================
+     * CHAPTERS 01–03: HERO SCROLLYTELLING RUNWAY (350vh -> 100vh sticky stage)
+     * Act I   : Vermilion Poster 「声音的形状」 + [i](blue)/[a](ink)/[u](red)
+     * Act II  : Archival Bone Morph 「算 [swan⁵¹] vs swan [swɒn]」 (6% onset)
+     * Act III : Night-Indigo 「琵琶行」 Full 5:08 Female 1=E3 Live Stage
+     * ====================================================================== -->
+    <section id="top" class="story-track" aria-label="声形海报滚动叙事舞台">
+      <div class="story-sticky" id="story-sticky">
+        <div class="story-bg story-bg-vermilion" id="bg-vermilion" aria-hidden="true"></div>
+        <div class="story-bg story-bg-bone" id="bg-bone" aria-hidden="true"></div>
+        <div class="story-bg story-bg-indigo" id="bg-indigo" aria-hidden="true"></div>
+
+        <!-- Persistent registered human head silhouette gliding & morphing across all 3 Acts -->
+        <div class="story-head-stage" aria-hidden="true">
+          <div class="story-head-wrap" id="story-head-wrap">
+            <svg id="story-head-svg" class="story-head-svg" viewBox="-6.233 -8.857 26 17.98"></svg>
+          </div>
+        </div>
+
+        <!-- ACT I: VERMILION EDITORIAL POSTER -->
+        <div class="story-act is-interactive" id="story-act-1">
+          <div class="act-1-grid">
+            <div class="poster-copy">
+              <p class="poster-brand">VoxFigura</p>
+              <p class="poster-ipa">[ʂəŋ˥ in˥ tə ɕiŋ˥ tʂwaŋ˥˩]</p>
+              <h1 class="poster-title">
+                <span class="t-ink">声音</span>
+                <span class="t-cream">的形状</span>
+              </h1>
+              <p class="poster-sub">从国际音标到声道，看见每一次发声</p>
+              <p class="poster-tags">IPA 合成 / 声道重建 / 发声调音 / 声乐编曲</p>
+              <div class="poster-actions">
+                <a class="btn btn-ink" href="app/">
+                  <span>打开在线工作台</span>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4.5 11.5L11.5 4.5M6 4.5h5.5V10"/></svg>
+                </a>
+                <a class="btn btn-cream" href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.0.1-win-x64-cpu-api-local.exe" download>
+                  <span>Windows 桌面版</span>
+                  <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><path d="M8 3v7.5M4.8 7.5L8 10.7l3.2-3.2M3 13h10"/></svg>
+                </a>
+                <a class="btn btn-ghost-light" href="https://github.com/Nephelium/VoxFigura" target="_blank" rel="noopener">
+                  <span>GitHub 开源</span>
+                </a>
+              </div>
+            </div>
+
+            <div class="act-1-right-col">
+              <div class="act-1-legend" aria-label="舌位叠合图例与真人元音点播">
+                <p class="legend-cap">
+                  <span>FIG. 1 舌位叠合 · VocalTractLab 2.4 实算</span>
+                  <span id="act1-freq">点击听真声</span>
+                </p>
+                <div class="cardinal-pills" role="group" aria-label="点按试听并高亮元音舌位">
+                  <button type="button" class="cardinal-pill" data-cardinal="all" aria-pressed="true">三音叠合</button>
+                  <button type="button" class="cardinal-pill" data-cardinal="v_i" aria-pressed="false"><i class="cardinal-swatch swatch-i"></i><span class="ipa">i</span> 前高</button>
+                  <button type="button" class="cardinal-pill" data-cardinal="v_a" aria-pressed="false"><i class="cardinal-swatch swatch-a"></i><span class="ipa">a</span> 低</button>
+                  <button type="button" class="cardinal-pill" data-cardinal="v_u" aria-pressed="false"><i class="cardinal-swatch swatch-u"></i><span class="ipa">u</span> 后高</button>
+                </div>
+                <p class="legend-hint" id="act1-hint">点击上方 [i] / [a] / [u] 试听真人发音，向下滑动查看动态声道与演唱演示。</p>
+              </div>
+              <div class="mobile-act-head mobile-act1-head" aria-hidden="true">
+                <svg id="mobile-head-act1" class="bleed-head-svg head-face-left" viewBox="-14.8 -17.6 24.0 26.2"></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ACT II: ARCHIVAL BONE DUAL-OVERLAY 「算 vs swan」 -->
+        <div class="story-act" id="story-act-2" style="opacity:0">
+          <div class="act-2-grid">
+            <div class="act-2-spacer" aria-hidden="true">
+              <div class="mobile-act-head mobile-act2-head">
+                <svg id="mobile-head-act2" class="bleed-head-svg" viewBox="-14.8 -17.6 24.0 26.2"></svg>
+              </div>
+            </div>
+            <div class="act-2-panel">
+              <p class="act-kicker">02 · VOX2TRACT-LITE 50 HZ 真声声道重构</p>
+              <h2 class="act-heading">普通话「算」与英语 <em>swan</em>，<br>舌头在哪里分叉？</h2>
+              <p class="act-desc">下方曲线取自真人麦克风实录的 50 Hz 物理重构。朱砂实线为普通话 <span class="ipa">[swan⁵¹]</span>，钴蓝虚线为英语 <span class="ipa">[swɒn]</span>，拖动时间轴观察起音到元音核的舌位退缩与圆唇差异。</p>
+
+              <div class="dual-controls" role="group" aria-label="试听普通话算与英语 swan">
+                <button type="button" class="dual-btn" id="dual-play-suan" aria-pressed="true"><i class="dual-dot dot-suan"></i>试听「算」<span class="ipa">[swan⁵¹]</span></button>
+                <button type="button" class="dual-btn" id="dual-play-swan" aria-pressed="false"><i class="dual-dot dot-swan"></i>试听 swan <span class="ipa">[swɒn]</span></button>
+                <button type="button" class="dual-btn" id="dual-toggle-ov" aria-pressed="true">双轨叠影：开</button>
+              </div>
+
+              <div class="scrub-row">
+                <span class="mono" style="font-size:12px;min-width:44px">进度</span>
+                <input id="dual-scrubber" type="range" min="0" max="100" value="48" aria-label="拖动回看算与 swan 声道帧">
+                <span class="mono" id="dual-pct" style="font-size:12px;min-width:38px;text-align:right">48%</span>
+              </div>
+
+              <div class="moment-row" role="group" aria-label="关键发音节点">
+                <button type="button" class="moment-btn" data-dual-moment="6" aria-pressed="false">起音 <span class="ipa">[s]</span> 6%</button>
+                <button type="button" class="moment-btn" data-dual-moment="38" aria-pressed="false">合口 <span class="ipa">[w]</span> 38%</button>
+                <button type="button" class="moment-btn" data-dual-moment="48" aria-pressed="true">元音核 <span class="ipa">[a/ɒ]</span> 48%</button>
+                <button type="button" class="moment-btn" data-dual-moment="74" aria-pressed="false">鼻尾 <span class="ipa">[n]</span> 74%</button>
+              </div>
+
+              <div class="dual-metrics">
+                <div class="dual-metric"><small>当前活跃轨迹</small><strong id="dual-active-lbl">算 [swan⁵¹]</strong></div>
+                <div class="dual-metric"><small>下颌张角 JA</small><strong id="dual-ja">-3.8°</strong></div>
+                <div class="dual-metric"><small>构音阶段</small><strong id="dual-lip">前低展开 [a]</strong></div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- ACT III: NIGHT-INDIGO FULL-SONG 「琵琶行」 LIVE SINGING STAGE -->
+        <div class="story-act" id="story-act-3" style="opacity:0">
+          <div class="act-3-stage">
+            <div class="act-3-head-slot" aria-hidden="true">
+              <div class="mobile-act-head mobile-act3-head">
+                <svg id="mobile-head-act3" class="bleed-head-svg" viewBox="-14.8 -17.6 24.0 26.2"></svg>
+              </div>
+            </div>
+            <div class="act-3-center">
+              <div class="pipa-topbar">
+                <div class="pipa-brand-lockup">
+                  <strong>《琵琶行》全曲实时演唱</strong>
+                  <span>默认女声 · 1=E3 · 洞箫与琵琶伴奏 · 拖动钢琴卷帘或下方基频曲线任意定位</span>
+                </div>
+                <div class="pipa-controls" role="group" aria-label="琵琶行舞台交互控制">
+                  <button type="button" class="pipa-chip pipa-play-primary" id="pipa-play-btn" aria-pressed="false">▶ 播放演唱</button>
+                  <button type="button" class="pipa-chip" data-pipa-key="note" aria-pressed="true">音名 C4</button>
+                  <button type="button" class="pipa-chip" data-pipa-key="jianpu" aria-pressed="false">简谱 1 2 3</button>
+                  <button type="button" class="pipa-chip" data-pipa-key="hz" aria-pressed="false">频率 Hz</button>
+                </div>
+              </div>
+
+              <div class="pipa-canvas-shell">
+                <canvas id="pipa-roll-canvas" class="pipa-canvas" role="img" aria-label="琵琶行全曲实时钢琴卷帘"></canvas>
+              </div>
+
+              <div class="pipa-lyric-row">
+                <span class="pipa-char-big" id="pipa-char">雨</span>
+                <span class="pipa-char-ipa" id="pipa-ipa">y</span>
+                <span class="pipa-line-sub" id="pipa-phrase">大弦嘈嘈如急雨</span>
+              </div>
+
+              <div class="pipa-overview-wrap" title="点击或拖动全曲基频曲线与红框跳转任意位置">
+                <canvas id="pipa-overview-canvas" class="pipa-overview-canvas" role="slider" aria-label="拖动《琵琶行》全曲基频进度条" aria-valuemin="0" aria-valuemax="309" aria-valuenow="63"></canvas>
+                <div class="pipa-overview-times">
+                  <span class="mono pipa-time-lbl" id="pipa-time-cur">1:02</span>
+                  <span class="mono pipa-time-lbl" id="pipa-time-end">5:09</span>
+                </div>
+              </div>
+            </div>
+
+            <div class="act-3-moon-col" aria-hidden="true">
+              <svg class="moon-svg" viewBox="0 0 260 600">
+                <defs>
+                  <clipPath id="pipa-moon-clip"><circle cx="130" cy="170" r="118"/></clipPath>
+                </defs>
+                <circle cx="130" cy="170" r="118" fill="#f4ead8"/>
+                <g fill="#f4ead8" font-family='"FZQingKeBenYueSongS-R-GB","方正清刻本悦宋简体","VoxDisplay","Noto Serif SC",serif' font-weight="900" font-size="136" text-anchor="middle" dominant-baseline="central">
+                  <text x="130" y="166">琵</text>
+                  <text x="130" y="316">琶</text>
+                  <text x="130" y="466">行</text>
+                </g>
+                <g clip-path="url(#pipa-moon-clip)" fill="#1c1210" font-family='"FZQingKeBenYueSongS-R-GB","方正清刻本悦宋简体","VoxDisplay","Noto Serif SC",serif' font-weight="900" font-size="136" text-anchor="middle" dominant-baseline="central">
+                  <text x="130" y="166">琵</text>
+                  <text x="130" y="316">琶</text>
+                  <text x="130" y="466">行</text>
+                </g>
+              </svg>
+            </div>
+          </div>
+        </div>
+
+        <!-- Bottom Sticky Act Switcher -->
+        <div class="story-dock" role="navigation" aria-label="首屏章节切换">
+          <button type="button" class="dock-btn is-active" data-jump="act1">01 声音的形状</button>
+          <button type="button" class="dock-btn" data-jump="act2">02 舌位分叉</button>
+          <button type="button" class="dock-btn" data-jump="act3">03 琵琶行舞台</button>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+     * CHAPTER 04: FULL-BLEED ZHIHU SPLIT POSTER STAGE (M33 Synthesized Long Phrases)
+     * ====================================================================== -->
+    <section id="zhihu-live" class="poster-split-section" data-tone="bone">
+      <div class="zh-poster-left">
+        <div class="zh-left-inner reveal">
+          <p class="eyebrow">04 · 知乎知识现场 · M33 NEURAL IPA READER</p>
+          <h2 class="poster-sec-title">读到一串音标，<br><em>听见整句声道协同。</em></h2>
+          <p class="poster-sec-lead">点击文中任意音标即可直接试听 Core 1.0.0 M33 24 kHz 神经合成发音，并同步观看右侧声道的连续构音变化。</p>
+
+          <div class="poster-tabs" role="tablist" aria-label="切换知乎精选主题">
+            <button type="button" role="tab" data-zh-tab="coart" aria-selected="true">01 严式协同发音</button>
+            <button type="button" role="tab" data-zh-tab="voqs" aria-selected="false">02 VoQS 发声态整句</button>
+            <button type="button" role="tab" data-zh-tab="dialect" aria-selected="false">03 方言与多语短句</button>
+          </div>
+
+          <article class="zh-editorial-article">
+            <h3 class="zh-editorial-q" id="zh-title">普通话连续语流中的严式协同发音与韵律停顿</h3>
+            <div class="zh-editorial-body" id="zh-body"></div>
+          </article>
+
+          <div class="zh-editorial-foot">
+            <span>点击文中任意音标即可实时发声并联动右侧声道</span>
+            <a class="btn btn-ink btn-sm" href="app/">进入完整知乎探索工作台 ↗</a>
+          </div>
+        </div>
+      </div>
+
+      <aside class="zh-poster-right" aria-label="实时神经合成声道与刘看山批注">
+        <div class="zh-stage-moon" aria-hidden="true"></div>
+        <div class="zh-stage-hud-top">
+          <div>
+            <span class="hud-kicker">IPA2TRACT-LITE V4 · TRACT2VOX-LITE 24 KHZ</span>
+            <div class="zh-hud-sym" id="zh-sym">[tʂʰwən˥˥ tɕjɑŋ˥˥ xwa˥˥ ɥɛ˥˩ jɛ˥˩]</div>
+            <div class="zh-hud-meta" id="zh-meta">普通话「春江花月夜」 · 五音节协同发音</div>
+          </div>
+          <button type="button" class="btn btn-vermilion btn-sm" id="zh-play">▶ 播放合成整句</button>
+        </div>
+        <div class="zh-stage-head-bleed parallax-head">
+          <svg id="zh-tract-svg" class="bleed-head-svg head-face-left" viewBox="-14.8 -17.6 24.0 26.2" role="img" aria-label="知乎伴读联动声道动态剖面"></svg>
+        </div>
+        <div class="zh-stage-hud-bot">
+          <div class="zh-prog-bar"><span id="zh-prog-fill"></span></div>
+          <div class="zh-kanshan-strip" id="zh-note">
+            <strong>刘看山语音学批注：</strong>五音节连续语流中，前字卷舌送气 [tʂʰ] 与圆唇介音 [w] 提前协同，后两字保留前高圆唇向展唇的顺滑过渡。
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <!-- ======================================================================
+     * CHAPTER 05: FULL-BLEED DEEP-INDIGO ACOUSTIC POSTER THEATER (#lab)
+     * 29 Real Vowels | Massive Animated 5-Step Continuum | 28 Real Specimens
+     * ====================================================================== -->
+    <section id="lab" class="poster-band poster-band-indigo" data-tone="indigo">
+      <div class="wrap">
+        <div class="poster-head reveal">
+          <div>
+            <p class="eyebrow eyebrow-light">05 · 真人声学实证 · REAL-HUMAN CORPUS</p>
+            <h2 class="poster-sec-title light">29 真人元音、五格连续统<br><em>与 28 件音标标本。</em></h2>
+          </div>
+          <div class="poster-head-right">
+            <p class="poster-sec-lead light">全部音频与共振峰均源于真人实录与 Praat Burg 实测，切换下方实验台即可边听真声边看声道联动。</p>
+            <div class="poster-tabs poster-tabs-dark" role="tablist" aria-label="选择真人实验室模式">
+              <button type="button" role="tab" data-lab-tab="vowels" aria-selected="true">29 真人元音 F1–F2</button>
+              <button type="button" role="tab" data-lab-tab="continuum" aria-selected="false">「算 → swan」五格连续统</button>
+              <button type="button" role="tab" data-lab-tab="specimens" aria-selected="false">28 音标标本柜</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- LAB VIEW 1: 29 REAL-HUMAN VOWELS (Full-bleed Darkroom + Massive Bleeding Head) -->
+        <div class="lab-theater reveal" data-lab-panel="vowels">
+          <div class="vowel-pills-dark" id="vs-pills" role="group" aria-label="全部 29 个真人元音"></div>
+          <div class="theater-split theater-split-vowels">
+            <div class="theater-plot-col">
+              <div class="theater-bar">
+                <span>真人元音 F1–F2 对数声学空间（点击任意圆点直听真声）</span>
+                <span class="legend-inline light">
+                  <span><i class="legend-sky"></i>不圆唇</span>
+                  <span><i class="legend-coral"></i>圆唇</span>
+                </span>
+              </div>
+              <canvas id="vowel-space-canvas" class="vowel-plot-canvas"></canvas>
+              <div class="hairline-metrics">
+                <div class="hm-item"><small>实测 F1（开口度）</small><strong id="vs-f1">—</strong></div>
+                <div class="hm-item"><small>实测 F2（舌位前后）</small><strong id="vs-f2">—</strong></div>
+                <div class="hm-item"><small>实测 F3（圆唇敏感）</small><strong id="vs-f3">—</strong></div>
+                <div class="hm-item"><small>当前音标与分类</small><strong id="vs-class">—</strong></div>
+              </div>
+              <div class="theater-action-row">
+                <button type="button" class="btn btn-vermilion btn-sm" id="vs-play">▶ 试听真人元音</button>
+                <span class="theater-summary" id="vs-summary">正在载入 29 个真人元音实测数据…</span>
+              </div>
+            </div>
+
+            <div class="theater-head-col">
+              <div class="theater-head-top">
+                <span class="mono" id="vs-cue">朱砂当前 / 钴蓝叠合对照</span>
+                <button type="button" class="pipa-chip" id="vs-pair-toggle" aria-pressed="true">叠合对照</button>
+              </div>
+              <div class="theater-head-bleed parallax-head">
+                <svg id="vowel-tract-svg" class="bleed-head-svg head-face-left" viewBox="-14.8 -17.6 24.0 26.2" role="img" aria-label="真人元音巨幅矢状面剖面"></svg>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- LAB VIEW 2: MASSIVE LIVE-ANIMATED 「算 → swan」 5-STEP CONTINUUM -->
+        <div class="lab-theater" data-lab-panel="continuum" hidden>
+          <div class="theater-split theater-split-cont">
+            <div class="cont-hero-stage">
+              <div class="cont-moon-ring" aria-hidden="true"></div>
+              <div class="cont-stage-hud">
+                <div>
+                  <span class="hud-kicker">PHYSIOLOGICAL MORPH · LIVE 50 HZ ARTICULATION</span>
+                  <div class="cont-big-pct" id="cont-big-pct">0%</div>
+                  <div class="cont-big-sub" id="cont-big-sub">普通话「算」[swan⁵¹] → 英语 swan [swɒn]</div>
+                </div>
+                <span class="mono cont-phase-pill" id="cont-phase-pill">元音核 [a]</span>
+              </div>
+              <div class="cont-head-bleed parallax-head">
+                <svg id="cont-tract-svg" class="bleed-head-svg" viewBox="-14.8 -17.6 24.0 26.2" role="img" aria-label="五格连续统巨幅实时构音动画"></svg>
+              </div>
+              <div class="cont-prog-track"><span id="cont-prog-fill"></span></div>
+            </div>
+
+            <div class="cont-ctrl-col">
+              <div class="cont-ctrl-head">
+                <div>
+                  <h3>「算」→ swan 五格生理声道连续统</h3>
+                  <p>两端点取自普通话「算」与英语 <span class="ipa">[swɒn]</span> 真人声道重构，经等步长生理插值导出。点击任意格或连播五格，左侧声道随播放进度实时呈现完整构音过程。</p>
+                </div>
+                <button type="button" class="btn btn-vermilion btn-sm" id="cont-play-seq" disabled aria-pressed="false">▶ 顺序连播五格</button>
+              </div>
+
+              <div class="cont-steps-stack">
+                <button type="button" class="cont-strip" data-cont-cell="0" data-label="0% · 普通话「算」" disabled aria-pressed="true">
+                  <div class="cont-strip-meta"><strong>0%</strong><span>算 <em class="ipa">[swan⁵¹]</em></span></div>
+                  <canvas width="260" height="44"></canvas>
+                </button>
+                <button type="button" class="cont-strip" data-cont-cell="1" data-label="22% · 过渡格 1" disabled aria-pressed="false">
+                  <div class="cont-strip-meta"><strong>22%</strong><span>过渡格 1 · 轻度后缩</span></div>
+                  <canvas width="260" height="44"></canvas>
+                </button>
+                <button type="button" class="cont-strip" data-cont-cell="2" data-label="56% · 过渡格 2" disabled aria-pressed="false">
+                  <div class="cont-strip-meta"><strong>56%</strong><span>过渡格 2 · 中点感知边界</span></div>
+                  <canvas width="260" height="44"></canvas>
+                </button>
+                <button type="button" class="cont-strip" data-cont-cell="3" data-label="78% · 过渡格 3" disabled aria-pressed="false">
+                  <div class="cont-strip-meta"><strong>78%</strong><span>过渡格 3 · 趋近圆唇后低</span></div>
+                  <canvas width="260" height="44"></canvas>
+                </button>
+                <button type="button" class="cont-strip" data-cont-cell="4" data-label="100% · 英语 swan" disabled aria-pressed="false">
+                  <div class="cont-strip-meta"><strong>100%</strong><span>swan <em class="ipa">[swɒn]</em></span></div>
+                  <canvas width="260" height="44"></canvas>
+                </button>
+              </div>
+
+              <p class="mono cont-state-line" id="cont-state">正在载入五格连续统样本…</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- LAB VIEW 3: 28 REAL-HUMAN IPA & extIPA SPECIMENS (Massive Animated Bleeding Head) -->
+        <div class="lab-theater" data-lab-panel="specimens" hidden>
+          <div class="spec-top-bar">
+            <div class="poster-tabs poster-tabs-dark" role="tablist" aria-label="标本分类">
+              <button type="button" role="tab" data-spec-cat="trills" aria-selected="true">颤音与闪音 (6)</button>
+              <button type="button" role="tab" data-spec-cat="nonpulmonic" aria-selected="false">喷音·内爆·搭嘴 (8)</button>
+              <button type="button" role="tab" data-spec-cat="vowels" aria-selected="false">圆唇对照 (8)</button>
+              <button type="button" role="tab" data-spec-cat="places" aria-selected="false">稀有部位与边擦 (6)</button>
+            </div>
+            <span class="mono" style="font-size:12px;color:rgba(244,234,216,0.58)">点击卡片即播真声 · 20 条附带 50 Hz 动态声道重构</span>
+          </div>
+
+          <div class="theater-split theater-split-spec">
+            <div class="specimen-grid-dark" id="specimen-grid"></div>
+
+            <aside class="spec-poster-stage">
+              <div class="spec-stage-hud">
+                <div>
+                  <div class="spec-big-sym" id="insp-symbol">[ʙ]</div>
+                  <div class="spec-big-title" id="insp-title">双唇颤音</div>
+                  <div class="spec-big-src" id="insp-source">真人实录 · Vox2Tract-Lite 重构</div>
+                </div>
+                <span class="ipa insp-seq-badge" id="insp-seq">[ʙa] [aʙa]</span>
+              </div>
+              <div class="spec-head-bleed parallax-head">
+                <svg id="spec-tract-svg" class="bleed-head-svg head-face-left" viewBox="-14.8 -17.6 24.0 26.2" role="img" aria-label="音标标本巨幅声道动态剖面"></svg>
+                <canvas id="spec-wave-canvas" hidden></canvas>
+              </div>
+              <p class="spec-stage-note" id="insp-note"></p>
+              <div class="spec-stage-actions">
+                <button type="button" class="btn btn-vermilion btn-sm" id="insp-play">▶ 试听真人原音</button>
+                <button type="button" class="pipa-chip" id="insp-pair-toggle" hidden aria-pressed="true">叠合对照</button>
+              </div>
+            </aside>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+     * CHAPTER 06: FULL-BLEED OBSIDIAN VoQS SPECTROGRAMS + PLAY-GATED GLOTTIS
+     * ====================================================================== -->
+    <section id="voice" class="poster-band poster-band-obsidian" data-tone="obsidian">
+      <div class="wrap">
+        <div class="poster-head reveal">
+          <div>
+            <p class="eyebrow eyebrow-light">06 · 发声态语谱 × 声门解剖仿真 · VoQS</p>
+            <h2 class="poster-sec-title light">14 组真声语谱，<br><em>随真声参数实频振动。</em></h2>
+          </div>
+          <p class="poster-sec-lead light">左侧呈现 9 种真人 VoQS 发声态与 5 组同句「春江潮水连海平」自然朗读调音的 0–8 kHz 实测语谱；右侧声门解剖图在待机时保持静息，播放后随当前音轨的真实 25 Hz 声门参数按实际基频同步振动。</p>
+        </div>
+
+        <div class="voice-groups reveal">
+          <div class="voice-group" id="voice-voqs-row"><span class="voice-group-label">VoQS 真人原录</span></div>
+          <div class="voice-group" id="voice-mixer-row"><span class="voice-group-label">同句自然调音</span></div>
+        </div>
+
+        <div class="voqs-darkroom reveal">
+          <div class="scope-pane">
+            <div class="scope-stage">
+              <div class="scope-axis" aria-hidden="true"><span>8 kHz</span><span>6 kHz</span><span>4 kHz</span><span>2 kHz</span><span>0</span></div>
+              <div class="scope-paper" id="scope-paper" title="点击语谱图任意位置定位播放">
+                <img id="scope-img" loading="lazy" src="media/examples/spec-voice-modal.webp" width="1280" height="380" alt="0 至 8 kHz 实测语谱图">
+                <div class="scope-playhead" id="scope-playhead" hidden></div>
+              </div>
+            </div>
+            <div class="scope-footer">
+              <button type="button" class="btn btn-vermilion btn-sm" id="voice-play-btn">▶ 播放真声</button>
+              <div class="scope-info">
+                <strong id="voice-label">常态浊声 [a]</strong>
+                <p id="voice-desc">正在载入声学读图说明…</p>
+              </div>
+              <span class="mono" id="voice-time" style="font-size:12.5px;color:rgba(244,234,216,0.72)">0.00 / 1.45 s</span>
+            </div>
+          </div>
+
+          <div class="glottis-pane">
+            <div class="glottis-head">
+              <h3>声门解剖 × Cover–Body 实频仿真</h3>
+              <span id="glottis-mode-tag">MODAL · V · 待机</span>
+            </div>
+            <canvas id="glottis-canvas" class="glottis-canvas" role="img" aria-label="喉镜俯视声带解剖与冠状面 Cover-Body 实频仿真画布"></canvas>
+            <div class="glottis-sliders">
+              <label class="g-slider-row"><span>声门裂 CA</span><input id="gl-ca" type="range" min="0" max="250" value="13"><output id="gl-ca-v">0.013 cm²</output></label>
+              <label class="g-slider-row"><span>实频基频 F0</span><input id="gl-f0" type="range" min="40" max="480" value="145"><output id="gl-f0-v">145 Hz</output></label>
+              <label class="g-slider-row"><span>声门下压 PR</span><input id="gl-pr" type="range" min="0" max="1600" step="10" value="1020"><output id="gl-pr-v">1020 Pa</output></label>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+     * CHAPTER 07: FULL-BLEED NIGHT-INDIGO M33 9-MODEL BLUEPRINT (#engine)
+     * ====================================================================== -->
+    <section id="engine" class="poster-band poster-band-indigo" data-tone="indigo">
+      <div class="wrap">
+        <div class="poster-head reveal">
+          <div>
+            <p class="eyebrow eyebrow-light">07 · CORE 1.0.0 M33 · 端侧九模引擎</p>
+            <h2 class="poster-sec-title light">物理声管 × 9 模端侧引擎，<br><em>告别数 GB 黑盒大模型。</em></h2>
+          </div>
+          <p class="poster-sec-lead light">点击拓扑中的任意模型节点，或切换合成 / 真声声道重构 / 第三方开源前置链路，实时查看参数规模、体积与实测指标。浏览器与桌面共享同源 24 kHz 权重，零 PyTorch 依赖。</p>
+        </div>
+
+        <div class="m33-toolbar reveal">
+          <div class="poster-tabs poster-tabs-dark" role="group" aria-label="高亮 M33 模型链路">
+            <button type="button" data-m33-filter="all" aria-pressed="true">全部 9 槽位 (159.34 MiB)</button>
+            <button type="button" data-m33-filter="syn" aria-pressed="false">24 kHz 合成链路 (88.93 MiB)</button>
+            <button type="button" data-m33-filter="ana" aria-pressed="false">真声声道重构对齐链路 (60.27 MiB)</button>
+            <button type="button" data-m33-filter="pre" aria-pressed="false">第三方开源前置 (10.14 MiB)</button>
+          </div>
+          <span class="mono" style="font-size:12px;color:rgba(244,234,216,0.62)">自研 7 模 77.67M / 149.20 MiB + 2 开源前置</span>
+        </div>
+
+        <div class="m33-blueprint reveal">
+          <div class="m33-svg-stage">
+            <svg id="m33-svg" class="m33-svg" viewBox="0 0 760 410" role="img" aria-label="Core 1.0.0 M33 九模端侧推理数据流交互图">
+              <path class="m33-edge" data-edge="syn" d="M 205 64 C 245 64, 245 64, 282 64"/>
+              <path class="m33-edge" data-edge="syn" d="M 468 64 C 506 64, 506 64, 544 64"/>
+              <path class="m33-edge" data-edge="syn" d="M 375 102 L 375 150"/>
+              <path class="m33-edge" data-edge="syn" d="M 544 188 C 510 188, 515 92, 544 82"/>
+              <path class="m33-edge" data-edge="ana" d="M 205 292 C 245 292, 245 292, 282 292"/>
+              <path class="m33-edge" data-edge="ana" d="M 205 310 C 245 310, 245 352, 282 352"/>
+              <path class="m33-edge" data-edge="ana" d="M 468 292 C 516 292, 516 96, 544 96"/>
+              <path class="m33-edge" data-edge="pre" d="M 112 328 L 112 352"/>
+
+              <text x="20" y="20" fill="rgba(244,234,216,0.52)" font-family="VoxMono,monospace" font-size="11">SYNTHESIS PATH · 文本 / IPA / 简谱 → 33D 声道 → 24 kHz 音频</text>
+              <text x="20" y="248" fill="rgba(244,234,216,0.52)" font-family="VoxMono,monospace" font-size="11">RECONSTRUCTION &amp; PREPROCESS · 真人录音 → 降噪 / F0 → 真声声道重构与 252 严式对齐</text>
+
+              <g class="m33-node" data-m33-id="prosody" data-cat="syn" transform="translate(20,34)">
+                <rect width="185" height="62" rx="10" fill="#1b294c" stroke="rgba(244,234,216,0.28)" stroke-width="1.2"/>
+                <text x="12" y="24" fill="#f58a74" font-family="VoxMono,monospace" font-size="10">01 · SYNTHESIS</text>
+                <text x="12" y="42" fill="#f4ead8" font-weight="700" font-size="13">Text2Prosody-Lite</text>
+                <text x="12" y="55" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">6.37M · 12.31 MiB</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="ipa2tract" data-cat="syn" transform="translate(282,34)">
+                <rect width="186" height="68" rx="10" fill="#1b294c" stroke="rgba(244,234,216,0.28)" stroke-width="1.2"/>
+                <text x="12" y="23" fill="#f58a74" font-family="VoxMono,monospace" font-size="10">02 · 33D QTA</text>
+                <text x="12" y="41" fill="#f4ead8" font-weight="700" font-size="13">IPA2Tract-Lite v4</text>
+                <text x="12" y="56" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">11.11M · 21.35 MiB</text>
+              </g>
+
+              <g class="m33-node is-selected" data-m33-id="tract2vox" data-cat="syn" transform="translate(544,34)">
+                <rect width="196" height="72" rx="10" fill="#253661" stroke="#e5482b" stroke-width="2.2"/>
+                <text x="12" y="23" fill="#ffb3a1" font-family="VoxMono,monospace" font-size="10">03 · 24 KHZ VOCODER</text>
+                <text x="12" y="42" fill="#f4ead8" font-weight="700" font-size="13.5">Tract2Vox-Lite V5</text>
+                <text x="12" y="59" fill="rgba(244,234,216,0.72)" font-family="VoxMono,monospace" font-size="10">22.75M · 43.57 MiB · TD-FIR</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="area" data-cat="syn" transform="translate(282,150)">
+                <rect width="186" height="60" rx="10" fill="#182442" stroke="rgba(244,234,216,0.24)" stroke-width="1.2"/>
+                <text x="12" y="22" fill="#f58a74" font-family="VoxMono,monospace" font-size="10">04 · AREA PROXY</text>
+                <text x="12" y="40" fill="#f4ead8" font-weight="700" font-size="13">Tract2Area-Proxy v2</text>
+                <text x="12" y="53" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">1.51M · 2.91 MiB</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="spk" data-cat="syn" transform="translate(544,150)">
+                <rect width="196" height="60" rx="10" fill="#182442" stroke="rgba(244,234,216,0.24)" stroke-width="1.2"/>
+                <text x="12" y="22" fill="#f58a74" font-family="VoxMono,monospace" font-size="10">05 · 512D SPEAKER</text>
+                <text x="12" y="40" fill="#f4ead8" font-weight="700" font-size="13">Vox2Spk-Lite v3.1</text>
+                <text x="12" y="53" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">4.59M · 8.79 MiB</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="dpdf" data-cat="pre" transform="translate(20,264)">
+                <rect width="185" height="62" rx="10" fill="#14203b" stroke="rgba(96,165,250,0.45)" stroke-width="1.2"/>
+                <text x="12" y="22" fill="#93c5fd" font-family="VoxMono,monospace" font-size="10">08 · 第三方开源 APACHE-2</text>
+                <text x="12" y="40" fill="#f4ead8" font-weight="700" font-size="13">DPDFNet2 降噪</text>
+                <text x="12" y="54" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">2.58M · 10.01 MiB</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="swiftf0" data-cat="pre" transform="translate(20,342)">
+                <rect width="185" height="54" rx="10" fill="#14203b" stroke="rgba(96,165,250,0.45)" stroke-width="1.2"/>
+                <text x="12" y="20" fill="#93c5fd" font-family="VoxMono,monospace" font-size="10">09 · 第三方开源 MIT</text>
+                <text x="12" y="37" fill="#f4ead8" font-weight="700" font-size="13">SwiftF0 基频追踪</text>
+                <text x="12" y="49" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">0.03M · 0.13 MiB</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="vox2tract" data-cat="ana" transform="translate(282,264)">
+                <rect width="186" height="62" rx="10" fill="#1b294c" stroke="rgba(244,234,216,0.28)" stroke-width="1.2"/>
+                <text x="12" y="22" fill="#f58a74" font-family="VoxMono,monospace" font-size="10">06 · 33D RECONSTRUCTION</text>
+                <text x="12" y="40" fill="#f4ead8" font-weight="700" font-size="13">Vox2Tract-Lite XL</text>
+                <text x="12" y="54" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">12.04M · 23.17 MiB</text>
+              </g>
+
+              <g class="m33-node" data-m33-id="align" data-cat="ana" transform="translate(282,338)">
+                <rect width="186" height="58" rx="10" fill="#1b294c" stroke="rgba(244,234,216,0.28)" stroke-width="1.2"/>
+                <text x="12" y="21" fill="#f58a74" font-family="VoxMono,monospace" font-size="10">07 · 252 NARROW IPA</text>
+                <text x="12" y="38" fill="#f4ead8" font-weight="700" font-size="13">Vox2Align-Lite v2</text>
+                <text x="12" y="51" fill="rgba(244,234,216,0.62)" font-family="VoxMono,monospace" font-size="10">19.29M · 37.10 MiB</text>
+              </g>
+
+              <g transform="translate(544,274)">
+                <rect width="196" height="114" rx="12" fill="rgba(244,234,216,0.05)" stroke="rgba(244,234,216,0.18)" stroke-dasharray="4 4"/>
+                <text x="14" y="26" fill="#f4ead8" font-weight="700" font-size="13">全端同源 · 纯 CPU 运行</text>
+                <text x="14" y="48" fill="rgba(244,234,216,0.74)" font-size="11.5">• 4 模核心合成：80.14 MiB</text>
+                <text x="14" y="68" fill="rgba(244,234,216,0.74)" font-size="11.5">• 5 模含音色克隆：88.93 MiB</text>
+                <text x="14" y="88" fill="rgba(244,234,216,0.74)" font-size="11.5">• 9 槽全功能：159.34 MiB</text>
+                <text x="14" y="105" fill="#f58a74" font-family="VoxMono,monospace" font-size="10.5">80–3200 Hz 宽域 · &lt;80 Hz 嘎裂护色</text>
+              </g>
+            </svg>
+          </div>
+
+          <aside class="m33-inspector-pane" aria-live="polite">
+            <span class="m33-insp-tag" id="m33-tag">03 · 24 KHZ 混合时域声码器</span>
+            <h3 class="m33-insp-name" id="m33-name">Tract2Vox-Lite V5</h3>
+            <div class="m33-insp-stats">
+              <div class="m33-stat"><small>参数量</small><strong id="m33-params">22.75 M</strong></div>
+              <div class="m33-stat"><small>ONNX 体积</small><strong id="m33-size">43.57 MiB</strong></div>
+              <div class="m33-stat"><small>关键指标</small><strong id="m33-bench">~20× RT</strong></div>
+            </div>
+            <p class="m33-insp-desc" id="m33-desc">V5-Hybrid-TD-FIR 24 kHz 混合时域声码器（GlottisNSF24kV5 + Conformer-320 + 100 Hz 复数谐波 Vocos + 纯时域因果最小相位 FIR 噪源滤波），v1.0.1 扩展支持 600–3200 Hz 宽域花腔高音与 &lt;80 Hz 极低嘎裂说话人音色保持。</p>
+            <div class="size-bench">
+              <div class="bench-row">
+                <div class="bench-meta"><span>VoxFigura 24 kHz IPA 合成核心（4 模）</span><strong class="mono">80.14 MiB</strong></div>
+                <div class="bench-track"><span class="bench-fill fill-vermilion" style="width:22%"></span></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-meta"><span>VoxFigura 合成 + 512D 音色克隆（5 模）</span><strong class="mono">88.93 MiB</strong></div>
+                <div class="bench-track"><span class="bench-fill fill-cobalt" style="width:26%"></span></div>
+              </div>
+              <div class="bench-row">
+                <div class="bench-meta"><span>主流开源大模型 TTS (Kokoro ~ Index/Cosy)</span><strong class="mono">327 MB – 5+ GB</strong></div>
+                <div class="bench-track"><span class="bench-fill fill-muted" style="width:100%"></span></div>
+              </div>
+            </div>
+          </aside>
+        </div>
+      </div>
+    </section>
+
+    <!-- ======================================================================
+     * CHAPTER 08: SIGNATURE VERMILION DOWNLOAD FINALE (#access) + BONE FAQ
+     * ====================================================================== -->
+    <section id="access" class="poster-band poster-band-vermilion" data-tone="vermilion">
+      <div class="wrap">
+        <div class="poster-head reveal">
+          <div>
+            <p class="eyebrow eyebrow-ink">08 · 立即开始 · OPEN WEB &amp; PORTABLE DESKTOP</p>
+            <h2 class="poster-sec-title vermilion-title">网页免装直算，<br><em>桌面满血离线。</em></h2>
+          </div>
+          <p class="poster-sec-lead vermilion-lead">国内高速镜像与 GitHub Pages 自动同步最新代码，Windows 单文件免安装桌面版双击即用，全部开源透明。</p>
+        </div>
+
+        <div class="dl-columns reveal">
+          <div class="dl-col is-featured">
+            <span class="dl-badge">推荐体验入口 · 国内高速</span>
+            <h3>知乎探索在线工作台</h3>
+            <p>直连国内节点，无需密钥即可体验精选语音问答、划词即播、24 kHz M33 WASM/ONNX 客户端合成与浏览器原生发音卡导出。</p>
+            <div class="dl-actions">
+              <a class="btn btn-vermilion btn-sm" href="app/">打开在线工作台 ↗</a>
+            </div>
+          </div>
+
+          <div class="dl-col">
+            <span class="dl-badge">WINDOWS X64 · TAURI 2 单文件 EXE</span>
+            <h3>Windows 本地桌面版 v1.0.1</h3>
+            <p>内置 Core 1.0.0 M33 全 9 槽纯 CPU ONNX、原生 VTL 2.4 C++ 引擎池、按需离线 SenseVoice-Small 与本地 FFmpeg 1080p 成片导出。</p>
+            <div class="dl-actions">
+              <a class="btn btn-ink btn-sm" href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.0.1-win-x64-cpu-api-local.exe" download>下载单文件桌面版 ↓</a>
+              <a class="btn btn-ghost-dark btn-xs" href="https://github.com/Nephelium/VoxFigura/releases" target="_blank" rel="noopener">Releases ↗</a>
+            </div>
+          </div>
+
+          <div class="dl-col">
+            <span class="dl-badge">GPL-3.0-OR-LATER · 开源同步</span>
+            <h3>GitHub 仓库与海外镜像</h3>
+            <p>完整开源代码库、工程文档、模型接口规范与自动部署的 GitHub Pages 官网及在线工作台。</p>
+            <div class="dl-actions">
+              <a class="btn btn-ink btn-sm" href="https://github.com/Nephelium/VoxFigura" target="_blank" rel="noopener">GitHub 仓库 ↗</a>
+              <a class="btn btn-ghost-dark btn-xs" href="https://nephelium.github.io/VoxFigura/" target="_blank" rel="noopener">GitHub Pages ↗</a>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="poster-band poster-band-bone" data-tone="bone" aria-label="常见问题">
+      <div class="wrap faq-grid reveal">
+        <div>
+          <p class="eyebrow">BEFORE YOU START · 常见问题</p>
+          <h2 class="poster-sec-title" style="font-size:clamp(30px,3.2vw,44px)">使用之前</h2>
+          <p style="margin:12px 0 0;color:var(--ink-soft)">关于音标输入格式、端侧模型体积边界与实录证据口径的简明说明。</p>
+        </div>
+        <div class="faq-list">
+          <details open>
+            <summary><span>输入国际音标或 VoQS 标记，如何立刻听发音并看舌位？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>进入在线工作台后，在「国际音标表 Plus」点击任意元音或辅音即可听声并查看矢状面声道；在「语音合成」输入混排句与 <span class="ipa">[ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɻ W}]</span> 即可一次生成连续韵律与发声态对比。</p>
+          </details>
+          <details>
+            <summary><span>本页展示的音频、共振峰与声道轮廓分别来自实录还是合成？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>清晰区分两类来源：「算 / swan」、29 个真人元音 F1–F2 空间、28 件音标标本与 14 组 VoQS 语谱均来自真人实录与 Praat Burg 实测；《琵琶行》全曲演唱与知乎长句伴读由 VoxFigura Core 1.0.0 M33 神经管线生成。</p>
+          </details>
+          <details>
+            <summary><span>为什么 24 kHz 神经合成只需要 80–89 MiB？网页版与桌面版有何区别？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>系统脱离了数 GB 黑盒大模型，改为 32 维窄标特征与 33 维解耦物理空间（20D 声道 + 13D 声源）。网页版与桌面版共享同源 24 kHz ONNX 模型，桌面版进一步提供多核 C++ VTL 2.4 物理池、按需离线 SenseVoice-Small 与本地 FFmpeg 1080p 视频导出。</p>
+          </details>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="wrap footer-row">
+      <div class="brand-cluster">
+        <a class="brand" href="#top" style="color:var(--cream)">
+          <img src="media/app-icon-blue.png" width="24" height="24" alt="">
+          <span>VoxFigura</span>
+        </a>
+        <span style="opacity:0.62">Core 1.0.0 M33 · 声音的形状</span>
+      </div>
+      <div class="footer-links">
+        <a href="https://www.phonetictoolbox.com/">PhoneticToolbox 主站 ↗</a>
+        <a href="app/">在线工作台 ↗</a>
+        <a href="https://github.com/Nephelium/VoxFigura" target="_blank" rel="noopener">GitHub ↗</a>
+        <a href="https://nephelium.github.io/VoxFigura/" target="_blank" rel="noopener">GitHub Pages ↗</a>
+      </div>
+    </div>
+  </footer>
+</body>
+</html>

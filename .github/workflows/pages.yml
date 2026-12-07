@@ -30,17 +30,26 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build Zhihu community web edition for GitHub Pages
+      - name: Build website landing page and Zhihu web app for GitHub Pages
         env:
-          VITE_BASE_URL: /VoxFigura/
+          VITE_BASE_URL: /VoxFigura/app/
         run: |
           npm run build:hackathon:web
-          touch dist-hackathon-web/.nojekyll
+          rm -rf dist-pages
+          mkdir -p dist-pages/app dist-pages/editions dist-pages/media/tour
+          cp website/index.html dist-pages/index.html
+          cp website/editions/figura-site.css website/editions/figura-site.js dist-pages/editions/
+          cp website/media/app-icon-blue.png dist-pages/media/
+          cp -r website/media/fonts dist-pages/media/fonts
+          cp -r website/media/examples dist-pages/media/examples
+          cp -r website/media/tour/swan-steps dist-pages/media/tour/swan-steps
+          cp -r dist-hackathon-web/* dist-pages/app/
+          touch dist-pages/.nojekyll
 
       - name: Upload Pages artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: dist-hackathon-web
+          path: dist-pages
 
   deploy:
     environment:

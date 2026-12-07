@@ -14,7 +14,7 @@ export interface BrowserAsset {
 
 export const PUBLIC_MODEL_MIRRORS = [
   { id: 'domestic' as const, label: '国内镜像（phonetictoolbox.com）', baseUrl: 'https://www.phonetictoolbox.com/voxfigura/app/' },
-  { id: 'github' as const, label: 'GitHub CDN（nephelium.github.io）', baseUrl: 'https://nephelium.github.io/VoxFigura/' },
+  { id: 'github' as const, label: 'GitHub CDN（nephelium.github.io）', baseUrl: 'https://nephelium.github.io/VoxFigura/app/' },
 ];
 
 type MirrorSpec = (typeof PUBLIC_MODEL_MIRRORS)[number];

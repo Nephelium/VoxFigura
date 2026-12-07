@@ -27,7 +27,9 @@ describe('publish allowlist guard', () => {
       'docs/screenshots/notes.md',
       'docs/specs/ui-preview.html',
       'docs/OPEN_QUESTIONS.md',
-      'website/index.html',
+      'website/web-locations.conf',
+      'website/media/hd/raw.wav',
+      'website/index-v1-backup.html',
       'AGENTS.md',
       '.env.local',
       'foo/bar.pdf',
@@ -67,6 +69,8 @@ describe('publish allowlist guard', () => {
       'public/vocal-tract/assets/ja-accent-v1/0.tsv.gz',
       'engine/reference_library/recordings/main-T001.wav',
       '.env.example',
+      'website/index.html',
+      'website/editions/figura-site.js',
     ];
 
     for (const p of validPaths) {
