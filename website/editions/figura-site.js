@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261207f14';
+  const ASSET_VER = '20261207f15';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -212,8 +212,9 @@
     const pts = f.pts || f;
     const contours = {};
     let off = 0;
+    const sizes = anim.sizes || anim.part_sizes;
     for (let p = 0; p < anim.parts.length; p++) {
-      const cnt = anim.sizes[p];
+      const cnt = sizes[p];
       const arr = [];
       for (let i = 0; i < cnt; i++) arr.push([pts[off + i * 2], pts[off + i * 2 + 1]]);
       contours[anim.parts[p]] = arr;
@@ -1179,8 +1180,8 @@
         defaultClip: 'voqs_triad',
       },
       dialect: {
-        title: '从粤语唯闭入声到法语小舌擦音与英语《北风与太阳》',
-        html: `<p>跨方言与多语种短句同样直接由 32 维严式窄标驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入唯闭塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
+        title: '从粤语无声除阻入声到法语小舌擦音与英语《北风与太阳》',
+        html: `<p>跨方言与多语种短句同样直接由 32 维严式窄标驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无声除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
         <p>切换至法语日常句 <button type="button" class="ipa-pill-inline" data-zh-clip="fr_baguette">[ʒə vudʁɛ yn baɡɛt]</button>（浊小舌擦音 <code>[ʁ]</code> 与前圆唇 <code>[y]</code>），以及国际语音学会经典标准句《北风与太阳》开篇 <button type="button" class="ipa-pill-inline" data-zh-clip="en_northwind">[ðə ˈnɔ˞θ ˈwɪnd ənd ðə ˈsʌn]</button>，右侧声道全程同步演示舌位往复。</p>`,
         defaultClip: 'yue_yatgo',
       },
@@ -1591,102 +1592,127 @@
       });
     };
 
-    /* --- Tab 3: 28 Real-Human Specimens (Darkroom Poster Stage) --- */
+    /* --- Tab 3: Full 261 Real-Human IPA Atlas (Enlarged Proportional Head, No Waveform) --- */
     const specGrid = document.querySelector('#specimen-grid');
     const specSvg = document.querySelector('#spec-tract-svg');
-    const specWave = document.querySelector('#spec-wave-canvas');
     const specPlay = document.querySelector('#insp-play');
-    const specPair = document.querySelector('#insp-pair-toggle');
-    let specItems = [], specById = new Map(), curSpec = null, specCat = 'trills', specOv = true, specRaf = 0;
+    const specSearch = document.querySelector('#spec-search');
+    const specCountHint = document.querySelector('#spec-count-hint');
+    let specBaseUrl = 'app/ipa-references/';
+    let specItems = [], curSpec = null, curAnim = null, specCat = 'plosives', specRaf = 0, specReqToken = 0;
+    const animCache = new Map();
     const specAudio = new Audio(); specAudio.preload = 'none';
     const stopSpec = () => { cancelAnimationFrame(specRaf); specAudio.pause(); if (specPlay) specPlay.textContent = '▶ 试听真人原音'; };
     registerAudio('specimens', stopSpec);
-    specAudio.addEventListener('ended', () => { stopSpec(); renderSpecInsp(null); });
+    specAudio.addEventListener('ended', () => { stopSpec(); paintCurSpec(null); });
 
-    function renderSpecInsp(prog = null) {
-      if (!curSpec) return;
-      if (curSpec.hasAnim && curSpec.anim) {
-        specSvg.hidden = false; specWave.hidden = true;
-        const st = prog === null
-          ? extractAnimFrame(curSpec.anim, curSpec.steadyIdx ?? Math.floor(curSpec.anim.frames.length * 0.5))
-          : sampleAnimAtFrac(curSpec.anim, prog);
-        const partner = specOv && curSpec.pair ? specById.get(curSpec.pair) : null;
-        const ov = partner?.hasAnim ? extractAnimFrame(partner.anim, partner.steadyIdx ?? Math.floor(partner.anim.frames.length * 0.5)) : null;
-        const tongues = [];
-        if (ov) tongues.push({ pts: ov.contours.tongue, color: '#60a5fa', width: 0.24, dash: '0.32 0.24', opacity: 0.85 });
-        if (st) tongues.push({ pts: st.contours.tongue, color: '#e5482b', width: 0.34 });
-        paintFiguraHead(specSvg, st, { viewBox: STAGE_HEAD_VB, headFill: '#f4ead8', tongues });
-      } else {
-        specSvg.hidden = true; specWave.hidden = false;
-        const s = setupCanvas(specWave);
-        if (!s) return;
-        const { ctx, w, h } = s;
-        const peaks = curSpec.wave || [], maxP = Math.max(0.05, ...peaks);
-        const step = (w - 32) / Math.max(1, peaks.length), pr = prog ?? 0;
-        for (let i = 0; i < peaks.length; i++) {
-          const bh = Math.max(3, (peaks[i] / maxP) * (h * 0.65));
-          ctx.fillStyle = (i / peaks.length) <= pr ? '#e5482b' : 'rgba(244, 234, 216, 0.28)';
-          ctx.fillRect(16 + i * step, (h - bh) / 2, Math.max(2, step * 0.65), bh);
-        }
+    async function loadSpecAnim(animId) {
+      if (!animId) return null;
+      if (animCache.has(animId)) return animCache.get(animId);
+      try {
+        const res = await fetch(`${specBaseUrl}anim/${animId}.json`);
+        if (!res.ok) return null;
+        const data = await res.json();
+        const anim = data.animation || data;
+        animCache.set(animId, anim);
+        return anim;
+      } catch {
+        return null;
       }
     }
 
-    function selectSpec(it, play) {
+    function paintCurSpec(prog = null) {
+      if (!curSpec || !specSvg || !curAnim?.frames?.length) return;
+      const frac = (curSpec.hasAnim && prog !== null) ? prog : (curSpec.steadyFrac ?? 0.5);
+      const st = sampleAnimAtFrac(curAnim, frac);
+      if (!st) return;
+      const tongues = [{ pts: st.contours.tongue, color: '#e5482b', width: 0.34 }];
+      paintFiguraHead(specSvg, st, { viewBox: STAGE_HEAD_VB, headFill: '#f4ead8', tongues });
+    }
+
+    async function selectSpec(it, play) {
       curSpec = it; stopSpec();
+      const tok = ++specReqToken;
       specGrid?.querySelectorAll('.spec-card').forEach(t => t.setAttribute('aria-pressed', String(t.dataset.specId === it.id)));
       document.querySelector('#insp-symbol').textContent = it.ipa;
       document.querySelector('#insp-title').textContent = it.name;
       document.querySelector('#insp-seq').textContent = it.seq;
-      document.querySelector('#insp-source').textContent = `${it.source} · ${it.duration.toFixed(2)} s`;
+      const srcLabel = it.hasAnim
+        ? `真人实录 · Vox2Tract-Lite 50 Hz 动态反演 · ${it.dur.toFixed(2)} s`
+        : `非肺部气流 · 真人实录（同部位示意构音位） · ${it.dur.toFixed(2)} s`;
+      document.querySelector('#insp-source').textContent = srcLabel;
       document.querySelector('#insp-note').textContent = it.note;
-      const partner = it.pair ? specById.get(it.pair) : null;
-      if (specPair) {
-        specPair.hidden = !partner;
-        if (partner) specPair.textContent = specOv ? `已叠合 ${partner.ipa}` : `叠合 ${partner.ipa}`;
-      }
-      renderSpecInsp(null);
+
+      const animId = it.hasAnim ? it.id : it.poseRef;
+      const animPromise = loadSpecAnim(animId).then(anim => {
+        if (tok !== specReqToken) return;
+        curAnim = anim;
+        paintCurSpec(null);
+      });
+
       if (play) {
         stopAllAudio('specimens');
-        specAudio.src = withVer(it.audio); specAudio.currentTime = 0;
-        specPlay.textContent = '❚❚ 暂停';
+        specAudio.src = `${specBaseUrl}audio/${it.id}.mp3`;
+        specAudio.currentTime = 0;
+        if (specPlay) specPlay.textContent = '❚❚ 暂停';
         const tick = () => {
-          if (specAudio.paused || !curSpec) return;
-          renderSpecInsp(clamp(specAudio.currentTime / (specAudio.duration || curSpec.duration || 1), 0, 1));
+          if (specAudio.paused || !curSpec || tok !== specReqToken) return;
+          if (curSpec.hasAnim) {
+            paintCurSpec(clamp(specAudio.currentTime / (specAudio.duration || curSpec.dur || 1), 0, 1));
+          }
           if (!specAudio.ended) specRaf = requestAnimationFrame(tick);
         };
+        await animPromise;
+        if (tok !== specReqToken) return;
         specAudio.play().then(() => { specRaf = requestAnimationFrame(tick); }).catch(stopSpec);
       }
     }
 
-    function renderSpecGrid(cat) {
+    function renderSpecGrid(cat, query = '') {
       specCat = cat;
-      document.querySelectorAll('[data-spec-cat]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.specCat === cat)));
-      const list = specItems.filter(x => x.cat === cat);
+      const q = query.trim().toLowerCase();
+      document.querySelectorAll('[data-spec-cat]').forEach(b => b.setAttribute('aria-selected', String(!q && b.dataset.specCat === cat)));
+      const list = q
+        ? specItems.filter(x => x.ipa.toLowerCase().includes(q) || x.name.toLowerCase().includes(q) || x.seq.toLowerCase().includes(q))
+        : specItems.filter(x => x.cat === cat);
+      if (specCountHint) {
+        specCountHint.textContent = q
+          ? `全库匹配 ${list.length} / ${specItems.length} 项 · 点击即播真人原音`
+          : `当前分类 ${list.length} 项（全库共 ${specItems.length} 项） · 221 条同步 50 Hz 动态声道重构`;
+      }
+      if (!list.length) {
+        specGrid.innerHTML = `<div style="grid-column:1/-1;padding:24px;color:rgba(244,234,216,0.58);font-size:13px">未找到匹配「${query.replace(/[<>&]/g, '')}」的国际音标，可尝试输入音标符号或构音名称。</div>`;
+        return;
+      }
       specGrid.innerHTML = list.map(it => `
         <button type="button" class="spec-card" data-spec-id="${it.id}" aria-pressed="false">
           <span class="spec-card-sym">${it.ipa}</span>
           <span class="spec-card-name">${it.name}</span>
-          <span class="spec-card-tag">${it.hasAnim ? '50 Hz 声道重构' : '真人实录'} · ${it.seq}</span>
+          <span class="spec-card-tag">${it.hasAnim ? '50 Hz 声道' : '真人实录'} · ${it.seq}</span>
         </button>`).join('');
       specGrid.querySelectorAll('.spec-card').forEach((tile, i) => {
         tile.addEventListener('click', () => selectSpec(list[i], true));
       });
-      if (list.length) selectSpec(list[0], false);
+      selectSpec(list[0], false);
     }
 
     let specPromise = null;
     function ensureSpecimens() {
       if (!specPromise && specGrid) {
-        specPromise = Promise.all([headReady, loadJSON('media/examples/specimens.json')]).then(([, d]) => {
-          specItems = d.items; specById = new Map(specItems.map(x => [x.id, x]));
-          renderSpecGrid(specCat);
+        specPromise = Promise.all([headReady, loadJSON('media/examples/ipa-atlas.json')]).then(([, d]) => {
+          specBaseUrl = d.baseUrl || 'app/ipa-references/';
+          specItems = d.items || [];
+          renderSpecGrid(specCat, specSearch?.value || '');
         });
       }
       return specPromise;
     }
-    document.querySelectorAll('[data-spec-cat]').forEach(b => b.addEventListener('click', () => ensureSpecimens().then(() => renderSpecGrid(b.dataset.specCat))));
+    document.querySelectorAll('[data-spec-cat]').forEach(b => b.addEventListener('click', () => {
+      if (specSearch) specSearch.value = '';
+      ensureSpecimens().then(() => renderSpecGrid(b.dataset.specCat, ''));
+    }));
+    specSearch?.addEventListener('input', () => ensureSpecimens().then(() => renderSpecGrid(specCat, specSearch.value)));
     specPlay?.addEventListener('click', () => { if (!specAudio.paused) stopSpec(); else if (curSpec) selectSpec(curSpec, true); });
-    specPair?.addEventListener('click', () => { specOv = !specOv; if (curSpec) selectSpec(curSpec, false); });
 
     const labSec = document.querySelector('#lab');
     if (labSec && 'IntersectionObserver' in window) {

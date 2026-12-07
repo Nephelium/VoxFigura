@@ -2018,7 +2018,7 @@ export function computeDialectSandhiCases(): DialectSandhiCase[] {
     },
     {
       id: 'yue-checked',
-      title: '粤语九声 · 入声短促压缩与唯闭塞尾',
+      title: '粤语九声 · 入声短促压缩与无声除阻塞尾',
       phrase: '一杯白水 [jɐt̚ + pui + paːk̚ + sɵy]',
       pack: CANTONESE_DIALECT_PACK,
       syllables: [

@@ -544,7 +544,7 @@ export const IPA32_FEATURE_SPECS: readonly Ipa32FeatureSpec[] = [
   { idx: 24, key: 'place_uvular', group: '构音部位 (10)', range: '0 / 1', examples: '[q, ɢ, ɴ, ʀ, χ, ʁ]', meaning: '窄标扩展：解耦小舌音与软腭音' },
   { idx: 25, key: 'place_pharyngeal', group: '构音部位 (10)', range: '0 / 1', examples: '[ħ, ʕ, ʜ, ʢ, ʡ, tˤ]', meaning: '窄标扩展：咽音、会厌音与咽化附加修饰' },
   { idx: 26, key: 'is_syllabic', group: '窄标扩展 (6)', range: '0 / 1', examples: '[n̩, l̩, m̩, ɫ̩, ɹ̩, ɻ̍]', meaning: '成音节辅音与舌尖元音标记' },
-  { idx: 27, key: 'is_unreleased', group: '窄标扩展 (6)', range: '0 / 1', examples: '[p̚, t̚, k̚, b̚, d̚, ɡ̚]', meaning: '唯闭音 / 入声塞音无除阻释放标记' },
+  { idx: 27, key: 'is_unreleased', group: '窄标扩展 (6)', range: '0 / 1', examples: '[p̚, t̚, k̚, b̚, d̚, ɡ̚]', meaning: '无声除阻 / 入声塞音无声除阻标记' },
   { idx: 28, key: 'phonation_breathy', group: '窄标扩展 (6)', range: '0..1', examples: '[ɦ, a̤, e̤, ṳ]', meaning: '音段级气声发声态修饰' },
   { idx: 29, key: 'phonation_creaky', group: '窄标扩展 (6)', range: '0 / 1', examples: '[ʔ, ʡ, a̰, ɤ̰, ɹ̩̰]', meaning: '音段级嘎裂声 / 喉塞修饰' },
   { idx: 30, key: 'airstream_glottalic', group: '窄标扩展 (6)', range: '-1 / 0 / +1', examples: '内爆 [ɓ, ɗ, ɠ]=-1 · 喷音 [pʼ, tʼ]=+1', meaning: '声门气流机制（负值内爆，正值喷音）' },

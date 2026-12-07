@@ -775,7 +775,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               <div class="editorial-card rep-card">
                 <strong>32 维严式窄标特征与 108 维塞音微相位条件</strong>
                 <ul class="rep-ul">
-                  <li><strong>PHON_FEAT_NAMES_32（0..31）</strong>：在 22 维广义发音特征之上增加 10 维窄标分辨率（齿音、有咝擦音、小舌、咽音、成音节、唯闭、音段气声/嘎裂、声门/软腭吸气气流机制）。</li>
+                  <li><strong>PHON_FEAT_NAMES_32（0..31）</strong>：在 22 维广义发音特征之上增加 10 维窄标分辨率（齿音、有咝擦音、小舌、咽音、成音节、无声除阻、音段气声/嘎裂、声门/软腭吸气气流机制）。</li>
                   <li><strong>252 词表与 108 维动腔条件</strong>：<code class="mono">IPA2Tract-Lite v4</code> 引入 <code class="mono">phase4 [closure, release, aspiration, voiced]</code>（cond_108），匹配 <code class="mono">canonical_m33_poses_narrow.json</code> 78 键真最小面积闭塞构型与 80 键送气构型。</li>
                   <li><strong>Xu Yi 3 阶临界阻尼 qTA 基线</strong>：训练与推理共用同一解析过滤器，在塞音持阻段切换高刚度时间常数，兼顾 40–60 ms 短促清塞成阻紧度与 C² 连续光滑。</li>
                 </ul>

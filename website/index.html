@@ -12,8 +12,8 @@
   <link rel="preload" href="media/examples/head-atlas.json" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/pipa-stage.json" as="fetch" crossorigin>
   <link rel="preload" href="media/examples/experiment-atlas.json" as="fetch" crossorigin>
-  <link rel="stylesheet" href="editions/figura-site.css?v=20261207f14">
-  <script defer src="editions/figura-site.js?v=20261207f14"></script>
+  <link rel="stylesheet" href="editions/figura-site.css?v=20261207f15">
+  <script defer src="editions/figura-site.js?v=20261207f15"></script>
 </head>
 <body>
   <a class="skip" href="#main">跳到正文</a>
@@ -306,14 +306,14 @@
         <div class="poster-head reveal">
           <div>
             <p class="eyebrow eyebrow-light">05 · 真人声学实证 · REAL-HUMAN CORPUS</p>
-            <h2 class="poster-sec-title light">29 真人元音、五格连续统<br><em>与 28 件音标标本。</em></h2>
+            <h2 class="poster-sec-title light">29 真人元音、五格连续统<br><em>与全 261 国际音标实录。</em></h2>
           </div>
           <div class="poster-head-right">
             <p class="poster-sec-lead light">全部音频与共振峰均源于真人实录与 Praat Burg 实测，切换下方实验台即可边听真声边看声道联动。</p>
             <div class="poster-tabs poster-tabs-dark" role="tablist" aria-label="选择真人实验室模式">
               <button type="button" role="tab" data-lab-tab="vowels" aria-selected="true">29 真人元音 F1–F2</button>
               <button type="button" role="tab" data-lab-tab="continuum" aria-selected="false">「算 → swan」五格连续统</button>
-              <button type="button" role="tab" data-lab-tab="specimens" aria-selected="false">28 音标标本柜</button>
+              <button type="button" role="tab" data-lab-tab="specimens" aria-selected="false">全 261 国际音标实录</button>
             </div>
           </div>
         </div>
@@ -411,16 +411,23 @@
           </div>
         </div>
 
-        <!-- LAB VIEW 3: 28 REAL-HUMAN IPA & extIPA SPECIMENS (Massive Animated Bleeding Head) -->
+        <!-- LAB VIEW 3: FULL 261 REAL-HUMAN IPA ATLAS (Enlarged Proportional Head, No Waveform) -->
         <div class="lab-theater" data-lab-panel="specimens" hidden>
           <div class="spec-top-bar">
-            <div class="poster-tabs poster-tabs-dark" role="tablist" aria-label="标本分类">
-              <button type="button" role="tab" data-spec-cat="trills" aria-selected="true">颤音与闪音 (6)</button>
-              <button type="button" role="tab" data-spec-cat="nonpulmonic" aria-selected="false">喷音·内爆·搭嘴 (8)</button>
-              <button type="button" role="tab" data-spec-cat="vowels" aria-selected="false">圆唇对照 (8)</button>
-              <button type="button" role="tab" data-spec-cat="places" aria-selected="false">稀有部位与边擦 (6)</button>
+            <div class="poster-tabs poster-tabs-dark" id="spec-cat-tabs" role="tablist" aria-label="国际音标分类">
+              <button type="button" role="tab" data-spec-cat="plosives" aria-selected="true">爆发音 (35)</button>
+              <button type="button" role="tab" data-spec-cat="nasals" aria-selected="false">鼻音 (24)</button>
+              <button type="button" role="tab" data-spec-cat="trills" aria-selected="false">颤音·闪音 (22)</button>
+              <button type="button" role="tab" data-spec-cat="fricatives" aria-selected="false">擦音·边擦 (41)</button>
+              <button type="button" role="tab" data-spec-cat="approx" aria-selected="false">近音·边近 (24)</button>
+              <button type="button" role="tab" data-spec-cat="affricates" aria-selected="false">塞擦音 (46)</button>
+              <button type="button" role="tab" data-spec-cat="vowels" aria-selected="false">元音 (29)</button>
+              <button type="button" role="tab" data-spec-cat="nonpulmonic" aria-selected="false">喷音·内爆·搭嘴 (40)</button>
             </div>
-            <span class="mono" style="font-size:12px;color:rgba(244,234,216,0.58)">点击卡片即播真声 · 20 条附带 50 Hz 动态声道重构</span>
+          </div>
+          <div class="spec-filter-bar">
+            <input type="search" id="spec-search" class="spec-search-input" placeholder="按音标符号或中文名搜索全 261 项，如 颤音 / ʁ / 喷音…" aria-label="搜索国际音标">
+            <span class="mono" id="spec-count-hint" style="font-size:12px;color:rgba(244,234,216,0.58)">点击卡片即播真人原音 · 221 条同步 50 Hz 动态声道重构</span>
           </div>
 
           <div class="theater-split theater-split-spec">
@@ -429,20 +436,18 @@
             <aside class="spec-poster-stage">
               <div class="spec-stage-hud">
                 <div>
-                  <div class="spec-big-sym" id="insp-symbol">[ʙ]</div>
-                  <div class="spec-big-title" id="insp-title">双唇颤音</div>
-                  <div class="spec-big-src" id="insp-source">真人实录 · Vox2Tract-Lite 重构</div>
+                  <div class="spec-big-sym" id="insp-symbol">[pʰ]</div>
+                  <div class="spec-big-title" id="insp-title">清双唇送气爆发音</div>
+                  <div class="spec-big-src" id="insp-source">真人实录 · Vox2Tract-Lite 50 Hz 动态反演</div>
                 </div>
-                <span class="ipa insp-seq-badge" id="insp-seq">[ʙa] [aʙa]</span>
+                <span class="ipa insp-seq-badge" id="insp-seq">[pʰa] [apʰa]</span>
               </div>
               <div class="spec-head-bleed parallax-head">
-                <svg id="spec-tract-svg" class="bleed-head-svg head-face-left" viewBox="-14.8 -17.6 24.0 26.2" role="img" aria-label="音标标本巨幅声道动态剖面"></svg>
-                <canvas id="spec-wave-canvas" hidden></canvas>
+                <svg id="spec-tract-svg" class="bleed-head-svg head-face-left" viewBox="-14.8 -17.6 24.0 26.2" role="img" aria-label="国际音标声道动态剖面"></svg>
               </div>
               <p class="spec-stage-note" id="insp-note"></p>
               <div class="spec-stage-actions">
                 <button type="button" class="btn btn-vermilion btn-sm" id="insp-play">▶ 试听真人原音</button>
-                <button type="button" class="pipa-chip" id="insp-pair-toggle" hidden aria-pressed="true">叠合对照</button>
               </div>
             </aside>
           </div>
@@ -694,20 +699,40 @@
         <div>
           <p class="eyebrow">BEFORE YOU START · 常见问题</p>
           <h2 class="poster-sec-title" style="font-size:clamp(30px,3.2vw,44px)">使用之前</h2>
-          <p style="margin:12px 0 0;color:var(--ink-soft)">关于音标输入格式、端侧模型体积边界与实录证据口径的简明说明。</p>
+          <p style="margin:12px 0 0;color:var(--ink-soft)">关于上手门槛、音标语法、音色克隆、数据导出与开源授权的常见问题解答。</p>
         </div>
         <div class="faq-list">
           <details open>
-            <summary><span>输入国际音标或 VoQS 标记，如何立刻听发音并看舌位？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-            <p>进入在线工作台后，在「国际音标表 Plus」点击任意元音或辅音即可听声并查看矢状面声道；在「语音合成」输入混排句与 <span class="ipa">[ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɻ W}]</span> 即可一次生成连续韵律与发声态对比。</p>
+            <summary><span>网页版需要注册、填 API Key 或独立显卡吗？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>不需要。打开在线工作台即可直接使用国际音标表、24 kHz 神经合成、物理声道动画与声道反演，全部计算在浏览器本地 CPU / WASM 中完成，无需登录、无需 GPU，也不消耗任何付费额度；仅使用 AI 助教问答或知乎个人收藏同步时才涉及在线接口。</p>
+          </details>
+          <details>
+            <summary><span>支持哪些语言、方言和国际音标输入写法？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>支持普通话、英语、日语、粤语文本自动转写，也支持直接输入严式国际音标 <code>[IPA]</code>、五度调值、连续标调串与 VoQS 发声态作用域（如 <span class="ipa">[ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɻ W}]</span>）。音标串内可用 <code>.</code> 与 <code>‿</code> 连续衔接，空格表示短停顿，<code>|</code> 与 <code>‖</code> 分别控制次要与主要语调停顿。</p>
+          </details>
+          <details>
+            <summary><span>输入文本或国际音标后，如何立刻听发音并看舌位？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>在在线工作台的「国际音标表 Plus」中点击任意元音、辅音或发声态即可试听并观察 2D/3D 矢状面声道；切到「语音合成」输入句子、混排音标或五度调值，合成后即可逐帧拖动时间轴观察舌位、唇形、软腭与声门参数曲线。</p>
+          </details>
+          <details>
+            <summary><span>可以上传自己的录音反演声道，或者克隆音色来合成吗？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>可以。上传 1–15 秒人声录音即可通过 <code>Vox2Tract-Lite</code> 与 <code>Vox2Align-Lite v2</code> 自动对齐音素并反演 50 Hz 动态声道动画；同时可经 <code>Vox2Spk-Lite</code> 提取 512 维说话人音色向量，用自定义音色合成任意国际音标、方言或歌唱乐句。</p>
           </details>
           <details>
             <summary><span>本页展示的音频、共振峰与声道轮廓分别来自实录还是合成？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-            <p>清晰区分两类来源：「算 / swan」、29 个真人元音 F1–F2 空间、28 件音标标本与 14 组 VoQS 语谱均来自真人实录与 Praat Burg 实测；《琵琶行》全曲演唱与知乎长句伴读由 VoxFigura Core 1.0.0 M33 神经管线生成。</p>
+            <p>页面严格区分两类来源：「算 → swan」五格连续统、29 个真人元音 F1–F2 对数空间、全 261 项国际音标实录与 14 组 VoQS 语谱均来自真人实录与 Praat Burg 实测；《琵琶行》全曲演唱与知乎长句伴读由 VoxFigura Core 1.0.0 M33 神经引擎直接合成。</p>
           </details>
           <details>
             <summary><span>为什么 24 kHz 神经合成只需要 80–89 MiB？网页版与桌面版有何区别？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-            <p>系统脱离了数 GB 黑盒大模型，改为 32 维窄标特征与 33 维解耦物理空间（20D 声道 + 13D 声源）。网页版与桌面版共享同源 24 kHz ONNX 模型，桌面版进一步提供多核 C++ VTL 2.4 物理池、按需离线 SenseVoice-Small 与本地 FFmpeg 1080p 视频导出。</p>
+            <p>VoxFigura 以 32 维窄标发音特征与 33 维解耦物理声道声源空间取代数 GB 黑盒大模型，首次下载后自动缓存至本地。网页版与 Windows 桌面版共享同源 24 kHz ONNX 模型，桌面单文件版额外提供多核 C++ VTL 2.4 物理引擎池、按需离线 SenseVoice-Small 语音转写与本地 FFmpeg 1080p 视频导出。</p>
+          </details>
+          <details>
+            <summary><span>能不能导出音频、声道动画视频或 Praat TextGrid？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>支持。科研与剪辑工作台可直接导出 48 kHz 无损 WAV 音频、Praat TextGrid 标注、发音卡动态图文以及带实时声道剖面与字幕的 MP4 / WebM 教学视频，也可以导入外部 TextGrid 保留原有时间区间继续可视化与重合成。</p>
+          </details>
+          <details>
+            <summary><span>软件免费开源吗？教学课件、科普或论文研究可以直接用吗？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
+            <p>VoxFigura 代码与模型遵循 GPL-3.0-or-later 协议在 GitHub 公开，个人学习、课堂教学、知乎科普与学术研究均可免费使用；导出的发音卡、声道动画与声学测量结果适合直接插入课件或论文附图，二次分发请遵循对应开源与素材署名规范。</p>
           </details>
         </div>
       </div>
@@ -728,6 +753,8 @@
         <a href="app/">在线工作台 ↗</a>
         <a href="https://github.com/Nephelium/VoxFigura" target="_blank" rel="noopener">GitHub ↗</a>
         <a href="https://nephelium.github.io/VoxFigura/" target="_blank" rel="noopener">GitHub Pages ↗</a>
+        <a href="mailto:jinglw3@mail2.sysu.edu.cn">邮箱：jinglw3@mail2.sysu.edu.cn</a>
+        <span>QQ 群：PhoneticToolbox &amp; VoxFigura（698116028）</span>
       </div>
     </div>
   </footer>
