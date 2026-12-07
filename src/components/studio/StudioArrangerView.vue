@@ -3211,12 +3211,18 @@ function selectRow(id: string, note: number, fromTable: boolean) {
   else scrollLeftTableRow(id);
 }
 
+function onRollPanelScroll() {
+  if (voicePopupAnchor.value) positionVoicePopup();
+  if (phonationPopupAnchor.value) positionPhonationPopup();
+}
+
 function positionVoicePopup() {
-  const panel = rollPanel.value;
   const anchor = voicePopupAnchor.value;
+  if (!anchor) return;
+  const panel = rollPanel.value;
   const popup = voicePopup.value;
-  const viewport = anchor?.closest('.piano-scroll');
-  if (!panel || !anchor || !popup || !viewport) return;
+  const viewport = anchor.closest('.piano-scroll');
+  if (!panel || !popup || !viewport) return;
   const note = anchor.getBoundingClientRect();
   const view = viewport.getBoundingClientRect();
   if (!anchor.isConnected || note.right <= view.left || note.left >= view.right || note.bottom <= view.top || note.top >= view.bottom) {
@@ -3240,11 +3246,12 @@ function positionVoicePopup() {
 }
 
 function positionPhonationPopup() {
-  const panel = rollPanel.value;
   const anchor = phonationPopupAnchor.value;
+  if (!anchor) return;
+  const panel = rollPanel.value;
   const popup = phonationPopup.value;
-  const viewport = anchor?.closest('.piano-scroll');
-  if (!panel || !anchor || !popup || !viewport) return;
+  const viewport = anchor.closest('.piano-scroll');
+  if (!panel || !popup || !viewport) return;
   const rect = anchor.getBoundingClientRect();
   const view = viewport.getBoundingClientRect();
   if (!anchor.isConnected || rect.right <= view.left || rect.left >= view.right || rect.bottom <= view.top || rect.top >= view.bottom) {
@@ -5627,7 +5634,7 @@ onBeforeUnmount(() => {
         class="roll-panel panel"
         data-tour="arranger-roll"
         @keydown.delete="deleteRangeKey"
-        @scroll.capture="positionVoicePopup(); positionPhonationPopup()"
+        @scroll.capture.passive="onRollPanelScroll"
       >
         <!-- Single-Row Roll Tool & Notation Strip -->
         <div ref="rollToolbarRef" class="roll-edit-toolbar" data-tour="arranger-roll-tools" :inert="!parts.length">

@@ -14,6 +14,12 @@ import { MAX_MIDI, MIN_MIDI, jianpuKeyLabel, midiHz, noteInRange, noteTransposit
 import { INSTRUMENT_MIDI_RANGE } from './arranger-score';
 import { validArrangerF0, type PitchTool } from './arranger-pitch';
 import { gridSample, gridBeat, type NoteSpan, type BeatChange, type MeterChange } from './midi-score';
+import {
+  coalesceGridSections,
+  computeHorizontalRenderWindow,
+  sliceSortedBySampleRange,
+  type HorizontalRenderWindow,
+} from './piano-roll-window';
 
 export type PianoKeyLabelMode = 'note' | 'jianpu' | 'hz';
 
@@ -172,6 +178,8 @@ const rowH = computed(() => Math.max(14, Math.min(42, Math.round(props.rowHeight
 const bodyHeight = computed(() => keys.value.length * rowH.value);
 const scroller = ref<HTMLDivElement>();
 const width = ref(700);
+const renderWindowPx = ref<HorizontalRenderWindow>({ left: 0, right: 2600 });
+let scrollSyncRaf = 0;
 const drag = ref<{
   note: RollNote;
   x: number;
@@ -209,7 +217,13 @@ function pitchStrokePath(points: readonly F0PinPoint[]) {
   return points.map(({ t_smp, f0_hz }, index) => `${index ? 'L' : 'M'}${x(t_smp).toFixed(2)} ${pitchY(f0_hz).toFixed(2)}`).join(' ');
 }
 
-const draftPitchPath = computed(() => (props.pitchPins ?? []).map((pin) => pitchStrokePath(pin.points)).join(' '));
+const draftPitchPath = computed(() => {
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  return (props.pitchPins ?? [])
+    .filter((pin) => pin.end_smp >= minSmp && pin.start_smp <= maxSmp)
+    .map((pin) => pitchStrokePath(pin.points))
+    .join(' ');
+});
 const gesturePitchPath = computed(() => pitchStrokePath(pitchGesture.value?.points ?? []));
 const eraseRange = computed(() => {
   const gesture = pitchGesture.value;
@@ -533,14 +547,19 @@ function keyTooltip(midi: number): string {
 }
 
 const referencePath = computed(() => {
+  const raw = props.pitchReference;
+  if (!raw?.length) return '';
+  const origin = props.referenceOrigin ?? 0;
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  const sliced = sliceSortedBySampleRange(raw, minSmp + origin, maxSmp + origin, (pt) => pt.t_smp, 2);
   let previous = -Infinity;
-  return (props.pitchReference ?? [])
+  return sliced
     .filter(({ f0_hz }) => isValidF0Hz(f0_hz))
     .map(({ t_smp, f0_hz }) => {
       const cmd = t_smp - previous > 480 ? 'M' : 'L';
       previous = t_smp;
       const midi = midiAtHz(f0_hz);
-      return `${cmd}${x(t_smp - (props.referenceOrigin ?? 0)).toFixed(2)} ${(y(midi) + rowH.value / 2).toFixed(2)}`;
+      return `${cmd}${x(t_smp - origin).toFixed(2)} ${(y(midi) + rowH.value / 2).toFixed(2)}`;
     })
     .join(' ');
 });
@@ -568,12 +587,15 @@ function buildSmoothSegmentPath(pts: ReadonlyArray<{ px: number; py: number }>):
 
 const synthF0Path = computed(() => {
   if (!props.showSynthF0 || !props.synthF0Points?.length) return '';
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  const sliced = sliceSortedBySampleRange(props.synthF0Points, minSmp, maxSmp, (pt) => pt.t_smp, 3);
+  if (!sliced.length) return '';
   const maxGapSmp = 1440;
   const segments: Array<Array<{ px: number; py: number }>> = [];
   let current: Array<{ px: number; py: number }> = [];
   let prevSmp = -Infinity;
 
-  for (const { t_smp, f0_hz } of props.synthF0Points) {
+  for (const { t_smp, f0_hz } of sliced) {
     if (!isValidF0Hz(f0_hz)) {
       if (current.length) {
         segments.push(current);
@@ -617,6 +639,37 @@ const rollWidth = computed(() => {
   const end = x((props.ghostNotes ?? []).reduce((last, n) => Math.max(last, n.endSmp), props.endSmp));
   return end > pageWidth ? end + pageWidth : Math.max(pageWidth, end + props.pxPerBeat * 4);
 });
+const renderWindowWidth = computed(() => Math.max(1, renderWindowPx.value.right - renderWindowPx.value.left));
+const visibleSmpRange = computed(() => {
+  const pxPerSmp = Math.max(1e-9, props.pxPerBeat / samplesPerBeat.value);
+  return {
+    minSmp: Math.max(0, Math.floor(renderWindowPx.value.left / pxPerSmp)),
+    maxSmp: Math.ceil(renderWindowPx.value.right / pxPerSmp),
+  };
+});
+
+function syncScrollWindow(force = false) {
+  const element = scroller.value;
+  const sl = element?.scrollLeft ?? 0;
+  const vw = Math.max(320, (element?.clientWidth ?? width.value) - KEY_W);
+  const next = computeHorizontalRenderWindow(sl, vw, rollWidth.value, renderWindowPx.value, force);
+  if (next !== renderWindowPx.value) {
+    renderWindowPx.value = next;
+  }
+}
+
+function scheduleScrollSync() {
+  if (scrollSyncRaf) return;
+  scrollSyncRaf = requestAnimationFrame(() => {
+    scrollSyncRaf = 0;
+    syncScrollWindow(false);
+  });
+}
+
+watch([rollWidth, () => props.pxPerBeat, () => props.bpm], () => {
+  syncScrollWindow(true);
+});
+
 const measureWidth = computed(() => props.pxPerBeat * props.beatsPerMeasure);
 const measures = computed(() => Math.max(1, Math.ceil((rollWidth.value - props.leadPixels) / measureWidth.value)));
 const expressiveBeats = computed(() => (props.gridBeats ?? []).map((sample, beat) => ({
@@ -643,6 +696,104 @@ const measureLabels = computed(() => (props.eventTrack
     ? expressiveBeats.value.filter((beat) => beat.measure).map((beat) => beat.x)
     : Array.from({ length: measures.value }, (_, index) => props.leadPixels + index * measureWidth.value)));
 
+const mergedGridSections = computed(() => coalesceGridSections(beatMap.value));
+
+const visibleMeasureLabels = computed(() => {
+  const { left, right } = renderWindowPx.value;
+  const out: Array<{ index: number; left: number }> = [];
+  const all = measureLabels.value;
+  for (let i = 0; i < all.length; i++) {
+    const pos = all[i];
+    if (pos + 48 < left) continue;
+    if (pos > right) break;
+    out.push({ index: i, left: pos });
+  }
+  return out;
+});
+
+const visibleEventMeasures = computed(() => {
+  const { left, right } = renderWindowPx.value;
+  return eventMeasures.value.filter((pos) => pos >= left && pos <= right);
+});
+
+const visibleExpressiveBeats = computed(() => {
+  const { left, right } = renderWindowPx.value;
+  return expressiveBeats.value.filter((beat) => beat.x >= left && beat.x <= right);
+});
+
+const visibleGridSections = computed(() => {
+  if (!props.eventTrack) return [];
+  const { left: winLeft, right: winRight } = renderWindowPx.value;
+  const step = effectiveGridStep.value;
+  const out: Array<{ key: number; left: number; width: number; bgSize: number; bgPosX: number }> = [];
+  const sections = mergedGridSections.value;
+  for (let i = 0; i < sections.length; i++) {
+    const sec = sections[i];
+    const secLeft = x(sec.sample);
+    const secRight = sec.endSample !== undefined ? x(sec.endSample) : rollWidth.value;
+    if (secRight < winLeft || secLeft > winRight) continue;
+    const clampedLeft = Math.max(secLeft, winLeft);
+    const clampedRight = Math.min(secRight, winRight);
+    const widthPx = Math.max(0, clampedRight - clampedLeft);
+    if (widthPx <= 0) continue;
+    const stepPx = Math.max(2, x(sec.samplesPerBeat * step));
+    const offsetPx = x(gridSectionOffsetBeats(sec.beat, step) * sec.samplesPerBeat);
+    out.push({
+      key: i,
+      left: clampedLeft,
+      width: widthPx,
+      bgSize: stepPx,
+      bgPosX: secLeft - offsetPx - clampedLeft,
+    });
+  }
+  return out;
+});
+
+const visibleNotes = computed(() => {
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  const dragNote = drag.value?.note;
+  const editEventId = noteEdit.value?.eventId;
+  return props.notes.filter((note) => (
+    (note.endSmp >= minSmp && note.startSmp <= maxSmp)
+    || (dragNote !== undefined && ((note.eventId && dragNote.eventId === note.eventId) || (note.rowId === dragNote.rowId && note.noteIndex === dragNote.noteIndex)))
+    || (editEventId !== undefined && note.eventId === editEventId)
+  ));
+});
+
+const visibleGhostNotes = computed(() => {
+  const ghosts = props.ghostNotes;
+  if (!ghosts?.length) return [];
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  return ghosts.filter((n) => n.endSmp >= minSmp && n.startSmp <= maxSmp);
+});
+
+const visibleRests = computed(() => {
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  return props.rests.filter((r) => r.endSmp >= minSmp && r.startSmp <= maxSmp);
+});
+
+const visibleLyricTimes = computed(() => {
+  const lyrics = props.lyricTimes;
+  if (!lyrics?.length) return [];
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  return lyrics.filter((word) => word.end >= minSmp && word.start <= maxSmp);
+});
+
+const visiblePhones = computed(() => {
+  const list = props.phones;
+  if (!list?.length) return [];
+  const { minSmp, maxSmp } = visibleSmpRange.value;
+  const activeDrag = phoneDrag.value;
+  const activeEdit = phoneEdit.value;
+  return list.filter((phone) => (
+    (phone.endSmp >= minSmp && phone.startSmp <= maxSmp)
+    || (activeDrag !== undefined && activeDrag.rowId === phone.rowId && activeDrag.index === phone.index)
+    || (activeEdit !== null && activeEdit.rowId === phone.rowId && activeEdit.index === phone.index)
+  ));
+});
+
+const visiblePhoneBoundaries = computed(() => visiblePhones.value.filter((item) => Boolean(item.boundary)));
+
 // Adaptive LOD for fine subdivision grid lines so low zoom doesn't turn into solid gray blur
 const effectiveGridStep = computed(() => {
   const firstBeatPx = beatMap.value[0] ? x(beatMap.value[0].samplesPerBeat) : props.pxPerBeat;
@@ -667,6 +818,7 @@ watch(() => props.playheadSmp, (sample) => {
   const position = x(sample);
   if (position >= element.scrollLeft + pageWidth || position < element.scrollLeft) {
     element.scrollLeft = Math.max(0, position - pageWidth * 0.15);
+    syncScrollWindow(false);
   }
 });
 
@@ -684,6 +836,7 @@ onMounted(() => {
   const measure = () => {
     width.value = target.clientWidth;
     if (cornerTools.value) cornerHeight.value = cornerTools.value.offsetHeight + 2;
+    syncScrollWindow(true);
   };
   measure();
   observer = new ResizeObserver(measure);
@@ -691,7 +844,10 @@ onMounted(() => {
   if (cornerTools.value) observer.observe(cornerTools.value);
   centerPitch();
 });
-onBeforeUnmount(() => observer?.disconnect());
+onBeforeUnmount(() => {
+  if (scrollSyncRaf) cancelAnimationFrame(scrollSyncRaf);
+  observer?.disconnect();
+});
 
 function zoomAt(event: WheelEvent) {
   const element = scroller.value;
@@ -731,7 +887,10 @@ function zoomAt(event: WheelEvent) {
   const previous = props.zoom;
   const next = Math.max(0.3, Math.min(12, previous * factor));
   emit('update:zoom', next);
-  void nextTick(() => { element.scrollLeft = (before * next) / previous - inView; });
+  void nextTick(() => {
+    element.scrollLeft = (before * next) / previous - inView;
+    syncScrollWindow(true);
+  });
 }
 
 function selectNote(event: PointerEvent, note: RollNote) {
@@ -915,6 +1074,7 @@ function showRow(rowId: string) {
   const visible = element.clientWidth - KEY_W;
   if (start < element.scrollLeft + 8 || end > element.scrollLeft + visible - 8) {
     element.scrollLeft = Math.max(0, start - 18);
+    syncScrollWindow(true);
   }
   const top = y(note.midi);
   if (top < element.scrollTop || top + rowH.value > element.scrollTop + element.clientHeight - rulerH.value) {
@@ -1094,7 +1254,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 </script>
 
 <template>
-  <div ref="scroller" class="piano-scroll" :class="{ compact: rowH < 19, 'hz-mode': keyLabelMode === 'hz' }" aria-label="钢琴卷帘" tabindex="0" @wheel="zoomAt">
+  <div ref="scroller" class="piano-scroll" :class="{ compact: rowH < 19, 'hz-mode': keyLabelMode === 'hz' }" aria-label="钢琴卷帘" tabindex="0" @wheel="zoomAt" @scroll.passive="scheduleScrollSync">
     <div
       class="piano-layout"
       :class="{ 'expressive-grid': !!gridBeats || eventTrack, 'note-pencil': pencil }"
@@ -1139,11 +1299,11 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
         @pointercancel="cancelPitchGesture"
         @lostpointercapture="cancelPitchGesture"
       >
-        <i v-for="(beat, index) in expressiveBeats" :key="index" class="tempo-beat" :class="{ measure: beat.measure }" :style="{ left: beat.x + 'px' }" />
-        <span v-for="(position, index) in measureLabels" :key="index" :style="{ left: position + 'px' }">{{ index + 1 }}</span>
+        <i v-for="(beat, index) in visibleExpressiveBeats" :key="beat.x + ':' + index" class="tempo-beat" :class="{ measure: beat.measure }" :style="{ left: beat.x + 'px' }" />
+        <span v-for="m in visibleMeasureLabels" :key="m.index" :style="{ left: m.left + 'px' }">{{ m.index + 1 }}</span>
         <div v-if="lyricTimes?.length" class="sung-tier" aria-label="实际演唱字界" @pointerdown.stop @click.stop>
           <div
-            v-for="word in lyricTimes"
+            v-for="word in visibleLyricTimes"
             :key="word.id"
             class="phone-span sung-word-span"
             :class="{ 'is-clickable': Boolean(word.rowId), 'has-phonation': Boolean(word.phonationBadge) }"
@@ -1157,7 +1317,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
         </div>
         <div v-if="phones?.length" class="phone-tier" aria-label="音素" @pointerdown.stop @click.stop>
           <div
-            v-for="phone in phones"
+            v-for="phone in visiblePhones"
             :key="phone.rowId + ':' + phone.index"
             class="phone-span ipa editable-phone"
             :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
@@ -1186,7 +1346,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             @blur="commitPhoneEdit('stay')"
           />
           <button
-            v-for="phone in phones.filter((item) => item.boundary)"
+            v-for="phone in visiblePhoneBoundaries"
             :key="'boundary:' + phone.rowId + ':' + phone.index"
             class="phone-boundary"
             type="button"
@@ -1238,23 +1398,23 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
         @lostpointercapture="cancelPitchGesture"
         @dblclick="onGridDoubleClick"
       >
-        <i v-for="left in eventMeasures" :key="'bar:' + left" class="tempo-beat measure" :style="{ left: left + 'px' }" />
+        <i v-for="left in visibleEventMeasures" :key="'bar:' + left" class="tempo-beat measure" :style="{ left: left + 'px' }" />
         <template v-if="eventTrack">
           <i
-            v-for="(section, i) in beatMap"
-            :key="i"
+            v-for="sec in visibleGridSections"
+            :key="sec.key"
             class="note-grid-lines"
             :style="{
-              left: x(section.sample) + 'px',
-              width: Math.max(0, (beatMap[i + 1] ? x(beatMap[i + 1].sample) : rollWidth) - x(section.sample)) + 'px',
-              backgroundSize: Math.max(2, x(section.samplesPerBeat * effectiveGridStep)) + 'px 100%',
-              backgroundPositionX: -x(gridSectionOffsetBeats(section.beat, effectiveGridStep) * section.samplesPerBeat) + 'px',
+              left: sec.left + 'px',
+              width: sec.width + 'px',
+              backgroundSize: sec.bgSize + 'px 100%',
+              backgroundPositionX: sec.bgPosX + 'px',
             }"
           />
         </template>
 
         <div
-          v-for="n in ghostNotes"
+          v-for="n in visibleGhostNotes"
           :key="'ghost:' + (n.overlayTrack ?? '') + ':' + n.rowId + ':' + n.noteIndex"
           class="ghost-note"
           aria-hidden="true"
@@ -1286,7 +1446,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             top: y(n.midi) + (rowH < 18 ? 1.5 : 2.5) + 'px',
           }"
         />
-        <i v-for="(beat, index) in expressiveBeats" :key="'beat:' + index" class="tempo-beat" :class="{ measure: beat.measure }" :style="{ left: beat.x + 'px' }" />
+        <i v-for="(beat, index) in visibleExpressiveBeats" :key="'beat:' + beat.x + ':' + index" class="tempo-beat" :class="{ measure: beat.measure }" :style="{ left: beat.x + 'px' }" />
         <div
           v-for="midi in keys"
           :key="midi"
@@ -1298,18 +1458,27 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           }"
           :style="{ top: y(midi) + 'px' }"
         />
-        <svg v-if="referencePath" class="pitch-reference" :width="rollWidth" :height="bodyHeight" role="img" aria-label="原音频 F0 参考曲线">
+        <svg
+          v-if="referencePath"
+          class="pitch-reference"
+          :style="{ left: renderWindowPx.left + 'px' }"
+          :width="renderWindowWidth"
+          :height="bodyHeight"
+          :viewBox="`${renderWindowPx.left} 0 ${renderWindowWidth} ${bodyHeight}`"
+          role="img"
+          aria-label="原音频 F0 参考曲线"
+        >
           <path :d="referencePath" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="4 3" />
         </svg>
         <div
-          v-for="rest in rests"
+          v-for="rest in visibleRests"
           :key="rest.startSmp"
           class="piano-rest"
           :style="{ left: x(rest.startSmp) + 'px', width: Math.max(1, x(rest.endSmp - rest.startSmp)) + 'px' }"
           title="休止"
         />
         <button
-          v-for="note in notes"
+          v-for="note in visibleNotes"
           :key="note.eventId ?? note.rowId + '-' + note.noteIndex"
           type="button"
           class="roll-note"
@@ -1375,15 +1544,25 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           v-if="synthF0Path"
           class="synth-f0-overlay"
           :class="synthF0Kind === 'actual' ? 'is-actual' : 'is-preview'"
-          :width="rollWidth"
+          :style="{ left: renderWindowPx.left + 'px' }"
+          :width="renderWindowWidth"
           :height="bodyHeight"
+          :viewBox="`${renderWindowPx.left} 0 ${renderWindowWidth} ${bodyHeight}`"
           role="img"
           :aria-label="synthF0Kind === 'actual' ? '合成人声实际 50 Hz F0 曲线' : 'qTA 预览基频曲线'"
         >
           <path class="f0-halo" :d="synthF0Path" fill="none" stroke-linecap="round" stroke-linejoin="round" />
           <path class="f0-stroke" :d="synthF0Path" fill="none" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
-        <svg v-if="draftPitchPath || gesturePitchPath || eraseRange" class="pitch-edit-layer" :width="rollWidth" :height="bodyHeight" aria-hidden="true">
+        <svg
+          v-if="draftPitchPath || gesturePitchPath || eraseRange"
+          class="pitch-edit-layer"
+          :style="{ left: renderWindowPx.left + 'px' }"
+          :width="renderWindowWidth"
+          :height="bodyHeight"
+          :viewBox="`${renderWindowPx.left} 0 ${renderWindowWidth} ${bodyHeight}`"
+          aria-hidden="true"
+        >
           <path v-if="draftPitchPath" class="pitch-edit-stroke" :d="draftPitchPath" />
           <path v-if="gesturePitchPath" class="pitch-edit-stroke gesture" :d="gesturePitchPath" />
           <rect v-if="eraseRange" class="pitch-erase-range" :x="x(eraseRange.startSmp)" :width="x(eraseRange.endSmp - eraseRange.startSmp)" :height="bodyHeight" />
@@ -1670,6 +1849,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 .piano-grid {
   position: relative;
   overflow: hidden;
+  contain: layout style paint;
   background: var(--panel);
   user-select: none;
 }
@@ -1733,7 +1913,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 }
 .pitch-reference {
   position: absolute;
-  inset: 0;
+  top: 0;
   z-index: calc(var(--z-base) + 1);
   pointer-events: none;
   color: color-mix(in srgb, var(--violet) 78%, transparent);
@@ -1822,7 +2002,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 }
 .synth-f0-overlay {
   position: absolute;
-  inset: 0;
+  top: 0;
   z-index: calc(var(--z-base) + 2);
   pointer-events: none;
 }
@@ -1841,7 +2021,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 }
 .pitch-edit-layer {
   position: absolute;
-  inset: 0;
+  top: 0;
   z-index: calc(var(--z-base) + 2);
   pointer-events: none;
 }

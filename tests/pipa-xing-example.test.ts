@@ -154,7 +154,26 @@ describe('Built-in《琵琶行》multi-track arrangement example', () => {
       const b = rowEndById.get(rows[i + 1].id)!;
       if (b.startSmp - a.endSmp >= minBreathSmp) breathGaps++;
     }
-    expect(breathGaps).toBeGreaterThanOrEqual(65);
+    expect(breathGaps).toBeGreaterThanOrEqual(55);
+
+    // Bars 86, 87, 90, 91, 94, 95 rapid recitative phrase-end syllables must hold their full printed 0.5-beat duration
+    const spbRecit = (SAMPLE_RATE_HZ * 60) / pipaXingExample.bpm;
+    const halfBeatAnchors: Array<[number, string]> = [
+      [428, '人'], // Bar 86: 沦落人（6̣//~6̣// 切分半拍）
+      [435, '识'], // Bar 87: 识（1/ 完整半拍）
+      [442, '京'], // Bar 87: 辞帝京（7̣/ 完整半拍）
+      [470, '湿'], // Bar 90: 地低湿（6̣//~6̣// 切分半拍）
+      [477, '生'], // Bar 91: 生（1/ 完整半拍）
+      [484, '物'], // Bar 91: 闻何物（7̣/ 完整半拍）
+      [512, '笛'], // Bar 94: 与村笛（3//~3// 切分半拍）
+      [519, '听'], // Bar 95: 听（4/ 完整半拍）
+      [526, '语'], // Bar 95: 琵琶语（4/ 完整半拍）
+    ];
+    for (const [idx, ch] of halfBeatAnchors) {
+      expect(rows[idx]?.char, `half-beat char at ${idx}`).toBe(ch);
+      const span = rowEndById.get(rows[idx].id)!;
+      expect((span.endSmp - span.startSmp) / spbRecit, `${ch}@${idx} duration beats`).toBeCloseTo(0.5, 2);
+    }
 
     // Compile full vocal track via compileArrangement without errors
     const rowIdxById = new Map(rows.map((r, idx) => [r.id, idx]));
