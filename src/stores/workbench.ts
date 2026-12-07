@@ -523,7 +523,7 @@ export function createInitialProject(): VcProject {
         kind: 'subtitle',
         z_index: 30,
         visible: true,
-        keys: { base_transform: [{ t_smp: 0, x: 57, y: 69, scale: 1, opacity: 1 }] },
+        keys: { base_transform: [{ t_smp: 0, x: 56, y: 76.5, scale: 0.7, opacity: 1 }] },
         style: {
           font_family: 'PTBIPAPlus',
           font_size_px: 240,

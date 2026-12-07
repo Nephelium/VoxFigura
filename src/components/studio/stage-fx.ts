@@ -68,6 +68,8 @@ export interface StageCinemaConfig {
   lookTitle: string;
   /** Figura look: live piano roll of the current sung phrase in the middle band. */
   pianoRoll: boolean;
+  /** Figura look: labels on the piano roll keys. */
+  rollKeyLabel: 'note' | 'jianpu' | 'hz' | 'none';
 }
 
 export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
@@ -87,7 +89,15 @@ export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
   outroSubtitle: '声道可见 · 声音可塑',
   lookTitle: '',
   pianoRoll: true,
+  rollKeyLabel: 'note',
 };
+
+export const ROLL_KEY_LABEL_OPTIONS: ReadonlyArray<{ value: StageCinemaConfig['rollKeyLabel']; label: string }> = [
+  { value: 'note', label: '钢琴音名 (C4)' },
+  { value: 'jianpu', label: '简谱 (1 2 3)' },
+  { value: 'hz', label: '频率 (Hz)' },
+  { value: 'none', label: '不显示' },
+];
 
 export const STAGE_LOOK_OPTIONS: ReadonlyArray<{ value: StageLookId; label: string }> = [
   { value: 'figura', label: '声形海报 (Figura)' },
@@ -181,6 +191,7 @@ export function readStageCinemaConfig(project: VcProject): StageCinemaConfig {
       outroSubtitle: typeof parsed.outroSubtitle === 'string' ? parsed.outroSubtitle.slice(0, 80) : DEFAULT_STAGE_CINEMA.outroSubtitle,
       lookTitle: typeof parsed.lookTitle === 'string' ? parsed.lookTitle.slice(0, 10) : DEFAULT_STAGE_CINEMA.lookTitle,
       pianoRoll: typeof parsed.pianoRoll === 'boolean' ? parsed.pianoRoll : DEFAULT_STAGE_CINEMA.pianoRoll,
+      rollKeyLabel: ROLL_KEY_LABEL_OPTIONS.some(o => o.value === parsed.rollKeyLabel) ? parsed.rollKeyLabel! : DEFAULT_STAGE_CINEMA.rollKeyLabel,
     };
   } catch {
     return { ...DEFAULT_STAGE_CINEMA };

@@ -7,6 +7,13 @@ import type {
   Syllable,
 } from '@vocalcut/core';
 
+/**
+ * Lyric typeface stack placed ahead of the subtitle style font: 方正清刻本悦宋 when the user has it
+ * installed (not bundled for licence reasons), then the bundled 思源宋体 (Noto Serif SC).
+ */
+export const LYRIC_FONT_STACK = '"FZQingKeBenYueSongS-R-GB","方正清刻本悦宋简体","方正清刻本悦宋_GBK","方正清刻本悦宋",'
+  + '"VC Noto Serif SC","Source Han Serif SC","Noto Serif SC","Noto Serif CJK SC"';
+
 export interface SubtitleColorJitterPalette {
   id: string;
   label: string;
@@ -211,7 +218,7 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
   size: number, x = 0, y = 0, options: { gap?: number; weight?: number; shadow?: string; karaokeFill?: boolean; strokeColor?: string; strokeWidth?: number } = {}): StageCaptionBounds | null {
   if (!tokens.length) return null;
   const family = (style?.font_family ?? '').replace(/["\\\n\r]/g, '').trim();
-  const lyricFamily = `${family ? `"${family}",` : ''}"Segoe UI","Microsoft YaHei",sans-serif`;
+  const lyricFamily = `${LYRIC_FONT_STACK},${family ? `"${family}",` : ''}"Segoe UI","Microsoft YaHei",sans-serif`;
   const ipaFamily = '"PTBIPAPlus","Doulos SIL",serif';
   const weight = options.weight ?? 650;
   const font = (pixels: number, ipa = false) => `${weight} ${pixels.toFixed(3)}px ${ipa ? ipaFamily : lyricFamily}`;

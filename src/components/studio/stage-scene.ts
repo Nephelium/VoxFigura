@@ -1,4 +1,4 @@
-import { SAMPLE_RATE_HZ, type VcProject, type VisualLayer, type VisualLayerKeyframe } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, TONIC_MIDI, type VcProject, type VisualLayer, type VisualLayerKeyframe } from '@vocalcut/core';
 import {
   baseTransformKeyForLane,
   readVisualLaneHidden,
@@ -26,7 +26,7 @@ import {
   readLayerTransition,
   renderWithCanvasTransition,
 } from './stage-transitions';
-import { drawFiguraPianoRoll, drawFiguraTitle, figuraRollNotes, figuraTitleFor, type FiguraRollNote } from './stage-figura';
+import { drawFiguraOverview, drawFiguraPianoRoll, drawFiguraTitle, figuraKeyColumnWidth, figuraRollNotes, figuraTitleFor, FIGURA_2D_VIEWBOX, FIGURA_NOSE_X, type FiguraRollNote } from './stage-figura';
 
 const figuraNotesCache = new WeakMap<object, FiguraRollNote[]>();
 function cachedFiguraNotes(phrase: VcProject['clips'][string] | undefined): FiguraRollNote[] {
@@ -65,7 +65,7 @@ export interface SceneOptions {
 export const DEFAULT_TRANSFORMS: Record<ActorId, Transform> = {
   v1: { x: 25, y: 50, scale: 1.35, opacity: 1 },
   v2: { x: 82, y: 72, scale: .92, opacity: 1 },
-  v3: { x: 57, y: 69, scale: 1, opacity: 1 },
+  v3: { x: 56, y: 76.5, scale: .7, opacity: 1 },
 };
 export function sourceTime(c: NleClip, t: number) { return t - c.startSmp + c.sourceStartSmp; }
 export function activeClip(clips: readonly NleClip[], track: StageTargetId, t: number) {
@@ -143,7 +143,11 @@ const videos = new Map<string, Promise<HTMLVideoElement>>();
 let fontsReadyResolved = false;
 function ensureStageFontsReady(): Promise<unknown> | void {
   if (fontsReadyResolved || typeof document === 'undefined' || !document.fonts?.ready) return;
-  return document.fonts.ready.then(() => { fontsReadyResolved = true; });
+  // Canvas text does not trigger lazy web-font loading; request the bundled lyric / title serif explicitly.
+  return Promise.all([
+    document.fonts.load('700 40px "VC Noto Serif SC"', '声形').catch(() => []),
+    document.fonts.load('900 40px "VC Noto Serif SC"', '声形').catch(() => []),
+  ]).then(() => document.fonts.ready).then(() => { fontsReadyResolved = true; });
 }
 onSessionMediaUrlReleased(url => {
   images.delete(url);
@@ -430,7 +434,12 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   const bgScale = bgTransform?.scale ?? 1;
   if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Clip)) {
     drawStageLookBackdrop(ctx, w, h, cinema, v0VideoUrl ? 1 : bgOpacity, v0VideoUrl ? 1 : bgScale, tSec);
-    if (cinema.look === 'figura' && !v0VideoUrl) drawFiguraTitle(ctx, w, h, figuraTitleFor(project, cinema.lookTitle));
+    if (cinema.look === 'figura' && !v0VideoUrl) {
+      const fallbackClip = v1Clips[0]
+        ?? playing('v3')[0]
+        ?? clips.find(c => c.track === 'v1' || c.track === 'v3' || c.track === 'a1' || c.track === 'a2');
+      drawFiguraTitle(ctx, w, h, figuraTitleFor(project, cinema.lookTitle, fallbackClip?.label ?? ''));
+    }
     if (v0VideoUrl) {
       const videoSource = options.videoFrame ?? offlineVideo;
       if (videoSource) {
@@ -511,11 +520,26 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     const phraseId = source ? stagePhraseId(source, clips, clipId) : undefined;
     const notes = source ? cachedFiguraNotes(project.clips[phraseId ?? '']) : [];
     if (source && notes.length > 1) {
-      const headRight = tractBounds.length ? Math.max(...tractBounds.map(b => b.right)) * w : w * .3;
-      const right = w * .88 - h * .198 - 44;
-      const left = Math.min(right - 380, Math.max(w * .3, headRight + 32));
-      drawFiguraPianoRoll(ctx, notes, sourceTime(source, t), SAMPLE_RATE_HZ,
-        { x: left, y: h * .1, w: right - left, h: h * .42 }, 5);
+      // Start the band just in front of the face (nose tip), wherever the head has been moved.
+      const noseFrac = (FIGURA_NOSE_X - FIGURA_2D_VIEWBOX.x) / FIGURA_2D_VIEWBOX.w;
+      const faceRight = tractBounds.length
+        ? Math.max(...tractBounds.map(b => b.left + (b.right - b.left) * noseFrac)) * w
+        : w * .28;
+      const right = w * .885 - h * .19 - 24;
+      const left = Math.min(right - 560, Math.max(w * .18, faceRight + 24));
+      const rollW = right - left;
+      const phrase = project.clips[phraseId ?? ''];
+      const tonic = phrase?.source?.score_tonic;
+      const pitch = {
+        refHz: project.voices[phrase?.voice_id ?? '']?.f0_ref_hz ?? 220,
+        tonicMidi: tonic && tonic in TONIC_MIDI ? TONIC_MIDI[tonic as keyof typeof TONIC_MIDI] : TONIC_MIDI.C3,
+        keyLabel: cinema.rollKeyLabel,
+      };
+      const local = sourceTime(source, t);
+      drawFiguraPianoRoll(ctx, notes, local, SAMPLE_RATE_HZ, { x: left, y: h * .05, w: rollW, h: h * .53 }, 6, pitch);
+      // Whole-phrase overview along the bottom edge, aligned to the piano roll grid below the subtitle band
+      const keyCol = figuraKeyColumnWidth(rollW, pitch) + 6;
+      drawFiguraOverview(ctx, notes, local, SAMPLE_RATE_HZ, { x: left + keyCol, y: h * .91, w: rollW - keyCol, h: h * .042 }, 6);
     }
   }
 
@@ -528,21 +552,32 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     // Automatically adapt default subtitle polarity on light stage backdrops (paper/porcelain/sand)
     // unless the user explicitly customized subtitle colors.
     const autoLight = !captionFx.customColors && lookSpec.light && !v0VideoUrl;
-    // Figura look recolours untouched stock subtitle colours to its cream / accent pair.
-    const figuraAuto = cinema.look === 'figura' && !v0VideoUrl && (!captionFx.customColors
-      || ((rawStyle?.text_color ?? '#eef2ff').toLowerCase() === '#eef2ff'
-        && (rawStyle?.highlight_color ?? '#79aaff').toLowerCase() === '#79aaff'));
+    // Figura look recolours untouched stock subtitle colours (legacy blue or initial cinema-white)
+    // to its warm cream / maple-red poster palette and drops the heavy default cartoon stroke.
+    const rawTextHex = (rawStyle?.text_color ?? '#eef2ff').toLowerCase();
+    const rawHiHex = (rawStyle?.highlight_color ?? '#79aaff').toLowerCase();
+    const untouchedStockColors = (rawTextHex === '#eef2ff' && rawHiHex === '#79aaff')
+      || (rawTextHex === '#f8fafc' && rawHiHex === '#5eead4');
+    const untouchedCaptionFx = !sub.keys?.caption_fx?.length;
+    const figuraAuto = cinema.look === 'figura' && !v0VideoUrl
+      && (!captionFx.customColors || (untouchedCaptionFx && untouchedStockColors));
     const resolvedTextColor = autoLight || figuraAuto ? lookSpec.ink : (rawStyle?.text_color ?? '#eef2ff');
-    const resolvedHighlightColor = autoLight || figuraAuto ? lookSpec.accent : (rawStyle?.highlight_color ?? '#79aaff');
+    const resolvedHighlightColor = autoLight
+      ? lookSpec.accent
+      : figuraAuto
+        ? (rawStyle?.reveal_mode === 'single_char' ? lookSpec.ink : lookSpec.accent)
+        : (rawStyle?.highlight_color ?? '#79aaff');
     const style = rawStyle
       ? { ...rawStyle, text_color: resolvedTextColor, highlight_color: resolvedHighlightColor }
       : undefined;
-    const strokeColor = captionFx.strokeEnabled
-      ? captionFx.strokeColor
-      : (v0VideoUrl ? 'rgba(6,10,18,0.82)' : undefined);
+    const strokeColor = figuraAuto && untouchedCaptionFx
+      ? undefined
+      : captionFx.strokeEnabled
+        ? captionFx.strokeColor
+        : (v0VideoUrl ? 'rgba(6,10,18,0.82)' : undefined);
     const strokeWidth = strokeColor ? Math.max(2, size * 0.11) : 0;
     const shadow = captionFx.shadowEnabled
-      ? (autoLight ? 'rgba(255,255,255,0.45)' : 'rgba(4,8,16,0.75)')
+      ? (autoLight ? 'rgba(255,255,255,0.45)' : figuraAuto && untouchedCaptionFx ? 'rgba(6,10,22,0.48)' : 'rgba(4,8,16,0.75)')
       : undefined;
     const captionLanes = new Map<number, NleClip>();
     for (const clip of playing('v3')) captionLanes.set(clip.visualLane ?? 0, clip);

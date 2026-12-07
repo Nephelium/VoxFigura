@@ -10,6 +10,7 @@ import type { Clip, VcProject } from '@vocalcut/core';
 import { faceProfile, profileLandmarks } from '../../../packages/vocal-tract-view/face-model.mjs';
 import registeredHead from '@/vendor/m27-tract-studio/registered-head.json';
 import type { PaintableTractFrame } from '@/data/reference-geometry';
+import { LYRIC_FONT_STACK } from './stage-caption';
 
 export const FIGURA_COLORS = {
   bg: '#172340',
@@ -25,12 +26,18 @@ export const FIGURA_COLORS = {
 const SVG = 'http://www.w3.org/2000/svg';
 const HEAD_MARKS = profileLandmarks(registeredHead.outline);
 /**
- * Whole registered head (tract-renderer SVG units, y down) with a little less air above the crown
- * than the generic stage head box, so the silhouette never shows a crop edge at any transform.
+ * Poster crop matching the cover art (tract-renderer SVG units, y down). With the stage's default
+ * tract transform (x 25 %, y 50 %, scale 1.35) the lips land near (470 px, 640 px) at 60 px/cm, the
+ * face fills the left third and the back of the head runs off the left edge. The box extends far
+ * behind the head so a user-moved head never shows a crop edge.
  */
-export const FIGURA_2D_VIEWBOX = { x: -15.2, y: -17.4, w: 24.0, h: 28.5 } as const;
+export const FIGURA_2D_VIEWBOX = { x: -6.233, y: -8.857, w: 26.0, h: 17.98 } as const;
+/** Anterior limit of the face (nose tip, cm) used to place the middle band. */
+export const FIGURA_NOSE_X = 8.1;
 const SERIF = '"VC Noto Serif SC","Noto Serif CJK SC","Source Han Serif SC","Songti SC",serif';
+const SANS = '"VC Inter","VC Noto Sans SC","Segoe UI","Microsoft YaHei",sans-serif';
 const MONO = '"JetBrains Mono","Consolas",monospace';
+const LYRIC_SERIF = LYRIC_FONT_STACK + ',serif';
 
 type Pt = [number, number];
 
@@ -143,7 +150,7 @@ const CJK = /[\u3400-\u9fff\uf900-\ufaff]/;
 /** Vertical title on the right edge; the first character sits on a full moon and turns to ink inside it. */
 export function drawFiguraTitle(ctx: CanvasRenderingContext2D, w: number, h: number, rawTitle: string): void {
   const title = rawTitle.trim().slice(0, 10);
-  const cx = w * .88, moonY = h * .295, moonR = h * .198;
+  const cx = w * .885, moonY = h * .295, moonR = h * .19;
   ctx.save();
   ctx.fillStyle = FIGURA_COLORS.cream;
   ctx.beginPath();
@@ -207,8 +214,87 @@ export function figuraRollNotes(phrase: Clip | undefined): FiguraRollNote[] {
 
 export interface FiguraRollBox { x: number; y: number; w: number; h: number }
 
+export type FiguraKeyLabel = 'note' | 'jianpu' | 'hz' | 'none';
+
+export interface FiguraRollPitch {
+  /** Reference pitch of the qTA semitone values (voice `f0_ref_hz`). */
+  refHz: number;
+  /** MIDI number of the song tonic (简谱 low-octave 1), when known. */
+  tonicMidi?: number;
+  keyLabel: FiguraKeyLabel;
+}
+
+const NOTE_NAMES = ['C', 'C♯', 'D', 'D♯', 'E', 'F', 'F♯', 'G', 'G♯', 'A', 'A♯', 'B'];
+const JIANPU_DEGREE: Record<number, string> = { 0: '1', 2: '2', 4: '3', 5: '4', 7: '5', 9: '6', 11: '7' };
+
+function midiOf(st: number, refHz: number): number {
+  return 69 + 12 * Math.log2((refHz * 2 ** (st / 12)) / 440);
+}
+
+/** Label text and octave dots (+ above / − below) of one keyboard row. */
+export function figuraKeyLabel(st: number, pitch: FiguraRollPitch): { text: string; dots: number } {
+  const midi = Math.round(midiOf(st, pitch.refHz));
+  if (pitch.keyLabel === 'note') return { text: NOTE_NAMES[((midi % 12) + 12) % 12] + (Math.floor(midi / 12) - 1), dots: 0 };
+  if (pitch.keyLabel === 'hz') return { text: String(Math.round(440 * 2 ** ((midi - 69) / 12))), dots: 0 };
+  if (pitch.keyLabel === 'jianpu' && pitch.tonicMidi !== undefined) {
+    // VoxFigura JE notation: the middle octave starts one octave above the tonic name (1 = E3 -> [1] = E4).
+    const rel = midi - (pitch.tonicMidi + 12);
+    const pc = ((rel % 12) + 12) % 12;
+    const degree = JIANPU_DEGREE[pc] ?? ('♯' + JIANPU_DEGREE[pc - 1]);
+    return { text: degree, dots: Math.floor(rel / 12) };
+  }
+  return { text: '', dots: 0 };
+}
+
 /**
- * Draw a scrolling piano roll window centred on `localSmp` (phrase-local samples).
+ * Continuous pitch window that follows the melody near the playhead: a duration- and
+ * distance-weighted mean pitch, widened so every note on screen stays inside.
+ */
+function followRange(notes: readonly FiguraRollNote[], t0: number, span: number, sampleRate: number) {
+  const sorted = notes.map(n => n.st).sort((a, b) => a - b);
+  const q = (p: number) => sorted[Math.min(sorted.length - 1, Math.max(0, Math.round(p * (sorted.length - 1))))];
+  // Size row count to typical local-window melody span so notes & key labels stay large and melody tracking is clear.
+  const localSpans: number[] = [];
+  for (let i = 0, j = 0; i < notes.length; i++) {
+    while (j < notes.length && notes[j].startSmp < notes[i].startSmp + span) j++;
+    if (j - i >= 2) {
+      let lo = Infinity, hi = -Infinity;
+      for (let k = i; k < j; k++) { lo = Math.min(lo, notes[k].st); hi = Math.max(hi, notes[k].st); }
+      localSpans.push(hi - lo);
+    }
+  }
+  localSpans.sort((a, b) => a - b);
+  const typicalSpan = localSpans.length
+    ? localSpans[Math.min(localSpans.length - 1, Math.floor(localSpans.length * .88))]
+    : (q(.95) - q(.05));
+  const rows = Math.min(18, Math.max(12, Math.ceil(typicalSpan) + 4));
+  const tc = t0 + span / 2, sigma = 2.4 * sampleRate;
+  let sw = 0, sp = 0;
+  for (const n of notes) {
+    const d = ((n.startSmp + n.endSmp) / 2 - tc) / sigma;
+    if (Math.abs(d) > 3) continue;
+    const wgt = Math.max(1, n.endSmp - n.startSmp) * Math.exp(-d * d);
+    sw += wgt; sp += wgt * n.st;
+  }
+  let centre = sw > 0 ? sp / sw : (q(.05) + q(.95)) / 2;
+  const onScreen = notes.filter(n => n.endSmp > t0 && n.startSmp < t0 + span);
+  if (onScreen.length) {
+    const vmin = Math.min(...onScreen.map(n => n.st)), vmax = Math.max(...onScreen.map(n => n.st));
+    const half = rows / 2 - 1.25;
+    if (vmax - vmin <= half * 2) centre = Math.min(Math.max(centre, vmax - half), vmin + half);
+    else centre = (vmin + vmax) / 2;
+  }
+  return { rows, top: centre + rows / 2 };
+}
+
+/** Width (px) of the piano keyboard column on the left of the roll box. */
+export function figuraKeyColumnWidth(boxW: number, pitch: Pick<FiguraRollPitch, 'keyLabel' | 'tonicMidi'>): number {
+  const labelled = pitch.keyLabel !== 'none' && (pitch.keyLabel !== 'jianpu' || pitch.tonicMidi !== undefined);
+  return Math.round(boxW * (labelled ? .115 : .075));
+}
+
+/**
+ * Draw a scrolling piano roll window around `localSmp` (phrase-local samples).
  * Returns false when the phrase carries no score-pitched notes (speech phrases).
  */
 export function drawFiguraPianoRoll(
@@ -218,61 +304,97 @@ export function drawFiguraPianoRoll(
   sampleRate: number,
   box: FiguraRollBox,
   windowSec = 6,
+  pitch: FiguraRollPitch = { refHz: 220, keyLabel: 'none' },
 ): boolean {
   if (notes.length < 2) return false;
   const span = windowSec * sampleRate;
   const t0 = localSmp - span * .35;
-  // Pitch rows follow the notes on screen (plus a margin), snapped to blocks of 4 so the grid rarely jumps.
-  const near = notes.filter(n => n.endSmp > t0 - sampleRate * 1.5 && n.startSmp < t0 + span + sampleRate * 1.5);
-  const pool = near.length ? near : notes;
-  let lo = Math.floor((Math.min(...pool.map(n => n.st)) - 1) / 4) * 4;
-  let hi = Math.ceil((Math.max(...pool.map(n => n.st)) + 2) / 4) * 4;
-  if (hi - lo < 12) { const mid = Math.round((hi + lo) / 2); lo = mid - 6; hi = mid + 6; }
-  const rows = hi - lo + 1;
-  const keyW = Math.round(box.w * .075);
+  const { rows, top } = followRange(notes, t0, span, sampleRate);
+  const labelled = pitch.keyLabel !== 'none' && (pitch.keyLabel !== 'jianpu' || pitch.tonicMidi !== undefined);
+  const keyW = figuraKeyColumnWidth(box.w, pitch);
+  const blackW = Math.round(keyW * (labelled ? .72 : .62));
   const gx0 = box.x + keyW + 6, gx1 = box.x + box.w;
   const rowH = box.h / rows;
   const gx = (smp: number) => gx0 + (smp - t0) / span * (gx1 - gx0);
-  const gy = (st: number) => box.y + (hi - st) * rowH;
-  const black = (st: number) => [1, 3, 6, 8, 10].includes(((Math.round(st) % 12) + 12) % 12);
+  const gy = (st: number) => box.y + (top - st - .5) * rowH;     // top edge of the row of `st`
+  const black = (st: number) => [1, 3, 6, 8, 10].includes(((Math.round(midiOf(st, pitch.refHz)) % 12) + 12) % 12);
+  const kLo = Math.floor(top - rows - 1), kHi = Math.ceil(top + 1);
 
   ctx.save();
-  // grid
-  for (let i = 0; i < rows; i++) {
-    const st = hi - i;
-    if (black(st)) { ctx.fillStyle = FIGURA_COLORS.blackRow; ctx.fillRect(gx0, box.y + i * rowH, gx1 - gx0, rowH); }
+  ctx.beginPath();
+  ctx.rect(box.x, box.y, box.w, box.h);
+  ctx.clip();
+  // grid rows
+  for (let k = kLo; k <= kHi; k++) {
+    if (black(k)) { ctx.fillStyle = FIGURA_COLORS.blackRow; ctx.fillRect(gx0, gy(k), gx1 - gx0, rowH); }
   }
   ctx.strokeStyle = FIGURA_COLORS.grid;
   ctx.lineWidth = 1;
   ctx.beginPath();
-  for (let i = 0; i <= rows; i++) { ctx.moveTo(gx0, box.y + i * rowH); ctx.lineTo(gx1, box.y + i * rowH); }
+  for (let k = kLo; k <= kHi; k++) { ctx.moveTo(gx0, gy(k)); ctx.lineTo(gx1, gy(k)); }
   const secStep = sampleRate * .5;
   for (let s = Math.ceil(t0 / secStep) * secStep; s < t0 + span; s += secStep) { ctx.moveTo(gx(s), box.y); ctx.lineTo(gx(s), box.y + box.h); }
   ctx.stroke();
+  // keyboard
+  for (let k = kLo; k <= kHi; k++) {
+    if (black(k)) continue;
+    ctx.fillStyle = 'rgba(244,234,216,0.92)';
+    ctx.fillRect(box.x, gy(k) + .5, keyW, rowH - 1);
+  }
+  for (let k = kLo; k <= kHi; k++) {
+    if (!black(k)) continue;
+    ctx.fillStyle = FIGURA_COLORS.ink;
+    ctx.fillRect(box.x, gy(k) + 1.5, blackW, rowH - 3);
+  }
+  if (labelled) {
+    const baseSize = Math.round(Math.min(22, Math.max(13, rowH * .56)));
+    const family = pitch.keyLabel === 'hz' ? MONO : SANS;
+    ctx.textAlign = 'right';
+    ctx.textBaseline = 'middle';
+    for (let k = kLo; k <= kHi; k++) {
+      const { text, dots } = figuraKeyLabel(k, pitch);
+      if (!text) continue;
+      const blackKey = black(k);
+      const size = dots ? Math.round(baseSize * (Math.abs(dots) > 1 ? .74 : .86)) : baseSize;
+      ctx.font = `700 ${size}px ${family}`;
+      ctx.fillStyle = blackKey ? 'rgba(244,234,216,0.94)' : FIGURA_COLORS.ink;
+      const x = blackKey ? box.x + blackW - 5 : box.x + keyW - 6;
+      const maxW = blackKey ? Math.max(16, blackW - 9) : Math.max(20, keyW - 10);
+      const yShift = dots > 0 ? rowH * .08 : dots < 0 ? -rowH * .08 : 0;
+      const y = gy(k) + rowH / 2 + yShift;
+      ctx.fillText(text, x, y, maxW);
+      if (dots) {
+        const digit = text.replace(/^♯/, '');
+        const dw = Math.min(maxW, ctx.measureText(digit).width);
+        const dx = x - dw / 2;
+        const r = Math.max(1.7, Math.min(2.6, rowH * .072));
+        for (let i = 0; i < Math.abs(dots); i++) {
+          const dy = dots > 0
+            ? y - size * .48 - r - i * (r * 2.3)
+            : y + size * .48 + r + i * (r * 2.3);
+          ctx.beginPath();
+          ctx.arc(dx, dy, r, 0, Math.PI * 2);
+          ctx.fill();
+        }
+      }
+    }
+  }
+  ctx.restore();
+
+  ctx.save();
   ctx.strokeStyle = 'rgba(244,234,216,0.22)';
   ctx.lineWidth = 1.5;
   ctx.strokeRect(gx0, box.y, gx1 - gx0, box.h);
-
-  // keyboard
-  for (let i = 0; i < rows; i++) {
-    const st = hi - i;
-    if (black(st)) continue;
-    ctx.fillStyle = 'rgba(244,234,216,0.92)';
-    ctx.fillRect(box.x, box.y + i * rowH + .5, keyW, rowH - 1);
-  }
-  for (let i = 0; i < rows; i++) {
-    const st = hi - i;
-    if (!black(st)) continue;
-    ctx.fillStyle = FIGURA_COLORS.ink;
-    ctx.fillRect(box.x, box.y + i * rowH + 2, keyW * .58, rowH - 4);
-  }
-
-  // notes, pitch path, lyrics (clipped to the grid)
+  // notes, pitch path, lyrics (clipped to the grid, lyrics may rise above the first row)
   ctx.beginPath();
-  ctx.rect(gx0, box.y - rowH * 2, gx1 - gx0, box.h + rowH * 2);
+  ctx.rect(gx0, box.y - rowH * 1.6, gx1 - gx0, box.h + rowH * 1.6);
   ctx.clip();
   const visible = notes.filter(n => n.endSmp > t0 && n.startSmp < t0 + span);
   const radius = Math.min(6, rowH * .3);
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(gx0, box.y, gx1 - gx0, box.h);
+  ctx.clip();
   for (const n of visible) {
     const x = gx(n.startSmp) + 1.5, wN = Math.max(6, gx(n.endSmp) - gx(n.startSmp) - 3);
     const y = gy(n.st) + 2, hN = rowH - 4;
@@ -296,8 +418,9 @@ export function drawFiguraPianoRoll(
     smooth.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
     ctx.stroke();
   }
-  const lyricSize = Math.round(Math.min(30, Math.max(20, rowH * 1.25)));
-  ctx.font = `700 ${lyricSize}px ${SERIF}`;
+  ctx.restore();
+  const lyricSize = Math.round(Math.min(36, Math.max(20, rowH * 1.1)));
+  ctx.font = `700 ${lyricSize}px ${LYRIC_SERIF}`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'alphabetic';
   for (const n of visible) {
@@ -316,20 +439,97 @@ export function drawFiguraPianoRoll(
   ctx.lineTo(px, box.y + box.h);
   ctx.stroke();
   ctx.restore();
-
-  ctx.save();
-  ctx.font = `400 15px ${MONO}`;
-  ctx.fillStyle = 'rgba(244,234,216,0.5)';
-  ctx.textAlign = 'left';
-  ctx.fillText(`${(localSmp / sampleRate).toFixed(1)} s`, gx0 + 6, box.y + box.h + 22);
-  ctx.restore();
   return true;
 }
 
-/** Title shown by the Figura look: explicit look title, else the project name. */
-export function figuraTitleFor(project: VcProject, lookTitle: string): string {
+/**
+ * Whole-phrase overview strip under the subtitles: smoothed melody contour, the zoom window of
+ * the piano roll above and the elapsed / total time.
+ */
+export function drawFiguraOverview(
+  ctx: CanvasRenderingContext2D,
+  notes: readonly FiguraRollNote[],
+  localSmp: number,
+  sampleRate: number,
+  box: FiguraRollBox,
+  windowSec = 6,
+): void {
+  if (notes.length < 2) return;
+  const t0 = Math.min(...notes.map(n => n.startSmp)), t1 = Math.max(...notes.map(n => n.endSmp));
+  const lo = Math.min(...notes.map(n => n.st)), hi = Math.max(...notes.map(n => n.st));
+  const ox = (s: number) => box.x + (s - t0) / Math.max(1, t1 - t0) * box.w;
+  const oy = (st: number) => box.y + box.h - (st - lo) / Math.max(1, hi - lo) * box.h;
+  ctx.save();
+  const runs: Pt[][] = [];
+  let run: Pt[] = [], last = -Infinity;
+  for (const n of notes) {
+    if (run.length && n.startSmp - last > sampleRate * 1.2) { runs.push(run); run = []; }
+    run.push([ox((n.startSmp + n.endSmp) / 2), oy(n.st)]);
+    last = n.endSmp;
+  }
+  runs.push(run);
+  ctx.strokeStyle = 'rgba(244,234,216,0.5)';
+  ctx.lineWidth = 2;
+  ctx.lineJoin = 'round';
+  for (const r of runs) {
+    if (r.length < 2) continue;
+    const smooth = chaikin(r, 3);
+    ctx.beginPath();
+    smooth.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  }
+  // played part in accent
+  ctx.save();
+  ctx.beginPath();
+  ctx.rect(box.x, box.y - 4, Math.max(0, ox(localSmp) - box.x), box.h + 8);
+  ctx.clip();
+  ctx.strokeStyle = FIGURA_COLORS.accent;
+  for (const r of runs) {
+    if (r.length < 2) continue;
+    const smooth = chaikin(r, 3);
+    ctx.beginPath();
+    smooth.forEach(([x, y], i) => (i ? ctx.lineTo(x, y) : ctx.moveTo(x, y)));
+    ctx.stroke();
+  }
+  ctx.restore();
+  const span = windowSec * sampleRate, w0 = localSmp - span * .35;
+  ctx.fillStyle = 'rgba(229,72,43,0.16)';
+  ctx.strokeStyle = 'rgba(229,72,43,0.9)';
+  ctx.lineWidth = 1.5;
+  const wx = Math.max(box.x, ox(w0)), wr = Math.min(box.x + box.w, ox(w0 + span));
+  ctx.beginPath();
+  ctx.roundRect(wx, box.y - 6, Math.max(2, wr - wx), box.h + 12, 4);
+  ctx.fill();
+  ctx.stroke();
+  const fmt = (s: number) => { const v = Math.max(0, s / sampleRate); return `${Math.floor(v / 60)}:${String(Math.floor(v % 60)).padStart(2, '0')}`; };
+  ctx.font = `500 17px ${MONO}`;
+  ctx.fillStyle = 'rgba(244,234,216,0.72)';
+  ctx.textBaseline = 'top';
+  ctx.textAlign = 'left';
+  ctx.fillText(fmt(localSmp - t0), box.x, box.y + box.h + 10);
+  ctx.textAlign = 'right';
+  ctx.fillText(fmt(t1 - t0), box.x + box.w, box.y + box.h + 10);
+  ctx.restore();
+}
+
+const GENERIC_CLIP_RE = /^(?:未命名|untitled|主声部|声部\s*\d*|伴奏|人声|声道动画|歌词字幕|新片段|片段|audio|track|clip)/i;
+
+function cleanFallbackTitle(raw: string): string {
+  const stem = raw
+    .trim()
+    .replace(/\.(?:wav|mp3|flac|ogg|m4a|mid|midi|mp4|webm|vcproj)$/i, '')
+    .replace(/\s*\(\d+\)$/, '')
+    .split(/\s*[·•]\s*/)[0]
+    .trim();
+  if (!stem || GENERIC_CLIP_RE.test(stem)) return '';
+  return stem;
+}
+
+/** Title shown by the Figura look: explicit look title, else project name, else active clip title. */
+export function figuraTitleFor(project: VcProject, lookTitle: string, fallbackClipLabel = ''): string {
   const explicit = lookTitle.trim();
   if (explicit) return explicit;
   const name = (project.name ?? '').trim();
-  return /^(未命名|untitled)/i.test(name) ? '' : name;
+  if (name && !/^(未命名|untitled)/i.test(name)) return name;
+  return cleanFallbackTitle(fallbackClipLabel);
 }

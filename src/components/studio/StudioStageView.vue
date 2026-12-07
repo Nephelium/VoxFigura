@@ -81,6 +81,7 @@ import {
   DEFAULT_STAGE_CINEMA,
   OUTRO_PRESET_OPTIONS,
   RHYTHM_FX_OPTIONS,
+  ROLL_KEY_LABEL_OPTIONS,
   STAGE_LOOK_OPTIONS,
   readStageCinemaConfig,
   stageCinemaKeys,
@@ -4910,7 +4911,7 @@ onBeforeUnmount(() => {
                       <input
                         class="inp"
                         maxlength="10"
-                        placeholder="留空时使用工程名"
+                        placeholder="留空时自动取工程/片段名"
                         :value="cinemaFx.lookTitle"
                         @change="e => commitCinemaFx({ lookTitle: (e.target as HTMLInputElement).value }, '编辑声形海报标题')"
                       />
@@ -4924,6 +4925,16 @@ onBeforeUnmount(() => {
                         />
                         中部钢琴卷帘（编曲演唱片段）
                       </label>
+                    </div>
+                    <div v-if="cinemaFx.pianoRoll" class="stage-track-setting">
+                      <span>琴键标注</span>
+                      <CustomSelect
+                        :model-value="cinemaFx.rollKeyLabel"
+                        :options="ROLL_KEY_LABEL_OPTIONS"
+                        size="sm"
+                        aria-label="琴键标注"
+                        @update:model-value="v => commitCinemaFx({ rollKeyLabel: v as StageCinemaConfig['rollKeyLabel'] }, '切换琴键标注')"
+                      />
                     </div>
                   </template>
                   <div class="ss-check-row">
