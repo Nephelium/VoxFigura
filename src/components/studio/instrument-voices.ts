@@ -14,6 +14,10 @@ export const instruments = [
 
 export type Instrument = typeof instruments[number]['value'];
 
+export function supportsTremolo(instrument: Instrument): boolean {
+  return instrument === 'pipa' || instrument === 'guzheng';
+}
+
 export interface InstrumentCue {
   hz: number;
   at: number;
@@ -21,6 +25,7 @@ export interface InstrumentCue {
   volume: number;
   velocity?: number;
   legato?: boolean;
+  tremolo?: boolean;
   instrument?: Instrument;
   lane?: string;
 }

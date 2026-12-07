@@ -109,7 +109,7 @@ describe('instrument physical synthesis acoustic verification', () => {
     .map((item) => item.value)
     .filter((v): v is Exclude<Instrument, 'piano'> => v !== 'piano');
 
-  it('locks onto accurate fundamental pitch (< 10 cents) across registers for all 7 modeled instruments', () => {
+  it('locks onto accurate fundamental pitch (< 10 cents) across registers for all modeled instruments', () => {
     const testCases: Record<Exclude<Instrument, 'piano'>, number[]> = {
       dizi: [293.66, 440, 659.25, 880],
       xiao: [220, 329.63, 440, 587.33],
@@ -120,29 +120,40 @@ describe('instrument physical synthesis acoustic verification', () => {
       guitar: [110, 196, 329.63, 523.25],
     };
 
+    const verifyNotePitch = (voice: Exclude<Instrument, 'piano'>, targetHz: number, tremolo = false) => {
+      const label = `${voice}${tremolo ? '(tremolo)' : ''}@${targetHz}Hz`;
+      const audio = renderInstrumentNote(
+        voice,
+        { hz: targetHz, at: 0, duration: 0.45, volume: 1, velocity: 0.65, ...(tremolo ? { tremolo: true } : {}) },
+        SR,
+        0,
+      );
+      let allFinite = true;
+      let dc = 0;
+      let peak = 0;
+      for (let i = 0; i < audio.length; i++) {
+        const v = audio[i];
+        if (!Number.isFinite(v)) allFinite = false;
+        dc += v;
+        const a = Math.abs(v);
+        if (a > peak) peak = a;
+      }
+      expect(allFinite, `${label} finite`).toBe(true);
+      expect(Math.abs(dc / audio.length), `${label} DC`).toBeLessThan(0.008);
+      expect(peak, `${label} audible`).toBeGreaterThan(0.08);
+      expect(peak, `${label} bounded`).toBeLessThanOrEqual(1.0);
+
+      const measuredHz = estimateF0Yin(audio, SR, 0.055, 0.12);
+      const centsError = Math.abs(1200 * Math.log2(measuredHz / targetHz));
+      expect(centsError, `${label} got=${measuredHz.toFixed(2)}Hz`).toBeLessThan(10);
+    };
+
     for (const voice of synthVoices) {
       for (const targetHz of testCases[voice]) {
-        const audio = renderInstrumentNote(voice, { hz: targetHz, at: 0, duration: 0.45, volume: 1, velocity: 0.65 }, SR, 0);
-        // Check waveform sanity: finite, bounded, DC-free
-        let allFinite = true;
-        let dc = 0;
-        let peak = 0;
-        for (let i = 0; i < audio.length; i++) {
-          const v = audio[i];
-          if (!Number.isFinite(v)) allFinite = false;
-          dc += v;
-          const a = Math.abs(v);
-          if (a > peak) peak = a;
+        verifyNotePitch(voice, targetHz, false);
+        if (voice === 'pipa' || voice === 'guzheng') {
+          verifyNotePitch(voice, targetHz, true);
         }
-        expect(allFinite, `${voice}@${targetHz}Hz finite`).toBe(true);
-        expect(Math.abs(dc / audio.length), `${voice}@${targetHz}Hz DC`).toBeLessThan(0.008);
-        expect(peak, `${voice}@${targetHz}Hz audible`).toBeGreaterThan(0.08);
-        expect(peak, `${voice}@${targetHz}Hz bounded`).toBeLessThanOrEqual(1.0);
-
-        // Measure steady-state F0 before strong vibrato modulation develops
-        const measuredHz = estimateF0Yin(audio, SR, 0.055, 0.12);
-        const centsError = Math.abs(1200 * Math.log2(measuredHz / targetHz));
-        expect(centsError, `${voice} target=${targetHz}Hz got=${measuredHz.toFixed(2)}Hz`).toBeLessThan(10);
       }
     }
   });
@@ -185,6 +196,18 @@ describe('instrument physical synthesis acoustic verification', () => {
     const guzhengRingRms = rmsOf(guzheng, Math.floor(0.32 * SR), Math.floor(0.55 * SR));
     expect(guzhengRingRms).toBeGreaterThan(0.01);
     expect(guzheng.length).toBeGreaterThan(pipa.length);
+
+    // Per-note Pipa 轮指 & Guzheng 摇指/轮指 sustain continuous energy across a 1.2s held note via repeated finger plucks
+    const heldNote = { hz: 329.63, at: 0, duration: 1.2, volume: 1, velocity: 0.72 };
+    const pipaSingle = renderInstrumentNote('pipa', heldNote, SR, 3);
+    const pipaRoll = renderInstrumentNote('pipa', { ...heldNote, tremolo: true }, SR, 3);
+    const guzhengSingle = renderInstrumentNote('guzheng', heldNote, SR, 3);
+    const guzhengRoll = renderInstrumentNote('guzheng', { ...heldNote, tremolo: true }, SR, 3);
+
+    const lateStart = Math.floor(0.65 * SR);
+    const lateEnd = Math.floor(1.10 * SR);
+    expect(rmsOf(pipaRoll, lateStart, lateEnd)).toBeGreaterThan(rmsOf(pipaSingle, lateStart, lateEnd) * 2.2);
+    expect(rmsOf(guzhengRoll, lateStart, lateEnd)).toBeGreaterThan(rmsOf(guzhengSingle, lateStart, lateEnd) * 1.45);
   });
 
   it('responds monotonically to musical dynamics (pp vs ff) and articulates repeated pitches cleanly', () => {
@@ -192,6 +215,11 @@ describe('instrument physical synthesis acoustic verification', () => {
       const pp = renderInstrumentNote(voice, { hz: 349.23, at: 0, duration: 0.4, volume: 1, velocity: 0.22 }, SR, 0);
       const ff = renderInstrumentNote(voice, { hz: 349.23, at: 0, duration: 0.4, volume: 1, velocity: 0.90 }, SR, 0);
       expect(rmsOf(ff), `${voice} ff louder than pp`).toBeGreaterThan(rmsOf(pp) * 1.35);
+      if (voice === 'pipa' || voice === 'guzheng') {
+        const ppTrem = renderInstrumentNote(voice, { hz: 349.23, at: 0, duration: 0.5, volume: 1, velocity: 0.22, tremolo: true }, SR, 0);
+        const ffTrem = renderInstrumentNote(voice, { hz: 349.23, at: 0, duration: 0.5, volume: 1, velocity: 0.90, tremolo: true }, SR, 0);
+        expect(rmsOf(ffTrem), `${voice}(tremolo) ff louder than pp`).toBeGreaterThan(rmsOf(ppTrem) * 1.35);
+      }
     }
 
     // Continuous waveguide phrase with slurred transition + tongued/bow-changed repeated note

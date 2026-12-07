@@ -8,6 +8,8 @@ export interface EventNote {
   startSmp: number;
   endSmp: number;
   velocity: number;
+  /** Per-note plucked tremolo / 轮指 articulation (active on pipa & guzheng notes). */
+  tremolo?: boolean;
   lyricId?: string;
   sourceLyric?: string;
   sourcePhones?: string;

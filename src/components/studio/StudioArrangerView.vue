@@ -98,6 +98,8 @@ function restoreArrangerDraft(key: string, draft: StoredArrangerDraft) {
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
 import {
   gmProgramNames,
+  gridBeat,
+  gridSample,
   instrumentPrograms,
   conflictsWithNote,
   fitMelody,
@@ -223,7 +225,12 @@ import {
   scaleInstrumentRegionsByFactor,
   scalePitchPinsByFactor,
 } from './arranger-notation-sync';
-import { ARRANGER_EXAMPLES, everlastingRegretExample, getArrangerExample } from './arranger-examples';
+import {
+  ARRANGER_EXAMPLES,
+  DEFAULT_ARRANGER_EXAMPLE,
+  getArrangerExample,
+  type ArrangerAccompanimentRegion,
+} from './arranger-examples';
 import { compileArrangement, phoneBoundaryLimits, warpReconstructedReference } from './arranger-compile';
 import {
   arrangementInstrumentCues,
@@ -247,7 +254,7 @@ import {
   type PitchTool,
 } from './arranger-pitch';
 import { playInstrumentTimeline, renderInstrumentTimeline, strikeInstrument, type PlaybackStem } from './piano';
-import { instruments, type InstrumentCue } from './instrument-voices';
+import { instruments, supportsTremolo, type InstrumentCue } from './instrument-voices';
 import {
   inferPhraseSourceKind,
   isStageVocalTrack,
@@ -941,8 +948,11 @@ function finishRename(part: VoiceDraft, save: boolean, returnFocus = false) {
   const name = nameDraft.value.trim();
   if (save && part === active.value && !part.locked && name && name !== (part.midiTrackName || part.name)) {
     editArranger('重命名轨道', () => {
-      if (part.name === everlastingRegretExample.title && part.midiSource && part.midiLyrics?.length) {
-        part.exampleId = 'everlasting-regret';
+      if (!part.exampleId) {
+        const matchedExample = ARRANGER_EXAMPLES.find((item) => item.title === part.name);
+        if (matchedExample && (matchedExample.id !== 'everlasting-regret' || (part.midiSource && part.midiLyrics?.length))) {
+          part.exampleId = matchedExample.id;
+        }
       }
       part.name = name;
       if (part.midiTrackName !== undefined) part.midiTrackName = name;
@@ -1691,7 +1701,7 @@ async function handleArrangerTourAction(e: Event) {
   if (detail?.actionId === 'arranger-load-demo') {
     try {
       lyricsOpen.value = true;
-      await loadExample(everlastingRegretExample.id);
+      await loadExample(DEFAULT_ARRANGER_EXAMPLE.id);
       detail.done?.(true);
     } catch {
       detail.done?.(false);
@@ -2167,6 +2177,17 @@ function onEditPhoneIpa(rowId: string, phoneIndex: number, rawIpa: string) {
 
 const selectedEvent = computed(() => timing.value.notes.find((n) => n.rowId === activeRowId.value && n.noteIndex === activeNoteIndex.value)?.eventId);
 const inspectedNote = computed(() => active.value.events.find((n) => n.id === selectedEvent.value));
+const inspectedNoteInstrument = computed<Instrument>(() => {
+  const n = inspectedNote.value;
+  if (!n) return trackInstrument.value;
+  const region = instrumentRegions.value?.find((r) => n.startSmp >= r.startSmp && n.startSmp < r.endSmp);
+  return region?.instrument ?? trackInstrument.value;
+});
+const canToggleTremolo = computed(() => Boolean(
+  inspectedNote.value
+  && !inspectedNote.value.lyricId
+  && supportsTremolo(inspectedNoteInstrument.value),
+));
 
 function setVelocity(value: number) {
   const n = inspectedNote.value;
@@ -2176,6 +2197,18 @@ function setVelocity(value: number) {
     n.velocity = rounded;
     mirrorPrimaryPartToProjectClip();
   });
+}
+
+function setNoteTremolo(enabled: boolean) {
+  const n = inspectedNote.value;
+  if (!n || active.value.locked || !canToggleTremolo.value) return;
+  const next = enabled ? true : undefined;
+  if (Boolean(n.tremolo) === Boolean(next)) return;
+  editArranger(enabled ? '开启单音轮指' : '关闭单音轮指', () => {
+    n.tremolo = next;
+    mirrorPrimaryPartToProjectClip();
+  });
+  void ringKey(n.midi, Boolean(next), inspectedNoteInstrument.value);
 }
 
 function toggleLyricPencil() {
@@ -2639,7 +2672,32 @@ function onSelectExample(val: string | number) {
   void loadExample(id);
 }
 
-async function loadExample(exampleId: string = everlastingRegretExample.id) {
+function accompanimentRegionsToSamples(
+  regions: readonly ArrangerAccompanimentRegion[] | undefined,
+  beatMap: readonly BeatChange[],
+): InstrumentRegion[] | undefined {
+  if (!regions?.length) return undefined;
+  return regions.map((region) => {
+    const startSmp = gridSample(region.startBeat, beatMap);
+    const endSmp = Math.max(startSmp + 1, gridSample(region.endBeat, beatMap));
+    return { startSmp, endSmp, instrument: region.instrument };
+  });
+}
+
+function applyAccompanimentTremolo(
+  events: EventNote[],
+  voice: Instrument,
+  minBeats: number | undefined,
+  beatMap: readonly BeatChange[],
+): EventNote[] {
+  if (!minBeats || !supportsTremolo(voice)) return events;
+  return events.map((note) => {
+    const durationBeats = gridBeat(note.endSmp, beatMap) - gridBeat(note.startSmp, beatMap);
+    return durationBeats >= minBeats - 1e-3 ? { ...note, tremolo: true } : note;
+  });
+}
+
+async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
   const song = getArrangerExample(exampleId);
   if (!song) return;
   const original = active.value;
@@ -2713,7 +2771,7 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
     let midiResult: ReturnType<typeof readMidiParts> | undefined;
     if (song.midiFile) {
       try {
-        const resp = await fetch(`${import.meta.env.BASE_URL}examples/${song.midiFile}`);
+        const resp = await fetch(`${import.meta.env.BASE_URL}examples/${encodeURIComponent(song.midiFile)}`);
         if (resp.ok) midiResult = readMidiParts(new Uint8Array(await resp.arrayBuffer()));
       } catch {
         midiResult = undefined;
@@ -2722,7 +2780,7 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
     }
 
     const melody = midiResult?.parts.find((p) => p.lyrics?.length);
-    const interlude = midiResult?.parts.find((p) => p !== melody);
+    const extraTracks = midiResult?.parts.filter((p) => p !== melody) ?? [];
 
     if (melody && midiResult && readings.length > 0) {
       const vocalRows = readings.filter((r) => !r.instrumental);
@@ -2760,23 +2818,32 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
         part.midiLyrics = melody.lyrics;
         part.beatsPerMeasure = song.beatsPerMeasure;
         part.interludeInstrument = 'piano';
+        if (song.speakerReferenceId !== undefined) part.speakerReferenceId = song.speakerReferenceId;
+        if (song.dampingRate !== undefined) part.dampingRate = song.dampingRate;
         const fmt = formatEventsAsNotation(part.events, part.rows, nextTonic, nextBpm, song.notation, leadingSmp, beatMap);
         part.scoreEditor = fmt.full;
         part.appliedScoreEditor = fmt.full;
 
-        if (interlude) {
-          const interludePart: VoiceDraft = {
-            ...newEventPart(interlude.name || `${song.title} · 间奏`, 'instrument'),
-            events: interlude.notes.map(offset),
+        for (const [extraIdx, extra] of extraTracks.entries()) {
+          const accSpec = song.accompaniments?.find((a) => a.name === extra.name) ?? song.accompaniments?.[extraIdx];
+          const resolvedInstrument = accSpec?.instrument
+            ?? (extra.instrument !== 'piano' ? extra.instrument : (song.interludeInstrument ?? 'piano'));
+          const extraPart: VoiceDraft = {
+            ...newEventPart(extra.name || accSpec?.name || `${song.title} · 间奏`, 'instrument'),
+            exampleId: song.id,
+            events: applyAccompanimentTremolo(extra.notes.map(offset), resolvedInstrument, accSpec?.tremoloMinBeats, beatMap),
             beatMap: beatMap.map((b) => ({ ...b })),
             meters: midiResult!.meters.map((m) => ({ ...m })),
-            midiSource: { channel: interlude.channel, program: interlude.program },
-            interludeInstrument: song.interludeInstrument ?? 'piano',
+            midiSource: { channel: extra.channel, program: extra.program },
+            interludeInstrument: resolvedInstrument,
+            gain: accSpec?.gain ?? 1,
+            instrumentRegions: accompanimentRegionsToSamples(accSpec?.regions, beatMap),
           };
-          interludePart.scoreEditor = formatEventsAsNotation(interludePart.events, [], nextTonic, nextBpm, song.notation, leadingSmp, beatMap).full;
-          interludePart.appliedScoreEditor = interludePart.scoreEditor;
-          parts.value.push(interludePart);
+          extraPart.scoreEditor = formatEventsAsNotation(extraPart.events, [], nextTonic, nextBpm, song.notation, leadingSmp, beatMap).full;
+          extraPart.appliedScoreEditor = extraPart.scoreEditor;
+          parts.value.push(extraPart);
         }
+        if (extraTracks.length > 0) allTracks.value = true;
 
         activeRowId.value = part.rows[0]?.id ?? null;
         activeNoteIndex.value = 0;
@@ -2800,6 +2867,16 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
         store.pushToast(parsed.message, 'warning');
         return;
       }
+      const accBeatMap: BeatChange[] = parsed.beatMap?.length
+        ? parsed.beatMap
+        : [{ beat: 0, sample: leadingSmp, samplesPerBeat: (SAMPLE_RATE_HZ * 60) / nextBpm }];
+      const parsedAccompaniments = (song.accompaniments ?? []).flatMap((acc) => {
+        const res = parseScoreToEvents(acc.score, [], nextTonic, nextBpm, song.notation, leadingSmp, {
+          instrumental: true,
+          beatMap: accBeatMap,
+        });
+        return res.ok ? [{ acc, events: res.events }] : [];
+      });
       editArranger('载入示例', () => {
         if (!isEmptyPart(original) || original.referenceAssetId) {
           const fresh = newEventPart(song.title, instrumentalOnly ? 'instrument' : 'vocal');
@@ -2820,9 +2897,31 @@ async function loadExample(exampleId: string = everlastingRegretExample.id) {
         part.beatMap = parsed.beatMap;
         part.meters = [{ beat: 0, numerator: song.beatsPerMeasure, denominator: 4 }];
         part.beatsPerMeasure = song.beatsPerMeasure;
-        part.interludeInstrument = song.interludeInstrument ?? 'piano';
+        part.interludeInstrument = parsedAccompaniments.length > 0 ? 'piano' : (song.interludeInstrument ?? 'piano');
+        if (song.speakerReferenceId !== undefined) part.speakerReferenceId = song.speakerReferenceId;
+        if (song.dampingRate !== undefined) part.dampingRate = song.dampingRate;
         part.scoreEditor = song.score;
         part.appliedScoreEditor = song.score;
+
+        for (const { acc, events } of parsedAccompaniments) {
+          const accPart: VoiceDraft = {
+            ...newEventPart(acc.name, 'instrument'),
+            exampleId: song.id,
+            events: applyAccompanimentTremolo(events, acc.instrument, acc.tremoloMinBeats, accBeatMap),
+            beatMap: accBeatMap.map((b) => ({ ...b })),
+            meters: [{ beat: 0, numerator: song.beatsPerMeasure, denominator: 4 }],
+            beatsPerMeasure: song.beatsPerMeasure,
+            interludeInstrument: acc.instrument,
+            midiProgram: instrumentPrograms[acc.instrument],
+            gain: acc.gain ?? 1,
+            instrumentRegions: accompanimentRegionsToSamples(acc.regions, accBeatMap),
+            scoreEditor: acc.score,
+            appliedScoreEditor: acc.score,
+          };
+          parts.value.push(accPart);
+        }
+        if (parsedAccompaniments.length > 0) allTracks.value = true;
+
         activeRowId.value = part.rows[0]?.id ?? null;
         activeNoteIndex.value = 0;
         scoreDraft.value = null;
@@ -3333,6 +3432,7 @@ function timingForPart(part: VoiceDraft) {
   let endSmp = leadingSmp;
 
   const sorted = [...part.events].sort((a, b) => a.startSmp - b.startSmp || a.midi - b.midi);
+  const partVoice = part.interludeInstrument ?? instrument.value;
   let prevEnd = leadingSmp;
   for (const event of sorted) {
     if (event.startSmp - prevEnd >= msToSamples(40)) {
@@ -3344,6 +3444,7 @@ function timingForPart(part: VoiceDraft) {
     const noteIndex = counts.get(rowId) ?? 0;
     counts.set(rowId, noteIndex + 1);
     const dynamic = Math.max(-3, Math.min(3, (event.velocity - 86) / 14));
+    const eventVoice = part.instrumentRegions?.find((r) => event.startSmp >= r.startSmp && event.startSmp < r.endSmp)?.instrument ?? partVoice;
     notes.push({
       eventId: event.id,
       rowId,
@@ -3352,6 +3453,7 @@ function timingForPart(part: VoiceDraft) {
       vocalIndex: sungIndexes.get(rowId) ?? -1,
       char: row?.char ?? '',
       instrumental: !row,
+      tremolo: !row && event.tremolo && supportsTremolo(eventVoice) ? true : undefined,
       breath: row?.breath,
       clClosure: row?.clClosure,
       midi: event.midi,
@@ -4013,14 +4115,14 @@ function stopInstrumentPreview() {
   playheadSmp.value = null;
 }
 
-async function ringKey(midi: number) {
+async function ringKey(midi: number, tremolo = false, voiceOverride?: Instrument) {
   pressedMidi.value = midi;
   window.clearTimeout(noteGlowTimeout);
   noteGlowTimeout = window.setTimeout(() => { pressedMidi.value = null; }, 240);
   try {
     const context = studioAudioContext();
     if (context.state !== 'running') await context.resume();
-    await strikeInstrument(context, trackInstrument.value, midiHz(midi), 0.29, 0.95);
+    await strikeInstrument(context, voiceOverride ?? trackInstrument.value, midiHz(midi), 0.29, 0.95, tremolo);
   } catch {
     if (alive) store.pushToast('乐器音色未能播放', 'warning');
   }
@@ -5971,6 +6073,23 @@ onBeforeUnmount(() => {
                 @update:model-value="previewSlider('vel-' + inspectedNote.id, $event)"
                 @change="commitSlider('vel-' + inspectedNote.id, $event, (v) => setVelocity(v))"
               />
+              <div v-if="canToggleTremolo" class="voice-popup-articulation">
+                <span class="phonation-section-label">拨弦技法</span>
+                <div class="seg control-seg xs" role="group" aria-label="单音拨弦技法">
+                  <button
+                    type="button"
+                    :class="{ active: !inspectedNote.tremolo }"
+                    :aria-pressed="!inspectedNote.tremolo"
+                    @click="setNoteTremolo(false)"
+                  >单弹</button>
+                  <button
+                    type="button"
+                    :class="{ active: Boolean(inspectedNote.tremolo) }"
+                    :aria-pressed="Boolean(inspectedNote.tremolo)"
+                    @click="setNoteTremolo(true)"
+                  >{{ inspectedNoteInstrument === 'guzheng' ? '摇指 / 轮指' : '轮指' }}</button>
+                </div>
+              </div>
             </div>
 
             <template v-if="activeRow && !activeRow.instrumental">
@@ -7356,6 +7475,12 @@ onBeforeUnmount(() => {
   display: grid;
   gap: 6px;
   padding-top: 4px;
+}
+.voice-popup-articulation {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 
 /* Bottom Footer (Legends + Shortcuts + Compact Zoom Sliders) */

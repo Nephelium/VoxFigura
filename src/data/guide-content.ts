@@ -323,7 +323,7 @@ const OVERVIEW_GOAL_META: Partial<
   },
   arranger: {
     goal: '贴歌词写简谱，或导入 MIDI/VSQX/SVP 让 AI 带着情感开唱',
-    example: '《长恨歌》JE 谱 + 辅音抢拍 + 单字颤音',
+    example: '《琵琶行》多轨 JE 谱 + 辅音抢拍 + 琵琶单音轮指',
   },
   stage: {
     goal: '给声道动画配乐、加 3D 完整头模、双行字幕与鼓点卡点出片',

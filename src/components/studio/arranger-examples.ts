@@ -1,5 +1,27 @@
 import type { ScoreNotationId, SongTonic } from '@vocalcut/core';
 import type { Instrument } from './instrument-voices';
+import { pipaXingExample } from './pipa-xing-example';
+
+export interface ArrangerAccompanimentRegion {
+  /** Inclusive 0-based beat index from track start. */
+  startBeat: number;
+  /** Exclusive 0-based beat index from track start. */
+  endBeat: number;
+  instrument: Instrument;
+}
+
+export interface ArrangerAccompanimentSpec {
+  name: string;
+  instrument: Instrument;
+  /** Optional relative track gain (default 1). */
+  gain?: number;
+  /** Pure instrumental score synchronized to the vocal beat grid. */
+  score: string;
+  /** Optional per-beat-range instrument overrides. */
+  regions?: readonly ArrangerAccompanimentRegion[];
+  /** Optional minimum note duration (in beats) that automatically enables per-note 轮指/摇指 on pipa/guzheng. */
+  tremoloMinBeats?: number;
+}
 
 export interface ArrangerExampleSpec {
   id: string;
@@ -12,14 +34,20 @@ export interface ArrangerExampleSpec {
   tonic: SongTonic;
   bpm: number;
   beatsPerMeasure: 2 | 3 | 4 | 6;
+  /** Optional default reference speaker preset applied to the vocal track (e.g. `'default-female'`). */
+  speakerReferenceId?: string;
+  /** Optional default vocal portamento damping rate (`18..65`, higher = snappier transitions). */
+  dampingRate?: number;
   interludeInstrument?: Instrument;
-  /** Optional relative file under `public/examples/` (e.g. `'长恨歌.mid'`). */
+  /** Optional relative file under `public/examples/` (e.g. `'琵琶行.mid'`). */
   midiFile?: string;
   /** When true, load all MIDI tracks directly from `midiFile` without score compilation. */
   midiOnly?: boolean;
   /** Optional 0-based vocal syllable index -> Mandarin pinyin/tone override (e.g. `{ 19: 'zhang3' }`). */
   readingOverrides?: Readonly<Record<number, string>>;
   score: string;
+  /** Optional synchronized accompaniment tracks loaded alongside the vocal melody. */
+  accompaniments?: readonly ArrangerAccompanimentSpec[];
 }
 
 // 五色石南叶演唱，白居易词，王之炀传谱。依据井井提供的沁澜斯博鹭版谱图。
@@ -78,8 +106,13 @@ export const melodyAndChordsExample: ArrangerExampleSpec = {
   score: '',
 };
 
-/** Built-in arranger examples shown in the example picker dropdown. Append new examples here. */
+export { pipaXingExample };
+
+export const DEFAULT_ARRANGER_EXAMPLE: ArrangerExampleSpec = pipaXingExample;
+
+/** Built-in arranger examples shown in the example picker dropdown. First entry is the default demo. */
 export const ARRANGER_EXAMPLES: readonly ArrangerExampleSpec[] = [
+  pipaXingExample,
   everlastingRegretExample,
   melodyAndChordsExample,
 ];

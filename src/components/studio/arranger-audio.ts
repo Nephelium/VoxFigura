@@ -82,7 +82,7 @@ export function arrangementInstrumentPieces(
 }
 
 export function arrangementInstrumentCues(
-  notes: readonly (ArrangerTimeRange & { hz: number; dynamic: number; noteIndex: number; velocity?:number; instrumental?: boolean })[],
+  notes: readonly (ArrangerTimeRange & { hz: number; dynamic: number; noteIndex: number; velocity?:number; instrumental?: boolean; tremolo?: boolean })[],
   range: ArrangerTimeRange, instrument: Instrument, regions: readonly InstrumentRegion[] = [], followVocalNotes = true,
 ): InstrumentCue[] {
   let prevHz = -1;
@@ -116,6 +116,7 @@ export function arrangementInstrumentCues(
       volume,
       velocity,
       legato: pieceIdx > 0 ? true : baseLegato,
+      ...(note.tremolo ? { tremolo: true } : {}),
       instrument: piece.instrument,
     }));
   });

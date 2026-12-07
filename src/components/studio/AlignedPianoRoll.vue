@@ -31,6 +31,7 @@ export interface RollNote {
   char: string;
   dynamic: number;
   instrumental?: boolean;
+  tremolo?: boolean;
   breath?: boolean;
   clClosure?: boolean;
   writtenBeats?: number;
@@ -1316,6 +1317,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             selected: note.rowId === activeRow,
             current: note.rowId === activeRow && note.noteIndex === activeNote,
             'range-selected': noteInRange(note, rollRange),
+            'is-tremolo': note.tremolo,
             'is-breath': note.breath,
             'is-cl': note.clClosure,
           }"
@@ -1325,7 +1327,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
           :data-arranger-syllable-target="note.instrumental ? undefined : ''"
           :tabindex="pitchTool === 'notes' || (pitchTool === 'range' && noteInRange(note, selectedRange)) ? undefined : -1"
           :aria-description="noteInRange(note, rollRange) ? '已选中，上下拖动或按方向键可整体移调' : undefined"
-          :title="`${note.breath ? '换气 (br)' : (note.char || '器乐')} · ${noteName(note.midi)} (${jianpuKeyLabel(note.midi, tonic, notation)}) · ${midiHz(note.midi).toFixed(1)} Hz · ${(note.startSmp / SAMPLE_RATE_HZ).toFixed(3)} 秒${noteInRange(note, rollRange) ? ' · 已选中' : ''}${!locked && note.eventId ? ' · 双击改词' : ''}`"
+          :title="`${note.breath ? '换气 (br)' : (note.char || '器乐')}${note.tremolo ? ' · 轮指' : ''} · ${noteName(note.midi)} (${jianpuKeyLabel(note.midi, tonic, notation)}) · ${midiHz(note.midi).toFixed(1)} Hz · ${(note.startSmp / SAMPLE_RATE_HZ).toFixed(3)} 秒${noteInRange(note, rollRange) ? ' · 已选中' : ''}${!locked && note.eventId ? ' · 双击改词' : ''}`"
           :style="{
             left: x(currentDrag(note)?.eventStart ?? note.startSmp) + 'px',
             top: y(displayedMidi(note)) + (rowH < 18 ? 1.5 : 2.5) + 'px',
@@ -1346,6 +1348,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
         >
           <span v-if="note.eventId" class="note-start" aria-hidden="true" />
           <span class="note-label">{{ note.noteIndex > 0 ? '-' : (note.char || (rowH >= 20 ? noteName(displayedMidi(note)) : '')) }}</span>
+          <span v-if="note.tremolo" class="note-tremolo-tag" aria-label="轮指">轮</span>
           <span class="note-vel-bar" aria-hidden="true" />
           <span class="note-end" aria-hidden="true" />
         </button>
@@ -1861,6 +1864,30 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
   border-style: dotted;
   border-color: color-mix(in srgb, var(--warning) 72%, var(--border));
   background: color-mix(in srgb, var(--warning) 18%, var(--panel));
+}
+.roll-note.is-tremolo {
+  background-image: repeating-linear-gradient(
+    -55deg,
+    transparent 0 5px,
+    color-mix(in srgb, var(--note-color, var(--accent)) 22%, transparent) 5px 8px
+  );
+}
+.note-tremolo-tag {
+  flex: none;
+  margin-left: auto;
+  margin-right: 4px;
+  padding: 0 3px;
+  border-radius: var(--r-pill);
+  background: color-mix(in srgb, var(--note-color, var(--accent)) 26%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--note-color, var(--accent)) 56%, var(--border));
+  color: var(--text);
+  font-size: var(--fs-micro);
+  font-weight: 600;
+  line-height: 1.25;
+  pointer-events: none;
+}
+.compact .note-tremolo-tag {
+  display: none;
 }
 .phone-span.editable-phone {
   cursor: text;

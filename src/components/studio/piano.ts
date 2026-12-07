@@ -284,8 +284,24 @@ function scheduleBuffer(context: BaseAudioContext, buffer: AudioBuffer, start: n
   };
 }
 
-export async function strikeInstrument(context: AudioContext, instrument: Instrument, hz: number, duration: number, volume: number) {
-  const note: InstrumentCue = { hz, duration: Math.max(duration, 0.34), volume, velocity: 0.68, at: 0 };
+export async function strikeInstrument(
+  context: AudioContext,
+  instrument: Instrument,
+  hz: number,
+  duration: number,
+  volume: number,
+  tremolo = false,
+) {
+  const useTremolo = tremolo && (instrument === 'pipa' || instrument === 'guzheng');
+  const minDur = useTremolo ? 0.62 : 0.34;
+  const note: InstrumentCue = {
+    hz,
+    duration: Math.max(duration, minDur),
+    volume,
+    velocity: 0.68,
+    at: 0,
+    ...(useTremolo ? { tremolo: true } : {}),
+  };
   const stage = createAcousticStage(context, context.destination);
   const target = stage.route(instrument, hz);
   let tailEnd = context.currentTime + 2;
