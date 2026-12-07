@@ -11,6 +11,8 @@ import { defaultTractParams, tractRecordToArray19 } from '@/stores/workbench';
 import { stageAudioSettings, stageLayer, type NleClip } from './nle-timeline';
 import { visualSynthesisMotion } from './stage-audio';
 import { renderStageTract3DSnapshot, type StageTract3DViewAngle } from './stage-tract-3d';
+import { readStageCinemaConfig } from './stage-fx';
+import { paintFiguraTract, FIGURA_2D_VIEWBOX } from './stage-figura';
 
 export type StageTractDimension = '2d' | '3d';
 export type StageTractHeadMode = 'head' | 'none';
@@ -137,6 +139,8 @@ export interface StageAnatomy2DOptions {
   showHead?: boolean;
   bustBase?: boolean;
   monitor?: boolean;
+  /** Figura stage look: pale head silhouette, ink walls and an accent tongue (always shows the head). */
+  figura?: boolean;
 }
 
 export function stageAnatomy(
@@ -147,9 +151,10 @@ export function stageAnatomy(
 ) {
   const showHead = opts.showHead !== false;
   const bustBase = opts.bustBase !== false;
+  const figura = opts.figura === true;
   const rasterWidth = opts.monitor ? 540 : 1000;
   const appearance = readAnatomyDisplay().key;
-  const key = JSON.stringify([id, style, appearance, showHead ? 'head' : 'none', bustBase ? 'bust' : 'raw', rasterWidth]);
+  const key = JSON.stringify([id, figura ? 'figura' : style, appearance, showHead ? 'head' : 'none', bustBase ? 'bust' : 'raw', rasterWidth]);
   const reused = cache.get(key);
   if (reused) return reused;
   const pending = (async (): Promise<StageAnatomy> => {
@@ -159,9 +164,13 @@ export function stageAnatomy(
       return stageAnatomy(resolved, style, id, opts);
     }
     const svg = document.createElementNS(SVG, 'svg');
-    const viewBox = showHead ? STAGE_HEAD_2D_VIEWBOX : STAGE_ORAL_2D_VIEWBOX;
-    paintReferenceFrame(svg, resolved, { controls: false, showHead, bustBase, viewBox });
-    applyMaterial(svg, style);
+    if (figura) {
+      paintFiguraTract(svg, resolved, FIGURA_2D_VIEWBOX);
+    } else {
+      const viewBox = showHead ? STAGE_HEAD_2D_VIEWBOX : STAGE_ORAL_2D_VIEWBOX;
+      paintReferenceFrame(svg, resolved, { controls: false, showHead, bustBase, viewBox });
+      applyMaterial(svg, style);
+    }
     const { x, y, width, height } = svg.viewBox.baseVal;
     svg.setAttribute('width', String(rasterWidth));
     svg.setAttribute('height', String(Math.round((rasterWidth * height) / width)));
@@ -298,6 +307,7 @@ function prefetchMonitorWindow(
   draft?: { segmentId: string; params: number[] },
   phraseFallback?: string,
   warmRaster = false,
+  figura = false,
 ): Promise<Map<string, PaintableTractFrame>> | null {
   const quantizedStart = Math.max(clip.startSmp, Math.floor(startSample / MONITOR_STEP_SMP) * MONITOR_STEP_SMP);
   const toFetch: ClipPoseSample[] = [];
@@ -330,7 +340,7 @@ function prefetchMonitorWindow(
     monitorContourInflight.set(entry.poseKey, single);
     if (warmRaster) {
       // Pre-rasterize upcoming frames asynchronously while the previous frames play.
-      void single.then(frame => stageAnatomy(frame, style, 'contour/' + entry.poseKey, { showHead, bustBase: true, monitor: true })).catch(() => {});
+      void single.then(frame => stageAnatomy(frame, style, 'contour/' + entry.poseKey, { showHead, bustBase: true, monitor: true, figura })).catch(() => {});
     }
   }
   return batchPromise;
@@ -359,6 +369,7 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
 
   const viewCfg = readStageTractViewConfig(stageLayer(project, 'v1'));
   const showHead = viewCfg.headMode !== 'none';
+  const figura = readStageCinemaConfig(project).look === 'figura';
 
   // 3D spatial vocal tract + Synth head model (requires non-planar 3D speaker & VTL pose meshes)
   if (viewCfg.dimension === '3d' && !speaker.endsWith('-2D')) {
@@ -429,17 +440,17 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
 
   if (monitor) {
     if (!monitorContourCache.has(poseKey) && !monitorContourInflight.has(poseKey)) {
-      void prefetchMonitorWindow(project, clip, clips, sample, style, showHead, draft, phraseFallback, true);
+      void prefetchMonitorWindow(project, clip, clips, sample, style, showHead, draft, phraseFallback, true, figura);
     } else {
       const lookaheadSample = sample + MONITOR_LOOKAHEAD_TRIGGER * MONITOR_STEP_SMP;
       if (lookaheadSample < clip.endSmp) {
         const ahead = resolveClipPoseAt(project, clip, clips, lookaheadSample, draft, phraseFallback).pose;
         if (!monitorContourCache.has(ahead.poseKey) && !monitorContourInflight.has(ahead.poseKey)) {
-          void prefetchMonitorWindow(project, clip, clips, lookaheadSample, style, showHead, draft, phraseFallback, true);
+          void prefetchMonitorWindow(project, clip, clips, lookaheadSample, style, showHead, draft, phraseFallback, true, figura);
         }
       }
     }
-    return stageAnatomy(() => monitorContour(input, local, poseKey), style, 'contour/' + poseKey, { showHead, bustBase: true, monitor: true });
+    return stageAnatomy(() => monitorContour(input, local, poseKey), style, 'contour/' + poseKey, { showHead, bustBase: true, monitor: true, figura });
   }
   return stageAnatomy(async () => {
     const source = await resolveVtlPose(input);
@@ -447,5 +458,5 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
     return { t_s: local / SAMPLE_RATE_HZ, params: (source.limited ?? input.params) as number[],
       contours: source.contours as PaintableTractFrame['contours'],
       nasal_area_cm2: Number((source.nasal as { port_area?: number } | undefined)?.port_area ?? source.nasal_area ?? 0) };
-  }, style, 'vtl/' + poseKey, { showHead, bustBase: true, monitor: false });
+  }, style, 'vtl/' + poseKey, { showHead, bustBase: true, monitor: false, figura });
 }

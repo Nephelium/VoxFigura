@@ -15,8 +15,10 @@ import type { VcProject, VisualLayerKeyframe } from '@vocalcut/core';
 import { stageLayer } from './nle-timeline';
 import { clamp01, dampedImpact, dampedSettle, handheld, mulberry32, ramp } from './stage-motion';
 import { beatPulseAt, type StageBeatGrid } from './stage-beat-sync';
+import { FIGURA_COLORS, drawFiguraBackdrop } from './stage-figura';
 
 export type StageLookId =
+  | 'figura'
   | 'default'
   | 'midnight'
   | 'aurora'
@@ -62,10 +64,14 @@ export interface StageCinemaConfig {
   outroSec: number;       // 0.6..4.0 (default 1.5)
   outroTitle: string;
   outroSubtitle: string;
+  /** Figura look: vertical title on the right (empty = project name). */
+  lookTitle: string;
+  /** Figura look: live piano roll of the current sung phrase in the middle band. */
+  pianoRoll: boolean;
 }
 
 export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
-  look: 'default',
+  look: 'figura',
   gridFloor: false,
   camera: 'none',
   cameraStrength: 1,
@@ -79,10 +85,13 @@ export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
   outroSec: 1.5,
   outroTitle: 'VoxFigura',
   outroSubtitle: '声道可见 · 声音可塑',
+  lookTitle: '',
+  pianoRoll: true,
 };
 
 export const STAGE_LOOK_OPTIONS: ReadonlyArray<{ value: StageLookId; label: string }> = [
-  { value: 'default', label: '默认声学青灰' },
+  { value: 'figura', label: '声形海报 (Figura)' },
+  { value: 'default', label: '声学青灰' },
   { value: 'midnight', label: '午夜冷蓝影棚 (Midnight)' },
   { value: 'aurora', label: '极光冷青 (Aurora)' },
   { value: 'ember', label: '余烬暖橙暗棚 (Ember)' },
@@ -127,6 +136,7 @@ export interface StageLookSpec {
 }
 
 const LOOK_SPECS: Readonly<Record<StageLookId, StageLookSpec>> = {
+  figura: { bg: FIGURA_COLORS.bg, key: FIGURA_COLORS.glow, fill: FIGURA_COLORS.bgDeep, accent: FIGURA_COLORS.accent, grid: FIGURA_COLORS.grid, ink: FIGURA_COLORS.cream, light: false },
   default: { bg: '#16242a', key: '#344d50', fill: '#1c2f36', accent: '#5eead4', grid: 'rgba(185,214,215,0.065)', ink: '#eef6f8', light: false },
   midnight: { bg: '#081122', key: '#1b3564', fill: '#0e2040', accent: '#60a5fa', grid: 'rgba(147,197,253,0.09)', ink: '#e2ecff', light: false },
   aurora: { bg: '#07171d', key: '#11484d', fill: '#1a2748', accent: '#2dd4bf', grid: 'rgba(94,234,212,0.085)', ink: '#e6fffa', light: false },
@@ -169,6 +179,8 @@ export function readStageCinemaConfig(project: VcProject): StageCinemaConfig {
         ? Math.max(0.6, Math.min(4, parsed.outroSec)) : 1.5,
       outroTitle: typeof parsed.outroTitle === 'string' ? parsed.outroTitle.slice(0, 60) : DEFAULT_STAGE_CINEMA.outroTitle,
       outroSubtitle: typeof parsed.outroSubtitle === 'string' ? parsed.outroSubtitle.slice(0, 80) : DEFAULT_STAGE_CINEMA.outroSubtitle,
+      lookTitle: typeof parsed.lookTitle === 'string' ? parsed.lookTitle.slice(0, 10) : DEFAULT_STAGE_CINEMA.lookTitle,
+      pianoRoll: typeof parsed.pianoRoll === 'boolean' ? parsed.pianoRoll : DEFAULT_STAGE_CINEMA.pianoRoll,
     };
   } catch {
     return { ...DEFAULT_STAGE_CINEMA };
@@ -273,6 +285,21 @@ export function drawStageLookBackdrop(
   ctx.translate(w / 2, h / 2);
   ctx.scale(scale, scale);
   ctx.translate(-w / 2, -h / 2);
+
+  if (config.look === 'figura') {
+    drawFiguraBackdrop(ctx, w, h);
+    // A quiet built-in paper grain; the polish grain slider still adds on top.
+    const tiles = getGrainTiles();
+    const pattern = tiles.length ? ctx.createPattern(tiles[0], 'repeat') : null;
+    if (pattern) {
+      ctx.globalCompositeOperation = 'overlay';
+      ctx.globalAlpha = clamp01(opacity) * 0.1;
+      ctx.fillStyle = pattern;
+      ctx.fillRect(0, 0, w, h);
+    }
+    ctx.restore();
+    return;
+  }
 
   // Base fill
   ctx.fillStyle = spec.bg;

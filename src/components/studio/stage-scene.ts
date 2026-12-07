@@ -26,6 +26,15 @@ import {
   readLayerTransition,
   renderWithCanvasTransition,
 } from './stage-transitions';
+import { drawFiguraPianoRoll, drawFiguraTitle, figuraRollNotes, figuraTitleFor, type FiguraRollNote } from './stage-figura';
+
+const figuraNotesCache = new WeakMap<object, FiguraRollNote[]>();
+function cachedFiguraNotes(phrase: VcProject['clips'][string] | undefined): FiguraRollNote[] {
+  if (!phrase) return [];
+  let notes = figuraNotesCache.get(phrase);
+  if (!notes) { notes = figuraRollNotes(phrase); figuraNotesCache.set(phrase, notes); }
+  return notes;
+}
 
 export const MOVIE_WIDTH = 1920, MOVIE_HEIGHT = 1080;
 export type ActorId = 'v1' | 'v2' | 'v3';
@@ -421,6 +430,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   const bgScale = bgTransform?.scale ?? 1;
   if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Clip)) {
     drawStageLookBackdrop(ctx, w, h, cinema, v0VideoUrl ? 1 : bgOpacity, v0VideoUrl ? 1 : bgScale, tSec);
+    if (cinema.look === 'figura' && !v0VideoUrl) drawFiguraTitle(ctx, w, h, figuraTitleFor(project, cinema.lookTitle));
     if (v0VideoUrl) {
       const videoSource = options.videoFrame ?? offlineVideo;
       if (videoSource) {
@@ -495,6 +505,20 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   }
   ctx.restore(); // End global camera group (keeps V3 subtitles anchored cleanly inside safe margin)
 
+  // Figura look: live piano roll of the sung phrase between the head and the title column
+  if (!options.overlay && cinema.look === 'figura' && cinema.pianoRoll && !v0VideoUrl) {
+    const source = v1Clips[0] ?? (sub?.visible ? playing('v3')[0] : undefined);
+    const phraseId = source ? stagePhraseId(source, clips, clipId) : undefined;
+    const notes = source ? cachedFiguraNotes(project.clips[phraseId ?? '']) : [];
+    if (source && notes.length > 1) {
+      const headRight = tractBounds.length ? Math.max(...tractBounds.map(b => b.right)) * w : w * .3;
+      const right = w * .88 - h * .198 - 44;
+      const left = Math.min(right - 380, Math.max(w * .3, headRight + 32));
+      drawFiguraPianoRoll(ctx, notes, sourceTime(source, t), SAMPLE_RATE_HZ,
+        { x: left, y: h * .1, w: right - left, h: h * .42 }, 5);
+    }
+  }
+
   const v3TransCfg = readLayerTransition(sub);
   const captionFx = readSubtitleCaptionFx(sub);
   const subtitles: StageCaptionBounds[] = [];
@@ -504,8 +528,12 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     // Automatically adapt default subtitle polarity on light stage backdrops (paper/porcelain/sand)
     // unless the user explicitly customized subtitle colors.
     const autoLight = !captionFx.customColors && lookSpec.light && !v0VideoUrl;
-    const resolvedTextColor = autoLight ? lookSpec.ink : (rawStyle?.text_color ?? '#eef2ff');
-    const resolvedHighlightColor = autoLight ? lookSpec.accent : (rawStyle?.highlight_color ?? '#79aaff');
+    // Figura look recolours untouched stock subtitle colours to its cream / accent pair.
+    const figuraAuto = cinema.look === 'figura' && !v0VideoUrl && (!captionFx.customColors
+      || ((rawStyle?.text_color ?? '#eef2ff').toLowerCase() === '#eef2ff'
+        && (rawStyle?.highlight_color ?? '#79aaff').toLowerCase() === '#79aaff'));
+    const resolvedTextColor = autoLight || figuraAuto ? lookSpec.ink : (rawStyle?.text_color ?? '#eef2ff');
+    const resolvedHighlightColor = autoLight || figuraAuto ? lookSpec.accent : (rawStyle?.highlight_color ?? '#79aaff');
     const style = rawStyle
       ? { ...rawStyle, text_color: resolvedTextColor, highlight_color: resolvedHighlightColor }
       : undefined;

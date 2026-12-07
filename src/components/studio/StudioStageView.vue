@@ -4905,6 +4905,27 @@ onBeforeUnmount(() => {
                       @update:model-value="v => commitCinemaFx({ look: v as StageCinemaConfig['look'] }, '切换舞台调色风格')"
                     />
                   </div>
+                  <template v-if="cinemaFx.look === 'figura'">
+                    <label class="stage-track-setting">右侧竖排标题
+                      <input
+                        class="inp"
+                        maxlength="10"
+                        placeholder="留空时使用工程名"
+                        :value="cinemaFx.lookTitle"
+                        @change="e => commitCinemaFx({ lookTitle: (e.target as HTMLInputElement).value }, '编辑声形海报标题')"
+                      />
+                    </label>
+                    <div class="ss-check-row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          :checked="cinemaFx.pianoRoll"
+                          @change="e => commitCinemaFx({ pianoRoll: (e.target as HTMLInputElement).checked }, '切换中部钢琴卷帘')"
+                        />
+                        中部钢琴卷帘（编曲演唱片段）
+                      </label>
+                    </div>
+                  </template>
                   <div class="ss-check-row">
                     <label>
                       <input
