@@ -90,7 +90,7 @@ def _apply_creak_irregularity_to_synthesis_50hz(
     creak_mask_50hz,
     *,
     fps=50.0,
-    f0_range_hz=(20.0, 1200.0),
+    f0_range_hz=(20.0, 3200.0),
 ):
     """Pure-numpy mirror of engine/m33_voice_morph.py::apply_creak_irregularity_to_synthesis_50hz."""
     from m33_onnx_runtime import M33_INDEX

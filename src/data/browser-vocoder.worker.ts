@@ -292,6 +292,7 @@ async function inferVocoderSlice(
         },
         noise.nWb,
         params,
+        f0,
       );
       if (rendered.length !== count * HOP_24K || !rendered.every(Number.isFinite)) {
         throw new Error('Tract2Vox-Lite M33 返回的音频长度或数值无效。');

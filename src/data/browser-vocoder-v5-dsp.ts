@@ -11,6 +11,10 @@ import {
   M33_MAX,
   M33_MIN,
   M33_WIDTH,
+  MID_HIGH_VALLEY_GUARD_HI,
+  MID_HIGH_VALLEY_GUARD_LO,
+  MID_HIGH_VALLEY_GUARD_MAX_ATTEN,
+  MID_HIGH_VALLEY_GUARD_RAD,
   normalizeM33Flat,
 } from './browser-m33';
 
@@ -913,6 +917,7 @@ export function synthesizeTract2VoxV5Post(
   outputs: V5OnnxOutputs,
   nWb: ArrayLike<number>,
   params: Readonly<M33V5NsfParams> = DEFAULT_M33_V5_NSF_PARAMS,
+  f0Hz?: ArrayLike<number>,
 ): Float32Array<ArrayBuffer> {
   const T = voiced.length;
   const F = excStft.frames;
@@ -941,6 +946,10 @@ export function synthesizeTract2VoxV5Post(
     }
     lmV5 = warpLogMagVtln2d(lmV5, F, alphaT, 22);
     nlmV5 = warpLogMagVtln2d(nlmV5, F, alphaT, 0);
+  }
+
+  if (f0Hz) {
+    lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F);
   }
 
   // Complex Vocos harmonic spectrum
@@ -1068,6 +1077,87 @@ export function applyLowF0SpeakerEnvelopeAnchor(
       const idx = k * frames + t;
       const delta = clamp((envRef[idx] - envCur[idx]) - meanMid, -1.6, 1.6);
       out[idx] = lmV5[idx] + loW * fw * delta;
+    }
+  }
+  return out;
+}
+
+export function applyMidHighF0HarmonicValleyGuard24k(
+  lmV5: Float32Array,
+  excLogMag: ArrayLike<number>,
+  m33Norm: ArrayLike<number>,
+  f0Hz: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  frames: number,
+): Float32Array {
+  const T = f0Hz.length;
+  if (frames <= 0 || T <= 0) return lmV5;
+
+  let anyCandidate = false;
+  for (let t = 0; t < T; t++) {
+    if (voiced[t] > 0.35 && f0Hz[t] > MID_HIGH_VALLEY_GUARD_LO) {
+      anyCandidate = true;
+      break;
+    }
+  }
+  if (!anyCandidate) return lmV5;
+
+  const fSafe = new Float64Array(T);
+  const vClip = new Float64Array(T);
+  const asp50 = new Float64Array(T);
+  const dp50 = new Float64Array(T);
+  for (let t = 0; t < T; t++) {
+    fSafe[t] = f0Hz[t] > 1.0 ? f0Hz[t] : 0.0;
+    vClip[t] = clamp(voiced[t], 0, 1);
+    asp50[t] = 0.5 * (clamp(m33Norm[t * M33_WIDTH + 30], -1, 1) + 1.0);
+    dp50[t] = 0.5 * (clamp(m33Norm[t * M33_WIDTH + 27], -1, 1) + 1.0);
+  }
+  const f0100 = interp1dAlignFalse(fSafe, frames);
+  const v100 = interp1dAlignFalse(vClip, frames);
+  const asp100 = interp1dAlignFalse(asp50, frames);
+  const dp100 = interp1dAlignFalse(dp50, frames);
+
+  const wFrame = new Float32Array(frames);
+  const spanHz = Math.max(1.0, MID_HIGH_VALLEY_GUARD_HI - MID_HIGH_VALLEY_GUARD_LO);
+  let anyActive = false;
+  for (let f = 0; f < frames; f++) {
+    const uF0 = clamp((f0100[f] - MID_HIGH_VALLEY_GUARD_LO) / spanHz, 0, 1);
+    const wF0 = 0.5 * (1.0 - Math.cos(Math.PI * uF0));
+    const wV = clamp((v100[f] - 0.35) / 0.35, 0, 1);
+    const wClean = clamp((0.32 - asp100[f]) / 0.16, 0, 1) * clamp((0.25 - dp100[f]) / 0.15, 0, 1);
+    const wf = wF0 * wV * wClean;
+    wFrame[f] = wf;
+    if (wf > 1e-4) anyActive = true;
+  }
+  if (!anyActive) return lmV5;
+
+  const df = V5_SR / V5_N_FFT;
+  const fWeight = new Float32Array(V5_N_BINS);
+  for (let k = 0; k < V5_N_BINS; k++) {
+    fWeight[k] = clamp((k * df - 550.0) / 450.0, 0, 1);
+  }
+
+  const out = new Float32Array(lmV5);
+  const rad = MID_HIGH_VALLEY_GUARD_RAD;
+  for (let f = 0; f < frames; f++) {
+    const wf = wFrame[f];
+    if (wf <= 1e-4) continue;
+    for (let k = 0; k < V5_N_BINS; k++) {
+      const fw = fWeight[k];
+      if (fw <= 0) continue;
+      const j0 = k > rad ? k - rad : 0;
+      const j1 = k + rad < V5_N_BINS ? k + rad : V5_N_BINS - 1;
+      let peak = excLogMag[j0 * frames + f];
+      for (let j = j0 + 1; j <= j1; j++) {
+        const val = excLogMag[j * frames + f];
+        if (val > peak) peak = val;
+      }
+      const idx = k * frames + f;
+      const drop = peak - excLogMag[idx];
+      if (drop > 1.8) {
+        const valleyW = clamp((drop - 1.8) / 2.2, 0, 1);
+        out[idx] = lmV5[idx] - MID_HIGH_VALLEY_GUARD_MAX_ATTEN * valleyW * fw * wf;
+      }
     }
   }
   return out;
@@ -1529,6 +1619,8 @@ export function synthesizeTract2VoxV5WidePost(
       alphaT = null;
     }
   }
+
+  lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F);
 
   // Standard V5 harmonic waveform (used 100% <= 600 Hz and smoothly blended 600-690 Hz)
   const totalBins = V5_N_BINS * F;

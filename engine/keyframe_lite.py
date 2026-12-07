@@ -51,6 +51,15 @@ _INFER_LOCK = threading.Lock()
 _CACHED_BANK = None
 _CACHED_BANK_KEY = None
 
+# High-F0 unmarked modal glottis guard for IPA2Tract-Lite v4:
+# Speech-heavy training data skews F0 > 330 Hz toward breathy falsetto (high ASP_G / low RA).
+# On unmarked modal voiced frames above 330 Hz (no VoQS / phonation lock / reference anchor),
+# smoothly anchor source dims (20..32) to a 200 Hz modal-F0 pass while preserving natural high-F0
+# supraglottal tract geometry (0..19) and keeping <= 330 Hz speech / explicit VoQS bit-identical.
+HIGH_F0_MODAL_START_HZ = 330.0
+HIGH_F0_MODAL_FULL_HZ = 390.0
+HIGH_F0_MODAL_CAP_HZ = 200.0
+
 # Jaw and tongue columns in the 17-dimensional tract used by both renderers.
 _LATERAL_TRACT_COLS = (3, *range(8, 17))
 
@@ -272,6 +281,73 @@ def default_poses(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "poses": bank.lookup_tract19(phones)}
 
 
+def _predict_ipa2tract_m33_modal_guarded(
+    predict_fn: Any,
+    cond_m33: np.ndarray,
+    x_base_33: np.ndarray,
+    pin_m33: np.ndarray,
+    raw_f0_50: np.ndarray,
+    v_in_50: np.ndarray,
+    *,
+    vo_lk_50: Optional[np.ndarray] = None,
+    pr_lk_50: Optional[np.ndarray] = None,
+    anchor_50: Optional[np.ndarray] = None,
+    articulation_spans: Optional[List[Dict[str, Any]]] = None,
+    step_hz: int = 200,
+) -> np.ndarray:
+    """Run IPA2Tract-Lite M33 with high-F0 (> 330 Hz) unmarked modal glottis guard.
+
+    Leaves <= 330 Hz normal speech, voiceless frames, explicit VoQS/phonation locks,
+    and reference inpaint anchors on the untouched single-pass bit-identical fast path.
+    """
+    out_base = predict_fn(
+        cond_m33,
+        x_base_33,
+        pin_m33,
+        articulation_spans=articulation_spans,
+        step_hz=step_hz,
+    )
+    f0_arr = np.asarray(raw_f0_50, dtype=np.float32).reshape(-1)
+    v_arr = np.asarray(v_in_50, dtype=np.float32).reshape(-1)
+    src_pin_max = np.asarray(pin_m33[:, 21:33], dtype=np.float32).max(axis=1)
+    unmarked = (v_arr > 0.5) & (src_pin_max <= 0.05)
+    if vo_lk_50 is not None:
+        unmarked &= np.asarray(vo_lk_50, dtype=np.float64).reshape(-1) <= 1e-3
+    if anchor_50 is not None:
+        unmarked &= ~np.asarray(anchor_50, dtype=bool).reshape(-1)
+
+    if not bool(np.any(unmarked & (f0_arr > HIGH_F0_MODAL_START_HZ))):
+        return out_base
+
+    cap_f0_in = np.float32(np.clip(np.log2(HIGH_F0_MODAL_CAP_HZ / 150.0) / 2.0, -2.0, 2.0))
+    cond_modal = np.array(cond_m33, dtype=np.float32, copy=True)
+    cap_mask = unmarked & (f0_arr > HIGH_F0_MODAL_CAP_HZ)
+    cond_modal[cap_mask, -68] = cap_f0_in
+    out_modal = predict_fn(
+        cond_modal,
+        x_base_33,
+        pin_m33,
+        articulation_spans=articulation_spans,
+        step_hz=step_hz,
+    )
+
+    u = np.clip(
+        (f0_arr - HIGH_F0_MODAL_START_HZ) / max(1.0, HIGH_F0_MODAL_FULL_HZ - HIGH_F0_MODAL_START_HZ),
+        0.0,
+        1.0,
+    )
+    w_src = np.where(unmarked, 0.5 * (1.0 - np.cos(math.pi * u)), 0.0).astype(np.float32)
+    pr_free = np.asarray(pin_m33[:, 20], dtype=np.float32) <= 0.05
+    if pr_lk_50 is not None:
+        pr_free &= np.asarray(pr_lk_50, dtype=np.float64).reshape(-1) <= 1e-3
+    w_pr = np.where(pr_free, w_src, 0.0).astype(np.float32)
+
+    out = np.array(out_base, dtype=np.float32, copy=True)
+    out[:, 20] = (1.0 - w_pr) * out_base[:, 20] + w_pr * out_modal[:, 20]
+    out[:, 21:33] = (1.0 - w_src[:, None]) * out_base[:, 21:33] + w_src[:, None] * out_modal[:, 21:33]
+    return out
+
+
 def _adapt_legacy_kf26_to_m33_predict(cond: np.ndarray, base_26: np.ndarray, alpha: float) -> np.ndarray:
     """Adapt legacy `(T, 111/121)` + `(T, 26)` keyframe prediction call cleanly onto `IPA2Tract-M33` (104/108) -> `(T, 26)`."""
     from chunked_synthesis import predict_ipa2tract_m33_chunked
@@ -312,7 +388,14 @@ def _adapt_legacy_kf26_to_m33_predict(cond: np.ndarray, base_26: np.ndarray, alp
         cond_m33 = np.concatenate([pf32, pos4, phase4, f0v, x_base_33, pin_m], axis=-1).astype(np.float32)
     else:
         cond_m33 = np.concatenate([pf32, pos4, f0v, x_base_33, pin_m], axis=-1).astype(np.float32)
-    out_33_norm = predict_ipa2tract_m33_chunked(cond_m33, x_base_33, pin_m)
+    out_33_norm = _predict_ipa2tract_m33_modal_guarded(
+        predict_ipa2tract_m33_chunked,
+        cond_m33,
+        x_base_33,
+        pin_m,
+        f0_hz,
+        voiced,
+    )
     blended_33 = (1.0 - alpha) * x_base_33 + alpha * out_33_norm
     m27_out_dpa = m33_phys_to_m27_dpa(denormalize_m33(blended_33), f0_hz)
     m27_out_norm = normalize_m27(m27_out_dpa)
@@ -1468,10 +1551,16 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             cond_m33 = np.concatenate([pf32, pos4, f0v_50, x_base_33, pin_m33], axis=-1).astype(np.float32)
 
         with _INFER_LOCK:
-            output_33_norm = predict_ipa2tract_m33_chunked(
+            output_33_norm = _predict_ipa2tract_m33_modal_guarded(
+                predict_ipa2tract_m33_chunked,
                 cond_m33,
                 x_base_33,
                 pin_m33,
+                raw_f0_50,
+                v_in_50,
+                vo_lk_50=vo_lk_50,
+                pr_lk_50=pr_lk_50,
+                anchor_50=anchor_50,
                 articulation_spans=payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None,
                 step_hz=int(hz),
             )

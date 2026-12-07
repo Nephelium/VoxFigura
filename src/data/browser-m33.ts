@@ -7,6 +7,10 @@ export const HIGH_F0_XOVER_HI = 690.0;
 export const HIGH_F0_PROBE_HZ = 240.0;
 export const LOW_F0_TIMBRE_HI = 80.0;
 export const LOW_F0_PROBE_HZ = 160.0;
+export const MID_HIGH_VALLEY_GUARD_LO = 360.0;
+export const MID_HIGH_VALLEY_GUARD_HI = 430.0;
+export const MID_HIGH_VALLEY_GUARD_MAX_ATTEN = 2.6;
+export const MID_HIGH_VALLEY_GUARD_RAD = 15;
 
 export const M33_NAMES = [
   'HX', 'HY', 'JX', 'JA', 'LP', 'LD', 'VS', 'VO', 'TCX', 'TCY',

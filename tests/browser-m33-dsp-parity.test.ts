@@ -11,6 +11,7 @@ import {
 } from '@/data/browser-m33';
 import {
   applyLowF0SpeakerEnvelopeAnchor,
+  applyMidHighF0HarmonicValleyGuard24k,
   applyV5AerodynamicSilenceGate24k,
   buildHighF0ModalProbeM33Norm,
   buildLowCreakProbeInputs,
@@ -288,5 +289,73 @@ describe('M33 browser DSP & coordinate parity', () => {
     for (let k = 0; k < V5_N_BINS; k++) {
       expect(anchored[k * F + (F - 2)]).toBeCloseTo(lm[k * F + (F - 2)], 6);
     }
+  });
+
+  it('applies mid-high F0 (>360 Hz) harmonic valley guard cleanly while keeping <=360 Hz and breathy/creak untouched', () => {
+    const T = 12;
+    const rows = Array.from({ length: T }, () => Array.from(M33_NEUTRAL));
+    const norm = normalizeM33Rows(rows);
+    const voiced = new Float32Array(T).fill(1);
+    const noise = generateV5NoisePack(T, 20261207);
+
+    // 1) <= 360 Hz must return original array untouched (bit-identical fast path)
+    const f0Low = new Float32Array(T).fill(350);
+    const excLow = synthesizeGlottisNsfV4_24k(norm, f0Low, voiced, noise, DEFAULT_M33_V5_NSF_PARAMS);
+    const stftLow = computeExcitationStft100Hz(excLow);
+    const lmLow = new Float32Array(V5_N_BINS * stftLow.frames).fill(-2.0);
+    const guardedLow = applyMidHighF0HarmonicValleyGuard24k(lmLow, stftLow.excLogMag, norm, f0Low, voiced, stftLow.frames);
+    expect(guardedLow).toBe(lmLow);
+
+    // 2) 493.88 Hz modal voiced: peaks stay untouched (~0 diff), deep inter-harmonic valleys attenuated
+    const f0MidHi = new Float32Array(T).fill(493.88);
+    const excHi = synthesizeGlottisNsfV4_24k(norm, f0MidHi, voiced, noise, DEFAULT_M33_V5_NSF_PARAMS);
+    const stftHi = computeExcitationStft100Hz(excHi);
+    const F = stftHi.frames;
+    const lmHi = new Float32Array(V5_N_BINS * F).fill(-2.0);
+    const guardedHi = applyMidHighF0HarmonicValleyGuard24k(lmHi, stftHi.excLogMag, norm, f0MidHi, voiced, F);
+    expect(guardedHi).not.toBe(lmHi);
+    const midF = Math.floor(F / 2);
+    // H4 (~1975.5 Hz -> bin 84) is a harmonic peak -> zero attenuation
+    expect(guardedHi[84 * F + midF]).toBeCloseTo(-2.0, 5);
+    // Mid-valley between H4 and H5 (~2222 Hz -> bin 95) -> strong attenuation
+    expect(guardedHi[95 * F + midF]).toBeLessThan(-3.8);
+
+    // 3) Breathy (ASP_G = 0.55) or creak (DP = 0.45) at 493.88 Hz must stay untouched
+    const breathyRows = Array.from({ length: T }, () => {
+      const r = Array.from(M33_NEUTRAL);
+      r[30] = 0.55;
+      return r;
+    });
+    const normBreathy = normalizeM33Rows(breathyRows);
+    expect(applyMidHighF0HarmonicValleyGuard24k(lmHi, stftHi.excLogMag, normBreathy, f0MidHi, voiced, F)).toBe(lmHi);
+
+    const creakyRows = Array.from({ length: T }, () => {
+      const r = Array.from(M33_NEUTRAL);
+      r[27] = 0.45;
+      return r;
+    });
+    const normCreaky = normalizeM33Rows(creakyRows);
+    expect(applyMidHighF0HarmonicValleyGuard24k(lmHi, stftHi.excLogMag, normCreaky, f0MidHi, voiced, F)).toBe(lmHi);
+
+    // 4) Passing f0Hz into synthesizeTract2VoxV5Post succeeds cleanly
+    const total = V5_N_BINS * F;
+    const out = synthesizeTract2VoxV5Post(
+      norm,
+      voiced,
+      stftHi,
+      {
+        log_mag: stftHi.excLogMag,
+        delta_cos: new Float32Array(total).fill(1),
+        delta_sin: new Float32Array(total),
+        free_cos: new Float32Array(total),
+        free_sin: new Float32Array(total),
+        noise_log_mag: new Float32Array(total).fill(-8.0),
+      },
+      noise.nWb,
+      DEFAULT_M33_V5_NSF_PARAMS,
+      f0MidHi,
+    );
+    expect(out.length).toBe(T * V5_HOP_CTRL);
+    expect(out.every((v) => Number.isFinite(v) && v >= -1 && v <= 1)).toBe(true);
   });
 });

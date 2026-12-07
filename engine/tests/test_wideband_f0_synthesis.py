@@ -144,6 +144,96 @@ class TestWidebandF0Synthesis(unittest.TestCase):
         self.assertTrue(np.all(np.isfinite(wav)))
         self.assertGreater(float(np.max(np.abs(wav))), 0.05)
 
+    def test_mid_high_440_to_587hz_singing_clean_without_hoarseness(self) -> None:
+        def _comb_hi_db(sig: np.ndarray, target_hz: float) -> float:
+            seg = np.asarray(sig[int(0.14 * rt.SR_24K) : int(0.46 * rt.SR_24K)], dtype=np.float64)
+            spec = np.abs(np.fft.rfft((seg - seg.mean()) * np.hanning(len(seg)))) ** 2
+            fr = np.fft.rfftfreq(len(seg), 1.0 / float(rt.SR_24K))
+            bw = max(25.0, 0.12 * target_hz)
+            hm = np.zeros_like(fr, dtype=bool)
+            k = 1
+            while k * target_hz < 11500.0:
+                hm |= np.abs(fr - k * target_hz) <= bw
+                k += 1
+            bd = (fr >= 1500.0) & (fr <= 8000.0)
+            return 10.0 * math.log10((float(spec[bd & hm].sum()) + 1e-12) / (float(spec[bd & (~hm)].sum()) + 1e-12))
+
+        for ipa, target_hz in (("a", 440.0), ("a", 493.88), ("i", 493.88), ("o", 493.88), ("ɛ", 587.33)):
+            m_norm, f0_50, v_50 = self._build_vowel(ipa, target_hz, dur_s=0.60)
+            phys = rt.denormalize_m33(m_norm)
+            mid = phys[len(phys) // 4 : (3 * len(phys)) // 4]
+            self.assertLess(float(mid[:, rt.M33_INDEX["ASP_G"]].mean()), 0.08, f"/{ipa}/@{target_hz} ASP_G drifted high")
+            self.assertGreater(float(mid[:, rt.M33_INDEX["RA"]].mean()), 0.78, f"/{ipa}/@{target_hz} RA collapsed")
+
+            counter = _CountingSession(self.sess)
+            wf = rt.synthesize_tract2vox_m33_24k_session(counter, self.nsf, m_norm, f0_50, v_50, self.spk_female, seed=42)
+            self.assertEqual(counter.calls, 1)
+            self.assertGreater(_comb_hi_db(wf, target_hz), 14.0, f"Female /{ipa}/@{target_hz} >1.5k HNR too low")
+
+        # Male speaker at 493.88 Hz /a/ must also stay clean
+        m_norm, f0_50, v_50 = self._build_vowel("a", 493.88, dur_s=0.60)
+        wm = rt.synthesize_tract2vox_m33_24k_session(self.sess, self.nsf, m_norm, f0_50, v_50, self.spk_male, seed=42)
+        self.assertGreater(_comb_hi_db(wm, 493.88), 14.0)
+
+    def test_normal_speech_350hz_and_voqs_locked_494hz_remain_untouched(self) -> None:
+        # 1) Valley guard must be a strict no-op (same array object) for F0 <= 360 Hz
+        m_norm, f0_50, v_50 = self._build_vowel("a", 350.0, dur_s=0.40)
+        exc_wav, _ = rt.synthesize_glottis_nsf_v4_24k_np(m_norm, f0_50, v_50, nsf_params=self.nsf, seed=42)
+        exc_spec = rt._stft_100hz_center(exc_wav, n_fft=rt.N_FFT_24K, hop=rt.HOP_STFT_24K)
+        exc_lm = np.log(np.maximum(np.abs(exc_spec), np.float32(1e-5))).astype(np.float32)
+        lm_dummy = np.full_like(exc_lm, -2.0)
+        lm_out = rt._apply_mid_high_f0_harmonic_valley_guard_24k(lm_dummy, exc_lm, m_norm, f0_50, v_50)
+        self.assertIs(lm_out, lm_dummy)
+
+        # 2) Explicit breathy/whisper ASP_G > 0.35 at 494 Hz must also remain untouched by valley guard
+        m_phys = rt.denormalize_m33(m_norm)
+        m_phys[:, rt.M33_INDEX["ASP_G"]] = 0.55
+        m_breathy = rt.normalize_m33(m_phys)
+        f0_494 = np.full_like(f0_50, 493.88)
+        lm_breathy_out = rt._apply_mid_high_f0_harmonic_valley_guard_24k(lm_dummy, exc_lm, m_breathy, f0_494, v_50)
+        self.assertIs(lm_breathy_out, lm_dummy)
+
+        # 3) Explicit phonation_locks=True at 494 Hz must skip IPA2Tract high-F0 modal override
+        t200 = 80
+        payload = {
+            "speaker": "JD2",
+            "step_hz": 200,
+            "sample_count": t200 * 240,
+            "f0_hz": [493.88] * t200,
+            "pressure_pa": [820.0] * t200,
+            "tract_frames": [self.pose_a] * t200,
+            "glottis_frames": [[0.08, 0.08, 0.10, 1.222, 0.35, 0.5, 20.0, 0.0]] * t200,
+            "phonation_locks": [True] * t200,
+            "predict_articulation": True,
+            "articulation_spans": [{"ipa": "a", "phase": "normal", "start_frame": 0, "end_frame": t200, "pose_source": "model"}],
+            "synth_mode": "neural",
+            "device": "cpu",
+            "audio_gain": "original",
+        }
+        out, _, _ = apply_annotation_trajectory(payload)
+        phys_locked = np.asarray(out["_m33_50hz_phys"], dtype=np.float32)
+        self.assertLess(float(phys_locked[5:-5, rt.M33_INDEX["RA"]].mean()), 0.50)
+
+    def test_mixed_494hz_and_1319hz_slice_clean_across_crossover(self) -> None:
+        m_norm, f0_50, v_50 = self._build_vowel("a", 493.88, dur_s=0.90)
+        n = len(f0_50)
+        f0_mix = np.full(n, 493.88, dtype=np.float32)
+        f0_mix[n // 2 :] = 1318.51
+        wav = rt.synthesize_tract2vox_m33_24k_session(self.sess, self.nsf, m_norm, f0_mix, v_50, self.spk_female, seed=42)
+        self.assertEqual(len(wav), n * rt.HOP_24K)
+        self.assertTrue(np.all(np.isfinite(wav)))
+        # First half (493.88 Hz inside has_high path) should also be clean
+        half = wav[: len(wav) // 2]
+        seg = half[int(0.10 * rt.SR_24K) : int(0.36 * rt.SR_24K)].astype(np.float64)
+        spec = np.abs(np.fft.rfft((seg - seg.mean()) * np.hanning(len(seg)))) ** 2
+        fr = np.fft.rfftfreq(len(seg), 1.0 / float(rt.SR_24K))
+        hm = np.zeros_like(fr, dtype=bool)
+        for k in range(1, 24):
+            hm |= np.abs(fr - k * 493.88) <= 60.0
+        bd = (fr >= 1500.0) & (fr <= 8000.0)
+        hi_db = 10.0 * math.log10((float(spec[bd & hm].sum()) + 1e-12) / (float(spec[bd & (~hm)].sum()) + 1e-12))
+        self.assertGreater(hi_db, 14.0)
+
 
 if __name__ == "__main__":
     unittest.main()

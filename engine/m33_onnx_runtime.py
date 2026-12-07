@@ -56,6 +56,10 @@ HIGH_F0_XOVER_HI = 690.0
 HIGH_F0_PROBE_HZ = 240.0
 LOW_F0_TIMBRE_HI = 80.0
 LOW_F0_PROBE_HZ = 160.0
+MID_HIGH_VALLEY_GUARD_LO = 360.0
+MID_HIGH_VALLEY_GUARD_HI = 430.0
+MID_HIGH_VALLEY_GUARD_MAX_ATTEN = 2.6
+MID_HIGH_VALLEY_GUARD_RAD = 15
 _LOG_F0_MIN = float(np.log(F0_NATIVE_MIN))
 _LOG_F0_MAX = float(np.log(F0_NATIVE_MAX))
 
@@ -1915,6 +1919,66 @@ def _apply_low_f0_speaker_envelope_anchor_24k(
     return (lm_v5 + lo_w * f_w * delta).astype(np.float32)
 
 
+def _apply_mid_high_f0_harmonic_valley_guard_24k(
+    lm_v5: np.ndarray,
+    exc_log_mag: np.ndarray,
+    m: np.ndarray,
+    f0: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Suppress V5 inter-harmonic valley leakage in mid-high F0 (> 360 Hz) clean modal singing.
+
+    At F0 > 360 Hz (especially 440-600 Hz where harmonic spacing spans 19-26 STFT bins), the
+    V5 Conformer log_mag can fill wide inter-harmonic valleys with broadband residual energy,
+    producing audible hoarseness even with a clean modal glottis. Using the excitation spectrum's
+    own local peak-to-valley drop (which is strictly ~0 on every harmonic peak and its mainlobe,
+    even under vibrato/glissando), gently attenuate ONLY deep inter-harmonic valleys above 550 Hz.
+
+    Leaves <= 360 Hz speech, voiceless consonants, breathy/whisper (ASP_G > 0.32), and creak
+    (DP > 0.25) strictly bit-identical with zero extra ONNX inference.
+    """
+    n_bins, F_t = lm_v5.shape
+    if F_t == 0 or not bool(np.any((v > np.float32(0.35)) & (f0 > np.float32(MID_HIGH_VALLEY_GUARD_LO)))):
+        return lm_v5
+
+    f0_100 = _upsample_linear_align_false(np.where(f0 > 1.0, f0, np.float32(0.0)), F_t)
+    v_100 = _upsample_linear_align_false(np.clip(v, 0.0, 1.0), F_t)
+    asp_50 = np.float32(0.5) * (np.clip(m[:, M33_INDEX["ASP_G"]], -1.0, 1.0) + np.float32(1.0))
+    dp_50 = np.float32(0.5) * (np.clip(m[:, M33_INDEX["DP"]], -1.0, 1.0) + np.float32(1.0))
+    asp_100 = _upsample_linear_align_false(asp_50, F_t)
+    dp_100 = _upsample_linear_align_false(dp_50, F_t)
+
+    u_f0 = np.clip(
+        (f0_100 - np.float32(MID_HIGH_VALLEY_GUARD_LO))
+        / np.float32(MID_HIGH_VALLEY_GUARD_HI - MID_HIGH_VALLEY_GUARD_LO),
+        0.0,
+        1.0,
+    )
+    w_f0 = np.float32(0.5) * (np.float32(1.0) - np.cos(np.float32(math.pi) * u_f0))
+    w_v = np.clip((v_100 - np.float32(0.35)) / np.float32(0.35), 0.0, 1.0)
+    w_clean = (
+        np.clip((np.float32(0.32) - asp_100) / np.float32(0.16), 0.0, 1.0)
+        * np.clip((np.float32(0.25) - dp_100) / np.float32(0.15), 0.0, 1.0)
+    )
+    w_frame = (w_f0 * w_v * w_clean).astype(np.float32)
+    if not bool(np.any(w_frame > np.float32(1e-4))):
+        return lm_v5
+
+    rad = int(MID_HIGH_VALLEY_GUARD_RAD)
+    padded = np.pad(exc_log_mag, ((rad, rad), (0, 0)), mode="edge")
+    local_peak = padded[rad : rad + n_bins].copy()
+    for d in range(1, rad + 1):
+        np.maximum(local_peak, padded[rad - d : rad - d + n_bins], out=local_peak)
+        np.maximum(local_peak, padded[rad + d : rad + d + n_bins], out=local_peak)
+
+    exc_drop = np.maximum(np.float32(0.0), local_peak - exc_log_mag)
+    valley_w = np.clip((exc_drop - np.float32(1.8)) / np.float32(2.2), 0.0, 1.0)
+    freqs = np.fft.rfftfreq(N_FFT_24K, 1.0 / float(SR_24K)).astype(np.float32)
+    f_w = np.clip((freqs - np.float32(550.0)) / np.float32(450.0), 0.0, 1.0)[:, None]
+    atten = (np.float32(MID_HIGH_VALLEY_GUARD_MAX_ATTEN) * valley_w * f_w * w_frame[None, :]).astype(np.float32)
+    return (lm_v5 - atten).astype(np.float32)
+
+
 def synthesize_tract2vox_m33_24k_session(
     sess: Any,
     nsf_params: Dict[str, Any],
@@ -2006,6 +2070,8 @@ def synthesize_tract2vox_m33_24k_session(
                     lm_v5 = fine_v5 + _warp_log_mag_vtln_2d(env_v5, alpha_t)
                     nlm_v5 = _warp_log_mag_vtln_2d(nlm_v5, alpha_t)
 
+            lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v)
+
             mag = np.exp(lm_v5)
             rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
             rot_sin = exc_u_sin * d_u_cos[0] + exc_u_cos * d_u_sin[0]
@@ -2067,6 +2133,8 @@ def synthesize_tract2vox_m33_24k_session(
                     env_v5 = _smooth_tract_env_2d(lm_v5, lifter=22, n_fft=N_FFT_24K)
                     lm_v5 = (lm_v5 - env_v5) + _warp_log_mag_vtln_2d(env_v5, alpha_lh_100)
                     nlm_out = _warp_log_mag_vtln_2d(nlm_out, alpha_lh_100)
+
+            lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v)
 
             mag_v5 = np.exp(lm_v5)
             rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
