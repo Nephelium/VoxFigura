@@ -169,8 +169,6 @@ function loadStoredBooks(): UserLexiconBook[] {
   }
 }
 
-const HIDDEN_ZH_STANDARDS = new Set<string>(['Standard Chinese (Beijing)严', 'UntPhesoca严']);
-
 function loadDictPrefs(): MultiLangDictionaryPrefs {
   const defaults: MultiLangDictionaryPrefs = {
     zhStandard: 'UntPhesoca宽',
@@ -192,18 +190,13 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
     const migratedZh =
       (parsed.defaultVersion ?? 0) < 2 && parsed.zhStandard === 'Standard Chinese (Beijing)'
         ? defaults.zhStandard
-        : (parsed.zhStandard && HIDDEN_ZH_STANDARDS.has(parsed.zhStandard))
-          ? defaults.zhStandard
-          : (parsed.zhStandard ?? defaults.zhStandard);
+        : (parsed.zhStandard ?? defaults.zhStandard);
     const zhStandard = mappingStandards.includes(migratedZh) ? migratedZh : defaults.zhStandard;
-    const rawZhDictId = typeof parsed.zhDictionaryId === 'string' ? parsed.zhDictionaryId : '';
-    const zhDictionaryId =
-      rawZhDictId && !rawZhDictId.endsWith('严')
-        ? rawZhDictId
-        : `mandarin:${zhStandard}`;
     return {
       zhStandard,
-      zhDictionaryId,
+      zhDictionaryId: typeof parsed.zhDictionaryId === 'string' && parsed.zhDictionaryId
+        ? parsed.zhDictionaryId
+        : `mandarin:${zhStandard}`,
       zhUsePersonal: parsed.zhUsePersonal ?? true,
       enMode: parsed.enMode === 'cmudict-only' ? 'cmudict-only' : 'cmudict-personal',
       enDictionaryId: typeof parsed.enDictionaryId === 'string' && parsed.enDictionaryId ? parsed.enDictionaryId : 'english',

@@ -33,7 +33,6 @@ import {
 } from '@vocalcut/g2p';
 import {
   DEFAULT_MANDARIN_STANDARD,
-  isHiddenMandarinStandard,
   visibleMandarinStandards,
 } from '@/data/pronunciation-dictionaries';
 import { planDialect, savedDialects, tokenizeDialect } from '@/data/dialect-user-library';
@@ -54,13 +53,13 @@ export { visibleMandarinStandards };
 export function readingStandard(value?: string): string {
   if (
     value &&
-    ((mandarinStandards.some((standard) => standard === value) && !isHiddenMandarinStandard(value)) ||
+    (mandarinStandards.some((standard) => standard === value) ||
       savedDialects.value.some((pack) => pack.id === value))
   ) {
     return value;
   }
   const preferred = dictionaryPrefs.value.zhStandard;
-  return mandarinStandards.some((standard) => standard === preferred) && !isHiddenMandarinStandard(preferred)
+  return mandarinStandards.some((standard) => standard === preferred)
     ? preferred
     : DEFAULT_MANDARIN_STANDARD;
 }

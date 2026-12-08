@@ -208,12 +208,7 @@ import {
   type ResolvedBracketDirective,
 } from '@/data/dictionary-registry';
 import { hasSavedProsodyState, scaleContourForReferenceF0 } from '@/data/lexicon-prosody';
-import {
-  builtInDialectProfile,
-  DEFAULT_MANDARIN_STANDARD,
-  isHiddenMandarinStandard,
-  mandarinDictionaryOptions,
-} from '@/data/pronunciation-dictionaries';
+import { builtInDialectProfile, mandarinDictionaryOptions } from '@/data/pronunciation-dictionaries';
 import { speechLexiconSelection, trackIpaNotation } from './speech-lexicon';
 import {
   buildDictionaryEntryCompiledData,
@@ -388,13 +383,11 @@ const g2pStandard = ref<string>(
     ? preferredMapping
     : dictionaryPrefs.value.dialectPackId && resolveDialectProfileById(dictionaryPrefs.value.dialectPackId)
       ? dictionaryPrefs.value.dialectPackId
-      : mandarinStandards.some((item) => item === preferredMapping) && !isHiddenMandarinStandard(preferredMapping)
+      : mandarinStandards.some((item) => item === preferredMapping)
         ? preferredMapping
-        : isHiddenMandarinStandard(dictionaryPrefs.value.zhStandard)
-          ? DEFAULT_MANDARIN_STANDARD
-          : dictionaryPrefs.value.zhStandard,
+        : dictionaryPrefs.value.zhStandard,
 );
-if (mandarinStandards.some((item) => item === g2pStandard.value) && !isHiddenMandarinStandard(g2pStandard.value)) {
+if (mandarinStandards.some((item) => item === g2pStandard.value)) {
   updateDictionaryPrefs({ zhStandard: g2pStandard.value as MappingStandard });
 }
 const mandarinStandardOptions = mandarinDictionaryOptions;

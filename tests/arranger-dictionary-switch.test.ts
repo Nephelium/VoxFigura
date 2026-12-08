@@ -207,12 +207,18 @@ describe('arranger dictionary switching and lyric rebinding', () => {
     expect(updated[81]?.ipa).toBe('t͡ʂ̺ʰʷʊŋʷ̚˧˥');
   });
 
-  it('defaults all dictionary settings to UntPhesoca宽, hides narrow standards in UI, and maps retracted ɹ̠̩ to retroflex apical pose ʅ', async () => {
+  it('defaults all dictionary settings to UntPhesoca宽, exposes narrow standards in UI, and maps retracted ɹ̠̩ to retroflex apical pose ʅ', async () => {
     expect(dictionaryPrefs.value.zhStandard).toBe('UntPhesoca宽');
     expect(dictionaryPrefs.value.zhDictionaryId).toBe('mandarin:UntPhesoca宽');
-    expect(visibleMandarinStandards).toEqual(['UntPhesoca宽', 'Standard Chinese (Beijing)']);
-    expect(readingStandard('UntPhesoca严')).toBe('UntPhesoca宽');
-    expect(readingStandard('Standard Chinese (Beijing)严')).toBe('UntPhesoca宽');
+    expect(visibleMandarinStandards).toEqual([
+      'UntPhesoca宽',
+      'UntPhesoca严',
+      'Standard Chinese (Beijing)',
+      'Standard Chinese (Beijing)严',
+    ]);
+    expect(readingStandard(undefined)).toBe('UntPhesoca宽');
+    expect(readingStandard('UntPhesoca严')).toBe('UntPhesoca严');
+    expect(readingStandard('Standard Chinese (Beijing)严')).toBe('Standard Chinese (Beijing)严');
     expect(readingStandard('Standard Chinese (Beijing)')).toBe('Standard Chinese (Beijing)');
 
     expect(splitPhoneNotation('tʃ̺ɹ̠̩˥')).toEqual(['tʃ̺', 'ɹ̠̩']);

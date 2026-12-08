@@ -10,26 +10,12 @@ import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserL
 
 export const DEFAULT_MANDARIN_STANDARD: MappingStandard = 'UntPhesoca宽';
 
-export const HIDDEN_MANDARIN_STANDARDS: ReadonlySet<MappingStandard> = new Set([
-  'Standard Chinese (Beijing)严',
-  'UntPhesoca严',
-]);
-
 export const visibleMandarinStandards: readonly MappingStandard[] = [
   'UntPhesoca宽',
+  'UntPhesoca严',
   'Standard Chinese (Beijing)',
+  'Standard Chinese (Beijing)严',
 ];
-
-export function isHiddenMandarinStandard(value: string | undefined): boolean {
-  return Boolean(value && HIDDEN_MANDARIN_STANDARDS.has(value as MappingStandard));
-}
-
-export function normalizeVisibleMandarinStandard(value: string | undefined): MappingStandard {
-  if (value && visibleMandarinStandards.includes(value as MappingStandard)) {
-    return value as MappingStandard;
-  }
-  return DEFAULT_MANDARIN_STANDARD;
-}
 
 export const mandarinDictionaryOptions = visibleMandarinStandards.map(value => ({
   value,
