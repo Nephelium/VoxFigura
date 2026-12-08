@@ -277,7 +277,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '头 4',
         title: 'bnd_logits (2)',
-        lines: ['音素 + 音节边界检测', 'TIMIT 8.22 ms · AISHELL-3 11.6 ms'],
+        lines: ['音素 + 音节边界检测', 'TIMIT 8.25 ms · AISHELL-3 音节 11.6 ms'],
       },
       {
         id: 'h_sp',
@@ -299,7 +299,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 6',
         title: 'lang_logits (10)',
-        lines: ['帧级语种自适应判别（静音掩码）', '验证集语种准确率 99.58%'],
+        lines: ['帧级语种自适应判别（静音掩码）', 'Step 16,000 best.pt 语种准确率 99.50%'],
       },
     ],
     edges: [
@@ -340,7 +340,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'io',
         tag: '50 Hz',
         title: 'm33_norm(33) + f0_hz + voiced',
-        lines: ['20D 声道 + 13D G2019 声源 + 外置 20–1200 Hz 宽域 F0'],
+        lines: ['20D 声道 + 13D G2019 声源 + 外置 F0（训 20–1200 Hz / 合成扩展 ≤3200 Hz）'],
       },
       {
         id: 'in_spk',
@@ -613,7 +613,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         h: 120,
         kind: 'phys',
         tag: 'Vox2Spk-v3 训练目标',
-        title: '多语 + 跨发声态 + DPDFNet 双视角表征学习（严格剔除配音员）',
+        title: '多语 + 跨发声态 + DPDFNet 双视角表征学习（严格剔除自录跨发声态独白子集）',
         lines: [
           '• 2,200+ 说话人：JVS 常态浊声/耳语/假声、UCLA、DoReCo 46 语种、LibriSpeech-360、KeSpeech',
           '• 真实 Clean ↔ DPDFNet 双视角一致性对齐，实测 DPDF 自余弦 0.9214、跨视角 EER 0.00%',
@@ -642,7 +642,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     summary:
       '基于 Xu Yi 3 阶临界阻尼 qTA（引擎与训练共用同一纯 NumPy/SciPy 解析器），利用 4 维塞音构音子阶段与 6 层 Conformer 规划连续协同发音与锐利清晰的完全闭塞构音。',
     designNote:
-      'v4 引入 252 音标集真最小面积闭塞库（78 闭塞 + 80 送气）与 3.5× 闭塞面积惩罚，口腔闭塞中位数收窄至 0.0119 cm²，较 qTA 基线降误差 +25.11%。',
+      'v4 引入 252 音标集真最小面积闭塞库（78 闭塞 + 80 送气）与 +5.0× 闭塞面积惩罚（az < 0.25 cm²），口腔闭塞中位数收窄至 0.0119 cm²，较 qTA 基线降误差 +25.11%。',
     width: 980,
     height: 590,
     nodes: [
@@ -733,7 +733,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '1.51 M 守卫',
         title: '冻结 Tract2Area-Proxy v2',
-        lines: ['6 区最小截面积实时可微守卫', '3.5× 闭塞误差惩罚 · cl_area=0.1885 cm²', '兼用于构建期提取构音阶段边界'],
+        lines: ['6 区最小截面积实时可微守卫', '+5.0× 闭塞误差惩罚 · cl_area=0.1885 cm²', '兼用于构建期提取构音阶段边界'],
       },
     ],
     edges: [
@@ -864,9 +864,9 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     title: 'Tract2Area-Proxy v2（百万级 R21 声道 20 维 → 6 区最小与 50 管截面积代理）',
     badge: '1.51 M · 5×ResMLP-384 · R²=0.99805 · 紧缩 MAE 0.00975 cm² · ORT 1.69 ms',
     summary:
-      '基于 100 万训练与 2 万验证 R21 原生构型，用纯残差多层感知机精确近似 VocalTractLab 声管几何解算，毫秒级输出 6 个收窄关键区最小面积与 50 管完整截面积。',
+      '基于 1,000,000 训练与 30,000 验证 R21 原生构型，用纯残差多层感知机精确近似 VocalTractLab 声管几何解算，毫秒级输出 6 个收窄关键区最小面积与 50 管完整截面积。',
     designNote:
-      '引入 8 h 12 类颤音与高收窄度扰动样本后，紧缩区（≤0.2 cm²）误差达亚平方毫米级别（0.00975 cm²），为 IPA2Tract v4 与实时渲染校验提供精确可微梯度。',
+      '引入 8 h 12 类颤音与高收窄度扰动样本后，紧缩区（≤0.30 cm²）误差达亚平方毫米级别（0.00975 cm²），为 IPA2Tract v4 与实时渲染校验提供精确可微梯度。',
     width: 980,
     height: 465,
     nodes: [
@@ -932,7 +932,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         lines: [
           'areas50_cm2 (B, T, 50) 完整 50 截面面积曲线',
           '全管 MAE 0.04279 cm² · ORT 误差 0.00046 cm²',
-          '3s / 150 帧纯 CPU 前向耗时仅 1.69 ms',
+          '3s / 150 帧纯 CPU ORT 前向 1.69 ms（导验 1.27 ms）',
         ],
       },
     ],

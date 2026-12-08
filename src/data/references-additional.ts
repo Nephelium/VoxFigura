@@ -129,7 +129,7 @@ export const additionalReferences: MethodReference[] = [
     authors: 'Zhiyuan Tang；Dong Wang；Yanguang Xu 等', license: 'KeSpeech 自定义许可：非商业、禁止分发及演绎，完整条款见上游',
     urls: { paper: 'https://datasets-benchmarks-proceedings.neurips.cc/paper_files/paper/2021/hash/0336dcbab05b9d5ad24f4333c7658a0e-Abstract-round2.html', dataset: 'https://github.com/tzyll/KeSpeech', license: 'https://github.com/tzyll/KeSpeech/blob/main/dataset_license.md' },
     citation: 'TANG Z, WANG D, XU Y, et al. KeSpeech: An open source speech dataset of Mandarin and its eight subdialects[C]//Proceedings of the Neural Information Processing Systems Track on Datasets and Benchmarks. 2021.',
-    reference_note: '项目模型训练报告列为早期基线训练与端到端测试语料。',
+    reference_note: '用于 Vox2Tract-Lite、Tract2Vox-Lite V5 与 Vox2Spk-Lite 的汉语及方言洁净朗读基座（严格取自 Phase 2 Clean 子集并按说话人哈希隔离 dev/test）。',
   },
   {
     id: 'DATA-TIMIT', title: 'TIMIT Acoustic-Phonetic Continuous Speech Corpus', modules: ['核心引擎与模型', '发音词典管理'], importance: 34, acknowledgement_group: 'academic',
@@ -304,7 +304,7 @@ export const additionalReferences: MethodReference[] = [
     authors: 'Caleb Chodroff；Jiwon Paik 等（UC Santa Cruz / PacSciLab）', license: '详见官方仓库发布条款',
     urls: { repository: 'https://github.com/pacscilab/voxangeles', paper: 'https://arxiv.org/abs/2403.19509' },
     citation: 'VOXANGELES AUTHORS. VoxAngeles: A large-scale multilingual allophonic corpus[EB/OL]. arXiv:2403.19509, 2024. https://github.com/pacscilab/voxangeles.',
-    reference_note: 'Vox2Align-Lite v2 严式对齐训练纳入其 95 语种 5,446 条洁净同位音切片（与 DoReCo 共同构成 world 分桶）。',
+    reference_note: '早期 v1 扫描 95 语种 5,446 条；Phase 3 严格严式生产流程最终收敛至 27 个 Tier-A 纯肺部气流分包，与 DoReCo 共同构成 world 分桶并服务 Vox2Align-Lite v2、Text2Prosody-Lite v3（仅时长/停顿/浊声）与 IPA2Tract-Lite v4（994 条）。',
   },
   {
     id: 'DATA-SEOUL-CORPUS', title: 'Seoul Corpus (Korean Corpus of Spontaneous Speech)', modules: ['核心引擎与模型'], importance: 31.2, acknowledgement_group: 'academic',

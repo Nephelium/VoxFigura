@@ -6,17 +6,30 @@ import { APP_BRAND_NAME } from '@/data/app-branding';
 import {
   CORPUS_FAMILY_BREAKDOWN,
   ENGINE_LOADING_ENDPOINTS,
+  EXCLUDED_CORPUS_HYGIENE_RULES,
+  FRONTEND_AND_ROBUSTNESS_SPECS,
   FULL_CORPUS_INVENTORY,
   FULL_MODEL_ZOO,
   IPA32_FEATURE_SPECS,
   M33_PARAMETER_SPECS,
   MODEL_ARCHITECTURE_LAYERS,
+  MODEL_TRAINING_RECIPES_DETAIL,
   MODEL_TRAINING_REPORT_META,
+  REPORT_LIMITATIONS,
   RETRAINING_RECIPES,
+  RUNTIME_DSP_GUARD_SPECS,
   SELF_TRAINED_MODEL_SPECS,
   SELF_TRAINED_MODEL_TOTALS,
   SELF_TRAINED_ONNX_CONTRACTS,
+  TRACT2AREA_ZONE_METRICS,
   TRAINING_CURVES,
+  UCLA_EGG_7LANG_ROWS,
+  USC_EMA_TEACHER_VS_M27_ROWS,
+  VOCODER_FULL_BENCHMARK_ROWS,
+  VOCODER_ORT_PARITY_ROWS,
+  VOCODER_VOQS_8PRESET_ROWS,
+  VOX2ALIGN_VERSION_COMPARE,
+  VOX2SPK_ABLATION_ROWS,
   buildTrainingReportMarkdown,
   type CorpusRow,
   type Ipa32FeatureSpec,
@@ -31,6 +44,9 @@ const store = useWorkbenchStore();
 const reportScrollRef = ref<HTMLElement | null>(null);
 const activeSec = ref('repOverview');
 const corpusFilter = ref<'全部' | CorpusRow['category']>('全部');
+const corpusSearch = ref('');
+const selectedRecipeId = ref<string>(MODEL_TRAINING_RECIPES_DETAIL[0].id);
+const showAllRecipes = ref(false);
 const m33Filter = ref<'全部' | M33ParamSpec['group']>('全部');
 const ipa32Filter = ref<'全部' | Ipa32FeatureSpec['group']>('全部');
 const lossCurveId = ref<string>(TRAINING_CURVES.lossCurves[0].id);
@@ -39,11 +55,18 @@ const copiedId = ref<string | null>(null);
 const NAV_ITEMS = [
   { id: 'repOverview', icon: 'cpu', label: '1. Core 1.0.0 7 模型体系' },
   { id: 'repSpace', icon: 'sliders', label: '2. 33D M33 与 32D IPA' },
-  { id: 'repArch', icon: 'stage', label: '3. 7 模神经网络架构' },
-  { id: 'repDatasets', icon: 'folder-open', label: '4. 语料与物理数据清单' },
-  { id: 'repBenchmarks', icon: 'reconstruct', label: '5. M33 收敛与实测评测' },
-  { id: 'repEngine', icon: 'book', label: '6. ONNX 契约与换模指南' },
+  { id: 'repArch', icon: 'stage', label: '3. 前端、架构与拓扑' },
+  { id: 'repTraining', icon: 'settings', label: '4. 7 模训练与 DSP 守卫' },
+  { id: 'repDatasets', icon: 'folder-open', label: '5. 原始语料与物理数据' },
+  { id: 'repBenchmarks', icon: 'reconstruct', label: '6. M33 收敛与实测评测' },
+  { id: 'repEngine', icon: 'book', label: '7. ONNX 契约与换模指南' },
 ] as const;
+
+const visibleTrainingRecipes = computed(() =>
+  showAllRecipes.value
+    ? MODEL_TRAINING_RECIPES_DETAIL
+    : MODEL_TRAINING_RECIPES_DETAIL.filter((r) => r.id === selectedRecipeId.value),
+);
 
 const CORPUS_CATEGORIES: ReadonlyArray<'全部' | CorpusRow['category']> = [
   '全部',
@@ -72,11 +95,19 @@ const M33_GROUPS: ReadonlyArray<'全部' | M33ParamSpec['group']> = [
   '外置宽域基频',
 ];
 
-const filteredCorpus = computed(() =>
-  corpusFilter.value === '全部'
-    ? FULL_CORPUS_INVENTORY
-    : FULL_CORPUS_INVENTORY.filter((c) => c.category === corpusFilter.value),
-);
+const filteredCorpus = computed(() => {
+  const byCategory =
+    corpusFilter.value === '全部'
+      ? FULL_CORPUS_INVENTORY
+      : FULL_CORPUS_INVENTORY.filter((c) => c.category === corpusFilter.value);
+  const q = corpusSearch.value.trim().toLowerCase();
+  if (!q) return byCategory;
+  return byCategory.filter((c) =>
+    `${c.name} ${c.scale} ${c.durationOrSpk} ${c.usedBy} ${c.notes} ${c.sourceNote ?? ''}`
+      .toLowerCase()
+      .includes(q),
+  );
+});
 
 const filteredM33 = computed(() =>
   m33Filter.value === '全部'
@@ -618,13 +649,13 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">物理控制与 IPA 特征系统</span>
-                  <strong class="mono">33D M33 + 宽域 20–1200 Hz</strong>
-                  <span class="muted">20D R21 声道 + 13D G2019 声源 + 252 音标集</span>
+                  <strong class="mono">33D M33 · 分析 20–1200 Hz</strong>
+                  <span class="muted">20D R21 + 13D G2019 · v1.0.1/v1.0.2 合成扩展至 3200 Hz</span>
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">24 kHz V5-Hybrid-TD-FIR 门禁</span>
-                  <strong class="mono">val Mel24 0.5108 · L24 0.9086</strong>
-                  <span class="muted">纯时域 FIR 无 STFT 相位伪影 · E2E corr 0.999999</span>
+                  <strong class="mono">PT Mel24 0.51084 · L24 0.9086</strong>
+                  <span class="muted">ONNX 0.51115 / 0.9079 · 纯时域 FIR · E2E corr 0.999999</span>
                 </div>
               </div>
             </div>
@@ -680,7 +711,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <text x="612" y="72" class="svg-title">33D M33 物理桥梁</text>
                 <text x="612" y="94" class="svg-sub">20D R21 声道 (含 TRX/TRY/LH)</text>
                 <text x="612" y="112" class="svg-sub">13D G2019 (DP/SKEW/REG/SHIM)</text>
-                <text x="612" y="130" class="svg-sub">外置宽域 F0 (20–1200 Hz)</text>
+                <text x="612" y="130" class="svg-sub">外置 F0 (训 20–1200 / ≤3200 Hz)</text>
                 <text x="612" y="152" class="svg-sub">工作台 / 声道重建 / 编曲工作台</text>
                 <text x="612" y="168" class="svg-sub">发声调音台 14D VoQS 连续控制</text>
 
@@ -876,13 +907,27 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
           </div>
         </div>
 
-        <!-- Chapter 3: Neural Architecture Details for All 7 M33 Self-Developed Models -->
+        <!-- Chapter 3: Shared Frontends, 7-Model Neural Architectures & Topology -->
         <div id="repArch" class="panel">
           <div class="p-head">
-            <span>3. 神经网络架构详解（7 项自研 M33 核心模型分层与拓扑图）</span>
+            <span>3. 共享声学前端、7 项自研 M33 神经网络架构与拓扑图</span>
             <span class="tree-tag mono">Hybrid Physical-Neural Architecture</span>
           </div>
           <div class="p-body rep-body">
+            <div class="rep-frontend-grid selectable">
+              <div v-for="fe in FRONTEND_AND_ROBUSTNESS_SPECS" :key="fe.id" class="editorial-card rep-card">
+                <div class="param-sec-title">
+                  <strong>{{ fe.title }}</strong>
+                  <span class="tree-tag mono">{{ fe.badge }}</span>
+                </div>
+                <div class="rep-formula-pill mono">{{ fe.formulaOrSpec }}</div>
+                <ul class="rep-ul">
+                  <li v-for="(dt, di) in fe.details" :key="di">{{ dt }}</li>
+                </ul>
+                <span class="muted mono" style="font-size: 0.78rem">{{ fe.sourcePath }}</span>
+              </div>
+            </div>
+
             <div class="rep-table-card selectable">
               <div class="param-sec-title">
                 <span>自研 7 模型实测层数与模块规模对照（基于 PyTorch 模型类统计）</span>
@@ -924,30 +969,131 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
           </div>
         </div>
 
-        <!-- Chapter 4: M33 Training Corpus & Physical Data Inventory -->
+        <!-- Chapter 4: 7-Model Training Recipes & v1.0.1/v1.0.2 Runtime DSP Guards -->
+        <div id="repTraining" class="panel">
+          <div class="p-head">
+            <span>4. 自研 7 模型训练配方、数学目标与 v1.0.1/v1.0.2 运行时 DSP 守卫</span>
+            <span class="tree-tag mono">Exact Loss Formulas · Optimization · Runtime Parity</span>
+          </div>
+          <div class="p-body rep-body">
+            <div class="rep-table-card selectable">
+              <div class="rep-filter-bar">
+                <strong>逐模型完整训练脚本规格、优化超参与数学损失函数（核对源码直采）</strong>
+                <div class="rep-filter-pills">
+                  <button
+                    v-for="r in MODEL_TRAINING_RECIPES_DETAIL"
+                    :key="r.id"
+                    type="button"
+                    class="btn xs"
+                    :class="{ active: !showAllRecipes && selectedRecipeId === r.id }"
+                    @click="showAllRecipes = false; selectedRecipeId = r.id"
+                  >
+                    {{ r.name.split(' (')[0] }}
+                  </button>
+                  <button
+                    type="button"
+                    class="btn xs"
+                    :class="{ active: showAllRecipes }"
+                    @click="showAllRecipes = !showAllRecipes"
+                  >
+                    {{ showAllRecipes ? '单模聚焦' : '展开全部 7 模' }}
+                  </button>
+                </div>
+              </div>
+
+              <div class="rep-recipe-list">
+                <div v-for="rec in visibleTrainingRecipes" :key="rec.id" class="editorial-card rep-card rep-recipe-card">
+                  <div class="param-sec-title">
+                    <strong style="font-size: 0.98rem">{{ rec.name }}</strong>
+                    <span class="tree-tag mono">{{ rec.stageLabel }}</span>
+                  </div>
+                  <div class="rep-formula-pill mono">{{ rec.lossFormula }}</div>
+                  <div class="rep-recipe-meta-grid">
+                    <div><span class="muted">训练脚本与热启动：</span><span class="mono">{{ rec.scriptPath }}</span>；{{ rec.initSource }}</div>
+                    <div><span class="muted">优化器与学习率：</span><span class="mono">{{ rec.optimizer }}</span>；{{ rec.lrSchedule }}</div>
+                    <div><span class="muted">精度与批规模：</span>{{ rec.batchPrecision }}</div>
+                    <div><span class="muted">总步数与梯度裁剪：</span>{{ rec.stepsAndClip }}</div>
+                  </div>
+                  <div class="settings-grid-2">
+                    <div>
+                      <strong class="rep-sub-heading">损失项逐项定义与权重</strong>
+                      <ul class="rep-ul">
+                        <li v-for="(lt, li) in rec.lossTerms" :key="li">{{ lt }}</li>
+                      </ul>
+                    </div>
+                    <div>
+                      <strong class="rep-sub-heading">采样配比与在线增广策略</strong>
+                      <ul class="rep-ul">
+                        <li v-for="(sa, si) in rec.samplingAndAug" :key="si">{{ sa }}</li>
+                      </ul>
+                    </div>
+                  </div>
+                  <div class="rep-callout-inline">
+                    <IconSvg name="info" :size="14" />
+                    <span><strong>消融与选型依据：</strong>{{ rec.ablationOrNotes }}</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rep-table-card selectable">
+              <div class="param-sec-title">
+                <span>v1.0.1 / v1.0.2 运行时物理与声学 DSP 守卫（桌面 Python + 浏览器 WebAssembly/WebDSP 同构）</span>
+                <span class="mono muted">80–330 Hz 零额外计算 · 600–3200 Hz / &lt;80 Hz 扩展</span>
+              </div>
+              <div class="rep-table-scroll">
+                <table class="mini-tbl rep-tbl">
+                  <thead>
+                    <tr>
+                      <th>守卫 / 解码机制</th>
+                      <th>触发与生效频域</th>
+                      <th>端侧同构实现</th>
+                      <th>额外推理开销</th>
+                      <th>信号处理原理与保护边界</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="dsp in RUNTIME_DSP_GUARD_SPECS" :key="dsp.id">
+                      <td><strong>{{ dsp.name }}</strong></td>
+                      <td class="mono">{{ dsp.triggerRange }}</td>
+                      <td>{{ dsp.targetSide }}</td>
+                      <td class="mono muted">{{ dsp.extraOnnxPass }}</td>
+                      <td class="muted">{{ dsp.mechanism }}<br /><span class="mono" style="font-size: 0.76rem">{{ dsp.sourceRef }}</span></td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <p class="muted rep-note-line">
+                另附 V5 声码器标配物理后处理：当 <code class="mono">|LH| &gt; 0.15 cm</code> 时执行连续声道尺度共振峰偏移（<code class="mono">α = exp(0.22·sign(LH)·(|LH|−0.15)/0.85)</code>，谐波路 lifter=22 / 噪源路全谱搬移），并应用 <code class="mono">5–60 Pa</code> 软膝气动静音门控（最大膨胀 5 ms + 18 ms 汉宁平滑）。
+              </p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Chapter 5: M33 Training Corpus & Physical Data Inventory -->
         <div id="repDatasets" class="panel">
           <div class="p-head">
-            <span>4. M33 训练语料与物理数据清单</span>
-            <span class="tree-tag mono">{{ FULL_CORPUS_INVENTORY.length }} 项数据源 · 第三方原始语料不随包</span>
+            <span>5. M33 训练原始语料与物理数据清单（含隔离与排除规范）</span>
+            <span class="tree-tag mono">{{ FULL_CORPUS_INVENTORY.length }} 项原始与物理数据源 · 第三方原音不随包</span>
           </div>
           <div class="p-body rep-body">
             <div class="rep-chart-grid-2">
               <TechChart
                 title="图 2 · M33 真人实录主库 (532.59 h) 与物理合成池 (464.45 h) 构成"
-                subtitle="真人实录含 Lane A 24k (174.39 h) + Lane B 16k (358.21 h)；物理合成含 M36+G2019 主库 234.52 h、SHIM 专项 50.04 h 与 180h 重放"
+                subtitle="真人实录含 24 kHz A 轨 (174.39 h) + 16 kHz B 轨 (358.21 h)；物理合成含 R21+G2019 主库 234.52 h、SHIM×DP 专项 50.04 h 与 G2025 回放 179.89 h"
                 badge="997.04 h 主库"
                 :height="350"
                 :option-builder="buildCorpusHoursChart"
-                caption="另有 105.72 h 严式记音抗室内背景噪声对齐集、7.92 h (9,323 条) 24k 稀有发声态子集、8.00 h 12 类颤音锚点与 51.67 h 神经重合成闭环数据集。"
+                caption="另有 105.72 h 严式记音抗室内背景噪声对齐集、7.92 h (9,323 条) 24k 稀有发声态精编池、8.00 h 12 类颤音锚点与 51.67 h 神经重合成闭环自举集。"
               />
               <div class="editorial-card rep-card selectable" style="justify-content: space-between">
                 <div>
-                  <strong style="font-size: 1rem">M33 语料分级净化、发声态分流与盲测隔离规范</strong>
+                  <strong style="font-size: 1rem">M33 语料原名追溯、分级净化与盲测隔离规范</strong>
                   <ul class="rep-ul" style="margin-top: 8px">
-                    <li><strong>532.59 h 洁净实录语音汇总主库</strong>：KeSpeech 仅取标准朗读 Phase 1 并执行 SNR ≥ 28 dB、零削波过滤；DoReCo 剔除啧音/喷音/内爆音，全面经 SwiftF0 帧同步对齐。</li>
-                    <li><strong>200+ h M33 原生与 464.45 h 物理合成主库</strong>：原生 M33/M36 (284.57 h) 已彻底清除 <code class="mono">VENT!=0</code> 伪影；<code class="mono">shards_m33_shim_50h</code> 四象限专项隔离 SHIM 与 DP。</li>
-                    <li><strong>7.92 h (9,323 条) 24k 稀有发声态子集</strong>：含 7,927 条原生 24 kHz 与 1,396 条 Expresso 耳语；自录录音室子集仅抽左声道麦克风并过逐片削波筛查，严禁输入声纹训练。</li>
-                    <li><strong>105.72 h 严式 IPA 抗室内噪声与 12 类颤音</strong>：<code class="mono">Vox2Align-Lite v2 (v3_robust)</code> 与 <code class="mono">IPA2Tract-Lite v4</code> 均不含歌唱语料，搭配 161 条 UCLA EGG、32 份 USC EMA 及 236 条 IPA/VoQS 盲测验证。</li>
+                    <li><strong>532.59 h 洁净人类实录双轨汇总</strong>：KeSpeech 核实取自 <code class="mono">Phase 2 Clean</code>（92,921 Clean 筛出 81,776 训 / 129.18 h，按说话人哈希隔离 dev/test）；DoReCo 与 VoxAngeles 剔除非肺部气流语种后经 SwiftF0 对齐与零削波门控汇流。</li>
+                    <li><strong>464.45 h VocalTractLab 2.4 物理合成池</strong>：R21 + G2019 主库（234.52 h）物理清除全部 <code class="mono">VENT!=0</code> 片段；SHIM × DP 正交与宽频带库（50.045 h）四象限解耦微扰与双脉冲，实现零串扰。</li>
+                    <li><strong>7.92 h (9,323 条) 24 kHz 稀有发声态精编池</strong>：含 JVS（1,695）、UCLA（~1,200）、Expresso 耳语（1,396）、自录普通话四声（1,800 串接）与博士研究 ch0 左声道洁净麦克风切片（832 条，杜绝 EGG 串音）；博士跨发声态与呼麦严禁进入声纹训练。</li>
+                    <li><strong>105.72 h 252 音标集严式对齐池</strong>：含 8-gate AISHELL-3 增补（+7.22 h / +7,053 条）与 27 个 Tier-A 纯肺部 VoxAngeles 分包（994 条进 IPA2Tract），零歌唱语料混入。</li>
                   </ul>
                 </div>
                 <div class="rep-callout-inline">
@@ -958,19 +1104,53 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
             </div>
 
             <div class="rep-table-card selectable">
+              <div class="param-sec-title">
+                <span>显式排除语料与带宽屏蔽规范（Hygiene Exclusion Policy）</span>
+                <span class="mono muted">严格剔除多说话人对话、金属嘶吼、非肺部啧音与盲测保留人</span>
+              </div>
+              <div class="rep-table-scroll">
+                <table class="mini-tbl rep-tbl">
+                  <thead>
+                    <tr>
+                      <th>排除 / 隔离对象</th>
+                      <th>排除语音学与声学理由</th>
+                      <th>全仓执行策略</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="ex in EXCLUDED_CORPUS_HYGIENE_RULES" :key="ex.corpus">
+                      <td class="mono"><strong>{{ ex.corpus }}</strong></td>
+                      <td class="muted">{{ ex.reason }}</td>
+                      <td>{{ ex.policy }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <div class="rep-table-card selectable">
               <div class="rep-filter-bar">
-                <strong>M33 训练与独立生理评测数据源全表（{{ filteredCorpus.length }} / {{ FULL_CORPUS_INVENTORY.length }} 项）</strong>
-                <div class="rep-filter-pills">
-                  <button
-                    v-for="cat in CORPUS_CATEGORIES"
-                    :key="cat"
-                    type="button"
-                    class="btn xs"
-                    :class="{ active: corpusFilter === cat }"
-                    @click="corpusFilter = cat"
-                  >
-                    {{ cat }}
-                  </button>
+                <strong>M33 训练与独立生理评测原始数据源全表（{{ filteredCorpus.length }} / {{ FULL_CORPUS_INVENTORY.length }} 项）</strong>
+                <div class="rep-filter-controls">
+                  <input
+                    v-model="corpusSearch"
+                    type="search"
+                    class="inp rep-search-inp"
+                    placeholder="按原数据集名、语种、模型或说明筛选…"
+                    aria-label="筛选数据集"
+                  />
+                  <div class="rep-filter-pills">
+                    <button
+                      v-for="cat in CORPUS_CATEGORIES"
+                      :key="cat"
+                      type="button"
+                      class="btn xs"
+                      :class="{ active: corpusFilter === cat }"
+                      @click="corpusFilter = cat"
+                    >
+                      {{ cat }}
+                    </button>
+                  </div>
                 </div>
               </div>
               <div class="rep-table-scroll">
@@ -1017,10 +1197,10 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
           </div>
         </div>
 
-        <!-- Chapter 5: M33 Training Convergence & Evaluation Benchmarks -->
+        <!-- Chapter 6: M33 Training Convergence & Evaluation Benchmarks -->
         <div id="repBenchmarks" class="panel">
           <div class="p-head">
-            <span>5. M33 实测评测与训练收敛结果</span>
+            <span>6. M33 收敛曲线与独立实测评测结果</span>
             <span class="tree-tag mono">Verified JSONL & Physical Gates</span>
           </div>
           <div class="p-body rep-body">
@@ -1079,10 +1259,10 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                   </ul>
                 </div>
                 <div class="editorial-card rep-card selectable">
-                  <strong>Vox2Align-Lite v2（v3_robust 抗室内噪声 252 严式对齐）实测</strong>
+                  <strong>Vox2Align-Lite v2（v3_robust 抗室内噪声 Step 16,000 best.pt）实测</strong>
                   <ul class="rep-ul">
-                    <li><strong>跨语料严式记音高精度</strong>：在 105.72 h 严式记音数据上达 引导对齐 <code class="mono">80.68%</code> / 无文本自动标音 <code class="mono">80.45%</code> / 语种 <code class="mono">99.58%</code> / 32D F1 <code class="mono">0.8715</code>，TIMIT 边界 MAE <code class="mono">8.22 ms</code>（中位数 <code class="mono">0.0 ms</code>）。</li>
-                    <li><strong>连续普通话与静音门控稳健性</strong>：AISHELL-3 实测平均误差 <code class="mono">11.6 ms</code>（<code class="mono"><=40 ms</code> 占比 <code class="mono">93.8%</code>）；加入 <code class="mono">+0.8 s -36 dB</code> 有色室内背景噪声后静音误报 <code class="mono">sp_fp = 0.0002</code>，CPU 3 秒前向 <code class="mono">34.18 ms</code>。</li>
+                    <li><strong>跨语料严式记音高精度</strong>：在 105.72 h 严式记音数据上达引导对齐 <code class="mono">80.68%</code> / 无文本自动标音 <code class="mono">80.45%</code> / 语种 <code class="mono">99.50%</code> / 32D F1 <code class="mono">0.8715</code>，TIMIT 边界 MAE <code class="mono">8.25 ms</code>（中位数 <code class="mono">0.0 ms</code>，词边界 ≤20 ms 占 <code class="mono">73.2%</code>）。</li>
+                    <li><strong>连续普通话与静音门控稳健性</strong>：中文验证音素 MAE <code class="mono">8.96 ms</code>（生产端到端 AISHELL-3 音节 <code class="mono">11.6 ms</code>，<code class="mono">&lt;=40 ms</code> 占 <code class="mono">93.8%</code>）；+0.8 s <code class="mono">-36 dB</code> 室内背景噪声误报 <code class="mono">sp_fp = 0.0002</code>，总体 MAE <code class="mono">10.62 ms</code>（起始 <code class="mono">9.00 ms</code> / 终止 <code class="mono">12.67 ms</code>）。</li>
                   </ul>
                 </div>
               </div>
@@ -1100,12 +1280,243 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               />
               <TechChart
                 title="图 7 · USC-TIMIT 8 通道真人电磁发音仪盲测相关系数"
-                subtitle="32 份未见真人录音 (714.5 s, 4 说话人 8 通道)：M33 均值 |r|=0.5745，唇舌构音一致性稳定超越 M27"
+                subtitle="32 份未见真人录音 (714.50 s, 4 说话人 8 通道)：预览评测集均值 |r|=0.5745，唇舌构音一致性稳定超越 M27"
                 badge="32 Files · 8 EMA Channels"
                 :height="355"
                 :option-builder="buildUscEmaCompareChart"
-                caption="关键通道：TBy ↔ TBY 0.7202、LipAp ↔ LD 0.6835、TTx ↔ TTX 0.6415、TDy ↔ TCY 0.6030。"
+                caption="数据来自 ipa_m33_preview/summary.json：TBy ↔ TBY 0.7202、LipAp ↔ LD 0.6835、TTx ↔ TTX 0.6415、TDy ↔ TCY 0.6030；R2-Trill 教师早期 s=50.5k 对比与 Student XL 最终 JA 0.5012 见下方详表。"
               />
+            </div>
+
+            <!-- V5 vs V3.3 vs Discarded V6 + 8 VoQS Presets + ORT Parity -->
+            <div class="rep-table-card selectable">
+              <div class="param-sec-title">
+                <span>Tract2Vox-Lite 三路盲比：上代 V3.3 vs 线上冻结 V5-Hybrid-TD-FIR vs 已淘汰 V6 HiFiGAN</span>
+                <span class="mono muted">head2head_3way_v3_v5_v6.json · onnx_verify.json</span>
+              </div>
+              <div class="rep-table-scroll">
+                <table class="mini-tbl rep-tbl">
+                  <thead>
+                    <tr>
+                      <th>评测维度</th>
+                      <th>Legacy V3.3（3.2_clean_hnm 架构）</th>
+                      <th>Frozen V5-Hybrid-TD-FIR（线上生产）</th>
+                      <th>Discarded V6 HiFiGAN（已淘汰删除）</th>
+                      <th>补充观测与说明</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="row in VOCODER_FULL_BENCHMARK_ROWS" :key="row.metric">
+                      <td><strong>{{ row.metric }}</strong></td>
+                      <td class="mono muted">{{ row.legacyV33 }}</td>
+                      <td class="mono"><strong>{{ row.frozenV5 }}</strong></td>
+                      <td class="mono muted">{{ row.discardedV6 }}</td>
+                      <td class="muted">{{ row.notes }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="settings-grid-2" style="margin-top: 8px">
+                <div>
+                  <strong class="rep-sub-heading">8 档 VoQS 发声态调音控制实测对比（chunjiang_voqs）</strong>
+                  <div class="rep-table-scroll">
+                    <table class="mini-tbl rep-tbl">
+                      <thead>
+                        <tr>
+                          <th>VoQS 预设</th>
+                          <th>V3.3 STOI / SNR</th>
+                          <th>V5 STOI / SNR</th>
+                          <th>V6 STOI / SNR</th>
+                          <th>V5 4–8k / CB</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="vp in VOCODER_VOQS_8PRESET_ROWS" :key="vp.preset">
+                          <td><strong>{{ vp.preset }}</strong></td>
+                          <td class="mono muted">{{ vp.v33StoiSnr }}</td>
+                          <td class="mono"><strong>{{ vp.v5StoiSnr }}</strong></td>
+                          <td class="mono muted">{{ vp.v6StoiSnr }}</td>
+                          <td class="mono muted">{{ vp.v5Hi4_8k }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+                <div>
+                  <strong class="rep-sub-heading">V5 ONNX Runtime 多帧长实测与数值对齐（onnx_verify.json）</strong>
+                  <div class="rep-table-scroll">
+                    <table class="mini-tbl rep-tbl">
+                      <thead>
+                        <tr>
+                          <th>输入长度（50 Hz 帧）</th>
+                          <th>ORT E2E CPU</th>
+                          <th>实时率 RTF</th>
+                          <th>波形相关性</th>
+                          <th>最大绝对误差 MAE</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="op in VOCODER_ORT_PARITY_ROWS" :key="op.frames">
+                          <td class="mono"><strong>{{ op.frames }}</strong></td>
+                          <td class="mono">{{ op.ortCpuMs }}</td>
+                          <td class="mono">{{ op.rtf }}</td>
+                          <td class="mono">{{ op.wavCorr }}</td>
+                          <td class="mono muted">{{ op.maxWavMae }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                  <strong class="rep-sub-heading" style="margin-top: 10px">Tract2Area-Proxy v2 6 个声道紧缩区逐项 R²（均值 0.99805）</strong>
+                  <div class="rep-table-scroll">
+                    <table class="mini-tbl rep-tbl">
+                      <thead>
+                        <tr>
+                          <th>声道紧缩区</th>
+                          <th>验证集 R²</th>
+                          <th>几何与守卫意义</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr v-for="tz in TRACT2AREA_ZONE_METRICS" :key="tz.zone">
+                          <td class="mono"><strong>{{ tz.zone }}</strong></td>
+                          <td class="mono">{{ tz.valR2 }}</td>
+                          <td class="muted">{{ tz.role }}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Vox2Align Versions & Vox2Spk Ablations -->
+            <div class="rep-table-card selectable">
+              <div class="param-sec-title">
+                <span>Vox2Align-Lite 版本演进对比与 Vox2Spk-Lite 跨发声态消融选型</span>
+                <span class="mono muted">summary.json · vox2align_v3_robust.jsonl · vox2spk.jsonl</span>
+              </div>
+              <div class="rep-table-scroll">
+                <table class="mini-tbl rep-tbl">
+                  <thead>
+                    <tr>
+                      <th>对齐模型版本</th>
+                      <th>训练时长</th>
+                      <th>引导准确率</th>
+                      <th>自动标音</th>
+                      <th>语种准确</th>
+                      <th>32D F1</th>
+                      <th>20ms 边界 F1</th>
+                      <th>TIMIT 边界</th>
+                      <th>中文验证 / 音节</th>
+                      <th>-36 dB 室内噪声压测</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="va in VOX2ALIGN_VERSION_COMPARE" :key="va.variant">
+                      <td><strong>{{ va.variant }}</strong></td>
+                      <td class="mono">{{ va.trainHours }}</td>
+                      <td class="mono">{{ va.guidedAcc }}</td>
+                      <td class="mono">{{ va.autoAcc }}</td>
+                      <td class="mono">{{ va.langAcc }}</td>
+                      <td class="mono">{{ va.feat32F1 }}</td>
+                      <td class="mono">{{ va.bnd20F1 }}</td>
+                      <td class="mono">{{ va.timitMae }}</td>
+                      <td class="mono">{{ va.zhPhoneMae }}</td>
+                      <td class="mono muted">{{ va.noiseStress }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+              <div class="rep-table-scroll" style="margin-top: 8px">
+                <table class="mini-tbl rep-tbl">
+                  <thead>
+                    <tr>
+                      <th>Vox2Spk-Lite 实验权重</th>
+                      <th>未见 EER ↓</th>
+                      <th>跨发声态同人 Cos ↑</th>
+                      <th>JVS_m 跨发声态边界 ↑</th>
+                      <th>一般同人 Cos</th>
+                      <th>异人 Cos ↓</th>
+                      <th>DPDF 跨视角 ↑</th>
+                      <th>门控选型结论</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="vs in VOX2SPK_ABLATION_ROWS" :key="vs.variant">
+                      <td><strong>{{ vs.variant }}</strong></td>
+                      <td class="mono">{{ vs.unseenEer }}</td>
+                      <td class="mono">{{ vs.crossPhon }}</td>
+                      <td class="mono"><strong>{{ vs.jvsMargin }}</strong></td>
+                      <td class="mono">{{ vs.sameGen }}</td>
+                      <td class="mono">{{ vs.diffCos }}</td>
+                      <td class="mono">{{ vs.dpdfCos }}</td>
+                      <td class="muted">{{ vs.decision }}</td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+
+            <!-- UCLA-EGG 7 Languages + USC-TIMIT 8-Ch Detail -->
+            <div class="rep-chart-grid-2">
+              <div class="rep-table-card selectable">
+                <div class="param-sec-title">
+                  <span>UCLA-EGG 7 语种生理盲测组成表（161 条 · 200.96 s）</span>
+                  <span class="mono muted">12 名保留说话人全仓零训练泄露</span>
+                </div>
+                <div class="rep-table-scroll">
+                  <table class="mini-tbl rep-tbl">
+                    <thead>
+                      <tr>
+                        <th>语种</th>
+                        <th>训练禁用说话人</th>
+                        <th>切片总数</th>
+                        <th>常态 / 嘎裂 DP / 对立</th>
+                        <th>总帧 (浊帧)</th>
+                        <th>时长</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="ug in UCLA_EGG_7LANG_ROWS" :key="ug.lang">
+                        <td><strong>{{ ug.lang }}</strong></td>
+                        <td class="mono">{{ ug.bannedSpks }}</td>
+                        <td class="mono">{{ ug.clips }}</td>
+                        <td class="mono">{{ ug.modal }} / {{ ug.creakyDp }} / {{ ug.contrast }}</td>
+                        <td class="mono">{{ ug.frames }}</td>
+                        <td class="mono">{{ ug.sec }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+              <div class="rep-table-card selectable">
+                <div class="param-sec-title">
+                  <span>USC-TIMIT 8 通道 EMA 教师早期对比与学生 JA 收官追踪</span>
+                  <span class="mono muted">03b_compare_m27_vs_stage4_full.log (s=50.5k)</span>
+                </div>
+                <div class="rep-table-scroll">
+                  <table class="mini-tbl rep-tbl">
+                    <thead>
+                      <tr>
+                        <th>EMA 传感器 ↔ 声道维</th>
+                        <th>上代 M27 |r|</th>
+                        <th>M33 教师 s=50.5k |r|</th>
+                        <th>增减</th>
+                        <th>生理观测说明</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      <tr v-for="ue in USC_EMA_TEACHER_VS_M27_ROWS" :key="ue.pair">
+                        <td class="mono"><strong>{{ ue.pair }}</strong></td>
+                        <td class="mono muted">{{ ue.m27AbsR }}</td>
+                        <td class="mono">{{ ue.m33TeacherAbsR }}</td>
+                        <td class="mono">{{ ue.delta }}</td>
+                        <td class="muted">{{ ue.note }}</td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+              </div>
             </div>
 
             <!-- Physio & Speaker Gates Table -->
@@ -1138,13 +1549,22 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 注：Vox2Spk 在 11,317 说话人全局池第 6,000 步曾将 EER 压低至 2.27%，但因跨发声态边界 JVS_m 收窄至 +0.39..+0.41，综合门控如实保留跨发声态分离最优的 v3.1 权重（EER 3.03%，JVS_m +0.5468，DPDF 跨视角 EER 0.00%）。
               </p>
             </div>
+
+            <div class="editorial-card rep-card selectable">
+              <strong style="font-size: 0.98rem">研究局限性与数据溯源透明声明（Limitations &amp; Provenance Notes）</strong>
+              <ul class="rep-ul" style="margin-top: 6px">
+                <li v-for="lim in REPORT_LIMITATIONS" :key="lim.title">
+                  <strong>{{ lim.title }}：</strong>{{ lim.detail }}
+                </li>
+              </ul>
+            </div>
           </div>
         </div>
 
-        <!-- Chapter 6: ONNX Slot Contracts, Retraining Recipes & Swap Guide -->
+        <!-- Chapter 7: ONNX Slot Contracts, Retraining Recipes & Swap Guide -->
         <div id="repEngine" class="panel">
           <div class="p-head">
-            <span>6. 自研 7 项 ONNX 槽位契约、训练命令与自定义换模指南</span>
+            <span>7. 自研 7 项 ONNX 槽位契约、训练命令与自定义换模指南</span>
             <span class="tree-tag mono">7 Self-Trained Pure-ONNX Slots</span>
           </div>
           <div class="p-body rep-body">
@@ -1596,5 +2016,65 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
 .svg-arrow.dashed {
   stroke: var(--muted);
   stroke-dasharray: 5 4;
+}
+
+.rep-frontend-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(300px, 1fr));
+  gap: 10px;
+}
+
+.rep-formula-pill {
+  padding: 5px 9px;
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--accent) 10%, var(--ctrl-bg));
+  border: 1px solid color-mix(in srgb, var(--accent) 28%, var(--panel-border));
+  color: var(--text);
+  font-size: 0.81rem;
+  line-height: 1.45;
+  overflow-x: auto;
+}
+
+.rep-recipe-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 8px;
+}
+
+.rep-recipe-card {
+  gap: 8px;
+}
+
+.rep-recipe-meta-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+  gap: 6px 12px;
+  font-size: 0.84rem;
+  line-height: 1.5;
+  padding: 6px 10px;
+  border-radius: var(--r-ctrl);
+  background: var(--ctrl-bg);
+  border: 1px solid var(--panel-border);
+}
+
+.rep-sub-heading {
+  display: block;
+  font-size: 0.86rem;
+  margin-bottom: 4px;
+  color: var(--text);
+}
+
+.rep-filter-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.rep-search-inp {
+  min-width: 240px;
+  flex: 1 1 240px;
+  max-width: 340px;
 }
 </style>

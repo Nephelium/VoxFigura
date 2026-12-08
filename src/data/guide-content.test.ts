@@ -24,15 +24,21 @@ import { computeCoarticulationBellBaseline, computeMainSynthesisPhysicsData } fr
 import { computeDialectSandhiCases, detectAudioMimeType } from './guide-demo-runner';
 import {
   ENGINE_LOADING_ENDPOINTS,
+  EXCLUDED_CORPUS_HYGIENE_RULES,
+  FRONTEND_AND_ROBUSTNESS_SPECS,
   FULL_CORPUS_INVENTORY,
   FULL_MODEL_ZOO,
   LOCAL_MODEL_SPECS,
   LOCAL_MODEL_TOTALS,
   MODEL_ARCHITECTURE_LAYERS,
+  MODEL_TRAINING_RECIPES_DETAIL,
   ONNX_SLOT_CONTRACTS,
+  REPORT_LIMITATIONS,
+  RUNTIME_DSP_GUARD_SPECS,
   SELF_TRAINED_MODEL_SPECS,
   SELF_TRAINED_MODEL_TOTALS,
   SELF_TRAINED_ONNX_CONTRACTS,
+  TRACT2AREA_ZONE_METRICS,
   buildTrainingReportMarkdown,
 } from './model-training-report';
 
@@ -269,7 +275,33 @@ describe('Modular Guide & Technical Report Integrity', () => {
     }
     const reportMd = buildTrainingReportMarkdown();
     expect(reportMd).toContain('V5-Hybrid-TD-FIR');
+    expect(reportMd).toContain('## 4. 自研 7 模型训练配方');
+    expect(reportMd).toContain('## 7. 自研 7 项 ONNX 槽位');
+    expect(reportMd).toContain('Phase 2 Clean');
     expect(reportMd).not.toMatch(/\| DPDFNet \||\| SwiftF0 \||R2-Trill Teacher|M27StyleHiFiGAN24k/);
+    expect(reportMd).not.toMatch(/窄标|压紧发声|Stage\s*[45]|KF2Tract|卵圆波|境界线|铃铛|推理解/);
+
+    expect(FRONTEND_AND_ROBUSTNESS_SPECS).toHaveLength(3);
+    expect(MODEL_TRAINING_RECIPES_DETAIL).toHaveLength(7);
+    expect(RUNTIME_DSP_GUARD_SPECS).toHaveLength(5);
+    expect(EXCLUDED_CORPUS_HYGIENE_RULES).toHaveLength(5);
+    expect(TRACT2AREA_ZONE_METRICS).toHaveLength(6);
+    expect(REPORT_LIMITATIONS.length).toBeGreaterThanOrEqual(4);
+
+    for (const row of FULL_CORPUS_INVENTORY) {
+      expect(row.name).not.toMatch(/m36_g2019|shards_m33_|m27_g2025_|vocoder_phonation_pack|real_1000h_shards|shards_stage3_flywheel|vox2align_m33_shards|webedit|ong_iong/);
+      const isPublicOrResearchCorpus =
+        row.category === '开源朗读语料' ||
+        row.category === '研究情感/表现语料' ||
+        (row.category === '受限授权语料' && !row.name.includes('Ainu Folklore')) ||
+        (row.category === '研究歌唱/特殊发声' && !row.name.startsWith('作者'));
+      if (isPublicOrResearchCorpus) {
+        expect(row.sources?.length ?? 0).toBeGreaterThanOrEqual(1);
+      }
+      for (const s of row.sources ?? []) {
+        expect(s.url).not.toMatch(/66f041e16a60928b05a7e228a89c3799|Interspeech\.2023-1904|persian-nlp\/Persian-Speech-Corpus|wenet\.org\.cn\/opencpop/);
+      }
+    }
   });
 
   it('computes real production-pipeline manual charts and dialect sandhi cases without synthetic shortcuts', () => {
