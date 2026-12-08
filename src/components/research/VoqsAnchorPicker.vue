@@ -90,7 +90,7 @@ watch(profile, current => {
       <audio v-if="showAudio && take.file" :key="take.id" :src="voqsAudioUrl(take)" controls preload="none" aria-label="VoQS 实录音频" />
       <small class="muted">{{ take.file ? `${take.id} · 第 ${take.frame + 1} 帧` : '物理声门预设' }} · {{ take.glottis.pr_pa.toFixed(0) }} Pa</small>
       <small v-if="profile.group === 'height' && !mediaOwned" class="muted">声门参数取自实录。喉位控制量由此输入，单位 cm。</small>
-      <small v-if="!mediaOwned" class="muted">锚点参数保持至下一发声类型锚点。</small>
+      <small v-if="!mediaOwned" class="muted">锚点参数保持至下一发声态锚点。</small>
     </template>
     <small v-else class="muted">{{ mediaOwned ? '这条实录尚无可写入锚点的代表帧。' : '暂无对应 VoQS 实录声门估计。' }}</small>
     <small v-if="anchor" class="muted">当前锚点 {{ voqsAnchorLabel(anchor) }}</small>

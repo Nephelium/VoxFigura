@@ -1181,7 +1181,7 @@
       },
       dialect: {
         title: '从粤语无声除阻入声到法语小舌擦音与英语《北风与太阳》',
-        html: `<p>跨方言与多语种短句同样直接由 32 维严式窄标驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无声除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
+        html: `<p>跨方言与多语种短句同样直接由 32 维严式 IPA 特征驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无声除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
         <p>切换至法语日常句 <button type="button" class="ipa-pill-inline" data-zh-clip="fr_baguette">[ʒə vudʁɛ yn baɡɛt]</button>（浊小舌擦音 <code>[ʁ]</code> 与前圆唇 <code>[y]</code>），以及国际语音学会经典标准句《北风与太阳》开篇 <button type="button" class="ipa-pill-inline" data-zh-clip="en_northwind">[ðə ˈnɔ˞θ ˈwɪnd ənd ðə ˈsʌn]</button>，右侧声道全程同步演示舌位往复。</p>`,
         defaultClip: 'yue_yatgo',
       },
@@ -2337,9 +2337,9 @@
       ctx.font = '600 9.5px VoxMono, PingFang SC, sans-serif';
       ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
       const badgeText = !playing
-        ? '待机静息 · 播放后随真声驱动'
+        ? '待机静息 · 播放后随实录语音驱动'
         : activeVib
-          ? `实频 ${Math.round(f0Actual)} Hz · 真声驱动`
+          ? `实频 ${Math.round(f0Actual)} Hz · 实录语音驱动`
           : (st.pr_pa > 90 ? '清音气擦 · 无周期振动' : '静音停顿 · 声带静息');
       const bw = ctx.measureText(badgeText).width + 12;
       ctx.fillStyle = activeVib ? 'rgba(29, 78, 216, 0.11)' : 'rgba(100, 116, 139, 0.11)';
@@ -2713,7 +2713,7 @@
       isVoicePlaying = false;
       cancelAnimationFrame(vRaf);
       vAudio.pause();
-      if (playBtn) playBtn.textContent = '▶ 播放真声';
+      if (playBtn) playBtn.textContent = '▶ 播放实录';
       if (playhead) playhead.hidden = true;
       if (curSample) applyGlottisPreset(curSample.id);
     };
@@ -2804,14 +2804,14 @@
    * ========================================================================== */
   (() => {
     const MODELS = {
-      prosody: { tag: '01 · 多语与 IPA 韵律模型', name: 'Text2Prosody-Lite v3', params: '6.37 M', size: '12.31 MiB', bench: '7.30 ms CPU', desc: '支持 8 语种与 LANG_IPA 长短音对比，预测自然音素时长与连续基频曲线（日中时长 r = 0.8866 / 0.7653）。' },
-      ipa2tract: { tag: '02 · 声道协同构音规划器', name: 'IPA2Tract-Lite v4', params: '11.11 M', size: '21.35 MiB', bench: '0.0119 cm²', desc: '32 维严式窄标 + 3 阶临界阻尼 qTA 协同过渡，精确保持口腔阻音闭塞截面积；v1.0.1 加入 >330 Hz 模态声源护卫防止高音沙哑。' },
+      prosody: { tag: '01 · 多语与 IPA 韵律模型', name: 'Text2Prosody-Lite v3', params: '6.37 M', size: '12.31 MiB', bench: '7.30 ms CPU', desc: '支持 8 语种与 LANG_IPA 长短音对比，预测自然音素时长与连续基频曲线（日、中基频相关系数 r = 0.8866 / 0.7653）。' },
+      ipa2tract: { tag: '02 · 声道协同构音规划器', name: 'IPA2Tract-Lite v4', params: '11.11 M', size: '21.35 MiB', bench: '0.0119 cm²', desc: '32 维严式 IPA 特征 + 3 阶临界阻尼 qTA 协同过渡，精确保持口腔阻塞音闭塞截面积；v1.0.1 加入 >330 Hz 常态浊声声源守卫防止高音沙哑。' },
       tract2vox: { tag: '03 · 24 kHz 混合时域声码器', name: 'Tract2Vox-Lite V5', params: '22.75 M', size: '43.57 MiB', bench: '~20× RT', desc: 'V5-Hybrid-TD-FIR（GlottisNSF24kV5 + Conformer-320 + 复数谐波 Vocos + 因果最小相位 FIR 噪源滤波），v1.0.1 扩展至 600–3200 Hz 宽域高音与 <80 Hz 极低嘎裂音色保持。' },
       area: { tag: '04 · 声管截面积代理', name: 'Tract2Area-Proxy v2', params: '1.51 M', size: '2.91 MiB', bench: 'R² 0.99805', desc: '6 区声管最小截面积代理模型，收窄点 MAE 仅 0.00975 cm²，单次前向耗时 1.69 ms。' },
       spk: { tag: '05 · 跨发声态说话人编码器', name: 'Vox2Spk-Lite v3.1', params: '4.59 M', size: '8.79 MiB', bench: 'EER 0.00%', desc: '从任意干声提取 512 维说话人音色嵌入与中位基频自适应参数，跨气声/嘎裂/假声保持稳定身份。' },
-      vox2tract: { tag: '06 · 33 维真声声道重构', name: 'Vox2Tract-Lite XL', params: '12.04 M', size: '23.17 MiB', bench: '34.07 ms CPU', desc: 'M33 Student XL 单次前向从实录音频重构 33 维声道/声源轨迹与 65 管截面积（R² = 0.7299）。' },
-      align: { tag: '07 · 252 词表严式对齐', name: 'Vox2Align-Lite v2', params: '19.29 M', size: '37.10 MiB', bench: 'MAE 8.22 ms', desc: 'v3_robust 252 严式窄标多语种与歌唱对齐，TIMIT 8.22 ms / AISHELL-3 11.6 ms，静音误报 0.0002。' },
-      dpdf: { tag: '08 · 第三方开源降噪前置 (Apache-2.0)', name: 'DPDFNet2（非自研）', params: '2.58 M', size: '10.01 MiB', bench: '1.33 ms/帧', desc: '集成第三方开源项目 ceva-ip/DPDFNet，负责 48 kHz 宽带实录语音降噪，提升后续真声声道重构与音色提取鲁棒性。' },
+      vox2tract: { tag: '06 · 33 维真实语音声道重建', name: 'Vox2Tract-Lite XL', params: '12.04 M', size: '23.17 MiB', bench: '34.07 ms CPU', desc: 'M33 Student XL 单次前向从实录音频反演 33 维声道/声源轨迹与 65 段声道截面积（R² = 0.7299）。' },
+      align: { tag: '07 · 252 音标集严式对齐', name: 'Vox2Align-Lite v2', params: '19.29 M', size: '37.10 MiB', bench: 'MAE 8.22 ms', desc: 'v3_robust 252 音标集严式 IPA 多语种强制对齐，TIMIT 8.22 ms / AISHELL-3 11.6 ms，静音误报 0.0002。' },
+      dpdf: { tag: '08 · 第三方开源降噪前置 (Apache-2.0)', name: 'DPDFNet2（非自研）', params: '2.58 M', size: '10.01 MiB', bench: '1.33 ms/帧', desc: '集成第三方开源项目 ceva-ip/DPDFNet，负责 48 kHz 宽带实录语音降噪，提升后续真实语音声道重建与音色提取鲁棒性。' },
       swiftf0: { tag: '09 · 第三方开源基频追踪 (MIT)', name: 'SwiftF0 v0.3.0（非自研）', params: '0.03 M', size: '0.13 MiB', bench: '29.9K 参数', desc: '集成第三方开源项目 lars76/swift-f0，极轻量实现桌面端与纯浏览器端实时基频追踪与方言采录拟合。' },
     };
 

@@ -29,7 +29,7 @@ SOURCE10_INDICES: Tuple[int, ...] = tuple(range(17, 27))
 ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     "glottis": {
         "id": "glottis",
-        "label": "声门发声类型 (8维)",
+        "label": "声门发声态 (8维)",
         "desc": "XB, XT, CA, LAG, RA, PS, FL, SHIM：决定气声/紧声/嘎裂声/假声等声源谱形态",
         "indices": [19, 20, 21, 22, 23, 24, 25, 26],
         "recommended_delta": False,
@@ -37,8 +37,8 @@ ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     },
     "f0_pr": {
         "id": "f0_pr",
-        "label": "音高与肺压 (F0 + PR)",
-        "desc": "基频轮廓与肺下压驱动包络",
+        "label": "音高与声门下压 (F0 + PR)",
+        "desc": "基频轮廓与声门下压驱动包络",
         "indices": [17, 18],
         "recommended_delta": False,
         "coupling_note": "高独立性：决定语调起伏与响度强弱",
@@ -63,7 +63,7 @@ ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     },
     "lips": {
         "id": "lips",
-        "label": "唇部构形 (LP, LD)",
+        "label": "唇部构型 (LP, LD)",
         "desc": "双唇前突与开合度",
         "indices": [4, 5],
         "recommended_delta": False,
@@ -130,8 +130,8 @@ BUILTIN_PHONATION_PRESETS: Dict[str, Dict[str, Any]] = {
     },
     "pressed": {
         "id": "pressed",
-        "label": "挤喉发声/紧声 (Pressed · V͈)",
-        "desc": "高肺压、声带内收挤压（负 XB/XT）、高相位滞后与锐利闭合脉冲（参考规范紧声锚点）",
+        "label": "紧声 (Pressed · V͈)",
+        "desc": "高声门下压、声带适度内收（负 XB/XT）、高相位滞后与锐利闭合脉冲（参考规范紧声锚点）",
         "source9_phys": [11500.0, -0.015, -0.018, 0.000, 1.90, 1.00, 0.85, 12.0, 0.0],
         "f0_shift_semitones": 1.5,
         "default_f0_coupling": False,
@@ -156,7 +156,7 @@ BUILTIN_PHONATION_PRESETS: Dict[str, Dict[str, Any]] = {
     "falsetto": {
         "id": "falsetto",
         "label": "假声 (Falsetto · F)",
-        "desc": "纯净放松的轻假声（约 400 Hz / 女声至少 +8 st），低肺压柔化胸声高频泛音、不挤嗓不费力",
+        "desc": "纯净放松的轻假声（约 400 Hz / 女声至少 +8 st），低声门下压柔化胸声高频泛音、不紧绷不费力",
         "source9_phys": [4200.0, 0.044, 0.056, 0.036, 0.25, 0.48, -0.66, 12.0, 7.0],
         "pr_modulation_ratio": 0.88,
         "f0_shift_semitones": 10.0,
@@ -183,7 +183,7 @@ BUILTIN_PHONATION_PRESETS: Dict[str, Dict[str, Any]] = {
     "whisper": {
         "id": "whisper",
         "label": "耳语 (Whisper · W)",
-        "desc": "关闭周期振动（RA=0），高肺压经狭缝声门与后部裂隙产生较强耳语擦噪",
+        "desc": "关闭周期振动（RA=0），高声门下压经狭缝声门与后部裂隙产生较强耳语擦噪",
         "source9_phys": [10800.0, 0.068, 0.045, 0.145, 1.84, 0.00, 0.00, 55.0, 35.0],
         "f0_shift_semitones": 0.0,
         "default_f0_coupling": False,
@@ -193,7 +193,7 @@ BUILTIN_PHONATION_PRESETS: Dict[str, Dict[str, Any]] = {
     "voiceless": {
         "id": "voiceless",
         "label": "清化 (Voiceless)",
-        "desc": "声门大开且肺压降低（RA=0），轻柔气感且擦噪明显弱于耳语",
+        "desc": "声门大开且声门下压降低（RA=0），轻柔气感且擦噪明显弱于耳语",
         "source9_phys": [5200.0, 0.220, 0.220, 0.140, 1.22, 0.00, 0.50, 0.0, 0.0],
         "pr_modulation_ratio": 0.75,
         "f0_shift_semitones": 0.0,
@@ -355,9 +355,9 @@ class CustomPresetStore:
         try:
             raw = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, UnicodeError, ValueError) as error:
-            raise ValueError("无法读取本地发声类型预设文件，请检查该文件。") from error
+            raise ValueError("无法读取本地发声态预设文件，请检查该文件。") from error
         if not isinstance(raw, dict):
-            raise ValueError("本地发声类型预设文件格式无效。")
+            raise ValueError("本地发声态预设文件格式无效。")
         return raw
 
     def save_custom(
@@ -369,7 +369,7 @@ class CustomPresetStore:
         f0_shift_semitones: float = 0.0,
         ref_f0_hz: float = 150.0,
         is_voiceless_target: bool = False,
-        desc: str = "从录音中间 40% 稳态帧提取的自定义发声类型预设",
+        desc: str = "从录音中间 40% 稳态帧提取的自定义发声态预设",
     ) -> Dict[str, Any]:
         if len(source9_phys) != 9:
             raise ValueError("source9_phys must have length 9: [PR, XB, XT, CA, LAG, RA, PS, FL, SHIM]")

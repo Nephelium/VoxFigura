@@ -108,12 +108,12 @@ def validate_frames(engine,frames,*,for_storage=False):
             if (getattr(engine,'speaker',None) not in ('JD2','JD2-2D') or
                 not isinstance(frame['trill'],str) or frame['trill'] not in GESTURES or
                 aspiration or frame.get('silent') or frame.get('stop_timing')):
-                raise ValueError('颤音需要男性声道和有效的发音部位，并使用独立的有声或清化构形帧')
+                raise ValueError('颤音需要男性声道和有效的发音部位，并使用独立的有声或清化构型帧')
         if type(aspiration) is not bool:raise ValueError('无效的送气帧类型')
         if aspiration:
             duration=float(frame.get('duration',.05))
             if not np.isfinite(duration) or not .01<=duration<=3:raise ValueError('送气时长应为 0.01–3 秒')
-            if frame.get('silent') or any(k in frame for k in ('params','source','tongue_shape')):raise ValueError('送气帧不保存独立构形或声源')
+            if frame.get('silent') or any(k in frame for k in ('params','source','tongue_shape')):raise ValueError('送气帧不保存独立构型或声源')
             result.append({'aspiration':True,'duration':duration})
             if 'name' in frame:
                 name=frame['name']
@@ -164,9 +164,9 @@ def validate_frames(engine,frames,*,for_storage=False):
         if 'stop_release' in frame:
             mark=frame['stop_release']
             if not result[-1].get('stop_timing') or not isinstance(mark,dict) or 'params' not in mark or set(mark)-set(SHAPE_KEYS)-{'hold_fraction','vowel_transition_s'}:
-                raise ValueError('无效的爆破释放构形')
+                raise ValueError('无效的爆破释放构型')
             hold=mark.get('hold_fraction')
-            if type(hold) not in (int,float) or not 0<=hold<1:raise ValueError('无效的释放构形保持比例')
+            if type(hold) not in (int,float) or not 0<=hold<1:raise ValueError('无效的释放构型保持比例')
             shape=validate_frames(engine,[{k:mark[k] for k in SHAPE_KEYS if k in mark}],for_storage=True)[0]
             result[-1]['stop_release']={**{k:shape[k] for k in SHAPE_KEYS if k in shape},'hold_fraction':hold}
             if 'vowel_transition_s' in mark:
@@ -190,7 +190,7 @@ def validate_frames(engine,frames,*,for_storage=False):
     if len(ids)!=len(set(ids)):raise ValueError('关键帧标识重复')
     if not for_storage and result and next((f for f in reversed(result) if not f.get('aspiration')),{}).get('stop_timing'):
         raise ValueError('爆破时序需要后续释放目标构型，请添加元音或其他构型')
-    if not for_storage and not any(not f.get('aspiration') for f in result):raise ValueError('送气帧需要至少一个构形帧')
+    if not for_storage and not any(not f.get('aspiration') for f in result):raise ValueError('送气帧需要至少一个构型帧')
     if not for_storage and round(sum(f['duration'] for f in result),9)>MAX_SEQUENCE_SECONDS:raise ValueError(f'关键帧总时长不能超过 {MAX_SEQUENCE_SECONDS:g} 秒')
     return result
 
@@ -204,7 +204,7 @@ def sample_frame(frames,seconds,presets=None):
         starts=np.cumsum([0.]+[f['duration'] for f in frames]).tolist()
         active=next((i for i in range(len(frames)) if seconds<starts[i+1]),len(frames)-1)
         knots=[i for i,f in enumerate(frames) if not f.get('aspiration')]
-        if not knots:raise ValueError('送气帧需要至少一个构形帧')
+        if not knots:raise ValueError('送气帧需要至少一个构型帧')
         motion=[{**frames[index],'duration':starts[next_index]-starts[index],
                  'connected':frames[index].get('connected',False) and next_index==index+1}
                 for index,next_index in zip(knots,knots[1:])]

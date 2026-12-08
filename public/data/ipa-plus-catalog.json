@@ -137,7 +137,7 @@
         ],
         "rows": [
           {
-            "label": "爆发音",
+            "label": "塞音",
             "cells": [
               {
                 "ids": [
@@ -2093,7 +2093,7 @@
             ]
           },
           {
-            "label": "无闻除阻",
+            "label": "无声除阻",
             "hint": "闭塞结束时未听到独立释放爆破，不能由此断言闭塞从未解除。",
             "ids": [
               "ipa-diacritics-077",
@@ -3664,8 +3664,8 @@
             ]
           },
           {
-            "label": "不确定阻碍音",
-            "hint": "只能把声音可靠归入阻碍音这一类别，不能确定更细的音值。",
+            "label": "不确定阻塞音",
+            "hint": "只能把声音可靠归入阻塞音这一类别，不能确定更细的音值。",
             "ids": [
               "extipa-uncertainty-003"
             ]
@@ -3734,8 +3734,8 @@
             ]
           },
           {
-            "label": "不确定吸气音",
-            "hint": "只能把声音可靠归入吸气音这一类别，不能确定更细的音值。",
+            "label": "不确定啧音",
+            "hint": "只能把声音可靠归入啧音这一类别，不能确定更细的音值。",
             "ids": [
               "extipa-uncertainty-013"
             ]
@@ -3810,7 +3810,7 @@
             ]
           },
           {
-            "label": "团舌 r",
+            "label": "拱舌 r",
             "hint": "舌体团起形成的 r 类音色，不能单凭 r 音色推断舌尖卷起。",
             "ids": [
               "extipa-other-002"
@@ -3873,21 +3873,21 @@
             ]
           },
           {
-            "label": "清舌背软腭塞音",
+            "label": "清软腭舌背（反向软腭）塞音",
             "hint": "软腭向舌背下压或反向接触形成的特殊软腭闭塞（velodorsal），常见于腭裂等临床语音描写，用专用扩展字母与普通 k 区分。",
             "ids": [
               "extipa-other-011"
             ]
           },
           {
-            "label": "浊舌背软腭塞音",
+            "label": "浊软腭舌背（反向软腭）塞音",
             "hint": "对应软腭向舌背反向闭塞（velodorsal）的浊音形式，常见于临床语音描写。",
             "ids": [
               "extipa-other-012"
             ]
           },
           {
-            "label": "舌背软腭鼻音",
+            "label": "软腭舌背（反向软腭）鼻音",
             "hint": "相应软腭向舌背反向闭塞（velodorsal）伴随鼻腔气流。",
             "ids": [
               "extipa-other-013"
@@ -3901,8 +3901,8 @@
             ]
           },
           {
-            "label": "带舌下叩击释放的齿龈吸气音",
-            "hint": "齿龈吸气音释放结合舌下叩击成分。",
+            "label": "带舌下叩击释放的齿龈啧音",
+            "hint": "齿龈啧音释放结合舌下叩击成分。",
             "ids": [
               "extipa-other-015"
             ]
@@ -4041,7 +4041,7 @@
         ],
         "groups": [
           {
-            "label": "外呼气流",
+            "label": "呼气气流",
             "hint": "气流朝口外流出。",
             "ids": [
               "extipa-historical-001",
@@ -4220,7 +4220,7 @@
           ],
           "rows": [
             {
-              "label": "爆发音",
+              "label": "塞音",
               "cells": [
                 {
                   "ids": [
@@ -10213,9 +10213,9 @@
       "codePoints": [
         "U+0070"
       ],
-      "nameZh": "清双唇爆发音",
+      "nameZh": "清双唇塞音",
       "nameEn": "voiceless bilabial plosive",
-      "descriptionZh": "清双唇爆发音以两唇为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "清双唇塞音以两唇为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiceless bilabial plosive is articulated primarily with both lips; airflow is completely blocked and then released. Typical realizations have no periodic vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10272,9 +10272,9 @@
       "codePoints": [
         "U+0062"
       ],
-      "nameZh": "浊双唇爆发音",
+      "nameZh": "浊双唇塞音",
       "nameEn": "voiced bilabial plosive",
-      "descriptionZh": "浊双唇爆发音以两唇为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "浊双唇塞音以两唇为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiced bilabial plosive is articulated primarily with both lips; airflow is completely blocked and then released. Typical realizations include vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10331,9 +10331,9 @@
       "codePoints": [
         "U+0074"
       ],
-      "nameZh": "清龈爆发音",
+      "nameZh": "清龈塞音",
       "nameEn": "voiceless alveolar plosive",
-      "descriptionZh": "清龈爆发音以舌尖或舌叶与齿龈为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。中文版中除擦音外的齿、龈、龈后三栏共用相应基本符号；本扩展矩阵以龈栏为导航锚点，具体部位可用附加符号细化。",
+      "descriptionZh": "清龈塞音以舌尖或舌叶与齿龈为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。中文版中除擦音外的齿、龈、龈后三栏共用相应基本符号；本扩展矩阵以龈栏为导航锚点，具体部位可用附加符号细化。",
       "descriptionEn": "The voiceless alveolar plosive is articulated primarily with the tongue tip or blade and alveolar ridge; airflow is completely blocked and then released. Typical realizations have no periodic vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed. In the Chinese chart, dental, alveolar and postalveolar columns share the corresponding basic symbols except for fricatives; this expanded matrix uses the alveolar column as its navigation anchor. Refine place with diacritics as needed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10390,9 +10390,9 @@
       "codePoints": [
         "U+0064"
       ],
-      "nameZh": "浊龈爆发音",
+      "nameZh": "浊龈塞音",
       "nameEn": "voiced alveolar plosive",
-      "descriptionZh": "浊龈爆发音以舌尖或舌叶与齿龈为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。中文版中除擦音外的齿、龈、龈后三栏共用相应基本符号；本扩展矩阵以龈栏为导航锚点，具体部位可用附加符号细化。",
+      "descriptionZh": "浊龈塞音以舌尖或舌叶与齿龈为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。中文版中除擦音外的齿、龈、龈后三栏共用相应基本符号；本扩展矩阵以龈栏为导航锚点，具体部位可用附加符号细化。",
       "descriptionEn": "The voiced alveolar plosive is articulated primarily with the tongue tip or blade and alveolar ridge; airflow is completely blocked and then released. Typical realizations include vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed. In the Chinese chart, dental, alveolar and postalveolar columns share the corresponding basic symbols except for fricatives; this expanded matrix uses the alveolar column as its navigation anchor. Refine place with diacritics as needed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10449,9 +10449,9 @@
       "codePoints": [
         "U+0288"
       ],
-      "nameZh": "清卷舌爆发音",
+      "nameZh": "清卷舌塞音",
       "nameEn": "voiceless retroflex plosive",
-      "descriptionZh": "清卷舌爆发音以舌尖上卷与硬腭前部/龈后区域接触或接近，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "清卷舌塞音以舌尖上卷与硬腭前部/龈后区域接触或接近，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiceless retroflex plosive is articulated primarily with the tongue tip curled upward to contact or approach the front hard palate / postalveolar region; airflow is completely blocked and then released. Typical realizations have no periodic vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10508,9 +10508,9 @@
       "codePoints": [
         "U+0256"
       ],
-      "nameZh": "浊卷舌爆发音",
+      "nameZh": "浊卷舌塞音",
       "nameEn": "voiced retroflex plosive",
-      "descriptionZh": "浊卷舌爆发音以舌尖上卷与硬腭前部/龈后区域接触或接近，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "浊卷舌塞音以舌尖上卷与硬腭前部/龈后区域接触或接近，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiced retroflex plosive is articulated primarily with the tongue tip curled upward to contact or approach the front hard palate / postalveolar region; airflow is completely blocked and then released. Typical realizations include vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10567,9 +10567,9 @@
       "codePoints": [
         "U+0063"
       ],
-      "nameZh": "清硬腭爆发音",
+      "nameZh": "清硬腭塞音",
       "nameEn": "voiceless palatal plosive",
-      "descriptionZh": "清硬腭爆发音以舌面与硬腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "清硬腭塞音以舌面与硬腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiceless palatal plosive is articulated primarily with the tongue body and hard palate; airflow is completely blocked and then released. Typical realizations have no periodic vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10626,9 +10626,9 @@
       "codePoints": [
         "U+025F"
       ],
-      "nameZh": "浊硬腭爆发音",
+      "nameZh": "浊硬腭塞音",
       "nameEn": "voiced palatal plosive",
-      "descriptionZh": "浊硬腭爆发音以舌面与硬腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "浊硬腭塞音以舌面与硬腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiced palatal plosive is articulated primarily with the tongue body and hard palate; airflow is completely blocked and then released. Typical realizations include vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10685,9 +10685,9 @@
       "codePoints": [
         "U+006B"
       ],
-      "nameZh": "清软腭爆发音",
+      "nameZh": "清软腭塞音",
       "nameEn": "voiceless velar plosive",
-      "descriptionZh": "清软腭爆发音以舌后部与软腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "清软腭塞音以舌后部与软腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiceless velar plosive is articulated primarily with the back of the tongue and soft palate; airflow is completely blocked and then released. Typical realizations have no periodic vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10744,9 +10744,9 @@
       "codePoints": [
         "U+0261"
       ],
-      "nameZh": "浊软腭爆发音",
+      "nameZh": "浊软腭塞音",
       "nameEn": "voiced velar plosive",
-      "descriptionZh": "浊软腭爆发音以舌后部与软腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "浊软腭塞音以舌后部与软腭为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiced velar plosive is articulated primarily with the back of the tongue and soft palate; airflow is completely blocked and then released. Typical realizations include vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10803,9 +10803,9 @@
       "codePoints": [
         "U+0071"
       ],
-      "nameZh": "清小舌爆发音",
+      "nameZh": "清小舌塞音",
       "nameEn": "voiceless uvular plosive",
-      "descriptionZh": "清小舌爆发音以舌后部与小舌区域为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "清小舌塞音以舌后部与小舌区域为主要构音部位，完全阻塞气流后解除阻塞。典型实现不伴随声带周期振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiceless uvular plosive is articulated primarily with the back of the tongue and uvular region; airflow is completely blocked and then released. Typical realizations have no periodic vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10862,9 +10862,9 @@
       "codePoints": [
         "U+0262"
       ],
-      "nameZh": "浊小舌爆发音",
+      "nameZh": "浊小舌塞音",
       "nameEn": "voiced uvular plosive",
-      "descriptionZh": "浊小舌爆发音以舌后部与小舌区域为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
+      "descriptionZh": "浊小舌塞音以舌后部与小舌区域为主要构音部位，完全阻塞气流后解除阻塞。典型实现伴随声带振动。表中的位置给出宽式分类，具体舌形、时长及协同发音需按材料补充。",
       "descriptionEn": "The voiced uvular plosive is articulated primarily with the back of the tongue and uvular region; airflow is completely blocked and then released. Typical realizations include vocal-fold vibration. Chart positions give broad categories. Add details of tongue shape, duration and coarticulation for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -10921,9 +10921,9 @@
       "codePoints": [
         "U+0294"
       ],
-      "nameZh": "喉爆发音",
+      "nameZh": "声门塞音",
       "nameEn": "glottal plosive",
-      "descriptionZh": "喉爆发音以声门为主要构音部位，声门完全阻塞后解除阻塞；阻塞期间声带不振动，生理上既非清音亦非浊音。表中的位置给出宽式分类，具体实现与时长需按材料补充。",
+      "descriptionZh": "声门塞音以声门为主要构音部位，声门完全阻塞后解除阻塞；阻塞期间声带不振动，生理上既非清音亦非浊音。表中的位置给出宽式分类，具体实现与时长需按材料补充。",
       "descriptionEn": "The glottal plosive is articulated primarily at the glottis, where complete closure blocks airflow before release; during closure the vocal folds do not vibrate, so physiologically it is neither voiced nor voiceless. Chart positions give broad categories. Add details of realization and duration for the material being transcribed.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -13681,7 +13681,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / click / bilabial",
-          "locatorZh": "非肺部气流辅音 / 搭嘴音 / 双唇",
+          "locatorZh": "非肺部气流辅音 / 啧音 / 双唇",
           "locatorEn": "Non-pulmonic consonants / click / bilabial"
         },
         {
@@ -13852,7 +13852,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / click / dental",
-          "locatorZh": "非肺部气流辅音 / 搭嘴音 / 齿",
+          "locatorZh": "非肺部气流辅音 / 啧音 / 齿",
           "locatorEn": "Non-pulmonic consonants / click / dental"
         },
         {
@@ -13950,9 +13950,9 @@
         "U+0070",
         "U+02BC"
       ],
-      "nameZh": "双唇喷爆发音",
+      "nameZh": "双唇喷塞音",
       "nameEn": "bilabial ejective plosive",
-      "descriptionZh": "双唇闭塞后伴喉部上升压缩口腔气体并释放，形成双唇喷爆发音。喷音号置于基底字母之后。",
+      "descriptionZh": "双唇闭塞后伴喉部上升压缩口腔气体并释放，形成双唇喷塞音。喷音号置于基底字母之后。",
       "descriptionEn": "Bilabial closure followed by laryngeal raising compresses oral air before release, forming a bilabial ejective plosive. Place the ejective mark after the base letter.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -13969,7 +13969,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / ejective / bilabial ejective plosive",
-          "locatorZh": "非肺部气流辅音 / 喷音 / 双唇喷爆发音",
+          "locatorZh": "非肺部气流辅音 / 喷音 / 双唇喷塞音",
           "locatorEn": "Non-pulmonic consonants / ejective / bilabial ejective plosive"
         },
         {
@@ -14024,7 +14024,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / click / postalveolar",
-          "locatorZh": "非肺部气流辅音 / 搭嘴音 / 龈后",
+          "locatorZh": "非肺部气流辅音 / 啧音 / 龈后",
           "locatorEn": "Non-pulmonic consonants / click / postalveolar"
         },
         {
@@ -14121,9 +14121,9 @@
         "U+0074",
         "U+02BC"
       ],
-      "nameZh": "齿/龈喷爆发音",
+      "nameZh": "齿/龈喷塞音",
       "nameEn": "dental/alveolar ejective plosive",
-      "descriptionZh": "舌尖或舌叶与齿/龈闭塞并伴喉部上升释放，形成齿/龈喷爆发音。喷音号置于基底字母之后。",
+      "descriptionZh": "舌尖或舌叶与齿/龈闭塞并伴喉部上升释放，形成齿/龈喷塞音。喷音号置于基底字母之后。",
       "descriptionEn": "Apical or laminal closure against the teeth or alveolar ridge released with laryngeal raising, forming a dental/alveolar ejective plosive. Place the ejective mark after the base letter.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -14140,7 +14140,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / ejective / dental / alveolar ejective plosive",
-          "locatorZh": "非肺部气流辅音 / 喷音 / 齿或龈喷爆发音",
+          "locatorZh": "非肺部气流辅音 / 喷音 / 齿或龈喷塞音",
           "locatorEn": "Non-pulmonic consonants / ejective / dental / alveolar ejective plosive"
         },
         {
@@ -14195,7 +14195,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / click / palato-alveolar",
-          "locatorZh": "非肺部气流辅音 / 搭嘴音 / 腭龈",
+          "locatorZh": "非肺部气流辅音 / 啧音 / 腭龈",
           "locatorEn": "Non-pulmonic consonants / click / palato-alveolar"
         },
         {
@@ -14292,9 +14292,9 @@
         "U+006B",
         "U+02BC"
       ],
-      "nameZh": "软腭喷爆发音",
+      "nameZh": "软腭喷塞音",
       "nameEn": "velar ejective plosive",
-      "descriptionZh": "舌后部与软腭闭塞并伴喉部上升释放，形成软腭喷爆发音。喷音号置于基底字母之后。",
+      "descriptionZh": "舌后部与软腭闭塞并伴喉部上升释放，形成软腭喷塞音。喷音号置于基底字母之后。",
       "descriptionEn": "Dorsal closure against the soft palate released with laryngeal raising, forming a velar ejective plosive. Place the ejective mark after the base letter.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -14311,7 +14311,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / ejective / velar ejective plosive",
-          "locatorZh": "非肺部气流辅音 / 喷音 / 软腭喷爆发音",
+          "locatorZh": "非肺部气流辅音 / 喷音 / 软腭喷塞音",
           "locatorEn": "Non-pulmonic consonants / ejective / velar ejective plosive"
         },
         {
@@ -14366,7 +14366,7 @@
           "url": "https://www.internationalphoneticassociation.org/content/ipa-chart",
           "license": "CC BY-SA 4.0",
           "locator": "Consonants (non-pulmonic) / click / alveolar lateral",
-          "locatorZh": "非肺部气流辅音 / 搭嘴音 / 龈边",
+          "locatorZh": "非肺部气流辅音 / 啧音 / 龈边",
           "locatorEn": "Non-pulmonic consonants / click / alveolar lateral"
         },
         {
@@ -15328,7 +15328,7 @@
       ],
       "nameZh": "中央不圆唇元音",
       "nameEn": "mid central vowel",
-      "descriptionZh": "ə 位于元音图的中央位置，通常按不圆唇描述。元音由舌位高低、前后及唇形共同区分，图中点位用于分类比较，不能直接解释为某个固定共振峰数值。",
+      "descriptionZh": "ə 位于元音图的中央位置，圆唇度中性（不以圆唇/不圆唇对立）。元音由舌位高低、前后及唇形共同区分，图中点位用于分类比较，不能直接解释为某个固定共振峰数值。",
       "descriptionEn": "ə occupies the mid-central position on the vowel chart and is usually described as unrounded. Vowels are distinguished jointly by tongue height, backness and lip shape. Chart points support category comparison and do not directly denote fixed formant values.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -15759,7 +15759,7 @@
       ],
       "nameZh": "次开央不圆唇元音",
       "nameEn": "near-open central vowel",
-      "descriptionZh": "ɐ 位于元音图的次开央位置，通常按不圆唇描述。元音由舌位高低、前后及唇形共同区分，图中点位用于分类比较，不能直接解释为某个固定共振峰数值。",
+      "descriptionZh": "ɐ 位于元音图的次开央位置，圆唇度中性（不以圆唇/不圆唇对立）。元音由舌位高低、前后及唇形共同区分，图中点位用于分类比较，不能直接解释为某个固定共振峰数值。",
       "descriptionEn": "ɐ occupies the near-open central position on the vowel chart and is usually described as unrounded. Vowels are distinguished jointly by tongue height, backness and lip shape. Chart points support category comparison and do not directly denote fixed formant values.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -16301,13 +16301,13 @@
       "codePoints": [
         "U+02A1"
       ],
-      "nameZh": "会厌爆发音",
+      "nameZh": "会厌塞音",
       "nameEn": "epiglottal plosive",
       "descriptionZh": "在下咽部会厌相关区域形成完全闭塞，随后释放。该项在主辅音表之外单列，保留原表分类与字符形式。",
       "descriptionEn": "A complete closure forms in the epiglottal region of the lower pharynx and is then released. Listed separately outside the main consonant chart, preserving the original classification and character form.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
-      "contrastZh": "在 15×13 扩展矩阵中，ʡ 归于上喉（咽）Epilaryngeal (Pharyngeal) 栏的爆发音行，与喉（闭）栏的声门爆发音 ʔ 相区分；此栏同时涵盖咽壁/舌根构音（ħ ʕ）与会厌/杓会厌构音（ʜ ʢ ʡ）。",
+      "contrastZh": "在 15×13 扩展矩阵中，ʡ 归于上喉（咽）Epilaryngeal (Pharyngeal) 栏的塞音行，与喉（闭）栏的声门塞音 ʔ 相区分；此栏同时涵盖咽壁/舌根构音（ħ ʕ）与会厌/杓会厌构音（ʜ ʢ ʡ）。",
       "contrastEn": "In the 15×13 extended matrix, ʡ is placed in the plosive row under the Epilaryngeal (Pharyngeal) column, distinct from the glottal plosive ʔ under glottal (closed); this column covers both pharyngeal/tongue-root articulations (ħ, ʕ) and epiglottal/aryepiglottic articulations (ʜ, ʢ, ʡ).",
       "aliases": [
         "q",
@@ -18275,7 +18275,7 @@
       "descriptionEn": "Marks rhotic quality in a vowel without specifying a unique tongue shape.",
       "usageZh": "标明 r 音色。普通话儿化可有舌尖上卷型或舌尖向下、舌体聚拢型；韵尾脱落、鼻化及音色变化由具体方言词项决定。可在个人套装中保存同一音标的实测构型。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
-      "contrastZh": "r音色描述听觉性质。舌尖后卷和团舌等不同舌形都可能产生相关音色，不能从此符号唯一反推出舌形。",
+      "contrastZh": "r音色描述听觉性质。舌尖后卷和拱舌等不同舌形都可能产生相关音色，不能从此符号唯一反推出舌形。",
       "contrastEn": "Rhoticity describes an auditory quality. Retroflex and bunched tongue shapes can both produce this quality; the symbol does not uniquely identify tongue shape.",
       "aliases": [
         "r",
@@ -21301,13 +21301,13 @@
       "codePoints": [
         "U+031A"
       ],
-      "nameZh": "无闻除阻",
+      "nameZh": "无声除阻",
       "nameEn": "no audible release",
       "descriptionZh": "闭塞结束时未听到独立释放爆破，不能由此断言闭塞从未解除。",
       "descriptionEn": "No separate release burst is heard at the end of closure. This does not prove that the closure was never released.",
       "usageZh": "听不到独立爆破。口腔可以稍后解除闭塞或与后一个闭塞重叠。标注可保留持阻段，不能仅凭听不到爆破推定实际除阻时刻。",
       "usageEn": "Insert after the base letter. The button inserts only the diacritic; the dotted display circle is not inserted.",
-      "contrastZh": "无闻除阻指未听到独立的爆破释放。闭塞可以经鼻腔、舌侧或后续音段解除，不能据此判定从未除阻。",
+      "contrastZh": "无声除阻指未听到独立的爆破释放。闭塞可以经鼻腔、舌侧或后续音段解除，不能据此判定从未除阻。",
       "contrastEn": "No audible release means that no separate release burst is heard. Release may occur nasally, laterally or into the next segment; the symbol does not establish that release never occurred.",
       "aliases": [
         "l",
@@ -21361,7 +21361,7 @@
         "U+0064",
         "U+031A"
       ],
-      "nameZh": "无闻除阻（示例）",
+      "nameZh": "无声除阻（示例）",
       "nameEn": "no audible release example",
       "descriptionZh": "闭塞结束时未听到独立释放爆破，不能由此断言闭塞从未解除。",
       "descriptionEn": "No separate release burst is heard at the end of closure. This does not prove that the closure was never released.",
@@ -30211,9 +30211,9 @@
         "U+023B",
         "U+20DD"
       ],
-      "nameZh": "不确定阻碍音",
+      "nameZh": "不确定阻塞音",
       "nameEn": "indeterminate obstruent",
-      "descriptionZh": "只能把声音可靠归入阻碍音这一类别，不能确定更细的音值。圈内字母是类别占位记号，不能把大写字母照普通字母音值读出。",
+      "descriptionZh": "只能把声音可靠归入阻塞音这一类别，不能确定更细的音值。圈内字母是类别占位记号，不能把大写字母照普通字母音值读出。",
       "descriptionEn": "The sound can be reliably classified only as obstruent; a more precise phonetic value cannot be determined. Letters within circles are category placeholders. Do not read their capitals as ordinary IPA sound values.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -30567,9 +30567,9 @@
         "U+A7B0",
         "U+20DD"
       ],
-      "nameZh": "不确定吸气音",
+      "nameZh": "不确定啧音",
       "nameEn": "indeterminate click",
-      "descriptionZh": "只能把声音可靠归入吸气音这一类别，不能确定更细的音值。圈内字母是类别占位记号，不能把大写字母照普通字母音值读出。",
+      "descriptionZh": "只能把声音可靠归入啧音这一类别，不能确定更细的音值。圈内字母是类别占位记号，不能把大写字母照普通字母音值读出。",
       "descriptionEn": "The sound can be reliably classified only as click; a more precise phonetic value cannot be determined. Letters within circles are category placeholders. Do not read their capitals as ordinary IPA sound values.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -31038,7 +31038,7 @@
         "U+0279",
         "U+0308"
       ],
-      "nameZh": "团舌 r",
+      "nameZh": "拱舌 r",
       "nameEn": "bunched r (molar r)",
       "descriptionZh": "舌体团起形成的 r 类音色，不能单凭 r 音色推断舌尖卷起。",
       "descriptionEn": "Rhotic quality produced by bunching the tongue. Rhoticity alone does not establish retroflexion.",
@@ -31349,7 +31349,7 @@
       "codePoints": [
         "U+1DF03"
       ],
-      "nameZh": "清舌背软腭塞音",
+      "nameZh": "清软腭舌背（反向软腭）塞音",
       "nameEn": "voiceless velodorsal plosive",
       "descriptionZh": "软腭向舌背下压或反向接触形成的特殊软腭闭塞（velodorsal），常见于腭裂等临床语音描写，用专用扩展字母与普通 k 区分。",
       "descriptionEn": "A specialized velar closure formed by the soft palate moving downward or in reversed contact against the tongue dorsum (velodorsal), often documented in cleft palate speech; uses a dedicated extended letter distinct from k.",
@@ -31384,7 +31384,7 @@
       "codePoints": [
         "U+1DF01"
       ],
-      "nameZh": "浊舌背软腭塞音",
+      "nameZh": "浊软腭舌背（反向软腭）塞音",
       "nameEn": "voiced velodorsal plosive",
       "descriptionZh": "对应软腭向舌背反向闭塞（velodorsal）的浊音形式，常见于临床语音描写。",
       "descriptionEn": "The voiced counterpart of the reversed soft-palate-to-tongue-dorsum (velodorsal) closure, often documented in clinical speech description.",
@@ -31419,7 +31419,7 @@
       "codePoints": [
         "U+1DF07"
       ],
-      "nameZh": "舌背软腭鼻音",
+      "nameZh": "软腭舌背（反向软腭）鼻音",
       "nameEn": "velodorsal nasal",
       "descriptionZh": "相应软腭向舌背反向闭塞（velodorsal）伴随鼻腔气流。",
       "descriptionEn": "The corresponding reversed soft-palate-to-tongue-dorsum (velodorsal) closure accompanied by nasal airflow.",
@@ -31491,9 +31491,9 @@
         "U+01C3",
         "U+00A1"
       ],
-      "nameZh": "带舌下叩击释放的齿龈吸气音",
+      "nameZh": "带舌下叩击释放的齿龈啧音",
       "nameEn": "alveolar click with sublaminal percussive release",
-      "descriptionZh": "齿龈吸气音释放结合舌下叩击成分。",
+      "descriptionZh": "齿龈啧音释放结合舌下叩击成分。",
       "descriptionEn": "Alveolar click release combined with a sublaminal percussive component.",
       "usageZh": "单击查看物理声道构型与实录，双击或点击右栏大字号音标即可复制。字符保存和复制均保持本条所列码位。",
       "usageEn": "Click to inspect vocal-tract posture and reference recordings; double-click or click the hero symbol to copy. Saving and copying preserve the listed code points.",
@@ -31871,7 +31871,7 @@
       ],
       "nameZh": "假声",
       "nameEn": "falsetto",
-      "descriptionZh": "声带纵向拉长，振动边缘变薄，参与振动的组织量减少，通常产生较高、较轻薄的声音。假声可伴随漏气，也可与耳语、嘎裂或糙声性质组合。",
+      "descriptionZh": "相对较紧、声门高度内收与声带紧绷的发声态（pressed phonation / 紧声），常涉及声带较强内收及喉部收缩。紧声这一标签概括发声表现，具体收缩部位可进一步说明。",
       "descriptionEn": "The vocal folds lengthen longitudinally, their vibrating edges become thinner, and less tissue participates in vibration, usually producing a higher, lighter sound. Falsetto may be leaky and may combine with whispery, creaky, or harsh qualities.",
       "usageZh": "F 表示假声，单下点、下波浪号和叹号可进一步标出它所带的耳语、嘎裂与粗糙性质。",
       "usageEn": "F marks falsetto. A dot below, a tilde below, and an exclamation mark further indicate whispery, creaky, and harsh qualities respectively.",
@@ -32851,7 +32851,7 @@
       ],
       "nameZh": "弛/松声",
       "nameEn": "slack/lax voice",
-      "descriptionZh": "相对较松弛的发声设置，可带有较少的喉部挤压感。松、紧描述的是相对于参照状态的发声紧张程度，实际可涉及不同的喉部调整。",
+      "descriptionZh": "相对较松弛的发声设置，可带有较少的喉部紧张感。松、紧描述的是相对于参照状态的发声紧张程度，实际可涉及不同的喉部调整。",
       "descriptionEn": "A relatively relaxed phonatory setting, potentially with less laryngeal squeezing. Lax and tense describe tension relative to a reference setting and may involve different laryngeal adjustments.",
       "usageZh": "V 下加弱构音附加号表示弛声或松声，判断时采用一致的参照。",
       "usageEn": "The weak-articulation diacritic below V marks lax voice. Use a consistent reference when judging it.",
@@ -32908,13 +32908,13 @@
         "U+0056",
         "U+0348"
       ],
-      "nameZh": "挤喉发声/紧声",
+      "nameZh": "紧声",
       "nameEn": "pressed phonation/tight voice",
       "descriptionZh": "相对较紧、带挤压感或用力感的发声设置（pressed phonation / 紧声），常涉及声带较强内收及喉部收缩。紧声这一标签概括发声表现，具体收缩部位可进一步说明。",
       "descriptionEn": "A relatively tense, pressed, or effortful phonatory setting (pressed phonation / tight voice), often involving stronger vocal-fold adduction and laryngeal constriction. Pressed phonation summarizes the phonatory presentation; the specific constriction site may be described further.",
-      "usageZh": "V 下加强构音附加号，表示挤喉发声或紧声。",
+      "usageZh": "V 下加强构音附加号，表示紧声。",
       "usageEn": "The strong-articulation diacritic below V marks pressed or tense voice.",
-      "contrastZh": "紧声与弛声 V͉ 相对。此处的“挤喉发声”指声门与喉部挤紧的持续发声设置，不同于非肺部外向气流机制的喷音（挤喉音）。紧张程度和粗糙程度是不同观察维度，明显的嘎裂或糙声性质可分别记录。",
+      "contrastZh": "紧声与弛声 V͉ 相对。紧声指声门高度内收与声带紧绷的持续发声态，不同于非肺部外向气流机制的喷音（挤喉音）。紧张程度和粗糙程度是不同观察维度，明显的嘎裂或糙声性质可分别记录。",
       "contrastEn": "Tight or pressed phonation contrasts with lax voice V͉. Here \"pressed phonation\" refers to a sustained phonatory setting with glottal adduction and laryngeal constriction, distinct from glottalic egressive ejectives in non-pulmonic consonants. Tension and roughness are different observational dimensions; clear creaky or harsh qualities can be recorded separately.",
       "aliases": [
         "voqs",
@@ -32922,7 +32922,6 @@
         "vpp",
         "vt",
         "vtv",
-        "挤喉发声",
         "紧声"
       ],
       "examples": [],
@@ -33618,7 +33617,7 @@
       ],
       "nameZh": "舌尖化声",
       "nameEn": "linguo-apicalized voice",
-      "descriptionZh": "在一段言语中，舌尖的调音作用较突出，舌冠音更多采用舌尖参与的构形。",
+      "descriptionZh": "在一段言语中，舌尖的调音作用较突出，舌冠音更多采用舌尖参与的构型。",
       "descriptionEn": "The tongue tip has a prominent articulatory role across a stretch of speech, with coronal sounds tending toward apical configurations.",
       "usageZh": "V 下加舌尖音附加符，表示舌尖化的整体设置。",
       "usageEn": "The apical diacritic below V denotes an overall apicalized setting.",
@@ -33674,7 +33673,7 @@
       ],
       "nameZh": "舌叶化声",
       "nameEn": "linguo-laminalized voice",
-      "descriptionZh": "在一段言语中，紧邻舌尖后方的舌叶较突出地参与调音，舌冠音更多采用舌叶构形。",
+      "descriptionZh": "在一段言语中，紧邻舌尖后方的舌叶较突出地参与调音，舌冠音更多采用舌叶构型。",
       "descriptionEn": "The tongue blade, immediately behind the tip, plays a prominent role across a stretch of speech, with coronal sounds tending toward laminal configurations.",
       "usageZh": "V 下加舌叶音附加符，表示舌叶化设置。",
       "usageEn": "The laminal diacritic below V denotes a laminalized setting.",
@@ -33730,7 +33729,7 @@
       ],
       "nameZh": "卷舌声",
       "nameEn": "retroflex voice",
-      "descriptionZh": "言语中持续带有舌尖后卷相关的构形和音色。舌尖向后上方抬起，影响相邻音段及整段语音的共鸣。",
+      "descriptionZh": "言语中持续带有舌尖后卷相关的构型和音色。舌尖向后上方抬起，影响相邻音段及整段语音的共鸣。",
       "descriptionEn": "Speech persistently exhibits a retroflex configuration and quality. The tongue tip curls upward and backward, affecting the resonance of neighbouring segments and the stretch as a whole.",
       "usageZh": "用 V˞ 标记卷舌设置，单个音段的卷舌或儿化性质按相应转写规则处理。",
       "usageEn": "Use V˞ for a retroflex setting. Treat retroflexion or rhoticity of individual segments according to the relevant transcription conventions.",
@@ -33899,11 +33898,11 @@
       ],
       "nameZh": "腭–龈化声",
       "nameEn": "palato-alveolarized voice",
-      "descriptionZh": "言语中持续带有腭–龈部位的构形，舌冠部在齿龈后方附近调音，同时舌面向硬腭方向抬起。",
+      "descriptionZh": "言语中持续带有腭–龈部位的构型，舌冠部在齿龈后方附近调音，同时舌面向硬腭方向抬起。",
       "descriptionEn": "Speech sustains a palato-alveolar configuration: the tongue's coronal region articulates near the area behind the alveolar ridge while the tongue body rises toward the hard palate.",
       "usageZh": "保留 V 下的双横线与上标 j，共同标记腭–龈化设置。",
       "usageEn": "Retain both the double horizontal line below V and superscript j to mark a palato-alveolarized setting.",
-      "contrastZh": "与单独的龈化 V͇ 或腭化 Vʲ 比较时，应同时注意舌冠部和舌面的构形。",
+      "contrastZh": "与单独的龈化 V͇ 或腭化 Vʲ 比较时，应同时注意舌冠部和舌面的构型。",
       "contrastEn": "When comparing with alveolarization V͇ or palatalization Vʲ alone, consider both coronal and tongue-body configurations.",
       "aliases": [
         "sli",
@@ -34015,7 +34014,7 @@
       "descriptionEn": "The back of the tongue remains raised or approximated toward the soft palate, adding secondary articulation and resonance changes in the velar region across a stretch of speech.",
       "usageZh": "V 后加上标 ˠ，标记软腭化设置。",
       "usageEn": "Superscript ˠ after V marks a velarized setting.",
-      "contrastZh": "与小舌化 Vʶ 区分趋近的部位。软腭化描述舌部构形，软腭抬降控制的鼻化另行记录。",
+      "contrastZh": "与小舌化 Vʶ 区分趋近的部位。软腭化描述舌部构型，软腭抬降控制的鼻化另行记录。",
       "contrastEn": "Distinguish it from uvularization Vʶ by the region approached. Velarization describes tongue configuration; nasalization controlled by velum raising or lowering is recorded separately.",
       "aliases": [
         "sli",
@@ -34184,7 +34183,7 @@
       "descriptionEn": "Tongue-root retraction combines with laryngopharyngeal constriction to create a prominent laryngopharyngealized setting. Both tongue-root retraction and pharyngealization remain in the symbol.",
       "usageZh": "V 下加舌根后缩符，再加咽化符 ˤ，构成 V̙ˤ。",
       "usageEn": "Add the retracted-tongue-root diacritic below V and pharyngealization ˤ to form V̙ˤ.",
-      "contrastZh": "与咽化 Vˤ 相比，本标签明确标出舌根后缩。组成符号的动作可彼此联动，转写时结合整体构形。",
+      "contrastZh": "与咽化 Vˤ 相比，本标签明确标出舌根后缩。组成符号的动作可彼此联动，转写时结合整体构型。",
       "contrastEn": "Compared with pharyngealization Vˤ, this label explicitly marks tongue-root retraction. The component gestures may be coupled; consider the overall configuration when transcribing.",
       "aliases": [
         "sli",
@@ -34234,18 +34233,18 @@
         "U+0056",
         "U+A7F8"
       ],
-      "nameZh": "咽门化声",
+      "nameZh": "咽峡化声",
       "nameEn": "faucalized voice",
-      "descriptionZh": "涉及咽门柱及相邻咽腔的整体构形，可伴随喉位降低、咽腔纵向扩展，产生较空阔、近似打哈欠时的音色。",
+      "descriptionZh": "涉及咽峡柱及相邻咽腔的整体构型，可伴随喉位降低、咽腔纵向扩展，产生较空阔、近似打哈欠时的音色。",
       "descriptionEn": "An overall configuration involving the faucial pillars and adjacent pharynx, potentially with a lowered larynx and longitudinal pharyngeal expansion, producing a hollow, yawn-like quality.",
-      "usageZh": "V 后的上标带横 H 标记咽门化，字形借两个柱及其连接来提示咽门部位。",
+      "usageZh": "V 后的上标带横 H 标记咽峡化，字形借两个柱及其连接来提示咽峡部位。",
       "usageEn": "Superscript H with a bar after V marks faucalization; the shape evokes two pillars and their connection to indicate the faucial region.",
-      "contrastZh": "咽门柱局部的牵拉或靠拢与咽腔整体的扩展可同时出现。该设置也可与较高音调结合，需与咽化 Vˤ 和单独的降喉位 L̞ 区分。",
+      "contrastZh": "咽峡柱局部的牵拉或靠拢与咽腔整体的扩展可同时出现。该设置也可与较高音调结合，需与咽化 Vˤ 和单独的降喉位 L̞ 区分。",
       "contrastEn": "Local tension or approximation of the faucial pillars can coexist with overall pharyngeal expansion. This setting can also occur at relatively high pitch; distinguish it from pharyngealization Vˤ and lowered larynx L̞ alone.",
       "aliases": [
         "sli",
         "voqs",
-        "咽门化声"
+        "咽峡化声"
       ],
       "examples": [],
       "sourceRefs": [
@@ -35165,9 +35164,9 @@
         "U+0070",
         "U+02B0"
       ],
-      "nameZh": "清双唇送气爆发音",
+      "nameZh": "清双唇送气塞音",
       "nameEn": "voiceless aspirated bilabial plosive",
-      "descriptionZh": "清双唇送气爆发音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清双唇送气塞音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated bilabial plosive. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35219,9 +35218,9 @@
         "U+0070",
         "U+032A"
       ],
-      "nameZh": "清唇齿爆发音",
+      "nameZh": "清唇齿塞音",
       "nameEn": "voiceless labiodental plosive",
-      "descriptionZh": "清唇齿爆发音。下桥 ̪（U+032A）置于双唇字母下，依扩展习惯标记唇齿构音（下唇与上齿），不表示舌与齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清唇齿塞音。下桥 ̪（U+032A）置于双唇字母下，依扩展习惯标记唇齿构音（下唇与上齿），不表示舌与齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless labiodental plosive. The bridge below ̪ (U+032A) beneath a bilabial letter follows the extended convention for labiodental articulation (lower lip against upper teeth), rather than a lingual dental articulation. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35273,9 +35272,9 @@
         "U+0062",
         "U+032A"
       ],
-      "nameZh": "浊唇齿爆发音",
+      "nameZh": "浊唇齿塞音",
       "nameEn": "voiced labiodental plosive",
-      "descriptionZh": "浊唇齿爆发音。下桥 ̪（U+032A）置于双唇字母下，依扩展习惯标记唇齿构音（下唇与上齿），不表示舌与齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊唇齿塞音。下桥 ̪（U+032A）置于双唇字母下，依扩展习惯标记唇齿构音（下唇与上齿），不表示舌与齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced labiodental plosive. The bridge below ̪ (U+032A) beneath a bilabial letter follows the extended convention for labiodental articulation (lower lip against upper teeth), rather than a lingual dental articulation. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35327,9 +35326,9 @@
         "U+0070",
         "U+0346"
       ],
-      "nameZh": "清齿唇爆发音",
+      "nameZh": "清齿唇塞音",
       "nameEn": "voiceless dentolabial plosive",
-      "descriptionZh": "清齿唇爆发音。上置反齿桥 ͆（U+0346）标记上唇与下齿接触或接近的齿唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清齿唇塞音。上置反齿桥 ͆（U+0346）标记上唇与下齿接触或接近的齿唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless dentolabial plosive. The bridge above ͆ (U+0346) marks dentolabial articulation, where the upper lip contacts or approaches the lower teeth. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35381,9 +35380,9 @@
         "U+0062",
         "U+0346"
       ],
-      "nameZh": "浊齿唇爆发音",
+      "nameZh": "浊齿唇塞音",
       "nameEn": "voiced dentolabial plosive",
-      "descriptionZh": "浊齿唇爆发音。上置反齿桥 ͆（U+0346）标记上唇与下齿接触或接近的齿唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊齿唇塞音。上置反齿桥 ͆（U+0346）标记上唇与下齿接触或接近的齿唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced dentolabial plosive. The bridge above ͆ (U+0346) marks dentolabial articulation, where the upper lip contacts or approaches the lower teeth. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35435,9 +35434,9 @@
         "U+0074",
         "U+033C"
       ],
-      "nameZh": "清舌唇爆发音",
+      "nameZh": "清舌唇塞音",
       "nameEn": "voiceless linguolabial plosive",
-      "descriptionZh": "清舌唇爆发音。下置海鸥符 ̼（U+033C）标记舌尖或舌叶与上唇接触或接近的舌唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清舌唇塞音。下置海鸥符 ̼（U+033C）标记舌尖或舌叶与上唇接触或接近的舌唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless linguolabial plosive. The seagull below ̼ (U+033C) marks linguolabial articulation, where the tongue tip or blade contacts or approaches the upper lip. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35489,9 +35488,9 @@
         "U+0064",
         "U+033C"
       ],
-      "nameZh": "浊舌唇爆发音",
+      "nameZh": "浊舌唇塞音",
       "nameEn": "voiced linguolabial plosive",
-      "descriptionZh": "浊舌唇爆发音。下置海鸥符 ̼（U+033C）标记舌尖或舌叶与上唇接触或接近的舌唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊舌唇塞音。下置海鸥符 ̼（U+033C）标记舌尖或舌叶与上唇接触或接近的舌唇构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced linguolabial plosive. The seagull below ̼ (U+033C) marks linguolabial articulation, where the tongue tip or blade contacts or approaches the upper lip. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35544,9 +35543,9 @@
         "U+032A",
         "U+02B0"
       ],
-      "nameZh": "清齿送气爆发音",
+      "nameZh": "清齿送气塞音",
       "nameEn": "voiceless aspirated dental plosive",
-      "descriptionZh": "清齿送气爆发音。下桥 ̪（U+032A）标记舌与牙齿的齿部构音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清齿送气塞音。下桥 ̪（U+032A）标记舌与牙齿的齿部构音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated dental plosive. The bridge below ̪ (U+032A) marks a dental articulation involving the tongue and teeth. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35598,9 +35597,9 @@
         "U+0074",
         "U+032A"
       ],
-      "nameZh": "清齿爆发音",
+      "nameZh": "清齿塞音",
       "nameEn": "voiceless dental plosive",
-      "descriptionZh": "清齿爆发音。下桥 ̪（U+032A）标记舌与牙齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清齿塞音。下桥 ̪（U+032A）标记舌与牙齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless dental plosive. The bridge below ̪ (U+032A) marks a dental articulation involving the tongue and teeth. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35652,9 +35651,9 @@
         "U+0064",
         "U+032A"
       ],
-      "nameZh": "浊齿爆发音",
+      "nameZh": "浊齿塞音",
       "nameEn": "voiced dental plosive",
-      "descriptionZh": "浊齿爆发音。下桥 ̪（U+032A）标记舌与牙齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊齿塞音。下桥 ̪（U+032A）标记舌与牙齿的齿部构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced dental plosive. The bridge below ̪ (U+032A) marks a dental articulation involving the tongue and teeth. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35706,9 +35705,9 @@
         "U+0074",
         "U+02B0"
       ],
-      "nameZh": "清龈送气爆发音",
+      "nameZh": "清龈送气塞音",
       "nameEn": "voiceless aspirated alveolar plosive",
-      "descriptionZh": "清齿龈送气爆发音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清齿龈送气塞音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated alveolar plosive. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35761,9 +35760,9 @@
         "U+0320",
         "U+02B0"
       ],
-      "nameZh": "清龈后送气爆发音",
+      "nameZh": "清龈后送气塞音",
       "nameEn": "voiceless aspirated postalveolar plosive",
-      "descriptionZh": "清龈后送气爆发音。上标 h 标记辅音释放后的送气。后移号 ̠ 细化构音位置向后偏移。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清龈后送气塞音。上标 h 标记辅音释放后的送气。后移号 ̠ 细化构音位置向后偏移。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated postalveolar plosive. Superscript h marks aspiration after consonant release. The retracted diacritic ̠ refines the place of articulation as shifted further back. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35815,9 +35814,9 @@
         "U+0074",
         "U+0320"
       ],
-      "nameZh": "清龈后爆发音",
+      "nameZh": "清龈后塞音",
       "nameEn": "voiceless postalveolar plosive",
-      "descriptionZh": "清龈后爆发音。后移号 ̠ 细化构音位置向后偏移。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清龈后塞音。后移号 ̠ 细化构音位置向后偏移。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless postalveolar plosive. The retracted diacritic ̠ refines the place of articulation as shifted further back. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35869,9 +35868,9 @@
         "U+0064",
         "U+0320"
       ],
-      "nameZh": "浊龈后爆发音",
+      "nameZh": "浊龈后塞音",
       "nameEn": "voiced postalveolar plosive",
-      "descriptionZh": "浊龈后爆发音。后移号 ̠ 细化构音位置向后偏移。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊龈后塞音。后移号 ̠ 细化构音位置向后偏移。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced postalveolar plosive. The retracted diacritic ̠ refines the place of articulation as shifted further back. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35923,9 +35922,9 @@
         "U+0288",
         "U+02B0"
       ],
-      "nameZh": "清卷舌送气爆发音",
+      "nameZh": "清卷舌送气塞音",
       "nameEn": "voiceless aspirated retroflex plosive",
-      "descriptionZh": "清卷舌送气爆发音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清卷舌送气塞音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated retroflex plosive. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -35977,9 +35976,9 @@
         "U+0236",
         "U+02B0"
       ],
-      "nameZh": "清龈-腭送气爆发音",
+      "nameZh": "清龈-腭送气塞音",
       "nameEn": "voiceless aspirated alveolo-palatal plosive",
-      "descriptionZh": "清龈-腭送气爆发音。上标 h 标记辅音释放后的送气。ȶ（U+0236）、ȡ（U+0221）、ȵ（U+0235）为非 IPA 官方扩展字母，常见于汉藏语及东亚方言学的龈-腭（舌面前）音描写；标准 IPA 可用 t̠ʲ/c̟、d̠ʲ/ɟ̟、n̠ʲ/ɲ̟ 或 tɕ/dʑ 替代。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清龈-腭送气塞音。上标 h 标记辅音释放后的送气。ȶ（U+0236）、ȡ（U+0221）、ȵ（U+0235）为非 IPA 官方扩展字母，常见于汉藏语及东亚方言学的龈-腭（舌面前）音描写；标准 IPA 可用 t̠ʲ/c̟、d̠ʲ/ɟ̟、n̠ʲ/ɲ̟ 或 tɕ/dʑ 替代。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated alveolo-palatal plosive. Superscript h marks aspiration after consonant release. The symbols ȶ (U+0236), ȡ (U+0221), and ȵ (U+0235) are non-official IPA extension letters common in Sino-Tibetan and East Asian dialectology for alveolo-palatal (anterodorsal) sounds; standard IPA uses t̠ʲ/c̟, d̠ʲ/ɟ̟, n̠ʲ/ɲ̟, or tɕ/dʑ instead. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -36032,9 +36031,9 @@
       "codePoints": [
         "U+0236"
       ],
-      "nameZh": "清龈-腭爆发音",
+      "nameZh": "清龈-腭塞音",
       "nameEn": "voiceless alveolo-palatal plosive",
-      "descriptionZh": "清龈-腭爆发音。ȶ（U+0236）、ȡ（U+0221）、ȵ（U+0235）为非 IPA 官方扩展字母，常见于汉藏语及东亚方言学的龈-腭（舌面前）音描写；标准 IPA 可用 t̠ʲ/c̟、d̠ʲ/ɟ̟、n̠ʲ/ɲ̟ 或 tɕ/dʑ 替代。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清龈-腭塞音。ȶ（U+0236）、ȡ（U+0221）、ȵ（U+0235）为非 IPA 官方扩展字母，常见于汉藏语及东亚方言学的龈-腭（舌面前）音描写；标准 IPA 可用 t̠ʲ/c̟、d̠ʲ/ɟ̟、n̠ʲ/ɲ̟ 或 tɕ/dʑ 替代。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless alveolo-palatal plosive. The symbols ȶ (U+0236), ȡ (U+0221), and ȵ (U+0235) are non-official IPA extension letters common in Sino-Tibetan and East Asian dialectology for alveolo-palatal (anterodorsal) sounds; standard IPA uses t̠ʲ/c̟, d̠ʲ/ɟ̟, n̠ʲ/ɲ̟, or tɕ/dʑ instead. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -36088,9 +36087,9 @@
       "codePoints": [
         "U+0221"
       ],
-      "nameZh": "浊龈-腭爆发音",
+      "nameZh": "浊龈-腭塞音",
       "nameEn": "voiced alveolo-palatal plosive",
-      "descriptionZh": "浊龈-腭爆发音。ȶ（U+0236）、ȡ（U+0221）、ȵ（U+0235）为非 IPA 官方扩展字母，常见于汉藏语及东亚方言学的龈-腭（舌面前）音描写；标准 IPA 可用 t̠ʲ/c̟、d̠ʲ/ɟ̟、n̠ʲ/ɲ̟ 或 tɕ/dʑ 替代。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊龈-腭塞音。ȶ（U+0236）、ȡ（U+0221）、ȵ（U+0235）为非 IPA 官方扩展字母，常见于汉藏语及东亚方言学的龈-腭（舌面前）音描写；标准 IPA 可用 t̠ʲ/c̟、d̠ʲ/ɟ̟、n̠ʲ/ɲ̟ 或 tɕ/dʑ 替代。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced alveolo-palatal plosive. The symbols ȶ (U+0236), ȡ (U+0221), and ȵ (U+0235) are non-official IPA extension letters common in Sino-Tibetan and East Asian dialectology for alveolo-palatal (anterodorsal) sounds; standard IPA uses t̠ʲ/c̟, d̠ʲ/ɟ̟, n̠ʲ/ɲ̟, or tɕ/dʑ instead. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -36145,9 +36144,9 @@
         "U+0063",
         "U+02B0"
       ],
-      "nameZh": "清硬腭送气爆发音",
+      "nameZh": "清硬腭送气塞音",
       "nameEn": "voiceless aspirated palatal plosive",
-      "descriptionZh": "清硬腭送气爆发音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清硬腭送气塞音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated palatal plosive. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -36199,9 +36198,9 @@
         "U+006B",
         "U+02B0"
       ],
-      "nameZh": "清软腭送气爆发音",
+      "nameZh": "清软腭送气塞音",
       "nameEn": "voiceless aspirated velar plosive",
-      "descriptionZh": "清软腭送气爆发音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清软腭送气塞音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated velar plosive. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -36253,9 +36252,9 @@
         "U+0071",
         "U+02B0"
       ],
-      "nameZh": "清小舌送气爆发音",
+      "nameZh": "清小舌送气塞音",
       "nameEn": "voiceless aspirated uvular plosive",
-      "descriptionZh": "清小舌送气爆发音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "清小舌送气塞音。上标 h 标记辅音释放后的送气。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiceless aspirated uvular plosive. Superscript h marks aspiration after consonant release. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -38936,9 +38935,9 @@
         "U+029D",
         "U+031E"
       ],
-      "nameZh": "浊硬腭近音（降级擦音记法）",
+      "nameZh": "浊硬腭近音（低化擦音记法（近音化记法））",
       "nameEn": "voiced palatal approximant (lowered fricative notation)",
-      "descriptionZh": "浊硬腭近音（降级擦音记法）。下置降低符 ̞（U+031E）表示比对应擦音更开放、不以强摩擦为主的近音构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "浊硬腭近音（低化擦音记法（近音化记法））。下置降低符 ̞（U+031E）表示比对应擦音更开放、不以强摩擦为主的近音构音。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Voiced palatal approximant (lowered fricative notation). The lowered diacritic ̞ (U+031E) indicates a more open approximant articulation without primary strong friction compared to the corresponding fricative. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -41874,9 +41873,9 @@
         "U+0288",
         "U+02BC"
       ],
-      "nameZh": "卷舌喷爆发音",
+      "nameZh": "卷舌喷塞音",
       "nameEn": "retroflex ejective plosive",
-      "descriptionZh": "卷舌喷爆发音。喷音记号 ʼ（U+02BC）标记喉部上升压缩口腔气体的外向喉气流机制。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "卷舌喷塞音。喷音记号 ʼ（U+02BC）标记喉部上升压缩口腔气体的外向喉气流机制。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Retroflex ejective plosive. The ejective mark ʼ (U+02BC) indicates a glottalic egressive airstream compressed by laryngeal raising. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -42095,9 +42094,9 @@
         "U+0063",
         "U+02BC"
       ],
-      "nameZh": "硬腭喷爆发音",
+      "nameZh": "硬腭喷塞音",
       "nameEn": "palatal ejective plosive",
-      "descriptionZh": "硬腭喷爆发音。喷音记号 ʼ（U+02BC）标记喉部上升压缩口腔气体的外向喉气流机制。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "硬腭喷塞音。喷音记号 ʼ（U+02BC）标记喉部上升压缩口腔气体的外向喉气流机制。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Palatal ejective plosive. The ejective mark ʼ (U+02BC) indicates a glottalic egressive airstream compressed by laryngeal raising. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -42369,9 +42368,9 @@
         "U+0071",
         "U+02BC"
       ],
-      "nameZh": "小舌喷爆发音",
+      "nameZh": "小舌喷塞音",
       "nameEn": "uvular ejective plosive",
-      "descriptionZh": "小舌喷爆发音。喷音记号 ʼ（U+02BC）标记喉部上升压缩口腔气体的外向喉气流机制。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
+      "descriptionZh": "小舌喷塞音。喷音记号 ʼ（U+02BC）标记喉部上升压缩口腔气体的外向喉气流机制。这是组合或扩展输入示例，不作为 IPA 官方新增基本字母计数。",
       "descriptionEn": "Uvular ejective plosive. The ejective mark ʼ (U+02BC) indicates a glottalic egressive airstream compressed by laryngeal raising. This is a combination or extended input example and does not count as an official added IPA basic letter.",
       "usageZh": "点击输入整个序列。可在编辑框继续修改各基底或附加记号；码位按本条所列保存。",
       "usageEn": "Click to insert the full sequence. Continue editing base letters or diacritics in the editor; code points are preserved as listed.",
@@ -43303,7 +43302,7 @@
       "codePoints": [
         "U+2191"
       ],
-      "nameZh": "外呼气流",
+      "nameZh": "呼气气流",
       "nameEn": "egressive airflow (2002 chart)",
       "descriptionZh": "气流朝口外流出。吕佳、江荻（2013）所述2002版表5和表8列有此记号，当前2025简表未单列。",
       "descriptionEn": "Air flows outward from the mouth. Tables 5 and 8 of the 2002 chart discussed by Lü Jia and Jiang Di (2013) include this marker; the current 2025 short chart does not list it separately.",
@@ -43337,7 +43336,7 @@
         "U+0074",
         "U+2191"
       ],
-      "nameZh": "外呼气流（示例）",
+      "nameZh": "呼气气流（示例）",
       "nameEn": "egressive airflow (2002 chart)",
       "descriptionZh": "气流朝口外流出。吕佳、江荻（2013）所述2002版表5和表8列有此记号，当前2025简表未单列。",
       "descriptionEn": "Air flows outward from the mouth. Tables 5 and 8 of the 2002 chart discussed by Lü Jia and Jiang Di (2013) include this marker; the current 2025 short chart does not list it separately.",

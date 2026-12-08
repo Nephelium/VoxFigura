@@ -209,7 +209,7 @@ function interpolateParamsWithProtection(
     const dominant = alpha < 0.5 ? pair.a : pair.b;
     const secondary = alpha < 0.5 ? pair.b : pair.a;
     const secWeight = alpha < 0.5 ? alpha * 0.6 : (1 - alpha) * 0.6;
-    warnings.push(`槽位 ${pair.slot_id} 为异器官阻塞音过渡，已于 α=${alpha.toFixed(2)} 启用主导闭塞保护`);
+    warnings.push(`槽位 ${pair.slot_id} 为异部位阻塞音过渡，已于 α=${alpha.toFixed(2)} 启用主导闭塞保护`);
     return dominant.params.map((v, i) => v + ((secondary.params[i] ?? v) - v) * secWeight * 0.5);
   }
   if (pair.protection_mode === 'manner_transition_log_area') {

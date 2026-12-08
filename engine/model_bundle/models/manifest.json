@@ -5,21 +5,21 @@
   "generated_at": "2026-12-05 04:05:00",
   "models_count": 9,
   "core_family": {
-    "Vox2Tract": "声道反演：16 kHz 语音 → 50 Hz 33 维 M33 声道与发声动力学轨迹及 65 管截面积（听声见腔）",
-    "Vox2Align": "多语种 252 词表严式 IPA 音素边界对齐、无文本盲测标音与静音门控（听声标音）",
-    "Tract2Vox": "24 kHz 宽带真人声道神经声码器：33 维声道声门轨迹 + 512 维声纹 → 24 kHz 语音重合成（以腔发声）",
+    "Vox2Tract": "声道反演：16 kHz 语音 → 50 Hz 33 维 M33 声道与发声动力学轨迹及 65 截面截面积",
+    "Vox2Align": "多语种 252 音标集严式 IPA 音素边界对齐、无文本自动标音与静音门控",
+    "Tract2Vox": "24 kHz 宽带真人声道神经声码器：33 维声道声门轨迹 + 512 维声纹 → 24 kHz 语音重合成",
     "Vox2Spk": "跨发声态解耦音色编码器（Vox2Spk-v3）：语音 → 512 维说话人声纹向量（端侧声纹）",
-    "IPA2Tract": "协同动腔规划：32 维窄标 IPA、252 构型库、212 音标动态原型与 12 类颤音锚点 → 33 维连续协同发音动态轨迹（由标生腔）",
-    "Text2Prosody": "多语种与严式 IPA 韵律预测：中/英/日/韩/阿/波斯/IPA（含 is_long 长音对比）→ 自然时长、半音 F0 曲线与停顿（由文生韵）",
-    "Tract2Area": "百万级构型 20 维声道 → 6 维收窄区最小截面积与 50 管截面积物理代理（R²=0.998）",
+    "IPA2Tract": "协同构音轨迹规划：32 维严式特征 IPA、252 音标构型库、212 音标动态原型与 12 类颤音锚点 → 33 维连续协同发音动态轨迹",
+    "Text2Prosody": "多语种与严式 IPA 韵律预测：中/英/日/韩/阿/波斯/IPA（含 is_long 长音对比）→ 自然时长、半音 F0 曲线与停顿",
+    "Tract2Area": "百万级构型 20 维声道 → 6 维收窄区最小截面积与 50 截面声道物理代理（R²=0.998）",
     "DPDFNet": "48 kHz 实时宽带语音增强与底噪抑制",
-    "SwiftF0": "超轻量低延迟实测基频追踪前端（配合 WideF0 LP 残差外延至 20–1200 Hz）"
+    "SwiftF0": "超轻量低延迟基频追踪前端（配合 WideF0 LP 残差外延至 20–1200 Hz）"
   },
   "files": [
     {
       "official_name": "Vox2Tract-Lite",
       "zh_name": "声道反演 · M33 33 维零底座端侧版",
-      "tagline": "听声见腔（33 维 M33 + 65 管截面积 / 纯 CPU / 零 WavLM）",
+      "tagline": "声道反演（33 维 M33 + 65 截面截面积 / 纯 CPU / 零 WavLM）",
       "family": "Vox2Tract",
       "tier": "Lite",
       "status": "verified",
@@ -33,8 +33,8 @@
     {
       "official_name": "Vox2Align-Lite v2",
       "upstream_official_name": "Vox2Align-M33",
-      "zh_name": "252 词表严式窄标 IPA 多语种对齐与静音门控 · M33 v3_robust 正式版",
-      "tagline": "听声标音：252 严式窄标 IPA 词表支持引导对齐与无文本盲测标音（TIMIT MAE 8.22 ms · AISHELL-3 11.6 ms · 房噪 sp=0.0002）",
+      "zh_name": "252 音标集严式 IPA 多语种对齐与静音门控 · M33 v3_robust 正式版",
+      "tagline": "252 音标集严式 IPA 支持文本引导对齐与无文本自动标音（TIMIT MAE 8.22 ms · AISHELL-3 11.6 ms · 室内噪声工况 sp=0.0002）",
       "family": "Vox2Align",
       "tier": "Lite",
       "status": "verified",
@@ -49,7 +49,7 @@
     {
       "official_name": "Tract2Vox-Lite",
       "zh_name": "24 kHz 宽带混合时域声道声码器 · M33 V5-Hybrid-TD-FIR",
-      "tagline": "以腔发声（24 kHz 100 Hz 复数谐波 Conformer-Vocos + 纯时域因果最小相位 FIR 噪源，WavLM-L24 0.9086 / 20x 实时）",
+      "tagline": "神经声道声码器（24 kHz 100 Hz 复数谐波 Conformer-Vocos + 纯时域因果最小相位 FIR 噪源，WavLM-L24 0.9086 / 20x 实时）",
       "family": "Tract2Vox",
       "tier": "Lite",
       "status": "verified",
@@ -63,7 +63,7 @@
     {
       "official_name": "Vox2Spk-Lite",
       "zh_name": "跨发声态解耦轻量音色编码器 · Vox2Spk-v3",
-      "tagline": "声纹提取：语音 → 512 维说话人音色向量（模态/假声/耳语/嘎裂解耦，DPDF EER 0.00%）",
+      "tagline": "声纹提取：语音 → 512 维说话人音色向量（常态浊声/假声/耳语/嘎裂解耦，DPDF EER 0.00%）",
       "family": "Vox2Spk",
       "tier": "Lite",
       "status": "verified",
@@ -76,8 +76,8 @@
     },
     {
       "official_name": "IPA2Tract-Lite",
-      "zh_name": "33 维协同动腔规划 · M33 v4 3阶qTA与最小截面积闭塞正式版",
-      "tagline": "由标生腔：32 维窄标 IPA、252 构型库（含闭塞/送气构型）、108 维相位条件与 3 阶临界阻尼 qTA 基线 → 33 维连续协同发音动态轨迹",
+      "zh_name": "33 维协同构音轨迹规划 · M33 v4 3阶qTA与最小截面积闭塞正式版",
+      "tagline": "32 维严式特征 IPA、252 音标构型库（含闭塞/送气构型）、108 维相位条件与 3 阶临界阻尼 qTA 基线 → 33 维连续协同发音动态轨迹",
       "family": "IPA2Tract",
       "tier": "Lite",
       "status": "verified",
@@ -90,8 +90,8 @@
     },
     {
       "official_name": "Tract2Area-Proxy",
-      "zh_name": "20 维声管截面积物理代理 · M33 v2",
-      "tagline": "20 维声道 → 6 维收窄区最小截面积与 50 管截面积可微代理（R²=0.99805）",
+      "zh_name": "20 维声道截面积物理代理 · M33 v2",
+      "tagline": "20 维声道 → 6 维收窄区最小截面积与 50 截面声道可微代理（R²=0.99805）",
       "family": "Proxy",
       "tier": "Proxy",
       "status": "verified",
@@ -105,7 +105,7 @@
     {
       "official_name": "Text2Prosody-Lite",
       "zh_name": "多语种与严式 IPA 韵律预测 · M33 v3 长音增强正式版",
-      "tagline": "由文生韵：中/英/日/韩/阿/波斯/IPA（含 is_long 长音对比）→ 自然音素时长、相对半音 F0 曲线与停顿",
+      "tagline": "中/英/日/韩/阿/波斯/IPA（含 is_long 长音对比）→ 自然音素时长、相对半音 F0 曲线与停顿",
       "family": "Text2Prosody",
       "tier": "Lite",
       "status": "verified",
@@ -133,7 +133,7 @@
     {
       "official_name": "SwiftF0",
       "zh_name": "超轻量基频追踪前端",
-      "tagline": "50 Hz 锁相基频提取（配合 WideF0 LP 残差外延至 20–1200 Hz）",
+      "tagline": "50 Hz 基频估计（配合 WideF0 LP 残差外延至 20–1200 Hz）",
       "family": "Pitch",
       "tier": "Micro",
       "status": "verified",

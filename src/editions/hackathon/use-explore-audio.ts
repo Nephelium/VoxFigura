@@ -1108,7 +1108,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
       const voiceId = wb.activeVoiceId.value;
       const speaker = wb.project.value.voices[voiceId]?.speaker ?? 'JD2';
       const voiceRefF0 = wb.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
-      const sideTag = showPhonationDemo.value ? (side === 'A' ? '常态 [a]' : '气声 [a̤]') : `音 ${side}`;
+      const sideTag = showPhonationDemo.value ? (side === 'A' ? '常态浊声 [a]' : '气声 [a̤]') : `音 ${side}`;
 
       let buffer: AudioBuffer | null = null;
       let readout = '';

@@ -774,7 +774,7 @@ export function drawSynthTimelineBlock(w: WorkbenchBlockContext): void {
   if (synthTracks.phones) enabledLanes.push({ kind: 'phones', weight: 0.85, tag: '音素' });
   if (synthTracks.phonation) enabledLanes.push({ kind: 'phonation', weight: 0.85, tag: '发声' });
   if (synthTracks.f0) enabledLanes.push({ kind: 'f0', weight: 1.55, tag: '基频' });
-  if (synthTracks.pressure) enabledLanes.push({ kind: 'pressure', weight: 1.25, tag: '肺压' });
+  if (synthTracks.pressure) enabledLanes.push({ kind: 'pressure', weight: 1.25, tag: '声门下压' });
   if (enabledLanes.length === 0) {
     ctx.save();
     ctx.font = `500 ${Math.max(10, 11.5 * u * textScale)}px ${fontFamily}`;
@@ -1213,7 +1213,7 @@ export function drawM27ReconstructBlock(w: WorkbenchBlockContext): void {
     { label: '唇开 LD', idx: 5, min: -1.5, max: 3.5, dash: [] as number[] },
     { label: '舌背 TCY', idx: 9, min: -3, max: 1, dash: [4 * u, 2.5 * u] },
     { label: '基频 F0', idx: 17, min: 70, max: 360, dash: [1.8 * u, 2 * u] },
-    { label: '肺压 PR', idx: 18, min: 0, max: 1400, dash: [6 * u, 2.5 * u] },
+    { label: '声门下压 PR', idx: 18, min: 0, max: 1400, dash: [6 * u, 2.5 * u] },
   ];
 
   ctx.save();

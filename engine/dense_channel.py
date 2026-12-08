@@ -2044,7 +2044,7 @@ class DenseEngineManager:
             "num_frames": n_frames,
             "speaker": speaker,
             "device_effective": "cpu",
-            "source_badge": "VTL 2.4 物理声管",
+            "source_badge": "VTL 2.4 物理声道",
             "synth_mode": "physical",
         }
         if payload.get("return_control_track"):

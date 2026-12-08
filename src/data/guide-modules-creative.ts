@@ -61,7 +61,7 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'top-strips',
         label: '顶部字界条与单字发声',
         area: '卷帘上方条',
-        what: '逐字显示歌词与对应音标，点击任意字块可单独调这个字的发声类型（气声、假声、嘎裂、耳语）与喉位高低，左右拖动音素边界可微调辅音长短。',
+        what: '逐字显示歌词与对应音标，点击任意字块可单独调这个字的发声态（气声、假声、嘎裂、耳语）与喉位高低，左右拖动音素边界可微调辅音长短。',
         example: '想把副歌高音唱得轻柔飘逸，点一下顶部那个字，切到「假声」或「气声」并调混合度。',
       },
       {
@@ -138,7 +138,7 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       {
         id: 'arranger-humanize',
         goal: '调出呼吸感与真人歌唱情感',
-        badge: '进阶调教',
+        badge: '进阶参数精调',
         example: '辅音抢拍 + 单字颤音渐弱 + 假声气声 + 滑音 λ',
         steps: [
           {
@@ -192,7 +192,7 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       title: '听听看：《长恨歌》开/关「辅音抢拍」的真实区别',
       subtitle: '用默认女声试唱内置《长恨歌》「杨家有女初长成」真实乐句现场对比，直观感受字头提前进拍后为什么咬字立刻变干脆。',
       requiresEngine: 'optional-audio',
-      tip: '来回切「开 / 关」时看「家、初、长、成」这几个阻音字的起点虚线，它们会自动跨到拍线前让元音踩拍，「杨、有、女」等响音字则保持原位；本机引擎在线时还能直接听默认女声试唱《杨家有女初长成》的开/关对比。',
+      tip: '来回切「开 / 关」时看「家、初、长、成」这几个阻塞音声母音节的起点虚线，它们会自动跨到拍线前让元音踩拍，「杨、有、女」等响音音节则保持原位；本机引擎在线时还能直接听默认女声试唱《杨家有女初长成》的开/关对比。',
       buttonLabel: '对比开启/关闭辅音抢拍',
       autoRun: true,
     },
@@ -235,7 +235,7 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         title: '切到 VTL 物理声管时留意极高或极低音',
-        detail: 'Tract2Vox-Lite 神经合成几乎覆盖整排钢琴音域；若切去 VTL 2.4 物理声管，超出 40–600 Hz 硬件范围的音高会直接提示报错，切回神经合成就能继续唱。',
+        detail: 'Tract2Vox-Lite 神经合成几乎覆盖整排钢琴音域；若切去 VTL 2.4 物理声管，超出 40–600 Hz 物理声门参数边界的音高会直接提示报错，切回神经合成就能继续唱。',
       },
       {
         title: '调整 BPM 会同步缩放整首歌',
@@ -256,7 +256,7 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     advanced: {
       title: '幕后原理：辅音抢拍与滑音 λ 曲线',
       items: [
-        '辅音抢拍的思路致谢开源物理声道歌唱项目 CHIMERA（MIT）：阻音字头（塞音、擦音、塞擦音）提前排在拍点之前，让元音核心精准踩拍；鼻音和近音则从拍点自然起音。',
+        '辅音抢拍的思路致谢开源物理声道歌唱项目 CHIMERA（MIT）：阻塞音声母字头（塞音、擦音、塞擦音）提前排在拍点之前，让元音核心精准踩拍；鼻音和近音则从拍点自然起音。',
         '5 种简谱（JE 谱、Sparks NMN、jianpu-ly、jianpu-player、番茄简谱）共享同一份底层音符数据，切换记谱法只会改变文本写法，不会弄乱已经画好的旋律。',
         '底栏的「滑音 λ」决定相邻音高切换的速度：数值越小滑音越柔缓连绵，数值越大换音越干脆利落，展开下方曲线能一眼看出区别。',
         '从「声道动态重建」送来的真人录音会保留原本的动态口型，只把音高控制交给简谱和钢琴卷帘来改调演唱。',
@@ -457,7 +457,7 @@ export const CREATIVE_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       id: 'demo-stage-cinema',
       kind: 'stage-cinema',
       title: '在线试玩：9 套影棚调色、运镜、转场与卡点（《杨家有女初长成》）',
-      subtitle: '默认女声真唱《杨家有女初长成》+ 伴奏、逐帧声道与逐字卡拉 OK 字幕（连本地引擎自动加真人演唱，离线也可试玩伴奏与特效）。',
+      subtitle: '默认女声神经歌唱合成《杨家有女初长成》+ 伴奏、逐帧声道与逐字卡拉 OK 字幕（连本地引擎自动合成演唱，离线也可试玩伴奏与特效）。',
       requiresEngine: 'none',
       tip: '播放时随意切换左侧调色、运镜和转场感受成片氛围；右侧包络图会标出纯本地算出来的 BPM 鼓点与强拍位置。',
       buttonLabel: '启动在线调色与卡点试玩',

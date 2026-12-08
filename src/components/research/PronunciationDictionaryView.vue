@@ -42,7 +42,7 @@ const isCurrent = computed(() => book.value?.id === currentPersonal.value.id);
 const batchMode = computed(() => changeScope.value === 'batch');
 const targetName = computed(() => source.value.builtin ? currentPersonal.value.name : source.value.name);
 const sourceLabel = computed(() => ({
-  personal: '个人', dialect: '自建方言', preset: '内置方言', mandarin: '汉语转写',
+  personal: '个人', dialect: '自建方言', preset: '内置方言', mandarin: '普通话转写',
   english: '英语', kana: '假名', japanese: '日语', cantonese: '粤语',
 })[source.value.kind]);
 const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: string }>(() => {
@@ -92,7 +92,7 @@ const variantOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
 );
 
 const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'yue' | 'ipa'>> = [
-  { value: 'zh', label: '汉语' },
+  { value: 'zh', label: '普通话' },
   { value: 'en', label: '英语' },
   { value: 'ja', label: '日语' },
   { value: 'yue', label: '粤语' },
@@ -112,8 +112,8 @@ const standardOptions = computed<ReadonlyArray<SelectOption<string>>>(() => {
 });
 
 const importKindOptions: ReadonlyArray<SelectOption<'personal' | 'dialect'>> = [
-  { value: 'personal', label: '个人字典' },
-  { value: 'dialect', label: '方言字典' },
+  { value: 'personal', label: '个人词典' },
+  { value: 'dialect', label: '方言词典' },
 ];
 
 const importColumnLabels = computed(() =>
@@ -238,24 +238,24 @@ function submitImportAndClose() {
 </script>
 
 <template>
-  <div ref="layoutHost" class="pd-shell" :style="columnStyles" aria-label="发音字典管理">
+  <div ref="layoutHost" class="pd-shell" :style="columnStyles" aria-label="发音词典管理">
     <aside class="panel pd-library" data-tour="dialect-library" aria-labelledby="pd-library-title">
       <header class="p-head">
-        <h2 id="pd-library-title">字典库</h2>
+        <h2 id="pd-library-title">词典库</h2>
         <div class="pd-actions" data-tour="dialect-import-export">
           <button type="button" class="btn xs" :aria-expanded="importOpen" @click="openImportModal">
             <IconSvg name="upload" :size="12" /> 导入
           </button>
           <button type="button" class="btn xs" :disabled="!dialect && !book"
-            :title="dialect || book ? '导出当前字典为 JSON' : '复制内置字典后可导出'"
+            :title="dialect || book ? '导出当前词典为 JSON' : '复制内置词典后可导出'"
             @click="exportDictionary(currentDialectDraft())">
             <IconSvg name="download" :size="12" /> 导出
           </button>
         </div>
       </header>
       <div class="pd-library-actions">
-        <button type="button" class="btn xs" @click="startCreate('personal')"><IconSvg name="plus" :size="11" />个人字典</button>
-        <button type="button" class="btn xs" @click="startCreate('dialect')"><IconSvg name="plus" :size="11" />方言字典</button>
+        <button type="button" class="btn xs" @click="startCreate('personal')"><IconSvg name="plus" :size="11" />个人词典</button>
+        <button type="button" class="btn xs" @click="startCreate('dialect')"><IconSvg name="plus" :size="11" />方言词典</button>
       </div>
       <div ref="libraryBody" class="p-body pd-scroll">
         <section v-for="group in groups" :key="group.kind" class="pd-group">
@@ -264,7 +264,7 @@ function submitImportAndClose() {
             @submit.prevent="createDictionary" @keydown.esc.stop.prevent="nameDialog = undefined">
             <IconSvg name="book" :size="13" />
             <input ref="createNameInputs" v-model="nameDialog.value" class="inp" :aria-label="'新建' + group.title + '名称'"
-              placeholder="输入字典名称" maxlength="80" required />
+              placeholder="输入词典名称" maxlength="80" required />
             <button type="submit" class="btn xs primary" aria-label="确认创建" title="确认创建">
               <IconSvg name="check" :size="12" />
             </button>
@@ -285,7 +285,7 @@ function submitImportAndClose() {
     </aside>
 
     <SplitPane class="pd-divider-library" direction="vertical" percentage :model-value="splitters[0].value" :min="splitters[0].min" :max="splitters[0].max"
-      :storage-key="splitters[0].storageKey" title="调整字典库与词条列表宽度" @update:model-value="setPosition(0, $event)" />
+      :storage-key="splitters[0].storageKey" title="调整词典库与词条列表宽度" @update:model-value="setPosition(0, $event)" />
 
     <section class="panel pd-list" data-tour="dialect-list" aria-labelledby="pd-list-title">
       <header class="p-head">
@@ -315,7 +315,7 @@ function submitImportAndClose() {
       </form>
       <div class="pd-list-heading" aria-hidden="true"><span>字词</span><span>读音 IPA</span><span class="pd-list-heading-actions">试听 / 合成</span></div>
       <div class="p-body pd-scroll pd-rows" :aria-busy="loading">
-        <p v-if="loading" class="pd-empty muted" role="status">正在载入本地字典…</p>
+        <p v-if="loading" class="pd-empty muted" role="status">正在载入本地词典…</p>
         <p v-else-if="catalogError" class="pd-empty" role="alert">{{ catalogError }}</p>
         <p v-else-if="!visibleRows.length" class="pd-empty muted">{{ filteredKeys.length ? '本页没有可显示的读音' : '没有匹配的词条' }}</p>
         <div
@@ -463,8 +463,8 @@ function submitImportAndClose() {
               <CustomSelect v-model="draft.language" :options="langOptions" size="sm" aria-label="语言" />
             </label>
             <label v-if="draft.language === 'zh'" class="pd-field">
-              <span>汉语转写方案</span>
-              <CustomSelect v-model="draft.standard" :options="standardOptions" size="sm" aria-label="汉语转写方案" />
+              <span>普通话转写方案</span>
+              <CustomSelect v-model="draft.standard" :options="standardOptions" size="sm" aria-label="普通话转写方案" />
             </label>
           </template>
           <label v-if="dialect" class="pd-field">
@@ -514,7 +514,7 @@ function submitImportAndClose() {
           <fieldset v-if="draft.mode === 'edit'" class="pd-scope" data-tour="dialect-batch">
             <legend>应用范围</legend>
             <label><input v-model="changeScope" type="radio" value="single" name="pd-scope" /> 仅此词条</label>
-            <label><input v-model="changeScope" type="radio" value="batch" name="pd-scope" /> 当前字典的所有同音节</label>
+            <label><input v-model="changeScope" type="radio" value="batch" name="pd-scope" /> 当前词典的所有同音节</label>
             <template v-if="batchMode">
               <p class="muted">按完整音素序列匹配，保留各条声调和重音。</p>
               <div class="pd-actions">
@@ -528,7 +528,7 @@ function submitImportAndClose() {
           </fieldset>
         </div>
 
-        <p v-if="builtinEditing" class="pd-target muted">写入个人字典「{{ book?.name ?? targetName }}」</p>
+        <p v-if="builtinEditing" class="pd-target muted">写入个人词典「{{ book?.name ?? targetName }}」</p>
         <p v-else-if="source.kind === 'preset'" class="pd-target muted">保存时创建可编辑的方言副本</p>
         <div class="pd-actions">
           <button
@@ -558,11 +558,11 @@ function submitImportAndClose() {
     </section>
 
     <SplitPane class="pd-divider-editor" direction="vertical" percentage :model-value="splitters[2].value" :min="splitters[2].min" :max="splitters[2].max"
-      :storage-key="splitters[2].storageKey" title="调整编辑栏与字典工具宽度" @update:model-value="setPosition(2, $event)" />
+      :storage-key="splitters[2].storageKey" title="调整编辑栏与词典工具宽度" @update:model-value="setPosition(2, $event)" />
 
     <aside class="panel pd-tools" data-tour="dialect-tools" aria-labelledby="pd-tools-title">
       <header class="p-head">
-        <h2 id="pd-tools-title">字典工具</h2>
+        <h2 id="pd-tools-title">词典工具</h2>
         <div class="pd-head-right">
           <span class="tree-tag">{{ sourceLabel }}</span>
           <ModuleGuideButton data-tour="dialect-guide-btn" module-id="dialect" size="xs" />
@@ -577,29 +577,29 @@ function submitImportAndClose() {
           </span>
         </div>
         <div class="pd-actions pd-tool-actions">
-          <button v-if="book && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">设为当前个人字典</button>
+          <button v-if="book && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">设为当前个人词典</button>
           <button v-if="isEditable" class="btn xs" type="button" @click="beginRename">重命名</button>
           <button class="btn xs" type="button" @click="copyDictionary(currentDialectDraft())">
-            <IconSvg name="copy" :size="12" />复制字典
+            <IconSvg name="copy" :size="12" />复制词典
           </button>
           <button v-if="isEditable" class="btn xs pd-danger" type="button"
             :disabled="Boolean(book && userLexiconBooks.length === 1)" @click="beginDelete('dictionary')">
-            <IconSvg name="trash" :size="12" />删除字典
+            <IconSvg name="trash" :size="12" />删除词典
           </button>
         </div>
         <form v-if="nameDialog?.kind === 'rename'" class="pd-inline pd-form" @submit.prevent="submitName(currentDialectDraft())">
           <label class="pd-field">
-            <span>重命名字典</span>
-            <input v-model="nameDialog.value" class="inp" aria-label="字典名称" required maxlength="80" />
+            <span>重命名词典</span>
+            <input v-model="nameDialog.value" class="inp" aria-label="词典名称" required maxlength="80" />
           </label>
           <div class="pd-actions">
             <button type="submit" class="btn xs primary">确认</button>
             <button type="button" class="btn xs" @click="nameDialog = undefined">取消</button>
           </div>
         </form>
-        <section v-if="deletion?.type === 'dictionary'" class="pd-inline pd-delete-confirm" role="alertdialog" aria-label="确认删除字典">
+        <section v-if="deletion?.type === 'dictionary'" class="pd-inline pd-delete-confirm" role="alertdialog" aria-label="确认删除词典">
           <strong>删除「{{ deletion.label }}」？</strong>
-          <p class="muted">字典及其中的词条将从本机移除。</p>
+          <p class="muted">词典及其中的词条将从本机移除。</p>
           <div class="pd-actions">
             <button type="button" class="btn xs danger" @click="confirmDelete(currentDialectDraft())">确认删除</button>
             <button type="button" class="btn xs" @click="deletion = undefined">取消</button>
@@ -660,7 +660,7 @@ function submitImportAndClose() {
               type="text"
               class="inp"
               maxlength="28"
-              placeholder="输入调用文字，如 粤语 / 潮汕 / 个人汉语"
+              placeholder="输入调用文字，如 粤语 / 潮汕 / 个人普通话"
               aria-label="新增调用方式文字"
             />
             <button type="submit" class="btn xs primary" :disabled="!callAliasInput.trim()">
@@ -700,8 +700,8 @@ function submitImportAndClose() {
           </template>
           <template v-else>
             <strong>读音同步</strong>
-            <p>语音合成与编曲共用当前个人字典。两页保存的读音也会出现在这里。</p>
-            <p>可用 JSON 在不同浏览器间导入和导出整本字典。</p>
+            <p>语音合成与编曲共用当前个人词典。两页保存的读音也会出现在这里。</p>
+            <p>可用 JSON 在不同浏览器间导入和导出整本词典。</p>
           </template>
         </div>
       </div>
@@ -719,14 +719,14 @@ function submitImportAndClose() {
       >
         <div class="export-modal-card pd-import-modal">
           <header class="p-head">
-            <h2 id="pd-import-modal-title">导入字典或词表</h2>
+            <h2 id="pd-import-modal-title">导入词典或词表</h2>
             <button type="button" class="btn xs icon-only" aria-label="关闭导入弹窗" @click="closeImportModal">
               <IconSvg name="close" :size="12" />
             </button>
           </header>
           <div class="p-body pd-import-body">
-            <p class="muted">词表支持 UTF-8 编码的 CSV、TSV 和 TXT（Excel/WPS 请另存为 CSV UTF-8）。导入整本字典请选择 VoxFigura 导出的 JSON。</p>
-            <input ref="importFileInput" type="file" accept=".json,.csv,.tsv,.txt" aria-label="导入字典文件"
+            <p class="muted">词表支持 UTF-8 编码的 CSV、TSV 和 TXT（Excel/WPS 请另存为 CSV UTF-8）。导入整本词典请选择 VoxFigura 导出的 JSON。</p>
+            <input ref="importFileInput" type="file" accept=".json,.csv,.tsv,.txt" aria-label="导入词典文件"
               hidden @change="openImport" />
             <div class="pd-actions">
               <button ref="importPicker" class="btn xs" :class="{ primary: !tableImport }" type="button"
@@ -741,8 +741,8 @@ function submitImportAndClose() {
             <form v-if="tableImport" class="pd-form" @submit.prevent="submitImportAndClose">
               <div class="pd-import-grid">
                 <label class="pd-field">
-                  <span>新字典类型</span>
-                  <CustomSelect v-model="tableImport.kind" :options="importKindOptions" size="sm" aria-label="新字典类型" />
+                  <span>新词典类型</span>
+                  <CustomSelect v-model="tableImport.kind" :options="importKindOptions" size="sm" aria-label="新词典类型" />
                 </label>
                 <label v-for="(label, i) in importColumnLabels" :key="label" class="pd-field">
                   <span>{{ label }}列</span>
@@ -777,7 +777,7 @@ function submitImportAndClose() {
                 </table>
               </div>
               <div class="pd-actions">
-                <button type="submit" class="btn xs primary">导入为新字典</button>
+                <button type="submit" class="btn xs primary">导入为新词典</button>
                 <button type="button" class="btn xs" @click="closeImportModal">取消</button>
               </div>
             </form>

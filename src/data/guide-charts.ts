@@ -52,7 +52,7 @@ function resolveCalibratedJd2(symbol: 'pʰ' | 'a' | 's' | 'n'): number[] {
 }
 
 /**
- * Compile a real aspirated bilabial stop + high-level vowel syllable `[pʰa˥˥]`
+ * Compile a real aspirated bilabial stop + low vowel (high-level tone) syllable `[pʰa˥˥]`
  * through the exact production rule pipeline (`speechPhoneDurations`, `connectedRuleDurationScale`,
  * `buildSegmentsForSyllable`, `speechStopTiming`, `buildSyllableQtaTargets`,
  * `buildAnnotationSynthesis`, and `stopPhaseBoundaries`) at 200 Hz (5 ms).
@@ -210,7 +210,7 @@ export function computeCoarticulationBellFromFrames(
   radiusFrames?: number,
 ): CoarticulationBellSeries {
   if (frames.length < 5) {
-    throw new Error('声道轨迹帧数不足，无法计算余弦升窗叠加');
+    throw new Error('声道轨迹帧数不足，无法计算升余弦窗叠加');
   }
   const baseRows = frames.map((f) => [...f.params]);
   const msSteps = frames.map((f) => Math.round(f.t_s * 1000));

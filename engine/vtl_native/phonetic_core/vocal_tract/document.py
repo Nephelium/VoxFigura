@@ -68,7 +68,7 @@ def sequence_document(engine, obj):
     if obj['version'] < 8 and obj.get('geometry_method') in ('m10/r20', 'm10/r21'):
         raise ValueError('此几何方法需要版本 8 文件')
     if obj['version'] < 12 and _uses_v12_features(raw_frames, raw_pitch_curve):
-        raise ValueError('颤音、帧内基频点、爆破释放构形或超 350 Hz 基频需要版本 12 文件')
+        raise ValueError('颤音、帧内基频点、爆破释放构型或超 350 Hz 基频需要版本 12 文件')
     if obj['version'] < 11 and 'vowel_coarticulation' in (raw_controls or {}):
         raise ValueError('元音协同发音设置需要版本 11 文件')
     if obj['version'] < 10 and ('coarticulation' in (raw_controls or {}) or any(isinstance(f, dict) and 'context_weights' in f for f in raw_frames)):
@@ -82,7 +82,7 @@ def sequence_document(engine, obj):
             'stop_release' in validated
             and original.get('stop_release', {}).get('params') != validated['stop_release']['params']
         ):
-            raise ValueError('导入的爆破释放构形参数超出模型范围')
+            raise ValueError('导入的爆破释放构型参数超出模型范围')
     if obj['version']==1 and any(f.get('larynx_height',0)!=0 or
             any(v>hi for v,hi in zip(f['params'],engine.legacy_maximum)) for f in frames):
         raise ValueError('扩展舌位或独立声门高低需要版本 2 文件')

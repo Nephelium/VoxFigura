@@ -2816,7 +2816,7 @@ function commitA1SegmentDuration(newMs: number): void {
   }
   store.executeCommand({
     type: 'batch',
-    label: `调整音素 /${entry.seg.ipa}/ 时长至 ${Math.round(newMs)} ms`,
+    label: `调整音素 [${entry.seg.ipa}] 时长至 ${Math.round(newMs)} ms`,
     payload: { commands },
   });
   if (res.value.warnings.length > 0) {
@@ -4805,13 +4805,13 @@ onBeforeUnmount(() => {
               <!-- 2. Inline Selected Phoneme Duration (retime) + Local Audition -->
               <div v-if="selectedA1Entry" class="param-sec">
                 <div class="param-sec-title">
-                  <span>音素编辑 · 「{{ selectedA1Entry.syl.text }}」 /{{ selectedA1Entry.seg.ipa }}/</span>
+                  <span>音素编辑 · 「{{ selectedA1Entry.syl.text }}」 [{{ selectedA1Entry.seg.ipa }}]</span>
                   <span class="mono tree-tag">{{ phonemeRoleLabel(selectedA1Entry.seg.role) }}</span>
                 </div>
                 <div class="ss-a1-seg-meta mono">
                   <span>{{ selectedA1Entry.seg.voiced ? '浊音' : '清音' }}</span>
                   <span>{{ formatTimecode(selectedA1Entry.seg.start_smp) }}–{{ formatTimecode(selectedA1Entry.seg.end_smp) }}</span>
-                  <span v-if="selectedA1Entry.seg.stop_timing" class="ss-stop-badge">塞音刚性 ≥11 ms</span>
+                  <span v-if="selectedA1Entry.seg.stop_timing" class="ss-stop-badge">塞音刚性下限 ≥11 ms</span>
                 </div>
                 <button
                   type="button"
@@ -4839,7 +4839,7 @@ onBeforeUnmount(() => {
               <!-- 3. Voice source and recorded VoQS anchors (scoped per vocal phrase/track) -->
               <div class="param-sec">
                 <div class="param-sec-title">
-                  <span>声源与发声类型{{ isScopedNonMainPhrase ? '（独立片段）' : '' }}</span>
+                  <span>声源与发声态{{ isScopedNonMainPhrase ? '（独立片段）' : '' }}</span>
                   <span class="mono muted">{{ scopedPhonationAnchors.length }} 锚点</span>
                 </div>
                 <CompactSlider
@@ -5440,8 +5440,8 @@ onBeforeUnmount(() => {
                       type="button"
                       :class="{ active: tractViewConfig.headMode === 'none' }"
                       :aria-pressed="tractViewConfig.headMode === 'none'"
-                      @click="commitTractViewConfig({ headMode: 'none' }, '切换为半张脸声道')"
-                    >半张脸声道</button>
+                      @click="commitTractViewConfig({ headMode: 'none' }, '切换为矢状面声道剖面')"
+                    >矢状面声道</button>
                     <button
                       type="button"
                       :class="{ active: tractViewConfig.headMode === 'head' }"

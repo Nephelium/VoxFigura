@@ -1,6 +1,6 @@
 # VoxFigura 全栈技术与开源复现指南
 
-> 覆盖 **VoxFigura · IPA · Glottis · Vocal Tract** 整库开源架构与 **VoxFigura Core** 全系自研模型：**Vox2Tract**（声道反演 `-Large/-Lite/-PR`）、**Tract2Vox**（真人声道声码器 `-Large/-Lite`）、**IPA2Tract**（协同动腔规划 `-Lite`）、**Vox2Spk**（轻量音色编码器 `-Lite`）、训练代理 **Tract2Feat-Proxy / Tract2Area-Proxy** 与一代 22 维历史基线，以及完整数据工程、可打包应用模块和研发全程踩坑实录。官方命名规范总览参阅 [CODING_STANDARDS.md §1](./CODING_STANDARDS.md)。
+> 覆盖 **VoxFigura · IPA · Glottis · Vocal Tract** 整库开源架构与 **VoxFigura Core** 全系自研模型：**Vox2Tract**（声道反演 `-Large/-Lite/-PR`）、**Tract2Vox**（真人声道声码器 `-Large/-Lite`）、**IPA2Tract**（协同构音轨迹规划 `-Lite`）、**Vox2Spk**（轻量音色编码器 `-Lite`）、训练代理 **Tract2Feat-Proxy / Tract2Area-Proxy** 与一代 22 维历史基线，以及完整数据工程、可打包应用模块和研发全程踩坑实录。官方命名规范总览参阅 [CODING_STANDARDS.md §1](./CODING_STANDARDS.md)。
 
 ---
 
@@ -13,7 +13,7 @@
 1. **第一代 M22 基线体系（Legacy）**：采用 22 维控制契约（17 维独立声道 + 3 维核心声门参数 + 肺压 `PR` 0 到 8000 dPa + 基频 `F0` 60 到 450 Hz）与单层 WavLM 第 24 层感知反馈，完成 90 小时合成语料与 300 小时流式自然语料闭环验证（**Vox2Tract-M22-Legacy** `MotorEncoder`），并蒸馏出首版 7.02M 参数浏览器端反演器（**Vox2Tract-M22-Lite-Legacy** `BrowserLightInverter`）。
 2. **第二代 M27 全原生双分支大模型体系（`runs/m27_v1/`）**：将物理控制扩展至完整 JD2 27 维全发声态契约（新增上声门缘 `XT`、后裂隙 `CA`、上下相位滞后 `LAG`、脉冲形状 `PS`、周期抖动 `FL` 与幅度微扰 `SHIM`），肺压扩展至 0 到 16000 dPa、基频扩展至 40 到 600 Hz，引入显式 3 维音质前端 `VoiceQualityFrontend50Hz`、双层声学代理 **Tract2Feat-Proxy** (`AcousticDecoder27`)、肺压子编码器 **Vox2Tract-PR** (`PressureEncoder27`)、声道/声门解耦双分支大模型 **Vox2Tract-Large**（旧称 Stage 4，历史；`DualBranchMotor27`），并通过带 180 小时合成物理真值锚定的自然与表现性语料两段微调，最终以 14.36M 参数的多说话人 `GlottisAwareSourceModule` 神经声码器 **Tract2Vox-Large**（旧称 Stage 5，历史；`ConditionalHiFiGenerator27` / `nsf_glottis_v3`）闭环。
 3. **零 WavLM 端侧轻量三件套（`-Lite` Trio）**：彻底摆脱 1.2 GB `wavlm-large` 与 380 MB `wavlm-base-plus-sv` 运行时依赖，分别蒸馏 7.64M 反演器 **Vox2Tract-Lite** (`BrowserLightM27Inverter`)、2.90M ECAPA-TDNN 声纹编码器 **Vox2Spk-Lite** (`BrowserLightSpeakerEncoder`) 与 3.72M 紧凑版神经声码器 **Tract2Vox-Lite** (`ConditionalHiFiGenerator27` `ch=256`)，形成可运行于 CPU 与浏览器的零底座端到端闭环（其中 **Tract2Vox-Lite** 在本指南原始记录节点处于 `24,000 / 65,000` 步，本仓现已接入正式导出 ONNX 权重）。
-4. **协同动腔规划小模型 IPA2Tract-Lite**（简称 **IPA2Tract**，旧称 `KF2Tract27`（历史））：以纯 NumPy / C 级零阶保持 IIR 异步三阶目标逼近模型（qTA）无滞后物理轨迹为骨架，叠加 4.23M 参数的零初始化双残差网络 `KeyframeTractModel27` 与冻结 50 管截面积代理 **Tract2Area-Proxy** (`TubeAreaProxy27`)，实现 111 维条件到 50 Hz 物理声道轨迹的轻量协同预测，并通过 USC-TIMIT 真实人类 EMA 电磁构音仪传感器检验。
+4. **协同构音轨迹规划小模型 IPA2Tract-Lite**（简称 **IPA2Tract**，旧称 `KF2Tract27`（历史））：以纯 NumPy / C 级零阶保持 IIR 异步三阶目标逼近模型（qTA）无滞后物理轨迹为骨架，叠加 4.23M 参数的零初始化双残差网络 `KeyframeTractModel27` 与冻结 50 管截面积代理 **Tract2Area-Proxy** (`TubeAreaProxy27`)，实现 111 维条件到 50 Hz 物理声道轨迹的轻量协同预测，并通过 USC-TIMIT 真实人类 EMA 电磁构音仪传感器检验。
 5. **可独立打包模块（`m27_tract_studio/` 与 `m27_voice_morph/`）**：将前端降噪、**Vox2Tract-Large** 轨迹重构、正中矢状面与解剖声带渲染、时变发声态调制与基于 **Tract2Vox-Large** 的双人多器官对齐移植封装为标准 `pip` 可安装 Python 包、CORS REST 服务及共享 CSS 令牌的一键换肤 Web 组件。
 
 ```mermaid
@@ -134,10 +134,10 @@ $$
 | 16 | `TS3` | `-1.0` | `1.0` | `-1.0 ~ 1.0` | 舌侧缘高度 3 |
 | 17 | `F0` | `40.0` Hz | `600.0` Hz | `60 ~ 450` Hz | 基频（推理与自然语音由 SwiftF0 给定，不在 Motor 中预测） |
 | 18 | `PR` | `0.0` dPa | `16000.0` dPa | `0 ~ 8000` dPa | 声门下肺压（Stage 1 `PressureEncoder27` 预测） |
-| 19 | `XB` | `-0.05` cm | `0.30` cm | `0.0 ~ 0.26` | 声带下缘静止位移（紧嗓负值，气声正值） |
+| 19 | `XB` | `-0.05` cm | `0.30` cm | `0.0 ~ 0.26` | 声带下缘静止位移（紧声负值，气声正值） |
 | 20 | `XT` | `-0.05` cm | `0.30` cm | 固定等于 `XB` | 声带上缘静止位移（控制聚合/发散角） |
 | 21 | `CA` | `-0.25` cm^2 | `0.25` cm^2 | `0.0 ~ 0.12` | 后软骨部裂隙面积（气声漏气与耳语主导参数） |
-| 22 | `LAG` | `0.0` rad | `3.1415` rad | 固定 `1.222044` | 上下缘黏膜波相位滞后（假声偏小，紧嗓/嘎裂偏大） |
+| 22 | `LAG` | `0.0` rad | `3.1415` rad | 固定 `1.222044` | 上下缘黏膜波相位滞后（假声偏小，紧声/嘎裂偏大） |
 | 23 | `RA` | `-1.0` | `1.0` | `0.0 ~ 1.0` | 相对声带振幅（<= 0 对应纯耳语/清音湍流无周期振动） |
 | 24 | `PS` | `-1.0` | `1.0` | 固定 `0.5` | 声门脉冲形状与开商特征（气声偏负，挤压偏正） |
 | 25 | `FL` | `0.0` | `100.0` | 固定 `0.0` | 基频周期性抖动/颤动幅度（Flutter/Jitter） |
@@ -176,7 +176,7 @@ $$
 
 | 数据集路径 | 规模与分片 | 生成引擎与配比机制 | 失败率与关键统计 |
 | :--- | :--- | :--- | :--- |
-| `data/states/states_jd2_r21.npz` | 459 个声道构形态（435 kB） | `build_states.py`：8000 随机探索多轮凸包剥离合并 JD2 元音 + 阻塞音 + 擦音 + 边音 + 近音 | `vowels(131), closures(124), fricatives(130), laterals(67), approximants(7)` |
+| `data/states/states_jd2_r21.npz` | 459 个声道构型（435 kB） | `build_states.py`：8000 随机探索多轮凸包剥离合并 JD2 元音 + 阻塞音 + 擦音 + 边音 + 近音 | `vowels(131), closures(124), fricatives(130), laterals(67), approximants(7)` |
 | `data/synth_100h/` | 853 分片，**85,300 条，90.16 小时**（10.34 GB） | `generate_synth.py`：16 进程采样 2.0 到 5.6 s 随机 CVCV/元音音节序列，M22 契约 | `attempts = 85,300`，`failed = 0`（0.00%） |
 | `data/synth_mc_extra/` | 14 分片（0.17 GB） | `expand_synth_corpus.py` 初期拓展验证碎片 | 仅供历史扩展脚本测试 |
 | `data/synth_full_glottis_180h/` | 3,411 分片，**170,550 条，179.89 小时**（20.94 GB） | `generate_synth_m27.py`（`workers=20, tube_hz=100, glottis=200Hz`）：临界阻尼三阶 qTA 滤波器分别驱动声道 ($\tau=15\text{ ms}$)、F0 ($\tau=20\text{ ms}$)、快速声门 ($6\text{ ms}$) 与慢速音质 ($18\text{ ms}$) | 共尝试 `174,844` 条，引擎异常处理剔除 `4,294` 条（`2.46%`）；8 发声模式全覆盖 |
@@ -209,7 +209,7 @@ $$
 ### 4.3 离线教师伪标签缓存与开源隐私合规边界
 
 1. **浏览器共享教师缓存 (`data/distill_m27_v1/`)**：由 `Vox2Tract-Large` 最佳教师模型提前推理生成的共享分片库，包含 120 个训练分片（`60,010` 条 / `63.61` 小时 / `7.48 GB` int16 音频 + fp16 M27 控制轨迹 + 512 维 WavLM-SV 嵌入）以及独立未见说话人验证集 `val_unseen_cache.npz`。一代 M22 蒸馏另有 `distill_full_v1/`（60 分片 / `30,000` 条 / `34.46` 小时 / `3.94 GB`）。
-2. **KF 数据池 (`data/kf_dataset/`)**：含 9 个子库（`aishell3` 16,000、`esd_libri` 9,100、`expressive` 4,000、`expresso_vocalset` 15,228、`gtsinger_phon` 23,885、`ong_iong` 11,975、`timit` 6,300、`webedit` 4,781、`usctimit_ema` 276，共 91,545 条带对齐文件索引）以及热插拔原型表 `canonical_ipa_poses.json`（72 个国际音标全球中位数标准构形）。
+2. **KF 数据池 (`data/kf_dataset/`)**：含 9 个子库（`aishell3` 16,000、`esd_libri` 9,100、`expressive` 4,000、`expresso_vocalset` 15,228、`gtsinger_phon` 23,885、`ong_iong` 11,975、`timit` 6,300、`webedit` 4,781、`usctimit_ema` 276，共 91,545 条带对齐文件索引）以及热插拔原型表 `canonical_ipa_poses.json`（72 个国际音标全球中位数标准构型）。
 3. **开源合规声明**：仓库对外开源仅包含训练/推理/评估/界面源码、配置、合成脚本以及自建可控物理数据集配方与导出权重。上述公开第三方语料需复现者依据原数据集许可协议自行下载。工程内部分可选本地中文辅助子集（如早期单音节拼串增强、`ong_iong`、本地录音增广分片 `webedit`）属于可选项，外部复现可直接仅使用纯公开语料组合，或以标准公开普通话 MFA 对齐语音替代，且代码中 `include_voiceover=False` 严格确保私有录音不混入开源分发模型权重的数据配比。
 
 ---
@@ -262,7 +262,7 @@ flowchart LR
 
 ### 6.2 `Tract2Feat-Proxy`（双层声学代理：`AcousticDecoder27` / `Tract2FeatProxy`）
 
-- **动机与设计**：单靠 WavLM 第 24 层特征主要响应音位类别而对气声漏气、紧嗓频谱倾斜与微扰迟钝。因此声学代理解码器升级隐层宽度至 256，使用 8 层 `ConformerBlock(256, 4 heads, k=31)` 并行驱动两个 1024 维预测头：`head_l24` 与 `head_l6`（可训练参数 `14,882,304`，含缓冲 `14,890,504`，导出 `models/Vox2Tract-Large/tract2feat_proxy.pt` 体积 `56.88 MB`）。由于 WavLM 第 6 层原方差极高，目标由 `normalize_wavlm_l6_target` 先按帧特征维执行无参 LayerNorm 再乘 `0.25`，与第 24 层标准差齐平。
+- **动机与设计**：单靠 WavLM 第 24 层特征主要响应音位类别而对气声漏气、紧声频谱倾斜与微扰迟钝。因此声学代理解码器升级隐层宽度至 256，使用 8 层 `ConformerBlock(256, 4 heads, k=31)` 并行驱动两个 1024 维预测头：`head_l24` 与 `head_l6`（可训练参数 `14,882,304`，含缓冲 `14,890,504`，导出 `models/Vox2Tract-Large/tract2feat_proxy.pt` 体积 `56.88 MB`）。由于 WavLM 第 6 层原方差极高，目标由 `normalize_wavlm_l6_target` 先按帧特征维执行无参 LayerNorm 再乘 `0.25`，与第 24 层标准差齐平。
 - **训练配置与成绩**：以 180h M27 + 90h M22（总计 270h）共训练 50,000 步，`lr = 1.5e-4`，损失为 $\mathcal{L}_{W24} + 0.35 \mathcal{L}_{W6}$（`l6_weight = 0.35`）。第 43,500 步取得最优 **`best_val = 0.018199`**（`val_cos24 = 0.8809`, `val_cos6 = 0.8408`；第 50,000 步收尾 `val_cos24 = 0.8806`, `val_cos6 = 0.8411`）。
 
 ### 6.3 合成预训与声门单分支消融：`DualBranchMotor27`
@@ -317,7 +317,7 @@ $$
 | 低学习率精调末点 @ 32,000 步 (`latest.pt`) | `0.71958` | **`0.8912`** | **`0.7931`** | `0.8852` | `0.03605` |
 
 - **CPU 端到端 8 句权威试听（`runs/m27_v1/audition/manifest.json`，#26500 `Vox2Tract-Large` 反演 + #29000 `Tract2Vox-Large` 声码器）**：
-  - 全部 8 条（含中文四声连读、KeSpeech、LibriSpeech 与气声/紧嗓/嘎裂/假声/五态连续渐变）VTL 48 kHz 物理重合成平均 `L24 Cos = 0.8707`、`L6 Cos = 0.7735`；`Tract2Vox-Large` 神经重合成平均 **`L24 Cos = 0.8620`、`L6 Cos = 0.7571`、`Spk Cos = 0.8758`**（自然英语单句 `en_test_01` 经 `Tract2Vox-Large` 达 `L24 = 0.9348`, `Spk = 0.9127`；自然中文句 `zh_mandarin_01` 达 `L24 = 0.8976`, `Spk = 0.9140`）。
+  - 全部 8 条（含中文四声连读、KeSpeech、LibriSpeech 与气声/紧声/嘎裂/假声/五态连续渐变）VTL 48 kHz 物理重合成平均 `L24 Cos = 0.8707`、`L6 Cos = 0.7735`；`Tract2Vox-Large` 神经重合成平均 **`L24 Cos = 0.8620`、`L6 Cos = 0.7571`、`Spk Cos = 0.8758`**（自然英语单句 `en_test_01` 经 `Tract2Vox-Large` 达 `L24 = 0.9348`, `Spk = 0.9127`；自然中文句 `zh_mandarin_01` 达 `L24 = 0.8976`, `Spk = 0.9140`）。
 
 ---
 
@@ -354,7 +354,7 @@ $$
 
 ---
 
-## 第 8 章 协同动腔规划小模型：`IPA2Tract-Lite`（`IPA2Tract`）
+## 第 8 章 协同构音轨迹规划小模型：`IPA2Tract-Lite`（`IPA2Tract`）
 
 **IPA2Tract-Lite** 解决“给定国际音标序列与发声态标注，在不依赖重型语音生成的前提下，合成符合生理惯性、协同发音且不渗漏声门的 50 Hz 物理轨迹”。本仓对应的附加符号与构型审校及推理接口分别见 [IPA附加符号与构型审校.md](./IPA附加符号与构型审校.md) 与 [MODEL_INTERFACE_SPEC.md §4](./MODEL_INTERFACE_SPEC.md)。
 
@@ -376,7 +376,7 @@ $$
 ### 8.3 四重科学验证结果 (`runs/kf2tract_v1/eval/eval_report.json`)
 
 1. **脏上下文零泄漏验证 (`dirty_context_invariance`)**：在音段 `/b/` 被屏蔽舌体通道内故意注入极值 `/i/` 或 `/a/` 舌位后预测 `/ba/` 与 `/bu/`，基线与神经网络轨迹最大绝对差异 **`max_abs_diff = 0.0`**（`zero_leakage_passed = true`）。
-2. **多发声态渐变 (`phonation_morph`)**：模态 `/a/` -> 假声 `/u/` -> 嘎裂 `/i/` 连续渐变准确复现对应声门动力学变化（模态均值 `RA = 0.834`、假声相位滞后 `LAG = 0.369`、嘎裂振幅微扰均值 `SHIM = 71.61`）。
+2. **多发声态渐变 (`phonation_morph`)**：常态浊声 `/a/` -> 假声 `/u/` -> 嘎裂 `/i/` 连续渐变准确复现对应声门动力学变化（常态浊声均值 `RA = 0.834`、假声相位滞后 `LAG = 0.369`、嘎裂振幅微扰均值 `SHIM = 71.61`）。
 3. **VCV 协同发音对比 (`vcv_comparison`)**：在 `/aba, abu, uba, ubu/` 双唇闭塞段期间正确保持双唇闭合（`LD_min` 达 `-0.23 ~ -0.334`），且在闭合期内成功产生跨辅音舌体预移动（`/abu/` 闭塞始末 `TCX` 移动 `+0.136`，`/uba/` 移动 `-0.190`，方向与人类同构且比基线更自然）。
 4. **USC-TIMIT 真实人类 EMA 传感器物理验证（20 个未见测试文件）**：下唇开口 `LD_vs_LipAperture PCC = 0.6956`、舌尖前后 `TTX_vs_TTx = 0.6743`、舌体高低 `TCY_vs_TDy = 0.5958`、舌尖高低 `TTY_vs_TTy = 0.5159`、舌体前后 `TCX_vs_TDx = 0.3583`、下颌 `JA_vs_JAWy = 0.3335`、唇突 `LP_vs_ULx = 0.3035`。
 
@@ -532,7 +532,7 @@ powershell -ExecutionPolicy Bypass -File .\run_expand_k2_v2.ps1
   3. 凌晨连夜跑脚本时遇到过两次因版本迭代引发的签名异常（详载于 `logs/browser_m27_overnight.log` 第 100 行与 `logs/train_kf.log` 第 25 至 57 行）：一次是 `save_checkpoint` 参数需强制关键字传参导致第 2,500 步首轮验证保存报错；另一次是 `prepare_kf_dataset.py` 传入 3D `w25[:, 6]` 给期望 4D `w25` 的 `normalize_wavlm_l6_target` 引发 `IndexError`。均为正式脚本加装启动前冒烟干跑校验敲响警钟。
 
 ### 坑 12：极低方差静态发音片段引发的皮尔逊相关（PCC）指标失真
-- **现象**：在 `runs/browser_m27_stage4/eval/eval_summary.json` 中，5 态连续渐变长元音 `/a/` 测试样本（`vq_morph5`）实际 R21 声学表现优异（学生 `L24 Cos = 0.8643`, `L6 = 0.8429`, `glottis8_pcc = 0.9535`, `pr_pcc = 0.9586`），但它的 **`tract17_pcc` 仅记录为 `0.1638`**！紧嗓/气声的 `pr_pcc` 甚至出现 `-0.2209`。
+- **现象**：在 `runs/browser_m27_stage4/eval/eval_summary.json` 中，5 态连续渐变长元音 `/a/` 测试样本（`vq_morph5`）实际 R21 声学表现优异（学生 `L24 Cos = 0.8643`, `L6 = 0.8429`, `glottis8_pcc = 0.9535`, `pr_pcc = 0.9586`），但它的 **`tract17_pcc` 仅记录为 `0.1638`**！紧声/气声的 `pr_pcc` 甚至出现 `-0.2209`。
 - **根因**：对于全程保持固定元音 `/a/` 或稳定连续持阻肺压的静态测试片断，教师侧 17 维声道或 `PR` 自身真实随时间波动的方差微乎其微（几乎为一条平滑水平直线），微小框架级噪声就会把中心化计算的分母与分子拉偏，导致相关性系数失灵。
 - **应对**：评估静止或准静止长持续音片段时，绝不能只凭单一帧间线性相关系数下结论，必须联合观察**物理 RMSE、R21 重合成声学余弦相似度 (`L24` / `L6`) 以及听感检验**。
 
@@ -567,7 +567,7 @@ powershell -ExecutionPolicy Bypass -File .\run_expand_k2_v2.ps1
 - **通过 GitHub Releases / HuggingFace 分发的统一命名目录（`models/`，总计约 260 MB，全部剥离优化器）**：
   - 大模型（`models/Vox2Tract-Large/` & `models/Tract2Vox-Large/`）：`vox2tract_large.pt` (`86.50 MB`)、`vox2tract_pr.pt` (`12.28 MB`)、`tract2feat_proxy.pt` (`56.88 MB`)、`tract2vox_large.pt` (`54.87 MB`)
   - 端侧三件套（`models/Vox2Tract-Lite/`、`models/Vox2Spk-Lite/`、`models/Tract2Vox-Lite/`）：`vox2tract_lite_{fp16,int8}.pt` (`14.75 / 7.56 MB`)、`vox2spk_lite_{fp16,int8}.pt` (`5.68 / 2.91 MB`)，以及在研暂存快照 `tract2vox_lite_wip_step15000_{fp16,int8}.pt` (`7.16 / 3.66 MB`，待 65k 训练完毕升级为正式版)
-  - 协同动腔规划（`models/IPA2Tract-Lite/`）：`ipa2tract_lite_{fp16,int8}.pt` (`8.12 / 4.17 MB`)、`tract2area_proxy.pt` (`0.88 MB`) 与 `canonical_ipa_poses.json`
+  - 协同构音轨迹规划（`models/IPA2Tract-Lite/`）：`ipa2tract_lite_{fp16,int8}.pt` (`8.12 / 4.17 MB`)、`tract2area_proxy.pt` (`0.88 MB`) 与 `canonical_ipa_poses.json`
   - 全量校验清单一并附于 `models/manifest.json`（含 SHA-256 与逐模型架构元信息），代码侧通过 `tt3.model_registry.resolve_model_path()` 按官方名自动解析。
 - **明确 `.gitignore` 排除**：`.venv/`、`cache/`、`logs/`、所有 `*/latest.pt` 与历史 `ckpt_step*.pt`、`data/synth_*`、`data/distill_*`、`data/emotion_*`、`data/singing_*`、所有第三方原始压缩归档及用户测试音频输出。
 

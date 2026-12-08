@@ -900,7 +900,7 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     self._send_json(503, {"ok": False, "error": {"code": "model_unavailable", "hint": "所选合成路径的本地权重或引擎不可用（IPA2Tract-Lite、Tract2Vox-Lite 或 VTL）"}})
                     return
                 if mode == "physical" and res.get("ok"):
-                    res.update(synth_mode="physical", device_effective="cpu", source_badge="VTL 2.4 物理声管")
+                    res.update(synth_mode="physical", device_effective="cpu", source_badge="VTL 2.4 物理声道")
                     if payload.get("return_control_track") and predicted_rows is not None and "m27_control_50hz_pa" not in res:
                         res["m27_control_50hz_pa"] = [
                             [float(v) / 10.0 if ci == 18 else float(v) for ci, v in enumerate(row)]

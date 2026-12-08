@@ -30,7 +30,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     "Vox2Tract-Large": ModelSpec(
         official_name="Vox2Tract-Large",
         zh_name="声道反演 · 旗舰大模型",
-        tagline="听声见腔：真实语音 → 27 维声道与发声态反演",
+        tagline="语音反演：真实语音 → 27 维声道与发声态反演",
         family="Vox2Tract",
         tier="Large",
         status="verified",
@@ -69,7 +69,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     "Tract2Vox-Large": ModelSpec(
         official_name="Tract2Vox-Large",
         zh_name="真人声道声码器 / 神经赋声 · 旗舰大模型",
-        tagline="以腔发声：27 维声道轨迹 + 参考音色 → 真人语音重合成",
+        tagline="神经声码器：27 维声道轨迹 + 参考音色 → 真人语音重合成",
         family="Tract2Vox",
         tier="Large",
         status="verified",
@@ -108,7 +108,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     "Vox2Tract-Lite": ModelSpec(
         official_name="Vox2Tract-Lite",
         zh_name="声道反演 · 零底座极轻端侧版",
-        tagline="听声见腔（轻量端侧 / 纯 CPU / 浏览器级，零 WavLM）",
+        tagline="声道反演（轻量端侧 / 纯 CPU / 浏览器级，零 WavLM）",
         family="Vox2Tract",
         tier="Lite",
         status="verified",
@@ -142,7 +142,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     "Tract2Vox-Lite": ModelSpec(
         official_name="Tract2Vox-Lite",
         zh_name="真人声道声码器 / 神经赋声 · 零底座极轻端侧版",
-        tagline="以腔发声（轻量端侧，保留完整 Glottis-NSF v3）",
+        tagline="神经声码器（轻量端侧，保留完整 Glottis-NSF v3）",
         family="Tract2Vox",
         tier="Lite",
         status="verified",
@@ -158,8 +158,8 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     ),
     "IPA2Tract-Lite": ModelSpec(
         official_name="IPA2Tract-Lite",
-        zh_name="协同动腔规划 · 端侧残差模型",
-        tagline="由标生腔：音标关键帧 → 自然协同的 27 维运动轨迹",
+        zh_name="协同构音轨迹规划 · 端侧残差模型",
+        tagline="构音规划：音标关键帧 → 自然协同的 27 维运动轨迹",
         family="IPA2Tract",
         tier="Lite",
         status="verified",
@@ -177,7 +177,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     "Text2Prosody-Lite": ModelSpec(
         official_name="Text2Prosody-Lite",
         zh_name="中英混排自然韵律预测 · 端侧轻量版",
-        tagline="由文生韵：中/英/混排音标序列 → 自然音素时长、相对半音 F0 曲线与停顿",
+        tagline="韵律预测：中/英/混排音标序列 → 自然音素时长、相对半音 F0 曲线与停顿",
         family="Text2Prosody",
         tier="Lite",
         status="verified",
@@ -194,7 +194,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     "Vox2Align-Lite": ModelSpec(
         official_name="Vox2Align-Lite",
         zh_name="声道同步双语对齐与静音门控 · 零底座 v2 正式版",
-        tagline="听声标音：高频 80-Mel+Δ+ΔΔ + 可选 27 维声道先验 → 413 合法拼音/英语音节对齐 + UntPhesoca 宽式 IPA + 静音防乱动 Mask",
+        tagline="音素对齐：高频 80-Mel+Δ+ΔΔ + 可选 27 维声道先验 → 413 合法拼音/英语音节对齐 + UntPhesoca 宽式 IPA + 静音防乱动 Mask",
         family="Vox2Align",
         tier="Lite",
         status="verified",
@@ -212,7 +212,7 @@ MODEL_REGISTRY: Dict[str, ModelSpec] = {
     ),
     "Tract2Area-Proxy": ModelSpec(
         official_name="Tract2Area-Proxy",
-        zh_name="声管截面积物理代理 · 微型守卫",
+        zh_name="声道截面积物理代理 · 微型守卫",
         tagline="17 维声道 → R21 50 管 6 区最小截面积可微代理",
         family="Proxy",
         tier="Proxy",

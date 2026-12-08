@@ -615,7 +615,7 @@ const stagePayload = computed(() =>
 
 function formatStageVocalNotice(note: string): string {
   if (note.includes('重新演一遍') || note.includes('默认女声')) return note;
-  return `${note}；连上本机声学引擎后点右上角「重新演一遍」即可加入默认女声真唱。`;
+  return `${note}；连上本机声学引擎后点右上角「重新演一遍」即可加入默认女声神经歌唱合成。`;
 }
 
 const stageBeatGrid = computed<StageBeatGrid | null>(() => {
@@ -1566,8 +1566,8 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
         </div>
         <TechChart
           :title="mixerChartTab === 'gate'
-            ? '真实语音浊音保护与实际生效调制曲线'
-            : `${mixerPayload.regimes.length} 档代表发声类型声源参数对比`"
+            ? '清浊音门控保护与实际生效调制曲线'
+            : `${mixerPayload.regimes.length} 档代表发声态声源参数对比`"
           :subtitle="mixerChartTab === 'gate'
             ? '自动识别清辅音与句中停顿并降低调制强度，避免送气音失真'
             : '点击上方任意发声卡片，即时试听同一真人诗句的发声变换'"

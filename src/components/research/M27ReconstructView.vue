@@ -345,7 +345,7 @@ const livePhonationOptions = computed<SelectOption<string>[]>(() => {
     } else if (isMixerPresetExperimental(preset)) {
       experimental.push(formatLivePhonationOption(preset, '扩展 VoQS（实验）'));
     } else {
-      core.push(formatLivePhonationOption(preset, '核心发声类型'));
+      core.push(formatLivePhonationOption(preset, '核心发声态'));
     }
   }
   return [
@@ -802,13 +802,13 @@ function buildParamLanes(
     {
       id: 'pr',
       group: 'glottis',
-      name: '肺压',
+      name: '声门下压',
       unitLabel: 'Pa',
       topTick: `${maxPR}`,
       botTick: '0',
-      hint: `声门下肺压真实刻度 (0..${maxPR} Pa)`,
+      hint: `声门下压真实刻度 (0..${maxPR} Pa)`,
       series: [
-        { label: '肺压', col: 20, colorToken: 'violet', min: 0, max: maxPR, dec: 0, unit: 'Pa', fillToken: 'violet-bg', fallback: 0 },
+        { label: '声门下压', col: 20, colorToken: 'violet', min: 0, max: maxPR, dec: 0, unit: 'Pa', fillToken: 'violet-bg', fallback: 0 },
       ],
     },
     {
@@ -3468,7 +3468,7 @@ const m27SendItems = computed<SendAudioMenuItem[]>(() => {
       icon: 'sliders',
       dividerBefore: true,
       disabled: noAudio,
-      title: '将当前音频与对齐文本/边界送入发声调音台进行发声类型调制',
+      title: '将当前音频与对齐文本/边界送入发声调音台进行发声态调制',
     },
     {
       id: 'mixerA',
@@ -4087,13 +4087,13 @@ onBeforeUnmount(() => {
             </div>
             <div v-if="!staticWebRealtime" class="live-rt-field">
               <div class="live-rt-field-head">
-                <span>发声类型</span>
+                <span>发声态</span>
                 <small class="muted">{{ activeLivePhonationPreset ? '复用发声调音台' : '保持原声' }}</small>
               </div>
               <CustomSelect
                 size="xs"
-                aria-label="实时发声类型"
-                placeholder="选择发声类型"
+                aria-label="实时发声态"
+                placeholder="选择发声态"
                 :min-menu-width="230"
                 :disabled="liveStarting"
                 :model-value="livePhonationPresetId"
@@ -4101,7 +4101,7 @@ onBeforeUnmount(() => {
                 @update:model-value="selectLivePhonationPreset"
               />
             </div>
-            <small v-else class="live-rt-desc muted">网页实时合成保持原声发声类型。</small>
+            <small v-else class="live-rt-desc muted">网页实时合成保持原声发声态。</small>
             <template v-if="!staticWebRealtime && activeLivePhonationPreset">
               <small class="live-rt-desc muted">{{ activeLivePhonationPreset.desc }}</small>
               <CompactSlider
@@ -4130,7 +4130,7 @@ onBeforeUnmount(() => {
               <label
                 v-if="livePhonationHasF0Option"
                 class="live-rt-check"
-                title="开启后同步按所选发声类型的典型音域平移基频（如假声抬高、嘎裂压低）"
+                title="开启后同步按所选发声态的典型音域平移基频（如假声抬高、嘎裂压低）"
               >
                 <input v-model="livePhonationF0Coupling" type="checkbox" :disabled="liveStarting" />
                 <span>同步音域基频联动</span>

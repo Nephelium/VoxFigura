@@ -436,7 +436,7 @@ def apply_preset_phonation_morph(
 
     preset = preset_dict or BUILTIN_PHONATION_PRESETS.get(config.preset_id)
     if preset is None:
-        raise KeyError(f"未知发声类型预设: {config.preset_id}")
+        raise KeyError(f"未知发声态预设: {config.preset_id}")
 
     src9 = np.asarray(preset["source9_phys"], dtype=np.float32)
     target_pr = float(src9[0])

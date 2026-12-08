@@ -20,7 +20,7 @@ export const CURATED_ZHIHU_SHOWCASE: ZhihuHit[] = [
   },
   {
     id: 'curated:voqs-phonation',
-    title: '常态声、假声、气声、嘎裂声与喉位升降：VoQS 发声态标记实战示例',
+    title: '常态浊声、假声、气声、嘎裂声与喉位升降：VoQS 发声态标记实战示例',
     author: 'VoxFigura 精选导读',
     voteupCount: null,
     type: 'answer',
@@ -28,9 +28,9 @@ export const CURATED_ZHIHU_SHOWCASE: ZhihuHit[] = [
     url: 'https://www.zhihu.com/question/355684712',
     summary: [
       'VoQS（Voice Quality Symbols）使用花括号作用域标注连续语流中的发声态（phonation）与喉部高度变化。点按下方整句按钮，VoxFigura 会切分各段作用域、预测自然韵律时长并在声门参数空间平滑插值：',
-      '一、单元音发声态对比：左键点按常态发声（modal voice）元音 [a]，右键对比气声（breathy voice）元音 [a̤]（声门后部软骨间裂隙未完全闭合，伴随非周期湍流噪声）或嘎裂声（creaky voice）元音 [a̰]（声带内收偏紧而纵向张力较低，基频骤降，常伴随闭合相延长与周期不规则或次谐波成分）。',
-      '二、英语连续语流发声态切换：点击 [ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹʷi W}]，听辨常态发声、假声（falsetto）与无周期耳语声（whispery voice）的连续衔接；也可对比声门开闭连续统两侧的发声态切换 [ˈmoʊdəl ˈvɔɪs, {V̤ ˈbɹʷɛθi ˈvɔɪs V̤}, {C ˈkɹʷiːki ˈvɔɪs C}]。',
-      '三、喉位升降与汉语发声态组合：喉部抬升与下降会改变声道有效长度，使各阶共振峰整体上移或下移，可点击对比 [{L̝ ˈɹʷeɪzd ˈlæɹʷɪŋks L̝}, {L̞ ˈloʊə˞d ˈlæɹʷɪŋks L̞}]；汉语声调短句同样支持 VoQS 标记，例如紧嗓、中度气声（2 级）与嘎裂声的依次切换 [{V͈ ma⁵⁵ V͈}.{2V̤ ma⁵⁵ 2V̤}.{C ma⁵⁵ C}]。',
+      '一、单元音发声态对比：左键点按常态浊声（modal voice）元音 [a]，右键对比气声（breathy voice）元音 [a̤]（声门后部软骨间裂隙未完全闭合，伴随非周期湍流噪声）或嘎裂声（creaky voice）元音 [a̰]（声带内收偏紧而纵向张力较低，基频骤降，常伴随闭合相延长与周期不规则或次谐波成分）。',
+      '二、英语连续语流发声态切换：点击 [ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹʷi W}]，听辨常态浊声、假声（falsetto）与无周期耳语声（whispery voice）的连续衔接；也可对比声门开闭连续统两侧的发声态切换 [ˈmoʊdəl ˈvɔɪs, {V̤ ˈbɹʷɛθi ˈvɔɪs V̤}, {C ˈkɹʷiːki ˈvɔɪs C}]。',
+      '三、喉位升降与汉语发声态组合：喉部抬升与下降会改变声道有效长度，使各阶共振峰整体上移或下移，可点击对比 [{L̝ ˈɹʷeɪzd ˈlæɹʷɪŋks L̝}, {L̞ ˈloʊə˞d ˈlæɹʷɪŋks L̞}]；汉语声调短句同样支持 VoQS 标记，例如紧声、中度气声（2 级）与嘎裂声的依次切换 [{V͈ ma⁵⁵ V͈}.{2V̤ ma⁵⁵ 2V̤}.{C ma⁵⁵ C}]。',
     ].join('\n\n'),
   },
   {

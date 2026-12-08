@@ -81,7 +81,7 @@ def validate_pack(engine,value):
             'stop_release' in pose
             and item.get('stop_release', {}).get('params') != pose['stop_release']['params']
         ):
-            raise ValueError('构型包的爆破释放构形参数超出模型范围')
+            raise ValueError('构型包的爆破释放构型参数超出模型范围')
         symbols.add(symbol);pose['name']=symbol;pose.pop('id',None);pose.pop('frame_id',None);result.append(pose)
     output=dict(format=FORMAT,version=9 if legacy else 3,title=title.strip(),speaker=speaker,
                 speaker_sha256=value['speaker_sha256'],geometry_method=method,

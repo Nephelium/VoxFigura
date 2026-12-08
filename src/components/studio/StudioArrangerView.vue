@@ -3506,7 +3506,7 @@ const ARRANGER_PHONATION_OPTIONS: ReadonlyArray<{
   short: string;
   voqs: string;
 }> = [
-  { id: 'modal', label: '常态', short: '', voqs: 'V' },
+  { id: 'modal', label: '常态浊声', short: '', voqs: 'V' },
   { id: 'breathy', label: '气声', short: '气', voqs: 'V̤' },
   { id: 'voiceless', label: '清化', short: '清', voqs: 'V̥' },
   { id: 'pressed', label: '紧声', short: '紧', voqs: 'V͈' },
@@ -3516,7 +3516,7 @@ const ARRANGER_PHONATION_OPTIONS: ReadonlyArray<{
 
 const LARYNX_PRESETS: ReadonlyArray<{ label: string; value: number }> = [
   { label: '喉位偏低', value: -0.6 },
-  { label: '常态', value: 0 },
+  { label: '常态喉位', value: 0 },
   { label: '喉位偏高', value: 0.6 },
 ];
 
@@ -3547,10 +3547,10 @@ const activeRowPhonationOutOfRange = computed<string | null>(() => {
   const hz = activeRowMedianHz.value;
   if (!row?.phonation || row.phonation === 'modal') return null;
   if (row.phonation === 'falsetto' && !isArrangerPhonationAllowed('falsetto', hz)) {
-    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 低于假声推荐音域（≥ ${ARRANGER_FALSETTO_MIN_HZ} Hz / B3），合成时将暂按常态发声`;
+    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 低于假声推荐音域（≥ ${ARRANGER_FALSETTO_MIN_HZ} Hz / B3），合成时将暂按常态浊声`;
   }
   if (row.phonation === 'creaky' && !isArrangerPhonationAllowed('creaky', hz)) {
-    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 高于嘎裂推荐音域（≤ ${ARRANGER_CREAKY_MAX_HZ} Hz / B2），合成时将暂按常态发声`;
+    return `当前音高 ${hz ? hz.toFixed(0) + ' Hz' : '--'} 高于嘎裂推荐音域（≤ ${ARRANGER_CREAKY_MAX_HZ} Hz / B2），合成时将暂按常态浊声`;
   }
   return null;
 });
@@ -3576,7 +3576,7 @@ function phonationOptionTitle(mode: ArrangerPhonationMode): string {
 function setRowPhonation(row: LyricRow, mode: ArrangerPhonationMode) {
   if (active.value.locked) return;
   if (!isArrangerPhonationAllowed(mode, activeRowMedianHz.value)) return;
-  editArranger('调整单字发声类型', () => {
+  editArranger('调整单字发声态', () => {
     row.phonation = mode === 'modal' ? undefined : mode;
     if (mode !== 'modal' && row.phonationBlend === undefined) {
       row.phonationBlend = 80;
@@ -3611,7 +3611,7 @@ function setRowLarynxHeight(row: LyricRow, cm: number) {
 
 function resetRowPhonation(row: LyricRow) {
   if (active.value.locked || !hasCustomArrangerPhonation(row)) return;
-  editArranger('恢复单字常态发声', () => {
+  editArranger('恢复单字常态浊声', () => {
     row.phonation = undefined;
     row.phonationBlend = undefined;
     row.larynxHeightCm = undefined;
@@ -5225,7 +5225,7 @@ const arrangerSendItems = computed<SendAudioMenuItem[]>(() => {
       icon: 'sliders',
       dividerBefore: true,
       disabled: noNotes,
-      title: '将当前轨道音频送入发声调音台进行发声类型调制',
+      title: '将当前轨道音频送入发声调音台进行发声态调制',
     },
     {
       id: 'mixerA',
@@ -5936,7 +5936,7 @@ onBeforeUnmount(() => {
                 class="btn xs dict-trigger"
                 :class="{ active: dictMenuOpen }"
                 :aria-expanded="dictMenuOpen"
-                title="多语种词典设置与个人发音字典偏好"
+                title="多语种词典设置与个人发音词典偏好"
                 @click="toggleDictMenu"
               >
                 <IconSvg name="book" :size="12" />
@@ -6080,7 +6080,7 @@ onBeforeUnmount(() => {
                     />
                   </th>
                   <th>单字简谱 ({{ activeNotationMeta.shortLabel }})</th>
-                  <th class="col-lex" title="存入个人发音字典">词典</th>
+                  <th class="col-lex" title="存入个人发音词典">词典</th>
                 </tr>
               </thead>
               <tbody>
@@ -6667,7 +6667,7 @@ onBeforeUnmount(() => {
             <template v-if="activeRow && !activeRow.instrumental">
               <div class="expression-fields">
                 <CompactSlider
-                  label="单字颤音"
+                  label="单字揉音（Vibrato）"
                   :model-value="Math.round(sliderVal('vib-' + activeRow.id, activeRow.vibratoCents ?? active.vibratoCents ?? 25))"
                   :min="0"
                   :max="100"
@@ -6676,7 +6676,7 @@ onBeforeUnmount(() => {
                   :default-value="active.vibratoCents ?? 25"
                   unit="音分"
                   @update:model-value="previewSlider('vib-' + activeRow.id, $event)"
-                  @change="commitSlider('vib-' + activeRow.id, $event, (v) => updateVoiceControl(activeRow!, 'vibratoCents', v, '调整单字颤音'))"
+                  @change="commitSlider('vib-' + activeRow.id, $event, (v) => updateVoiceControl(activeRow!, 'vibratoCents', v, '调整单字揉音'))"
                 />
                 <CompactSlider
                   label="单字渐弱"
@@ -6703,8 +6703,8 @@ onBeforeUnmount(() => {
                   v-if="activeRow.vibratoCents !== undefined"
                   type="button"
                   class="btn xs"
-                  @click="updateVoiceControl(activeRow, 'vibratoCents', undefined, '恢复单字颤音')"
-                >颤音随整段</button>
+                  @click="updateVoiceControl(activeRow, 'vibratoCents', undefined, '恢复单字揉音')"
+                >揉音随整段</button>
                 <button
                   v-if="inspectedNote"
                   type="button"
@@ -6716,7 +6716,7 @@ onBeforeUnmount(() => {
                 <summary>整段人声表情</summary>
                 <div class="expression-fields">
                   <CompactSlider
-                    label="整段颤音"
+                    label="整段揉音（Vibrato）"
                     :model-value="Math.round(sliderVal('pvib-' + active.id, active.vibratoCents ?? 25))"
                     :min="0"
                     :max="100"
@@ -6725,10 +6725,10 @@ onBeforeUnmount(() => {
                     :default-value="25"
                     unit="音分"
                     @update:model-value="previewSlider('pvib-' + active.id, $event)"
-                    @change="commitSlider('pvib-' + active.id, $event, (v) => updateVoiceControl(active, 'vibratoCents', v, '调整整段颤音'))"
+                    @change="commitSlider('pvib-' + active.id, $event, (v) => updateVoiceControl(active, 'vibratoCents', v, '调整整段揉音'))"
                   />
                   <CompactSlider
-                    label="基频微扰"
+                    label="基频低频微颤（Flutter）"
                     :model-value="Math.round(sliderVal('flut-' + active.id, active.flutter ?? 0))"
                     :min="0"
                     :max="100"
@@ -6737,7 +6737,7 @@ onBeforeUnmount(() => {
                     :default-value="0"
                     unit="%"
                     @update:model-value="previewSlider('flut-' + active.id, $event)"
-                    @change="commitSlider('flut-' + active.id, $event, (v) => updateVoiceControl(active, 'flutter', v, '调整基频微扰'))"
+                    @change="commitSlider('flut-' + active.id, $event, (v) => updateVoiceControl(active, 'flutter', v, '调整基频低频微颤'))"
                   />
                   <CompactSlider
                     label="振幅微扰"
@@ -6766,7 +6766,7 @@ onBeforeUnmount(() => {
           ref="phonationPopup"
           class="voice-popup phonation-popup"
           role="region"
-          aria-label="单字发声类型微调"
+          aria-label="单字发声态微调"
           :style="{ left: phonationPopupPosition.left, top: phonationPopupPosition.top, '--voice-popup-arrow': phonationPopupPosition.arrow }"
         >
           <header class="voice-popup-header">
@@ -6780,8 +6780,8 @@ onBeforeUnmount(() => {
             </button>
           </header>
           <div class="voice-popup-body" :inert="active.locked">
-            <div class="phonation-section-label">发声类型</div>
-            <div class="phonation-mode-grid" role="group" aria-label="单字发声类型">
+            <div class="phonation-section-label">发声态</div>
+            <div class="phonation-mode-grid" role="group" aria-label="单字发声态">
               <button
                 v-for="opt in ARRANGER_PHONATION_OPTIONS"
                 :key="opt.id"
@@ -6853,7 +6853,7 @@ onBeforeUnmount(() => {
                 type="button"
                 class="btn xs"
                 @click="resetRowPhonation(activeRow)"
-              >恢复常态</button>
+              >恢复常态浊声</button>
             </div>
           </div>
         </section>
@@ -7232,7 +7232,7 @@ onBeforeUnmount(() => {
                     <th>#</th>
                     <th>音符</th>
                     <th>填入词</th>
-                    <th>窄式 IPA</th>
+                    <th>严式 IPA</th>
                   </tr>
                 </thead>
                 <tbody>

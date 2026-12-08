@@ -229,7 +229,7 @@ def render_inversion(engine, request, cancel):
     if not len(path) == len(pitch) == (count + 319) // 320 or not 1 <= len(poses) <= len(path):
         raise ValueError('反演轨迹与音频长度不符')
     if any(type(index) is not int or not -1 <= index < len(poses) for index in path):
-        raise ValueError('反演构形索引无效')
+        raise ValueError('反演构型索引无效')
     if not np.isfinite(pitch).all():
         raise ValueError('反演基频无效')
     power = request.get('power5ms')

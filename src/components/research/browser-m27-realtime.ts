@@ -137,7 +137,7 @@ export class BrowserM27Realtime {
     window: Float32Array, emitFrames: number, lookahead: number, opts: RealtimeOptions, signal?: AbortSignal,
   ): Promise<RealtimeStepPayload> {
     if (opts.phonationPreset && opts.phonationPreset !== 'none') {
-      throw new Error('网页实时合成暂未接入发声类型预设，请选择原声');
+      throw new Error('网页实时合成暂未接入发声态预设，请选择原声');
     }
     signal?.throwIfAborted();
     const started = performance.now();

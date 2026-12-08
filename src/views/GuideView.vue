@@ -40,7 +40,7 @@ const clearingCache = ref(false);
 
 const VOQS_QUICK_AUDIO: GuideAudioSampleGroup = {
   id: 'appendix-voqs-listen',
-  title: '点一下，听清嘎裂、常态与气声的差别',
+  title: '点一下，听清嘎裂声、常态浊声与气声的差别',
   subtitle: '同一段音色下的三档发声对比，先听出区别，再用下方的大括号写法控制',
   allowAlternate: true,
   clips: [
@@ -358,7 +358,7 @@ onMounted(() => {
                   </button>
                   <button type="button" class="btn guide-flow-node" @click="selectSection('mod-dialect')">
                     <IconSvg name="dialect" :size="14" />
-                    <span>改读音/方言 → 发音字典管理</span>
+                    <span>改读音/方言 → 发音词典管理</span>
                   </button>
                 </div>
                 <div class="guide-flow-arrow" aria-hidden="true">→</div>
@@ -468,7 +468,7 @@ onMounted(() => {
               <GuideAudioPlayground :group="VOQS_QUICK_AUDIO" />
               <div class="voqs-grid-box selectable">
                 <div class="param-sec-title">
-                  <span>14 种发声类型速查（点卡片直接复制括号用法）</span>
+                  <span>14 种发声态速查（点卡片直接复制括号用法）</span>
                   <span class="muted">前加 1 轻度 / 2 默认 / 3 强烈</span>
                 </div>
                 <div class="voqs-badge-grid">

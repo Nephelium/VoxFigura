@@ -2093,7 +2093,7 @@ function removeSelectedPhonationAnchor(): void {
   const nextList = store.phonationAnchors.value.filter((a) => a.id !== id);
   const res = store.executeCommand({
     type: 'phonation.set_anchors',
-    label: '删除发声类型锚点',
+    label: '删除发声态锚点',
     payload: { anchors: nextList },
   });
   if (res.ok) store.selectedPhonationAnchorId.value = nextList[0]?.id ?? null;
@@ -2188,7 +2188,7 @@ function startPhonDrag(anchor: PhonationAnchor, e: PointerEvent): void {
     const updated = [...store.phonationAnchors.value.filter((a) => a.id !== anchor.id && a.t_smp !== draftT), draft];
     store.executeCommand({
       type: 'phonation.set_anchors',
-      label: `移动发声类型锚点至 ${voqsAnchorLabel(draft)}`,
+      label: `移动发声态锚点至 ${voqsAnchorLabel(draft)}`,
       payload: { anchors: updated },
     });
   };
@@ -3504,8 +3504,8 @@ onBeforeUnmount(() => {
       </div>
 
       <div class="rt-tb-right">
-        <button type="button" class="btn xs rt-phon-editor-button" title="近全屏选择发声类型并编辑锚点"
-          aria-haspopup="dialog" @click="phonEditorOpen = true">放大发声类型</button>
+        <button type="button" class="btn xs rt-phon-editor-button" title="近全屏选择发声态并编辑锚点"
+          aria-haspopup="dialog" @click="phonEditorOpen = true">放大发声态</button>
         <button type="button" class="btn xs" title="试听选中音段或框选时间区间" @click="playSelection">
           <IconSvg name="play" :size="11" />
           <span>试听选区</span>
@@ -3706,12 +3706,12 @@ onBeforeUnmount(() => {
         <div class="rt-hdr-row rt-hdr-phon" :style="{ height: `${effPhonHeight}px` }">
           <div class="rt-hdr-top">
             <button type="button" class="rt-hdr-name rt-hdr-toggle" :aria-expanded="phonExpanded"
-              @click="toggleSpecialTrack('phon')">发声类型 <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
+              @click="toggleSpecialTrack('phon')">发声态 <span aria-hidden="true">{{ phonExpanded ? '▾' : '▸' }}</span></button>
             <div class="rt-pills">
               <button
                 type="button"
                 class="btn xs"
-                title="在播放头新增发声类型锚点"
+                title="在播放头新增发声态锚点"
                 @click="addPhonationAnchorAt(store.playheadSmp.value)"
               >
                 + 加点

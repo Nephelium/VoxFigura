@@ -62,7 +62,7 @@
 ## 2. 声道反演、引导对齐与转写
 
 ### 2.1 来源与零 PyTorch 懒加载隔离
-- Core 1.0.0 M33 内置 `engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx`（M33 Student XL 33 维声道声门反演）与独立 252 严式窄标抗房噪对齐权重 `engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx`（`v3_robust`，105.72 h 严格窄标精训 + 50/50 非对称长静音彩色房噪增广，伴生词表 `vox2align_m33_vocab.json`，推理侧由 `engine/onnx_guided_alignment.py` 执行中/英/日/韩 4 语种同位音类 LogSumExp 发射与纯帧后验单调 Viterbi 解码），两者均为纯 ONNX Runtime 推理。 [入包锁文件](../scripts/portable/inputs.lock.json)
+- Core 1.0.0 M33 内置 `engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx`（M33 Student XL 33 维声道声门反演）与独立 252 音标集严式抗室内噪声对齐权重 `engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx`（`v3_robust`，105.72 h 严式 IPA 精训 + 50/50 非对称长静音彩色室内混响噪声增广，伴生词表 `vox2align_m33_vocab.json`，推理侧由 `engine/onnx_guided_alignment.py` 执行中/英/日/韩 4 语种同位音类 LogSumExp 发射与纯帧后验单调 Viterbi 解码），两者均为纯 ONNX Runtime 推理。 [入包锁文件](../scripts/portable/inputs.lock.json)
 - 声学前端：`engine/onnx_frontends.py` 提供纯 NumPy/SciPy 的 50 Hz log-Mel 特征计算（`165` 维声学特征 + `4` 维音高特征，逐句归一化与发声态线索）+ `SwiftF0` ONNX（`46.875..2093.75 Hz`）+ `WideF0` 外延。超过 `9.6 s` 的音频经 `plan_silence_chunks` 按静音分块，推理后拼接结果。
 - **懒加载与热插拔隔离**：全部 9 个活跃模型槽位由 `engine/model_registry_runtime.py`（`LocalModelManager`）统一按需创建和释放 `onnxruntime.InferenceSession`；首次调用 `/vtl/*`（未触发神经模块）不加载 ONNX 会话；`engine/m33_onnx_runtime.py` 复用 `LOCAL_MODEL_MANAGER` 会话池。卸载中的模型被调用时返回 `503` `{ "ok": false, "error": { "code": "model_unloaded", "model": "...", "hint": "..." } }`。
 
@@ -94,8 +94,8 @@
   - 输入：`m33_norm: (B, T, 33)`（20 维 R21 声道 + 13 维 G2019 声源）、`f0_hz: (B, T)`、`voiced: (B, T)`、`spk_emb: (B, 512)`、`exc_log_mag: (B, 513, stft_frames)`，配合 `GlottisNSF24kV5` 在前端生成 24 kHz 谐波激发信号，经过 Conformer-320 + FiLM 调制。
   - 合成核心：100 Hz 复数谐波 Vocos 枝 + 因果纯时域最小相位 FIR 噪源滤波器（`fir_len=384`），彻底消除 STFT 相位水声与静音停顿底噪。
   - **宽域高基频（`> 600 Hz`，支持至 `3200 Hz`）、中高基频防沙哑守卫（`330–600 Hz`）与极低嘎裂音色保持（`< 80 Hz`）（v1.0.1，桌面 Python 与浏览器纯网页 Worker 同步实现）**：
-    - `80..360 Hz` 常规语音区间严格走单程原生快路径（零额外 ONNX 前向，与历史基线逐比特一致）；`> 360 Hz`（`360–430 Hz` 平滑过渡）在纯净模态有声帧（`ASP_G <= 0.32`、`DP <= 0.25`、`voiced > 0.35`）上，利用声门激励谱 `exc_log_mag` 局部峰谷落差，零额外推理地压制 V5 `log_mag` 中 `> 550 Hz` 宽阔泛音空谷的非谐波漏噪（所有谐波峰及其展宽主瓣、清辅音及显式气声/耳语/嘎裂均原样保留），并同步覆盖 `<= 600 Hz` 单程与 `> 600 Hz` 宽域两条分支。
-    - `> 600 Hz` 区间采用 `600–690 Hz` 零频率失配平滑过渡：通过 `240 Hz` 模态声门探测（完整保留目标声道几何与说话人向量）反卷积提取宽带神经声道包络，配合带宽受限 `Glottis-NSF`、花腔女高音 `F1` 共振峰调谐、按高音岛独立的相干对齐与稀疏谐波漏噪抑制（完整保留清辅音及显式 VoQS 气声/耳语 `ASP_G > 0.42 & CA > 0.045`），合成清晰稳定的 `600–3200 Hz` 高音。
+    - `80..360 Hz` 常规语音区间严格走单程原生快路径（零额外 ONNX 前向，与历史基线逐比特一致）；`> 360 Hz`（`360–430 Hz` 平滑过渡）在纯净常态浊声有声帧（`ASP_G <= 0.32`、`DP <= 0.25`、`voiced > 0.35`）上，利用声门激励谱 `exc_log_mag` 局部峰谷落差，零额外推理地压制 V5 `log_mag` 中 `> 550 Hz` 宽阔泛音空谷的非谐波漏噪（所有谐波峰及其展宽主瓣、清辅音及显式气声/耳语/嘎裂均原样保留），并同步覆盖 `<= 600 Hz` 单程与 `> 600 Hz` 宽域两条分支。
+    - `> 600 Hz` 区间采用 `600–690 Hz` 零频率失配平滑过渡：通过 `240 Hz` 常态浊声声门探测（完整保留目标声道几何与说话人向量）反卷积提取宽带神经声道包络，配合带宽受限 `Glottis-NSF`、花腔女高音 `F1` 共振峰调谐、按高音岛独立的相干对齐与稀疏谐波漏噪抑制（完整保留清辅音及显式 VoQS 气声/耳语 `ASP_G > 0.42 & CA > 0.045`），合成清晰稳定的 `600–3200 Hz` 高音。
     - `< 80 Hz` 极低嘎裂区在 `160 Hz` 中性基频下探测说话人共振峰包络，仅对 `> 650 Hz` 高次共振峰（F2/F3/F4）施加平滑锚定，在极低频嘎裂下保持女声/男声原有声道音色且不削弱低频冲击感。
   - 输出：原生 `24000 Hz` 音频（`/vtl/synthesize` 交付 `48000 Hz`，`audio_gain` 支持 `"original"` 与 `"peak"`，`voice_morph_bridge.py` 统一将旧别名归一至 `"original"`）。
 
@@ -105,14 +105,14 @@
 
 ---
 
-## 4. `IPA2Tract-Lite` 与 `Tract2Area-Proxy`（协同动腔规划，已就绪）
+## 4. `IPA2Tract-Lite` 与 `Tract2Area-Proxy`（协同构音轨迹规划，已就绪）
 
 ### 4.1 架构与物理护栏对齐
 - 模型权重（ONNX）：`models/IPA2Tract-Lite/ipa2tract_lite.onnx`（配套 `canonical_m33_poses_narrow.json` 与 `ref_dynamic_m33_bank.json`）与 `models/IPA2Tract-Lite/tract2area_proxy.onnx`。
 - **输入与输出张量（M33 v4 现行主契约）**：
-  - `cond_108: (B, T, 108)` float32 @ 50 Hz（含 33 维掩码目标、33 维器官锁、对数 `f0_norm`、显式 5 维相位含 `is_sil`、4 维塞音/塞擦音子相位阻塞事件、32 维窄标 IPA 构音特征等）。
+  - `cond_108: (B, T, 108)` float32 @ 50 Hz（含 33 维掩码目标、33 维器官锁、对数 `f0_norm`、显式 5 维相位含 `is_sil`、4 维塞音/塞擦音子相位阻塞事件、32 维严式 IPA 构音特征等）。
   - `x_base_33: (B, T, 33)` float32（3 阶临界阻尼 qTA 异步基线）与 `pin_mask_33: (B, T, 33)` float32 → 输出 `m33_norm: (B, T, 33)`。
-  - **高基频未锁定常态声源守卫（`engine/keyframe_lite.py`，桌面与浏览器 Pyodide 同源）**：`<= 330 Hz` 常规语音、清音帧、显式 VoQS / 发声态锁与实录锚点保持单程快路径逐比特不变；未锁定常态有声帧高于 `330 Hz` 时（`330–390 Hz` 余弦平滑过渡），仅将声源维 `20..32` 锚定至 `200 Hz` 模态参考前向，完整保留高音自然声道几何 `0..19`，消除高音歌唱中的气声假声漂移。
+  - **高基频未锁定常态浊声声源守卫（`engine/keyframe_lite.py`，桌面与浏览器 Pyodide 同源）**：`<= 330 Hz` 常规语音、清音帧、显式 VoQS / 发声态锁与实录锚点保持单程快路径逐比特不变；未锁定常态浊声有声帧高于 `330 Hz` 时（`330–390 Hz` 余弦平滑过渡），仅将声源维 `20..32` 锚定至 `200 Hz` 常态浊声参考前向，完整保留高音自然声道几何 `0..19`，消除高音歌唱中的气声假声漂移。
   - 兼容外置历史 Batch-2 权重时，运行时自动探测 111/121 维条件输入回退路径。
 - **`Tract2Area-Proxy` v2**：输入 `tract20_norm: (B, T, 20)`，输出 `area_cm2: (B, T, 6)`（6 区最小截面积）与 `areas50_cm2: (B, T, 50)`（50 管截面积）。
 - **链路 B 调用约定与兼容路由**：`/vtl/synthesize`（开启 `predict_articulation`）和 `POST /models/ipa-default-poses` 使用同一 `PoseBank`。采用当前 IPA 构型的片段通过 `pose_source: "custom"` 和 `articulation_spans[].pose_target_19` 传入编辑器保存的 19 维目标。引擎在音段中心对主要发音器官应用余弦过渡，对塞音优先使用实录闭塞及释放相位，并用 `Tract2Area-Proxy` 检查局部收窄。模型默认值和显式编辑分别沿用默认相位目标及手动约束。`GET /models/kf2tract`（探测权重就绪）与 `POST /models/kf2tract`（使用历史字段名 `cond_111`，接受 111 或 121 维条件帧，返回协同构音和 `Tract2Area-Proxy` 截面积结果）均为 **`IPA2Tract-Lite` 的历史兼容路由名**。
@@ -165,7 +165,7 @@
 
 - **本地桌面与 Python 引擎**：使用 9 槽位 Core 1.0.0 M33 全量套件（`Vox2Tract-Lite` M33 Student XL、`Vox2Align-Lite v2` 252 严式对齐、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz、`Vox2Spk-Lite` v3.1、`IPA2Tract-Lite` v4、`Text2Prosody-Lite` v3、`Tract2Area-Proxy` v2、`DPDFNet`、`SwiftF0`），并搭载 v1.0.1 `330–600 Hz` 中高基频防沙哑守卫、`600–3200 Hz` 宽域高基频带限合成与 `< 80 Hz` 极低嘎裂音色保持路径。
 - **静态网页版（`__APP_STATIC_WEB__`）**：在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的**同源 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型**，通过 `src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步运行中高基频防沙哑守卫及 V5-Hybrid-TD-FIR 24 kHz 宽域高低基频路径（由 `tests/browser-m33-dsp-parity.test.ts` 跨端对齐守卫），且具备纯浏览器 GIF/MP4 发音卡编码器（`src/components/phonetic-card/card/browser-card-encoder.ts`）。
-- **已验证合成基线保持**：`IPA2Tract-Lite` 32D 窄标特征配套 `canonical_m33_poses_narrow.json`、`Text2Prosody-Lite` 无标调 `[IPA]` 韵律直通、`speechRegisterRatio` 在 `applyVoqsRegister` 之前执行一次性中位基频比例平移、`isAutomaticProsodyPin` 同时识别单句与多句前缀 `s<n>_prosody`，以及所有入口显式透传 `ipaPoseSource` 与 `voiceAutoGain`。
+- **已验证合成基线保持**：`IPA2Tract-Lite` 32D 严式特征配套 `canonical_m33_poses_narrow.json`、`Text2Prosody-Lite` 无标调 `[IPA]` 韵律直通、`speechRegisterRatio` 在 `applyVoqsRegister` 之前执行一次性中位基频比例平移、`isAutomaticProsodyPin` 同时识别单句与多句前缀 `s<n>_prosody`，以及所有入口显式透传 `ipaPoseSource` 与 `voiceAutoGain`。
 
 ---
 
@@ -203,7 +203,7 @@
    - 发声调音台内置预设现行冻结为 14 档（已移除 `diplophonia`，严禁无故恢复）；`whisper` 预设默认保持 `is_voiceless_target = False`（基于浊音门控保护原有清辅音爆破/擦音不被耳语噪声覆写），`breathy` 保持低张力松弛闭合（负 `SKEW`、高 `H1-A3` 倾斜）以与 `whispery` 的清透后声门耳语摩擦明显区分（桌面 `engine/m33_voice_morph.py` 与浏览器 `src/data/browser-voice-mixer.ts` 同步）。
    - 更新 `engine/m33_voqs_presets.json` 后必须跑自动声学指标矩阵核对：确认 `pressed` 与 `modal` 有清晰频谱倾斜区分、`breathy` 比 `whispery` 更柔和温暖、`whisper` 保留清辅音瞬态清晰度、`falsetto` 高频柔和不尖刺、`creaky_falsetto` 保持高 `REG` 与次谐波、`creaky` 6–8 kHz 无白噪抬头。
 10. **宽域高低基频与中高基频防沙哑运行时跨端同步守卫**：
-    - 凡修改 `IPA2Tract-Lite` `> 330 Hz` 未锁定常态模态声源锚定（`330–390 Hz` 过渡）、`Tract2Vox-Lite V5` `> 360 Hz` 纯净模态泛音空谷漏噪压制（`360–430 Hz` 过渡）、`> 600 Hz` 宽域高音或 `< 80 Hz` 极低嘎裂共振峰锚定，必须同步更新 Python（`engine/keyframe_lite.py`、`engine/m33_onnx_runtime.py`）与浏览器侧（`src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts`、`src/data/browser-vocoder.worker.ts`），确保 `80..330 Hz` 常规朗读与显式 VoQS 锁零改动，并通过 `engine/tests/test_wideband_f0_synthesis.py` 与 `tests/browser-m33-dsp-parity.test.ts` 跨端对齐断言。
+    - 凡修改 `IPA2Tract-Lite` `> 330 Hz` 未锁定常态浊声声源锚定（`330–390 Hz` 过渡）、`Tract2Vox-Lite V5` `> 360 Hz` 纯净常态浊声泛音空谷漏噪压制（`360–430 Hz` 过渡）、`> 600 Hz` 宽域高音或 `< 80 Hz` 极低嘎裂共振峰锚定，必须同步更新 Python（`engine/keyframe_lite.py`、`engine/m33_onnx_runtime.py`）与浏览器侧（`src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts`、`src/data/browser-vocoder.worker.ts`），确保 `80..330 Hz` 常规朗读与显式 VoQS 锁零改动，并通过 `engine/tests/test_wideband_f0_synthesis.py` 与 `tests/browser-m33-dsp-parity.test.ts` 跨端对齐断言。
 
 ### 7.3 推理端联调与发包前强制量化验收
 11. **不得只看训练 `val_mel` 或静态单测就上线模型**：

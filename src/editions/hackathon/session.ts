@@ -55,7 +55,7 @@ const DEFAULT_HOSTED_ZHIHU_QUOTA: HostedZhihuQuotaState = {
 };
 
 export const exploreKanshanMood = ref<KanshanMood>('idle');
-export const exploreKanshanText = ref('拖动声道控制点或底部过渡条，观察构形形变与模型共振峰位移。');
+export const exploreKanshanText = ref('拖动声道控制点或底部过渡条，观察构型形变与模型共振峰位移。');
 
 export const oauthStatus = ref<ZhihuOAuthStatus | null>(null);
 export const oauthChecked = ref(false);

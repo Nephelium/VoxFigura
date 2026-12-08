@@ -56,8 +56,8 @@ export const SPLITTER_GROUPS: readonly SplitterGroupSpec[] = [
   },
   {
     id: 'ipa-continuum-dialect',
-    title: '音标表、连续统与发音字典',
-    desc: '国际音标表、连续统和发音字典分栏的默认尺寸',
+    title: '音标表、连续统与发音词典',
+    desc: '国际音标表、连续统和发音词典分栏的默认尺寸',
     items: [
       { storageKey: 'ipaMain', label: '国际音标表主区占比', min: 36, max: 74, factoryDefault: 70, unit: '%' },
       { storageKey: 'research-continuum', label: '连续统侧栏宽度', min: 232, max: 520, factoryDefault: 276, unit: 'px' },

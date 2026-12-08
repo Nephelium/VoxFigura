@@ -72,7 +72,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "PROJ-PHONETICTOOLBOX-V3",
     "title": "PhoneticToolbox v3（语音学工具箱与国际音标 Plus 基础架构）",
-    "modules": ["工作台与基础架构", "国际音标表 Plus", "发音字典管理"],
+    "modules": ["工作台与基础架构", "国际音标表 Plus", "发音词典管理"],
     "importance": 99,
     "acknowledgement_group": "software",
     "authors": "井立文",
@@ -125,7 +125,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
       "paper": "https://www.isca-archive.org/interspeech_2021/xu21j_interspeech.html"
     },
     "citation": "XU A, VAN NIEKERK D, GERAZOV B, et al. Model-Based Exploration of Linking Between Vowel Articulatory Space and Acoustic Space[C]//Interspeech 2021. 2021: 3191–3195. DOI: 10.21437/Interspeech.2021-1422.",
-    "reference_note": "研究对照。作者用模拟退火拟合英语元音，每个元音迭代 1,000 次。工作台采用候选构形匹配。"
+    "reference_note": "研究对照。作者用模拟退火拟合英语元音，每个元音迭代 1,000 次。工作台采用候选构型匹配。"
   },
   {
     "id": "REF-TENSORTRACT3",
@@ -146,7 +146,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "DATA-CMUDICT",
     "title": "The Carnegie Mellon University Pronouncing Dictionary (CMUdict)",
-    "modules": ["发音字典管理", "语音合成", "编曲"],
+    "modules": ["发音词典管理", "语音合成", "编曲"],
     "importance": 76,
     "acknowledgement_group": "software",
     "authors": "Carnegie Mellon University Speech Group；CMUdict contributors",
@@ -819,7 +819,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-LEE-ZEE-2003",
     "title": "Standard Chinese (Beijing)",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 68,
     "acknowledgement_group": "academic",
     "authors": "Wai-Sum Lee；Eric Zee",
@@ -833,7 +833,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-HU-1995",
     "title": "现代汉语: 重订本",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 48.5,
     "acknowledgement_group": "academic",
     "authors": "胡裕树（主编）",
@@ -847,7 +847,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-HUANG-LIAO-2012",
     "title": "现代汉语: 上册",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 50,
     "acknowledgement_group": "academic",
     "authors": "黄伯荣；廖序东（主编）",
@@ -861,7 +861,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-QIAN-1990",
     "title": "现代汉语",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 46.5,
     "acknowledgement_group": "academic",
     "authors": "钱乃荣（主编）",
@@ -875,7 +875,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-WU-1992",
     "title": "现代汉语语音概要",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 44.5,
     "acknowledgement_group": "academic",
     "authors": "吴宗济（主编）；赵金铭、朱竹、刘骥（编写）",
@@ -889,7 +889,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-CHAO-1979",
     "title": "汉语口语语法",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 53,
     "acknowledgement_group": "academic",
     "authors": "赵元任；吕叔湘（译）",
@@ -904,7 +904,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-FANGYIN-2003",
     "title": "汉语方音字汇（第二版重排本）",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 52,
     "acknowledgement_group": "academic",
     "authors": "北京大学中国语言文学系语言学教研室（编）",
@@ -918,7 +918,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-UNTPHESOCA-2019",
     "title": "新老派普通话的宽严式记音（含儿化韵）",
-    "modules": ["发音字典管理", "语音合成"],
+    "modules": ["发音词典管理", "语音合成"],
     "importance": 69,
     "acknowledgement_group": "academic",
     "authors": "UntPhesoca",
@@ -932,7 +932,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-PINYIN-1958",
     "title": "汉语拼音方案",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 66.5,
     "acknowledgement_group": "academic",
     "authors": "全国人民代表大会",
@@ -977,7 +977,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "REF-READING-REPAIRS-2021",
     "title": "重編國語辭典修訂本（2021年版）及異體字字典",
-    "modules": ["发音字典管理"],
+    "modules": ["发音词典管理"],
     "importance": 54,
     "acknowledgement_group": "academic",
     "authors": "教育部",
@@ -1021,7 +1021,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "SRC-SWIFTF0",
     "title": "SwiftF0",
-    "modules": ["核心引擎与模型", "声道动态重建", "发音字典管理", "发声调音台"],
+    "modules": ["核心引擎与模型", "声道动态重建", "发音词典管理", "发声调音台"],
     "importance": 87.5,
     "acknowledgement_group": "software",
     "authors": "Lars Nieradzik",
@@ -1094,7 +1094,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "DATA-JAPANESE-MFA",
     "title": "Japanese MFA dictionary v3.0.0",
-    "modules": ["发音字典管理", "语音合成", "编曲"],
+    "modules": ["发音词典管理", "语音合成", "编曲"],
     "importance": 72,
     "acknowledgement_group": "software",
     "authors": "Michael McAuliffe and Morgan Sonderegger；Montreal Forced Aligner",
@@ -1110,7 +1110,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "DATA-JAPANESE-ACCENT",
     "title": "Open JTalk / NAIST-JDIC & UniDic 日语东京声调词典精简子集",
-    "modules": ["发音字典管理", "语音合成"],
+    "modules": ["发音词典管理", "语音合成"],
     "importance": 74,
     "acknowledgement_group": "software",
     "authors": "Nara Institute of Science and Technology (NAIST)；The UniDic Consortium；HTS Working Group (Nagoya Institute of Technology)",
@@ -1125,7 +1125,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   {
     "id": "DATA-CANTONESE-RIME",
     "title": "Rime Cantonese 粤语拼音词库精简子集 (jyut6ping3)",
-    "modules": ["编曲", "发音字典管理", "语音合成"],
+    "modules": ["编曲", "发音词典管理", "语音合成"],
     "importance": 73,
     "acknowledgement_group": "software",
     "authors": "粤语计算语言学基础建设组 (@CanCLID)；Rime Cantonese Contributors",
@@ -1136,12 +1136,12 @@ export const METHOD_REFERENCES: MethodReference[] = [
       "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/rime-cantonese-cc-by-4.0.txt`
     },
     "citation": "Cantonese Computational Linguistics Infrastructure Development Workgroup (@CanCLID). Rime Cantonese (jyut6ping3) Dictionary v2026.08.10[DS/OL]. 2026. https://github.com/rime/rime-cantonese.",
-    "reference_note": "仅取 CC BY 4.0 协议下的 jyut6ping3.chars.dict.yaml 与 jyut6ping3.words.dict.yaml（不包含 ODbL 的 jyut6ping3.maps），抽取单字频率排序粤拼与 31,952 条多音词消歧表并转为香港粤语窄式 IPA；源摘要与分片校验见 public/vocal-tract/assets/yue-jyutping-v1/manifest.json。"
+    "reference_note": "仅取 CC BY 4.0 协议下的 jyut6ping3.chars.dict.yaml 与 jyut6ping3.words.dict.yaml（不包含 ODbL 的 jyut6ping3.maps），抽取单字频率排序粤拼与 31,952 条多音词消歧表并转为香港粤语严式 IPA；源摘要与分片校验见 public/vocal-tract/assets/yue-jyutping-v1/manifest.json。"
   },
   {
     "id": "DATA-UNICODE-UNIHAN",
     "title": "Unicode Unihan Database (kCantonese 与简繁变体表)",
-    "modules": ["编曲", "发音字典管理", "语音合成"],
+    "modules": ["编曲", "发音词典管理", "语音合成"],
     "importance": 71,
     "acknowledgement_group": "software",
     "authors": "Unicode, Inc. (The Unicode Consortium)",

@@ -73,7 +73,7 @@ const voqsSnippets = [
   { label: '{W 耳语 W}', before: '{W ', after: ' W}', fallback: 'ˈwɪspəɹi', title: '插入 VoQS 耳语作用域' },
   { label: '{C 嘎裂 C}', before: '{C ', after: ' C}', fallback: 'ˈkɹiːki', title: '插入 VoQS 嘎裂作用域' },
   { label: '{2V̤ 气声 2V̤}', before: '{2V̤ ', after: ' 2V̤}', fallback: 'ˈbɹɛθi', title: '插入 VoQS 二度气声作用域' },
-  { label: '{V͈ 挤压 V͈}', before: '{V͈ ', after: ' V͈}', fallback: 'tʂaŋ⁵⁵', title: '插入 VoQS 挤压发声作用域' },
+  { label: '{V͈ 紧声 V͈}', before: '{V͈ ', after: ' V͈}', fallback: 'tʂaŋ⁵⁵', title: '插入 VoQS 紧声作用域' },
   { label: '{L̝ 喉上提 L̝}', before: '{L̝ ', after: ' L̝}', fallback: 'ˈɹeɪzd', title: '插入 VoQS 喉位上提作用域' },
   { label: '{L̞ 喉下降 L̞}', before: '{L̞ ', after: ' L̞}', fallback: 'ˈloʊə˞d', title: '插入 VoQS 喉位下降作用域' },
 ] as const;

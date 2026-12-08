@@ -596,7 +596,7 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
             errors.append(f"[{s}] 非法组合：喉塞音 [ʔ] 声门紧闭无气流，不能加鼻化(̃)")
             ignored.add("\u0303")
         elif is_plosive_or_affric:
-            errors.append(f"[{s}] 非法组合：爆发音/塞擦音 [{base}] 需要软腭紧闭蓄压，不能加鼻化(̃)（需鼻腔释放请改用鼻除阻 ⁿ）")
+            errors.append(f"[{s}] 非法组合：塞音/塞擦音 [{base}] 需要软腭紧闭蓄压，不能加鼻化(̃)（需鼻腔释放请改用鼻除阻 ⁿ）")
             ignored.add("\u0303")
         elif is_nasal:
             warnings.append(f"[{s}] 冗余提示：鼻音 [{base}] 本身软腭已打开，无需重复加鼻化(̃)")
@@ -639,11 +639,11 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
             ignored.add("ʼ")
 
     if "\u031d" in s and is_plosive_or_affric:
-        errors.append(f"[{s}] 非法组合：爆发音/塞擦音 [{base}] 已处于完全闭塞状态，无法再施加抬高/收紧(̝)")
+        errors.append(f"[{s}] 非法组合：塞音/塞擦音 [{base}] 已处于完全闭塞状态，无法再施加抬高/收紧(̝)")
         ignored.add("\u031d")
 
     if "\u031e" in s and is_plosive_or_affric:
-        errors.append(f"[{s}] 非法组合：爆发音/塞擦音 [{base}] 不能加降低(̞)（近音化请改用对应擦音加降低，如 β̞ / ð̞ / ɣ̞）")
+        errors.append(f"[{s}] 非法组合：塞音/塞擦音 [{base}] 不能加降低(̞)（近音化请改用对应擦音加降低，如 β̞ / ð̞ / ɣ̞）")
         ignored.add("\u031e")
 
     if ("\u0324" in s or "\u0330" in s) and not eff_voiced:
@@ -730,7 +730,7 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
     if has_voiceless and bool(info["is_sonorant"]) and kind == "consonant":
         warnings.append(f"[{s}] 声学提示：清化响音/清鼻音（如 m̥/n̥/l̥）当前以声门外展清化近似，精细气动摩擦特征建议后续单独录样标定")
     if (("ʼ" in s and "ʼ" not in ignored) or bool(info["is_non_pulmonic"])):
-        warnings.append(f"[{s}] 引擎边界：非肺部气流音（喷音/内爆音/吸气音）当前仅保留口腔构型参考，VTL 1D 肺部单向气流求解器尚不支持非肺部抽吸/喉推气流")
+        warnings.append(f"[{s}] 引擎边界：非肺部气流音（喷音/内爆音/啧音）当前仅保留口腔构型参考，VTL 1D 肺部单向气流求解器尚不支持非肺部抽吸/喉推气流")
     if "ʷ" in s and kind == "vowel":
         warnings.append(f"[{s}] 标写提示：元音圆唇化更规范的 IPA 写法为更圆唇(̹)，引擎仍按圆唇处理")
 

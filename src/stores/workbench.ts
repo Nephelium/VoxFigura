@@ -332,23 +332,23 @@ export const VTL_PARAM_META: ReadonlyArray<{
 }> = [
   { key: 'LP', label: '唇突 LP', min: -1, max: 1, step: 0.02, defaultVal: -0.013, core6: true },
   { key: 'LD', label: '唇开 LD', min: -2, max: 4, step: 0.02, defaultVal: 0.875, core6: true },
-  { key: 'JA', label: '下颌 JA', min: -7, max: 0, step: 0.05, defaultVal: -4.507, core6: true },
-  { key: 'TCX', label: '舌背 TCX', min: -3, max: 4, step: 0.05, defaultVal: 0.098, core6: true },
-  { key: 'TCY', label: '舌背 TCY', min: -3, max: 1, step: 0.05, defaultVal: -1.73, core6: true },
-  { key: 'VO', label: '鼻化 VO', min: -0.1, max: 1.5, step: 0.02, defaultVal: -0.1, core6: true },
-  { key: 'HX', label: '舌骨 HX', min: 0, max: 1, step: 0.02, defaultVal: 0.51 },
-  { key: 'HY', label: '喉高 HY', min: -6, max: -3.5, step: 0.05, defaultVal: -4.699 },
-  { key: 'JX', label: '下颌前移 JX', min: -0.5, max: 0, step: 0.02, defaultVal: -0.119 },
-  { key: 'VS', label: '软腭形状 VS', min: 0, max: 1, step: 0.02, defaultVal: 0.35 },
-  { key: 'TTX', label: '舌尖 TTX', min: 1.5, max: 7.5, step: 0.05, defaultVal: 4.753 },
-  { key: 'TTY', label: '舌尖 TTY', min: -3, max: 2.5, step: 0.05, defaultVal: -0.972 },
-  { key: 'TBX', label: '舌叶 TBX', min: -3, max: 6.5, step: 0.05, defaultVal: 2.621 },
-  { key: 'TBY', label: '舌叶 TBY', min: -3, max: 5, step: 0.05, defaultVal: -0.974 },
-  { key: 'TRX', label: '舌根 TRX', min: -4, max: 2, step: 0.05, defaultVal: -2.24 },
-  { key: 'TRY', label: '舌根 TRY', min: -6, max: 0, step: 0.05, defaultVal: -2.95 },
-  { key: 'TS1', label: '舌侧 TS1', min: 0, max: 1, step: 0.02, defaultVal: 0.3 },
-  { key: 'TS2', label: '舌侧 TS2', min: 0, max: 1, step: 0.02, defaultVal: 0.198 },
-  { key: 'TS3', label: '舌侧 TS3', min: -1, max: 1, step: 0.05, defaultVal: 0.28 },
+  { key: 'JA', label: '下颌开口 JA', min: -7, max: 0, step: 0.05, defaultVal: -4.507, core6: true },
+  { key: 'TCX', label: '舌体前后 TCX', min: -3, max: 4, step: 0.05, defaultVal: 0.098, core6: true },
+  { key: 'TCY', label: '舌体高低 TCY', min: -3, max: 1, step: 0.05, defaultVal: -1.73, core6: true },
+  { key: 'VO', label: '腭咽开口 VO', min: -0.1, max: 1.5, step: 0.02, defaultVal: -0.1, core6: true },
+  { key: 'HX', label: '舌骨前后 HX', min: 0, max: 1, step: 0.02, defaultVal: 0.51 },
+  { key: 'HY', label: '舌骨高度 HY', min: -6, max: -3.5, step: 0.05, defaultVal: -4.699 },
+  { key: 'JX', label: '下颌前伸 JX', min: -0.5, max: 0, step: 0.02, defaultVal: -0.119 },
+  { key: 'VS', label: '软腭形态 VS', min: 0, max: 1, step: 0.02, defaultVal: 0.35 },
+  { key: 'TTX', label: '舌尖前后 TTX', min: 1.5, max: 7.5, step: 0.05, defaultVal: 4.753 },
+  { key: 'TTY', label: '舌尖高低 TTY', min: -3, max: 2.5, step: 0.05, defaultVal: -0.972 },
+  { key: 'TBX', label: '舌叶前后 TBX', min: -3, max: 6.5, step: 0.05, defaultVal: 2.621 },
+  { key: 'TBY', label: '舌叶高低 TBY', min: -3, max: 5, step: 0.05, defaultVal: -0.974 },
+  { key: 'TRX', label: '舌根前后 TRX', min: -4, max: 2, step: 0.05, defaultVal: -2.24 },
+  { key: 'TRY', label: '舌根高低 TRY', min: -6, max: 0, step: 0.05, defaultVal: -2.95 },
+  { key: 'TS1', label: '舌后侧缘 TS1', min: 0, max: 1, step: 0.02, defaultVal: 0.3 },
+  { key: 'TS2', label: '舌中侧缘 TS2', min: 0, max: 1, step: 0.02, defaultVal: 0.198 },
+  { key: 'TS3', label: '舌尖侧缘 TS3', min: -1, max: 1, step: 0.05, defaultVal: 0.28 },
 ];
 
 export const VTL_PARAM_ORDER: readonly TractParamName[] = [
@@ -1584,17 +1584,17 @@ function createWorkbenchStore(): WorkbenchStore {
             error: {
               code: 'validation_error',
               field: 'anchors',
-              hint: '请输入发声类型锚点序列',
+              hint: '请输入发声态锚点序列',
             },
           };
         }
         const seenAnchorIds = new Set<string>();
         for (const a of anchors) {
           if (typeof a.id !== 'string' || !a.id.trim()) {
-            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: '发声类型锚点 id 不能为空' } };
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: '发声态锚点 id 不能为空' } };
           }
           if (seenAnchorIds.has(a.id)) {
-            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: `发声类型锚点 id 重复: ${a.id}` } };
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.id', value: a.id, hint: `发声态锚点 id 重复: ${a.id}` } };
           }
           seenAnchorIds.add(a.id);
           if (!(PHONATION_REGIMES as readonly string[]).includes(a.regime)) {
@@ -1605,14 +1605,14 @@ function createWorkbenchStore(): WorkbenchStore {
                 field: 'phonation.regime',
                 value: a.regime,
                 allowed: [...PHONATION_REGIMES],
-                hint: `未知的兼容发声类型 ${String(a.regime)}`,
+                hint: `未知的兼容发声态 ${String(a.regime)}`,
               },
             };
           }
           const tChk = assertInRange('anchors.t_smp', a.t_smp, 0, SAMPLE_RATE_HZ * 600, 'smp');
           if (!tChk.ok) return tChk;
           if (!Number.isInteger(a.t_smp)) {
-            return { ok: false, error: { code: 'validation_error', field: 'anchors.t_smp', value: a.t_smp, hint: '发声类型锚点时间 t_smp 须为非负整数采样点' } };
+            return { ok: false, error: { code: 'validation_error', field: 'anchors.t_smp', value: a.t_smp, hint: '发声态锚点时间 t_smp 须为非负整数采样点' } };
           }
           const bChk = assertInRange('anchors.blend', a.blend ?? 1, 0, 1, 'ratio');
           if (!bChk.ok) return bChk;
@@ -1641,11 +1641,11 @@ function createWorkbenchStore(): WorkbenchStore {
         const span = p.editSpan as { start_smp: number; end_smp: number; before: string; after: string; target: string } | undefined;
         if (span) {
           changes.push({
-            field: `发声类型 · ${span.target} · ${(span.start_smp / 48).toFixed(1)}–${(span.end_smp / 48).toFixed(1)} ms`,
+            field: `发声态 · ${span.target} · ${(span.start_smp / 48).toFixed(1)}–${(span.end_smp / 48).toFixed(1)} ms`,
             before: span.before, after: span.after,
           });
         } else {
-          changes.push({ field: 'PHON 发声类型锚点', before: prevSummary || '无', after: nextSummary });
+          changes.push({ field: 'PHON 发声态锚点', before: prevSummary || '无', after: nextSummary });
         }
         const sampled = heldPhonationAt(sorted, playheadSmp.value);
         Object.assign(targetGlottis, sampled);

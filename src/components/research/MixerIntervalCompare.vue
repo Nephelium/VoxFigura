@@ -805,9 +805,9 @@ const metricRows = computed<MetricCompareItem[]>(() => {
     { key: 'h1StarMinusA2StarDb', label: 'H1* − A2*', unit: 'dB', desc: '基频谐波与 F2 主谐波差（反映中频谐波衰减率）' },
     { key: 'h1StarMinusA3StarDb', label: 'H1* − A3*', unit: 'dB', desc: '基频谐波与 F3 主谐波差（反映声门闭合瞬间锐度）' },
     { key: 'h4MinusH2kDb', label: 'H4 − H2kHz', unit: 'dB', desc: '第四谐波与 2 kHz 附近谐波幅度差' },
-    { key: 'cppDb', label: 'CPP 倒谱峰', unit: 'dB', desc: 'Hillenbrand 倒谱显著峰（反映整体谐波周期性，抗基频追踪误差）' },
+    { key: 'cppDb', label: 'CPP 倒谱峰突出度', unit: 'dB', desc: 'Hillenbrand 倒谱显著峰突出度（反映整体谐波周期性，抗基频追踪误差）' },
     { key: 'hnrDb', label: 'HNR 谐噪比', unit: 'dB', desc: 'Boersma 自相关谐波噪声比（气噪或非周期嘎裂越强则越低）' },
-    { key: 'spectralTiltDbPerKhz', label: '谱倾斜斜率', unit: 'dB/kHz', desc: '0.1–4.0 kHz 平滑包络线性回归斜率' },
+    { key: 'spectralTiltDbPerKhz', label: '频谱倾斜', unit: 'dB/kHz', desc: '0.1–4.0 kHz 平滑包络线性回归斜率' },
     { key: 'f0Hz', label: '中位 F0', unit: 'Hz', desc: '选区带声帧基频中位数' },
   ];
   return defs.map((d) => {

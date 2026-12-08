@@ -82,7 +82,7 @@ const MODEL_LABELS: Record<string, string> = {
   'formants-transfer-M01': 'M01 元音共振峰',
   'formants-transfer-JD2-2D': 'JD2-2D 元音共振峰',
   'formants-transfer-W02-2D': 'W02-2D 元音共振峰',
-  'canonical-m33-poses-narrow': 'M33 严式窄标构型库',
+  'canonical-m33-poses-narrow': 'M33 严式构型库',
   'ref-dynamic-m33-bank': 'IPA+ 动态声道原型库',
   'default-ipa-poses': '默认 IPA 构型表',
   'ipa-reference-evidence': 'IPA 参考轨迹库',

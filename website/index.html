@@ -4,7 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#d94326">
-  <meta name="description" content="VoxFigura v1.0.2 Core M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真声声道重构、发声调音与声乐编曲工作台。">
+  <meta name="description" content="VoxFigura v1.0.2 Core M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。">
   <title>VoxFigura · 声音的形状 — Core 1.0.0 M33 声腔谱一体化工作台</title>
   <link rel="icon" href="media/app-icon-blue.png">
   <link rel="preload" href="media/fonts/display-serif.woff2" as="font" type="font/woff2" crossorigin>
@@ -113,7 +113,7 @@
               <div class="act-1-legend" aria-label="舌位叠合图例与真人元音点播">
                 <p class="legend-cap">
                   <span>FIG. 1 舌位叠合 · VocalTractLab 2.4 实算</span>
-                  <span id="act1-freq">点击听真声</span>
+                  <span id="act1-freq">点击听真人原声</span>
                 </p>
                 <div class="cardinal-pills" role="group" aria-label="点按试听并高亮元音舌位">
                   <button type="button" class="cardinal-pill" data-cardinal="all" aria-pressed="true">三音叠合</button>
@@ -139,7 +139,7 @@
               </div>
             </div>
             <div class="act-2-panel">
-              <p class="act-kicker">02 · VOX2TRACT-LITE 50 HZ 真声声道重构</p>
+              <p class="act-kicker">02 · VOX2TRACT-LITE 50 HZ 真实语音声道重建</p>
               <h2 class="act-heading">普通话「算」与英语 <em>swan</em>，<br>舌头在哪里分叉？</h2>
               <p class="act-desc">下方曲线取自真人麦克风实录的 50 Hz 物理重构。朱砂实线为普通话 <span class="ipa">[swan⁵¹]</span>，钴蓝虚线为英语 <span class="ipa">[swɒn]</span>，拖动时间轴观察起音到元音核的舌位退缩与圆唇差异。</p>
 
@@ -309,7 +309,7 @@
             <h2 class="poster-sec-title light">29 真人元音、五格连续统<br><em>与全 261 国际音标实录。</em></h2>
           </div>
           <div class="poster-head-right">
-            <p class="poster-sec-lead light">全部音频与共振峰均源于真人实录与 Praat Burg 实测，切换下方实验台即可边听真声边看声道联动。</p>
+            <p class="poster-sec-lead light">全部音频与共振峰均源于真人实录与 Praat Burg 实测，切换下方实验台即可边听实录原声边看声道联动。</p>
             <div class="poster-tabs poster-tabs-dark" role="tablist" aria-label="选择真人实验室模式">
               <button type="button" role="tab" data-lab-tab="vowels" aria-selected="true">29 真人元音 F1–F2</button>
               <button type="button" role="tab" data-lab-tab="continuum" aria-selected="false">「算 → swan」五格连续统</button>
@@ -324,7 +324,7 @@
           <div class="theater-split theater-split-vowels">
             <div class="theater-plot-col">
               <div class="theater-bar">
-                <span>真人元音 F1–F2 对数声学空间（点击任意圆点直听真声）</span>
+                <span>真人元音 F1–F2 对数声学空间（点击任意圆点直听实录原声）</span>
                 <span class="legend-inline light">
                   <span><i class="legend-sky"></i>不圆唇</span>
                   <span><i class="legend-coral"></i>圆唇</span>
@@ -415,7 +415,7 @@
         <div class="lab-theater" data-lab-panel="specimens" hidden>
           <div class="spec-top-bar">
             <div class="poster-tabs poster-tabs-dark" id="spec-cat-tabs" role="tablist" aria-label="国际音标分类">
-              <button type="button" role="tab" data-spec-cat="plosives" aria-selected="true">爆发音 (35)</button>
+              <button type="button" role="tab" data-spec-cat="plosives" aria-selected="true">塞音 (35)</button>
               <button type="button" role="tab" data-spec-cat="nasals" aria-selected="false">鼻音 (24)</button>
               <button type="button" role="tab" data-spec-cat="trills" aria-selected="false">颤音·闪音 (22)</button>
               <button type="button" role="tab" data-spec-cat="fricatives" aria-selected="false">擦音·边擦 (41)</button>
@@ -437,7 +437,7 @@
               <div class="spec-stage-hud">
                 <div>
                   <div class="spec-big-sym" id="insp-symbol">[pʰ]</div>
-                  <div class="spec-big-title" id="insp-title">清双唇送气爆发音</div>
+                  <div class="spec-big-title" id="insp-title">清双唇送气塞音</div>
                   <div class="spec-big-src" id="insp-source">真人实录 · Vox2Tract-Lite 50 Hz 动态反演</div>
                 </div>
                 <span class="ipa insp-seq-badge" id="insp-seq">[pʰa] [apʰa]</span>
@@ -463,7 +463,7 @@
         <div class="poster-head reveal">
           <div>
             <p class="eyebrow eyebrow-light">06 · 发声态语谱 × 声门解剖仿真 · VoQS</p>
-            <h2 class="poster-sec-title light">14 组真声语谱，<br><em>随真声参数实频振动。</em></h2>
+            <h2 class="poster-sec-title light">14 组实录语谱，<br><em>随实录声门参数实频振动。</em></h2>
           </div>
           <p class="poster-sec-lead light">左侧呈现 9 种真人 VoQS 发声态与 5 组同句「春江潮水连海平」自然朗读调音的 0–8 kHz 实测语谱；右侧声门解剖图在待机时保持静息，播放后随当前音轨的真实 25 Hz 声门参数按实际基频同步振动。</p>
         </div>
@@ -483,7 +483,7 @@
               </div>
             </div>
             <div class="scope-footer">
-              <button type="button" class="btn btn-vermilion btn-sm" id="voice-play-btn">▶ 播放真声</button>
+              <button type="button" class="btn btn-vermilion btn-sm" id="voice-play-btn">▶ 播放实录</button>
               <div class="scope-info">
                 <strong id="voice-label">常态浊声 [a]</strong>
                 <p id="voice-desc">正在载入声学读图说明…</p>
@@ -518,14 +518,14 @@
             <p class="eyebrow eyebrow-light">07 · CORE 1.0.0 M33 · 端侧九模引擎</p>
             <h2 class="poster-sec-title light">物理声管 × 9 模端侧引擎，<br><em>告别数 GB 黑盒大模型。</em></h2>
           </div>
-          <p class="poster-sec-lead light">点击拓扑中的任意模型节点，或切换合成 / 真声声道重构 / 第三方开源前置链路，实时查看参数规模、体积与实测指标。浏览器与桌面共享同源 24 kHz 权重，零 PyTorch 依赖。</p>
+          <p class="poster-sec-lead light">点击拓扑中的任意模型节点，或切换合成 / 真实语音声道重建 / 第三方开源前置链路，实时查看参数规模、体积与实测指标。浏览器与桌面共享同源 24 kHz 权重，零 PyTorch 依赖。</p>
         </div>
 
         <div class="m33-toolbar reveal">
           <div class="poster-tabs poster-tabs-dark" role="group" aria-label="高亮 M33 模型链路">
             <button type="button" data-m33-filter="all" aria-pressed="true">全部 9 槽位 (159.34 MiB)</button>
             <button type="button" data-m33-filter="syn" aria-pressed="false">24 kHz 合成链路 (88.93 MiB)</button>
-            <button type="button" data-m33-filter="ana" aria-pressed="false">真声声道重构对齐链路 (60.27 MiB)</button>
+            <button type="button" data-m33-filter="ana" aria-pressed="false">真实语音声道重建对齐链路 (60.27 MiB)</button>
             <button type="button" data-m33-filter="pre" aria-pressed="false">第三方开源前置 (10.14 MiB)</button>
           </div>
           <span class="mono" style="font-size:12px;color:rgba(244,234,216,0.62)">自研 7 模 77.67M / 149.20 MiB + 2 开源前置</span>
@@ -544,7 +544,7 @@
               <path class="m33-edge" data-edge="pre" d="M 112 328 L 112 352"/>
 
               <text x="20" y="20" fill="rgba(244,234,216,0.52)" font-family="VoxMono,monospace" font-size="11">SYNTHESIS PATH · 文本 / IPA / 简谱 → 33D 声道 → 24 kHz 音频</text>
-              <text x="20" y="248" fill="rgba(244,234,216,0.52)" font-family="VoxMono,monospace" font-size="11">RECONSTRUCTION &amp; PREPROCESS · 真人录音 → 降噪 / F0 → 真声声道重构与 252 严式对齐</text>
+              <text x="20" y="248" fill="rgba(244,234,216,0.52)" font-family="VoxMono,monospace" font-size="11">RECONSTRUCTION &amp; PREPROCESS · 真人录音 → 降噪 / F0 → 真实语音声道重建与 252 严式对齐</text>
 
               <g class="m33-node" data-m33-id="prosody" data-cat="syn" transform="translate(20,34)">
                 <rect width="185" height="62" rx="10" fill="#1b294c" stroke="rgba(244,234,216,0.28)" stroke-width="1.2"/>
@@ -615,7 +615,7 @@
                 <text x="14" y="48" fill="rgba(244,234,216,0.74)" font-size="11.5">• 4 模核心合成：80.14 MiB</text>
                 <text x="14" y="68" fill="rgba(244,234,216,0.74)" font-size="11.5">• 5 模含音色克隆：88.93 MiB</text>
                 <text x="14" y="88" fill="rgba(244,234,216,0.74)" font-size="11.5">• 9 槽全功能：159.34 MiB</text>
-                <text x="14" y="105" fill="#f58a74" font-family="VoxMono,monospace" font-size="10.5">80–3200 Hz 宽域 · &lt;80 Hz 嘎裂护色</text>
+                <text x="14" y="105" fill="#f58a74" font-family="VoxMono,monospace" font-size="10.5">80–3200 Hz 宽域 · &lt;80 Hz 嘎裂声说话人音色保持</text>
               </g>
             </svg>
           </div>
@@ -724,7 +724,7 @@
           </details>
           <details>
             <summary><span>为什么 24 kHz 神经合成只需要 80–89 MiB？网页版与桌面版有何区别？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>
-            <p>VoxFigura 以 32 维窄标发音特征与 33 维解耦物理声道声源空间取代数 GB 黑盒大模型，首次下载后自动缓存至本地。网页版与 Windows 桌面版共享同源 24 kHz ONNX 模型，桌面单文件版额外提供多核 C++ VTL 2.4 物理引擎池、按需离线 SenseVoice-Small 语音转写与本地 FFmpeg 1080p 视频导出。</p>
+            <p>VoxFigura 以 32 维严式 IPA 发音特征与 33 维解耦物理声道声源空间取代数 GB 黑盒大模型，首次下载后自动缓存至本地。网页版与 Windows 桌面版共享同源 24 kHz ONNX 模型，桌面单文件版额外提供多核 C++ VTL 2.4 物理引擎池、按需离线 SenseVoice-Small 语音转写与本地 FFmpeg 1080p 视频导出。</p>
           </details>
           <details>
             <summary><span>能不能导出音频、声道动画视频或 Praat TextGrid？</span><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M3.5 6l4.5 4.5L12.5 6"/></svg></summary>

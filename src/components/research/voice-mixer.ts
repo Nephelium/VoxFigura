@@ -177,7 +177,7 @@ export const VOQS_BUILTIN_PRESET_DEFAULTS: Record<
     default_f0_coupling: false,
   },
   pressed: {
-    label: '挤喉发声/紧声 (Pressed · V͈)',
+    label: '紧声 (Pressed · V͈)',
     desc: '适度声门内收、提升闭合偏度 SKEW 与轻抬喉，紧实明亮且自然不刺耳（V5-Hybrid-TD-FIR 校准版）',
     source9_phys_pa: [1220.0, 0.02, 0.02, 0.002, 1.52, 0.94, 0.68, 5.5, 0.5],
     source14_phys_pa: [1220.0, 0.02, 0.02, 0.002, 1.52, 0.94, 5.5, 0.0, 0.34, 0.0, 0.0, 0.0, 0.5, 0.12],
@@ -226,7 +226,7 @@ export const VOQS_BUILTIN_PRESET_DEFAULTS: Record<
   },
   creak: {
     label: '嘎裂 (Creak · C)',
-    desc: '极低频木质离散脉冲与规律双脉冲微扰，默认自动压低基频至约 34 Hz（V5-Hybrid-TD-FIR 校准版）',
+    desc: '极低频离散脉冲与周期倍增微扰，默认自动压低基频至约 34 Hz（V5-Hybrid-TD-FIR 校准版）',
     source9_phys_pa: [640.0, 0.032, 0.032, 0.004, 1.74, 0.72, 0.48, 12.0, 1.8],
     source14_phys_pa: [640.0, 0.032, 0.032, 0.004, 1.74, 0.72, 12.0, 0.52, 0.24, 0.01, 0.0, -0.35, 1.8, -0.1],
     f0_shift_semitones: -12.0,
@@ -266,7 +266,7 @@ export const VOQS_BUILTIN_PRESET_DEFAULTS: Record<
   },
   raised_larynx: {
     label: '喉位偏高声 (Raised Larynx · L̝)',
-    desc: '独立喉高 LH +0.85 cm 与舌骨 HY +0.25 cm 协同缩短声道，全部共振峰物理上移清亮紧凑',
+    desc: '独立喉位高度 LH +0.85 cm 与舌骨 HY +0.25 cm 协同缩短声道，全部共振峰物理上移清亮紧凑',
     source9_phys_pa: [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 0.56, 6.5, 0.8],
     source14_phys_pa: [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 6.5, 0.0, 0.28, 0.02, 0.01, 0.08, 0.8, 0.85],
     f0_shift_semitones: 1.2,
@@ -274,7 +274,7 @@ export const VOQS_BUILTIN_PRESET_DEFAULTS: Record<
   },
   lowered_larynx: {
     label: '喉位偏低声 (Lowered Larynx · L̞)',
-    desc: '独立喉高 LH −0.85 cm 与舌骨 HY −0.25 cm 协同拉长声道，全部共振峰物理下移宽厚深沉',
+    desc: '独立喉位高度 LH −0.85 cm 与舌骨 HY −0.25 cm 协同拉长声道，全部共振峰物理下移宽厚深沉',
     source9_phys_pa: [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 0.32, 8.5, 1.5],
     source14_phys_pa: [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 8.5, 0.0, 0.16, 0.03, 0.01, -0.12, 1.5, -0.85],
     f0_shift_semitones: -1.2,
@@ -331,7 +331,7 @@ export function formatGlottis9Specs(source9Pa: readonly number[] | undefined): P
   if (!source9Pa || source9Pa.length < 9) return [];
   const [prPa, xb, xt, ca, lag, ra, ps, fl, shim] = source9Pa;
   return [
-    { key: 'PR', label: '肺下压', value: String(Math.round(prPa)), unit: 'Pa' },
+    { key: 'PR', label: '声门下压', value: String(Math.round(prPa)), unit: 'Pa' },
     { key: 'XB', label: '下缘开度', value: xb.toFixed(3), unit: 'cm' },
     { key: 'XT', label: '上缘开度', value: xt.toFixed(3), unit: 'cm' },
     { key: 'CA', label: '后部隙', value: ca.toFixed(3), unit: 'cm²' },

@@ -54,9 +54,9 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     title: 'Vox2Tract-Lite（33D M33 零 WavLM 端侧声道声门反演模型）',
     badge: '12.04 M · 8×Conformer-224 + 2×ConvNeXt1D · ORT 34.07 ms',
     summary:
-      '接收 50 Hz 165 维声学与 4 维 WideF0 周期特征，通过 8 层 Conformer 与 2 层 ConvNeXt1D 精修块直接反演 33 维 M33 轨迹与 65 管截面积，全链路零 WavLM 与零 RNN 延迟。',
+      '接收 50 Hz 165 维声学与 4 维 WideF0 周期特征，通过 8 层 Conformer 与 2 层 ConvNeXt1D 精修块直接反演 33 维 M33 轨迹与 65 段声道（含鼻腔支管）截面积，全链路零 WavLM 与零 RNN 延迟。',
     designNote:
-      '由 R2-Trill 教师模型在 464.45 h 物理合成、532.59 h 纯净真声与 79,572 条飞轮闭环样本上联合蒸馏 104,000 步；dev R²(33)=0.7299，USC-EMA 下颌开口 PCC=0.5012。',
+      '由 R2-Trill 教师模型在 464.45 h 物理合成、532.59 h 洁净实录语音与 79,572 条飞轮闭环样本上联合蒸馏 104,000 步；dev R²(33)=0.7299，USC-EMA 下颌开口 PCC=0.5012。',
     width: 980,
     height: 590,
     nodes: [
@@ -69,7 +69,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'io',
         tag: '50 Hz',
         title: 'acoustic_165 (B, T, 165)',
-        lines: ['80 rel-Mel (均值倒谱中心化) + 80 一阶差分 Δ', '+ 1 相对能量 + 4 宽带谱倾线索 (低/中/歌/高频)'],
+        lines: ['80 rel-Mel (逐句对数梅尔谱均值归一化) + 80 一阶差分 Δ', '+ 1 相对能量 + 4 宽带谱倾线索 (低/中/歌手共振峰/高频)'],
       },
       {
         id: 'in_p4',
@@ -80,7 +80,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'io',
         tag: 'WideF0',
         title: 'pitch_4 (B, T, 4)',
-        lines: ['[log_f0_wide, voiced, ac_1T, ac_2T]', '20–1200 Hz LP 残差外延与 1T/2T 交替脉冲击鉴别'],
+        lines: ['[log_f0_wide, voiced, ac_1T, ac_2T]', '20–1200 Hz LP 残差外延与 1T/2T 交替脉冲鉴别'],
       },
       {
         id: 'stem',
@@ -135,7 +135,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '输出 2',
         title: 'area_head · Linear(224→65)',
-        lines: ['areas65_log1p (B, T, 65)', '65 管完整对数截面积几何监督输出'],
+        lines: ['areas65_log1p (B, T, 65)', '65 段声道（含鼻腔支管）对数截面积几何监督输出'],
       },
       {
         id: 'distill_note',
@@ -146,7 +146,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '抗噪蒸馏',
         title: '104,000 步跨库联合蒸馏（Clean / 轻噪 / DPDFNet 鲁棒输入）',
-        lines: ['教师 reading clean 波形、学生 reading 信道扰动波形，dev MAE=0.09238 · R²(33)=0.7299'],
+        lines: ['教师模型输入洁净波形、学生模型输入信道扰动波形，dev MAE=0.09238 · R²(33)=0.7299'],
       },
     ],
     edges: [
@@ -161,12 +161,12 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
   {
     id: 'vox2align-v2',
     shortTitle: 'Vox2Align-Lite v2',
-    title: 'Vox2Align-Lite v2（252 词表严式窄标多语强制对齐与盲测标音）',
+    title: 'Vox2Align-Lite v2（252 音标集严式 IPA 多语强制对齐与无文本自动标音）',
     badge: '19.29 M · 10×Conformer-256 + 2×ConvNeXt1D · 6 头多任务',
     summary:
-      '以 165D 声学、4D WideF0 与 10 维语种嵌入为输入，通过 10 层 Conformer 并联 6 路多任务输出头，统一承担 252 严式 IPA 音素引导对齐、无文本盲测与静音门控。',
+      '以 165D 声学、4D WideF0 与 10 维语种嵌入为输入，通过 10 层 Conformer 并联 6 路多任务输出头，统一承担 252 严式 IPA 音素引导对齐、无文本自动标音与静音门控。',
     designNote:
-      '训练时实施 35% lang_id Dropout、12% 跨语拼接与 50/50 非对称长静音彩色房噪增广（v3_robust），在 [IPA] 盲测模式下取得 80.45% 帧准率、0.8715 32 维窄标 F1 与 0.0002 房噪误报率。',
+      '训练时实施 35% lang_id Dropout、12% 跨语拼接与 50/50 非对称长静音有色室内背景噪声增广（v3_robust），在 [IPA] 无文本模式下取得 80.45% 帧准率、0.8715 32 维严式特征 F1 与 0.0002 噪声误报率。',
     width: 980,
     height: 600,
     nodes: [
@@ -201,7 +201,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'io',
         tag: '语种',
         title: 'lang_id → Emb(10, 256)',
-        lines: ['0=AUTO/IPA, zh/en/ja/ko/fa/ar/world/sing', '35% Dropout 保障零标签盲测'],
+        lines: ['0=AUTO/IPA, zh/en/ja/ko/fa/ar/world/sing', '35% Dropout 保障无语种提示推理'],
       },
       {
         id: 'stem',
@@ -222,7 +222,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'attn',
         tag: '10L 主干',
         title: '10× ConformerBlock (dim=256, heads=4, conv_k=31, GN=8)',
-        lines: ['105.72 h 严格窄标 + 房噪增广训练（零唱歌 · 252 肺部气流窄标）'],
+        lines: ['105.72 h 严式记音 + 室内噪声增广训练（不含歌唱 · 252 肺部气流严式音段）'],
       },
       {
         id: 'convnext',
@@ -233,7 +233,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'cnn',
         tag: '精修',
         title: '2× ConvNeXtBlock1D (dim=256, k=15, exp=3) + out_norm',
-        lines: ['输出 256 维帧级窄标表征 h → 并联送入 6 路线性解码头'],
+        lines: ['输出 256 维帧级音素表征 h → 并联送入 6 路线性解码头'],
       },
       {
         id: 'h_pf',
@@ -244,7 +244,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 1',
         title: 'phone_frame_logits (252)',
-        lines: ['帧级严式 IPA CE + 纯帧后验 Viterbi', '引导 80.68% / 盲测 80.45%'],
+        lines: ['帧级严式 IPA CE + 纯帧后验 Viterbi', '引导 80.68% / 无文本 80.45%'],
       },
       {
         id: 'h_ctc',
@@ -255,7 +255,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '头 2',
         title: 'phone_ctc_logits (252)',
-        lines: ['无文本 CTC 盲测序列解码', '& 4 语种同位音类 LogSumExp 对齐'],
+        lines: ['无文本 CTC 自动序列解码', '& 4 语种同位音类 LogSumExp 对齐'],
       },
       {
         id: 'h_f32',
@@ -288,7 +288,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '头 5',
         title: 'speech_logit (1)',
-        lines: ['抗彩色房噪语音活性门控', '+0.8 s -36 dB 房噪 sp = 0.0002'],
+        lines: ['抗有色室内背景噪声 VAD 门控', '+0.8 s -36 dB 噪声 sp = 0.0002'],
       },
       {
         id: 'h_lg',
@@ -325,7 +325,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     title: 'Tract2Vox-Lite（V5-Hybrid-TD-FIR 24 kHz 混合时域声码器）',
     badge: '22.75 M · GlottisNSF24kV5 + 6×Conformer-320 + 复数 Vocos & 纯时域 FIR',
     summary:
-      'Path A 延续 100 Hz 复数源-滤波 Vocos 保障 0–12 kHz 谐波清晰度，Path B 用纯时域因果最小相位 FIR 重叠保留滤波彻底取代 STFT 噪声重叠相加，实现零水声、零蜂鸣与 -100 dB 停顿静音。',
+      'Path A 延续 100 Hz 复数源-滤波 Vocos 保障 0–12 kHz 谐波清晰度，Path B 用纯时域因果最小相位 FIR 重叠保留滤波彻底取代 STFT 噪声重叠相加，实现无相位重建伪影、无窄带蜂鸣与 -100 dB 停顿静音。',
     designNote:
       '承接 V3.3-Whisper-Clean (6k) 热启动并引入 WavLM-L6/L24 感知监督、50% 实时 Student XL 闭环与跨人变声训练 16,000 步；ORT 纯前向 38.66 ms，全链路 3 s CPU 端到端 110.8–142.2 ms（corr=0.999999）。',
     width: 980,
@@ -351,7 +351,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'io',
         tag: '512D 声纹',
         title: 'spk_emb (B, 512) L2 归一化',
-        lines: ['来自 Vox2Spk-v3（跨模态/假声/耳语/嘎裂说话人不变性）'],
+        lines: ['来自 Vox2Spk-v3（跨常态浊声/假声/耳语/嘎裂声说话人不变性）'],
       },
       {
         id: 'gl_nsf',
@@ -364,7 +364,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         title: 'GlottisNSF24kV5 (24 kHz)',
         lines: [
           'float64 相位积分 · 1..64 谐波 + 顶 12 余弦滚降',
-          '暖木质嘎裂脉冲 exp(-0.085·(k-1)) · jit_cap=0.09',
+          '高频衰减较缓的嘎裂脉冲 exp(-0.085·(k-1)) · jit_cap=0.09',
           'v_eff 门控：纯耳语/清音谐波归零 + creak_rescue',
           '输出双源激励：',
           '① 谐波 STFT (exc_log_mag, U_har) ② 连续高斯白噪 n_wb',
@@ -448,7 +448,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: 'Path A · 谐波幅',
         title: 'mag_head (320→513)',
-        lines: ['+ gate·exc_log_mag + edge_bin_bias(-20)', 'DC/Nyquist 硬钉选 + √v_gate 抑制'],
+        lines: ['+ gate·exc_log_mag + edge_bin_bias(-20)', 'DC/Nyquist 边界频点置底 + √v_gate 抑制'],
       },
       {
         id: 'h_phs',
@@ -459,7 +459,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: 'Path A · 谐波相位',
         title: 'delta + free phase → iSTFT',
-        lines: ['声道相对旋转 + 零初塞音自由相位', '100 Hz iSTFT 输出纯谐波 wav_har'],
+        lines: ['声道相对旋转 + 零初相自由相位', '100 Hz iSTFT 输出纯谐波 wav_har'],
       },
       {
         id: 'h_noi',
@@ -512,9 +512,9 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
     title: 'Vox2Spk-Lite（Vox2Spk-v3 跨发声态与 DPDFNet 解耦声纹编码器）',
     badge: '4.60 M · 纯 CNN ECAPA-TDNN (C=512, mfa=640) · ORT 5.44 ms',
     summary:
-      '基于 80 维均值归一化 Slaney Log-Mel，利用 3 级多尺度空洞 SE-Res2Block 与注意力统计池化抽取 512 维 L2 单位球面嵌入，稳健适应模态、假声、耳语、嘎裂与 48k 降噪前后切换。',
+      '基于 80 维均值归一化 Slaney Log-Mel，利用 3 级多尺度空洞 SE-Res2Block 与注意力统计池化抽取 512 维 L2 单位球面嵌入，稳健适应常态浊声、假声、耳语、嘎裂声与 48k 降噪前后切换。',
     designNote:
-      '综合门控从 11,317 说话人全局变量与全库跨发声态版本中优选 v3.1 权重：实现 EER=3.03%、JVS 跨态 Cos 边界 +0.5468 及 DPDF 跨视角 EER=0.00%。',
+      '综合门控从 11,317 说话人全局变量与全库跨发声态版本中优选 v3.1 权重：实现 EER=3.03%、JVS 跨发声态 Cos 边界 +0.5468 及 DPDF 跨视角 EER=0.00%。',
     width: 980,
     height: 495,
     nodes: [
@@ -615,9 +615,9 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         tag: 'Vox2Spk-v3 训练目标',
         title: '多语 + 跨发声态 + DPDFNet 双视角表征学习（严格剔除配音员）',
         lines: [
-          '• 2,200+ 说话人：JVS 模态/耳语/假声、UCLA、DoReCo 46 语种、LibriSpeech-360、KeSpeech',
+          '• 2,200+ 说话人：JVS 常态浊声/耳语/假声、UCLA、DoReCo 46 语种、LibriSpeech-360、KeSpeech',
           '• 真实 Clean ↔ DPDFNet 双视角一致性对齐，实测 DPDF 自余弦 0.9214、跨视角 EER 0.00%',
-          '• 跨发声态同人 Cos 0.7269 · 异人 Cos 0.1801 · 正负类边界 JVS_m = +0.5468',
+          '• 跨发声态同说话人 Cos 0.7269 · 不同说话人 Cos 0.1801 · 正负类边界 JVS_m = +0.5468',
         ],
       },
     ],
@@ -637,12 +637,12 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
   {
     id: 'ipa2tract-v4',
     shortTitle: 'IPA2Tract-Lite v4',
-    title: 'IPA2Tract-Lite v4（108D 塞音微相位 + Xu Yi 3 阶 qTA + 最小截面积闭塞库）',
+    title: 'IPA2Tract-Lite v4（108D 塞音构音阶段 + Xu Yi 3 阶 qTA + 最小截面积闭塞库）',
     badge: '11.11 M · 6×Conformer-256 + BiGRU(128×2) · MAE 0.06748',
     summary:
-      '基于 Xu Yi 3 阶临界阻尼 qTA（引擎与训练共用同一纯 NumPy/SciPy 解析器），利用 4 维塞音微相位与 6 层 Conformer 规划连续协同发音与 Razor-Sharp 闭塞构音。',
+      '基于 Xu Yi 3 阶临界阻尼 qTA（引擎与训练共用同一纯 NumPy/SciPy 解析器），利用 4 维塞音构音子阶段与 6 层 Conformer 规划连续协同发音与锐利清晰的完全闭塞构音。',
     designNote:
-      'v4 引入 252 词表真最小面积闭塞库（78 闭塞 + 80 送气）与 3.5× 闭塞面积惩罚，口腔闭塞中位数收窄至 0.0119 cm²，较 qTA 基线降误差 +25.11%。',
+      'v4 引入 252 音标集真最小面积闭塞库（78 闭塞 + 80 送气）与 3.5× 闭塞面积惩罚，口腔闭塞中位数收窄至 0.0119 cm²，较 qTA 基线降误差 +25.11%。',
     width: 980,
     height: 590,
     nodes: [
@@ -657,7 +657,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         title: 'cond_108 (B, T, 108)',
         lines: [
           'pf32(32) + pos4(4: prog/log_dur/start/end) + phase4(4: cl/rel/asp/voiced) + f0v(2)',
-          '+ x_base_33(33) + pin_mask_33(33) · 配套 252 词表 78 闭塞 / 80 送气构型库',
+          '+ x_base_33(33) + pin_mask_33(33) · 配套 252 音标集 78 闭塞 / 80 送气构型库',
         ],
       },
       {
@@ -679,7 +679,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         h: 52,
         kind: 'cnn',
         title: 'in_proj · Linear(108→256) + LayerNorm + GELU',
-        lines: ['将窄标、微相位与基线轨迹统一投影至 256 维协同表征'],
+        lines: ['将严式特征、构音阶段与基线轨迹投影至 256 维协同表征'],
       },
       {
         id: 'conf6',
@@ -690,7 +690,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'attn',
         tag: '6L 主干',
         title: '6× Conformer (d=256, h=4, k=15)',
-        lines: ['建模跨音节协同前瞻与塞音持阻→除阻→送气时序相位'],
+        lines: ['建模跨音节协同前瞻与塞音持阻→除阻→送气时序阶段'],
       },
       {
         id: 'bigru',
@@ -711,7 +711,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '零初始化',
         title: 'delta_head · 2× Linear(256→256→33)',
-        lines: ['eff_delta = delta × (1 - 0.90 × pin_mask_33)', '保留用户 / VoQS 钉选通道稳定可控'],
+        lines: ['eff_delta = delta × (1 - 0.90 × pin_mask_33)', '保留用户 / VoQS 固定通道稳定可控'],
       },
       {
         id: 'res_out',
@@ -722,7 +722,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: '输出 33D',
         title: 'm33_norm = clamp(x_base_33 + eff_delta, -1, 1)',
-        lines: ['81,692 真声 + 2,400 颤音训练 · val MAE33=0.06748 (+25.11%)', '口腔闭塞中位面积 0.0119 cm² · 清音 RA 中位 -0.0183'],
+        lines: ['81,692 真人实录 + 2,400 颤音训练 · val MAE33=0.06748 (+25.11%)', '口腔闭塞中位面积 0.0119 cm² · 清音 RA 中位 -0.0183'],
       },
       {
         id: 'area_guard',
@@ -733,7 +733,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'phys',
         tag: '1.51 M 守卫',
         title: '冻结 Tract2Area-Proxy v2',
-        lines: ['6 区最小截面积实时可微守卫', '3.5× 闭塞误差惩罚 · cl_area=0.1885 cm²', '兼用于构建期提取微相位真值边界'],
+        lines: ['6 区最小截面积实时可微守卫', '3.5× 闭塞误差惩罚 · cl_area=0.1885 cm²', '兼用于构建期提取构音阶段边界'],
       },
     ],
     edges: [
@@ -749,12 +749,12 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
   {
     id: 'text2prosody-v3',
     shortTitle: 'Text2Prosody-Lite v3',
-    title: 'Text2Prosody-Lite v3（8 语种窄标 + 长音 is_long + 日语东京 HTS 重音韵律）',
+    title: 'Text2Prosody-Lite v3（多语种与严式 IPA + 长音 is_long + 东京日语高低重音韵律）',
     badge: '6.37 M · 6×Conformer-192 + BiGRU(96×2) · val_score 2.8494',
     summary:
       '零大语言模型依赖，将 32 维 IPA 特征、10 维位置结构与 4 路离散语言/重音/标点/角色嵌入映射为音素时长，并把预测时长串联至停顿头与 3 点相对半音 F0 头。',
     designNote:
-      '覆盖中/英/日/韩/阿/波斯/IPA/静音 8 槽位，148,622 句训练集包含原生东京日语 HTS 重音（100% 命中）与槽位 0 is_long 长音对比，40 音素 ORT CPU 仅 7.30 ms。',
+      '覆盖中/英/日/韩/阿/波斯语、通用严式 IPA 与静音 8 槽位，148,622 句训练集包含东京日语高低重音（HTS 标注，100% 命中）与槽位 0 is_long 长音对比，40 音素 ORT CPU 仅 7.30 ms。',
     width: 980,
     height: 600,
     nodes: [
@@ -766,7 +766,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         h: 76,
         kind: 'io',
         tag: '114 维拼接',
-        title: '音素级多模态输入（每音素 1 帧）',
+        title: '音素级多维语言学输入（每音素 1 帧）',
         lines: [
           'phon_feat (32D 通用 IPA) + pos_struct (10D 含槽位 0 is_long_vowel/geminate 长音对比)',
           '+ 4 嵌入：lang(8→20) + tone_stress(16→28 含 JA_L/H/FALL) + punct(5→16) + role(4→8)',
@@ -791,7 +791,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'attn',
         tag: '6L 句级语调',
         title: '6× ConformerBlock (dim=192, heads=4, conv_k=7, GN=8)',
-        lines: ['捕获跨词组重音阶梯下倾、长短音节节奏与边界延长'],
+        lines: ['捕获跨词组音高下倾与阶梯下移、长短音节节奏与边界延长'],
       },
       {
         id: 'bigru',
@@ -822,7 +822,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         h: 44,
         kind: 'phys',
         title: '条件串联 · concat(h, log_dur) → 193 维',
-        lines: ['令停顿判别与基频弯折感知音节时长分布'],
+        lines: ['令停顿判别与基频轮廓感知音节时长分布'],
       },
       {
         id: 'head2',
@@ -833,7 +833,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         kind: 'out',
         tag: 'Head 2 · 停顿',
         title: 'pause_head (193→96→2)',
-        lines: ['pause_logit + log_pause_dur', '预测词/短语级无声停顿概率与时长'],
+        lines: ['pause_logit + log_pause_dur', '预测词/短语级停顿概率与时长'],
       },
       {
         id: 'head3',
@@ -902,7 +902,7 @@ const DIAGRAMS: readonly ArchDiagramSpec[] = [
         title: '5 级残差多层感知机 (dim=384) + out_norm',
         lines: [
           '每层结构：LayerNorm(384) → Linear(384→384) → GELU → Linear(384→384) + x',
-          '80 epochs 训练于 1,000,000 构型（48% M33 + 16% 颤音 + 20% 微扰 + 16% 全盒）',
+          '80 epochs 训练于 1,000,000 构型（48% M33 + 16% 颤音 + 20% 微扰 + 16% 参数边界盒采样）',
         ],
       },
       {

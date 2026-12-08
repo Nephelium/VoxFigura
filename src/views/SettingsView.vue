@@ -1671,7 +1671,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
       <div v-else-if="activeTab === 'engine'" class="set-full-pane">
         <div class="panel">
           <div class="p-head">
-            <span>声学求解内核、默认合成声源与参考声纹</span>
+            <span>声学求解内核、默认语音合成引擎与参考声纹</span>
             <button type="button" class="btn xs" :disabled="checkingModels" @click="refreshEngineAndModels">
               <IconSvg name="refresh" :size="11" />
               <span>刷新引擎连接</span>
@@ -1696,7 +1696,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
 
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">默认合成声源模型</div>
+                  <div class="setting-k">默认语音合成引擎</div>
                   <div class="setting-desc">与声道标注页顶栏实时双向同步，适用于新建与重合成片段</div>
                 </div>
                 <VoiceRenderSelect size="sm" wide />
@@ -1746,7 +1746,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
                 <div>
                   <div class="setting-k">自然文本韵律（Text2Prosody-Lite）</div>
                   <div class="setting-desc">
-                    M33 v3 训练集包含普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语与无标调窄标 IPA（桌面端与网页版一致）。训练语种局部改音保留神经韵律；粤语、方言与标调 [IPA] 始终按词典声调与连读变调规则合成。
+                    M33 v3 训练集包含普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语与无标调严式 IPA（桌面端与网页版一致）。训练语种局部改音保留神经韵律；粤语、方言与标调 [IPA] 始终按词典声调与连读变调规则合成。
                   </div>
                 </div>
                 <label class="inline-ctrl">

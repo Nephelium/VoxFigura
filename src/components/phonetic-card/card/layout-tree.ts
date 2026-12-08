@@ -91,7 +91,7 @@ export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = [
     shortTitle: '构音参数表',
     category: 'explore',
     sourcePage: '构音微调',
-    desc: '基频 F0、肺压 Pa、共振峰与核心发音器官位移条',
+    desc: '基频 F0、声门下压 Pa、共振峰与核心发音器官位移条',
   },
   {
     id: 'ipa-wave-spec',
@@ -99,7 +99,7 @@ export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = [
     shortTitle: '波形与语谱图',
     category: 'ipa-synth',
     sourcePage: '国际音标表 Plus',
-    desc: '实录/重建音高密度波形与 0–6 kHz 语谱图上下排布，含目标音素高亮与同步指针',
+    desc: '实录/重建音频高密度波形与 0–6 kHz 语谱图上下排布，含目标音素高亮与同步指针',
   },
   {
     id: 'ipa-lexicon',
@@ -115,7 +115,7 @@ export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = [
     shortTitle: '语音合成时间轴',
     category: 'ipa-synth',
     sourcePage: '语音合成',
-    desc: '可选勾选音节、IPA 音素、发声类型 VoQS、基频 F0、声门下压 Pa 与波形',
+    desc: '可选勾选音节、IPA 音素、发声态 VoQS、基频 F0、声门下压 Pa 与波形',
     preferWide: true,
   },
   {
@@ -129,7 +129,7 @@ export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = [
   },
   {
     id: 'voice-mixer',
-    title: '发声调音台 · 发声态势与混合包络',
+    title: '发声调音台 · 发声态与混合包络',
     shortTitle: '发声调音台',
     category: 'reconstruct-mixer',
     sourcePage: '发声调音台',

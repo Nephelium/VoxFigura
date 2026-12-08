@@ -550,7 +550,7 @@ onBeforeUnmount(() => {
     >
       <header class="p-head phon-edit-head">
         <div>
-          <strong id="phonation-editor-title">发声类型放大编辑器</strong>
+          <strong id="phonation-editor-title">发声态放大编辑器</strong>
           <small>
             {{ symbols.length }} 类 VoQS 实录 · 拖拽左栏音质至音素块或泳道自动配对起止锚点 · 拖动锚点可平移时刻
           </small>
@@ -590,7 +590,7 @@ onBeforeUnmount(() => {
           ref="gridScrollRef"
           class="phon-unified-scroll"
           :style="{ '--phon-zoom': String(editorZoom) }"
-          aria-label="同步参考层与发声类型泳道矩阵"
+          aria-label="同步参考层与发声态泳道矩阵"
         >
           <div class="phon-zoom-stage">
           <!-- Sticky Synchronized Reference Top Stack (Shares exact 2-column grid alignment!) -->
@@ -656,7 +656,7 @@ onBeforeUnmount(() => {
                     left: pct(syl.start_smp) + '%',
                     width: Math.max(0.6, pct(syl.end_smp - syl.start_smp)) + '%',
                   }"
-                  :title="`${syl.text} · 拖入左栏 VoQS 自动配对整音节发声类型`"
+                  :title="`${syl.text} · 拖入左栏 VoQS 自动配对整音节发声态`"
                   @click="selectHeaderSyllable(syl)"
                   @dragover="onSylDragOver(syl, $event)"
                   @dragleave="clearDropHoverOnLeave($event, () => dropHoverTarget?.kind === 'syl' && dropHoverTarget.id === syl.id)"
@@ -788,7 +788,7 @@ onBeforeUnmount(() => {
         </div>
 
         <!-- Right Inspector Aside -->
-        <aside class="phon-inspector" aria-label="发声类型锚点属性">
+        <aside class="phon-inspector" aria-label="发声态锚点属性">
           <div class="phon-inspector-head">
             <strong>{{ selected ? '编辑锚点' : '新建锚点' }}</strong>
             <button v-if="selected" class="btn xs" type="button" @click="resetDraft">切回新建</button>
@@ -843,7 +843,7 @@ onBeforeUnmount(() => {
               min="0"
               :max="safeDurationSmp / SAMPLE_RATE_HZ"
               step="any"
-              aria-label="发声类型锚点时刻"
+              aria-label="发声态锚点时刻"
               @change="updateTime"
               @keydown.enter.prevent="($event.target as HTMLInputElement).blur()"
             />

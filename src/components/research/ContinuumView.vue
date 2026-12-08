@@ -187,7 +187,7 @@ const phonemeOptions: ReadonlyArray<SelectOption<string>> = QUICK_IPA_ITEMS.map(
 const axisOptions: ReadonlyArray<SelectOption<AxisKind>> = [
   { value: 'mix', label: '端点 A → B 混合' },
   { value: 'f0', label: '基频 F0' },
-  { value: 'phonation', label: '发声类型' },
+  { value: 'phonation', label: '发声态' },
   { value: 'duration', label: '时长' },
   { value: 'pressure', label: '声门下压' },
   ...VTL_PARAM_META.filter((param) => param.key !== 'TRX' && param.key !== 'TRY').map((param) => ({
@@ -1692,7 +1692,7 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
       takeB.value?.glottis ?? PHONATION_M27_ANCHORS.breathy,
       phonation ?? 0,
     );
-    if (!g.ok) throw new Error('发声类型参数无效。');
+    if (!g.ok) throw new Error('发声态参数无效。');
     const gl = g.value;
     const baseGlottis = [gl.xb_cm, gl.xt_cm, gl.ca_cm2, gl.lag_rad, gl.ra, gl.ps, gl.fl, gl.shim];
     const controls = times.map(([atA, atB], frameIndex) => {
@@ -2743,11 +2743,11 @@ watchEffect(() => {
             </div>
             <div v-else-if="axis.kind === 'phonation'" class="axis-phonation">
               <label>
-                <span class="muted">起点发声类型</span>
+                <span class="muted">起点发声态</span>
                 <CustomSelect v-model="regimeA" :options="regimeOptions" size="sm" style="width: 100%" />
               </label>
               <label>
-                <span class="muted">终点发声类型</span>
+                <span class="muted">终点发声态</span>
                 <CustomSelect v-model="regimeB" :options="regimeOptions" size="sm" style="width: 100%" />
               </label>
             </div>

@@ -76,7 +76,7 @@ export const VOQS_M33_SOURCE14_META: readonly VoqsSourceDimMeta[] = [
   },
   {
     "key": "DP",
-    "name": "规律双脉冲",
+    "name": "周期倍增",
     "unit": "",
     "min": 0.0,
     "max": 1.0,
@@ -92,7 +92,7 @@ export const VOQS_M33_SOURCE14_META: readonly VoqsSourceDimMeta[] = [
   },
   {
     "key": "REG",
-    "name": "声带厚薄声区",
+    "name": "发声声区",
     "unit": "",
     "min": 0.0,
     "max": 1.0,
@@ -108,7 +108,7 @@ export const VOQS_M33_SOURCE14_META: readonly VoqsSourceDimMeta[] = [
   },
   {
     "key": "ASP_TILT",
-    "name": "气声噪声明暗",
+    "name": "气声噪声频谱倾斜",
     "unit": "",
     "min": -1.0,
     "max": 1.0,
@@ -124,7 +124,7 @@ export const VOQS_M33_SOURCE14_META: readonly VoqsSourceDimMeta[] = [
   },
   {
     "key": "LH",
-    "name": "独立喉高",
+    "name": "独立喉位高度",
     "unit": "cm",
     "min": -1.0,
     "max": 1.0,
@@ -1549,7 +1549,7 @@ export const VOQS_PRESET_CURVES: Record<string, VoqsPresetCurveSnapshot> = {
   },
   "pressed": {
     "recordingId": "main-T256",
-    "recordingTitle": "V͈ · 挤喉发声/紧声",
+    "recordingTitle": "V͈ · 紧声",
     "durationSec": 1.82,
     "source14": [
       [

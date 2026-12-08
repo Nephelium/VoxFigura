@@ -1308,7 +1308,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             class="phone-span sung-word-span"
             :class="{ 'is-clickable': Boolean(word.rowId), 'has-phonation': Boolean(word.phonationBadge) }"
             :style="{ left: x(word.start) + 'px', width: Math.max(1, x(word.end - word.start)) + 'px' }"
-            :title="word.rowId ? `演唱字界 · ${word.text} · 点击微调发声类型` : `演唱字界 · ${word.text}`"
+            :title="word.rowId ? `演唱字界 · ${word.text} · 点击微调发声态` : `演唱字界 · ${word.text}`"
             @click.stop="word.rowId && emit('phonationControls', word.rowId, $event.currentTarget as HTMLElement)"
           >
             <span class="sung-word-text">{{ word.text }}</span>
@@ -1321,7 +1321,7 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             :key="phone.rowId + ':' + phone.index"
             class="phone-span ipa editable-phone"
             :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
-            :title="locked ? phone.ipa : `${phone.ipa} · 单击微调发声类型 · 双击修改音素`"
+            :title="locked ? phone.ipa : `${phone.ipa} · 单击微调发声态 · 双击修改音素`"
             translate="no"
             @click.stop="emit('phonationControls', phone.rowId, $event.currentTarget as HTMLElement)"
             @dblclick.stop.prevent="beginPhoneEdit(phone)"

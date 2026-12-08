@@ -62,7 +62,7 @@ const IPA32_GROUPS: ReadonlyArray<'全部' | Ipa32FeatureSpec['group']> = [
   '构音部位 (10)',
   '构音方式 (8)',
   '嗓音与元音 (5)',
-  '窄标扩展 (6)',
+  '严式扩展 (6)',
 ];
 
 const M33_GROUPS: ReadonlyArray<'全部' | M33ParamSpec['group']> = [
@@ -277,7 +277,7 @@ function buildCorpusHoursChart(t: ChartThemeTokens): EChartsCoreOption {
         data: rows.map((r) => ({
           value: r.hours,
           itemStyle: {
-            color: r.group.startsWith('真实') ? t.series[0] : t.series[1],
+            color: r.group.startsWith('真人') ? t.series[0] : t.series[1],
             borderRadius: [0, 4, 4, 0],
           },
         })),
@@ -613,18 +613,18 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">实录与物理合成分片规模</span>
-                  <strong class="mono">532.59 h 真声 + 464.45 h 物理</strong>
-                  <span class="muted">含 105.72 h 严格窄标抗房噪对齐 · 9,323 条发声态包</span>
+                  <strong class="mono">532.59 h 真人实录 + 464.45 h 物理</strong>
+                  <span class="muted">含 105.72 h 严式 IPA 抗室内噪声对齐 · 9,323 条稀有发声态</span>
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">物理控制与 IPA 特征系统</span>
                   <strong class="mono">33D M33 + 宽域 20–1200 Hz</strong>
-                  <span class="muted">20D R21 声道 + 13D G2019 声源 + 252 词表</span>
+                  <span class="muted">20D R21 声道 + 13D G2019 声源 + 252 音标集</span>
                 </div>
                 <div class="rep-kpi-box">
                   <span class="muted">24 kHz V5-Hybrid-TD-FIR 门禁</span>
                   <strong class="mono">val Mel24 0.5108 · L24 0.9086</strong>
-                  <span class="muted">纯时域 FIR 零 STFT 水声 · E2E corr 0.999999</span>
+                  <span class="muted">纯时域 FIR 无 STFT 相位伪影 · E2E corr 0.999999</span>
                 </div>
               </div>
             </div>
@@ -646,30 +646,30 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <text x="109" y="38" class="svg-title">链路 A · 音频输入与声学前端</text>
                 <text x="109" y="56" class="svg-sub">16 kHz 单声道语音（可选前端降噪）</text>
                 <text x="109" y="72" class="svg-sub">165D 声学 + 4D WideF0 (20–1200 Hz)</text>
-                <text x="109" y="88" class="svg-sub">80-Mel CMN 跨态声纹特征</text>
+                <text x="109" y="88" class="svg-sub">80-Mel 类 CMN 跨发声态声纹特征</text>
 
                 <rect x="12" y="122" width="194" height="90" rx="8" class="svg-node" />
-                <text x="109" y="146" class="svg-title">链路 B · 多语与窄标文本</text>
+                <text x="109" y="146" class="svg-title">链路 B · 多语与严式 IPA</text>
                 <text x="109" y="164" class="svg-sub">中 / 英 / 日 / 韩 / 阿 / 波斯 / [IPA]</text>
-                <text x="109" y="180" class="svg-sub">32 维窄标特征 + 4 维塞音相位</text>
-                <text x="109" y="196" class="svg-sub">252 词表闭塞/送气/颤音构型库</text>
+                <text x="109" y="180" class="svg-sub">32 维严式特征 + 4 维塞音阶段</text>
+                <text x="109" y="196" class="svg-sub">252 音标集闭塞/送气/颤音构型库</text>
 
                 <!-- Mid-Left: 5 Self-Trained Analysis & Planning Models -->
                 <rect x="246" y="12" width="234" height="36" rx="8" class="svg-node primary" />
                 <text x="363" y="29" class="svg-title">Vox2Tract-Lite (12.04M)</text>
-                <text x="363" y="42" class="svg-sub">8L Conformer → 33D + 65 管截面积</text>
+                <text x="363" y="42" class="svg-sub">8L Conformer → 33D + 65 段声道截面积</text>
 
                 <rect x="246" y="54" width="234" height="36" rx="8" class="svg-node" />
                 <text x="363" y="71" class="svg-title">Vox2Align-Lite v2 · v3_robust (19.29M)</text>
-                <text x="363" y="84" class="svg-sub">10L Conformer · 105.72h 抗房噪 252 严式对齐</text>
+                <text x="363" y="84" class="svg-sub">10L Conformer · 105.72h 抗噪声 252 严式对齐</text>
 
                 <rect x="246" y="96" width="234" height="34" rx="8" class="svg-node accent" />
                 <text x="363" y="112" class="svg-title">Vox2Spk-Lite v3 (4.60M)</text>
-                <text x="363" y="125" class="svg-sub">ECAPA-TDNN → 512D 跨态解耦声纹</text>
+                <text x="363" y="125" class="svg-sub">ECAPA-TDNN → 512D 跨发声态解耦声纹</text>
 
                 <rect x="246" y="138" width="234" height="36" rx="8" class="svg-node" />
                 <text x="363" y="155" class="svg-title">Text2Prosody-Lite v3 (6.37M)</text>
-                <text x="363" y="168" class="svg-sub">8 语种时长 + 长音 + 3 点半音 F0</text>
+                <text x="363" y="168" class="svg-sub">多语时长 + 长音 + 3 点相对半音 F0</text>
 
                 <rect x="246" y="180" width="234" height="38" rx="8" class="svg-node accent" />
                 <text x="363" y="197" class="svg-title">IPA2Tract-Lite v4 (11.11M)</text>
@@ -759,24 +759,24 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
         <!-- Chapter 2: 33D M33 Physical Space & 32D IPA Feature System -->
         <div id="repSpace" class="panel">
           <div class="p-head">
-            <span>2. 33 维 M33 物理控制空间与 32 维严式窄标 IPA 特征</span>
+            <span>2. 33 维 M33 物理控制空间与 32 维严式 IPA 特征</span>
             <span class="tree-tag mono">33D M33 + WideF0 · 32D IPA</span>
           </div>
           <div class="p-body rep-body">
             <div class="settings-grid-2 selectable">
               <div class="editorial-card rep-card">
-                <strong>M33 解耦控制空间与三频同步锁相</strong>
+                <strong>M33 解耦控制空间与三采样率帧同步</strong>
                 <ul class="rep-ul">
-                  <li><strong>20 维 R21 声道（0..19）</strong>：在原 17 维基础上释放独立舌根前后 <code class="mono">TRX</code>、高低 <code class="mono">TRY</code> 与独立喉高 <code class="mono">LH</code>，精细刻画咽化、ATR/RTR 及升/降喉音色。</li>
-                  <li><strong>13 维 G2019 声源（20..32）+ 宽域 F0</strong>：新增规律双脉冲 <code class="mono">DP</code>、脉冲偏度 <code class="mono">SKEW</code>、声区厚薄 <code class="mono">REG</code>、气声湍流 <code class="mono">ASP_G</code>、噪声谱倾 <code class="mono">ASP_TILT</code> 与正交 <code class="mono">SHIM</code>；外置 F0 平滑外延至 <code class="mono">20–1200 Hz</code>（VTL 声门保留 40–600 Hz）。</li>
-                  <li><strong>三频精准对齐</strong>：16 kHz / hop 320 生成 50 Hz 神经控制；VTL 2.4 以 200 Hz (5 ms) 步进，Tract2Vox 在 100 Hz (hop 240) iSTFT 直出 24 kHz 并支持 48 kHz 整数采样导出。</li>
+                  <li><strong>20 维 R21 声道（0..19）</strong>：在原 17 维基础上释放独立舌根前后 <code class="mono">TRX</code>、高低 <code class="mono">TRY</code> 与独立喉位高度 <code class="mono">LH</code>，精细刻画咽化、ATR/RTR 及喉位偏高/偏低音色。</li>
+                  <li><strong>13 维 G2019 声源（20..32）+ 宽域 F0</strong>：新增周期倍增 <code class="mono">DP</code>、脉冲偏度 <code class="mono">SKEW</code>、发声声区 <code class="mono">REG</code>、气声湍流 <code class="mono">ASP_G</code>、噪声频谱倾斜 <code class="mono">ASP_TILT</code> 与正交 <code class="mono">SHIM</code>；外置 F0 平滑外延至 <code class="mono">20–1200 Hz</code>（VTL 声门保留 40–600 Hz）。</li>
+                  <li><strong>三采样率精准对齐</strong>：16 kHz / hop 320 生成 50 Hz 神经控制；VTL 2.4 以 200 Hz (5 ms) 步进，Tract2Vox 在 100 Hz (hop 240) iSTFT 直出 24 kHz 并支持 48 kHz 整数采样导出。</li>
                 </ul>
               </div>
               <div class="editorial-card rep-card">
-                <strong>32 维严式窄标特征与 108 维塞音微相位条件</strong>
+                <strong>32 维严式 IPA 特征与 108 维塞音构音阶段条件</strong>
                 <ul class="rep-ul">
-                  <li><strong>PHON_FEAT_NAMES_32（0..31）</strong>：在 22 维广义发音特征之上增加 10 维窄标分辨率（齿音、有咝擦音、小舌、咽音、成音节、无声除阻、音段气声/嘎裂、声门/软腭吸气气流机制）。</li>
-                  <li><strong>252 词表与 108 维动腔条件</strong>：<code class="mono">IPA2Tract-Lite v4</code> 引入 <code class="mono">phase4 [closure, release, aspiration, voiced]</code>（cond_108），匹配 <code class="mono">canonical_m33_poses_narrow.json</code> 78 键真最小面积闭塞构型与 80 键送气构型。</li>
+                  <li><strong>PHON_FEAT_NAMES_32（0..31）</strong>：在 22 维基础发音特征之上增加 10 维严式特征分辨率（齿音、咝音、小舌、咽音、成音节、无声除阻、音段级气声/嘎裂声、声门气流机制与软腭吸气音啧音气流机制）。</li>
+                  <li><strong>252 音标集与 108 维构音条件</strong>：<code class="mono">IPA2Tract-Lite v4</code> 引入 <code class="mono">phase4 [closure, release, aspiration, voiced]</code>（cond_108），匹配 <code class="mono">canonical_m33_poses_narrow.json</code> 78 键真最小面积闭塞构型与 80 键送气构型。</li>
                   <li><strong>Xu Yi 3 阶临界阻尼 qTA 基线</strong>：训练与推理共用同一解析过滤器，在塞音持阻段切换高刚度时间常数，兼顾 40–60 ms 短促清塞成阻紧度与 C² 连续光滑。</li>
                 </ul>
               </div>
@@ -928,26 +928,26 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
         <div id="repDatasets" class="panel">
           <div class="p-head">
             <span>4. M33 训练语料与物理数据清单</span>
-            <span class="tree-tag mono">{{ FULL_CORPUS_INVENTORY.length }} 项数据源 · 第三方原音不随包</span>
+            <span class="tree-tag mono">{{ FULL_CORPUS_INVENTORY.length }} 项数据源 · 第三方原始语料不随包</span>
           </div>
           <div class="p-body rep-body">
             <div class="rep-chart-grid-2">
               <TechChart
-                title="图 2 · M33 真实净人声大仓 (532.59 h) 与物理合成池 (464.45 h) 构成"
-                subtitle="真实人声含 Lane A 24k (174.39 h) + Lane B 16k (358.21 h)；物理合成含 M36+G2019 主库 234.52 h、SHIM 专项 50.04 h 与 180h 重放"
-                badge="997.04 h 主仓"
+                title="图 2 · M33 真人实录主库 (532.59 h) 与物理合成池 (464.45 h) 构成"
+                subtitle="真人实录含 Lane A 24k (174.39 h) + Lane B 16k (358.21 h)；物理合成含 M36+G2019 主库 234.52 h、SHIM 专项 50.04 h 与 180h 重放"
+                badge="997.04 h 主库"
                 :height="350"
                 :option-builder="buildCorpusHoursChart"
-                caption="另有 105.72 h 严格窄标抗房噪对齐集、7.92 h (9,323 条) 24k 稀有发声态包、8.00 h 12 类颤音锚点与 51.67 h 神经飞轮闭环数据集。"
+                caption="另有 105.72 h 严式记音抗室内背景噪声对齐集、7.92 h (9,323 条) 24k 稀有发声态子集、8.00 h 12 类颤音锚点与 51.67 h 神经重合成闭环数据集。"
               />
               <div class="editorial-card rep-card selectable" style="justify-content: space-between">
                 <div>
                   <strong style="font-size: 1rem">M33 语料分级净化、发声态分流与盲测隔离规范</strong>
                   <ul class="rep-ul" style="margin-top: 8px">
-                    <li><strong>532.59 h 纯净真声大仓</strong>：KeSpeech 仅取标准朗读 Phase 1 并执行 SNR ≥ 28 dB、零削波过滤；DoReCo 剔除搭嘴/喷音/内爆音，全面经 SwiftF0 锁相。</li>
-                    <li><strong>200+ h M33 原生与 464.45 h 物理总仓</strong>：原生 M33/M36 (284.57 h) 已彻底清除 <code class="mono">VENT!=0</code> 伪影；<code class="mono">shards_m33_shim_50h</code> 四象限专项隔离 SHIM 与 DP。</li>
-                    <li><strong>7.92 h (9,323 条) 24k 发声态包</strong>：含 7,927 条原生 24 kHz 与 1,396 条 Expresso 耳语；配音实录仅抽左声道麦克风并过逐片削波筛查，严禁输入声纹训练。</li>
-                    <li><strong>105.72 h 严格窄标抗房噪与 12 类颤音</strong>：<code class="mono">Vox2Align-Lite v2 (v3_robust)</code> 与 <code class="mono">IPA2Tract-Lite v4</code> 均实施零唱歌隔离，搭配 161 条 UCLA EGG、32 份 USC EMA 及 236 条 IPA/VoQS 盲测验证。</li>
+                    <li><strong>532.59 h 洁净实录语音汇总主库</strong>：KeSpeech 仅取标准朗读 Phase 1 并执行 SNR ≥ 28 dB、零削波过滤；DoReCo 剔除啧音/喷音/内爆音，全面经 SwiftF0 帧同步对齐。</li>
+                    <li><strong>200+ h M33 原生与 464.45 h 物理合成主库</strong>：原生 M33/M36 (284.57 h) 已彻底清除 <code class="mono">VENT!=0</code> 伪影；<code class="mono">shards_m33_shim_50h</code> 四象限专项隔离 SHIM 与 DP。</li>
+                    <li><strong>7.92 h (9,323 条) 24k 稀有发声态子集</strong>：含 7,927 条原生 24 kHz 与 1,396 条 Expresso 耳语；自录录音室子集仅抽左声道麦克风并过逐片削波筛查，严禁输入声纹训练。</li>
+                    <li><strong>105.72 h 严式 IPA 抗室内噪声与 12 类颤音</strong>：<code class="mono">Vox2Align-Lite v2 (v3_robust)</code> 与 <code class="mono">IPA2Tract-Lite v4</code> 均不含歌唱语料，搭配 161 条 UCLA EGG、32 份 USC EMA 及 236 条 IPA/VoQS 盲测验证。</li>
                   </ul>
                 </div>
                 <div class="rep-callout-inline">
@@ -983,6 +983,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                       <th>时长 / 构成</th>
                       <th>服务模型</th>
                       <th>说明</th>
+                      <th>来源链接</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -993,6 +994,21 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                       <td>{{ c.durationOrSpk }}</td>
                       <td class="mono">{{ c.usedBy }}</td>
                       <td class="muted">{{ c.notes }}</td>
+                      <td class="rep-source-links">
+                        <div v-if="c.sources?.length" class="rep-source-list">
+                          <a
+                            v-for="src in c.sources"
+                            :key="src.url"
+                            :href="src.url"
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            class="rep-source-link"
+                          >
+                            {{ src.label }}
+                          </a>
+                        </div>
+                        <div v-if="c.sourceNote" class="muted rep-source-note">{{ c.sourceNote }}</div>
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -1048,25 +1064,25 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
               <div class="rep-side-stack">
                 <TechChart
                   title="图 5 · Text2Prosody-Lite v3 (36k) 7 语种时长与 F0 实测"
-                  subtitle="148,622 训 / 18,260 验，val_score=2.8494，日语东京 HTS 重音命中 100.0%"
+                  subtitle="148,622 训 / 18,260 验，val_score=2.8494，东京日语高低重音命中 100.0%"
                   badge="6.37M · ORT 7.30 ms"
                   :height="325"
                   :option-builder="buildProsody7LangChart"
-                  caption="日语时长 MAE 17.84 ms (r=0.8866)、中文 22.31 ms (r=0.7653)；阿拉伯语与波斯语长音对比相关性分别达 0.6838 与 0.6922。"
+                  caption="日语时长 MAE 17.84 ms、基频相关系数 r=0.8866；中文时长 MAE 22.31 ms、基频相关系数 r=0.7653；阿拉伯语与波斯语基频相关系数分别达 0.6838 与 0.6922。"
                 />
                 <div class="editorial-card rep-card selectable">
                   <strong>IPA2Tract-Lite v4 塞音闭塞探针 & Tract2Area-Proxy v2 精度</strong>
                   <ul class="rep-ul">
                     <li><strong>协同构音超越 qTA 基线 +25.11%</strong>：<code class="mono">val_mae33 = 0.06748</code>（Xu Yi qTA 基线 <code class="mono">0.09010</code>），ORT 前向数值误差仅 <code class="mono">5.2e-5</code>。</li>
-                    <li><strong>塞音闭塞与清音漏气抑制</strong>：全口腔闭塞期中位最小截面积收敛至 <code class="mono">0.0119 cm²</code>，全闭塞 6 区面积误差 <code class="mono">0.1885 cm²</code>，清音振幅 <code class="mono">RA</code> 中位数 <code class="mono">-0.0183</code>。</li>
-                    <li><strong>Tract2Area-Proxy v2</strong>：100 万构型收敛 6 区均值 <code class="mono">R² = 0.99805</code>（鼻腔 <code class="mono">0.99992</code> / 舌背 <code class="mono">0.99919</code> / 咽壁 <code class="mono">0.99892</code>），紧缩区 <code class="mono">MAE = 0.00975 cm²</code>。</li>
+                    <li><strong>塞音闭塞与清音段周期振动泄露抑制</strong>：全口腔闭塞期中位最小截面积收敛至 <code class="mono">0.0119 cm²</code>，全闭塞 6 区面积误差 <code class="mono">0.1885 cm²</code>，清音振幅 <code class="mono">RA</code> 中位数 <code class="mono">-0.0183</code>。</li>
+                    <li><strong>Tract2Area-Proxy v2</strong>：100 万构型收敛 6 区均值 <code class="mono">R² = 0.99805</code>（鼻咽 <code class="mono">0.99992</code> / 舌背 <code class="mono">0.99919</code> / 咽壁 <code class="mono">0.99892</code>），紧缩区 <code class="mono">MAE = 0.00975 cm²</code>。</li>
                   </ul>
                 </div>
                 <div class="editorial-card rep-card selectable">
-                  <strong>Vox2Align-Lite v2（v3_robust 抗房噪 252 严式对齐）实测</strong>
+                  <strong>Vox2Align-Lite v2（v3_robust 抗室内噪声 252 严式对齐）实测</strong>
                   <ul class="rep-ul">
-                    <li><strong>跨语料窄标高精度</strong>：在 105.72 h 严格窄标数据上达 引导 <code class="mono">80.68%</code> / 盲测 <code class="mono">80.45%</code> / 语种 <code class="mono">99.58%</code> / 32D F1 <code class="mono">0.8715</code>，TIMIT 边界 MAE <code class="mono">8.22 ms</code>（中位数 <code class="mono">0.0 ms</code>）。</li>
-                    <li><strong>连续普通话与房噪静音稳健性</strong>：AISHELL-3 实测平均误差 <code class="mono">11.6 ms</code>（<code class="mono"><=40 ms</code> 占比 <code class="mono">93.8%</code>）；加入 <code class="mono">+0.8 s -36 dB</code> 彩色房噪后静音误报 <code class="mono">sp_fp = 0.0002</code>，CPU 3 秒前向 <code class="mono">34.18 ms</code>。</li>
+                    <li><strong>跨语料严式记音高精度</strong>：在 105.72 h 严式记音数据上达 引导对齐 <code class="mono">80.68%</code> / 无文本自动标音 <code class="mono">80.45%</code> / 语种 <code class="mono">99.58%</code> / 32D F1 <code class="mono">0.8715</code>，TIMIT 边界 MAE <code class="mono">8.22 ms</code>（中位数 <code class="mono">0.0 ms</code>）。</li>
+                    <li><strong>连续普通话与静音门控稳健性</strong>：AISHELL-3 实测平均误差 <code class="mono">11.6 ms</code>（<code class="mono"><=40 ms</code> 占比 <code class="mono">93.8%</code>）；加入 <code class="mono">+0.8 s -36 dB</code> 有色室内背景噪声后静音误报 <code class="mono">sp_fp = 0.0002</code>，CPU 3 秒前向 <code class="mono">34.18 ms</code>。</li>
                   </ul>
                 </div>
               </div>
@@ -1076,11 +1092,11 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
             <div class="rep-chart-grid-2">
               <TechChart
                 title="图 6 · Tract2Vox V5-Hybrid-TD-FIR (16k) vs 上代生产 V3.3 实测对照"
-                subtitle="耳语 SNR 18.6→21.5 dB (+2.9 dB) · 女/男/英 LSD 降 1.32/2.41/3.29 dB · 跨声 VC 大涨 +0.186/+0.126"
+                subtitle="耳语 SNR 18.6→21.5 dB (+2.9 dB) · 女/男/英 LSD 降 1.32/2.41/3.29 dB · 跨说话人 VC 显著提升 +0.186/+0.126"
                 badge="V5 · val Mel24=0.5108"
                 :height="355"
                 :option-builder="buildVocoderCompareChart"
-                caption="数据来自 head2head_routeA_vs_legacy.json：V5 纯时域因果最小相位 FIR 消除 STFT 水声金属感，9 条真人 VoQS 闭环重合成 STOI 均值升至 0.4791，英语 8–12 kHz 空气感提升 +7.3 dB。"
+                caption="数据来自 head2head_routeA_vs_legacy.json：V5 纯时域因果最小相位 FIR 消除 STFT 相位重建伪影，9 条真人 VoQS 闭环重合成 STOI 均值升至 0.4791，英语 8–12 kHz 高频能量保真度提升 +7.3 dB。"
               />
               <TechChart
                 title="图 7 · USC-TIMIT 8 通道真人电磁发音仪盲测相关系数"
@@ -1138,7 +1154,7 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
                 <ul class="rep-ul">
                   <li><strong>网页端实装与挂载路径</strong>：官方随包清单位于 <code class="mono">engine/model_bundle/models/</code>（含已合入的 <code class="mono">Vox2Align-Lite v2 (v3_robust)</code> 37.10 MiB 严式对齐与 <code class="mono">Tract2Vox-Lite V5-Hybrid-TD-FIR</code>），并支持经 <code class="mono">.cache/local-model-registry.json</code> 外置覆盖全部 7 项 M33 FP16s ONNX 模型与配套 <code class="mono">canonical_m33_poses_narrow.json</code>、<code class="mono">vox2align_m33_vocab.json</code>、<code class="mono">tract2vox_m33_24k_nsf_params.json</code>。</li>
                   <li><strong>支持微调与方言热插拔</strong>：针对特定方言、语种或声线自训导出兼容 ONNX 后，可在「设置 → 声学引擎与模型」直接单槽替换或扫盘挂载（本机路径上限 256 MiB，网页上传上限 64 MiB）。</li>
-                  <li><strong>实时与跨页协同</strong>：V5 声码器同步直驱工作台合成、发声调音台 14D VoQS 变声、编曲工作台与声道重建重合成；外置覆盖支持随时一键恢复默认。</li>
+                  <li><strong>实时与跨页协同</strong>：V5 声码器同步直接驱动工作台合成、发声调音台 14D VoQS 变声、编曲工作台与声道重建重合成；外置覆盖支持随时一键恢复默认。</li>
                 </ul>
                 <div style="margin-top: 6px">
                   <button type="button" class="btn primary sm" @click="store.openOverlay('settings', 'engine')">
@@ -1386,6 +1402,41 @@ function buildUscEmaCompareChart(t: ChartThemeTokens): EChartsCoreOption {
   font-size: 0.88rem;
   line-height: 1.48;
   vertical-align: top;
+}
+
+.rep-source-links {
+  min-width: 190px;
+  max-width: 280px;
+}
+
+.rep-source-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+}
+
+.rep-source-link {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  border: 1px solid var(--panel-border);
+  background: color-mix(in srgb, var(--accent) 8%, transparent);
+  color: var(--accent);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.rep-source-link:hover {
+  background: color-mix(in srgb, var(--accent) 16%, transparent);
+  text-decoration: underline;
+}
+
+.rep-source-note {
+  margin-top: 4px;
+  font-size: 0.78rem;
+  line-height: 1.45;
 }
 
 .rep-filter-bar {

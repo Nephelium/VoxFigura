@@ -402,7 +402,7 @@ const selectedDictionary = computed(() => resolveDialectProfileById(g2pStandard.
 const activeDictButtonLabel = computed(() => '词典管理');
 const activeDictButtonTitle = computed(() => {
   const parts = [
-    `汉语：${routedLanguageDictionaryName('zh')}`,
+    `普通话：${routedLanguageDictionaryName('zh')}`,
     `英语：${routedLanguageDictionaryName('en')}`,
     `日语：${routedLanguageDictionaryName('ja')}`,
     `粤语：${routedLanguageDictionaryName('yue')}`,
@@ -1502,8 +1502,8 @@ async function compileDirectiveAwareSentence(
           jaProsody.prosodySource === 'neural_ja'
             ? `Text2Prosody-Lite 日语韵律 · ${jaProsody.syllableOrder.length} 拍`
             : jaProsody.prosodySource === 'hybrid_dur'
-              ? `Text2Prosody 时长 + 日语声调词典 · ${jaProsody.syllableOrder.length} 拍`
-              : `日语精简声调词典 · ${jaProsody.syllableOrder.length} 拍`;
+              ? `Text2Prosody 时长 + 日语重音词典 · ${jaProsody.syllableOrder.length} 拍`
+              : `日语精简重音词典 · ${jaProsody.syllableOrder.length} 拍`;
         parts.push({
           syllableOrder: jaProsody.syllableOrder,
           syllables: jaProsody.syllables,
@@ -1564,7 +1564,7 @@ async function compileDirectiveAwareSentence(
 }
 
 const SENTENCE_LANG_LABELS: Record<SentenceLanguage, string> = {
-  zh: '汉语',
+  zh: '普通话',
   en: '英语',
   ja: '日语',
   zh_en: '中英',
@@ -1747,8 +1747,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
             jaProsody.prosodySource === 'neural_ja'
               ? `Text2Prosody-Lite 日语韵律 · ${jaProsody.syllableOrder.length} 拍`
               : jaProsody.prosodySource === 'hybrid_dur'
-                ? `Text2Prosody 时长 + 日语声调词典 · ${jaProsody.syllableOrder.length} 拍`
-                : `日语精简声调词典 · ${jaProsody.syllableOrder.length} 拍`;
+                ? `Text2Prosody 时长 + 日语重音词典 · ${jaProsody.syllableOrder.length} 拍`
+                : `日语精简重音词典 · ${jaProsody.syllableOrder.length} 拍`;
           compiled = {
             syllableOrder: jaProsody.syllableOrder,
             syllables: jaProsody.syllables,
@@ -1762,8 +1762,8 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
           if (jaProsody.warnings.length > 0) warningsList.push(jaProsody.warnings[0]);
         } catch (error) {
           if (!stillCurrent()) return;
-          const hint = error instanceof Error ? error.message : '日语声调词典不可用';
-          store.pushToast(`日语声调词典：${hint}，已切回纯假名规则编译`, 'warning', 3800);
+          const hint = error instanceof Error ? error.message : '日语重音词典不可用';
+          store.pushToast(`日语重音词典：${hint}，已切回纯假名规则编译`, 'warning', 3800);
         }
       }
 
@@ -4235,7 +4235,7 @@ const currentLexiconDictionaryLabel = computed(() => {
   if (selection.language === 'ipa') return 'IPA';
   return savedDialects.value.find(pack => pack.id === selection.standard)?.name
     ?? mandarinStandardOptions.find(option => option.value === selection.standard)?.label
-    ?? '汉语';
+    ?? '普通话';
 });
 
 const saveTargetDictionaryId = ref<string>(activeUserLexiconBook.value.id);
@@ -7102,7 +7102,7 @@ onBeforeUnmount(() => {
                     <strong class="ipa notranslate" translate="no">
                       {{ formatVowelChartLabel(vowelHover.symbol) }}
                       <small class="vowel-lip-tag" :class="isRoundedVowelSymbol(vowelHover.symbol) ? 'rounded' : 'unrounded'">
-                        {{ isRoundedVowelSymbol(vowelHover.symbol) ? '圆唇' : '非圆唇' }}
+                        {{ isRoundedVowelSymbol(vowelHover.symbol) ? '圆唇' : '不圆唇' }}
                       </small>
                     </strong>
                     <span class="mono">F1 · F2 {{ Math.round(vowelHover.f1) }} / {{ Math.round(vowelHover.f2) }} Hz</span>
@@ -7116,7 +7116,7 @@ onBeforeUnmount(() => {
                   <span v-if="vowelReferenceLoading">正在读取元音参考…</span>
                   <span v-else-if="vowelReferenceError">{{ vowelReferenceError }}</span>
                   <template v-else>
-                    <span v-if="vowelReferences.length" title="非圆唇元音高斯峰值"><i class="key-gauss unrounded" />非圆唇</span>
+                    <span v-if="vowelReferences.length" title="不圆唇元音高斯峰值"><i class="key-gauss unrounded" />不圆唇</span>
                     <span v-if="vowelReferences.length" title="圆唇元音高斯峰值"><i class="key-gauss rounded" />圆唇</span>
                     <span v-if="transferVowelCount" title="各元音核心区的第一、第二稳定传递峰中位数">
                       {{ speakerModel }} · 65 截面 · {{ transferVowelCount }}
@@ -7398,11 +7398,11 @@ onBeforeUnmount(() => {
             <button
               type="button"
               class="btn xs"
-              title="前往发音字典管理页编辑词条与方括号调用方式"
+              title="前往发音词典管理页编辑词条与方括号调用方式"
               @click="dictMenuOpen = false; openPronunciationDictionaryManager()"
             >
               <IconSvg name="external-link" :size="11" />
-              <span>发音字典管理</span>
+              <span>发音词典管理</span>
             </button>
             <button type="button" class="btn xs icon-only" aria-label="关闭词典管理" @click="dictMenuOpen = false">
               <IconSvg name="close" :size="11" />
@@ -7475,7 +7475,7 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>1. 汉语词典</span>
+            <span>1. 普通话词典</span>
             <label class="rm-dict-chk">
               <input
                 type="checkbox"
@@ -7489,7 +7489,7 @@ onBeforeUnmount(() => {
             size="xs"
             :model-value="zhDictionarySelectValue"
             :options="zhDictionaryOptions"
-            aria-label="汉语词典"
+            aria-label="普通话词典"
             @update:model-value="(v) => selectZhDictionary(String(v))"
           />
         </div>
@@ -7604,7 +7604,7 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <p class="rm-dict-call-desc">
-            用中文方括号包裹语言或词典名称即可在输入栏显式切换词典（含对应音素与声调规则），点击下方标签可直接插入输入栏，方括号内文字可在「发音字典管理」中修改：
+            用中文方括号包裹语言或词典名称即可在输入栏显式切换词典（含对应音素与声调规则），点击下方标签可直接插入输入栏，方括号内文字可在「发音词典管理」中修改：
           </p>
           <div class="rm-dict-tag-chips">
             <button

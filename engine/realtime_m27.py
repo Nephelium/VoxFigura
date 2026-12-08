@@ -591,7 +591,7 @@ class RealtimeM27Service:
                 presets = self._get_phonation_presets()
                 preset_obj = presets.get(pid)
                 if preset_obj is None:
-                    return validation_error("phonation_preset", f"未知发声类型预设: {pid}")
+                    return validation_error("phonation_preset", f"未知发声态预设: {pid}")
                 phonation_id = pid
                 phonation_preset_dict = preset_obj
 

@@ -30,7 +30,7 @@ export interface DialectPack {
 export const DIALECT_PACKS: Record<string, DialectPack> = {
   "yue": {
     "name": "广州粤语 (yue-GZ) · 测试示例",
-    "summary": "测试示例词表（当前词条覆盖不全，仅供方言演示与自定义扩充参考）：9 声 6 调，-p/-t/-k 阻塞尾仅闭塞不除阻 [◌̚]。",
+    "summary": "测试示例词表（当前词条覆盖不全，仅供方言演示与自定义扩充参考）：9 声 6 调，-p/-t/-k 塞音韵尾呈无声除阻 [◌̚]。",
     "closureNote": "粤语入声：结尾截面积归零并关闭除阻脉冲。",
     "pose": {
       "TCX": 0.35,
@@ -104,10 +104,10 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
       },
       {
         "name": "阳上",
-        "chao": "13",
+        "chao": "23",
         "pts": [
-          102,
           82,
+          72,
           62
         ],
         "checked": false
@@ -123,7 +123,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阴入",
+        "name": "上阴入",
         "chao": "5",
         "pts": [
           22,
@@ -133,7 +133,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": true
       },
       {
-        "name": "中入",
+        "name": "下阴入",
         "chao": "3",
         "pts": [
           62,
@@ -173,23 +173,23 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "type": "word_pattern",
         "trig": "-p/-t/-k",
         "out": "[p̚/t̚/k̚]",
-        "note": "仅闭塞不除阻 [◌̚]"
+        "note": "仅闭塞无声除阻 [◌̚]"
       }
     ],
     "phrases": {
       "一杯白水": [
         "[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]",
-        "入声 5/2 不除阻"
+        "入声 5/2 无声除阻"
       ],
       "粤语研究": [
-        "[jyːt̚² jyː¹³ jiːn²¹ kɐu³³]",
+        "[jyːt̚² jyː²³ jiːn²¹ kɐu³³]",
         "阳入+阳上"
       ]
     }
   },
   "nan": {
     "name": "潮汕闽南 (nan-ST)",
-    "summary": "8 调广泛前字连读变调 + 鼻化元音与三套塞尾。",
+    "summary": "8 调广泛前字连读变调 + 鼻化元音与三套塞音韵尾。",
     "closureNote": "前字变调规则自动重写 qTA 目标靶点。",
     "pose": {
       "TCX": -0.3,
@@ -232,12 +232,32 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
+        "name": "阳平",
+        "chao": "55",
+        "pts": [
+          22,
+          22,
+          22
+        ],
+        "checked": false
+      },
+      {
         "name": "阴上",
         "chao": "53",
         "pts": [
           22,
           38,
           62
+        ],
+        "checked": false
+      },
+      {
+        "name": "阳上",
+        "chao": "35",
+        "pts": [
+          62,
+          42,
+          22
         ],
         "checked": false
       },
@@ -252,12 +272,12 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "checked": false
       },
       {
-        "name": "阳平",
-        "chao": "55",
+        "name": "阳去",
+        "chao": "11",
         "pts": [
-          22,
-          22,
-          22
+          102,
+          102,
+          102
         ],
         "checked": false
       },
@@ -311,7 +331,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
   },
   "wuu": {
     "name": "苏州吴语 (wuu-SZ)",
-    "summary": "广用式连读变调（首字决定全词调型）与浊塞音声母。",
+    "summary": "广用式连读变调（首字决定全词调型）与浊阻塞音（浊塞音、浊塞擦音与浊擦音）声母。",
     "closureNote": "吴语多音节遵循 word_pattern 调型向后扩展。",
     "pose": {
       "TCX": 0.55,
@@ -393,7 +413,7 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
   "cmn": {
     "name": "普通话 (cmn-BJ)",
     "summary": "4 基本调 + 轻声/三声连读/一不变调规则。",
-    "closureNote": "标准官话无入声不除阻尾。",
+    "closureNote": "标准官话无入声无声除阻韵尾。",
     "pose": {
       "TCX": 0.55,
       "TCY": 0.15,

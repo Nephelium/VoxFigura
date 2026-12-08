@@ -64,7 +64,7 @@ const TOOL_GROUPS: readonly HomeToolGroup[] = [
       {
         id: 'mixer',
         fallbackLabel: '发声调音台',
-        detail: '时变调制发声类型，或在双人音色特征之间平滑混合。',
+        detail: '时变调制发声态，或在双人音色特征之间平滑混合。',
       },
       {
         id: 'continuum',
@@ -73,7 +73,7 @@ const TOOL_GROUPS: readonly HomeToolGroup[] = [
       },
       {
         id: 'dialect',
-        fallbackLabel: '发音字典管理',
+        fallbackLabel: '发音词典管理',
         detail: '维护发音词条、手绘五度方言调型与三类连读变调规则。',
       },
     ],

@@ -1361,7 +1361,7 @@ async function runMixerPhonationDemo(signal?: AbortSignal): Promise<{
     .filter((p): p is NonNullable<typeof p> => Boolean(p));
 
   if (!targetPresets.length) {
-    throw new Error('本地发声调音台未返回可用的内置发声类型预设');
+    throw new Error('本地发声调音台未返回可用的内置发声态预设');
   }
 
   // Real time-varying envelope: gentle onset ramp -> sustained peak sculpt -> smooth clause release
@@ -2060,7 +2060,7 @@ export function computeDialectSandhiCases(): DialectSandhiCase[] {
         return `${o.text}：${tag}（${rawTone} → ${o.levels}）`;
       }
       if (o.checked) {
-        return `${o.text}：入声短促（时长 ${Math.round(o.dur_scale * 100)}%，塞尾不除阻）`;
+        return `${o.text}：入声短促（时长 ${Math.round(o.dur_scale * 100)}%，塞尾无声除阻）`;
       }
       return `${o.text}：保留本调 ${o.levels}`;
     });
@@ -2070,7 +2070,7 @@ export function computeDialectSandhiCases(): DialectSandhiCase[] {
       .filter((item): item is string => Boolean(item));
 
     const ruleSummary = sp.compareDurationBaseline
-      ? `方言包「${sp.pack.name}」实算：入声「一」「白」自动触发短促压缩（时长 50%、塞尾不除阻），与未缩短的等长基线直观对比时程变化`
+      ? `方言包「${sp.pack.name}」实算：入声「一」「白」自动触发短促压缩（时长 50%、塞尾无声除阻），与未缩短的等长基线直观对比时程变化`
       : `方言包「${sp.pack.name}」实算：调值由 ${rawTones.join(' + ')} 变为 ${sandhiTones.join(' + ')}（改写：${changedNotes.join('、') || '保留本调'}）`;
 
     const rawEval = evalToneContourWithDurations(
@@ -2698,7 +2698,7 @@ async function runStageCinemaDemo(signal?: AbortSignal): Promise<{
   }
 
   if (!hasVocal) {
-    vocalStatusNote = '当前未连接本地声学引擎，暂仅预览钢琴伴奏与逐字字幕；连接引擎后点右上角「重新演一遍」，即可加入默认女声真唱与全程声道动画。';
+    vocalStatusNote = '当前未连接本地声学引擎，暂仅预览钢琴伴奏与逐字字幕；连接引擎后点右上角「重新演一遍」，即可加入默认女声神经歌唱合成与全程声道动画。';
   }
 
   if (!tractFrames.length) {

@@ -37,7 +37,7 @@ describe('M33 Voice Mixer 14-dim contract and VoQS curves', () => {
     expect(validateSource14Pa(bad)).toContain('声门下压');
     const badLh = [...M33_NEUTRAL_SOURCE14_PA];
     badLh[13] = 1.8;
-    expect(validateSource14Pa(badLh)).toContain('独立喉高');
+    expect(validateSource14Pa(badLh)).toContain('独立喉位高度');
 
     const copy = [...M33_NEUTRAL_SOURCE14_PA];
     expect(areSource14Equal(M33_NEUTRAL_SOURCE14_PA, copy)).toBe(true);

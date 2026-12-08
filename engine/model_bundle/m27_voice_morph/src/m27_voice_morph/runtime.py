@@ -360,7 +360,7 @@ class VoiceMorphEngine:
                 if res is None or res[0] is None:
                     raise RuntimeError("R21 物理合成失败")
                 wav_48k = _normalize_playback(res[0])
-                return wav_48k, SAMPLE_RATE_48K, "M10 R21 物理声管 (48 kHz)", (time.perf_counter() - t0) * 1000.0
+                return wav_48k, SAMPLE_RATE_48K, "M10 R21 物理声道 (48 kHz)", (time.perf_counter() - t0) * 1000.0
 
             gen, label = self._get_stage5_generator(synth_id)
             n_frames = m27_norm.shape[0]
@@ -390,7 +390,7 @@ class VoiceMorphEngine:
         presets = self.preset_store.load_all()
         p_dict = presets.get(config.preset_id)
         if p_dict is None:
-            raise KeyError(f"未找到发声类型预设: {config.preset_id}")
+            raise KeyError(f"未找到发声态预设: {config.preset_id}")
         res = apply_preset_phonation_morph(
             clip.m27_norm,
             config,
@@ -446,7 +446,7 @@ class VoiceMorphEngine:
             ("zh_tones_01", "普通话四声连读 (常态)", self.train_root / "runs" / "eval_samples" / "zh_tones_01__ref.wav"),
             ("en_test_01", "英语自然句 (LibriSpeech)", self.train_root / "runs" / "eval_samples" / "en_test_01__ref.wav"),
             ("vq_breathy", "四声 · 气声参考 (Breathy)", self.train_root / "runs" / "phonation_demo" / "zh_tones_01__breathy.wav"),
-            ("vq_pressed", "四声 · 挤喉发声/紧声参考 (Pressed)", self.train_root / "runs" / "phonation_demo" / "zh_tones_01__pressed.wav"),
+            ("vq_pressed", "四声 · 紧声参考 (Pressed)", self.train_root / "runs" / "phonation_demo" / "zh_tones_01__pressed.wav"),
             ("vq_creaky", "四声 · 嘎裂参考 (Creaky)", self.train_root / "runs" / "phonation_demo" / "zh_tones_01__creaky.wav"),
             ("vq_falsetto", "四声 · 假声参考 (Falsetto)", self.train_root / "runs" / "phonation_demo" / "zh_tones_01__falsetto.wav"),
         ]

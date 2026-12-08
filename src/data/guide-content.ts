@@ -77,7 +77,7 @@ export const VOQS_14_LIST: readonly VoqsPlainItem[] = [
     sym: 'W',
     name: '耳语（Whisper）',
     group: '声门松紧',
-    feeling: '纯气流沙沙声，声带完全不震动',
+    feeling: '纯气流湍流噪声，声带完全不振动',
     example: '{W 说悄悄话 W}',
   },
   {
@@ -96,7 +96,7 @@ export const VOQS_14_LIST: readonly VoqsPlainItem[] = [
   },
   {
     sym: 'V̰̣',
-    name: '耳语嘎裂声（Whispery Creak）',
+    name: '耳语嘎裂声（Whispery Creaky Voice）',
     group: '低沉颗粒',
     feeling: '又漏气又带沙哑颗粒，像疲惫时的耳语',
     example: '{V̰̣ 沙哑耳语 V̰̣}',
@@ -124,7 +124,7 @@ export const VOQS_14_LIST: readonly VoqsPlainItem[] = [
   },
   {
     sym: 'F̰̣',
-    name: '耳语嘎裂假声',
+    name: '耳语嘎裂假声（Whispery Creaky Falsetto）',
     group: '假声与复合',
     feeling: '轻飘、漏气又带沙哑的三重复合质感',
     example: '{F̰̣ 轻哑假声 F̰̣}',
@@ -133,7 +133,7 @@ export const VOQS_14_LIST: readonly VoqsPlainItem[] = [
     sym: 'L̝',
     name: '喉位偏高声（Raised Larynx）',
     group: '喉位高低',
-    feeling: '喉结上提，声音偏尖亮、像更轻快或挤嗓',
+    feeling: '喉结上提，声音偏尖亮，像压高喉位并收紧发声',
     example: '{L̝ 尖亮高喉 L̝}',
   },
   {
@@ -211,8 +211,8 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     ],
   },
   {
-    title: '发音字典管理',
-    category: '发音字典',
+    title: '发音词典管理',
+    category: '发音词典',
     rows: [
       ['在词条列表搜索框直接筛选', 'Enter'],
       ['在双画布上拖三点改五度或手绘 Hz 曲线', '鼠标拖拽'],
@@ -301,7 +301,7 @@ const OVERVIEW_GOAL_META: Partial<
     example: '搜 [y] [ɹ] [ɕ]，听真人实录与声道对照',
   },
   m27: {
-    goal: '导入真人录音或现场录一段，还原舌头和嘴唇的真实轨迹',
+    goal: '导入真人录音或现场录一段，反演估计舌体与唇部构音轨迹',
     example: '拖入录音 → 自动转字对齐 → 看 3D 透视口型',
   },
   mixer: {
@@ -351,7 +351,7 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
     id: 'guideIpaVoqs',
     icon: 'book',
     nav: 'IPA、声调与发声写法',
-    title: 'IPA 音标、声调与发声类型写法速查',
+    title: 'IPA 音标、声调与发声态写法速查',
     lead: '在语音合成栏、词典和发声标注里，只要记住「方括号写音标、数字或折线标声调、花括号套发声效果」三条规律，就能玩转中英日混排与各种嗓音质感。',
     showVoqsCards: true,
     cards: [
@@ -390,10 +390,10 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
         tryText: '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩]',
       },
       {
-        title: '常态、假声与耳语同句切换',
-        code: "['nɔ.məl 'vɔɪs. {F fɔl'sɛtoʊ F}. {W 'wɪspəɹi W}]",
+        title: '常态浊声、假声与耳语同句切换',
+        code: '[ˈnɔ.məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹi W}]',
         explain: '词内紧贴句点 0 ms 连读，词尾句点 350 ms 收句停顿，一句听出三种嗓音。',
-        tryText: "['nɔ.məl 'vɔɪs. {F fɔl'sɛtoʊ F}. {W 'wɪspəɹi W}]",
+        tryText: '[ˈnɔ.məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹi W}]',
       },
       {
         title: '中英混排加气声与高喉假声嵌套',
@@ -464,12 +464,12 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
       {
         head: '参数填过头会明确提醒，不会偷偷帮你改掉',
         tag: '真实可信',
-        body: '不管是超范围的肺压、太短的塞音时长，还是切到 VTL 物理声管时超出范围的音高，系统都会直接告诉你允许范围，绝不会悄悄截断凑合过关。',
+        body: '不管是超范围的声门下压、太短的塞音时长，还是切到 VTL 物理声管时超出范围的音高，系统都会直接告诉你允许范围，绝不会悄悄截断凑合过关。',
       },
       {
         head: '做响度对比实验时，记得切「原始电平」',
         tag: '听感提醒',
-        body: '默认开启的自动增益方便日常试听，但会把耳语和气声拉响；如果你要认真对比不同肺压或发声态的真实响度差，请在「设置 → 声学引擎与模型」里切到「原始电平」。',
+        body: '默认开启的自动增益方便日常试听，但会把耳语和气声拉响；如果你要认真对比不同声门下压或发声态的真实响度差，请在「设置 → 声学引擎与模型」里切到「原始电平」。',
       },
       {
         head: '局部试听一两个字，和整句定稿会有细微差别',
@@ -493,7 +493,7 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
           ['真人重建对齐标注与口型', '声道动态重建 → 赋给国际音标… / 导出 TextGrid', '校正后 .TextGrid · 写入个人音标方案 · 直传其他工作区'],
           ['调音后的发声成品与声学指标', '发声调音台 → 右栏底部导出区', '无损 WAV · 12 项发声声学表 CSV · 同步 .TextGrid'],
           ['语音感知实验渐进刺激包', '声道连续统 → 导出按钮', '全套刺激 ZIP（WAV + 声学表 CSV）· 拼接 WAV · 声道动画 WebM'],
-          ['个人发音词典与方言变调包', '发音字典管理 → 导出词典', '方言 / 个人词典 JSON（含自定义口型）· 支持 CSV/TSV 导入'],
+          ['个人发音词典与方言变调包', '发音词典管理 → 导出词典', '方言 / 个人词典 JSON（含自定义构型）· 支持 CSV/TSV 导入'],
           ['高清发音图卡或带声动图', '任意页右上「发音卡」→ 导出', '高清 PNG · 复制到剪贴板 · GIF 动图 · MP4 带声卡片'],
           ['多轨乐谱、歌声工程与分轨干声', '声乐编曲 → 顶栏「导出」', '多轨 .mid · .vsqx · .svp · 合奏/分轨 WAV/MP3 · .TextGrid'],
           ['1080p 成片、总混音与双行字幕', '多轨剪辑 → 顶栏「导出」', '1080p MP4 / WebM · WAV/FLAC/MP3/M4A 混音 · SRT / ASS 字幕'],

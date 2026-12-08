@@ -26,7 +26,7 @@ const groups = [
 type Group = typeof groups[number]['id'];
 const SOURCE_KIND_OPTIONS: ReadonlyArray<SelectOption<'clip' | 'voqs'>> = [
   { value: 'clip', label: '时间线片段或素材' },
-  { value: 'voqs', label: 'VoQS 实录发声类型' },
+  { value: 'voqs', label: 'VoQS 实录发声态' },
 ];
 const VOQS_SYMBOL_OPTIONS: ReadonlyArray<SelectOption<string>> = VOQS_GROUPS.flatMap(group =>
   group.profiles.map(profile => ({
@@ -351,7 +351,7 @@ onBeforeUnmount(() => {
               @update:model-value="v => { voqsTakeId = String(v); }"
             />
           </div>
-          <p>喉位高低需要独立喉位控制，当前声道迁移支持其余发声类型。</p>
+          <p>L̝ / L̞ 为超喉部喉位设置（需独立喉位控制），当前声道迁移支持其余发声态。</p>
         </template>
       </section>
       <p v-if="!usable">选择两个片段，或从同一素材选取两个不同区间。</p>
@@ -360,7 +360,7 @@ onBeforeUnmount(() => {
           <label v-for="group in visibleGroups" :key="group.id"><input v-model="enabled" type="checkbox" :value="group.id" :disabled="group.id === 'speaker' && !canBlendSpeaker" />{{ group.label }}</label>
           <label v-if="sourceKind === 'clip'"><input v-model="rhythm" type="checkbox" />节奏<span v-if="rhythm"> · 用来源的时间轴</span></label>
         </div>
-        <p v-if="sourceKind === 'clip' && !canBlendSpeaker">音色需同时提供两条参考音频。纯轨迹可用物理声管合成。</p>
+        <p v-if="sourceKind === 'clip' && !canBlendSpeaker">音色需同时提供两条参考音频。纯轨迹可用物理声道合成。</p>
         <div class="transfer-field">
           <span class="transfer-field-label">编辑混合曲线</span>
           <CustomSelect

@@ -845,7 +845,7 @@ onBeforeUnmount(() => {
                   ? 'VTL 2.4 · 固定 [a] 构型'
                   : store.engineStatus.value === 'python-vtl' || store.engineStatus.value === 'wasm-vtl'
                     ? 'VTL 2.4 实时物理求解'
-                    : 'VTL 预渲染参考构形'
+                    : 'VTL 预渲染参考构型'
               }}
             </span>
           </div>
@@ -1194,7 +1194,7 @@ onBeforeUnmount(() => {
               </span>
 
               <template v-if="showPhonationDemo">
-                <button type="button" class="btn sm" @click="audio.auditionSide('A')">听常态 [a]</button>
+                <button type="button" class="btn sm" @click="audio.auditionSide('A')">听常态浊声 [a]</button>
                 <button type="button" class="btn sm" @click="audio.auditionSide('B')">听气声 [a̤]</button>
                 <button
                   type="button"
@@ -1253,7 +1253,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div v-if="showPhonationDemo" class="phonation-note muted">
-            常态 [a] 与气声 [a̤] 采用内置实录对照，嘎裂 [a̰] 按 VoQS 声门锚点实时合成；三者口腔构型一致。
+            常态浊声 [a] 与气声 [a̤] 采用内置实录对照，嘎裂 [a̰] 按 VoQS 声门锚点实时合成；三者口腔构型一致。
           </div>
 
           <!-- Compare Morph Bar (with live visual sync!) -->

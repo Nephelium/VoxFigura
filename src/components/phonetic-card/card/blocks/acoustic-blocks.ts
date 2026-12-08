@@ -1039,7 +1039,7 @@ export function drawArticMetricsBlock(b: AcousticBlockContext): void {
   const tileH = Math.min(inner.h * 0.32, 42 * u * Math.min(1.2, textScale * 0.85));
   const tiles = [
     { k: '基频 F0', v: `${Math.round(glottis.f0_hz)} Hz` },
-    { k: '肺下压 PR', v: `${Math.round(glottis.pr_pa)} Pa` },
+    { k: '声门下压 PR', v: `${Math.round(glottis.pr_pa)} Pa` },
     { k: '最窄面积', v: `${metricsA.amin_cm2.toFixed(2)} cm²` },
     { k: 'F1 / F2', v: `${metricsA.f1_hz}/${metricsA.f2_hz}` },
   ];

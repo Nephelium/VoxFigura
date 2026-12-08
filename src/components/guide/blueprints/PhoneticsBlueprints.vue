@@ -60,7 +60,7 @@ const mainSliders = [
   { key: 'HY', val: '-4.2', pct: 55 },
 ];
 
-const ipaMatrixCols = ['双唇', '齿龈', '龈后', '硬腭', '软腭', '声门'];
+const ipaMatrixCols = ['双唇', '齿龈', '卷舌', '硬腭', '软腭', '声门'];
 const ipaMatrixRows: Array<{
   manner: string;
   cells: Array<{ sym?: string; kind: 'normal' | 'selected' | 'edited' | 'impossible' | 'split' }>;
@@ -68,11 +68,11 @@ const ipaMatrixRows: Array<{
   {
     manner: '塞音',
     cells: [
-      { sym: 'pʰ', kind: 'selected' },
-      { sym: 'tʰ', kind: 'edited' },
+      { sym: 'p', kind: 'selected' },
+      { sym: 't', kind: 'edited' },
       { sym: 'ʈ', kind: 'normal' },
       { sym: 'c', kind: 'normal' },
-      { sym: 'kʰ', kind: 'normal' },
+      { sym: 'k', kind: 'normal' },
       { sym: 'ʔ', kind: 'split' },
     ],
   },
@@ -93,7 +93,7 @@ const ipaMatrixRows: Array<{
       { sym: 'ɸ', kind: 'normal' },
       { sym: 's', kind: 'normal' },
       { sym: 'ʂ', kind: 'normal' },
-      { sym: 'ɕ', kind: 'edited' },
+      { sym: 'ç', kind: 'edited' },
       { sym: 'x', kind: 'normal' },
       { sym: 'h', kind: 'normal' },
     ],
@@ -101,7 +101,7 @@ const ipaMatrixRows: Array<{
   {
     manner: '近音',
     cells: [
-      { kind: 'impossible' },
+      { sym: 'β̞', kind: 'normal' },
       { sym: 'ɹ', kind: 'normal' },
       { sym: 'ɻ', kind: 'normal' },
       { sym: 'j', kind: 'normal' },
@@ -112,7 +112,7 @@ const ipaMatrixRows: Array<{
 ];
 
 const mixerPresets = [
-  { name: '常态', tag: 'Modal', active: false },
+  { name: '常态浊声', tag: 'Modal', active: false },
   { name: '气声', tag: 'Breathy', active: true },
   { name: '紧声', tag: 'Pressed', active: false },
   { name: '嘎裂声', tag: 'Creaky', active: false },
@@ -121,8 +121,8 @@ const mixerPresets = [
 ];
 
 const mixerDualTracks = [
-  { name: '声门发声类型', desc: '开商 · 气声 · 紧声', on: true },
-  { name: '音高与肺压', desc: 'F0 轮廓 · 声门下压', on: false },
+  { name: '声门发声态', desc: '开商 · 气声 · 紧声', on: true },
+  { name: '音高与气压', desc: 'F0 轮廓 · 声门下压', on: false },
   { name: '整套声道', desc: '20 维构音轨迹', on: false },
   { name: '说话人音色', desc: '声纹嵌入插值', on: true },
 ];
@@ -131,23 +131,23 @@ const continuumCells = [
   {
     idx: 1,
     ratio: '100% A',
-    f1f2: '430 / 980 Hz',
+    f1f2: '720 / 1320 Hz',
     active: false,
-    tongue: 'M 22 68 C 24 44, 34 30, 52 30 C 66 30, 74 44, 78 66 L 78 76 L 22 76 Z',
-    lip: 'M 14 40 C 18 40, 20 43, 18 47 C 20 51, 18 55, 14 55',
+    tongue: 'M 22 68 C 30 56, 42 48, 58 49 C 68 50, 75 56, 78 66 L 78 76 L 22 76 Z',
+    lip: 'M 14 36 C 15 40, 16 45, 15 50 C 16 54, 15 58, 14 59',
   },
   {
     idx: 2,
     ratio: '75% A',
-    f1f2: '485 / 1060 Hz',
+    f1f2: '660 / 1210 Hz',
     active: false,
-    tongue: 'M 22 68 C 25 46, 36 33, 53 34 C 66 35, 74 47, 78 66 L 78 76 L 22 76 Z',
-    lip: 'M 14 39 C 17 40, 19 43, 17 47 C 19 51, 17 55, 14 56',
+    tongue: 'M 22 68 C 28 52, 40 43, 56 44 C 67 45, 74 53, 78 66 L 78 76 L 22 76 Z',
+    lip: 'M 14 37 C 16 40, 17 45, 15 49 C 17 53, 16 57, 14 58',
   },
   {
     idx: 3,
     ratio: '50% 中点',
-    f1f2: '550 / 1150 Hz',
+    f1f2: '600 / 1100 Hz',
     active: true,
     tongue: 'M 22 68 C 26 49, 38 38, 54 39 C 66 40, 74 50, 78 66 L 78 76 L 22 76 Z',
     lip: 'M 14 38 C 16 40, 18 44, 16 48 C 18 52, 16 56, 14 57',
@@ -155,25 +155,25 @@ const continuumCells = [
   {
     idx: 4,
     ratio: '75% B',
-    f1f2: '605 / 1235 Hz',
+    f1f2: '550 / 990 Hz',
     active: false,
-    tongue: 'M 22 68 C 28 52, 40 43, 56 44 C 67 45, 74 53, 78 66 L 78 76 L 22 76 Z',
-    lip: 'M 14 37 C 16 40, 17 45, 15 49 C 17 53, 16 57, 14 58',
+    tongue: 'M 22 68 C 25 46, 36 33, 53 34 C 66 35, 74 47, 78 66 L 78 76 L 22 76 Z',
+    lip: 'M 14 39 C 17 40, 19 43, 17 47 C 19 51, 17 55, 14 56',
   },
   {
     idx: 5,
     ratio: '100% B',
-    f1f2: '660 / 1320 Hz',
+    f1f2: '510 / 890 Hz',
     active: false,
-    tongue: 'M 22 68 C 30 56, 42 48, 58 49 C 68 50, 75 56, 78 66 L 78 76 L 22 76 Z',
-    lip: 'M 14 36 C 15 40, 16 45, 15 50 C 16 54, 15 58, 14 59',
+    tongue: 'M 22 68 C 24 44, 34 30, 52 30 C 66 30, 74 44, 78 66 L 78 76 L 22 76 Z',
+    lip: 'M 14 40 C 18 40, 20 43, 18 47 C 20 51, 18 55, 14 55',
   },
 ];
 
 const continuumOrganTable = [
-  { organ: '唇前突 LP', a: '+0.42', cur: '+0.14', b: '-0.15' },
-  { organ: '舌体前后 TCX', a: '-1.35', cur: '-0.68', b: '-0.02' },
-  { organ: '舌体高低 TCY', a: '-0.92', cur: '-1.46', b: '-2.01' },
+  { organ: '唇前突 LP', a: '-0.15', cur: '+0.14', b: '+0.42' },
+  { organ: '舌体前后 TCX', a: '-0.02', cur: '-0.68', b: '-1.35' },
+  { organ: '舌体高低 TCY', a: '-2.01', cur: '-1.46', b: '-0.92' },
 ];
 </script>
 
@@ -517,7 +517,7 @@ const continuumOrganTable = [
             <!-- 发声层 -->
             <div class="bp-tl-lbl">发声</div>
             <div class="bp-tl-lane bp-tl-voqs">
-              <span class="bp-voqs-span">常态</span>
+              <span class="bp-voqs-span">常态浊声</span>
               <span class="bp-voqs-pill">{F 假声}</span>
             </div>
             <!-- F0 曲线层 -->
@@ -776,7 +776,7 @@ const continuumOrganTable = [
                 <span class="bp-seg-item">动态构型</span>
               </div>
               <div class="bp-row-between">
-                <span class="bp-muted-txt">窄标流形 · 19 维</span>
+                <span class="bp-muted-txt">严式构音流形 · 20 维</span>
                 <span class="btn xs"><IconSvg name="sliders" :size="9" />目标帧微调</span>
               </div>
               <div class="bp-sci-box bp-ipa-tract-box">
@@ -1041,7 +1041,7 @@ const continuumOrganTable = [
                     <span class="bp-legend-item"><i class="bp-legend-dot is-accent" />喉颌</span>
                     <span class="bp-legend-item"><i class="bp-legend-dot is-teal" />舌体</span>
                     <span class="bp-legend-item"><i class="bp-legend-dot is-violet" />基频</span>
-                    <span class="bp-legend-item"><i class="bp-legend-dot is-warning" />肺压</span>
+                    <span class="bp-legend-item"><i class="bp-legend-dot is-warning" />声门下压</span>
                   </div>
                   <svg class="bp-svg" viewBox="0 0 300 84" preserveAspectRatio="none" aria-hidden="true">
                     <line x1="0" y1="21" x2="300" y2="21" stroke="var(--border)" stroke-width="0.6" />
@@ -1195,7 +1195,7 @@ const continuumOrganTable = [
             :class="{ active: mixerPreviewMode === 'single' }"
             @click="mixerPreviewMode = 'single'"
           >
-            发声类型调制（单人）
+            发声态调制（单人）
           </button>
           <button
             type="button"
@@ -1225,7 +1225,7 @@ const continuumOrganTable = [
             <div class="p-head bp-phead"><span>工作模式与引擎</span></div>
             <div class="bp-pbody bp-col bp-gap-xs">
               <div class="seg bp-seg bp-seg-stretch">
-                <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'single' }">发声类型调制</span>
+                <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'single' }">发声态调制</span>
                 <span class="bp-seg-item" :class="{ 'is-on': mixerPreviewMode === 'dual' }">双人器官混合</span>
               </div>
               <span class="bp-sel bp-full">Tract2Vox-Lite 神经合成<IconSvg name="chevron-down" :size="9" /></span>
@@ -1756,14 +1756,14 @@ const continuumOrganTable = [
                 <div class="bp-sci-box bp-traj-svgbox">
                   <svg class="bp-svg" viewBox="0 0 180 56" aria-hidden="true">
                     <polygon points="18,8 164,8 164,50 58,50" fill="none" stroke="var(--border)" stroke-width="1" />
-                    <path d="M 134 18 C 118 24, 102 30, 74 42" fill="none" stroke="var(--accent)" stroke-width="1.6" />
-                    <circle cx="134" cy="18" r="3" fill="var(--teal)" />
-                    <circle cx="118" cy="24" r="2.4" fill="var(--accent)" />
-                    <circle cx="104" cy="30" r="4" fill="var(--accent)" stroke="var(--panel)" stroke-width="1.4" />
-                    <circle cx="89" cy="36" r="2.4" fill="var(--accent)" />
-                    <circle cx="74" cy="42" r="3" fill="var(--warning)" />
-                    <text x="140" y="21" fill="var(--teal)" font-size="8">A</text>
-                    <text x="62" y="46" fill="var(--warning)" font-size="8">B</text>
+                    <path d="M 74 42 C 102 36, 118 39, 138 34" fill="none" stroke="var(--accent)" stroke-width="1.6" />
+                    <circle cx="74" cy="42" r="3" fill="var(--teal)" />
+                    <circle cx="90" cy="40" r="2.4" fill="var(--accent)" />
+                    <circle cx="106" cy="38" r="4" fill="var(--accent)" stroke="var(--panel)" stroke-width="1.4" />
+                    <circle cx="122" cy="36" r="2.4" fill="var(--accent)" />
+                    <circle cx="138" cy="34" r="3" fill="var(--warning)" />
+                    <text x="62" y="46" fill="var(--teal)" font-size="8">A</text>
+                    <text x="142" y="36" fill="var(--warning)" font-size="8">B</text>
                   </svg>
                 </div>
                 <table class="mini-tbl bp-mini-tbl">

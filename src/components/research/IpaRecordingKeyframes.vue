@@ -45,7 +45,7 @@ const normalizedU = computed(() =>
 const names: Record<string, string> = {
   ...Object.fromEntries(VTL_PARAM_META.map((parameter) => [parameter.key, parameter.label])),
   F0: '基频 F0 (Hz)',
-  PR: '下压 PR (Pa)',
+  PR: '声门下压 PR (Pa)',
   XB: '下缘 XB',
   XT: '上缘 XT',
   CA: '后裂隙 CA',
@@ -53,7 +53,7 @@ const names: Record<string, string> = {
   RA: '相对振幅 RA',
   PS: '脉冲 PS',
   FL: '微颤 FL (%)',
-  SHIM: '微扰 SHIM (%)',
+  SHIM: '振幅微扰 SHIM (%)',
 };
 
 const stepForKey = (key: string): number => {

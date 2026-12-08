@@ -50,7 +50,7 @@ const VOICELESS_SYNTHESIS_PROFILE: VoqsProfile = {
   symbol: 'V̥',
   label: '清化',
   group: 'closure',
-  group_label: '声门压紧、周期振动与漏气',
+  group_label: '声门内收、周期振动与漏气',
   legacy: 'whisper',
   m33_source14: [680, 0.28, 0.28, 0.23, 1.22, -0.4, 0, 0, 0, 0, 0.26, -0.58, 0, 0],
   takes: [

@@ -32,7 +32,7 @@ describe('Chinese bracket language directives & phantom schwa elimination', () =
     expect(extractLastLanguageBracketTag('【中文】测试 【英语】hello')).toBe('en');
 
     const rows = reviewText(
-      '【中文】舌气流 (velaric/lingual airstream): 仅见于搭嘴音 (clicks)。',
+      '【中文】舌气流 (velaric/lingual airstream): 仅见于啧音 (clicks)。',
       mappingStandards[0],
       emptyLexicon,
       emptyLexicon,

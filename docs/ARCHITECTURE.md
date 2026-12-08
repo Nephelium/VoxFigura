@@ -55,14 +55,14 @@ flowchart TD
 | 官方名称 | 职责与定位 | 引擎模块与 ONNX 权重路径（相对于 `engine/model_bundle/`） | 采样率 / 控制帧率 | 运行设备 |
 | --- | --- | --- | --- | --- |
 | `Vox2Tract-Lite` | M33 Student XL 反演 33 维 M33 声道声门轨迹与 65 管截面积（`12.04 M` / `23.17 MiB`） | `onnx_inference.py` + `models/Vox2Tract-Lite/vox2tract_lite.onnx` | 输入 16 kHz / 输出 50 Hz（hop 320） | ORT CPU / CUDA |
-| `Vox2Align-Lite v2` | M33 `v3_robust` 多语种 252 词表严式窄标 IPA 同位音引导对齐、盲测标音与抗房噪静音门控（`19.29 M` / `37.10 MiB`） | `onnx_inference.py` + `onnx_guided_alignment.py` + `models/Vox2Align-Lite/vox2align_lite_v2.onnx` | 输入 16 kHz / 50 Hz 帧与音素边界 | ORT CPU / CUDA |
-| `Tract2Vox-Lite` | 24 kHz V5-Hybrid-TD-FIR（Conformer-Vocos + 纯时域最小相位 FIR；支持 `80–360 Hz` 单程原生快路径、`> 360 Hz` 模态泛音空谷漏噪压制、`600–3200 Hz` 宽域带限激励与神经声道包络分解、`< 80 Hz` 极低嘎裂说话人高频共振峰锚定）神经声码器（`22.75 M` / `43.57 MiB`） | `m33_onnx_runtime.py` + `models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json` | 控制 50 Hz / 直出 24 kHz（升采样至 48 kHz） | ORT CPU / CUDA / Web WASM |
+| `Vox2Align-Lite v2` | M33 `v3_robust` 多语种 252 音标集严式 IPA 同位音引导对齐、无文本自动标音与抗室内混响噪声静音门控（`19.29 M` / `37.10 MiB`） | `onnx_inference.py` + `onnx_guided_alignment.py` + `models/Vox2Align-Lite/vox2align_lite_v2.onnx` | 输入 16 kHz / 50 Hz 帧与音素边界 | ORT CPU / CUDA |
+| `Tract2Vox-Lite` | 24 kHz V5-Hybrid-TD-FIR（Conformer-Vocos + 纯时域最小相位 FIR；支持 `80–360 Hz` 单程原生快路径、`> 360 Hz` 常态浊声泛音空谷漏噪压制、`600–3200 Hz` 宽域带限激励与神经声道包络分解、`< 80 Hz` 极低嘎裂说话人高频共振峰锚定）神经声码器（`22.75 M` / `43.57 MiB`） | `m33_onnx_runtime.py` + `models/Tract2Vox-Lite/tract2vox_lite.onnx` + `tract2vox_m33_24k_nsf_params.json` | 控制 50 Hz / 直出 24 kHz（升采样至 48 kHz） | ORT CPU / CUDA / Web WASM |
 | `Vox2Spk-Lite` | Vox2Spk-v3.1 跨发声态解耦 512 维说话人音色向量编码（`4.59 M` / `8.79 MiB`） | `onnx_inference.py` + `models/Vox2Spk-Lite/vox2spk_lite.onnx` | 输入 16 kHz / 80-Mel CMN | ORT CPU / CUDA |
-| `IPA2Tract-Lite` | M33 v4 基于 32 维窄标 IPA 与 3 阶临界阻尼 qTA 的 33 维协同动腔规划（`<= 330 Hz` 单程快路径，未锁定常态有声帧 `> 330 Hz` 锚定 `200 Hz` 模态声源维 `20..32` 并保留高音声道几何 `0..19`，`11.11 M` / `21.35 MiB`） | `m33_onnx_runtime.py` + `keyframe_lite.py` + `models/IPA2Tract-Lite/ipa2tract_lite.onnx` | 50 Hz 协同规划 | ORT CPU / CUDA |
+| `IPA2Tract-Lite` | M33 v4 基于 32 维严式特征 IPA 与 3 阶临界阻尼 qTA 的 33 维协同构音轨迹规划（`<= 330 Hz` 单程快路径，未锁定常态浊声有声帧 `> 330 Hz` 锚定 `200 Hz` 常态浊声声源维 `20..32` 并保留高音声道几何 `0..19`，`11.11 M` / `21.35 MiB`） | `m33_onnx_runtime.py` + `keyframe_lite.py` + `models/IPA2Tract-Lite/ipa2tract_lite.onnx` | 50 Hz 协同规划 | ORT CPU / CUDA |
 | `Tract2Area-Proxy` | M33 v2 20 维声道预测 6 区最小截面积与 50 管截面积可微物理守卫（`1.51 M` / `2.91 MiB`） | `keyframe_lite.py` + `models/IPA2Tract-Lite/tract2area_proxy.onnx` | 50 Hz 逐帧 | ORT CPU / CUDA |
 | `Text2Prosody-Lite` | M33 v3 8 语种（中/英/日/韩/阿/波斯/IPA）含长音对比时长与相对半音韵律预测（`6.37 M` / `12.31 MiB`） | `prosody_bridge.py` + `models/Text2Prosody-Lite/text2prosody_lite.onnx` | 输出音素帧与正有限基频控制点 | ORT CPU / CUDA |
 | `DPDFNet` | 48 kHz 实时宽带语音增强与底噪抑制（第三方开源前置，`2.58 M` / `10.01 MiB`） | `dpdf_audio.py` + `ptb/resources/neural/dpdfnet2_48khz_hr.onnx` | 保持 48 kHz | ORT CPU |
-| `SwiftF0` | 超轻量低延迟实测基频提取前端（第三方开源前置，`0.03 M` / `0.13 MiB`） | `swift_pitch.py` + `ptb/resources/neural/swift-f0-0.3.0.onnx` | 输入 16 kHz / 输出 50 Hz | ORT CPU |
+| `SwiftF0` | 超轻量低延迟基频提取前端（第三方开源前置，`0.03 M` / `0.13 MiB`） | `swift_pitch.py` + `ptb/resources/neural/swift-f0-0.3.0.onnx` | 输入 16 kHz / 输出 50 Hz | ORT CPU |
 
 > `LocalModelManager` 统一管理表中全部 9 个活跃纯 ONNX 槽位（合计 `80.27 M` / `159.34 MiB`，含 7 项自研 M33 模型与 2 项开源前端）。静态网页端（`__APP_STATIC_WEB__`）在浏览器端运行 Pyodide VTL 2.4 WASM 与 `assets/web-synthesis/inputs.lock.json`（及 SwiftF0）锁定的同源 **9 槽位 M33 24 kHz ONNX 模型链**（`src/data/browser-ipa2tract-bridge.py`、`src/data/browser-m33.ts`、`src/data/browser-vocoder-v5-dsp.ts` 与 `src/data/browser-vocoder.worker.ts` 与桌面引擎同步实现 `330–600 Hz` 中高基频防沙哑守卫、`600–3200 Hz` 宽域高基频及 `< 80 Hz` 嘎裂音色保持）。包内发布权重与 sidecar JSON 按 [入包锁文件](../scripts/portable/inputs.lock.json) 核对，接口契约见 [模型接口规范](./MODEL_INTERFACE_SPEC.md)。
 
@@ -84,7 +84,7 @@ flowchart TD
 ## 3. 五条核心工作流数据流
 
 1. **链路 A · 录音声道重建与重合成**：
-   前端录音/导入音频 → `M27Adapter.reconstruct` → `/api/m27/reconstruct` → `Vox2Tract-Lite` M33（33 维物理反演 + 65 管截面积）与独立 252 词表 `Vox2Align-Lite v2`（`v3_robust` 抗房噪 + 中/英/日/韩同位音类 LogSumExp 强制对齐，>9.6 s 按静音分块，SwiftF0 + WideF0 分析覆盖 20–1200 Hz）→ `50 Hz` M33 + `m27_50hz_pa` 兼容投影 + 矢状面动画 + VTL 2.4（48 kHz）+ `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz，合成基频支持至 3200 Hz）。
+   前端录音/导入音频 → `M27Adapter.reconstruct` → `/api/m27/reconstruct` → `Vox2Tract-Lite` M33（33 维物理反演 + 65 管截面积）与独立 252 音标集 `Vox2Align-Lite v2`（`v3_robust` 抗室内混响与噪声 + 中/英/日/韩同位音类 LogSumExp 强制对齐，>9.6 s 按静音分块，SwiftF0 + WideF0 分析覆盖 20–1200 Hz）→ `50 Hz` M33 + `m27_50hz_pa` 兼容投影 + 矢状面动画 + VTL 2.4（48 kHz）+ `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz，合成基频支持至 3200 Hz）。
 2. **链路 B · 文字与标注协同构音合成**：
    前端歌词/TextGrid → `Text2Prosody-Lite` v3（8 语种含长音对比，保留显式 `sil` 与 F0 knots）+ `@vocalcut/g2p` → `buildAnnotationSynthesis`（`200 Hz` 控制轨、显式静音、构型目标与手动锁定）→ `/api/vtl/synthesize` → `keyframe_lite.apply_annotation_trajectory`（3 阶临界阻尼 qTA 基线与 `PoseBank` 相位目标）→ `IPA2Tract-Lite` v4 → VTL 2.4（48 kHz）或 `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz 升采样至 48 kHz）。
 3. **链路 C · 单构型、连续统与持音试听**：

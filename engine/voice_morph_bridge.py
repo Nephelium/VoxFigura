@@ -572,13 +572,13 @@ class VoiceMorphBridge:
             if action == "delete_preset":
                 preset_id = data.get("preset_id")
                 if not isinstance(preset_id, str) or not preset_id.strip():
-                    raise ValueError("请指定要删除的自定义发声类型预设")
+                    raise ValueError("请指定要删除的自定义发声态预设")
                 pid = preset_id.strip()
                 deleted = self._get_m33_preset_store().delete_custom(pid) if self._use_m33() else False
                 if not deleted:
                     deleted = self._get_preset_store().delete_custom(pid)
                 if not deleted:
-                    raise ValueError("仅可删除已保存的自定义发声类型预设")
+                    raise ValueError("仅可删除已保存的自定义发声态预设")
                 return {"ok": True, "deleted_id": pid}
             if action not in ("extract_preset", "render_preset", "render_dual", "render_baseline"):
                 raise ValueError("请选择发声调音台操作")
@@ -607,7 +607,7 @@ class VoiceMorphBridge:
                 speech = clip.speech_gate > 0.5
                 active_mask = voiced if np.any(voiced) else speech
                 if not np.any(active_mask):
-                    raise ValueError("未找到可提取发声类型的有效语音帧")
+                    raise ValueError("未找到可提取发声态的有效语音帧")
                 if clip.m33_phys is not None and clip.f0_hz_m33 is not None:
                     extracted = extract_m33_source14_from_phys(
                         clip.m33_phys,
@@ -685,7 +685,7 @@ class VoiceMorphBridge:
                 custom_src14 = arr14.tolist()
             if preset is None:
                 if custom_src14 is None:
-                    raise ValueError("请选择可用的发声类型预设")
+                    raise ValueError("请选择可用的发声态预设")
                 preset = {
                     "id": "custom_live",
                     "label": "自定义实时参数",
@@ -719,7 +719,7 @@ class VoiceMorphBridge:
             enable_f0 = f0 if "f0_coupling" in data else bool(preset.get("default_f0_coupling", False))
             config = M33PresetMorphConfig(
                 preset_id=str(preset.get("id", "custom_live")),
-                knots=self._knots(data.get("knots"), "发声类型"),
+                knots=self._knots(data.get("knots"), "发声态"),
                 interp_mode=interp,
                 enable_voicing_gate=gate,
                 smooth_ms=float(smooth),
@@ -896,7 +896,7 @@ class VoiceMorphBridge:
             preset_id = data.get("preset_id")
             preset = self._presets(prefer_m33=False).get(preset_id) if isinstance(preset_id, str) else None
             if preset is None:
-                raise ValueError("请选择可用的发声类型预设")
+                raise ValueError("请选择可用的发声态预设")
             shift = data.get("f0_shift_semitones")
             if shift is not None and (err := validate_scalar_range("f0_shift_semitones", shift, -12, 12, "st", tol=0)):
                 raise AnnotationControlError(err)
@@ -915,7 +915,7 @@ class VoiceMorphBridge:
                 options["enable_f0_coupling"] = True
             config = PresetMorphConfig(
                 preset_id=preset_id,
-                knots=self._knots(data.get("knots"), "发声类型"),
+                knots=self._knots(data.get("knots"), "发声态"),
                 f0_shift_semitones=shift,
                 creak_irregularity=float(creak_irreg),
                 diplophonia_mode=str(dip_mode),
@@ -1288,7 +1288,7 @@ class VoiceMorphBridge:
                 wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
             else:
                 wav_bytes = self.native_engine._synthesize_vtl_from_m27(physical, audio_gain=data.get("audio_gain", "peak"))
-                rate, label = 48_000, "VTL 2.4 物理声管 (48 kHz)"
+                rate, label = 48_000, "VTL 2.4 物理声道 (48 kHz)"
             physical[:, 18] /= 10
             return {
                 "ok": True,

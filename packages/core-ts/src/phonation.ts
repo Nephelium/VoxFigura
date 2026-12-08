@@ -39,7 +39,7 @@ export const PHONATION_REGIMES: readonly PhonationRegime[] = [
 ] as const;
 
 export const PHONATION_REGIME_LABELS: Record<PhonationRegime, string> = {
-  pressed: '挤喉发声/紧声 · Pressed',
+  pressed: '紧声 · Pressed',
   modal: '常态浊声 · Modal',
   breathy: '气声 · Breathy',
   whisper: '耳语 · Whisper',

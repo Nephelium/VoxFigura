@@ -20,7 +20,7 @@ const MODULE_DISPLAY_ORDER: readonly string[] = [
   '声道动态重建',
   '发声调音台',
   '声道连续统',
-  '发音字典管理',
+  '发音词典管理',
   '编曲',
   '剪辑',
   '发音卡工坊',

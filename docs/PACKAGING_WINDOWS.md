@@ -69,7 +69,7 @@ py -3.11 -B -X utf8 scripts/portable/verify.py "<成品 EXE 或仅组装的目�
 | --- | --- |
 | 单文件 EXE | 指定版本、x64、CPU、哈希命中。逐文件清单、9 个 Core 1.0.0（M33）ONNX 槽位（含 `canonical_m33_poses_narrow.json`、`tract2vox_m33_24k_nsf_params.json` 等 sidecars）与 `server/` 对应版本的允许文件精确匹配；`check-edition.mjs` 通过知乎凭据字符串扫描与开源版导入白名单断言；开源版无 `contest-routes.mjs`/`hosted-zhihu.mjs`/`repo-knowledge.mjs`/`zhihu-cli.mjs`/`zhihu-author-defaults.mjs`/`zhihu-oauth.mjs`、无 `direct_url.json` 与本机路径泄露；输出 `cache_unpacked_bytes`、`size_breakdown` 与 `mp3_verification`。 |
 | 启停 | 双击 EXE 校验内嵌 `7zr.exe` 哈希并自动准备运行文件，不弹黑色终端窗口，直接在独立桌面窗口打开所属端口，任务栏图标默认蓝色并在加载工作台后随配色/自定义图标实时同步。在独立桌面窗口内实测顶栏最小化/最大化/关闭按钮（`.win-ctrl`）及各弹出菜单、下拉面板、悬浮提示位置，确认不会因额外窗控按钮导致提示或菜单向右偏移与遮挡。再次启动核验关键 DLL/模型长度后复用运行目录。从不同当前目录启动。单实例互斥量与端口冲突时清楚报错且早期错误不丢失。关闭桌面窗口后代理与自有 Python 引擎自动退出。 |
-| 本地推理 | 9 个 M33 核心 ONNX 槽位有文件，真实 CPU 装载并过推理回归。测试 VTL、M33 33 维声道重建、`Vox2Align-Lite v2` `v3_robust` 252 词表强制对齐与抗房噪门控、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz 合成（确认无 HiFiGAN 回退）、韵律（含 `[IPA]` 8 语种与长音对比）、说话人、连续统、降噪、F0 和模型挂载/卸载。 |
+| 本地推理 | 9 个 M33 核心 ONNX 槽位有文件，真实 CPU 装载并过推理回归。测试 VTL、M33 33 维声道重建、`Vox2Align-Lite v2` `v3_robust` 252 音标集强制对齐与抗室内噪声门控、`Tract2Vox-Lite` V5-Hybrid-TD-FIR 24 kHz 合成（确认无 HiFiGAN 回退）、韵律（含 `[IPA]` 8 语种与长音对比）、说话人、连续统、降噪、F0 和模型挂载/卸载。 |
 | 素材 | 三维视图、模型和字体加载。逐条核对录音编码清单与全量内置 `.mp3` 帧头（192 kbps、采样率、声道）及源 WAV 时长。检查 MP3 来源的 IPA、VoQS 实录，颤音样例、TextGrid、轨迹、参考音及包含声带视频的导出。另验全库归档的流式下载。 |
 | 转写和原文对齐 | 包内不含转写权重，`/api/m27/asr-install` 状态接口可用（默认 `missing`），界面提供按需一键下载 `SenseVoice-Small`（带进度条与自动切换国内镜像/Hugging Face）。无网络时手动输入普通话、英语原文均可按原文对齐。有授权的在线测试 Key 时验证 DeepSeek 转写。 |
 | 音视频 | 发音卡 GIF/MP4、剪辑 MP4、WAV/FLAC/MP3/M4A 实际导出并检查媒体头、时长和音轨。窄路径、中文路径和新浏览器用户数据分别验证。 |

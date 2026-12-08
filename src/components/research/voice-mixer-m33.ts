@@ -131,7 +131,7 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
   {
     index: 7,
     key: 'DP',
-    label_zh: '规律双脉冲',
+    label_zh: '周期倍增',
     unit: '',
     min: 0,
     max: 1,
@@ -159,7 +159,7 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
   {
     index: 9,
     key: 'REG',
-    label_zh: '声带厚薄声区',
+    label_zh: '发声声区',
     unit: '',
     min: 0,
     max: 1,
@@ -187,7 +187,7 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
   {
     index: 11,
     key: 'ASP_TILT',
-    label_zh: '气声噪声明暗',
+    label_zh: '气声噪声频谱倾斜',
     unit: '',
     min: -1,
     max: 1,
@@ -215,7 +215,7 @@ export const M33_SOURCE14_SPECS: readonly M33Source14Spec[] = [
   {
     index: 13,
     key: 'LH',
-    label_zh: '独立喉高',
+    label_zh: '独立喉位高度',
     unit: 'cm',
     min: -1,
     max: 1,

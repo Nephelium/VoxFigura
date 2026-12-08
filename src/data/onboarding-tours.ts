@@ -265,7 +265,7 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
         id: 'ipa-vowels',
         selector: ['[data-tour="ipa-vowels"]', '[data-tour="ipa-matrix"]'],
         title: '元音图与声纹适配声学对照',
-        body: '下滚左栏可并排看拓扑元音图与动态声学元音图，支持切「声纹适配」按参考音色校准共振峰，播音时菱形点随轨迹滑移。',
+        body: '下滚左栏可并排看元音舌位图与动态声学元音图，支持切「声纹适配」按参考音色校准共振峰，播音时菱形点随轨迹滑移。',
         tip: '点下方按钮切到圆唇元音 [y]，对比与 [i] 的圆唇声学变化。',
         placement: 'top',
         padding: 8,
@@ -431,7 +431,7 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
         id: 'mixer-mode',
         selector: '[data-tour="mixer-mode"]',
         title: '选单人调发声态或双人换器官',
-        body: '顶部可切换「发声类型调制」和「双人器官混合」，下面选择神经合成或 VTL 物理合成。两种模式的编辑结果各自独立保存。',
+        body: '顶部可切换「发声态调制」和「双人器官混合」，下面选择神经合成或 VTL 物理合成。两种模式的编辑结果各自独立保存。',
         placement: 'right',
         padding: 8,
       },
@@ -570,7 +570,7 @@ export const BASE_TOUR_DEFINITIONS: Record<Exclude<TourPageId, 'explore'>, TourD
 
   dialect: {
     pageId: 'dialect',
-    title: '发音字典管理',
+    title: '发音词典管理',
     shortDesc: '管理个人与方言词典、改词设变调、画调型与录音采调',
     icon: 'dialect',
     navId: 'dialect',

@@ -52,7 +52,7 @@
   const guideVisible = await guide.waitFor({ timeout: 1500 }).then(() => true, () => false);
   if (guideVisible) await guide.click();
   await page.getByRole('complementary', { name: '工作台导航' })
-    .getByRole('button', { name: '发音字典管理', exact: true }).click();
+    .getByRole('button', { name: '发音词典管理', exact: true }).click();
   await page.getByRole('button', { name: /^广州粤语.*内置$/ }).click();
   await page.getByRole('button', { name: '采录', exact: true }).click();
   await page.getByText('首次提取会下载模型，录音在本机处理', { exact: true }).waitFor();

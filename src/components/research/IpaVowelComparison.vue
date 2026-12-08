@@ -320,7 +320,7 @@ const referenceReadout = computed(() => {
   if (!pair) return message.value ? '' : '滚轮缩放 · 按住平移 · 悬停查看 F1/F2/F3 与 ΔF';
   return [
     `[${formatVowelChartLabel(pair.symbol)}]`,
-    isRoundedVowelSymbol(pair.symbol) ? '圆唇' : '非圆唇',
+    isRoundedVowelSymbol(pair.symbol) ? '圆唇' : '不圆唇',
     pair.rec && `实测 ${formatF123(pair.rec)}`,
     pair.tr && `重建 ${formatF123(pair.tr, true)}`,
     pair.rec && pair.tr && `Δ(${fmtSigned(pair.dF1)}, ${fmtSigned(pair.dF2)}, ${fmtSigned(pair.dF3)})`,
@@ -673,7 +673,7 @@ function formatF123(pt?: { f1: number; f2: number; f3?: number; nasal?: boolean 
 function tooltipText(id: string, fallbackPoint: RecordedVowelFormants) {
   const pair = pairById.value.get(id);
   const displaySym = formatVowelChartLabel(fallbackPoint.symbol);
-  const lipKind = isRoundedVowelSymbol(fallbackPoint.symbol) ? '圆唇元音' : '非圆唇元音';
+  const lipKind = isRoundedVowelSymbol(fallbackPoint.symbol) ? '圆唇元音' : '不圆唇元音';
   const lines = [`[${displaySym}] · ${lipKind}`];
   if (pair?.rec) lines.push(`原音实测：${formatF123(pair.rec, false)}`);
   if (pair?.tr) lines.push(`声道重建：${formatF123(pair.tr, true)}`);
@@ -961,7 +961,7 @@ const hoveredTooltip = computed(() => {
             class="tip-lip-pill"
             :class="isRoundedVowelSymbol(hoveredTooltip.pair.symbol) ? 'rounded' : 'unrounded'"
           >
-            {{ isRoundedVowelSymbol(hoveredTooltip.pair.symbol) ? '圆唇' : '非圆唇' }}
+            {{ isRoundedVowelSymbol(hoveredTooltip.pair.symbol) ? '圆唇' : '不圆唇' }}
           </span>
           <span v-if="hoveredTooltip.pair.rec && hoveredTooltip.pair.tr" class="tip-delta">
             Δ {{ fmtSigned(hoveredTooltip.pair.dF1) }} / {{ fmtSigned(hoveredTooltip.pair.dF2) }} / {{ fmtSigned(hoveredTooltip.pair.dF3) }} Hz
@@ -1017,8 +1017,8 @@ const hoveredTooltip = computed(() => {
 
     <footer class="vc-card-foot mono">
       <div class="vowel-foot-top">
-        <span class="vowel-round-legend" aria-label="圆唇与非圆唇颜色图例">
-          <span class="round-key"><i class="gauss-swatch unrounded" />非圆唇</span>
+        <span class="vowel-round-legend" aria-label="圆唇与不圆唇颜色图例">
+          <span class="round-key"><i class="gauss-swatch unrounded" />不圆唇</span>
           <span class="round-key"><i class="gauss-swatch rounded" />圆唇</span>
         </span>
         <span class="vowel-readout" :class="activePair ? 'reference-readout' : 'muted'" :title="referenceReadout" translate="no">

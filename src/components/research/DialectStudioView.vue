@@ -962,7 +962,7 @@ watchEffect(() => {
                   :disabled="!editable"
                   @change="syncChaoDigitsFromPts(activeTone)"
                 />
-                <span>入声不除阻 <span class="ipa">[◌̚]</span></span>
+                <span>入声无声除阻 <span class="ipa">[◌̚]</span></span>
               </label>
             </template>
           </div>
@@ -1056,7 +1056,7 @@ watchEffect(() => {
 
                 <!-- Crisp HTML Checked-Tone Unreleased Stop Badge -->
                 <div v-if="activeTone?.checked" class="dia-checked-overlay">
-                  <strong class="dia-checked-title">入声闭塞不除阻 <span class="ipa">[p̚ / t̚ / k̚]</span></strong>
+                  <strong class="dia-checked-title">入声无声除阻 <span class="ipa">[p̚ / t̚ / k̚]</span></strong>
                   <span class="dia-checked-sub">无除阻脉冲 · 截面积归零</span>
                 </div>
 
@@ -1328,8 +1328,8 @@ watchEffect(() => {
         </div>
 
         <div class="editorial-card">
-          <strong>粤语与入声不除阻 <span class="ipa">[◌̚]</span></strong>
-          <p>勾选「入声不除阻 <span class="ipa">[◌̚]</span>」后，音节时长自动缩短，声道末端在闭塞点处截面积归零并关闭除阻脉冲（对应 <span class="ipa">[p̚ / t̚ / k̚]</span>）。</p>
+          <strong>粤语与入声无声除阻 <span class="ipa">[◌̚]</span></strong>
+          <p>勾选「入声无声除阻 <span class="ipa">[◌̚]</span>」后，音节时长自动缩短，声道末端在闭塞点处截面积归零并关闭除阻脉冲（对应 <span class="ipa">[p̚ / t̚ / k̚]</span>）。</p>
         </div>
 
         <div v-if="allowRules" class="editorial-card">
@@ -1344,7 +1344,7 @@ watchEffect(() => {
 
         <div class="editorial-card">
           <strong>方言与神经韵律的分工</strong>
-          <p>粤语与自建方言不在 <code>Text2Prosody-Lite</code> 训练集内，编译时不会套用普通话或英语神经语调，严格按五度调型、自定基频曲线、连读变调和入声不除阻规则合成。</p>
+          <p>粤语与自建方言不在 <code>Text2Prosody-Lite</code> 训练集内，编译时不会套用普通话或英语神经语调，严格按五度调型、自定基频曲线、连读变调和入声无声除阻规则合成。</p>
         </div>
       </div>
     </div>

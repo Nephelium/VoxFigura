@@ -346,7 +346,7 @@ const customPresetCount = computed(() => customPresets.value.length);
 const dualGroups = computed<MixerGroup[]>(() => {
   const raw = meta.value?.groups ?? [];
   const normalized = raw.map((g) => {
-    if (g.id === 'glottis' && !isM33Mode.value) return { ...g, label: '声门发声类型 (8维)' };
+    if (g.id === 'glottis' && !isM33Mode.value) return { ...g, label: '声门发声态 (8维)' };
     if (g.id === 'timing') return { ...TIMING_PROSODY_GROUP, ...g, is_timing: true, requires_alignment: true };
     return g;
   });
@@ -1181,7 +1181,7 @@ async function extractPreset() {
     meta.value = { ...meta.value, presets: [...meta.value.presets, result.preset] };
     presetId.value = result.preset.id;
     newLabel.value = '';
-    statusNote.value = `已保存自定义发声类型预设：${result.preset.label}`;
+    statusNote.value = `已保存自定义发声态预设：${result.preset.label}`;
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '保存预设失败';
   } finally {
@@ -1198,7 +1198,7 @@ async function removeCustomPreset(id: string) {
     const nextPresets = meta.value.presets.filter((item) => item.id !== id);
     meta.value = { ...meta.value, presets: nextPresets };
     if (presetId.value === id) presetId.value = getFirstAvailablePresetId(nextPresets.map(normalizeMixerPreset));
-    statusNote.value = '已删除自定义发声类型预设';
+    statusNote.value = '已删除自定义发声态预设';
   } catch (cause) {
     if (!controller.signal.aborted) error.value = cause instanceof Error ? cause.message : '删除预设失败';
   } finally {
@@ -1525,7 +1525,7 @@ const handoffSourceName = computed(() => {
   const baseName = (base.value?.name ?? '发声调音台音频').replace(/\.[^.]+$/, '');
   if (output.value) {
     return mode.value === 'preset'
-      ? `${baseName} · ${parsePresetTitle(preset.value?.label ?? '发声类型调制').zh}.wav`
+      ? `${baseName} · ${parsePresetTitle(preset.value?.label ?? '发声态调制').zh}.wav`
       : `${baseName} · 双人器官混合.wav`;
   }
   return base.value?.name ?? '发声调音台音频.wav';
@@ -1832,7 +1832,7 @@ onBeforeUnmount(() => {
               :disabled="!!working || busyInput"
               @click="mode = 'preset'"
             >
-              发声类型调制
+              发声态调制
             </button>
             <button
               type="button"
@@ -1992,7 +1992,7 @@ onBeforeUnmount(() => {
                     </span>
                     <span v-if="isExperimentalSelected" class="tree-tag">当前已选</span>
                   </summary>
-                  <div v-if="experimentalPresets.length" class="mx-exp-grid" role="radiogroup" aria-label="实验调校中发声类型预设">
+                  <div v-if="experimentalPresets.length" class="mx-exp-grid" role="radiogroup" aria-label="实验调校中发声态预设">
                     <div
                       v-for="item in experimentalPresets"
                       :key="item.id"
@@ -2130,7 +2130,7 @@ onBeforeUnmount(() => {
                           <button
                             type="button"
                             class="mx-preset-del"
-                            title="删除自定义发声类型预设"
+                            title="删除自定义发声态预设"
                             aria-label="删除自定义预设"
                             :disabled="!!working || deletingPresetId === item.id"
                             @click.stop="removeCustomPreset(item.id)"
@@ -2172,7 +2172,7 @@ onBeforeUnmount(() => {
                 </div>
               </template>
               <div v-else class="mx-stack">
-                <p class="muted">连接本地引擎后即可载入内置及自定义发声类型预设。</p>
+                <p class="muted">连接本地引擎后即可载入内置及自定义发声态预设。</p>
                 <button type="button" class="btn sm" :disabled="metaBusy" @click="loadMetadata">
                   <IconSvg name="refresh" :size="12" />
                   <span>{{ metaBusy ? '正在载入预设…' : '重新载入预设' }}</span>
@@ -2327,7 +2327,7 @@ onBeforeUnmount(() => {
               />
 
               <p v-if="align === 'dtw'" class="mx-help">
-                DTW 在 17 维声道构音 + 肺压上计算单调弯曲路径，将说话人 B 的轨迹平滑重采样到 A 的时间网格。
+                DTW 在 17 维声道构音 + 声门下压上计算单调弯曲路径，将说话人 B 的轨迹平滑重采样到 A 的时间网格。
               </p>
 
               <template v-else-if="align === 'transcript'">

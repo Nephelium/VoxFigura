@@ -59,14 +59,14 @@ const clipCache = new Map<string, CachedClip>();
 const BUILTIN_GROUPS: MixerGroup[] = [
   {
     id: 'glottis',
-    label: '声门发声类型 (12维)',
-    desc: '声门闭合度、后裂隙、相位滞后、声区厚薄、双脉冲、气声湍流与随机微扰',
+    label: '声门发声态 (12维)',
+    desc: '声门闭合度、后裂隙、相位滞后、发声声区、周期倍增、气声湍流与随机微扰',
     recommended_delta: false,
     coupling_note: '移植目标的发声态与嗓音质感',
   },
   {
     id: 'f0_pr',
-    label: '基频与肺下压 (F0, PR)',
+    label: '基频与声门下压 (F0, PR)',
     desc: '基频轮廓与肺部驱动气压的整体能量包络',
     recommended_delta: false,
     coupling_note: '移植语调起伏与重音强弱',
@@ -75,26 +75,26 @@ const BUILTIN_GROUPS: MixerGroup[] = [
   {
     id: 'tract_all',
     label: '整套声道滤波器 (20维)',
-    desc: '全部口腔/咽腔/唇/软腭/舌根/独立喉高构音轨迹',
+    desc: '全部口腔/咽腔/唇/软腭/舌根/独立喉位高度构音轨迹',
     recommended_delta: false,
     coupling_note: '完整移植第二人的构音方式与口音',
   },
   {
     id: 'lips',
-    label: '唇部构形 (LP, LD)',
+    label: '唇部构型 (LP, LD)',
     desc: '双唇前突与开合度',
     recommended_delta: false,
   },
   {
     id: 'velum',
     label: '软腭与鼻化 (VS, VO)',
-    desc: '软腭形状与腭咽口面积',
+    desc: '软腭形态与腭咽口面积',
     recommended_delta: false,
   },
   {
     id: 'larynx',
     label: '喉位与舌骨 (HX, HY, LH)',
-    desc: '舌骨前后高低与独立喉高偏移，改变声道总长与音色明暗',
+    desc: '舌骨前后高低与独立喉位高度偏移，改变声道总长与共振峰频率',
     recommended_delta: true,
   },
   {

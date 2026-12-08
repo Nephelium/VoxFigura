@@ -32,7 +32,7 @@ const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
   'yue': 'yue', 'cantonese': 'yue',
   '西班牙语': 'es', '西语': 'es', '西文': 'es',
   'es': 'es', 'spanish': 'es',
-  'ipa': 'ipa', '音标': 'ipa', '国际音标': 'ipa', '宽式': 'ipa', '窄式': 'ipa',
+  'ipa': 'ipa', '音标': 'ipa', '国际音标': 'ipa', '宽式': 'ipa', '严式': 'ipa', '窄式': 'ipa',
   '自动': 'auto', '默认': 'auto', 'auto': 'auto', 'default': 'auto',
 };
 

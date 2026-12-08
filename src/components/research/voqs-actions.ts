@@ -194,7 +194,7 @@ export function moveRecordedVoqsAnchor(
   ];
   const res = store.executeCommand({
     type: 'phonation.set_anchors',
-    label: `移动发声类型锚点 ${voqsAnchorLabel(updated)} 至 ${(clampedSmp / 48000).toFixed(3)}s`,
+    label: `移动发声态锚点 ${voqsAnchorLabel(updated)} 至 ${(clampedSmp / 48000).toFixed(3)}s`,
     payload: { anchors },
   });
   return res.ok;

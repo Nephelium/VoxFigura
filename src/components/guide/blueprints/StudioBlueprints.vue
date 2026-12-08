@@ -51,7 +51,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
 <template>
   <div class="bp-shell" :data-blueprint="blueprintKey">
-    <!-- ======================== 1. 发音字典管理 (dialect) ======================== -->
+    <!-- ======================== 1. 发音词典管理 (dialect) ======================== -->
     <div v-if="blueprintKey === 'dialect'" class="bp-dialect-grid">
       <!-- 第 1 栏：字典库 -->
       <div
@@ -331,7 +331,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           <div class="bp-chip-row bp-mt-xs">
             <span class="bp-chip">阴平 55</span>
             <span class="bp-chip">阴上 35</span>
-            <span class="bp-chip is-highlight">阴入 5̚</span>
+            <span class="bp-chip is-highlight">阴入 5（-p̚/-t̚/-k̚）</span>
           </div>
         </div>
 
@@ -356,7 +356,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 写入主轨
               </span>
             </div>
-            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 入声不除阻</span>
+            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 入声无声除阻</span>
           </div>
 
           <!-- 上画布：赵氏五度 3 圆点曲线 + 右侧红色入声截断区 -->
@@ -904,7 +904,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 </div>
                 <div class="bp-ipa-strip ipa">
                   <span>jɑŋ</span>
-                  <span>tɕjɑ</span>
+                  <span>tɕja</span>
                   <span>joʊ</span>
                   <span>ny</span>
                   <span>tʂʰu</span>

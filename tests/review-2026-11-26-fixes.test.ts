@@ -347,7 +347,7 @@ describe('2026-11-26 Code Review Fixes Regression Suite', () => {
     expect(VOQS_BUILTIN_PRESET_DEFAULTS.modal.source9_phys_pa[0]).toBe(1020);
     expect(VOQS_BUILTIN_PRESET_DEFAULTS.pressed.source9_phys_pa[0]).toBe(1220);
     const specs = formatGlottis9Specs(VOQS_BUILTIN_PRESET_DEFAULTS.modal.source9_phys_pa);
-    expect(specs[0]).toEqual({ key: 'PR', label: '肺下压', value: '1020', unit: 'Pa' });
+    expect(specs[0]).toEqual({ key: 'PR', label: '声门下压', value: '1020', unit: 'Pa' });
 
     const normalized = normalizeMixerPreset({
       id: 'custom_1',

@@ -59,7 +59,7 @@ function clipPhones(context: ToolContext, clipId?: unknown): Phone[] {
 function phoneById(context: ToolContext, phoneId?: unknown, clipId?: unknown): Phone {
   const targetClipId = clipId === undefined ? context.store.activeClipId.value : String(clipId);
   if (targetClipId !== context.store.activeClipId.value) {
-    throw new Error('发声类型属于当前标注片段，请先切换到对应片段再操作');
+    throw new Error('发声态属于当前标注片段，请先切换到对应片段再操作');
   }
   const phones = clipPhones(context, targetClipId);
   if (typeof phoneId === 'string') {
@@ -89,7 +89,7 @@ function phoneInformation(phone: Phone, anchors: PhonationAnchor[]) {
   return {
     id: phone.segment.id, syllable_id: phone.syllable.id, text: phone.syllable.text, ipa: phone.segment.ipa,
     role: phone.segment.role, start_ms: samplesToMs(phone.start), end_ms: samplesToMs(phone.end),
-    phonation: { start: current ? voice(current) : '默认常态', changes: anchors.filter(a =>
+    phonation: { start: current ? voice(current) : '默认常态浊声', changes: anchors.filter(a =>
       a.t_smp > phone.start && a.t_smp < phone.end).slice(0, 8).map(voice) },
   };
 }
@@ -173,7 +173,7 @@ function setPhonation(
   anchors.push(newAnchor(start, next, target.syllable.id));
   const restore = activePhonationAnchorAt(original, end);
   if (restore?.t_smp !== end) anchors.push(newAnchor(end, voiceShape(restore), restore?.syllable_id));
-  const beforeLabel = before ? voqsAnchorLabel(before) : '默认常态';
+  const beforeLabel = before ? voqsAnchorLabel(before) : '默认常态浊声';
   const afterLabel = voqsAnchorLabel(next) + (next.voqs ? ` · ${next.voqs.source_id}` : '') + (sourceLabel ? ` · ${sourceLabel}` : '');
   return {
     type: 'phonation.set_anchors',

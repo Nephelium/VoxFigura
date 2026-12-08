@@ -256,7 +256,7 @@ def main(glottis_only: bool = False) -> None:
         )
     )
 
-    # 4. 湾区粤语入声 -t 不除阻 [sat5]
+    # 4. 湾区粤语入声 -t 无声除阻 [sat5]
     n4 = int(0.55 * step_hz)
     pr_4 = [0.0 if i < 6 else (860.0 if i < int(n4 * 0.72) else 120.0) for i in range(n4)]
     entries.append(

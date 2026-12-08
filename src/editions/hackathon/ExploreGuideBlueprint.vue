@@ -188,8 +188,8 @@ function isHot(id: string) {
               />
               <!-- 舌位方向注释 -->
               <g class="svg-label-txt">
-                <text x="16" y="64">唇展 / 圆唇</text>
-                <text x="210" y="62">咽腔后缩</text>
+                <text x="16" y="64">展唇 / 圆唇</text>
+                <text x="200" y="62">舌根后缩致咽腔收窄</text>
               </g>
             </svg>
           </div>

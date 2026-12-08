@@ -1,9 +1,9 @@
 [
   {
     "symbol": "V͈",
-    "label": "挤喉发声/紧声",
+    "label": "紧声",
     "group": "closure",
-    "group_label": "声门压紧、周期振动与漏气",
+    "group_label": "声门内收、周期振动与漏气",
     "legacy": "pressed",
     "takes": [
       {
@@ -100,7 +100,7 @@
     "symbol": "V",
     "label": "常态浊声",
     "group": "closure",
-    "group_label": "声门压紧、周期振动与漏气",
+    "group_label": "声门内收、周期振动与漏气",
     "legacy": "modal",
     "takes": [
       {
@@ -197,7 +197,7 @@
     "symbol": "V̤",
     "label": "气声",
     "group": "closure",
-    "group_label": "声门压紧、周期振动与漏气",
+    "group_label": "声门内收、周期振动与漏气",
     "legacy": "breathy",
     "takes": [
       {
@@ -294,7 +294,7 @@
     "symbol": "Ṿ",
     "label": "耳语声",
     "group": "closure",
-    "group_label": "声门压紧、周期振动与漏气",
+    "group_label": "声门内收、周期振动与漏气",
     "legacy": "breathy",
     "takes": [
       {
@@ -391,7 +391,7 @@
     "symbol": "W",
     "label": "耳语",
     "group": "closure",
-    "group_label": "声门压紧、周期振动与漏气",
+    "group_label": "声门内收、周期振动与漏气",
     "legacy": "whisper",
     "takes": [
       {

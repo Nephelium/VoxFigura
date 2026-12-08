@@ -121,7 +121,7 @@ def adapted_library(engine, library, source, requested_name):
         if 'stop_release' in item:
             release = item['stop_release']
             if not isinstance(release, dict) or 'params' not in release:
-                raise ValueError('无效的爆破释放构形')
+                raise ValueError('无效的爆破释放构型')
             release['params'] = reference.apply(release['params'])
         raw_preset = item.get('preset')
         item['preset'] = raw_preset.replace('@jd2:', '@w02:', 1) if isinstance(raw_preset, str) else ''

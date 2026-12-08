@@ -76,7 +76,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'timeline',
         label: '多轨时间轴与声门下压',
         area: '下半区主体',
-        what: '自上而下联动显示音节、音素、构型关键帧、基频 F0、发声类型和「声门下压」轨。拖边界调时长，点「手绘」直接画音高或声门下压起伏；载入录音后还会展开原音/降噪/重合成切换与「声道重建并对齐」。',
+        what: '自上而下联动显示音节、音素、构型关键帧、基频 F0、发声态和「声门下压」轨。拖边界调时长，点「手绘」直接画音高或声门下压起伏；载入录音后还会展开原音/降噪/重合成切换与「声道重建并对齐」。',
         example: '想让某个字念得更有力，打开「声门下压」轨的「手绘」轻轻往上画一条小山坡就行。',
         shortcut: 'Space / P 播放 · Ctrl + 滚轮缩放',
       },
@@ -139,8 +139,8 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
             buttons: ['手绘', '声门下压'],
           },
           {
-            action: '展开「发声类型」轨，双击轨道或点「+ 加点」加气声、嘎裂或假声锚点；想细调就点「放大发声类型」进大视口慢慢画。',
-            buttons: ['+ 加点', '放大发声类型'],
+            action: '展开「发声态」轨，双击轨道或点「+ 加点」加气声、嘎裂或假声锚点；想细调就点「放大发声态」进大视口慢慢画。',
+            buttons: ['+ 加点', '放大发声态'],
           },
         ],
       },
@@ -182,7 +182,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
           },
           {
             id: 'main-modal',
-            label: '常态段（自然发声）',
+            label: '常态浊声段（自然发声）',
             src: 'prewarm/creaky_vs_breathy.mp3',
             startSec: 0.52,
             endSec: 1.02,
@@ -212,7 +212,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       id: 'demo-main-voqs',
       kind: 'main-voqs',
       title: '现场实算：同一个 /ma/ 用四种嗓音怎么读',
-      subtitle: '连上本地引擎后，实时合成常态、气声、紧声与耳语四版普通话 /ma/，边听边看声道和声门差异。',
+      subtitle: '连上本地引擎后，实时合成常态浊声、气声、紧声与耳语四版普通话 /ma/，边听边看声道和声门差异。',
       requiresEngine: 'required',
       tip: '注意听双唇从 /m/ 张开到 /a/ 的嘴型完全一样，声音性格全靠嗓门松紧和气流变化拉开差距。',
       buttonLabel: '现场合成四类嗓音对比',
@@ -226,7 +226,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
           ['音标紧连不断开', '[ˈnɔ.məl] 或 [fɑːr‿əˈweɪ]', '词内紧贴句点 . 和连读弧 ‿ 无停顿连续衔接'],
           ['音节间留自然小空隙', '[pʰa tʰa kʰa]', '音标里敲空格会留 110 ms 轻停顿，不生硬断句'],
           ['短停顿 / 长停顿', '逗号 , 或 | · 句尾 . 或 ‖', '逗号和 | 停 180 ms，句尾句点和 ‖ 停 350 ms'],
-          ['给中文或英文加假声/耳语', '{F "快看晚霞" F} · {W "hello" W}', '英文原词须用双引号包住，中/日文直接写或加引号皆可，出括号自动恢复常态'],
+          ['给中文或英文加假声/耳语', '{F "快看晚霞" F} · {W "hello" W}', '英文原词须用双引号包住，中/日文直接写或加引号皆可，出括号自动恢复常态浊声'],
           ['日语手动标音高重音', 'あ＼め · 桜(0) · こころ(LHL)', '降核符、数字型和逐拍高低三种写法都能直接认'],
         ],
       },
@@ -512,7 +512,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     icon: 'reconstruct',
     categoryLabel: '录音反演与重建',
     summary:
-      '想看清自己说话时舌头、嘴唇和声带究竟是怎么配合的，就把音频拖到这里。点一下就能反推出动态声道轨迹和音标边界，自带自动标音标、支持按需一键下载离线转文字，还能换上别的音色离线重唱说或戴耳机实时边说边看。',
+      '想看清自己说话时舌头、嘴唇和声带究竟是怎么配合的，就把音频拖到这里。点一下就能反推出动态声道轨迹和音标边界，自带自动标音标、支持按需一键下载离线转文字，还能换上别的音色离线重合成语音或戴耳机实时边说边看。',
     blueprintKey: 'm27',
     blueprintCaption: '左栏放音频、选音色、开实时模式和发送音频，中栏看语谱与对齐曲线，右栏是 2D/3D 声道和声带舞台。',
     hotspots: [
@@ -625,7 +625,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         steps: [
           {
             action: '先戴好耳机防回声。在左栏「实时重建」里按喜好选目标音色、勾选「匹配目标音色基频」，还能叠加气声或假声预设。',
-            buttons: ['匹配目标音色基频', '发声类型'],
+            buttons: ['匹配目标音色基频', '发声态'],
           },
           {
             action: '点「开始实时重建」或「开始实时合成」，开口说话就能看见右栏舌头实时动起来；想把这次录音存下来分析，开跑前勾上「保留实时录音」。',
@@ -738,7 +738,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'mode-model',
         label: '单人 / 双人模式与声源切换',
         area: '左栏顶部',
-        what: '顶部分段一键切换「发声类型调制」和「双人器官混合」，下方可在神经合成与物理声管之间切换听感。',
+        what: '顶部分段一键切换「发声态调制」和「双人器官混合」，下方可在神经合成与物理声管之间切换听感。',
         example: '只想给自己的录音加一点气声选单人模式；想把两个人的口型和音色拼在一起就切双人模式。',
       },
       {
@@ -874,7 +874,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     audioSamples: [
       {
         id: 'mixer-samples-phonation',
-        title: '听听几种典型发声质感：嘎裂、常态、气声与连续过渡',
+        title: '听听几种典型发声质感：嘎裂声、常态浊声、气声与连续过渡',
         subtitle: '先用耳朵记住不同发声态的味道，待会儿去调音台挑预设和拉曲线更有感觉。',
         allowSlowRate: true,
         allowAlternate: true,
@@ -886,11 +886,11 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
             startSec: 0,
             endSec: 0.52,
             tractJson: 'prewarm/creaky_vs_breathy.json',
-            note: '声带慢速不规则弹动，听起来像低沉放松的气泡音',
+            note: '声带周期倍增或低频不规则振动，听起来像低沉放松的气泡音',
           },
           {
             id: 'mixer-modal',
-            label: '常态声（清晰基线）',
+            label: '常态浊声（清晰基线）',
             src: 'prewarm/creaky_vs_breathy.mp3',
             startSec: 0.52,
             endSec: 1.02,
@@ -940,7 +940,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       id: 'demo-mixer-phonation',
       kind: 'mixer-phonation',
       title: '现场实算：体验软门控保护与多种发声预设实时效果',
-      subtitle: '连上本地引擎后，用同一句干声跑出常态、气声、紧声、嘎裂声、假声与耳语 6 档预设成品，对比开启软门控对清辅音的保护作用。',
+      subtitle: '连上本地引擎后，用同一句干声跑出常态浊声、气声、紧声、嘎裂声、假声与耳语 6 档预设成品，对比开启软门控对清辅音的保护作用。',
       requiresEngine: 'required',
       tip: '重点留意句子里的清辅音（如 s / t / p）在软门控保护下依然干脆利落，不会被气声或嘎裂糊掉。',
       buttonLabel: '运行发声调音实时演示',
@@ -1185,7 +1185,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     tips: [
       {
         title: '内置预设只有「算 / swan」这 2 个端点，做单音去选「自由音素构型」',
-        detail: '「预设实验端点」放的是 2 个校准好的双语真声端点（构成「算 / swan」这 1 对跨语言对比）；想做单个元音或辅音（像 [i]/[y]、[s]/[ʂ]），把来源下拉切到「自由音素构型」里面有几十个现成单音。',
+        detail: '「预设实验端点」放的是 2 个校准好的双语实录端点（构成「算 / swan」这 1 对跨语言对比）；想做单个元音或辅音（像 [i]/[y]、[s]/[ʂ]），把来源下拉切到「自由音素构型」里面有几十个现成单音。',
       },
       {
         title: '做听辨实验，记得勾「端点等时长对齐」并固定参考声纹',
@@ -1214,27 +1214,27 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
   },
 
   // =========================================================================
-  // 6. 发音字典管理 (dialect)
+  // 6. 发音词典管理 (dialect)
   // =========================================================================
   {
     id: 'dialect',
     sectionAnchor: 'mod-dialect',
-    navTitle: '发音字典管理',
-    title: '发音字典管理',
+    navTitle: '发音词典管理',
+    title: '发音词典管理',
     tagline: '管理个人多音字、手绘方言五度调型、配置变调并录音采调',
     icon: 'dialect',
     categoryLabel: '词典与方言变调',
     summary:
-      '这里按四栏管齐你的全部词典：个人多语覆盖字典、内置标准词典，以及能画调型和写变调的方言字典。想改某个字的默认读音、把整本词典的同一个音节批量修一遍，或者从零建一本苏州话、粤语或家乡话词典，都能在这里一站搞定。',
+      '这里按四栏管齐你的全部词典：个人多语覆盖词典、内置标准词典，以及能画调型和写变调的方言词典。想改某个字的默认读音、把整本词典的同一个音节批量修一遍，或者从零建一本苏州话、粤语或家乡话词典，都能在这里一站搞定。',
     blueprintKey: 'dialect',
-    blueprintCaption: '清晰四栏布局：第 1 栏字典库 → 第 2 栏词条 → 第 3 栏词条编辑 / 连读变调规则 → 第 4 栏字典工具（调型 / 采录 / 指引）。',
+    blueprintCaption: '清晰四栏布局：第 1 栏词典库 → 第 2 栏词条 → 第 3 栏词条编辑 / 连读变调规则 → 第 4 栏词典工具（调型 / 采录 / 指引）。',
     hotspots: [
       {
         id: 'library',
-        label: '第 1 栏 · 字典库',
+        label: '第 1 栏 · 词典库',
         area: '最左侧第 1 栏',
-        what: '分个人字典、内置多语字典和方言字典三组。出厂内置方言只读示例为「广州粤语」；想建苏州话或家乡话点「+ 方言字典」，顶栏还能导入 CSV 词表或整包导出 JSON。',
-        example: '想给自己的家乡话建个包，点方言分组旁的「+ 方言字典」起个名字，马上就能添调类和词条。',
+        what: '分个人词典、内置多语词典和方言词典三组。出厂内置方言只读示例为「广州粤语」；想建苏州话或家乡话点「+ 方言词典」，顶栏还能导入 CSV 词表或整包导出 JSON。',
+        example: '想给自己的家乡话建个包，点方言分组旁的「+ 方言词典」起个名字，马上就能添调类和词条。',
       },
       {
         id: 'entries',
@@ -1247,15 +1247,15 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'editor-tabs',
         label: '词条编辑 | 连读变调规则 切换',
         area: '第 3 栏顶部',
-        what: '选中方言字典时，第 3 栏顶部会出现「词条编辑」和「连读变调规则」两个标签，点一下就能在改读音和写变调之间来回切。',
+        what: '选中方言词典时，第 3 栏顶部会出现「词条编辑」和「连读变调规则」两个标签，点一下就能在改读音和写变调之间来回切。',
         example: '录完词条读音后，点顶部「连读变调规则」紧接着补上上声变调或轻声规则。',
       },
       {
         id: 'entry-edit',
         label: '第 3 栏 · 词条编辑与批量同音节替换',
         area: '第 3 栏主体',
-        what: '上半改字词、调类和备注，下半用横向音节胶囊点选修改多音节词条、一次保存；把应用范围切到「当前字典的所有同音节」还能全本批量替换某个音节并保住原声调。',
-        example: '觉得整本字典里的 [ts] 韵母元音都偏紧，切到「当前字典的所有同音节」预览命中数后一键全修。',
+        what: '上半改字词、调类和备注，下半用横向音节胶囊点选修改多音节词条、一次保存；把应用范围切到「当前词典的所有同音节」还能全本批量替换某个音节并保住原声调。',
+        example: '觉得整本词典里的 [ɹ̩] 舌尖元音需要微调，切到「当前词典的所有同音节」预览命中数后一键全修。',
       },
       {
         id: 'sandhi',
@@ -1266,16 +1266,16 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         id: 'tool-tabs',
-        label: '第 4 栏 · 字典工具（调型 | 采录 | 指引）',
+        label: '第 4 栏 · 词典工具（调型 | 采录 | 指引）',
         area: '最右侧第 4 栏顶部',
-        what: '可把个人字典「设为当前个人字典」（合成与编曲实时在用）、重命名、复制或删除字典；选中方言时下方展开「调型 | 采录 | 指引」三页工具。',
-        example: '在内置只读的「广州粤语」上点「复制字典」或提示条里的「复制后编辑」，立刻得到一份完全可编辑的粤语副本。',
+        what: '可把个人词典「设为当前个人词典」（合成与编曲实时在用）、重命名、复制或删除词典；选中方言时下方展开「调型 | 采录 | 指引」三页工具。',
+        example: '在内置只读的「广州粤语」上点「复制词典」或提示条里的「复制后编辑」，立刻得到一份完全可编辑的粤语副本。',
       },
       {
         id: 'tone-canvas',
         label: '双画布调型手绘板与入声开关',
         area: '第 4 栏「调型」页',
-        what: '上画布拖三个点画赵氏五度调值，下画布自动换算成 Hz 音高曲线也支持直接手绘精修；勾「入声不除阻」自动收短时长并封口；点「试听」现听，点「写入主轨」送进语音合成。',
+        what: '上画布拖三个点画赵氏五度调值，下画布自动换算成 Hz 音高曲线也支持直接手绘精修；勾「入声无声除阻」自动收短时长并成阻持阻不除阻；点「试听」现听，点「写入主轨」送进语音合成。',
         example: '把阴平调型三点都拖到 5 度高平，点一下「试听」马上能听出高平调对不对味。',
       },
       {
@@ -1293,11 +1293,11 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         badge: '最常用',
         steps: [
           {
-            action: '在第 1 栏选「内置字典」查到想改的字，或者直接选中带「在用」标记的个人字典新建词条。',
-            buttons: ['+ 个人字典', '设为当前个人字典'],
+            action: '在第 1 栏选「内置词典」查到想改的字，或者直接选中带「在用」标记的个人词典新建词条。',
+            buttons: ['+ 个人词典', '设为当前个人词典'],
           },
           {
-            action: '在第 3 栏多音节胶囊里依次点选要改的音节，改好 IPA 后一次点「保存词条」（改内置词条时会自动把覆盖项存进你的个人字典）。',
+            action: '在第 3 栏多音节胶囊里依次点选要改的音节，改好 IPA 后一次点「保存词条」（改内置词条时会自动把覆盖项存进你的个人词典）。',
             buttons: ['保存词条'],
           },
           {
@@ -1307,24 +1307,24 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         tryAction: {
           kind: 'open-module',
           navId: 'dialect',
-          label: '打开发音字典管理',
+          label: '打开发音词典管理',
         },
       },
       {
         id: 'dialect-goal-new-dialect',
-        goal: '从零建一本苏州话或家乡话字典，画好五度调型并试听',
+        goal: '从零建一本苏州话或家乡话词典，画好五度调型并试听',
         badge: '方言建库',
         steps: [
           {
-            action: '出厂方言列表里的「广州粤语」是只读示例。要建苏州话或自家方言，直接点第 1 栏的「+ 方言字典」新建（想在粤语基础上改则点「复制字典」或提示条里的「复制后编辑」）。',
-            buttons: ['+ 方言字典', '复制字典', '复制后编辑'],
+            action: '出厂方言列表里的「广州粤语」是只读示例。要建苏州话或自家方言，直接点第 1 栏的「+ 方言词典」新建（想在粤语基础上改则点「复制词典」或提示条里的「复制后编辑」）。',
+            buttons: ['+ 方言词典', '复制词典', '复制后编辑'],
           },
           {
-            action: '在第 4 栏「调型」页点新增调类，在上画布拖起/中/尾三点画出五度调值（短促入声勾上「入声不除阻」），点「试听」核对音高。',
-            buttons: ['调型', '入声不除阻', '试听'],
+            action: '在第 4 栏「调型」页点新增调类，在上画布拖起/中/尾三点画出五度调值（短促入声勾上「入声无声除阻」），点「试听」核对音高。',
+            buttons: ['调型', '入声无声除阻', '试听'],
           },
           {
-            action: '全部画完点「保存修改」，去语音合成或编曲的「词典」弹窗里就能勾选启用这本方言字典。',
+            action: '全部画完点「保存修改」，去语音合成或编曲的「词典」弹窗里就能勾选启用这本方言词典。',
             buttons: ['保存修改'],
           },
         ],
@@ -1334,7 +1334,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         goal: '写一条连读变调规则，在沙盒里当场验算有没有命中',
         steps: [
           {
-            action: '选中自建方言字典，把第 3 栏顶部分段切到「连读变调规则」，新增一条规则（词项特例、整词模式或邻接双字）。',
+            action: '选中自建方言词典，把第 3 栏顶部分段切到「连读变调规则」，新增一条规则（词项特例、整词模式或邻接双字）。',
             buttons: ['连读变调规则'],
           },
           {
@@ -1370,16 +1370,16 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     audioSamples: [
       {
         id: 'dialect-samples-checked',
-        title: '听听粤语入声：短促不除阻是什么感觉？',
+        title: '听听粤语入声：短促无声除阻是什么感觉？',
         subtitle: '点播放并试试 0.55× 慢放，看舌尖顶住上齿龈把声音干净截停、不爆破也不送气。',
         allowSlowRate: true,
         clips: [
           {
             id: 'dialect-cantonese-checked',
-            label: '粤语入声 [sɐt̚⁵]（短促塞尾不除阻）',
+            label: '粤语入声 [sɐt̚⁵]（短促塞尾无声除阻）',
             src: 'prewarm/cantonese_checked.mp3',
             tractJson: 'prewarm/cantonese_checked.json',
-            note: '入声时长明显收短，尾音 [t̚] 闭口即止；在「调型」页勾上入声开关就能复现这种收尾',
+            note: '入声时长明显收短，尾音 [t̚] 舌尖抵住上齿龈成阻不除阻；在「调型」页勾上入声开关就能复现这种收尾',
           },
         ],
       },
@@ -1421,7 +1421,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         title: '从 Excel 导词表请另存为「CSV UTF-8」',
-        detail: '字典库顶栏支持导入 CSV / TSV 词表并能预览前 5 行，保存成 UTF-8 编码可以彻底避免中文和 IPA 音标乱码。',
+        detail: '词典库顶栏支持导入 CSV / TSV 词表并能预览前 5 行，保存成 UTF-8 编码可以彻底避免中文和 IPA 音标乱码。',
       },
     ],
     shortcuts: [

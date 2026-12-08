@@ -195,7 +195,7 @@ class Runtime:
         if path=='formants/reference':return self.reference_formants(obj)
         if path=='pose':
             p=self.engine.validated(obj['params']);rev=obj['revision']
-            if type(rev) is not int or rev<=self.revision:raise ValueError('过期的构形请求')
+            if type(rev) is not int or rev<=self.revision:raise ValueError('过期的构型请求')
             count=obj.get('section_count',self.engine.section_count)
             if type(count) is not int or count not in self.engine.section_options:
                 raise ValueError('声道采样截面数应为 '+ '、'.join(map(str,self.engine.section_options)))

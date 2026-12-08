@@ -12,7 +12,7 @@
    - `Tract2Area-Proxy`（M33 v2；取代旧称 `TubeAreaProxy27`）
    - `Vox2Spk-Lite`（Vox2Spk-v3.1；取代旧称 `BrowserLightSpeakerEncoder`）
    - `Text2Prosody-Lite`（M33 v3，8 语种含 `LANG_IPA` 与长音对比）
-   - `Vox2Align-Lite v2`（M33 252 严式窄标对齐）
+   - `Vox2Align-Lite v2`（M33 252 音标集严式对齐）
 2. 例外仅限上游序列化兼容键或兼容路由（如 `m27_50hz_pa` 兼容投影、`/models/kf2tract`）或学术历史综述。新增代码中严禁使用 `Stage 4`、`Stage 5` 或恢复 V6 HiFiGAN 称呼模型。
 
 ## 2. 单位、时间轴与区间铁律
@@ -31,7 +31,7 @@
 
 ## 4. 引擎并发、锁边界与 VTL 作用域租借
 
-1. **VTL 原生引擎租借**：任何需要调用 `VocalTractLab` 原生几何或声管的对象，必须通过 `with DENSE_MANAGER.lease(speaker, manual_root=..., section_count=...):` 获取，严禁在业务代码直接持有 `eng` 后修改 `manual_root` 或 `section_count` 而不复位。
+1. **VTL 原生引擎租借**：任何需要调用 `VocalTractLab` 原生几何或声道的对象，必须通过 `with DENSE_MANAGER.lease(speaker, manual_root=..., section_count=...):` 获取，严禁在业务代码直接持有 `eng` 后修改 `manual_root` 或 `section_count` 而不复位。
 2. **共享缓存线程安全**：跨请求缓存在按说话人加锁的前提下独立持有（如 `_resonance_caches[speaker]`），缓存键必须包含完整几何上下文 `(speaker, section_count, manual_root, pose)`。
 3. **细粒度锁与共享模型池**：I/O 解码、音频重采样不得持推理锁；反演锁与声码器锁分离；`VoiceMorphBridge` 必须复用 `M27Bridge` 共享的 `VoiceMorphEngine`；`Tract2Vox-Lite` 模型按设备字典缓存，避免 CUDA/CPU 单槽互踢。
 4. **HTTP、代理防线与托管配额隔离**：Python 服务绑定 socket 超时（`200 s`）、限制请求体上限（`64 MiB`）、静默处理空闲保活断连异常、CORS 限制为回环来源。Node 代理默认转发超时 `120 s`（`/api/m27/reconstruct` 为 `185 s`），对全部 `/api/(vtl|m27|models)/*` 透传 `AbortController` 并限制 `64 MiB` 包体；默认托管大模型与知乎免登录配额由 `server/hosted-quota.mjs` 统一执行单 IP 每日限流、并发与续轮令牌守卫，托管密钥仅存服务端环境变量、严禁下发前端或写入日志，用户自带 BYOK 请求头不扣减托管配额且全程零落盘。

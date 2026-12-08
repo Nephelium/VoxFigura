@@ -127,7 +127,7 @@ M33_SOURCE14_SPECS: Tuple[Dict[str, Any], ...] = (
         "hint": "逐周期独立随机振幅抖动（Shimmer，%）；带来非规律沙哑微粗糙感，与双脉冲正交",
     },
     {
-        "index": 13, "key": "LH", "label_zh": "独立喉高", "unit": "cm",
+        "index": 13, "key": "LH", "label_zh": "独立喉位高度", "unit": "cm",
         "min": -1.0, "max": 1.0, "neutral": 0.0, "step": 0.02, "decimals": 2,
         "group": "drive", "group_label": "驱动与喉位",
         "hint": "独立喉头垂直高度偏移（cm）；正值抬高喉位缩短声道变亮，负值压低喉位拉长声道变浑厚",
@@ -137,7 +137,7 @@ M33_SOURCE14_SPECS: Tuple[Dict[str, Any], ...] = (
 M33_ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     "glottis": {
         "id": "glottis",
-        "label": "声门发声类型 (12维)",
+        "label": "声门发声态 (12维)",
         "desc": "XB, XT, CA, LAG, RA, FL, DP, SKEW, REG, ASP_G, ASP_TILT, SHIM：决定气声/紧声/嘎裂/假声等声源形态",
         "indices": list(range(21, 33)),
         "recommended_delta": False,
@@ -145,7 +145,7 @@ M33_ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     },
     "f0_pr": {
         "id": "f0_pr",
-        "label": "音高与肺压 (F0 + PR)",
+        "label": "音高与声门下压 (F0 + PR)",
         "desc": "宽音域基频轮廓（20–1200 Hz）与声门下压驱动包络",
         "indices": [20],
         "includes_f0": True,
@@ -165,14 +165,14 @@ M33_ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     "tract_all": {
         "id": "tract_all",
         "label": "整套声道滤波器 (20维)",
-        "desc": "全部 20 维口腔/咽腔/唇/软腭/舌根/独立喉高构音轨迹",
+        "desc": "全部 20 维口腔/咽腔/唇/软腭/舌根/独立喉位高度构音轨迹",
         "indices": list(range(0, 20)),
         "recommended_delta": False,
         "coupling_note": "整体替换安全：完整移植第二人的构音方式与口音",
     },
     "lips": {
         "id": "lips",
-        "label": "唇部构形 (LP, LD)",
+        "label": "唇部构型 (LP, LD)",
         "desc": "双唇前突与开合度",
         "indices": [4, 5],
         "recommended_delta": False,
@@ -189,7 +189,7 @@ M33_ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     "larynx": {
         "id": "larynx",
         "label": "喉位与舌骨 (HX, HY, LH)",
-        "desc": "舌骨前后高低与独立喉高偏移，改变声道总长与音色明暗",
+        "desc": "舌骨前后高低与独立喉位高度偏移，改变声道总长与音色明暗",
         "indices": [0, 1, 19],
         "recommended_delta": True,
         "coupling_note": "较独立：建议开启相对偏移以适配个体解剖基准",
@@ -238,7 +238,7 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     },
     {
         "id": "pressed",
-        "label": "挤喉发声/紧声 (Pressed · V͈)",
+        "label": "紧声 (Pressed · V͈)",
         "desc": "适度声门内收、提升闭合偏度 SKEW 与轻抬喉，紧实明亮且自然不刺耳（V5-Hybrid-TD-FIR 校准版）",
         "fallback_source14_pa": [1220.0, 0.020, 0.020, 0.002, 1.52, 0.94, 5.5, 0.00, 0.34, 0.00, 0.00, 0.00, 0.5, 0.12],
         "f0_shift_semitones": 1.0,
@@ -386,7 +386,7 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "raised_larynx",
         "label": "喉位偏高声 (Raised Larynx · L̝)",
-        "desc": "独立喉高 LH +0.85 cm 与舌骨 HY +0.25 cm 协同缩短声道，全部共振峰物理上移清亮紧凑",
+        "desc": "独立喉位高度 LH +0.85 cm 与舌骨 HY +0.25 cm 协同缩短声道，全部共振峰物理上移清亮紧凑",
         "fallback_source14_pa": [1080.0, 0.036, 0.036, 0.014, 1.38, 0.93, 6.5, 0.00, 0.28, 0.02, 0.01, 0.08, 0.8, 0.85],
         "lh_override_cm": 0.85,
         "larynx_hy_delta_cm": 0.25,
@@ -399,7 +399,7 @@ _BUILTIN_PRESET_TEMPLATES: Tuple[Dict[str, Any], ...] = (
     {
         "id": "lowered_larynx",
         "label": "喉位偏低声 (Lowered Larynx · L̞)",
-        "desc": "独立喉高 LH −0.85 cm 与舌骨 HY −0.25 cm 协同拉长声道，全部共振峰物理下移宽厚深沉",
+        "desc": "独立喉位高度 LH −0.85 cm 与舌骨 HY −0.25 cm 协同拉长声道，全部共振峰物理下移宽厚深沉",
         "fallback_source14_pa": [980.0, 0.048, 0.048, 0.017, 1.26, 0.89, 8.5, 0.00, 0.16, 0.03, 0.01, -0.12, 1.5, -0.85],
         "lh_override_cm": -0.85,
         "larynx_hy_delta_cm": -0.25,

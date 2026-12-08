@@ -485,7 +485,7 @@ class M27Bridge:
                         audio_gain,
                     )
                     return pcm_float_to_wav_bytes(wav_f64, SAMPLE_RATE_48K)
-        raise RuntimeError("VTL 物理声管合成出现数值发散，请平滑过渡轨迹后重试")
+        raise RuntimeError("VTL 物理声道合成出现数值发散，请平滑过渡轨迹后重试")
 
     def _preview_timbre(self, models: Optional[Dict[str, Any]] = None, profile_id: Optional[str] = None) -> np.ndarray:
         del models

@@ -44,7 +44,7 @@ const tools: Record<string, EditorTool> = {
     read: (_, context) => readProjectSummary(context),
   },
   list_phonemes: {
-    description: '读取音素 ID、IPA、字词、时间和已有发声类型。省略 clip_id 查询当前片段，可按字词、IPA 或 ID 筛选。每页 16 项。',
+    description: '读取音素 ID、IPA、字词、时间和已有发声态。省略 clip_id 查询当前片段，可按字词、IPA 或 ID 筛选。每页 16 项。',
     fields: { clip_id: identifier, query, offset }, optional: ['clip_id', 'query', 'offset'],
     read: readPhones,
   },
@@ -59,7 +59,7 @@ const tools: Record<string, EditorTool> = {
     optional: [...Object.keys(phoneFields), 'take_id'], command: setRecordedVoqs,
   },
   copy_phoneme_phonation: {
-    description: '在当前标注片段中，把另一个音素在取样时刻的发声类型复制到目标音素的指定区间。默认从来源音素中点取样；source_at_ms 相对于来源音素起点。复制实录来源及声门参数。',
+    description: '在当前标注片段中，把另一个音素在取样时刻的发声态复制到目标音素的指定区间。默认从来源音素中点取样；source_at_ms 相对于来源音素起点。复制实录来源及声门参数。',
     fields: { ...phoneFields, source_phoneme_id: identifier, source_clip_id: identifier, source_at_ms: milliseconds },
     optional: [...Object.keys(phoneFields), 'source_clip_id', 'source_at_ms'], command: copyPhonation,
   },

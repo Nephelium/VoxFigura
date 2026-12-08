@@ -313,7 +313,7 @@ class IPASynthEngine:
         seen = set()
         kf_candidates = [
             (self.cfg.kf_checkpoint, "自定义 IPA2Tract 检查点") if self.cfg.kf_checkpoint else (None, ""),
-            (self.assets_dir / "ipa2tract_lite_fp16.pt", "IPA2Tract-Lite · FP16 协同动腔规划"),
+            (self.assets_dir / "ipa2tract_lite_fp16.pt", "IPA2Tract-Lite · FP16 协同构音轨迹规划"),
             (self.assets_dir / "ipa2tract_lite_int8.pt", "IPA2Tract-Lite · INT8 极小模型"),
             (self.assets_dir / "kf2tract27_k2_fp16.pt", "IPA2Tract-Lite (KF2Tract27) · FP16 轻量模型"),
             (self.assets_dir / "kf2tract27_k2_int8.pt", "IPA2Tract-Lite (KF2Tract27) · INT8 极小模型"),

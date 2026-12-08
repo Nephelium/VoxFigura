@@ -280,7 +280,7 @@ function buildMainPhysicsChart(t: ChartThemeTokens): EChartsCoreOption {
     series: [
       { name: '嘴唇张开距离', type: 'line', smooth: true, symbol: 'none', lineStyle: { width: 2.8, color: t.series[0] }, itemStyle: { color: t.series[0] }, data: data.ldCm },
       { name: '肺部气压', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', lineStyle: { width: 2.2, type: 'dashed', color: t.series[3] }, itemStyle: { color: t.series[3] }, data: data.prPa },
-      { name: '声带音高', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', connectNulls: false, lineStyle: { width: 2.4, color: t.series[2] }, itemStyle: { color: t.series[2] }, data: data.f0Hz },
+      { name: '声带振动基频', type: 'line', yAxisIndex: 1, smooth: true, symbol: 'none', connectNulls: false, lineStyle: { width: 2.4, color: t.series[2] }, itemStyle: { color: t.series[2] }, data: data.f0Hz },
     ],
   };
 }
@@ -713,7 +713,7 @@ function buildStageEasingChart(t: ChartThemeTokens): EChartsCoreOption {
             <TechChart
               v-if="module.advanced.chartKey === 'mainSynthesisPhysics'"
               title="塞音 [pʰa] 闭塞、爆发与发声过程曲线"
-              subtitle="直观查看嘴唇先闭紧、气压升高、爆发放气再震动声带的先后顺序"
+              subtitle="直观查看嘴唇先闭紧、气压升高、除阻放气再振动声带的先后顺序"
               badge="物理过程"
               :height="270"
               :option-builder="buildMainPhysicsChart"

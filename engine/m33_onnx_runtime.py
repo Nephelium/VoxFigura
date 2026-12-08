@@ -86,8 +86,8 @@ M33_SPECS: Tuple[M33DimSpec, ...] = (
     M33DimSpec(5,  "LD",       "tract20",  "cm",    -2.0,    4.0,    0.90,  "唇开度"),
     M33DimSpec(6,  "VS",       "tract20",  "ratio",  0.0,    1.0,    0.40,  "软腭形态"),
     M33DimSpec(7,  "VO",       "tract20",  "ratio", -0.1,    1.5,   -0.10,  "腭咽开口"),
-    M33DimSpec(8,  "TCX",      "tract20",  "cm",    -3.0,    4.0,    0.10,  "舌背前后"),
-    M33DimSpec(9,  "TCY",      "tract20",  "cm",    -3.0,    1.0,   -1.40,  "舌背高低"),
+    M33DimSpec(8,  "TCX",      "tract20",  "cm",    -3.0,    4.0,    0.10,  "舌体中心前后"),
+    M33DimSpec(9,  "TCY",      "tract20",  "cm",    -3.0,    1.0,   -1.40,  "舌体中心高低"),
     M33DimSpec(10, "TTX",      "tract20",  "cm",     1.5,    7.5,    4.20,  "舌尖前后"),
     M33DimSpec(11, "TTY",      "tract20",  "cm",    -3.0,    2.5,   -1.00,  "舌尖高低"),
     M33DimSpec(12, "TBX",      "tract20",  "cm",    -3.0,    6.5,    2.20,  "舌叶前后"),
@@ -97,7 +97,7 @@ M33_SPECS: Tuple[M33DimSpec, ...] = (
     M33DimSpec(16, "TS3",      "tract20",  "ratio", -1.0,    1.0,    0.00,  "舌尖侧缘"),
     M33DimSpec(17, "TRX",      "tract20",  "cm",    -4.0,    2.0,   -1.80,  "舌根前后"),
     M33DimSpec(18, "TRY",      "tract20",  "cm",    -6.0,    0.0,   -2.40,  "舌根高低"),
-    M33DimSpec(19, "LH",       "tract20",  "cm",    -1.0,    1.0,    0.00,  "独立喉高"),
+    M33DimSpec(19, "LH",       "tract20",  "cm",    -1.0,    1.0,    0.00,  "独立喉位高度"),
     # --- 20..32: 13 native G2019 source dims (PR in Pa, orthogonal native SHIM) ---
     M33DimSpec(20, "PR",       "source13", "Pa",     0.0, 1600.0,  800.00,  "声门下压"),
     M33DimSpec(21, "XB",       "source13", "cm",   -0.05,   0.30,    0.05,  "声带下缘位移"),
@@ -2510,7 +2510,7 @@ def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]
     ))
     p = _first_existing(cands)
     if p is None:
-        raise FileNotFoundError("未找到 canonical_m33_poses_narrow.json 窄标 33 维构型库")
+        raise FileNotFoundError("未找到 canonical_m33_poses_narrow.json 严式 33 维构型库")
     key = (str(p), p.stat().st_mtime_ns)
     with _SESSION_LOCK:
         cached = _CANONICAL_M33_CACHE.get(key)

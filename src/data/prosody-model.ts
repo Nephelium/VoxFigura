@@ -839,13 +839,13 @@ export async function buildJapaneseAccentClipData(
   prosodySource: 'neural_ja' | 'hybrid_dur' | 'rule';
 }> {
   const plan = await analyzeJapaneseAccent(text);
-  if (!plan.moras.length) throw new Error('日语声调词典未解析出可用音拍');
+  if (!plan.moras.length) throw new Error('日语重音词典未解析出可用音拍');
 
   const safeScale = Number.isFinite(rateScale) && rateScale > 0 ? rateScale : 1;
   const baseCheck = assertValidF0Hz(
     'ja.base_f0_hz',
     baseF0,
-    `日语声调基准基频 ${baseF0} Hz 须为正有限值 (> 0 Hz)`,
+    `日语高低重音基准基频 ${baseF0} Hz 须为正有限值 (> 0 Hz)`,
   );
   if (!baseCheck.ok) {
     const err = new Error(baseCheck.error.hint) as Error & { code?: string; detail?: unknown };
@@ -948,7 +948,7 @@ export async function buildJapaneseAccentClipData(
     const moraCheck = assertValidF0Hz(
       `ja.moras[${idx}].f0_hz`,
       f0Hz,
-      `日语声调音拍「${mora.text}」基频 ${f0Hz} Hz 须为正有限值 (> 0 Hz)`,
+      `日语高低重音音拍「${mora.text}」基频 ${f0Hz} Hz 须为正有限值 (> 0 Hz)`,
     );
     if (!moraCheck.ok) {
       const err = new Error(moraCheck.error.hint) as Error & { code?: string; detail?: unknown };

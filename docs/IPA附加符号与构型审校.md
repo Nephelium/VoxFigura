@@ -1,6 +1,6 @@
 # IPA 附加符号与构型审校
 
-本文供标注方言、中古拟音和普通话窄式转写时查阅。范围是国际音标表 **Diacritics** 栏的 31 项。成对连接符、长短、重音、声调和非肺部气流记号在官方表中另列。字典可同时使用这些记号；声调作用于音节，连接符两边的部位标记可分属不同阶段。[国际语音学会正式表](https://www.internationalphoneticassociation.org/IPAcharts/IPA_charts_EI/IPA_charts_EI.html)
+本文供标注方言、中古拟音和普通话严式记音时查阅。范围是国际音标表 **Diacritics** 栏的 31 项。成对连接符、长短、重音、声调和非肺部气流记号在官方表中另列。词典可同时使用这些记号；声调作用于音节，连接符两边的部位标记可分属不同阶段。[国际语音学会正式表](https://www.internationalphoneticassociation.org/IPAcharts/IPA_charts_EI/IPA_charts_EI.html)
 
 ## 查表
 

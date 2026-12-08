@@ -291,7 +291,7 @@ export const MANDARIN_DIALECT_PACK: DialectTonePack = {
 
 export const CANTONESE_DIALECT_PACK: DialectTonePack = {
   id: 'yue_gba',
-  name: '大湾区粤语九声六调包',
+  name: '广府粤语九声六调包',
   categories: [
     { id: 'T1', label: '阴平', levels: '55', dur_scale: 1.0 },
     { id: 'T2', label: '阴上', levels: '35', dur_scale: 1.0 },

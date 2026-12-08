@@ -603,7 +603,7 @@ export function usePronunciationDictionaries() {
 
   function downloadImportExample() {
     const rows = ['字词,IPA,备注,调类', '詩,si˥˥,广州粤语,55', '史,si˧˥,广州粤语,35'];
-    downloadTextFile('发音字典示例.csv', '\uFEFF' + rows.join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
+    downloadTextFile('发音词典示例.csv', '\uFEFF' + rows.join('\r\n') + '\r\n', 'text/csv;charset=utf-8');
   }
 
   const importError = ref('');

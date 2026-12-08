@@ -3054,7 +3054,7 @@ onBeforeUnmount(() => {
                         type="checkbox"
                         @change="toggleSynthTrack('phonation', ($event.target as HTMLInputElement).checked)"
                       />
-                      <span>发声类型 VoQS</span>
+                      <span>发声态 VoQS</span>
                     </label>
                     <label class="inline-chk">
                       <input
