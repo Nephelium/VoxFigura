@@ -5,7 +5,7 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
 import { ROUTED_LANGUAGE_LABELS } from '@/data/dictionary-registry';
-import { mandarinDictionaryOptions, sameDictionaryIpa, type DictionaryRow } from '@/data/pronunciation-dictionaries';
+import { isHiddenMandarinStandard, mandarinDictionaryOptions, sameDictionaryIpa, type DictionaryRow } from '@/data/pronunciation-dictionaries';
 import DialectStudioView from './DialectStudioView.vue';
 import { usePronunciationDictionaries } from './use-pronunciation-dictionaries';
 import { usePronunciationColumns } from './use-pronunciation-columns';
@@ -102,7 +102,7 @@ const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'yue' | 'ipa'
 const standardOptions = computed<ReadonlyArray<SelectOption<string>>>(() => {
   const current = draft.value?.standard ?? '';
   const items: SelectOption<string>[] = [{ value: '', label: '通用读音' }];
-  if (current && !mandarinDictionaryOptions.some(item => item.value === current)) {
+  if (current && !isHiddenMandarinStandard(current) && !mandarinDictionaryOptions.some(item => item.value === current)) {
     items.push({ value: current, label: current });
   }
   for (const item of mandarinDictionaryOptions) {

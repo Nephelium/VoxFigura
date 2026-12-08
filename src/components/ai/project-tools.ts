@@ -5,6 +5,7 @@ import {
 } from '@vocalcut/core';
 import { loadCmu, needsEnglishDictionary, reviewText, tonicMidi, mixedSpeechTokens, type SongTonic } from '@vocalcut/g2p';
 import { VOQS_PROFILES, voqsAnchorLabel, voqsAnchorPatch, voqsProfile } from '@/data/voqs-library';
+import { dictionaryPrefs } from '@/data/user-lexicon';
 import type { WorkbenchCommand, WorkbenchStore } from '@/stores/workbench';
 import { compileArrangement } from '@/components/studio/arranger-compile';
 import { arrangerDampingRate } from '@/components/studio/arranger-pitch';
@@ -253,7 +254,7 @@ export async function resolveClipSyllableRows(
   if (lyrics.length > 0 && (lyricsChanged || rows.length === 0 || rows.some(row => !row.ipa))) {
     const tokens = mixedSpeechTokens(lyrics);
     const dictionary = needsEnglishDictionary(tokens) ? await loadCmu() : new Map<string, string[]>();
-    const readings = reviewText(tokens, 'Standard Chinese (Beijing)', dictionary, new Map());
+    const readings = reviewText(tokens, dictionaryPrefs.value.zhStandard, dictionary, new Map());
     rows = readings.map(row => ({ char: row.word, ipa: row.ipa }));
     const languages = new Set<'cmn' | 'en' | 'ja' | 'ipa'>(
       readings.map(row => (row.language === 'zh' ? 'cmn' : row.language === 'en' || row.language === 'ja' ? row.language : 'ipa')),

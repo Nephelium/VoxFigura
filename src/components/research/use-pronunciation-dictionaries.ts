@@ -59,10 +59,15 @@ interface EntryDraft {
   standard: string;
 }
 
+const DEFAULT_DICTIONARY_ID = 'mandarin:UntPhesoca宽';
+const hiddenDictionaryIds = new Set(['mandarin:Standard Chinese (Beijing)严', 'mandarin:UntPhesoca严']);
 const selectedKey = 'vocalcut.pronunciation.active';
 const pageSize = 32;
 const initialSource = () => {
-  try { return localStorage.getItem(selectedKey) ?? localStorage.getItem('vocalcut.dialect.active'); }
+  try {
+    const stored = localStorage.getItem(selectedKey) ?? localStorage.getItem('vocalcut.dialect.active');
+    return stored && !hiddenDictionaryIds.has(stored) ? stored : null;
+  }
   catch { return null; }
 };
 const builtinSources: DictionarySource[] = [
@@ -73,6 +78,11 @@ const builtinSources: DictionarySource[] = [
   { id: 'kana', name: '日语 · 标准假名', kind: 'kana', builtin: { kind: 'kana' } },
   { id: 'japanese', name: '日语 · MFA 词典', kind: 'japanese', builtin: { kind: 'japanese' } },
   { id: BUILTIN_FULL_CANTONESE_ID, name: '粤语 · 完整粤拼词典', kind: 'cantonese', builtin: { kind: 'cantonese' } },
+];
+const allBuiltinSources: DictionarySource[] = [
+  ...builtinSources,
+  { id: 'mandarin:Standard Chinese (Beijing)严', name: '北京官话 · 严式', kind: 'mandarin', builtin: { kind: 'mandarin', standard: 'Standard Chinese (Beijing)严' } },
+  { id: 'mandarin:UntPhesoca严', name: 'UntPhesoca · 严式', kind: 'mandarin', builtin: { kind: 'mandarin', standard: 'UntPhesoca严' } },
 ];
 const defaultBuiltinSources = builtinSources;
 
@@ -106,7 +116,7 @@ export function usePronunciationDictionaries() {
   const groups = computed(() => [
     { kind: 'personal' as const, title: '个人字典', sources: userLexiconBooks.value.map(book => ({
       id: book.id, name: book.name, kind: 'personal' as const,
-      builtin: builtinSources.find(item => item.id === book.baseDictionaryId)?.builtin,
+      builtin: allBuiltinSources.find(item => item.id === book.baseDictionaryId)?.builtin,
     })) },
     { kind: 'builtin' as const, title: '内置字典', sources: defaultBuiltinSources },
     { kind: 'dialect' as const, title: '方言字典', sources: [
@@ -115,9 +125,13 @@ export function usePronunciationDictionaries() {
       ...(readDialectDraft('new').tones?.length ? [{ id: 'new', name: '旧版方言草稿', kind: 'preset' as const }] : []),
     ] },
   ]);
-  const selectedId = ref(initialSource() ?? activeUserLexiconBook.value.id);
-  const source = computed<DictionarySource>(() => groups.value.flatMap(group => group.sources).find(item => item.id === selectedId.value)
-    ?? groups.value[0].sources[0]);
+  const selectedId = ref(initialSource() ?? DEFAULT_DICTIONARY_ID);
+  const source = computed<DictionarySource>(() => {
+    const all = groups.value.flatMap(group => group.sources);
+    return all.find(item => item.id === selectedId.value)
+      ?? all.find(item => item.id === DEFAULT_DICTIONARY_ID)
+      ?? groups.value[0].sources[0];
+  });
   const book = computed(() => userLexiconBooks.value.find(item => item.id === source.value.id));
   const dialect = computed(() => ['preset', 'dialect'].includes(source.value.kind) ? storedDialectProfile(source.value.id) : undefined);
   const currentPersonal = activeUserLexiconBook;

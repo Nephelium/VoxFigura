@@ -3,6 +3,7 @@ import {
   analyzeJapaneseAccent,
   arpaToIpaSyllables,
   convertText,
+  createDraft,
   japaneseKanjiReadingsFor,
   japaneseReadingsFor,
   jyutpingToNarrowIpa,
@@ -349,5 +350,14 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(reviewYue('广州')).toEqual(['kʷɔːŋ˧˥', 't͡sɐu˥˥']);
     expect(reviewYue('工厂')).toEqual(['kʊŋ˥˥', 't͡sʰɔːŋ˧˥']);
     expect(reviewYue('树叶')).toEqual(['syː˨˨', 'jiːp̚˨']);
+  });
+
+  it('distinguishes retracted zhi/chi/shi/ri rime (ɹ̠̩) from dental zi/ci/si (ɹ̩) in Standard Chinese (Beijing) while keeping all 4 standards intact', () => {
+    expect(mappingStandards).toHaveLength(4);
+    expect(createDraft().standard).toBe('UntPhesoca宽');
+    const broad = reviewText('知吃诗日字词四', 'Standard Chinese (Beijing)', new Map(), new Map()).map((r) => r.ipa);
+    expect(broad).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'ɹ̺˥˩', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
+    const narrow = reviewText('知吃诗日字词四', 'Standard Chinese (Beijing)严', new Map(), new Map()).map((r) => r.ipa);
+    expect(narrow).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'ɹ̺ɹ̠̩˥˩', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
   });
 });

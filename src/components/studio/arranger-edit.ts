@@ -31,6 +31,11 @@ import {
   type MappingStandard,
   type ReadingRow,
 } from '@vocalcut/g2p';
+import {
+  DEFAULT_MANDARIN_STANDARD,
+  isHiddenMandarinStandard,
+  visibleMandarinStandards,
+} from '@/data/pronunciation-dictionaries';
 import { planDialect, savedDialects, tokenizeDialect } from '@/data/dialect-user-library';
 import {
   buildPersonalG2pMap,
@@ -45,12 +50,19 @@ import { INSTRUMENT_MIDI_RANGE, readArrangerScore, type ScoreMark } from './arra
 import { predictArrangerPhoneDurations, type PredictedPhoneDurations } from './arranger-prosody';
 
 export const mandarinStandards = mappingStandards;
+export { visibleMandarinStandards };
 export function readingStandard(value?: string): string {
-  if (value && (mandarinStandards.some((standard) => standard === value) || savedDialects.value.some((pack) => pack.id === value))) {
+  if (
+    value &&
+    ((mandarinStandards.some((standard) => standard === value) && !isHiddenMandarinStandard(value)) ||
+      savedDialects.value.some((pack) => pack.id === value))
+  ) {
     return value;
   }
   const preferred = dictionaryPrefs.value.zhStandard;
-  return mandarinStandards.some((standard) => standard === preferred) ? preferred : 'UntPhesoca宽';
+  return mandarinStandards.some((standard) => standard === preferred) && !isHiddenMandarinStandard(preferred)
+    ? preferred
+    : DEFAULT_MANDARIN_STANDARD;
 }
 
 export type ArrangerPhonationMode = 'modal' | 'breathy' | 'voiceless' | 'pressed' | 'falsetto' | 'creaky';
@@ -528,8 +540,83 @@ function fromReading(row: ReadingRow, standard: string): LyricRow {
   };
 }
 
+export interface MergeLyricsOptions {
+  /** When true (e.g. dictionary, personal-lexicon pref, or track language changed), replace unchanged rows' IPA & choices with the freshly analyzed readings while preserving melody/expression fields. */
+  refreshIpa?: boolean;
+  /** When refreshIpa is true and the new reading has no explicit tone (e.g. fast Mandarin standard switch without prosody), retain previous tone only if language did not change. */
+  keepToneWhenMissing?: boolean;
+}
+
+function combineMergedRow(
+  old: LyricRow,
+  current: LyricRow,
+  options?: MergeLyricsOptions,
+): LyricRow {
+  const refreshIpa = Boolean(options?.refreshIpa);
+  const nextIpa = refreshIpa ? (current.ipa || old.ipa) : (old.ipa || current.ipa);
+  const ipaChanged = nextIpa !== old.ipa;
+  const sameLang = !old.language || !current.language || old.language === current.language;
+  const nextTone = refreshIpa
+    ? (current.tone !== undefined
+        ? current.tone
+        : (options?.keepToneWhenMissing && sameLang ? old.tone : undefined))
+    : (old.tone ?? current.tone);
+  const nextChoices = refreshIpa
+    ? (current.choices.length ? [...current.choices] : (nextIpa ? [nextIpa] : []))
+    : [...new Set([...old.choices, ...current.choices])];
+  const nextPredictedPhoneMs =
+    current.predictedPhoneMs?.ipa === nextIpa
+      ? current.predictedPhoneMs
+      : old.predictedPhoneMs?.ipa === nextIpa
+        ? old.predictedPhoneMs
+        : undefined;
+  const nextPreferredSmp = refreshIpa
+    ? (current.preferredSmp ?? (ipaChanged ? undefined : old.preferredSmp))
+    : (old.preferredSmp ?? current.preferredSmp);
+
+  if (refreshIpa) {
+    return {
+      ...current,
+      id: old.id,
+      score: old.score,
+      restBefore: old.restBefore,
+      vibratoCents: old.vibratoCents,
+      diminuendo: old.diminuendo,
+      phonation: old.phonation,
+      phonationBlend: old.phonationBlend,
+      larynxHeightCm: old.larynxHeightCm,
+      marks: old.marks,
+      ipa: nextIpa,
+      choices: nextChoices,
+      tone: nextTone,
+      phoneBoundaries: ipaChanged ? undefined : old.phoneBoundaries,
+      predictedPhoneMs: nextPredictedPhoneMs,
+      preferredSmp: nextPreferredSmp,
+    };
+  }
+
+  return {
+    ...current,
+    ...old,
+    char: current.char,
+    ipa: nextIpa,
+    phraseEnd: current.phraseEnd,
+    sourceWord: current.sourceWord,
+    syllableIndex: current.syllableIndex,
+    syllableCount: current.syllableCount,
+    predictedPhoneMs: nextPredictedPhoneMs,
+    preferredSmp: nextPreferredSmp,
+    tone: nextTone,
+    choices: nextChoices,
+  };
+}
+
 /** Keep edits associated with words across insertions and deletions, including repeated words. */
-export function mergeLyrics(previous: LyricRow[], next: LyricRow[]) {
+export function mergeLyrics(
+  previous: LyricRow[],
+  next: LyricRow[],
+  options?: MergeLyricsOptions,
+) {
   const oldWords = previous.map((row) => sameWord(row.char));
   const newWords = next.map((row) => sameWord(row.char));
   const columns = next.length + 1;
@@ -544,31 +631,43 @@ export function mergeLyrics(previous: LyricRow[], next: LyricRow[]) {
   let i = 0, j = 0;
   while (i < previous.length && j < next.length) {
     if (oldWords[i] === newWords[j]) {
-      const old = previous[i++], current = result[j];
-      const nextIpa = old.ipa || current.ipa;
-      result[j++] = {
-        ...current,
-        ...old,
-        char: current.char,
-        ipa: nextIpa,
-        phraseEnd: current.phraseEnd,
-        sourceWord: current.sourceWord,
-        syllableIndex: current.syllableIndex,
-        syllableCount: current.syllableCount,
-        predictedPhoneMs:
-          current.predictedPhoneMs?.ipa === nextIpa
-            ? current.predictedPhoneMs
-            : old.predictedPhoneMs?.ipa === nextIpa
-              ? old.predictedPhoneMs
-              : undefined,
-        preferredSmp: old.preferredSmp ?? current.preferredSmp,
-        tone: old.tone ?? current.tone,
-        choices: [...new Set([...old.choices, ...current.choices])],
-      };
+      result[j] = combineMergedRow(previous[i++], result[j], options);
+      j++;
     } else if (length[(i + 1) * columns + j] >= length[i * columns + j + 1]) i++;
     else j++;
   }
   return result;
+}
+
+/** Rebind lyric readings onto existing rows (order-preserving when syllable count matches, LCS otherwise). */
+export function rebindLyrics(
+  previous: LyricRow[],
+  next: LyricRow[],
+  options?: MergeLyricsOptions,
+): LyricRow[] {
+  if (previous.length > 0 && previous.length === next.length) {
+    return next.map((nextRow, idx) => {
+      const prevRow = previous[idx];
+      const unchanged = sameWord(prevRow.char) === sameWord(nextRow.char);
+      if (unchanged) {
+        return combineMergedRow(prevRow, nextRow, options);
+      }
+      return {
+        ...nextRow,
+        id: prevRow.id,
+        score: prevRow.score,
+        restBefore: prevRow.restBefore,
+        vibratoCents: prevRow.vibratoCents,
+        diminuendo: prevRow.diminuendo,
+        phonation: prevRow.phonation,
+        phonationBlend: prevRow.phonationBlend,
+        larynxHeightCm: prevRow.larynxHeightCm,
+        marks: prevRow.marks,
+        phoneBoundaries: undefined,
+      };
+    });
+  }
+  return mergeLyrics(previous, next, options);
 }
 
 function sourceRow(syllable: Syllable): LyricRow {

@@ -8,12 +8,35 @@ import { isValidSpeakerPitchRange } from './dialect-exchange';
 import { parseIpaSuprasegmentals, splitPhoneNotation, stripIpaToneDiacritics } from './ipa-segments';
 import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserLexiconEntry, type UserLexiconBook } from './user-lexicon';
 
-export const mandarinDictionaryOptions = mappingStandards.map(value => ({
+export const DEFAULT_MANDARIN_STANDARD: MappingStandard = 'UntPhesoca宽';
+
+export const HIDDEN_MANDARIN_STANDARDS: ReadonlySet<MappingStandard> = new Set([
+  'Standard Chinese (Beijing)严',
+  'UntPhesoca严',
+]);
+
+export const visibleMandarinStandards: readonly MappingStandard[] = [
+  'UntPhesoca宽',
+  'Standard Chinese (Beijing)',
+];
+
+export function isHiddenMandarinStandard(value: string | undefined): boolean {
+  return Boolean(value && HIDDEN_MANDARIN_STANDARDS.has(value as MappingStandard));
+}
+
+export function normalizeVisibleMandarinStandard(value: string | undefined): MappingStandard {
+  if (value && visibleMandarinStandards.includes(value as MappingStandard)) {
+    return value as MappingStandard;
+  }
+  return DEFAULT_MANDARIN_STANDARD;
+}
+
+export const mandarinDictionaryOptions = visibleMandarinStandards.map(value => ({
   value,
   label: ({
+    'UntPhesoca宽': 'UntPhesoca · 宽式',
     'Standard Chinese (Beijing)': '北京官话 · 宽式',
     'Standard Chinese (Beijing)严': '北京官话 · 严式',
-    'UntPhesoca宽': 'UntPhesoca · 宽式',
     'UntPhesoca严': 'UntPhesoca · 严式',
   } as Partial<Record<MappingStandard, string>>)[value] ?? value,
 }));

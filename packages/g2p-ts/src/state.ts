@@ -281,7 +281,7 @@ export function moveErhuaPairs(previous:string,next:string,pairs:Readonly<Record
 export function plainOutput(tokens:readonly ConversionToken[]){return tokens.map(token=>token.kind==='mapped'?token.value:token.char).join('');}
 export function effectiveIpaSize(draft:Pick<MandarinIpaDraft,'display'|'ipaSize'|'ipaSizeUserSet'>){return draft.display==='ipa-only'&&!draft.ipaSizeUserSet?28:draft.ipaSize;}
 
-export function createDraft():MandarinIpaDraft{return {version:1,text:'',standard:'Standard Chinese (Beijing)',display:'paired',layout:'side-by-side',hanziSize:24,ipaSize:16,ipaSizeUserSet:false,gap:0,lineHeight:1.8,bold:false,italic:false,underline:false,selectedVariants:{},showTone:true,ipaColor:'',hanziColor:'',hanziFont:'',erhuaPairs:{},equalWidth:false};}
+export function createDraft():MandarinIpaDraft{return {version:1,text:'',standard:'UntPhesoca宽',display:'paired',layout:'side-by-side',hanziSize:24,ipaSize:16,ipaSizeUserSet:false,gap:0,lineHeight:1.8,bold:false,italic:false,underline:false,selectedVariants:{},showTone:true,ipaColor:'',hanziColor:'',hanziFont:'',erhuaPairs:{},equalWidth:false};}
 export function createPageDraft(saved:unknown):MandarinIpaDraft{const draft={...restoreDraft(saved),text:'',standard:createDraft().standard,selectedVariants:{},erhuaPairs:{}};delete draft.tableRevision;return draft;}
 // Keep choices attached to unchanged Unicode characters before/after an edit.
 export function moveVariantChoices(previous:string,next:string,choices:Readonly<Record<string,number>>){

@@ -237,7 +237,9 @@ export function routedLanguageDictionaryId(lang: RoutedLanguageId): string {
   const prefs = dictionaryPrefs.value;
   if (lang === 'zh') {
     const candidate = prefs.zhDictionaryId || `mandarin:${prefs.zhStandard}`;
-    return findManagedDictionary(candidate) ? candidate : `mandarin:${prefs.zhStandard}`;
+    if (findManagedDictionary(candidate)) return candidate;
+    const fallback = `mandarin:${prefs.zhStandard}`;
+    return findManagedDictionary(fallback) ? fallback : 'mandarin:UntPhesoca宽';
   }
   if (lang === 'en') {
     const candidate = prefs.enDictionaryId || 'english';

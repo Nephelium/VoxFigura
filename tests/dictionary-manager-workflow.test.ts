@@ -171,10 +171,11 @@ function buildSampleEditedProject(): { project: VcProject; clip: Clip } {
 describe('dictionary manager, bracket directives & synthesis state persistence', () => {
   it('exposes all managed dictionaries and resolves custom bracket call aliases with override priority', () => {
     const ids = allManagedDictionaries.value.map((d) => d.id);
-    expect(ids).toContain('mandarin:Standard Chinese (Beijing)');
-    expect(ids).toContain('mandarin:Standard Chinese (Beijing)严');
     expect(ids).toContain('mandarin:UntPhesoca宽');
-    expect(ids).toContain('mandarin:UntPhesoca严');
+    expect(ids).toContain('mandarin:Standard Chinese (Beijing)');
+    expect(ids).not.toContain('mandarin:Standard Chinese (Beijing)严');
+    expect(ids).not.toContain('mandarin:UntPhesoca严');
+    expect(ids.indexOf('mandarin:UntPhesoca宽')).toBeLessThan(ids.indexOf('mandarin:Standard Chinese (Beijing)'));
     expect(ids).toContain('english');
     expect(ids).toContain('kana');
     expect(ids).toContain('japanese');

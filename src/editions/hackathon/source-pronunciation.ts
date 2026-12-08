@@ -111,7 +111,7 @@ function parseSourcePronunciationRows(ipa: string): ParsedSourceRow[] {
     }
     const chunkRows = reviewText(
       chunk.text,
-      'Standard Chinese (Beijing)',
+      'UntPhesoca宽',
       EMPTY_LEXICON,
       EMPTY_LEXICON,
       undefined,

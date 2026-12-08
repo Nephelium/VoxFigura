@@ -56,6 +56,7 @@ interface StoredVoiceDraft {
   secondaryLang?: LyricsLanguage | '';
   renderBreath?: boolean;
   speakerReferenceId?: string;
+  appliedDictionaryKey?: string;
 }
 
 interface StoredArrangerDraft {
@@ -204,16 +205,17 @@ import {
   jianpuKeyLabel,
   lyricRowSpans,
   mandarinStandards,
-  mergeLyrics,
   midiHz,
   noteInRange,
   noteTranspositionLimits,
   numberedNote,
   quantizeImportedBeats,
   readingStandard,
+  rebindLyrics,
   scoreFromRows,
   scoreRowSpans,
   sourceArrangement,
+  visibleMandarinStandards,
   type ArrangerPhonationMode,
   type ArrangerTimeRange,
 } from './arranger-edit';
@@ -716,7 +718,7 @@ const tonic = ref<SongTonic>(savedDraft?.tonic ?? initialTonic);
 const bpm = ref<number>(savedDraft?.bpm ?? initialBpm);
 const notation = ref<ScoreNotationId>(savedDraft?.notation ?? initialNotation);
 const standard = ref<string>(
-  savedDraft?.standard ?? readingStandard(initialSourceClip?.source?.reading_standard ?? initialSourceClip?.source?.transcription),
+  readingStandard(savedDraft?.standard ?? initialSourceClip?.source?.reading_standard ?? initialSourceClip?.source?.transcription),
 );
 const zoom = ref<number>(savedDraft?.zoom ?? 1.25);
 const rowHeight = ref<number>(savedDraft?.rowHeight ?? 24);
@@ -745,6 +747,9 @@ const incomingPart: VoiceDraft = {
     ? placement.arrangementInstrument?.regions
     : undefined,
 };
+if (incomingPart.rows.some((r) => !r.instrumental)) {
+  incomingPart.appliedDictionaryKey = buildPartDictionaryKey(incomingPart, standard.value);
+}
 const previousParts = savedDraft?.parts.map(cloneVoiceDraft) ?? [];
 if (wsTransfer && previousParts.length) {
   incomingPart.id = crypto.randomUUID();
@@ -1089,7 +1094,7 @@ function updateMeter(val: string | number) {
 }
 
 const standardOptions = computed(() => [
-  ...mandarinStandards.map((value) => ({ value, label: value === 'Standard Chinese (Beijing)' ? `${value}宽` : value })),
+  ...visibleMandarinStandards.map((value) => ({ value, label: value === 'Standard Chinese (Beijing)' ? `${value}宽` : value })),
   ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言 · ${pack.name}` })),
 ]);
 
@@ -1102,12 +1107,189 @@ const dictionaryLabel = computed(() => {
   return standard.value.replace(/^UntPhesoca([宽严])$/u, 'UntPhesoca $1式');
 });
 
+function buildPartDictionaryKey(
+  part: Pick<VoiceDraft, 'primaryLang' | 'secondaryLang'>,
+  std = standard.value,
+): string {
+  const maxEntryUpdated = Object.values(activeUserLexiconBook.value.entries).reduce(
+    (max, entry) => Math.max(max, entry.updatedAt ?? 0),
+    0,
+  );
+  return JSON.stringify([
+    std,
+    dictionaryPrefs.value.zhUsePersonal,
+    dictionaryPrefs.value.enMode,
+    dictionaryPrefs.value.jaMode,
+    activeUserLexiconBook.value.id,
+    activeUserEntryCount.value,
+    maxEntryUpdated,
+    part.primaryLang ?? 'zh',
+    part.secondaryLang ?? '',
+  ]);
+}
+
+function applyExampleReadingOverridesIfMatched(
+  part: VoiceDraft,
+  sourceText: string,
+  rows: LyricRow[],
+  std: string,
+): LyricRow[] {
+  if ((part.primaryLang && part.primaryLang !== 'zh') || savedDialects.value.some((pack) => pack.id === std)) {
+    return rows;
+  }
+  const song =
+    getArrangerExample(part.exampleId)
+    ?? ARRANGER_EXAMPLES.find((ex) => Boolean(ex.lyrics) && ex.lyrics === sourceText);
+  if (!song?.readingOverrides || song.lyrics !== sourceText) {
+    return rows;
+  }
+  return applyMandarinReadingOverrides(rows, song.readingOverrides, std);
+}
+
+let pendingPrimaryLangOverride: LyricsLanguage | undefined;
+let pendingSecondaryLangOverride: LyricsLanguage | '' | undefined;
+
+async function refreshVocalPartsForDictionary(
+  label: string,
+  opts: {
+    prevStandard?: string;
+    nextStandard?: string;
+    targetParts?: VoiceDraft[];
+    languageChanged?: boolean;
+    onCommit?: () => void;
+  },
+) {
+  const prevStandard = opts.prevStandard ?? standard.value;
+  const nextStandard = opts.nextStandard ?? standard.value;
+  const candidates = (opts.targetParts ?? parts.value).filter(
+    (p) => !p.locked && p.rows.some((r) => !r.instrumental),
+  );
+  if (!candidates.length) {
+    if (opts.onCommit && !active.value.locked) {
+      editArranger(label, opts.onCommit);
+    } else if (active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
+      store.pushToast('当前轨道已锁定，解锁后切换词典或点击「解析歌词」可刷新 IPA', 'info', 2400);
+    }
+    return;
+  }
+
+  const isPrevDialect = savedDialects.value.some((pack) => pack.id === prevStandard);
+  const isNextDialect = savedDialects.value.some((pack) => pack.id === nextStandard);
+  const keepToneWhenMissing = !opts.languageChanged && !isPrevDialect && !isNextDialect;
+  const request = ++pronunciationRequest;
+  busyLyrics.value = true;
+
+  try {
+    const updates: Array<{ part: VoiceDraft; merged: LyricRow[]; changedCount: number; dictKey: string }> = [];
+    for (const part of candidates) {
+      const oldVocal = part.rows.filter((r) => !r.instrumental);
+      const sourceText = part.appliedLyrics.trim() || buildLyricsTextFromRows(oldVocal);
+      if (!sourceText.trim()) continue;
+      const targetPrimary = opts.languageChanged && part === active.value
+        ? (pendingPrimaryLangOverride ?? part.primaryLang)
+        : part.primaryLang;
+      const targetSecondary = opts.languageChanged && part === active.value
+        ? (pendingSecondaryLangOverride ?? part.secondaryLang)
+        : part.secondaryLang;
+      const rawReadings = await analyzeLyrics(
+        sourceText,
+        nextStandard,
+        voice.value?.speaker ?? 'JD2',
+        false,
+        {
+          primaryLang: targetPrimary,
+          secondaryLang: targetSecondary,
+          singing: true,
+          bpm: bpm.value,
+        },
+      );
+      if (!alive || request !== pronunciationRequest) return;
+      const readings = applyExampleReadingOverridesIfMatched(
+        { ...part, primaryLang: targetPrimary },
+        sourceText,
+        rawReadings,
+        nextStandard,
+      );
+      const merged = rebindLyrics(oldVocal, readings, {
+        refreshIpa: true,
+        keepToneWhenMissing,
+      });
+      const changedCount = merged.reduce(
+        (count, row, idx) => count + (oldVocal[idx]?.ipa !== row.ipa ? 1 : 0),
+        0,
+      );
+      updates.push({
+        part,
+        merged,
+        changedCount,
+        dictKey: buildPartDictionaryKey(
+          { primaryLang: targetPrimary, secondaryLang: targetSecondary },
+          nextStandard,
+        ),
+      });
+    }
+    if (!alive || request !== pronunciationRequest) return;
+
+    // Temporarily revert standard so editArranger's `before` snapshot records prevStandard for Ctrl+Z
+    standard.value = prevStandard;
+    const totalChanged = updates.reduce((sum, u) => sum + u.changedCount, 0);
+    const committed = editArranger(label, () => {
+      standard.value = nextStandard;
+      opts.onCommit?.();
+      for (const { part, merged, dictKey } of updates) {
+        part.rows = merged;
+        part.appliedDictionaryKey = dictKey;
+        const validIds = new Set(merged.map((r) => r.id));
+        part.events = part.events.map((ev) =>
+          ev.lyricId && !validIds.has(ev.lyricId) ? { ...ev, lyricId: undefined } : ev,
+        );
+        if (part === active.value && !part.rows.some((r) => r.id === activeRowId.value)) {
+          activeRowId.value = part.rows[0]?.id ?? null;
+          activeNoteIndex.value = 0;
+        }
+        invalidatePartVoiceCache(part);
+      }
+      scoreDraft.value = null;
+      stopVoicePreview();
+      stopInstrumentPreview();
+      mirrorPrimaryPartToProjectClip();
+    });
+    if (!committed) {
+      standard.value = nextStandard;
+    } else if (totalChanged > 0) {
+      store.pushToast(
+        opts.languageChanged
+          ? `已按轨道语种设置更新 ${totalChanged} 个音节 IPA`
+          : `已按「${dictionaryLabel.value}」更新 ${totalChanged} 个音节 IPA`,
+        'success',
+        2000,
+      );
+    }
+  } catch (error) {
+    if (request === pronunciationRequest) {
+      store.pushToast(error instanceof Error ? error.message : '词典重解析失败', 'warning');
+    }
+  } finally {
+    pendingPrimaryLangOverride = undefined;
+    pendingSecondaryLangOverride = undefined;
+    if (request === pronunciationRequest) busyLyrics.value = false;
+  }
+}
+
 function onStandardChange(val: string | number) {
   const next = String(val);
+  if (next === standard.value) return;
+  const prev = standard.value;
   standard.value = next;
   if ((mandarinStandards as readonly string[]).includes(next)) {
-    updateDictionaryPrefs({ zhStandard: next as MappingStandard });
+    updateDictionaryPrefs({ zhStandard: next as MappingStandard, zhDictionaryId: `mandarin:${next}` });
   }
+  void refreshVocalPartsForDictionary('切换发音词典', { prevStandard: prev, nextStandard: next });
+}
+
+function onDictionaryPrefChange(patch: Parameters<typeof updateDictionaryPrefs>[0]) {
+  updateDictionaryPrefs(patch);
+  void refreshVocalPartsForDictionary('更新词典偏好', {});
 }
 
 function isRowSavedInLexicon(row: LyricRow): boolean {
@@ -1886,6 +2068,21 @@ const activeSecondaryLangOptions = computed(() => [
 function setTrackPrimaryLang(value: string) {
   const next = value as LyricsLanguage;
   if (!LYRICS_LANGUAGE_OPTIONS.some((o) => o.id === next)) return;
+  if (next === (active.value.primaryLang ?? 'zh')) return;
+  const nextSecondary = active.value.secondaryLang === next ? '' : (active.value.secondaryLang ?? '');
+  if (!active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
+    pendingPrimaryLangOverride = next;
+    pendingSecondaryLangOverride = nextSecondary;
+    void refreshVocalPartsForDictionary('切换轨道语言一', {
+      targetParts: [active.value],
+      languageChanged: true,
+      onCommit: () => {
+        active.value.primaryLang = next;
+        if (active.value.secondaryLang === next) active.value.secondaryLang = '';
+      },
+    });
+    return;
+  }
   editArranger('切换轨道语言一', () => {
     active.value.primaryLang = next;
     if (active.value.secondaryLang === next) active.value.secondaryLang = '';
@@ -1894,7 +2091,20 @@ function setTrackPrimaryLang(value: string) {
 
 function setTrackSecondaryLang(value: string) {
   const next = (value === '' ? '' : value) as LyricsLanguage | '';
+  if (next === (active.value.secondaryLang ?? '')) return;
   if (next && next === (active.value.primaryLang ?? 'zh')) return;
+  if (!active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
+    pendingPrimaryLangOverride = active.value.primaryLang ?? 'zh';
+    pendingSecondaryLangOverride = next;
+    void refreshVocalPartsForDictionary('切换轨道语言二', {
+      targetParts: [active.value],
+      languageChanged: true,
+      onCommit: () => {
+        active.value.secondaryLang = next;
+      },
+    });
+    return;
+  }
   editArranger('切换轨道语言二', () => {
     active.value.secondaryLang = next;
   });
@@ -1963,9 +2173,9 @@ async function refreshBatchFillPreview() {
   }
 }
 
-watch([batchFillText, batchFillPrimaryLang, batchFillSecondaryLang, batchFillOpen], () => {
+watch([batchFillText, batchFillPrimaryLang, batchFillSecondaryLang, batchFillOpen, standard, dictionaryPrefs], () => {
   if (batchFillOpen.value) void refreshBatchFillPreview();
-});
+}, { deep: true });
 
 function openBatchFill() {
   if (active.value.locked) {
@@ -2012,6 +2222,7 @@ async function confirmBatchFill() {
     part.rows = applied.rows;
     part.lyrics = applied.lyrics;
     part.appliedLyrics = applied.lyrics;
+    part.appliedDictionaryKey = buildPartDictionaryKey(part, standard.value);
     part.trackKind = 'vocal';
     const fmt = formatEventsAsNotation(part.events, part.rows, tonic.value, bpm.value, notation.value, leadingSmp, part.beatMap);
     part.scoreEditor = fmt.full;
@@ -2816,6 +3027,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         part.exampleId = song.id;
         part.lyrics = lyrics;
         part.appliedLyrics = lyrics;
+        part.appliedDictionaryKey = buildPartDictionaryKey(part, exampleStandard);
         part.rows = vocalRows;
         part.events = melodyNotes.map(offset);
         part.beatMap = beatMap;
@@ -2899,6 +3111,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         part.exampleId = song.id;
         part.lyrics = lyrics;
         part.appliedLyrics = lyrics;
+        part.appliedDictionaryKey = buildPartDictionaryKey(part, exampleStandard);
         part.rows = readings;
         part.events = parsed.events;
         part.beatMap = parsed.beatMap;
@@ -2970,56 +3183,35 @@ async function applyLyrics(): Promise<boolean> {
   }
   const id = ++pronunciationRequest;
   const lyrics = part.lyrics;
+  const dictKey = buildPartDictionaryKey(part, standard.value);
+  const refreshIpa = part.appliedDictionaryKey !== dictKey || lyrics === part.appliedLyrics;
   busyLyrics.value = true;
   try {
-    const readings = await analyzeLyrics(lyrics, standard.value, voice.value?.speaker ?? 'JD2', true, {
+    const rawReadings = await analyzeLyrics(lyrics, standard.value, voice.value?.speaker ?? 'JD2', true, {
       primaryLang: part.primaryLang,
       secondaryLang: part.secondaryLang,
       singing: true,
       bpm: bpm.value,
     });
     if (id !== pronunciationRequest || part !== active.value || lyrics !== part.lyrics) return false;
+    const readings = applyExampleReadingOverridesIfMatched(part, lyrics, rawReadings, standard.value);
     const oldVocal = part.rows.filter((row) => !row.instrumental);
-    // Order-preserving in-place rebind when syllable count is unchanged: editing middle words
-    // updates their IPA without unbinding notes or discarding pitch/timing/F0 edits.
-    const merged =
-      oldVocal.length > 0 && oldVocal.length === readings.length
-        ? readings.map((nextRow, idx) => {
-            const prevRow = oldVocal[idx];
-            const unchanged =
-              prevRow.char.normalize('NFC').toLocaleLowerCase()
-              === nextRow.char.normalize('NFC').toLocaleLowerCase();
-            return {
-              ...nextRow,
-              id: prevRow.id,
-              score: prevRow.score,
-              restBefore: prevRow.restBefore,
-              vibratoCents: prevRow.vibratoCents,
-              diminuendo: prevRow.diminuendo,
-              phonation: prevRow.phonation,
-              phonationBlend: prevRow.phonationBlend,
-              larynxHeightCm: prevRow.larynxHeightCm,
-              marks: prevRow.marks,
-              ipa: unchanged ? (prevRow.ipa || nextRow.ipa) : nextRow.ipa,
-              tone: unchanged ? (prevRow.tone ?? nextRow.tone) : nextRow.tone,
-              preferredSmp: unchanged ? (prevRow.preferredSmp ?? nextRow.preferredSmp) : nextRow.preferredSmp,
-              phoneBoundaries: unchanged ? prevRow.phoneBoundaries : undefined,
-              choices: unchanged
-                ? [...new Set([...prevRow.choices, ...nextRow.choices])]
-                : nextRow.choices,
-            };
-          })
-        : mergeLyrics(oldVocal, readings);
+    const merged = rebindLyrics(oldVocal, readings, {
+      refreshIpa,
+      keepToneWhenMissing: false,
+    });
     const validIds = new Set(merged.map((r) => r.id));
     editArranger('解析歌词', () => {
       part.rows = merged;
       part.appliedLyrics = lyrics;
+      part.appliedDictionaryKey = dictKey;
       if (merged.length > 0) part.trackKind = 'vocal';
       // Unbind events belonging to removed rows
       part.events = part.events.map((ev) => (ev.lyricId && !validIds.has(ev.lyricId) ? { ...ev, lyricId: undefined } : ev));
       if (!part.rows.some((row) => row.id === activeRowId.value)) activeRowId.value = part.rows[0]?.id ?? null;
       activeNoteIndex.value = 0;
       scoreDraft.value = null;
+      invalidatePartVoiceCache(part);
       stopInstrumentPreview();
       mirrorPrimaryPartToProjectClip();
     }, 'lyrics');
@@ -6768,7 +6960,7 @@ onBeforeUnmount(() => {
           <input
             type="checkbox"
             :checked="dictionaryPrefs.zhUsePersonal"
-            @change="updateDictionaryPrefs({ zhUsePersonal: ($event.target as HTMLInputElement).checked })"
+            @change="onDictionaryPrefChange({ zhUsePersonal: ($event.target as HTMLInputElement).checked })"
           />
           <span>汉语优先采用个人自定义词典</span>
         </label>
@@ -6783,7 +6975,7 @@ onBeforeUnmount(() => {
               { value: 'cmudict-personal', label: 'CMUdict + 个人词典优先' },
               { value: 'cmudict-only', label: '仅 CMUdict 标准词典' },
             ]"
-            @update:model-value="updateDictionaryPrefs({ enMode: $event as 'cmudict-personal' | 'cmudict-only' })"
+            @update:model-value="onDictionaryPrefChange({ enMode: $event as 'cmudict-personal' | 'cmudict-only' })"
           />
         </label>
         <label class="dict-field">
@@ -6797,7 +6989,7 @@ onBeforeUnmount(() => {
               { value: 'standard-personal', label: '标准假名 + 个人词典优先' },
               { value: 'standard-only', label: '仅标准假名词典' },
             ]"
-            @update:model-value="updateDictionaryPrefs({ jaMode: $event as 'standard-personal' | 'standard-only' })"
+            @update:model-value="onDictionaryPrefChange({ jaMode: $event as 'standard-personal' | 'standard-only' })"
           />
         </label>
         <label class="dict-field">
@@ -6808,7 +7000,7 @@ onBeforeUnmount(() => {
             size="sm"
             aria-label="当前个人词典本"
             :options="userLexiconBooks.map((book) => ({ value: book.id, label: `${book.name} (${Object.keys(book.entries).length})` }))"
-            @update:model-value="updateDictionaryPrefs({ activeBookId: String($event) })"
+            @update:model-value="onDictionaryPrefChange({ activeBookId: String($event) })"
           />
         </label>
       </div>
