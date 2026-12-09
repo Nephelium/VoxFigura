@@ -10,7 +10,7 @@
 
 @font-face {
   font-family: 'VoxDisplay';
-  src: url('../media/fonts/display-serif.woff2') format('woff2');
+  src: url('../media/fonts/display-serif.woff2?v=20261209f21') format('woff2');
   font-weight: 400 900;
   font-display: swap;
 }
@@ -22,7 +22,7 @@
 }
 @font-face {
   font-family: 'VoxIPA';
-  src: url('../media/fonts/ipa-subset.woff2?v=20261209f17') format('woff2');
+  src: url('../media/fonts/ipa-subset.woff2?v=20261209f21') format('woff2');
   font-weight: 400 700;
   font-display: swap;
 }

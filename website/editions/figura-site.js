@@ -2,7 +2,7 @@
  * VoxFigura — 「声形海报」 Unified Full-Bleed Editorial & Interactive Runtime
  * 8 cohesive poster chapters:
  *   01–03 Hero Scrollytelling ([i]/[a]/[u], 算 vs swan 6%, full 5:09 琵琶行)
- *   04    Full-Bleed Zhihu M33 Neural IPA Reader (9 synthesized long phrases)
+ *   04    Full-Bleed Zhihu M33 Neural IPA Reader (10 synthesized long phrases)
  *   05    Deep-Indigo Real-Speech Theater (29 Vowels / Animated Continuum / 28 Specimens)
  *   06    Obsidian VoQS Darkroom (14 Spectrograms + Play-Gated Real-Param Glottis)
  *   07    Night-Indigo Core 1.0.0 M33 9-Model Blueprint
@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261209f20';
+  const ASSET_VER = '20261209f21';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -1184,6 +1184,12 @@
         html: `<p>跨方言与多语种短句同样直接由 32 维严式 IPA 特征驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无声除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
         <p>切换至法语日常句 <button type="button" class="ipa-pill-inline" data-zh-clip="fr_baguette">[ʒə vudʁɛ yn baɡɛt]</button>（浊小舌擦音 <code>[ʁ]</code> 与前圆唇 <code>[y]</code>），以及国际语音学会经典标准句《北风与太阳》开篇 <button type="button" class="ipa-pill-inline" data-zh-clip="en_northwind">[ðə ˈnɔ˞θ ˈwɪnd ənd ðə ˈsʌn]</button>，右侧声道全程同步演示舌位往复。</p>`,
         defaultClip: 'yue_yatgo',
+      },
+      oldzh: {
+        title: '「隰有苌楚」的上古汉语拟音怎么读？',
+        html: `<p>在知乎历史音韵学讨论中，面对《诗经·桧风·隰有苌楚》的郑张尚芳上古汉语拟音 <button type="button" class="ipa-pill-inline" data-zh-clip="xiyou_changchu">[ljɯb ɢʷɯʔ daŋ sŋ̊ʰraʔ]</button>，复辅音声母与喉塞韵尾往往只看符号难以凭空拼读。</p>
+        <p>该示例直接由工作台内置精调工程经 Core 1.0.0 M33 神经合成：依次呈现边音复辅音 <span class="ipa">[lj-]</span> 配双唇韵尾 <span class="ipa">[-b]</span>、浊小舌圆唇塞音 <span class="ipa">[ɢʷ]</span>、闭后不圆唇 <span class="ipa">[ɯ]</span> 配喉塞尾 <span class="ipa">[-ʔ]</span>，以及清化送气鼻音复辅音 <span class="ipa">[sŋ̊ʰr-]</span> 的完整声道协同动程。</p>`,
+        defaultClip: 'xiyou_changchu',
       },
     };
 
