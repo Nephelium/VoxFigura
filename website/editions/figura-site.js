@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261209f19';
+  const ASSET_VER = '20261209f20';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -1169,8 +1169,8 @@
     const ARTICLES = {
       coart: {
         title: '普通话连续语流中的严式协同发音与韵律停顿',
-        html: `<p>普通话多音节连读会让唇形与舌位提前协同：例如五字诗句「春江花月夜」 <button type="button" class="ipa-pill-inline" data-zh-clip="chunjiang">[tʂʰwən˥˥ tɕjɑŋ˥˥ xwa˥˥ ɥɛ˥˩ jɛ˥˩]</button> 中，卷舌送气与合口介音在喉腔与前腔之间平滑衔接。</p>
-        <p>即使输入无空格连续标调串「开心就好」 <button type="button" class="ipa-pill-inline" data-zh-clip="kaixin">[kʰaɪ˥˥ɕin˥˥tɕjəʊ˥˩xaʊ˨˩˦]</button>，引擎也会在五度调符后自动切分音节；插入 IPA 次要语调界 <code>|</code> 组成「春江 | 花月夜」 <button type="button" class="ipa-pill-inline" data-zh-clip="prosody_break">[tʂʰwən⁵⁵ tɕjaŋ⁵⁵ | xwa⁵⁵ y̯ɛ⁵¹ jɛ⁵¹]</button>，则会自然插入约 180 ms 停顿并重置短语语调。</p>`,
+        html: `<p>普通话多音节连读会让唇形与舌位提前协同：例如五字诗句「春江花月夜」 <button type="button" class="ipa-pill-inline" data-zh-clip="chunjiang">[tʂʰwən˥ tɕjɑŋ˥ xwa˥ ɥɛ˥˩ jɛ˥˩]</button> 中，卷舌送气与合口介音在喉腔与前腔之间平滑衔接。</p>
+        <p>即使输入无空格连续标调串「开心就好」 <button type="button" class="ipa-pill-inline" data-zh-clip="kaixin">[kʰaɪ˥ɕin˥tɕjəʊ˥˩xaʊ˨˩˦]</button>，引擎也会在五度调符后自动切分音节；插入 IPA 次要语调界 <code>|</code> 组成「春江 | 花月夜」 <button type="button" class="ipa-pill-inline" data-zh-clip="prosody_break">[tʂʰwən⁵⁵ tɕjaŋ⁵⁵ | xwa⁵⁵ y̯ɛ⁵¹ jɛ⁵¹]</button>，则会自然插入约 180 ms 停顿并重置短语语调。</p>`,
         defaultClip: 'chunjiang',
       },
       voqs: {

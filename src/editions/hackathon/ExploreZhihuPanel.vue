@@ -3313,6 +3313,8 @@ defineExpose({
   color: var(--accent);
   font: inherit;
   font-family: var(--font-ipa);
+  letter-spacing: 0;
+  font-variant-ligatures: normal;
   background: color-mix(in srgb, var(--selected) 72%, transparent);
   border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
   cursor: pointer;

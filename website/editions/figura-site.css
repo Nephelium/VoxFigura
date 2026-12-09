@@ -284,7 +284,7 @@ a { color: inherit; }
 }
 .poster-ipa {
   font-family: var(--font-ipa); font-size: clamp(16px, 1.5vw, 22px);
-  color: rgba(27, 18, 16, 0.82); margin: 0 0 18px; letter-spacing: 0.02em;
+  color: rgba(27, 18, 16, 0.82); margin: 0 0 18px; letter-spacing: 0; font-variant-ligatures: normal;
 }
 .poster-title {
   margin: 0; font-family: var(--font-serif); font-weight: 900;
@@ -620,6 +620,7 @@ a { color: inherit; }
   display: inline-flex; align-items: center; gap: 5px;
   padding: 2px 10px; margin: 2px 3px; border-radius: 999px;
   font-family: var(--font-ipa); font-size: 14.5px; font-weight: 600;
+  letter-spacing: 0; font-variant-ligatures: normal;
   border: 1px solid rgba(217, 67, 38, 0.36);
   background: rgba(217, 67, 38, 0.10); color: var(--vermilion);
   vertical-align: baseline; line-height: 1.45;
@@ -670,6 +671,7 @@ a { color: inherit; }
 .zh-hud-sym {
   font-family: var(--font-ipa); font-size: clamp(20px, 2.2vw, 30px);
   font-weight: 600; color: var(--cream); line-height: 1.25; max-width: 460px;
+  letter-spacing: 0; font-variant-ligatures: normal;
 }
 .zh-hud-meta { font-size: 13px; color: rgba(244, 234, 216, 0.68); margin-top: 4px; }
 .zh-stage-hud-bot { position: relative; z-index: 4; display: flex; flex-direction: column; gap: 12px; }
