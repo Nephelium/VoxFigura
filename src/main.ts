@@ -7,6 +7,15 @@ import '@/styles/base.css';
 import '@/styles/workstation.css';
 import '@/styles/surface-art.css';
 import App from './App.vue';
+import { installVitePreloadErrorGuard } from '@/utils/chunk-recovery';
+
+installVitePreloadErrorGuard({
+  onStaleChunk: () => {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vocalcut:stale-chunk'));
+    }
+  },
+});
 
 async function startWorkbench() {
   if (import.meta.env.MODE === 'web' || import.meta.env.MODE === 'hackathon-web') {

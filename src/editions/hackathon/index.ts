@@ -1,4 +1,4 @@
-import { defineAsyncComponent } from 'vue';
+import { defineResilientAsyncComponent } from '@/utils/async-component';
 import type { MethodReference } from '@/data/references';
 import type { CardOptions } from '@/components/phonetic-card/card-options';
 import { brandedCard } from './branded-card';
@@ -10,9 +10,14 @@ export { EditionCardModal, EditionCardHeaderAction } from '../public';
 
 export const initialWorkspace = 'explore' as const;
 export const exploreLabel = '知乎探索';
-export const ExploreWorkspace = defineAsyncComponent(() => import('./ExploreLabView.vue'));
+export const ExploreWorkspace = defineResilientAsyncComponent(() => import('./ExploreLabView.vue'), {
+  label: '知乎探索',
+  resumeWorkspace: 'explore',
+});
 export const editionGuideModule = EXPLORE_GUIDE_MODULE;
-export const EditionExploreBlueprint = defineAsyncComponent(() => import('./ExploreGuideBlueprint.vue'));
+export const EditionExploreBlueprint = defineResilientAsyncComponent(() => import('./ExploreGuideBlueprint.vue'), {
+  label: '探索页结构图',
+});
 export const editionTourDefinition = EXPLORE_TOUR_DEFINITION;
 export const editionDisplayLabel = '知乎社区版（含知乎探索实验室与社区互动素材）';
 export const webNoticeSubtitle = '知乎社区网页版';

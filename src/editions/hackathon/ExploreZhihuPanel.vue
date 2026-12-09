@@ -289,6 +289,12 @@ const manualQuote = ref('');
 const manualIpa = ref('');
 const manualInput = ref<HTMLInputElement | null>(null);
 const articleBody = ref<HTMLElement | null>(null);
+const readerCardRef = ref<HTMLElement | null>(null);
+const activeHitIndex = computed(() => {
+  if (!activeLiveHit.value) return 0;
+  const idx = searchHits.value.findIndex((h) => h.id === activeLiveHit.value?.id);
+  return idx >= 0 ? idx : 0;
+});
 
 watch(
   () => props.contrastIpa,
@@ -1347,6 +1353,52 @@ async function pickSearchHit(hit: ZhihuHit): Promise<void> {
   else if (canFetchOwnedDetail(hit)) await fetchOwnedDetail(hit);
 }
 
+async function stepArticle(delta: -1 | 1): Promise<void> {
+  const hits = searchHits.value;
+  if (hits.length < 2) return;
+  const nextIndex = (activeHitIndex.value + delta + hits.length) % hits.length;
+  const nextHit = hits[nextIndex];
+  if (!nextHit) return;
+  await pickSearchHit(nextHit);
+  await nextTick();
+  readerCardRef.value?.scrollTo({ top: 0, behavior: 'smooth' });
+}
+
+async function handleExploreTourAction(event: Event): Promise<void> {
+  const detail = (
+    event as CustomEvent<{ actionId?: string; pageId?: string; done?: (ok?: boolean) => void }>
+  ).detail;
+  if (!detail || detail.pageId !== 'explore') return;
+  const done = detail.done ?? (() => {});
+  if (detail.actionId === 'explore-ensure-reader-visible') {
+    showSearchList.value = false;
+    if (!activeLiveHit.value || (liveAnswers.value.length < 2 && searchHits.value.length < 2)) {
+      applyShowcaseFallback();
+      await pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
+    }
+    await nextTick();
+    readerCardRef.value?.scrollTo({ top: 0, behavior: 'auto' });
+    done(true);
+    return;
+  }
+  if (detail.actionId === 'explore-next-article') {
+    showSearchList.value = false;
+    if (liveAnswers.value.length > 1) {
+      stepAnswer(1);
+      await nextTick();
+      readerCardRef.value?.scrollTo({ top: 0, behavior: 'smooth' });
+      done(true);
+      return;
+    }
+    if (searchHits.value.length < 2) {
+      applyShowcaseFallback();
+      await pickSearchHit(CURATED_ZHIHU_SHOWCASE[0]);
+    }
+    await stepArticle(1);
+    done(true);
+  }
+}
+
 function stepAnswer(delta: number): void {
   if (liveAnswers.value.length < 2 || readingSource.value) return;
   const total = liveAnswers.value.length;
@@ -1701,6 +1753,7 @@ onMounted(() => {
   window.addEventListener('pointerdown', onWindowPointerDown);
   window.addEventListener('keydown', onWindowKeydown);
   window.addEventListener('mouseup', onWindowReaderMouseup);
+  window.addEventListener('vocalcut:tour-action', handleExploreTourAction);
   void handleOAuthStartupCheck();
   void refreshHostedAiStatus();
   // Always display the curated local phonetic showcase by default without overwriting it with a live Zhihu search.
@@ -1713,6 +1766,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onWindowPointerDown);
   window.removeEventListener('keydown', onWindowKeydown);
   window.removeEventListener('mouseup', onWindowReaderMouseup);
+  window.removeEventListener('vocalcut:tour-action', handleExploreTourAction);
   closePreferences();
   closeConnection();
   closeOAuthAccount();
@@ -2299,7 +2353,7 @@ defineExpose({
       </section>
 
       <!-- Article / Answer Reader View -->
-      <div v-else class="editorial-card stretch-bottom">
+      <div v-else ref="readerCardRef" class="editorial-card stretch-bottom">
         <template v-if="activeLiveHit">
           <div class="reader-nav">
             <strong v-if="dailySearch" class="daily-topic">今日主题 · {{ lastSearchKeyword }}</strong>
@@ -2384,25 +2438,36 @@ defineExpose({
                 </button>
               </template>
             </div>
-            <div v-if="!liveAnswers.length && searchHits.length > 1" class="ed-pager">
+            <div
+              v-if="!liveAnswers.length && searchHits.length > 1"
+              class="ed-pager ed-article-pager"
+              data-tour="explore-article-pager"
+              role="group"
+              aria-label="切换阅读篇目"
+            >
               <button
-                v-for="delta in [-1, 1]"
-                :key="delta"
                 type="button"
-                class="btn sm"
-                @click="
-                  pickSearchHit(
-                    searchHits[
-                      (searchHits.findIndex((h) => h.id === activeLiveHit?.id) + delta + searchHits.length) %
-                        searchHits.length
-                    ],
-                  )
-                "
+                class="btn sm ed-pager-step"
+                :title="`切换上一篇（当前第 ${activeHitIndex + 1} / ${searchHits.length} 篇）`"
+                @click="void stepArticle(-1)"
               >
-                {{ delta < 0 ? '上一篇' : '下一篇' }}
+                <IconSvg name="chevron-left" :size="11" />
+                <span>上一篇</span>
+              </button>
+              <span class="mono ed-pager-count" aria-live="polite">
+                {{ activeHitIndex + 1 }}/{{ searchHits.length }}
+              </span>
+              <button
+                type="button"
+                class="btn sm ed-pager-step ed-pager-next"
+                :title="`切换下一篇（当前第 ${activeHitIndex + 1} / ${searchHits.length} 篇）`"
+                @click="void stepArticle(1)"
+              >
+                <span>下一篇</span>
+                <IconSvg name="chevron-right" :size="11" />
               </button>
             </div>
-            <div v-if="liveAnswers.length > 1" class="ed-pager">
+            <div v-if="liveAnswers.length > 1" class="ed-pager ed-article-pager" data-tour="explore-answer-pager">
               <button
                 type="button"
                 class="btn sm icon-only"
@@ -3125,6 +3190,48 @@ defineExpose({
   display: flex;
   align-items: center;
   gap: 4px;
+}
+
+.ed-article-pager {
+  gap: 3px;
+  padding: 2px;
+  border-radius: var(--r-seg);
+  border: var(--border-w) solid color-mix(in srgb, var(--accent) 34%, var(--panel-border));
+  background: color-mix(in srgb, var(--accent) 8%, var(--panel));
+}
+
+.ed-pager-step {
+  gap: 3px;
+  padding: 0 7px;
+  color: var(--accent);
+  font-weight: 600;
+  border-color: color-mix(in srgb, var(--accent) 44%, var(--ctrl-border));
+  background: color-mix(in srgb, var(--accent) 12%, var(--ctrl-bg));
+}
+
+.ed-pager-step:hover:not(:disabled) {
+  color: var(--accent);
+  border-color: var(--accent);
+  background: color-mix(in srgb, var(--accent) 20%, var(--ctrl-bg));
+}
+
+.ed-pager-next {
+  border-color: color-mix(in srgb, var(--accent) 64%, var(--ctrl-border));
+  background: color-mix(in srgb, var(--accent) 20%, var(--ctrl-bg));
+}
+
+.ed-pager-next:hover:not(:disabled) {
+  color: var(--on-accent);
+  border-color: var(--accent);
+  background: var(--accent);
+}
+
+.ed-pager-count {
+  padding: 0 4px;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  color: var(--accent);
+  white-space: nowrap;
 }
 
 .source-kind[data-origin='local'] {

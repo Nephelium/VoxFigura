@@ -55,9 +55,13 @@ import NavArtwork from '@/components/common/NavArtwork.vue';
 import SkinPreviewThumb from '@/components/common/SkinPreviewThumb.vue';
 import VoiceRenderSelect from '@/components/common/VoiceRenderSelect.vue';
 import PortableCachePanel from '@/components/settings/PortableCachePanel.vue';
-import { defineAsyncComponent } from 'vue';
+import { defineResilientAsyncComponent } from '@/utils/async-component';
 const staticWeb = __APP_STATIC_WEB__;
-const BrowserModelsPanel = staticWeb ? defineAsyncComponent(() => import('@/components/research/BrowserModelsPanel.vue')) : undefined;
+const BrowserModelsPanel = staticWeb
+  ? defineResilientAsyncComponent(() => import('@/components/research/BrowserModelsPanel.vue'), {
+      label: '网页端模型管理',
+    })
+  : undefined;
 const isPortableRuntime = typeof __APP_PORTABLE__ !== 'undefined' && Boolean(__APP_PORTABLE__);
 import { computed, onMounted, ref, watch } from 'vue';
 import { BACKDROP_BLUR_MAX_PX, BACKDROP_VEIL_MAX_PCT, backdropSurfaceStyle, getSkin, isPhotoBackdrop, listBackdrops, listSkins, palettes, type BackdropId } from '@/styles/skin-registry';

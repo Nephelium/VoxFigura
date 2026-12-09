@@ -72,6 +72,18 @@ describe('onboarding spotlight tour definitions', () => {
     expect(BASE_TOUR_DEFINITIONS.home.steps[0]?.widget).toBe('appearance-picker');
     expect(EXPLORE_TOUR_DEFINITION.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
     expect(EXPLORE_TOUR_DEFINITION.steps[0]?.id).toBe('explore-cases');
+    const exploreIds = EXPLORE_TOUR_DEFINITION.steps.map((s) => s.id);
+    expect(exploreIds).toContain('explore-article-pager');
+    expect(exploreIds.indexOf('explore-cases')).toBeLessThan(exploreIds.indexOf('explore-article-pager'));
+    const explorePagerStep = EXPLORE_TOUR_DEFINITION.steps.find((s) => s.id === 'explore-article-pager');
+    expect(explorePagerStep?.allowPageInteraction).toBe(true);
+    expect(explorePagerStep?.action?.id).toBe('explore-next-article');
+    const explorePanelSrc = readFileSync(
+      resolve(__dirname, '../src/editions/hackathon/ExploreZhihuPanel.vue'),
+      'utf8',
+    );
+    expect(explorePanelSrc).toContain('data-tour="explore-article-pager"');
+    expect(explorePanelSrc).toContain("detail.actionId === 'explore-next-article'");
     const homeIds = BASE_TOUR_DEFINITIONS.home.steps.map((s) => s.id);
     expect(homeIds).toContain('home-synth-speaker');
     expect(homeIds).not.toContain('home-synth-pose');

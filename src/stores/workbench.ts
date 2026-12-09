@@ -33,6 +33,7 @@ import { normalizeAnatomyAppearance, type AnatomyAppearance } from '@/styles/ana
 import { DEEPSEEK_API_BASE } from '@/data/deepseek';
 import { isWhisperModelId, type WhisperModelId } from '@/data/whisper-models';
 import { initialWorkspace, exploreLabel } from '@vocalcut/edition';
+import { consumeChunkResumeWorkspace } from '@/utils/chunk-recovery';
 import { activeWorkspaceBackground, selectWorkspaceBackground } from '@/data/workspace-images';
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import {
@@ -868,6 +869,17 @@ export function resolveStartupWorkspace(
   const staticWeb = options.staticWeb ?? __APP_STATIC_WEB__;
   const hasExplore = options.hasExplore ?? Boolean(exploreLabel);
   const fallback = options.fallback ?? initialWorkspace;
+  const useBrowserEnv =
+    options.staticWeb === undefined &&
+    options.hasExplore === undefined &&
+    options.search === undefined &&
+    options.fallback === undefined;
+  if (useBrowserEnv) {
+    const resumed = consumeChunkResumeWorkspace();
+    if (resumed && (resumed !== 'explore' || hasExplore)) {
+      return resumed;
+    }
+  }
   if (!staticWeb) return fallback;
   const rawSearch = options.search ?? (typeof window !== 'undefined' ? window.location.search : '');
   if (hasExplore && rawSearch) {

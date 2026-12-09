@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { handleDownloadLink } from '@/components/modals/download';
-import { computed, defineAsyncComponent, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { backdropArtworkUrl, computeDesktopViewportSize, getSkin, listBackdrops } from '@/styles/skin-registry';
 import { paletteShortName } from '@/styles/themes';
 import { sampleArtworkImage, toolbarArtworkTokens, type ArtworkImageColors } from '@/styles/artwork-hue';
@@ -31,8 +31,11 @@ import { useOnboardingStore } from '@/stores/onboarding';
 import AiDrawer from '@/components/ai/AiDrawer.vue';
 import ExportModal from '@/components/modals/ExportModal.vue';
 import ReferencesModal from '@/components/modals/ReferencesModal.vue';
-import { cardDemoNoticeOpen, cardStudioOpen } from '@/components/phonetic-card/session';
+import { cardDemoNoticeOpen, cardStudioOpen, closeCardStudio } from '@/components/phonetic-card/session';
 import { ExploreWorkspace, EditionCardModal } from '@vocalcut/edition';
+import AsyncComponentFallback from '@/components/common/AsyncComponentFallback.vue';
+import { bindModalFallbackState, defineResilientAsyncComponent, registerAsyncFallbackComponent } from '@/utils/async-component';
+import { setChunkAutoReloadAllowance } from '@/utils/chunk-recovery';
 import {
   WORKBENCH_NAV_ITEMS,
   isWorkbenchNavActive,
@@ -44,12 +47,28 @@ import SettingsView from '@/views/SettingsView.vue';
 import AboutView from '@/views/AboutView.vue';
 import HomeView from '@/views/HomeView.vue';
 
-const GuideView = defineAsyncComponent(() => import('@/views/GuideView.vue'));
-const ModelReportView = defineAsyncComponent(() => import('@/views/ModelReportView.vue'));
-const ModuleGuideModal = defineAsyncComponent(() => import('@/components/guide/ModuleGuideModal.vue'));
-
 const store = useWorkbenchStore();
 const onboarding = useOnboardingStore();
+registerAsyncFallbackComponent(AsyncComponentFallback);
+setChunkAutoReloadAllowance(() => !store.canUndo.value);
+bindModalFallbackState(
+  'card-studio',
+  () => cardStudioOpen.value || cardDemoNoticeOpen.value,
+  () => closeCardStudio(),
+);
+
+const GuideView = defineResilientAsyncComponent(() => import('@/views/GuideView.vue'), {
+  label: '使用说明',
+});
+const ModelReportView = defineResilientAsyncComponent(() => import('@/views/ModelReportView.vue'), {
+  label: '模型报告',
+});
+const ModuleGuideModal = defineResilientAsyncComponent(() => import('@/components/guide/ModuleGuideModal.vue'), {
+  label: '模块使用说明',
+  modal: true,
+  isVisible: () => Boolean(store.activeModuleGuide.value),
+  onClose: () => store.closeModuleGuide(),
+});
 const imageColors = ref<ArtworkImageColors>();
 const staticWebNoticeOpen = ref(false);
 let autoTourTimer: number | undefined;
@@ -289,10 +308,15 @@ function onDownloadRequested(event: Event) {
   store.pushToast('已请求下载 · ' + (event as CustomEvent<string>).detail, 'info', 2500);
 }
 
+function onStaleChunkDetected() {
+  store.pushToast('检测到网页已发布新版本，如遇页面或功能无法加载请刷新页面。', 'warning', 6000);
+}
+
 onMounted(() => {
   document.addEventListener('click', handleDownloadLink, true);
   document.addEventListener('click', handleExternalLink, true);
   window.addEventListener('vocalcut:download-requested', onDownloadRequested);
+  window.addEventListener('vocalcut:stale-chunk', onStaleChunkDetected);
   document.title = APP_WINDOW_TITLE;
   const imagesReady = loadWorkspaceImages().catch(() => {});
   const speakerReady = initializeSpeakerReferences().catch(() => {
@@ -318,6 +342,7 @@ onBeforeUnmount(() => {
   document.removeEventListener('click', handleDownloadLink, true);
   document.removeEventListener('click', handleExternalLink, true);
   window.removeEventListener('vocalcut:download-requested', onDownloadRequested);
+  window.removeEventListener('vocalcut:stale-chunk', onStaleChunkDetected);
   window.clearTimeout(autoTourTimer);
   window.clearTimeout(autoUpdateTimer);
   window.clearTimeout(autoAnnouncementTimer);
@@ -554,7 +579,7 @@ watch(
     <StyleLabBackdoor />
     <ReferencesModal />
     <ExportModal />
-    <ModuleGuideModal />
+    <ModuleGuideModal v-if="store.activeModuleGuide.value" />
     <SpotlightTourOverlay />
     <UpdateModal />
     <AnnouncementModal />

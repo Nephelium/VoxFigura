@@ -17,6 +17,22 @@ export const EXPLORE_TOUR_DEFINITION: TourDefinition = {
       padding: 10,
     },
     {
+      id: 'explore-article-pager',
+      selector: ['[data-tour="explore-article-pager"]', '[data-tour="explore-answer-pager"]', '[data-tour="explore-cases"]'],
+      allowPageInteraction: true,
+      onEnterActionId: 'explore-ensure-reader-visible',
+      title: '切篇阅读：点「下一篇」浏览更多示例',
+      body: '左栏内置 5 篇严式 IPA、VoQS 发声态、汉语方言与多语示例。直接点击高亮处的「下一篇」即可翻阅，检索知乎结果时也用这里快速切篇。',
+      tip: '现在就可以直接点页面里的「下一篇」，或点下方按钮立即切到下一篇试看。',
+      placement: 'right',
+      padding: 8,
+      action: {
+        id: 'explore-next-article',
+        label: '点这里切到下一篇',
+        icon: 'chevron-right',
+      },
+    },
+    {
       id: 'explore-stage',
       selector: '[data-tour="explore-stage"]',
       title: '中栏：算 / swan 专题与声道对比',
