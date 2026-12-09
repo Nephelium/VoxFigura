@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261209f17';
+  const ASSET_VER = '20261209f18';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -868,7 +868,7 @@
     if (bgBone) bgBone.style.opacity = String((t12 * (1 - t23)).toFixed(3));
     if (bgIndigo) bgIndigo.style.opacity = String(t23.toFixed(3));
 
-    const txVw = lerp(lerp(22, -23, t12), -28.5, t23);
+    const txVw = lerp(lerp(22, -23, t12), -23.5, t23);
     const tyVh = lerp(lerp(2, 1, t12), 2, t23);
     const sc = lerp(lerp(1.06, 0.94, t12), 0.98, t23);
     let flipX = lerp(-1, 1, t12);
