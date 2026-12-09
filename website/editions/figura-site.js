@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261207f16';
+  const ASSET_VER = '20261209f17';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;

@@ -22,7 +22,7 @@
 }
 @font-face {
   font-family: 'VoxIPA';
-  src: url('../media/fonts/ipa-subset.woff2') format('woff2');
+  src: url('../media/fonts/ipa-subset.woff2?v=20261209f17') format('woff2');
   font-weight: 400 700;
   font-display: swap;
 }
