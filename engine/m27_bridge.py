@@ -1438,6 +1438,55 @@ class M27Bridge:
         if voice_profile is not None and (voice_profile not in BUILTIN_VOICE_PROFILES or spk_b64):
             return validation_error("speaker_profile", "请选择内置默认男声、默认女声或上传一个参考音")
 
+        from m33_onnx_runtime import (
+            VTLN_ALPHA_ORAL_MAX,
+            VTLN_ALPHA_ORAL_MIN,
+            VTLN_ALPHA_PHARYNX_MAX,
+            VTLN_ALPHA_PHARYNX_MIN,
+            VTLN_BREAK_HZ_MAX,
+            VTLN_BREAK_HZ_MIN,
+            VTLN_DEFAULT_BREAK_HZ,
+            VTLN_MODES,
+        )
+
+        vtln_mode = payload.get("anatomy_vtln_mode", "off")
+        if not isinstance(vtln_mode, str) or vtln_mode not in VTLN_MODES:
+            return validation_error("anatomy_vtln_mode", f"anatomy_vtln_mode 须为 {', '.join(VTLN_MODES)}")
+
+        raw_ap = payload.get("anatomy_vtln_alpha_pharynx")
+        vtln_ap: Optional[float] = None
+        if raw_ap is not None:
+            err = validate_scalar_range(
+                "anatomy_vtln_alpha_pharynx", raw_ap, VTLN_ALPHA_PHARYNX_MIN, VTLN_ALPHA_PHARYNX_MAX, "ratio",
+            )
+            if err:
+                return err
+            vtln_ap = float(raw_ap)
+
+        raw_ao = payload.get("anatomy_vtln_alpha_oral")
+        vtln_ao: Optional[float] = None
+        if raw_ao is not None:
+            err = validate_scalar_range(
+                "anatomy_vtln_alpha_oral", raw_ao, VTLN_ALPHA_ORAL_MIN, VTLN_ALPHA_ORAL_MAX, "ratio",
+            )
+            if err:
+                return err
+            vtln_ao = float(raw_ao)
+
+        raw_fb = payload.get("anatomy_vtln_f_break_hz")
+        vtln_fb = VTLN_DEFAULT_BREAK_HZ
+        if raw_fb is not None:
+            err = validate_scalar_range(
+                "anatomy_vtln_f_break_hz", raw_fb, VTLN_BREAK_HZ_MIN, VTLN_BREAK_HZ_MAX, "Hz",
+            )
+            if err:
+                return err
+            vtln_fb = float(raw_fb)
+
+        mel_ref_b64 = payload.get("mel_ref_wav_base64")
+        if mel_ref_b64 is not None and not isinstance(mel_ref_b64, str):
+            return validation_error("mel_ref_wav_base64", "mel_ref_wav_base64 须为 Base64 字符串")
+
         alignment_problem: Dict[str, Any] = {}
         try:
             text, lang, alignment_mode = _alignment_request(payload, "none")
@@ -1454,6 +1503,9 @@ class M27Bridge:
             spk_wav_16k: Optional[np.ndarray] = None
             if (synth_mode in ("neural", "both", "auto") or spk_b64) and isinstance(spk_b64, str) and spk_b64:
                 spk_wav_16k = _decode_speaker_audio(spk_b64)
+            mel_ref_wav_16k: Optional[np.ndarray] = None
+            if isinstance(mel_ref_b64, str) and mel_ref_b64:
+                mel_ref_wav_16k = _decode_speaker_audio(mel_ref_b64)
         except M27InputError as exc:
             return {"ok": False, "error": exc.detail}
 
@@ -1469,6 +1521,11 @@ class M27Bridge:
                     lang=lang,
                     alignment_mode="none" if synth_mode == "glottis" else alignment_mode,
                     device=str(req_dev),
+                    vtln_mode=vtln_mode,
+                    vtln_alpha_pharynx=vtln_ap,
+                    vtln_alpha_oral=vtln_ao,
+                    vtln_f_break_hz=vtln_fb,
+                    mel_ref_wav_16k=mel_ref_wav_16k,
                 )
                 self._loaded_device = dev_str
         except ModelUnloadedError as exc:
@@ -1543,6 +1600,14 @@ class M27Bridge:
             if m33_voiced_out is not None and len(m33_voiced_out) == len(m27_pa):
                 m33_fields["m33_voiced"] = np.round(np.asarray(m33_voiced_out, dtype=np.float32), 3).tolist()
 
+        anatomy_vtln_out = analysis.get("anatomy_vtln")
+        inversion_note = f"反演轨迹为 Vox2Tract-Lite {'M33' if m33_fields else 'M27'} 模型候选解释，非实测器官运动"
+        if isinstance(anatomy_vtln_out, dict) and anatomy_vtln_out.get("active"):
+            inversion_note += (
+                f"（Fitch-Giedd 双斜率 VTLN {float(anatomy_vtln_out['alpha_pharynx']):.2f}"
+                f"/{float(anatomy_vtln_out['alpha_oral']):.2f}）"
+            )
+
         effective_device = "cuda" if ("cuda" in dev_str or "cuda" in neural_dev) else "cpu"
         return {
             "ok": True,
@@ -1554,13 +1619,14 @@ class M27Bridge:
             "m27_names": list(M27_NAMES),
             "m27_50hz_pa": np.round(m27_pa, 4).tolist(),
             **m33_fields,
+            **({"anatomy_vtln": anatomy_vtln_out} if anatomy_vtln_out is not None else {}),
             "tract_glottis_anim": anim,
             **({"vtl_48k_wav_base64": base64.b64encode(vtl_wav).decode("ascii")} if vtl_wav else {}),
             **({"neural_16k_wav_base64": neural_b64} if neural_b64 else {}),
             "glottis_summary": summary,
             **({"voice_profile": voice_profile} if neural_b64 and voice_profile else {}),
             "provenance": {
-                "inversion_note": f"反演轨迹为 Vox2Tract-Lite {'M33' if m33_fields else 'M27'} 模型候选解释，非实测器官运动",
+                "inversion_note": inversion_note,
                 "physical_badge": "物理管段重合成 (VTL 2.4)",
                 **({"neural_badge": "神经声码器渲染 (Tract2Vox-Lite ONNX)"} if neural_b64 else {}),
             },

@@ -1597,6 +1597,16 @@ PHON_FEAT_NAMES_32: Tuple[str, ...] = PHON_FEAT_NAMES + (
 PHON_FEAT_DIM_32 = len(PHON_FEAT_NAMES_32)  # 32
 _PHON_FEAT_INDEX_32: Dict[str, int] = {name: i for i, name in enumerate(PHON_FEAT_NAMES_32)}
 
+# Core 2.0 Zero-Collision 35-dim Phonological Vector (`PF35`)
+PHON_FEAT_NAMES_35: Tuple[str, ...] = PHON_FEAT_NAMES_32 + (
+    "phonation_stiff",    # 32: tense/stiff Korean fortis C͈ (strictly decoupled from creaky)
+    "manner_trill",       # 33: true multi-cycle trill (r/ʀ/ʙ/r̥) vs tap/flap (ɾ/ɽ/ⱱ/ɺ)
+    "is_lenis_devoiced",  # 34: inherently voiced obstruent/sonorant with devoicing (b̥/d̥/ɡ̥ vs p/t/k)
+)
+PHON_FEAT_DIM_35 = len(PHON_FEAT_NAMES_35)  # 35
+_PHON_FEAT_INDEX_35: Dict[str, int] = {name: i for i, name in enumerate(PHON_FEAT_NAMES_35)}
+_TRILL_SYMS_35 = frozenset({"r", "ʀ", "ʙ", "r̥"})
+
 _PRECOMPOSED_IPA_MAP_32: Dict[str, str] = {
     "ä": "a\u0308", "ë": "e\u0308", "ï": "i\u0308", "ö": "o\u0308", "ü": "u\u0308",
     "ã": "a\u0303", "ẽ": "e\u0303", "ĩ": "i\u0303", "õ": "o\u0303", "ũ": "u\u0303",
@@ -1660,21 +1670,24 @@ _OVERRIDE_32_SPECS: Dict[str, Dict[str, float]] = {
 }
 
 
-def _lookup_base_spec_32(sym: str) -> Optional[Dict[str, float]]:
+def _lookup_base_spec_32(sym: str, *, for_35: bool = False) -> Optional[Dict[str, float]]:
     override = _OVERRIDE_32_SPECS.get(sym)
     if override is not None:
-        return dict(override)
-    base = _IPA_SPECS.get(sym)
-    if base is None:
-        return None
-    merged = dict(base)
-    extra = _EXTRA_32_SPECS.get(sym)
-    if extra:
-        merged.update(extra)
+        merged = dict(override)
+    else:
+        base = _IPA_SPECS.get(sym)
+        if base is None:
+            return None
+        merged = dict(base)
+        extra = _EXTRA_32_SPECS.get(sym)
+        if extra:
+            merged.update(extra)
+    if for_35 and sym in _TRILL_SYMS_35:
+        merged["manner_trill"] = 1.0
     return merged
 
 
-def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict[str, float]:
+def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str, *, for_35: bool = False) -> Dict[str, float]:
     spec = dict(base_spec)
     base_sym = _IPA_DIACRITIC_RE_32.sub(
         "", _normalize_precomposed_ipa_32((full_sym or "").strip()).replace("͡", "").replace("͜", "")
@@ -1685,6 +1698,8 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
     has_voiceless = ("\u0325" in full_sym) or ("\u030a" in full_sym)
     has_voiced = "\u032c" in full_sym
 
+    if for_35 and has_voiceless and not has_voiced and base_spec.get("voiced", 0.0) >= 0.5:
+        spec["is_lenis_devoiced"] = 1.0
     if has_voiceless and not has_voiced:
         spec["voiced"] = 0.0
     elif has_voiced and not has_voiceless and not is_glottal_stop:
@@ -1702,7 +1717,10 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         # Korean fortis / extIPA strong articulation: voiceless, unaspirated, stiff constricted glottis
         spec["voiced"] = 0.0
         spec["aspirated"] = 0.0
-        spec["phonation_creaky"] = max(spec.get("phonation_creaky", 0.0), 0.35)
+        if for_35:
+            spec["phonation_stiff"] = 1.0
+        else:
+            spec["phonation_creaky"] = max(spec.get("phonation_creaky", 0.0), 0.35)
     if "\u031a" in full_sym:
         spec["is_unreleased"] = 1.0
         spec["aspirated"] = 0.0
@@ -1715,10 +1733,10 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         spec["voiced"] = 0.0
         spec["place_glottal"] = max(spec.get("place_glottal", 0.0), 0.5)
         spec["airstream_glottalic"] = 1.0
+    # Secondary articulation diacritics: labialization (ʷ) sets rounded=1.0 ONLY — never
+    # place_labial on non-labial consonants (which would misclassify tʷ/kʷ/sʷ as bilabial!).
     if "ʷ" in full_sym and "\u031c" not in full_sym:
         spec["rounded"] = 1.0
-        if spec.get("is_consonant", 0.0) >= 0.5:
-            spec["place_labial"] = max(spec.get("place_labial", 0.0), 0.5)
     elif "ꟹ" in full_sym and "\u031c" not in full_sym:
         # extIPA U+A7F9 open-rounded lip protrusion without velar backing (English ɹ̠ꟹ, ʃꟹ, ʒꟹ, tʃꟹʰ, dʒꟹ)
         spec["rounded"] = max(spec.get("rounded", 0.0), 0.75)
@@ -1726,9 +1744,7 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
         spec["rounded"] = max(spec.get("rounded", 0.0), 0.65)
     elif "ᵝ" in full_sym and "\u031c" not in full_sym:
         spec["rounded"] = max(spec.get("rounded", 0.0), 0.45)
-        if spec.get("is_consonant", 0.0) >= 0.5:
-            spec["place_labial"] = max(spec.get("place_labial", 0.0), 0.45)
-        elif spec.get("is_vowel", 0.0) >= 0.5 and base_sym == "ɯ":
+        if spec.get("is_vowel", 0.0) >= 0.5 and base_sym == "ɯ":
             spec["vowel_backness"] = max(0.55, spec.get("vowel_backness", 1.0) - 0.15)
     if "\u031c" in full_sym and "\u0339" not in full_sym:
         spec["rounded"] = max(0.0, spec.get("rounded", 0.0) - 0.5)
@@ -1835,34 +1851,38 @@ def _apply_ipa_diacritics_32(base_spec: Dict[str, float], full_sym: str) -> Dict
     return spec
 
 
-def _resolve_ipa_spec_32(sym: str) -> Optional[Dict[str, float]]:
+def _resolve_ipa_spec_32(sym: str, *, for_35: bool = False) -> Optional[Dict[str, float]]:
     s = (sym or "").strip()
     if not s:
         return {"is_sil": 1.0}
-    exact = _lookup_base_spec_32(s)
+    exact = _lookup_base_spec_32(s, for_35=for_35)
     if exact is not None:
         return exact
     s = _normalize_precomposed_ipa_32(s)
-    exact = _lookup_base_spec_32(s)
+    exact = _lookup_base_spec_32(s, for_35=for_35)
     if exact is not None:
         return exact
 
     eff_s = resolve_voicing_counterpart(s)
     if eff_s != s:
-        counterpart_spec = _resolve_ipa_spec_32(eff_s)
+        counterpart_spec = _resolve_ipa_spec_32(eff_s, for_35=for_35)
         if counterpart_spec is not None:
+            if for_35 and (("\u0325" in s) or ("\u030a" in s)):
+                out = dict(counterpart_spec)
+                out["is_lenis_devoiced"] = 1.0
+                return out
             return counterpart_spec
 
     clean = s.replace("ː", "").replace("ˑ", "").replace("͡", "").replace("͜", "").replace("ˈ", "").replace("ˌ", "")
-    hit_clean = _lookup_base_spec_32(clean)
+    hit_clean = _lookup_base_spec_32(clean, for_35=for_35)
     if hit_clean is not None:
         return hit_clean
 
     if "͡" in s or "͜" in s:
         parts = [p for p in re.split(r"[͜͡]", s) if p]
         if len(parts) == 2:
-            sp1 = _resolve_ipa_spec_32(parts[0])
-            sp2 = _resolve_ipa_spec_32(parts[1])
+            sp1 = _resolve_ipa_spec_32(parts[0], for_35=for_35)
+            sp2 = _resolve_ipa_spec_32(parts[1], for_35=for_35)
             if sp1 is not None and sp2 is not None:
                 merged: Dict[str, float] = {}
                 for k in set(sp1.keys()) | set(sp2.keys()):
@@ -1876,17 +1896,17 @@ def _resolve_ipa_spec_32(sym: str) -> Optional[Dict[str, float]]:
                 return merged
 
     base = _IPA_DIACRITIC_RE_32.sub("", clean)
-    if base and _lookup_base_spec_32(base) is None:
+    if base and _lookup_base_spec_32(base, for_35=for_35) is None:
         base_no_accent = _NFD_EXTRA_STRIP_RE.sub("", base)
         if base_no_accent:
             base = base_no_accent
     if base:
-        base_spec = _lookup_base_spec_32(base)
+        base_spec = _lookup_base_spec_32(base, for_35=for_35)
         if base_spec is not None:
-            return _apply_ipa_diacritics_32(base_spec, clean)
+            return _apply_ipa_diacritics_32(base_spec, clean, for_35=for_35)
         if len(base) == 2:
-            sp1 = _lookup_base_spec_32(base[0])
-            sp2 = _lookup_base_spec_32(base[1])
+            sp1 = _lookup_base_spec_32(base[0], for_35=for_35)
+            sp2 = _lookup_base_spec_32(base[1], for_35=for_35)
             if sp1 is not None and sp2 is not None:
                 both_vowels = (
                     sp1.get("is_vowel", 0.0) >= 0.5 and sp1.get("is_consonant", 0.0) < 0.5
@@ -1906,25 +1926,29 @@ def _resolve_ipa_spec_32(sym: str) -> Optional[Dict[str, float]]:
                         merged["manner_fric"] = 0.5
                         if sp1.get("voiced", 0.0) < 0.5 or sp2.get("voiced", 0.0) < 0.5:
                             merged["voiced"] = 0.0
-                return _apply_ipa_diacritics_32(merged, clean)
+                return _apply_ipa_diacritics_32(merged, clean, for_35=for_35)
     return None
 
 
-def ipa_to_phon_features_32_checked(ipa: str) -> Tuple[np.ndarray, bool]:
-    """Map an IPA symbol into (32-dim PanPhon-enhanced feature vector, matched) for Stage 2 v4 models."""
-    vec = np.zeros(PHON_FEAT_DIM_32, dtype=np.float32)
+def _ipa_to_phon_features_n(ipa: str, dim: int, index_map: Dict[str, int], *, for_35: bool) -> Tuple[np.ndarray, bool]:
+    vec = np.zeros(dim, dtype=np.float32)
     sym = (ipa or "").strip()
     if not sym:
         vec[0] = 1.0
         return vec, True
-    spec = _resolve_ipa_spec_32(sym)
+    spec = _resolve_ipa_spec_32(sym, for_35=for_35)
     if spec is None:
         return vec, False
     for k, v in spec.items():
-        idx = _PHON_FEAT_INDEX_32.get(k)
+        idx = index_map.get(k)
         if idx is not None:
             vec[idx] = float(v)
     return vec, True
+
+
+def ipa_to_phon_features_32_checked(ipa: str) -> Tuple[np.ndarray, bool]:
+    """Map an IPA symbol into (32-dim PanPhon-enhanced feature vector, matched) for Stage 2 v4 models."""
+    return _ipa_to_phon_features_n(ipa, PHON_FEAT_DIM_32, _PHON_FEAT_INDEX_32, for_35=False)
 
 
 def ipa_to_phon_features_32(ipa: str) -> np.ndarray:
@@ -1937,6 +1961,26 @@ def ipa_to_phon_features_32(ipa: str) -> np.ndarray:
     vec[20] = 0.5
     vec[21] = 0.5
     return vec
+
+
+def ipa_to_phon_features_35_checked(ipa: str) -> Tuple[np.ndarray, bool]:
+    """Map an IPA symbol into (35-dim PF35 zero-collision vector, matched) for Core 2.0 models."""
+    return _ipa_to_phon_features_n(ipa, PHON_FEAT_DIM_35, _PHON_FEAT_INDEX_35, for_35=True)
+
+
+def ipa_to_phon_features_35(ipa: str) -> np.ndarray:
+    """Map an IPA symbol into a 35-dim PF35 float32 vector (neutral vowel fallback when unknown)."""
+    vec, matched = ipa_to_phon_features_35_checked(ipa)
+    if matched:
+        return vec
+    vec[1] = 0.5
+    vec[17] = 1.0
+    vec[20] = 0.5
+    vec[21] = 0.5
+    return vec
+
+
+get_ipa_phonological_features_35 = ipa_to_phon_features_35
 
 
 def default_organ_mask(
@@ -2987,11 +3031,20 @@ __all__ = [
     "M27_F0_IDX",
     "PHON_FEAT_DIM",
     "PHON_FEAT_NAMES",
+    "PHON_FEAT_DIM_32",
+    "PHON_FEAT_NAMES_32",
+    "PHON_FEAT_DIM_35",
+    "PHON_FEAT_NAMES_35",
     "SegmentEvent",
     "TIMIT61_TO_EVENT",
     "apply_diacritics_to_phys27",
     "default_organ_mask",
+    "get_ipa_phonological_features_35",
     "ipa_to_phon_features",
+    "ipa_to_phon_features_32",
+    "ipa_to_phon_features_32_checked",
+    "ipa_to_phon_features_35",
+    "ipa_to_phon_features_35_checked",
     "ipa_to_phon_features_checked",
     "is_ipa_aspirated",
     "is_ipa_stop",

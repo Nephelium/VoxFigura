@@ -1,5 +1,10 @@
 import { browserSession, Tensor } from './browser-onnx';
-import { speakerLogMel50Hz } from './browser-analysis-frontends';
+import {
+  computeM33LogMelMean,
+  estimateFitchGieddVtln,
+  speakerLogMel50Hz,
+  type AnatomyVtlnMode,
+} from './browser-analysis-frontends';
 import { denoiseChannel48k } from './browser-dpdfnet';
 import { analyzeTract50Hz, type TractAnalysis } from './browser-vox2tract';
 import type { TractGuide } from './browser-guided-m27';
@@ -15,6 +20,8 @@ export interface AnalysisTasks {
       voicedMask?: Uint8Array;
       applyMask: boolean;
       guide?: TractGuide;
+      vtlnMode?: AnatomyVtlnMode;
+      melRefPcm?: Float32Array;
     };
     result: TractAnalysis;
   };
@@ -74,9 +81,29 @@ worker.onmessage = ({ data }: MessageEvent<AnalysisRequest | { id: number; kind:
         result = await denoise48k(data.channels, data.normalize, checkpoint);
         transfers = result.map((channel) => channel.buffer);
         break;
-      case 'tract':
+      case 'tract': {
+        let vtlnOptions: { mode?: AnatomyVtlnMode; melMeanRef?: Float32Array } | undefined;
+        if (data.vtlnMode || data.melRefPcm) {
+          let melMeanRef: Float32Array | undefined;
+          if (data.melRefPcm) {
+            const f0Tmp = new Float32Array(data.interpolatedHz.length);
+            const vTmp = new Float32Array(data.interpolatedHz.length);
+            for (let i = 0; i < data.interpolatedHz.length; i++) {
+              const isV = data.voicedMask ? data.voicedMask[i] > 0 : true;
+              vTmp[i] = isV ? 1.0 : 0.0;
+              f0Tmp[i] = isV && data.rawHz && data.rawHz[i] > 1.0 ? data.rawHz[i] : data.interpolatedHz[i];
+            }
+            const meta = estimateFitchGieddVtln(f0Tmp, vTmp, { mode: data.vtlnMode ?? 'off' });
+            melMeanRef = computeM33LogMelMean(data.melRefPcm, {
+              alphaPharynx: meta.alphaPharynx,
+              alphaOral: meta.alphaOral,
+              fBreakHz: meta.fBreakHz,
+            });
+          }
+          vtlnOptions = { mode: data.vtlnMode, melMeanRef };
+        }
         result = await analyzeTract50Hz(
-          data.pcm, data.interpolatedHz, data.applyMask, checkpoint, data.guide, data.rawHz, data.voicedMask,
+          data.pcm, data.interpolatedHz, data.applyMask, checkpoint, data.guide, data.rawHz, data.voicedMask, vtlnOptions,
         );
         transfers = [
           result.values.buffer,
@@ -86,6 +113,7 @@ worker.onmessage = ({ data }: MessageEvent<AnalysisRequest | { id: number; kind:
           result.speechMask.buffer,
         ];
         break;
+      }
     }
     checkpoint();
     worker.postMessage({ id: data.id, result } satisfies AnalysisResponse, transfers);

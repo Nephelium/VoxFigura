@@ -41,8 +41,8 @@
   },
   "canonical-m33-poses-narrow": {
     "extension": "json",
-    "bytes": 218928,
-    "sha256": "c65c9b5e50abb474da471536b8a4bada8b905be7072cfad889a935baccffa282"
+    "bytes": 204447,
+    "sha256": "35875acee69ca5d292e099e07e49dae528150f3db454fc8ac2ad59230e1e2494"
   },
   "ref-dynamic-m33-bank": {
     "extension": "vfpack",

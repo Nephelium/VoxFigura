@@ -922,6 +922,12 @@ def analyze_waveform_onnx(
     apply_silence_mask: bool = True,
     alignment_mode: Optional[str] = None,
     device: str = "cpu",
+    vtln_mode: str = "off",
+    vtln_alpha_pharynx: Optional[float] = None,
+    vtln_alpha_oral: Optional[float] = None,
+    vtln_f_break_hz: float = 1800.0,
+    mel_mean_ref: Optional[np.ndarray] = None,
+    mel_ref_wav_16k: Optional[np.ndarray] = None,
 ) -> Tuple[Dict[str, Any], str]:
     """Pure-ONNX end-to-end `SwiftF0/WideF0` + `Vox2Tract-Lite` (M33 or M27) + `Vox2Align` (M33 or v2) analysis."""
     ensure_pure_numpy_imports()
@@ -929,7 +935,9 @@ def analyze_waveform_onnx(
     from m33_onnx_runtime import (
         M33_INDEX,
         REST_M33_PHYS,
+        compute_m33_log_mel_mean_np,
         compute_m33_pitch_cues_np,
+        estimate_fitch_giedd_vtln_np,
         extract_m33_acoustic_165_np,
         extract_m33_wide_f0_np,
         is_vox2align_m33_session,
@@ -981,13 +989,46 @@ def analyze_waveform_onnx(
     h_bb: Optional[np.ndarray] = None
     m27_norm_for_v2: Optional[np.ndarray] = None
 
+    anatomy_vtln_meta: Optional[Dict[str, Any]] = None
     if vt_is_m33:
         f0_hz, vm_f0 = extract_m33_wide_f0_np(w)
-        ac165_full = extract_m33_acoustic_165_np(w)
         pc4_full = compute_m33_pitch_cues_np(w, f0_hz, vm_f0)
-        _, m33_phys_raw, f0_hz, vm_f0, ac165_full, pc4_full = run_vox2tract_m33_session(
-            vt_sess, w, f0_hz=f0_hz, voiced=vm_f0, ac_full=ac165_full, pc_full=pc4_full,
+        vtln_cfg = estimate_fitch_giedd_vtln_np(
+            f0_hz,
+            vm_f0,
+            mode=vtln_mode,
+            alpha_pharynx=vtln_alpha_pharynx,
+            alpha_oral=vtln_alpha_oral,
+            f_break_hz=vtln_f_break_hz,
         )
+        mel_ref_vec = mel_mean_ref
+        if mel_ref_vec is None and mel_ref_wav_16k is not None:
+            mel_ref_vec = compute_m33_log_mel_mean_np(
+                mel_ref_wav_16k,
+                alpha_pharynx=vtln_cfg["alpha_pharynx"],
+                alpha_oral=vtln_cfg["alpha_oral"],
+                f_break_hz=vtln_cfg["f_break_hz"],
+            )
+        use_custom_ac = bool(vtln_cfg["active"] or mel_ref_vec is not None)
+        need_v2_m33 = v2_sess is not None and v2_is_m33
+        # Keep Vox2Align-Lite v2 inputs strictly unwarped even when two-slope VTLN warps Vox2Tract-Lite inputs.
+        ac165_align = extract_m33_acoustic_165_np(w) if (need_v2_m33 or not use_custom_ac) else None
+        ac165_tract = (
+            extract_m33_acoustic_165_np(
+                w,
+                alpha_pharynx=vtln_cfg["alpha_pharynx"],
+                alpha_oral=vtln_cfg["alpha_oral"],
+                f_break_hz=vtln_cfg["f_break_hz"],
+                mel_mean_ref=mel_ref_vec,
+            )
+            if use_custom_ac
+            else ac165_align
+        )
+        _, m33_phys_raw, f0_hz, vm_f0, _, pc4_full = run_vox2tract_m33_session(
+            vt_sess, w, f0_hz=f0_hz, voiced=vm_f0, ac_full=ac165_tract, pc_full=pc4_full,
+        )
+        ac165_full = ac165_align
+        anatomy_vtln_meta = {**vtln_cfg, "used_mel_ref": bool(mel_ref_vec is not None)}
         m27_raw = m33_phys_to_m27_dpa(m33_phys_raw, f0_hz)
     else:
         f0_hz, vm_f0 = extract_swift_f0_50hz(w, fmin=46.875, fmax=2093.75, num_frames=n_f)
@@ -1315,6 +1356,8 @@ def analyze_waveform_onnx(
         out_dict["m33_phys"] = m33_phys_masked if (apply_silence_mask and m33_phys_masked is not None) else m33_phys_raw
         out_dict["m33_f0_hz"] = f0_hz.astype(np.float32)
         out_dict["m33_voiced"] = vm_f0.astype(np.float32)
+    if anatomy_vtln_meta is not None:
+        out_dict["anatomy_vtln"] = anatomy_vtln_meta
     return out_dict, actual_dev
 
 

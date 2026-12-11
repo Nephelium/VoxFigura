@@ -101,6 +101,18 @@ export interface M27AlignResponse {
 
 export type BuiltInSpeakerProfile = 'default-male' | 'default-female' | 'jingjing-lecture';
 
+export type AnatomyVtlnMode = 'off' | 'auto' | 'female' | 'female_low' | 'male';
+
+export interface AnatomyVtlnMeta {
+  mode: AnatomyVtlnMode | 'custom';
+  alpha_pharynx: number;
+  alpha_oral: number;
+  f_break_hz: number;
+  f0_p60_hz: number | null;
+  active: boolean;
+  used_mel_ref?: boolean;
+}
+
 export interface M27ReconstructResponse {
   ok: true;
   job_id: string;
@@ -116,6 +128,7 @@ export interface M27ReconstructResponse {
   m33_50hz_phys?: number[][];
   m33_f0_hz?: number[];
   m33_voiced?: number[];
+  anatomy_vtln?: AnatomyVtlnMeta;
   tract_glottis_anim: M27TrajectoryAnim;
   vtl_48k_wav_base64?: string;
   neural_16k_wav_base64?: string;
@@ -232,6 +245,11 @@ export class M27Adapter {
     speaker_ref_filename?: string;
     speaker_profile?: BuiltInSpeakerProfile;
     match_speaker_f0?: boolean;
+    anatomy_vtln_mode?: AnatomyVtlnMode;
+    anatomy_vtln_alpha_pharynx?: number;
+    anatomy_vtln_alpha_oral?: number;
+    anatomy_vtln_f_break_hz?: number;
+    mel_ref_wav_base64?: string;
     synth_mode?: 'auto' | 'vtl' | 'neural' | 'both' | 'animation';
     audio_gain?: SynthesisGainMode;
     compute_device?: ComputeDevice;
@@ -255,6 +273,17 @@ export class M27Adapter {
           speaker_ref_filename: params.speaker_ref_filename,
           speaker_profile: params.speaker_profile,
           ...(params.match_speaker_f0 !== undefined ? { match_speaker_f0: params.match_speaker_f0 } : {}),
+          ...(params.anatomy_vtln_mode !== undefined ? { anatomy_vtln_mode: params.anatomy_vtln_mode } : {}),
+          ...(params.anatomy_vtln_alpha_pharynx !== undefined
+            ? { anatomy_vtln_alpha_pharynx: params.anatomy_vtln_alpha_pharynx }
+            : {}),
+          ...(params.anatomy_vtln_alpha_oral !== undefined
+            ? { anatomy_vtln_alpha_oral: params.anatomy_vtln_alpha_oral }
+            : {}),
+          ...(params.anatomy_vtln_f_break_hz !== undefined
+            ? { anatomy_vtln_f_break_hz: params.anatomy_vtln_f_break_hz }
+            : {}),
+          ...(params.mel_ref_wav_base64 !== undefined ? { mel_ref_wav_base64: params.mel_ref_wav_base64 } : {}),
           synth_mode: params.synth_mode ?? 'both',
           audio_gain: params.audio_gain,
           device: torchDev,

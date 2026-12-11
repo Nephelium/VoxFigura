@@ -31,7 +31,12 @@ import {
 } from '@/data/browser-vocoder-v5-dsp';
 import { resampleVocoderSample } from '@/data/browser-vocoder-audio';
 import { planBrowserVocoderStream } from '@/data/browser-vocoder-chunks';
-import { computeM33PitchCues, extractM33Acoustic165 } from '@/data/browser-analysis-frontends';
+import {
+  computeM33LogMelMean,
+  computeM33PitchCues,
+  estimateFitchGieddVtln,
+  extractM33Acoustic165,
+} from '@/data/browser-analysis-frontends';
 
 describe('M33 browser DSP & coordinate parity', () => {
   it('round-trips M33 normalization and M33->M27 Pa projection cleanly', () => {
@@ -357,5 +362,49 @@ describe('M33 browser DSP & coordinate parity', () => {
     );
     expect(out.length).toBe(T * V5_HOP_CTRL);
     expect(out.every((v) => Number.isFinite(v) && v >= -1 && v <= 1)).toBe(true);
+  });
+
+  it('computes physiological two-slope Fitch-Giedd VTLN and optional melMeanRef identically to Python', () => {
+    const maleF0 = new Float32Array(30).fill(135);
+    const vAll = new Float32Array(30).fill(1);
+    const maleMeta = estimateFitchGieddVtln(maleF0, vAll, { mode: 'auto' });
+    expect(maleMeta.active).toBe(false);
+    expect(maleMeta.alphaPharynx).toBe(1);
+    expect(maleMeta.alphaOral).toBe(1);
+
+    const femF0 = new Float32Array(30).fill(215);
+    const femMeta = estimateFitchGieddVtln(femF0, vAll, { mode: 'auto' });
+    expect(femMeta.active).toBe(true);
+    expect(femMeta.alphaPharynx).toBeCloseTo(0.86, 4);
+    expect(femMeta.alphaOral).toBeCloseTo(0.94, 4);
+    expect(femMeta.alphaPharynx).toBeLessThan(femMeta.alphaOral);
+
+    const sr = 16000;
+    const wav = new Float32Array(sr);
+    for (let i = 0; i < wav.length; i++) {
+      const t = i / sr;
+      wav[i] = 0.45 * Math.sin(2 * Math.PI * 210 * t) + 0.25 * Math.sin(2 * Math.PI * 630 * t);
+    }
+    const base = extractM33Acoustic165(wav);
+    const explicitOne = extractM33Acoustic165(wav, { alphaPharynx: 1, alphaOral: 1, fBreakHz: 1800 });
+    expect(base.frames).toBe(explicitOne.frames);
+    for (let i = 0; i < base.acoustic165.length; i++) {
+      expect(base.acoustic165[i]).toBe(explicitOne.acoustic165[i]);
+    }
+
+    const melRef = computeM33LogMelMean(wav, { alphaPharynx: 0.86, alphaOral: 0.94 });
+    expect(melRef).toBeDefined();
+    expect(melRef!.length).toBe(80);
+    const shortWav = wav.subarray(0, sr / 2);
+    const selfShort = extractM33Acoustic165(shortWav, { alphaPharynx: 0.86, alphaOral: 0.94 });
+    const refShort = extractM33Acoustic165(shortWav, { alphaPharynx: 0.86, alphaOral: 0.94, melMeanRef: melRef });
+    expect(selfShort.frames).toBe(refShort.frames);
+    let maxTailDiff = 0;
+    for (let f = 0; f < selfShort.frames; f++) {
+      for (let d = 80; d < 165; d++) {
+        maxTailDiff = Math.max(maxTailDiff, Math.abs(selfShort.acoustic165[f * 165 + d] - refShort.acoustic165[f * 165 + d]));
+      }
+    }
+    expect(maxTailDiff).toBeLessThan(1e-6);
   });
 });

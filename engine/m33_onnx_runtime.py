@@ -9,6 +9,7 @@ Provides:
 """
 from __future__ import annotations
 
+from collections import OrderedDict
 import ctypes as C
 from dataclasses import dataclass
 import json
@@ -287,18 +288,71 @@ def m27_dpa_to_m33_phys(
 # ---------------------------------------------------------------------------
 
 _AC165_CACHE: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
+_AC165_VTLN_CACHE: "OrderedDict[Tuple[float, float, float], Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]" = OrderedDict()
+_AC165_VTLN_CACHE_MAX = 32
+
+VTLN_DEFAULT_BREAK_HZ = 1800.0
+VTLN_ALPHA_PHARYNX_MIN = 0.75
+VTLN_ALPHA_PHARYNX_MAX = 1.25
+VTLN_ALPHA_ORAL_MIN = 0.80
+VTLN_ALPHA_ORAL_MAX = 1.25
+VTLN_BREAK_HZ_MIN = 1000.0
+VTLN_BREAK_HZ_MAX = 3000.0
+VTLN_MODES = ("off", "auto", "female", "female_low", "male")
 
 
-def _get_ac165_tables() -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+def _warp_vtln_freqs(
+    freqs_hz: np.ndarray,
+    alpha_pharynx: float,
+    alpha_oral: float,
+    f_break_hz: float,
+) -> np.ndarray:
+    """Piecewise two-slope Fitch-Giedd vocal tract length frequency warp."""
+    f = np.asarray(freqs_hz, dtype=np.float64)
+    if abs(alpha_pharynx - 1.0) < 1e-4 and abs(alpha_oral - 1.0) < 1e-4:
+        return f
+    s_p = 1.0 / float(alpha_pharynx)
+    s_o = 1.0 / float(alpha_oral)
+    f_b = float(f_break_hz)
+    y_b = f_b * s_p
+    f_hi = min(6500.0, f_b + max(500.0, (7750.0 - y_b) / max(s_o, 0.5)))
+    y_hi = y_b + (f_hi - f_b) * s_o
+    tail_slope = (7950.0 - y_hi) / max(1.0, 7950.0 - f_hi)
+    out = np.where(
+        f <= f_b,
+        f * s_p,
+        np.where(
+            f <= f_hi,
+            y_b + (f - f_b) * s_o,
+            y_hi + (f - f_hi) * tail_slope,
+        ),
+    )
+    return np.clip(out, 0.0, 7990.0)
+
+
+def _get_ac165_tables(
+    alpha_pharynx: float = 1.0,
+    alpha_oral: float = 1.0,
+    f_break_hz: float = VTLN_DEFAULT_BREAK_HZ,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     global _AC165_CACHE
-    if _AC165_CACHE is not None:
+    is_identity = abs(float(alpha_pharynx) - 1.0) < 1e-4 and abs(float(alpha_oral) - 1.0) < 1e-4
+    if is_identity and _AC165_CACHE is not None:
         return _AC165_CACHE
+
+    key = (round(float(alpha_pharynx), 4), round(float(alpha_oral), 4), round(float(f_break_hz), 1))
+    if not is_identity and key in _AC165_VTLN_CACHE:
+        val = _AC165_VTLN_CACHE[key]
+        _AC165_VTLN_CACHE.move_to_end(key)
+        return val
+
     n_fft = 1024
     n_freqs = n_fft // 2 + 1
     fft_freqs = np.linspace(0.0, 8000.0, n_freqs)
     m_lo = 2595.0 * np.log10(1.0 + 40.0 / 700.0)
     m_hi = 2595.0 * np.log10(1.0 + 7600.0 / 700.0)
-    hz = 700.0 * (10.0 ** (np.linspace(m_lo, m_hi, 82) / 2595.0) - 1.0)
+    base_hz = 700.0 * (10.0 ** (np.linspace(m_lo, m_hi, 82) / 2595.0) - 1.0)
+    hz = base_hz if is_identity else _warp_vtln_freqs(base_hz, float(alpha_pharynx), float(alpha_oral), float(f_break_hz))
     fb = np.zeros((80, n_freqs), dtype=np.float32)
     for i in range(80):
         lo, mid, hi = hz[i], hz[i + 1], hz[i + 2]
@@ -307,22 +361,101 @@ def _get_ac165_tables() -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray,
         fb[i] = np.maximum(0.0, np.minimum(up, dn))
     fb *= (2.0 / np.maximum(hz[2:] - hz[:-2], 1e-6))[:, None]
     hann = np.hanning(640).astype(np.float32)
-    m_low = ((fft_freqs >= 40.0) & (fft_freqs <= 400.0)).astype(np.float32)
-    m_mid = ((fft_freqs >= 400.0) & (fft_freqs <= 2000.0)).astype(np.float32)
-    m_sng = ((fft_freqs >= 2000.0) & (fft_freqs <= 4000.0)).astype(np.float32)
-    m_hi_b = ((fft_freqs >= 4000.0) & (fft_freqs <= 7600.0)).astype(np.float32)
-    _AC165_CACHE = (hann, fb.T.copy(), m_low, m_mid, m_sng, m_hi_b)
-    return _AC165_CACHE
+    if is_identity:
+        b1, b2, b3, b4, b5 = 40.0, 400.0, 2000.0, 4000.0, 7600.0
+    else:
+        warped_edges = _warp_vtln_freqs(
+            np.array([40.0, 400.0, 2000.0, 4000.0, 7600.0], dtype=np.float64),
+            float(alpha_pharynx),
+            float(alpha_oral),
+            float(f_break_hz),
+        )
+        b1, b2, b3, b4, b5 = [float(v) for v in warped_edges]
+    m_low = ((fft_freqs >= b1) & (fft_freqs <= b2)).astype(np.float32)
+    m_mid = ((fft_freqs >= b2) & (fft_freqs <= b3)).astype(np.float32)
+    m_sng = ((fft_freqs >= b3) & (fft_freqs <= b4)).astype(np.float32)
+    m_hi_b = ((fft_freqs >= b4) & (fft_freqs <= b5)).astype(np.float32)
+    tables = (hann, fb.T.copy(), m_low, m_mid, m_sng, m_hi_b)
+    if is_identity:
+        _AC165_CACHE = tables
+    else:
+        _AC165_VTLN_CACHE[key] = tables
+        _AC165_VTLN_CACHE.move_to_end(key)
+        while len(_AC165_VTLN_CACHE) > _AC165_VTLN_CACHE_MAX:
+            _AC165_VTLN_CACHE.popitem(last=False)
+    return tables
 
 
-def extract_m33_acoustic_165_np(wav_16k: np.ndarray) -> np.ndarray:
-    """Exact pure-NumPy replica of `TorchAcoustic165Frontend`, returning `(1, T, 165)` float32."""
+def estimate_fitch_giedd_vtln_np(
+    f0_hz: np.ndarray,
+    voiced: np.ndarray,
+    *,
+    mode: str = "auto",
+    alpha_pharynx: Optional[float] = None,
+    alpha_oral: Optional[float] = None,
+    f_break_hz: float = VTLN_DEFAULT_BREAK_HZ,
+) -> Dict[str, Any]:
+    """Resolve physiological two-slope Fitch-Giedd VTLN factors from F0 statistics or explicit overrides."""
+    f0_arr = np.asarray(f0_hz, dtype=np.float64).reshape(-1)
+    v_arr = np.asarray(voiced, dtype=np.float64).reshape(-1)
+    n = min(len(f0_arr), len(v_arr))
+    f0_arr = f0_arr[:n]
+    v_arr = v_arr[:n]
+    valid = f0_arr[(v_arr > 0.5) & np.isfinite(f0_arr) & (f0_arr >= 65.0) & (f0_arr <= 500.0)]
+    f0_p60: Optional[float] = float(np.percentile(valid, 60)) if len(valid) >= 4 else None
+
+    if alpha_pharynx is not None or alpha_oral is not None:
+        ap = float(alpha_pharynx if alpha_pharynx is not None else 1.0)
+        ao = float(alpha_oral if alpha_oral is not None else 1.0)
+        mode_eff = "custom"
+    else:
+        mode_norm = str(mode or "auto").strip().lower()
+        if mode_norm not in VTLN_MODES:
+            raise ValueError(f"Unsupported vtln mode: {mode!r}")
+        mode_eff = mode_norm
+        if mode_norm in ("off", "male"):
+            ap, ao = 1.0, 1.0
+        elif mode_norm == "female":
+            ap, ao = 0.86, 0.94
+        elif mode_norm == "female_low":
+            ap, ao = 0.91, 0.96
+        else:
+            if f0_p60 is None or f0_p60 <= 150.0:
+                ap, ao = 1.0, 1.0
+            elif f0_p60 <= 215.0:
+                u = (f0_p60 - 150.0) / 65.0
+                s = u * u * (3.0 - 2.0 * u)
+                ap = round(1.0 - 0.14 * s, 4)
+                ao = round(1.0 - 0.06 * s, 4)
+            else:
+                extra = min(1.0, (f0_p60 - 215.0) / 55.0)
+                ap = round(0.86 - 0.04 * extra, 4)
+                ao = round(0.94 - 0.03 * extra, 4)
+
+    active = abs(ap - 1.0) >= 1e-4 or abs(ao - 1.0) >= 1e-4
+    return {
+        "mode": mode_eff,
+        "alpha_pharynx": float(ap),
+        "alpha_oral": float(ao),
+        "f_break_hz": float(f_break_hz),
+        "f0_p60_hz": round(f0_p60, 1) if f0_p60 is not None else None,
+        "active": bool(active),
+    }
+
+
+def _extract_m33_spectral_core_np(
+    wav_16k: np.ndarray,
+    *,
+    alpha_pharynx: float = 1.0,
+    alpha_oral: float = 1.0,
+    f_break_hz: float = VTLN_DEFAULT_BREAK_HZ,
+) -> Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]:
     wav = np.asarray(wav_16k, dtype=np.float32).reshape(-1)
     n_frames = len(wav) // HOP_16K
     if n_frames <= 0:
-        return np.zeros((1, 0, 165), dtype=np.float32)
+        return None
     wav = wav[: n_frames * HOP_16K]
-    hann, mel_fb_t, m_low, m_mid, m_sng, m_hi = _get_ac165_tables()
+    hann, mel_fb_t, m_low, m_mid, m_sng, m_hi = _get_ac165_tables(alpha_pharynx, alpha_oral, f_break_hz)
 
     pad = 320
     mode = "reflect" if len(wav) > pad + 160 else "edge"
@@ -338,14 +471,54 @@ def extract_m33_acoustic_165_np(wav_16k: np.ndarray) -> np.ndarray:
     spec = (np.abs(np.fft.rfft(w_frames, n=1024, axis=-1)) ** 2).astype(np.float32)  # (T, 513)
     mel = np.matmul(spec, mel_fb_t)
     log_mel = ((np.log(np.maximum(mel, np.float32(1e-10))) + 8.0) / 4.0).astype(np.float32)
+    energy = (np.log(np.mean(w_frames * w_frames, axis=-1, keepdims=True) + np.float32(1e-10)) / 4.0).astype(np.float32)
+    return spec, log_mel, energy, m_low, m_mid, m_sng, m_hi
+
+
+def compute_m33_log_mel_mean_np(
+    wav_16k: np.ndarray,
+    *,
+    alpha_pharynx: float = 1.0,
+    alpha_oral: float = 1.0,
+    f_break_hz: float = VTLN_DEFAULT_BREAK_HZ,
+) -> Optional[np.ndarray]:
+    """Compute per-band log-mel mean `(80,)` over active speech frames for short-utterance reference."""
+    core = _extract_m33_spectral_core_np(
+        wav_16k, alpha_pharynx=alpha_pharynx, alpha_oral=alpha_oral, f_break_hz=f_break_hz,
+    )
+    if core is None:
+        return None
+    _, log_mel, energy, _, _, _, _ = core
+    if len(log_mel) < 4:
+        return None
+    e_ref = float(np.quantile(energy[:, 0], 0.95))
+    active = energy[:, 0] >= (e_ref - 1.5)
+    sel = log_mel[active] if int(np.sum(active)) >= 4 else log_mel
+    return sel.mean(axis=0).astype(np.float32)
+
+
+def extract_m33_acoustic_165_np(
+    wav_16k: np.ndarray,
+    *,
+    alpha_pharynx: float = 1.0,
+    alpha_oral: float = 1.0,
+    f_break_hz: float = VTLN_DEFAULT_BREAK_HZ,
+    mel_mean_ref: Optional[np.ndarray] = None,
+) -> np.ndarray:
+    """Exact pure-NumPy replica of `TorchAcoustic165Frontend`, returning `(1, T, 165)` float32."""
+    core = _extract_m33_spectral_core_np(
+        wav_16k, alpha_pharynx=alpha_pharynx, alpha_oral=alpha_oral, f_break_hz=f_break_hz,
+    )
+    if core is None:
+        return np.zeros((1, 0, 165), dtype=np.float32)
+    spec, log_mel, energy, m_low, m_mid, m_sng, m_hi = core
+    n_frames = int(log_mel.shape[0])
 
     delta = np.zeros_like(log_mel)
     if n_frames > 1:
         delta[1:-1] = 0.5 * (log_mel[2:] - log_mel[:-2])
         delta[0] = log_mel[1] - log_mel[0]
         delta[-1] = log_mel[-1] - log_mel[-2]
-
-    energy = (np.log(np.mean(w_frames * w_frames, axis=-1, keepdims=True) + np.float32(1e-10)) / 4.0).astype(np.float32)
 
     def _band(mask: np.ndarray) -> np.ndarray:
         denom = max(1.0, float(mask.sum()))
@@ -354,7 +527,13 @@ def extract_m33_acoustic_165_np(wav_16k: np.ndarray) -> np.ndarray:
     b_low, b_mid, b_sng, b_hi = _band(m_low), _band(m_mid), _band(m_sng), _band(m_hi)
     spec_cues = np.concatenate([b_mid - b_low, b_sng - b_low, b_hi - b_low, b_hi - b_mid], axis=-1)
 
-    rel_mel = log_mel - log_mel.mean(axis=0, keepdims=True)
+    if mel_mean_ref is not None:
+        ref_arr = np.asarray(mel_mean_ref, dtype=np.float32).reshape(-1)
+        if ref_arr.shape != (80,) or not np.all(np.isfinite(ref_arr)):
+            raise ValueError("mel_mean_ref must be a finite 80-dim log-mel vector")
+        rel_mel = (log_mel - ref_arr[None, :]).astype(np.float32)
+    else:
+        rel_mel = log_mel - log_mel.mean(axis=0, keepdims=True)
     e_ref = float(np.quantile(energy[:, 0], 0.95))
     rel_energy = energy - np.float32(e_ref)
 
@@ -1262,6 +1441,10 @@ def run_vox2tract_m33_session(
     ac_full: Optional[np.ndarray] = None,
     pc_full: Optional[np.ndarray] = None,
     chunk_frames: int = 200,
+    alpha_pharynx: float = 1.0,
+    alpha_oral: float = 1.0,
+    f_break_hz: float = VTLN_DEFAULT_BREAK_HZ,
+    mel_mean_ref: Optional[np.ndarray] = None,
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     """Run M33 `Vox2Tract-Lite` session, returning `(m33_norm, m33_phys, f0_hz, voiced, ac_full, pc_full)`."""
     wav = np.asarray(wav_16k, dtype=np.float32).reshape(-1)
@@ -1270,7 +1453,13 @@ def run_vox2tract_m33_session(
     if f0_hz is None or voiced is None:
         f0_hz, voiced = extract_m33_wide_f0_np(wav)
     if ac_full is None:
-        ac_full = extract_m33_acoustic_165_np(wav)
+        ac_full = extract_m33_acoustic_165_np(
+            wav,
+            alpha_pharynx=alpha_pharynx,
+            alpha_oral=alpha_oral,
+            f_break_hz=f_break_hz,
+            mel_mean_ref=mel_mean_ref,
+        )
     if pc_full is None:
         pc_full = compute_m33_pitch_cues_np(wav, f0_hz, voiced)
 

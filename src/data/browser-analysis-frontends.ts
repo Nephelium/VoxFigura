@@ -33,49 +33,222 @@ const melWeights = Array.from({ length: MEL_BANDS }, (_, i) => {
   };
 });
 
-// ---------------------------------------------------------------------------
-// M33 165-dim Acoustic Frontend tables (exact replica of _get_ac165_tables)
-// Symmetric np.hanning(640) + HTK Mel (40..7600 Hz, 80 bands, area-normalized)
-// ---------------------------------------------------------------------------
+export const VTLN_DEFAULT_BREAK_HZ = 1800.0;
+export type AnatomyVtlnMode = 'off' | 'auto' | 'female' | 'female_low' | 'male';
+
+export interface FitchGieddVtlnOptions {
+  mode?: AnatomyVtlnMode;
+  alphaPharynx?: number;
+  alphaOral?: number;
+  fBreakHz?: number;
+  melMeanRef?: Float32Array;
+}
+
+export interface AnatomyVtlnMeta {
+  mode: AnatomyVtlnMode | 'custom';
+  alphaPharynx: number;
+  alphaOral: number;
+  fBreakHz: number;
+  f0P60Hz: number | null;
+  active: boolean;
+  usedMelRef?: boolean;
+}
+
+interface M33BandRange {
+  start: number;
+  end: number;
+  count: number;
+}
+
+interface M33AcousticTables {
+  melWeights: { start: number; weights: Float32Array }[];
+  bands: {
+    low: M33BandRange;
+    mid: M33BandRange;
+    sng: M33BandRange;
+    hi: M33BandRange;
+  };
+}
+
 const M33_HANN_640 = Float32Array.from({ length: WINDOW_LENGTH }, (_, i) =>
   0.5 - 0.5 * Math.cos((2 * Math.PI * i) / (WINDOW_LENGTH - 1)));
-const M33_HTK_EDGES = Float64Array.from({ length: MEL_BANDS + 2 }, (_, i) => {
+const M33_HTK_BASE_EDGES = Float64Array.from({ length: MEL_BANDS + 2 }, (_, i) => {
   const mLo = 2595.0 * Math.log10(1.0 + 40.0 / 700.0);
   const mHi = 2595.0 * Math.log10(1.0 + 7600.0 / 700.0);
   const mel = mLo + ((mHi - mLo) * i) / (MEL_BANDS + 1);
   return 700.0 * (10.0 ** (mel / 2595.0) - 1.0);
 });
-const M33_HTK_WEIGHTS = Array.from({ length: MEL_BANDS }, (_, i) => {
-  const lo = M33_HTK_EDGES[i];
-  const mid = M33_HTK_EDGES[i + 1];
-  const hi = M33_HTK_EDGES[i + 2];
-  const binHz = ANALYSIS_SAMPLE_RATE_HZ / FFT_SIZE;
-  const start = Math.max(0, Math.ceil(lo / binHz));
-  const end = Math.min(SPECTRUM_BINS - 1, Math.floor(hi / binHz));
-  const areaScale = 2.0 / Math.max(hi - lo, 1e-6);
-  const weights = new Float32Array(Math.max(0, end - start + 1));
-  for (let j = 0; j < weights.length; j++) {
-    const hz = (start + j) * binHz;
-    const up = (hz - lo) / Math.max(mid - lo, 1e-6);
-    const dn = (hi - hz) / Math.max(hi - mid, 1e-6);
-    weights[j] = Math.max(0, Math.min(up, dn)) * areaScale;
+
+function warpVtlnFreqHz(freqHz: number, alphaPharynx: number, alphaOral: number, fBreakHz: number): number {
+  if (Math.abs(alphaPharynx - 1.0) < 1e-4 && Math.abs(alphaOral - 1.0) < 1e-4) return freqHz;
+  const sP = 1.0 / alphaPharynx;
+  const sO = 1.0 / alphaOral;
+  const yB = fBreakHz * sP;
+  const fHi = Math.min(6500.0, fBreakHz + Math.max(500.0, (7750.0 - yB) / Math.max(sO, 0.5)));
+  const yHi = yB + (fHi - fBreakHz) * sO;
+  const tailSlope = (7950.0 - yHi) / Math.max(1.0, 7950.0 - fHi);
+  const out = freqHz <= fBreakHz
+    ? freqHz * sP
+    : freqHz <= fHi
+      ? yB + (freqHz - fBreakHz) * sO
+      : yHi + (freqHz - fHi) * tailSlope;
+  return Math.max(0.0, Math.min(7990.0, out));
+}
+
+const M33_AC165_TABLE_CACHE = new Map<string, M33AcousticTables>();
+const M33_AC165_CACHE_MAX = 32;
+
+function getM33AcousticTables(
+  alphaPharynx = 1.0,
+  alphaOral = 1.0,
+  fBreakHz = VTLN_DEFAULT_BREAK_HZ,
+): M33AcousticTables {
+  const isIdentity = Math.abs(alphaPharynx - 1.0) < 1e-4 && Math.abs(alphaOral - 1.0) < 1e-4;
+  const ap = isIdentity ? 1.0 : Math.round(alphaPharynx * 1e4) / 1e4;
+  const ao = isIdentity ? 1.0 : Math.round(alphaOral * 1e4) / 1e4;
+  const fb = Math.round(fBreakHz * 10) / 10;
+  const key = isIdentity ? '1.0|1.0|1800.0' : `${ap.toFixed(4)}|${ao.toFixed(4)}|${fb.toFixed(1)}`;
+  const cached = M33_AC165_TABLE_CACHE.get(key);
+  if (cached) {
+    M33_AC165_TABLE_CACHE.delete(key);
+    M33_AC165_TABLE_CACHE.set(key, cached);
+    return cached;
   }
-  return { start, weights };
-});
-const M33_BAND_RANGES = (() => {
+
   const binHz = ANALYSIS_SAMPLE_RATE_HZ / FFT_SIZE;
-  const range = (loHz: number, hiHz: number) => {
-    const start = Math.max(0, Math.ceil(loHz / binHz));
-    const end = Math.min(SPECTRUM_BINS - 1, Math.floor(hiHz / binHz));
+  const edges = isIdentity
+    ? M33_HTK_BASE_EDGES
+    : Float64Array.from(M33_HTK_BASE_EDGES, (f) => warpVtlnFreqHz(f, alphaPharynx, alphaOral, fBreakHz));
+
+  const mWeights = Array.from({ length: MEL_BANDS }, (_, i) => {
+    const lo = edges[i];
+    const mid = edges[i + 1];
+    const hi = edges[i + 2];
+    const start = Math.max(0, Math.floor(lo / binHz));
+    const end = Math.min(SPECTRUM_BINS - 1, Math.ceil(hi / binHz));
+    const areaScale = 2.0 / Math.max(hi - lo, 1e-6);
+    const weights = new Float32Array(Math.max(0, end - start + 1));
+    for (let j = 0; j < weights.length; j++) {
+      const hz = (start + j) * binHz;
+      const up = (hz - lo) / Math.max(mid - lo, 1e-6);
+      const dn = (hi - hz) / Math.max(hi - mid, 1e-6);
+      weights[j] = Math.max(0, Math.min(up, dn)) * areaScale;
+    }
+    return { start, weights };
+  });
+
+  const makeRange = (loHz: number, hiHz: number): M33BandRange => {
+    let start = SPECTRUM_BINS;
+    let end = -1;
+    for (let k = 0; k < SPECTRUM_BINS; k++) {
+      const hz = k * binHz;
+      if (hz >= loHz && hz <= hiHz) {
+        if (k < start) start = k;
+        end = k;
+      }
+    }
+    if (end < start) return { start: 0, end: -1, count: 1 };
     return { start, end, count: Math.max(1, end - start + 1) };
   };
-  return {
-    low: range(40, 400),
-    mid: range(400, 2000),
-    sng: range(2000, 4000),
-    hi: range(4000, 7600),
+
+  const b1 = isIdentity ? 40.0 : warpVtlnFreqHz(40.0, alphaPharynx, alphaOral, fBreakHz);
+  const b2 = isIdentity ? 400.0 : warpVtlnFreqHz(400.0, alphaPharynx, alphaOral, fBreakHz);
+  const b3 = isIdentity ? 2000.0 : warpVtlnFreqHz(2000.0, alphaPharynx, alphaOral, fBreakHz);
+  const b4 = isIdentity ? 4000.0 : warpVtlnFreqHz(4000.0, alphaPharynx, alphaOral, fBreakHz);
+  const b5 = isIdentity ? 7600.0 : warpVtlnFreqHz(7600.0, alphaPharynx, alphaOral, fBreakHz);
+
+  const built: M33AcousticTables = {
+    melWeights: mWeights,
+    bands: {
+      low: makeRange(b1, b2),
+      mid: makeRange(b2, b3),
+      sng: makeRange(b3, b4),
+      hi: makeRange(b4, b5),
+    },
   };
-})();
+  M33_AC165_TABLE_CACHE.set(key, built);
+  if (M33_AC165_TABLE_CACHE.size > M33_AC165_CACHE_MAX) {
+    const oldest = M33_AC165_TABLE_CACHE.keys().next().value;
+    if (oldest !== undefined) M33_AC165_TABLE_CACHE.delete(oldest);
+  }
+  return built;
+}
+
+function percentileSorted(sorted: Float64Array, q: number): number {
+  const pos = q * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.ceil(pos);
+  return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
+}
+
+/**
+ * Exact TypeScript counterpart of `estimate_fitch_giedd_vtln_np`.
+ */
+export function estimateFitchGieddVtln(
+  f0Hz: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  options?: FitchGieddVtlnOptions,
+): AnatomyVtlnMeta {
+  const n = Math.min(f0Hz.length, voiced.length);
+  const validList: number[] = [];
+  for (let i = 0; i < n; i++) {
+    const f = f0Hz[i];
+    if (voiced[i] > 0.5 && Number.isFinite(f) && f >= 65.0 && f <= 500.0) {
+      validList.push(f);
+    }
+  }
+  let f0P60: number | null = null;
+  if (validList.length >= 4) {
+    const sorted = Float64Array.from(validList).sort();
+    f0P60 = percentileSorted(sorted, 0.6);
+  }
+  const fBreakHz = options?.fBreakHz ?? VTLN_DEFAULT_BREAK_HZ;
+  let ap = 1.0;
+  let ao = 1.0;
+  let modeEff: AnatomyVtlnMeta['mode'];
+
+  if (options?.alphaPharynx !== undefined || options?.alphaOral !== undefined) {
+    ap = options?.alphaPharynx ?? 1.0;
+    ao = options?.alphaOral ?? 1.0;
+    modeEff = 'custom';
+  } else {
+    modeEff = options?.mode ?? 'auto';
+    if (modeEff === 'off' || modeEff === 'male') {
+      ap = 1.0;
+      ao = 1.0;
+    } else if (modeEff === 'female') {
+      ap = 0.86;
+      ao = 0.94;
+    } else if (modeEff === 'female_low') {
+      ap = 0.91;
+      ao = 0.96;
+    } else {
+      if (f0P60 === null || f0P60 <= 150.0) {
+        ap = 1.0;
+        ao = 1.0;
+      } else if (f0P60 <= 215.0) {
+        const u = (f0P60 - 150.0) / 65.0;
+        const s = u * u * (3.0 - 2.0 * u);
+        ap = Math.round((1.0 - 0.14 * s) * 1e4) / 1e4;
+        ao = Math.round((1.0 - 0.06 * s) * 1e4) / 1e4;
+      } else {
+        const extra = Math.min(1.0, (f0P60 - 215.0) / 55.0);
+        ap = Math.round((0.86 - 0.04 * extra) * 1e4) / 1e4;
+        ao = Math.round((0.94 - 0.03 * extra) * 1e4) / 1e4;
+      }
+    }
+  }
+
+  return {
+    mode: modeEff,
+    alphaPharynx: ap,
+    alphaOral: ao,
+    fBreakHz,
+    f0P60Hz: f0P60 !== null ? Math.round(f0P60 * 10) / 10 : null,
+    active: Math.abs(ap - 1.0) >= 1e-4 || Math.abs(ao - 1.0) >= 1e-4,
+    usedMelRef: Boolean(options?.melMeanRef),
+  };
+}
 
 function waveformNormalize(samples: Float32Array): Float32Array {
   const mean = Math.fround(samples.reduce((sum, value) => sum + value, 0) / samples.length);
@@ -168,16 +341,19 @@ function quantileFloat32(values: Float32Array, q: number): number {
   return sorted[lo] + (sorted[hi] - sorted[lo]) * (pos - lo);
 }
 
-/**
- * Exact pure-TS replica of engine/m33_onnx_runtime.py::extract_m33_acoustic_165_np.
- * Computes global utterance-level 165-dim features `(T, 165)` float32.
- */
-export function extractM33Acoustic165(samples16k: Float32Array): {
+interface M33SpectralCore {
   frames: number;
-  acoustic165: Float32Array<ArrayBuffer>;
-} {
+  logMel: Float32Array;
+  energy: Float32Array;
+  specCues: Float32Array;
+}
+
+function extractM33SpectralCore(
+  samples16k: Float32Array,
+  options?: Pick<FitchGieddVtlnOptions, 'alphaPharynx' | 'alphaOral' | 'fBreakHz'>,
+): M33SpectralCore | null {
   const frames = Math.floor(samples16k.length / ANALYSIS_HOP_SAMPLES);
-  if (frames <= 0) return { frames: 0, acoustic165: new Float32Array(0) };
+  if (frames <= 0) return null;
   const wavLen = frames * ANALYSIS_HOP_SAMPLES;
   const pad = 320;
   const padRight = pad + 160; // 480
@@ -199,6 +375,11 @@ export function extractM33Acoustic165(samples16k: Float32Array): {
     padded[i] = padded[rawPadLen - 1];
   }
 
+  const tables = getM33AcousticTables(
+    options?.alphaPharynx ?? 1.0,
+    options?.alphaOral ?? 1.0,
+    options?.fBreakHz ?? VTLN_DEFAULT_BREAK_HZ,
+  );
   const logMel = new Float32Array(frames * MEL_BANDS);
   const energy = new Float32Array(frames);
   const specCues = new Float32Array(frames * 4);
@@ -206,9 +387,9 @@ export function extractM33Acoustic165(samples16k: Float32Array): {
   const re = new Float64Array(FFT_SIZE);
   const im = new Float64Array(FFT_SIZE);
   const power = new Float64Array(SPECTRUM_BINS);
-  const { low, mid, sng, hi } = M33_BAND_RANGES;
+  const { low, mid, sng, hi } = tables.bands;
 
-  const bandLog = (r: { start: number; end: number; count: number }) => {
+  const bandLog = (r: M33BandRange) => {
     let s = 0;
     for (let k = r.start; k <= r.end; k++) s += power[k];
     return Math.log(s / r.count + 1e-10) / 4.0;
@@ -232,7 +413,7 @@ export function extractM33Acoustic165(samples16k: Float32Array): {
 
     const melBase = f * MEL_BANDS;
     for (let m = 0; m < MEL_BANDS; m++) {
-      const { start: bStart, weights } = M33_HTK_WEIGHTS[m];
+      const { start: bStart, weights } = tables.melWeights[m];
       let acc = 0;
       for (let j = 0; j < weights.length; j++) acc += power[bStart + j] * weights[j];
       logMel[melBase + m] = (Math.log(Math.max(acc, 1e-10)) + 8.0) / 4.0;
@@ -249,13 +430,72 @@ export function extractM33Acoustic165(samples16k: Float32Array): {
     specCues[cueBase + 3] = bHi - bMid;
   }
 
-  // Global per-band mean across utterance
-  const bandMean = new Float64Array(MEL_BANDS);
+  return { frames, logMel, energy, specCues };
+}
+
+/**
+ * Exact pure-TS counterpart of `compute_m33_log_mel_mean_np`.
+ */
+export function computeM33LogMelMean(
+  samples16k: Float32Array,
+  options?: Pick<FitchGieddVtlnOptions, 'alphaPharynx' | 'alphaOral' | 'fBreakHz'>,
+): Float32Array | undefined {
+  const core = extractM33SpectralCore(samples16k, options);
+  if (!core || core.frames < 4) return undefined;
+  const { frames, logMel, energy } = core;
+  const eRef = quantileFloat32(energy, 0.95);
+  const activeIdx: number[] = [];
   for (let f = 0; f < frames; f++) {
-    const melBase = f * MEL_BANDS;
-    for (let m = 0; m < MEL_BANDS; m++) bandMean[m] += logMel[melBase + m];
+    if (energy[f] >= eRef - 1.5) activeIdx.push(f);
   }
-  for (let m = 0; m < MEL_BANDS; m++) bandMean[m] /= frames;
+  const useAll = activeIdx.length < 4;
+  const count = useAll ? frames : activeIdx.length;
+  const mean = new Float64Array(MEL_BANDS);
+  if (useAll) {
+    for (let f = 0; f < frames; f++) {
+      const base = f * MEL_BANDS;
+      for (let m = 0; m < MEL_BANDS; m++) mean[m] += logMel[base + m];
+    }
+  } else {
+    for (const f of activeIdx) {
+      const base = f * MEL_BANDS;
+      for (let m = 0; m < MEL_BANDS; m++) mean[m] += logMel[base + m];
+    }
+  }
+  const out = new Float32Array(MEL_BANDS);
+  for (let m = 0; m < MEL_BANDS; m++) out[m] = mean[m] / count;
+  return out;
+}
+
+/**
+ * Exact pure-TS replica of engine/m33_onnx_runtime.py::extract_m33_acoustic_165_np.
+ * Computes global utterance-level 165-dim features `(T, 165)` float32, with optional two-slope VTLN and `melMeanRef`.
+ */
+export function extractM33Acoustic165(
+  samples16k: Float32Array,
+  options?: Omit<FitchGieddVtlnOptions, 'mode'>,
+): {
+  frames: number;
+  acoustic165: Float32Array<ArrayBuffer>;
+} {
+  const core = extractM33SpectralCore(samples16k, options);
+  if (!core) return { frames: 0, acoustic165: new Float32Array(0) };
+  const { frames, logMel, energy, specCues } = core;
+
+  let bandMean: Float64Array;
+  if (options?.melMeanRef) {
+    if (options.melMeanRef.length !== MEL_BANDS || !options.melMeanRef.every(Number.isFinite)) {
+      throw new RangeError('melMeanRef must be a finite 80-dim log-mel vector');
+    }
+    bandMean = Float64Array.from(options.melMeanRef);
+  } else {
+    bandMean = new Float64Array(MEL_BANDS);
+    for (let f = 0; f < frames; f++) {
+      const melBase = f * MEL_BANDS;
+      for (let m = 0; m < MEL_BANDS; m++) bandMean[m] += logMel[melBase + m];
+    }
+    for (let m = 0; m < MEL_BANDS; m++) bandMean[m] /= frames;
+  }
 
   const eRef = quantileFloat32(energy, 0.95);
   const acoustic165 = new Float32Array(frames * 165);

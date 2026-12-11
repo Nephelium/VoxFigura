@@ -2,7 +2,11 @@ import type { TractGuide } from './browser-guided-m27';
 import AnalysisWorker from './browser-audio-analysis.worker?worker';
 import type { AnalysisRequest, AnalysisResponse, AnalysisTasks } from './browser-audio-analysis.worker';
 import { browserSwiftPitch } from './browser-swift-pitch';
-import { ANALYSIS_SAMPLE_RATE_HZ, ANALYSIS_HOP_SAMPLES } from './browser-analysis-frontends';
+import {
+  ANALYSIS_SAMPLE_RATE_HZ,
+  ANALYSIS_HOP_SAMPLES,
+  type AnatomyVtlnMode,
+} from './browser-analysis-frontends';
 import { trackForegroundModelAction } from './browser-model-activity';
 
 const pending = new Map<number, { resolve: (value: AnalysisTasks[keyof AnalysisTasks]['result']) => void; reject: (error: unknown) => void }>();
@@ -140,6 +144,7 @@ export async function analyzeBrowserTract50Hz(
   applyMask: boolean,
   signal = AbortSignal.timeout(90_000),
   guide?: TractGuide,
+  options?: { vtlnMode?: AnatomyVtlnMode; melRef16k?: Float32Array },
 ) {
   const frames = Math.floor(samples16k.length / ANALYSIS_HOP_SAMPLES);
   if (frames < 4) throw new RangeError('音频过短（不足 80 ms）');
@@ -147,14 +152,17 @@ export async function analyzeBrowserTract50Hz(
   return await trackForegroundModelAction('Vox2Tract 声道反演', async () => {
     signal.throwIfAborted();
     const pcm = samples16k.slice(0, frames * ANALYSIS_HOP_SAMPLES);
+    const melRefPcm = options?.melRef16k ? options.melRef16k.slice() : undefined;
     const pitch = await browserSwiftPitch(pitchPcm(pcm), { minHz: 46.875, maxHz: 1200, includeInterpolatedTrack: true });
     const interpolatedHz = pitch.interpolatedHz!;
     const rawHz = Float32Array.from(pitch.hz, (hz) => hz ?? 0);
     const voicedMask = Uint8Array.from(pitch.hz, (hz) => (hz !== null ? 1 : 0));
+    const transfer: Transferable[] = [pcm.buffer, interpolatedHz.buffer, rawHz.buffer, voicedMask.buffer];
+    if (melRefPcm) transfer.push(melRefPcm.buffer);
     const result = await run(
       'tract',
-      { pcm, interpolatedHz, rawHz, voicedMask, applyMask, guide },
-      [pcm.buffer, interpolatedHz.buffer, rawHz.buffer, voicedMask.buffer],
+      { pcm, interpolatedHz, rawHz, voicedMask, applyMask, guide, vtlnMode: options?.vtlnMode, melRefPcm },
+      transfer,
       signal,
     );
     return { ...result, f0Hz: pitch.hz };

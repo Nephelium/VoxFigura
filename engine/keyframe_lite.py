@@ -725,21 +725,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             role_s in ("closure", "release", "aspiration")
             or (ok_s and (float(feat_s[10]) >= 0.5 or float(feat_s[12]) >= 0.5))
         )
-        if not is_stop_or_affricate:
-            return False
-        eff_lang = (span_lang_s or req_lang_s).strip().lower()
-        is_ja = eff_lang in ("ja", "jp", "jpn", "japanese")
-        is_intervocalic_velar_g = (
-            is_ja
-            and not prev_sil_or_start
-            and ok_s
-            and float(feat_s[10]) >= 0.5
-            and float(feat_s[8]) >= 0.8
-            and float(feat_s[9]) < 0.1
-            and float(feat_s[12]) < 0.5
-            and float(feat_s[17]) >= 0.5
-        )
-        return not is_intervocalic_velar_g
+        # Seal ALL non-nasal oral stops/affricates (including Japanese `[ɡ]`, which was previously
+        # exempted and allowed Conformer nasal leakage from broad JSUT/JVS labels; explicit `[ŋ]`
+        # still skips via `feat_s[13] >= 0.5`).
+        return bool(is_stop_or_affricate)
 
     req_lang = str(payload.get("lang") or "").strip().lower()
     oral_stop_velic_200 = np.zeros(size, dtype=bool)

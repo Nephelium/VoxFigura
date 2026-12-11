@@ -630,7 +630,7 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         self.assertIsNone(err_ko)
         self.assertEqual([(p["start_s"], p["end_s"]) for p in ph_ko], [(0.1, 0.2), (0.2, 0.36)])
 
-    def test_velic_seal_on_non_nasal_stops_and_japanese_g_exception(self) -> None:
+    def test_velic_seal_on_non_nasal_stops_including_japanese_g(self) -> None:
         from types import SimpleNamespace
         from ipa_reference_library import poses as jd2_poses
         from keyframe_lite import apply_annotation_trajectory
@@ -707,13 +707,24 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
         out_kaga_noja, r50_kaga_noja, m33_kaga_noja = _run_traj(kaga_spans, 88, lang=None)
         self.assertLessEqual(_max_vo_for_span(out_kaga_noja, r50_kaga_noja, m33_kaga_noja, 44, 64), -0.09 + 1e-5)
 
-        # 3. With explicit lang='ja', `k` and word-initial `g` stay sealed, while intervocalic `g` is allowed VO > -0.09
+        # 3. With explicit lang='ja', `k`, word-initial `g`, AND intervocalic strict IPA `ɡ` all stay sealed (VO <= -0.09);
+        #    explicit nasal `[ŋ]` stays open (VO > 0.0).
         out_ga_ja, r50_ga_ja, m33_ga_ja = _run_traj(ga_spans, 48, lang="ja")
         self.assertLessEqual(_max_vo_for_span(out_ga_ja, r50_ga_ja, m33_ga_ja, 0, 20), -0.09 + 1e-5)
 
         out_kaga_ja, r50_kaga_ja, m33_kaga_ja = _run_traj(kaga_spans, 88, lang="ja")
         self.assertLessEqual(_max_vo_for_span(out_kaga_ja, r50_kaga_ja, m33_kaga_ja, 0, 20), -0.09 + 1e-5)
-        self.assertGreater(_max_vo_for_span(out_kaga_ja, r50_kaga_ja, m33_kaga_ja, 44, 64), -0.08)
+        self.assertLessEqual(_max_vo_for_span(out_kaga_ja, r50_kaga_ja, m33_kaga_ja, 44, 64), -0.09 + 1e-5)
+
+        kanga_spans = [
+            {"ipa": "k", "phase": "closure", "start_frame": 0, "end_frame": 16, "voiced": False},
+            {"ipa": "k", "phase": "release", "start_frame": 16, "end_frame": 20, "voiced": False},
+            {"ipa": "ä", "phase": "normal", "start_frame": 20, "end_frame": 44, "voiced": True},
+            {"ipa": "ŋ", "phase": "normal", "start_frame": 44, "end_frame": 64, "voiced": True},
+            {"ipa": "ä", "phase": "normal", "start_frame": 64, "end_frame": 88, "voiced": True},
+        ]
+        out_kanga_ja, r50_kanga_ja, m33_kanga_ja = _run_traj(kanga_spans, 88, lang="ja")
+        self.assertGreater(_max_vo_for_span(out_kanga_ja, r50_kanga_ja, m33_kanga_ja, 44, 64), 0.0)
 
         # 4. Nasal release `[d^n, a]` and unreleased nasal `[n_unrel, a]` stay open and unchoked
         dn_spans = [

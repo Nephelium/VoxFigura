@@ -5,7 +5,10 @@ import { decodeJointTractGuide, type GuidedTractResult, type JointTractLogits, t
 import {
   ANALYSIS_HOP_SAMPLES,
   computeM33PitchCues,
+  estimateFitchGieddVtln,
   extractM33Acoustic165,
+  type AnatomyVtlnMeta,
+  type FitchGieddVtlnOptions,
 } from './browser-analysis-frontends';
 
 const HOP = ANALYSIS_HOP_SAMPLES;
@@ -26,6 +29,7 @@ export interface TractAnalysis extends GuidedTractResult {
   m33Voiced: Float32Array;
   speechMask: Float32Array;
   frames: number;
+  anatomyVtln?: AnatomyVtlnMeta;
 }
 
 function clamp(value: number, lower: number, upper: number): number {
@@ -108,6 +112,7 @@ export async function analyzeTract50Hz(
   guide?: TractGuide,
   rawHz?: Float32Array,
   voicedMask?: Uint8Array,
+  vtlnOptions?: FitchGieddVtlnOptions,
 ): Promise<TractAnalysis> {
   if (!samples.every(Number.isFinite)) throw new Error('Vox2Tract-Lite 需要有限单声道波形');
   const frames = Math.floor(samples.length / HOP);
@@ -123,7 +128,18 @@ export async function analyzeTract50Hz(
     m33F0[i] = isV && rawHz && rawHz[i] > 1.0 ? rawHz[i] : interpolatedHz[i];
   }
 
-  const { acoustic165 } = extractM33Acoustic165(samples);
+  const anatomyVtln = estimateFitchGieddVtln(m33F0, m33Voiced, vtlnOptions);
+  const useCustomAcoustic = anatomyVtln.active || Boolean(vtlnOptions?.melMeanRef);
+  // Keep Vox2Align-Lite v2 features unwarped when two-slope VTLN warps Vox2Tract-Lite inputs.
+  const alignAcoustic = guide || !useCustomAcoustic ? extractM33Acoustic165(samples).acoustic165 : undefined;
+  const tractAcoustic = useCustomAcoustic
+    ? extractM33Acoustic165(samples, {
+      alphaPharynx: anatomyVtln.alphaPharynx,
+      alphaOral: anatomyVtln.alphaOral,
+      fBreakHz: anatomyVtln.fBreakHz,
+      melMeanRef: vtlnOptions?.melMeanRef,
+    }).acoustic165
+    : alignAcoustic!;
   const pitch4 = computeM33PitchCues(samples, m33F0, m33Voiced);
 
   const session = await browserSession('Vox2Tract-Lite');
@@ -137,7 +153,7 @@ export async function analyzeTract50Hz(
     const c1 = Math.min(frames, pos + TRACT_CHUNK_FRAMES);
     const cLen = c1 - c0;
     const feeds = {
-      acoustic_165: new Tensor('float32', acoustic165.slice(c0 * 165, c1 * 165), [1, cLen, 165]),
+      acoustic_165: new Tensor('float32', tractAcoustic.slice(c0 * 165, c1 * 165), [1, cLen, 165]),
       pitch_4: new Tensor('float32', pitch4.slice(c0 * 4, c1 * 4), [1, cLen, 4]),
     };
     const res = await session.run(feeds, ['m33_norm'])
@@ -153,8 +169,8 @@ export async function analyzeTract50Hz(
     pos = c1;
   }
 
-  const logits = guide
-    ? await runVox2AlignM33(acoustic165, pitch4, frames, guide.lang, checkpoint)
+  const logits = guide && alignAcoustic
+    ? await runVox2AlignM33(alignAcoustic, pitch4, frames, guide.lang, checkpoint)
     : undefined;
 
   const m33Values = new Float32Array(frames * M33_WIDTH);
@@ -194,5 +210,5 @@ export async function analyzeTract50Hz(
     throw new Error('Vox2Tract-Lite 输出含非有限值');
   }
   const guided = guide && logits ? await decodeJointTractGuide(samples, guide, logits, checkpoint) : undefined;
-  return { values, m33Values, m33F0, m33Voiced, speechMask, frames, ...guided };
+  return { values, m33Values, m33F0, m33Voiced, speechMask, frames, anatomyVtln, ...guided };
 }
