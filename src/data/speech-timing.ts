@@ -276,7 +276,7 @@ export function speechPhoneDurations(
 export function connectedRuleDurationScale(
   phonemes: readonly string[],
   rawDurationScale = 1.0,
-  language?: 'zh' | 'en' | 'ja' | 'ipa',
+  language?: 'zh' | 'en' | 'ja' | 'ko' | 'ipa',
 ): number {
   const n = phonemes.length;
   let compression =

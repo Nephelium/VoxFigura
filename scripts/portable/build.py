@@ -350,6 +350,16 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
             raise RuntimeError(f"Missing or corrupted Cantonese Jyutping shard: {shard_path}")
     stage_file(stage, "licenses/RIME-CANTONESE-CC-BY-4.0.txt", ROOT / "public/licenses/rime-cantonese-cc-by-4.0.txt")
     stage_file(stage, "licenses/UNICODE-LICENSE-V3.txt", ROOT / "public/licenses/unicode-license-v3.txt")
+    ko_dir = stage / "public" / "vocal-tract" / "assets" / "ko-mfa-v2"
+    ko_manifest = ko_dir / "manifest.json"
+    if not ko_manifest.is_file():
+        raise RuntimeError(f"Missing Korean MFA dictionary manifest: {ko_manifest}")
+    ko_manifest_data = json_file(ko_manifest)
+    for fname, meta in ko_manifest_data.get("files", {}).items():
+        shard_path = ko_dir / fname
+        if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
+            raise RuntimeError(f"Missing or corrupted Korean MFA shard: {shard_path}")
+    stage_file(stage, "licenses/KOREAN-MFA-CC-BY-4.0.txt", ROOT / "public/licenses/korean-mfa-cc-by-4.0.txt")
     for name in server_files(edition):
         stage_file(stage, name)
     if edition == "hackathon":

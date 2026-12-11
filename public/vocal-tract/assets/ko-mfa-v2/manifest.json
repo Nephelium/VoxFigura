@@ -1,0 +1,137 @@
+{
+  "version": "2.0.0a-seoul-m33",
+  "sourceUrl": "https://github.com/MontrealCorpusTools/mfa-models/releases/download/dictionary-korean_mfa-v2.0.0a/korean_mfa.dict",
+  "sourceSha256": "87a47af163535d3430792a4fcaa4c74404e2cd25c80e565409115357d5f387da",
+  "license": "CC BY 4.0",
+  "licenseFile": "public/licenses/korean-mfa-cc-by-4.0.txt",
+  "rulesReference": "Korean Standard Pronunciation Regulations (표준발음법) & Kyubyong/g2pK (Apache-2.0)",
+  "narrowProfile": "VoxFigura Core 1.0.0 (M33) Seoul Corpus 252-vocab strict narrow IPA",
+  "sourceRows": 55364,
+  "headwords": 55260,
+  "variants": 55262,
+  "extraCoreHeadwords": 105,
+  "lexicalTensificationHits": 1074,
+  "nInsertionHits": 135,
+  "uniquePhones": [
+    "b",
+    "d",
+    "dʑ",
+    "e̞",
+    "h",
+    "hʷ",
+    "i",
+    "j",
+    "k",
+    "kʰ",
+    "k̚",
+    "l",
+    "m",
+    "n",
+    "o",
+    "p",
+    "pʰ",
+    "p̚",
+    "s",
+    "t",
+    "tɕ",
+    "tɕʰ",
+    "tʰ",
+    "t̚",
+    "u",
+    "w",
+    "ç",
+    "ŋ",
+    "ɐ",
+    "ɕ",
+    "ɡ",
+    "ɦ",
+    "ɯ",
+    "ɰ",
+    "ɲ",
+    "ɾ",
+    "ʌ"
+  ],
+  "totalCompressedBytes": 427054,
+  "files": {
+    "0.tsv.gz": {
+      "bytes": 83871,
+      "entries": 11008,
+      "sha256": "7c61be3b51d3c1bad90c4fce4770d621e68ee3f0d962dd8b5c77bd5f8d49987e"
+    },
+    "1.tsv.gz": {
+      "bytes": 22334,
+      "entries": 2796,
+      "sha256": "425e4e556a34700671ae45bee8267d61090a326645a4eca414a42be4768bebca"
+    },
+    "2.tsv.gz": {
+      "bytes": 706,
+      "entries": 84,
+      "sha256": "95a50dded7e02876888bf49c35f7ebee9ef1ea2ccb2431cbeb2e0ff63585518e"
+    },
+    "3.tsv.gz": {
+      "bytes": 2869,
+      "entries": 387,
+      "sha256": "9f9d3577fcf6216ba59b3c82c5f7ff1517ffecb464c926d23a5e28d99488bb80"
+    },
+    "4.tsv.gz": {
+      "bytes": 85372,
+      "entries": 11099,
+      "sha256": "5afceef89fe6f8b85307b09e98bc027cd0d28686d74598b87048c9f84c409ad3"
+    },
+    "5.tsv.gz": {
+      "bytes": 25148,
+      "entries": 3156,
+      "sha256": "134e97161e2f4d35b82e256fb5eb3773c5f22915986581a8ffc76bd6fe992120"
+    },
+    "6.tsv.gz": {
+      "bytes": 2020,
+      "entries": 249,
+      "sha256": "077ac48270bf259c657b53519a2501ded89eef0a759f448670c53778b8d558b1"
+    },
+    "7.tsv.gz": {
+      "bytes": 2278,
+      "entries": 283,
+      "sha256": "aa05b65dbe3f758130dbf80246cf52b8d547d11c2e3fa7a8ac7384709e4924fc"
+    },
+    "8.tsv.gz": {
+      "bytes": 73104,
+      "entries": 9615,
+      "sha256": "7ea5fead14435c83529e68c9313b4e8c27f45e7f193a5d388c635ff9ce1b1f54"
+    },
+    "9.tsv.gz": {
+      "bytes": 20125,
+      "entries": 2546,
+      "sha256": "e1653b308d0ef2e72bc822e4e4dc770edc03583d3805eadb422fc96fff244537"
+    },
+    "a.tsv.gz": {
+      "bytes": 1716,
+      "entries": 218,
+      "sha256": "bfe7a8be981400db1049d7a218b16f2d3cd8a0f4fc1baf9949033126340c6eec"
+    },
+    "b.tsv.gz": {
+      "bytes": 3553,
+      "entries": 454,
+      "sha256": "4b18f2d8c2ff05699ac41ce6ab221130c7f395d9e5ef573f195d23ddccab9828"
+    },
+    "c.tsv.gz": {
+      "bytes": 79842,
+      "entries": 10363,
+      "sha256": "982d7829d4445eb4858d090483c41b4fed2f5ee65870d742c079b3e124293ae9"
+    },
+    "d.tsv.gz": {
+      "bytes": 19920,
+      "entries": 2479,
+      "sha256": "14c34abb9626af3b7d6afacf0c23ca92f8672335894da8ce5bbc3921e1842b7b"
+    },
+    "e.tsv.gz": {
+      "bytes": 2699,
+      "entries": 346,
+      "sha256": "47d706038ab33e727f2c900b944eb521f0c44ab79bafe7858d3f4c3bbd3872b2"
+    },
+    "f.tsv.gz": {
+      "bytes": 1497,
+      "entries": 177,
+      "sha256": "9b7302e48c575d6d7e4b55c1914b52c89fe1e1742ac67bea66aed8021c97fb90"
+    }
+  }
+}

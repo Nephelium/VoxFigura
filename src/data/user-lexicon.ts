@@ -9,7 +9,7 @@
 
 import { computed, ref, shallowRef } from 'vue';
 import { mappingStandards, type MappingStandard, type ReadingRow } from '@vocalcut/g2p';
-import { normalizeJapaneseWord } from '@vocalcut/g2p';
+import { normalizeJapaneseWord, normalizeKoreanWord } from '@vocalcut/g2p';
 import type { TractPoseExtras } from './ptb-ipa-presets';
 import {
   sanitizeF0Contour,
@@ -23,7 +23,7 @@ import {
   type SavedPressurePoint,
 } from './lexicon-prosody';
 
-export type LexiconLang = 'zh' | 'en' | 'ja' | 'yue' | 'es' | 'ipa';
+export type LexiconLang = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'es' | 'ipa';
 
 interface LexiconScope {
   standard?: string;
@@ -90,6 +90,10 @@ export interface MultiLangDictionaryPrefs {
   jaMode: 'standard-personal' | 'standard-only';
   /** Optional explicit Japanese dictionary id (`japanese` MFA, `kana` standard kana, or a personal book id) */
   jaDictionaryId?: string;
+  /** Korean dictionary mode */
+  koMode?: 'standard-personal' | 'standard-only';
+  /** Optional explicit Korean dictionary id (`korean` MFA narrow IPA or a personal book id) */
+  koDictionaryId?: string;
   /** Optional explicit Cantonese dictionary id ('' = built-in full Cantonese, `yue`, dialect id, or personal book id) */
   yueDictionaryId?: string;
   /** Optional global dialect pack id ('' = disabled, `yue`, or saved dialect id) */
@@ -111,6 +115,7 @@ export function detectWordLanguage(word: string): LexiconLang {
   const trimmed = word.trim();
   if (/^(?:\[.*\]|［.*］)$/u.test(trimmed)) return 'ipa';
   if (/[ぁ-ゖァ-ヶーゟヿ]/u.test(trimmed)) return 'ja';
+  if (/[\uac00-\ud7a3]/u.test(trimmed)) return 'ko';
   if (/\p{Script=Latin}/u.test(trimmed)) return 'en';
   return 'zh';
 }
@@ -133,18 +138,23 @@ function usesPersonalLexicon(language: LexiconLang): boolean {
   const prefs = dictionaryPrefs.value;
   return (language !== 'zh' || prefs.zhUsePersonal)
     && (language !== 'en' || prefs.enMode !== 'cmudict-only')
-    && (language !== 'ja' || prefs.jaMode !== 'standard-only');
+    && (language !== 'ja' || prefs.jaMode !== 'standard-only')
+    && (language !== 'ko' || prefs.koMode !== 'standard-only');
 }
 
 type LexiconReading = Pick<ReadingRow, 'word' | 'language' | 'sourceWord' | 'syllableIndex' | 'syllableCount'>;
 
 export function userLexiconReadingTarget(reading: LexiconReading, standard?: string) {
   const language = reading.language ?? detectWordLanguage(reading.word);
-  const sourceWord = (language === 'en' || language === 'ja') && reading.syllableIndex !== undefined && (reading.syllableCount ?? 0) > 1
+  const sourceWord = (language === 'en' || language === 'ja' || language === 'ko') && reading.syllableIndex !== undefined && (reading.syllableCount ?? 0) > 1
     ? reading.sourceWord : undefined;
   const word = sourceWord || reading.word;
   return {
-    word: language === 'ja' ? normalizeJapaneseWord(word) || word : word,
+    word: language === 'ja'
+      ? normalizeJapaneseWord(word) || word
+      : language === 'ko'
+        ? normalizeKoreanWord(word) || word
+        : word,
     language,
     standard: language === 'zh' ? standard : undefined,
     syllableIndex: sourceWord ? reading.syllableIndex : undefined,
@@ -178,6 +188,8 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
     enDictionaryId: 'english',
     jaMode: 'standard-personal',
     jaDictionaryId: 'japanese',
+    koMode: 'standard-personal',
+    koDictionaryId: 'korean',
     yueDictionaryId: '',
     dialectPackId: '',
     activeBookId: DEFAULT_USER_BOOK_ID,
@@ -202,6 +214,8 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
       enDictionaryId: typeof parsed.enDictionaryId === 'string' && parsed.enDictionaryId ? parsed.enDictionaryId : 'english',
       jaMode: parsed.jaMode === 'standard-only' ? 'standard-only' : 'standard-personal',
       jaDictionaryId: typeof parsed.jaDictionaryId === 'string' && parsed.jaDictionaryId ? parsed.jaDictionaryId : 'japanese',
+      koMode: parsed.koMode === 'standard-only' ? 'standard-only' : 'standard-personal',
+      koDictionaryId: typeof parsed.koDictionaryId === 'string' && parsed.koDictionaryId ? parsed.koDictionaryId : 'korean',
       yueDictionaryId: typeof parsed.yueDictionaryId === 'string' ? parsed.yueDictionaryId : '',
       dialectPackId: typeof parsed.dialectPackId === 'string' ? parsed.dialectPackId : '',
       activeBookId: typeof parsed.activeBookId === 'string' && parsed.activeBookId ? parsed.activeBookId : DEFAULT_USER_BOOK_ID,
@@ -442,7 +456,7 @@ export function importUserLexiconJson(raw: string): UserLexiconBook | null {
     const b = parsed.book ?? parsed;
     if (!b || typeof b.name !== 'string' || !b.name.trim() || !b.entries || typeof b.entries !== 'object' || Array.isArray(b.entries)) return null;
     if (Object.values(b.entries).some(entry => !entry || typeof entry.key !== 'string' || typeof entry.word !== 'string'
-      || !['zh', 'en', 'ja', 'yue', 'es', 'ipa'].includes(entry.language) || typeof entry.ipaJoined !== 'string'
+      || !['zh', 'en', 'ja', 'ko', 'yue', 'es', 'ipa'].includes(entry.language) || typeof entry.ipaJoined !== 'string'
       || !Array.isArray(entry.ipaPhones) || !entry.ipaPhones.every(phone => typeof phone === 'string'))) return null;
     const sanitizedEntries: Record<string, UserLexiconEntry> = Object.create(null);
     for (const [k, rawEntry] of Object.entries(b.entries as Record<string, UserLexiconEntry>)) {

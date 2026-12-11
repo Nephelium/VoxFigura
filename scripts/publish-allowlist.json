@@ -144,6 +144,10 @@
     {
       "prefix": "public/vocal-tract/assets/yue-jyutping-v1/",
       "suffix": ".tsv.gz"
+    },
+    {
+      "prefix": "public/vocal-tract/assets/ko-mfa-v2/",
+      "suffix": ".tsv.gz"
     }
   ],
   "blockedPathPatterns": [

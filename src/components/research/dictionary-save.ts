@@ -79,8 +79,8 @@ function cleanEntryWord(raw: string, clip: Clip): string {
     .map((id) => clip.syllables[id]?.text.trim() ?? '')
     .filter(Boolean);
   if (!fromSyls.length) return '';
-  const allHan = fromSyls.every((t) => /^\p{Script=Han}+$/u.test(t));
-  if (allHan) return fromSyls.join('');
+  const allCompact = fromSyls.every((t) => /^(?:\p{Script=Han}|[\uac00-\ud7a3])+$/u.test(t));
+  if (allCompact) return fromSyls.join('');
   return fromSyls.join(' ').replace(/-\s+/gu, '');
 }
 

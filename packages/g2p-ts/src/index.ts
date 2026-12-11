@@ -177,6 +177,24 @@ export {
 } from './cantonese-dictionary.ts';
 
 export {
+  isHangulRun,
+  normalizeKoreanWord,
+  applyKoreanPhonologyHangul,
+  hangulSyllablesToSeoulM33Ipa,
+  koreanWordToNarrowIpaSyllables,
+  reviewKoreanWord,
+  type KoreanLexicon,
+} from './korean-g2p.ts';
+
+export {
+  koreanShard,
+  searchKoreanWords,
+  koreanWordInventory,
+  koreanReadingsFor,
+  type KoreanEntry,
+} from './korean-dictionary.ts';
+
+export {
   LYRICS_LANGUAGE_OPTIONS,
   isLyricsLanguage,
   jyutpingToNarrowIpa,

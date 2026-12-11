@@ -46,13 +46,14 @@ import {
   type LyricsLanguage,
 } from './multilang-g2p.ts';
 import { lookupCantoneseHanRun, type CantoneseLexicon } from './cantonese-dictionary.ts';
+import { isHangulRun, reviewKoreanWord, type KoreanLexicon } from './korean-g2p.ts';
 import type {JapaneseKanjiSegment} from './japanese-accent.ts';
 import {tr} from './shims.ts';
 
 export type Lexicon=Map<string,string[]>;
 export interface ReadingRow {
   word:string;ipa:string;choices:string[];pause:number;leadingPause?:number;
-  language?:'zh'|'en'|'ja'|'yue'|'es'|'ipa';phraseEnd?:boolean;
+  language?:'zh'|'en'|'ja'|'ko'|'yue'|'es'|'ipa';phraseEnd?:boolean;
   /** Explicit prosody language hint set by a preceding `【中文】`/`【英语】`/etc. bracket directive. */
   prosodyLangHint?: ProsodyLangHint;
   /** True when the phrase following this row ends with `?` or `？`. */
@@ -83,8 +84,10 @@ export interface ReviewTextOptions {
   jaKanji?: ReadonlyMap<string, readonly JapaneseKanjiSegment[]>;
   /** Offline Cantonese Jyutping character & polyphone lexicon from `loadCantoneseDictionary()`. */
   yueLexicon?: CantoneseLexicon;
-  /** Optional per-language personal lexicon buckets to isolate zh/en/ja/yue overrides cleanly. */
-  personalByLang?: Partial<Record<'zh' | 'en' | 'ja' | 'yue', Lexicon>>;
+  /** Offline Seoul M33 Korean pronunciation lexicon from `koreanReadingsFor()`. */
+  koLexicon?: KoreanLexicon;
+  /** Optional per-language personal lexicon buckets to isolate zh/en/ja/ko/yue overrides cleanly. */
+  personalByLang?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon>>;
 }
 
 const key=(word:string)=>word.normalize('NFC').toLowerCase().replace(/’/gu,"'").trim().replace(/\s+/gu,' ');
@@ -508,7 +511,7 @@ export function reviewText(
     return clean.at(-1);
   }
 
-  type PersonalBucketKey = 'zh' | 'en' | 'ja' | 'yue';
+  type PersonalBucketKey = 'zh' | 'en' | 'ja' | 'ko' | 'yue';
   type PhraseEntry = { parts: string[]; choices: string[] };
   const normPersonalPart = (part: string, isJa: boolean): string => {
     if (isJa) {
@@ -543,6 +546,7 @@ export function reviewText(
         zh: buildPhraseIndex(options?.personalByLang?.zh, false),
         en: buildPhraseIndex(options?.personalByLang?.en, false),
         ja: buildPhraseIndex(options?.personalByLang?.ja, true),
+        ko: buildPhraseIndex(options?.personalByLang?.ko, false),
         yue: buildPhraseIndex(options?.personalByLang?.yue, false),
       }
     : {};
@@ -610,6 +614,9 @@ export function reviewText(
         } else if (isKanaRun(word)) {
           personalEntry = findPersonalInIndex(phraseIndexByLang.ja, i, true);
           if (personalEntry) matchedBucketLang = 'ja';
+        } else if (isHangulRun(word)) {
+          personalEntry = findPersonalInIndex(phraseIndexByLang.ko, i, false);
+          if (personalEntry) matchedBucketLang = 'ko';
         } else if (/^\p{Script=Han}$/u.test(word) || word === '々') {
           if (prefersJaHanzi()) {
             personalEntry = findPersonalInIndex(phraseIndexByLang.ja, i, true);
@@ -637,18 +644,22 @@ export function reviewText(
         const matched = words.slice(i, i + personalEntry.parts.length);
         const allHan = matched.every((s) => /^\p{Script=Han}$/u.test(s));
         const allLatin = matched.every((s) => /^\p{Script=Latin}/u.test(s));
+        const allKo = matched.every((s) => isHangulRun(s));
         const allJa = matched.every((s) => isKanaRun(s) || /^\p{Script=Han}$/u.test(s) || s === '々') && matched.some((s) => isKanaRun(s));
         const language: ReadingRow['language'] =
           matchedBucketLang ??
           (allLatin
             ? 'en'
-            : allJa
-              ? 'ja'
-              : allHan
-                ? (activeLangTag === 'yue' ? 'yue' : activeLangTag === 'ja' ? 'ja' : 'zh')
-                : undefined);
+            : allKo
+              ? 'ko'
+              : allJa
+                ? 'ja'
+                : allHan
+                  ? (activeLangTag === 'yue' ? 'yue' : activeLangTag === 'ja' ? 'ja' : 'zh')
+                  : undefined);
         const joinedWord = matched.join(allHan || allJa ? '' : ' ');
         const primaryIpa = personalEntry.choices[0] ?? '';
+        const personalHint: ProsodyLangHint | undefined = language === 'ko' ? 'ko' : activeProsodyHint();
         if (language === 'en' && splitEn && primaryIpa.includes('.')) {
           const sylParts = primaryIpa.split('.').filter(Boolean);
           const labels = splitEnglishWordDisplay(joinedWord, sylParts.length);
@@ -656,22 +667,27 @@ export function reviewText(
             row(labels[sIdx] ?? joinedWord, [sIpa], 'en', { sourceWord: joinedWord, syllableIndex: sIdx, syllableCount: sylParts.length });
           });
         } else if (
-          (language === 'zh' || language === 'ja' || language === 'yue') &&
+          (language === 'zh' || language === 'ja' || language === 'ko' || language === 'yue') &&
           [...joinedWord].length > 1 &&
           /\s+/u.test(primaryIpa.trim())
         ) {
           const sylParts = primaryIpa.trim().split(/\s+/u).filter(Boolean);
-          const chars = [...joinedWord];
+          const chars = [...joinedWord.replace(/\s+/gu, '')];
           if (sylParts.length > 1) {
             sylParts.forEach((sIpa, sIdx) => {
               const label = chars.length === sylParts.length ? chars[sIdx] : joinedWord;
-              row(label, [sIpa], language, { sourceWord: joinedWord, syllableIndex: sIdx, syllableCount: sylParts.length });
+              row(label, [sIpa], language, {
+                sourceWord: joinedWord,
+                syllableIndex: sIdx,
+                syllableCount: sylParts.length,
+                ...(personalHint ? { prosodyLangHint: personalHint } : {}),
+              });
             });
           } else {
-            row(joinedWord, personalEntry.choices, language);
+            row(joinedWord, personalEntry.choices, language, personalHint ? { prosodyLangHint: personalHint } : undefined);
           }
         } else {
-          row(joinedWord, personalEntry.choices, language);
+          row(joinedWord, personalEntry.choices, language, personalHint ? { prosodyLangHint: personalHint } : undefined);
         }
         i += personalEntry.parts.length - 1;
         continue;
@@ -719,6 +735,13 @@ export function reviewText(
       }
     }
     if(isKanaRun(word)){rows.push(...reviewKana(word,kana,{singing}));continue;}
+    if (isHangulRun(word)) {
+      const koRows = reviewKoreanWord(word, { dictionary: options?.koLexicon });
+      if (koRows?.length) {
+        rows.push(...koRows);
+        continue;
+      }
+    }
     if(pauseMark.test(word)){
       const previous=rows.at(-1);
       const duration=longPause.test(word)?IPA_LONG_PAUSE_MS:180;

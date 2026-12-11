@@ -1,6 +1,6 @@
 import {
-  arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, jyutpingToNarrowIpa, loadCantoneseDictionary, loadCmu, mandarinCharacters,
-  mappingStandards, normalizeJapaneseWord, variantsFor, type MappingStandard,
+  arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, jyutpingToNarrowIpa, koreanWordInventory, loadCantoneseDictionary, loadCmu, mandarinCharacters,
+  mappingStandards, normalizeJapaneseWord, normalizeKoreanWord, variantsFor, type MappingStandard,
 } from '@vocalcut/g2p';
 import { DIALECT_PACKS } from './dialect-packs';
 import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
@@ -39,7 +39,7 @@ export interface DictionaryRow {
 }
 
 export interface BuiltinDictionary {
-  kind: 'mandarin' | 'english' | 'kana' | 'japanese' | 'cantonese';
+  kind: 'mandarin' | 'english' | 'kana' | 'japanese' | 'korean' | 'cantonese';
   standard?: MappingStandard;
 }
 
@@ -109,6 +109,14 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
     const kana = new Map(basicKanaInventory());
     return catalogue([...kana.keys()], word => ({ id: word, word, ipa: kana.get(word)! }),
       value => normalizeJapaneseWord(value) || value);
+  }
+  if (source.kind === 'korean') {
+    const korean = await koreanWordInventory();
+    return catalogue(korean.words, word => {
+      const entry = korean.lookup(word);
+      const variants = entry?.readings.filter(Boolean) ?? [];
+      return variants.length ? { id: word, word, ipa: variants[0], variants } : undefined;
+    }, value => normalizeKoreanWord(value) || value.normalize('NFC').trim());
   }
   const japanese = await japaneseWordInventory();
   return catalogue(japanese.words, word => {
@@ -230,6 +238,7 @@ export function builtInReadingScope(source: BuiltinDictionary, index: number, co
   const language: LexiconLang =
     source.kind === 'mandarin' ? 'zh'
     : source.kind === 'english' ? 'en'
+    : source.kind === 'korean' ? 'ko'
     : source.kind === 'cantonese' ? 'yue'
     : 'ja';
   const indexed = count > 1 && language !== 'zh' && language !== 'yue';
@@ -241,6 +250,13 @@ export function effectiveBuiltinRow(row: DictionaryRow, source: BuiltinDictionar
     const wholeYue = book.entries[userLexiconEntryKey(row.word, 'yue')];
     const ipa = wholeYue?.ipaJoined || row.ipa;
     return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+  }
+  if (source.kind === 'korean') {
+    const wholeKorean = book.entries[userLexiconEntryKey(row.word, 'ko')];
+    if (wholeKorean?.ipaJoined) {
+      const ipa = wholeKorean.ipaJoined;
+      return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+    }
   }
   const wholeEnglish = source.kind === 'english' ? book.entries[userLexiconEntryKey(row.word, 'en')] : undefined;
   if (wholeEnglish?.ipaJoined) {

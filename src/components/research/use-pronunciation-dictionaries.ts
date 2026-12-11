@@ -5,6 +5,7 @@ import { deleteDialect, savedDialects, saveDialect, type SavedDialect } from '@/
 import {
   addDictionaryAlias,
   BUILTIN_FULL_CANTONESE_ID,
+  BUILTIN_KOREAN_ID,
   findAliasOwner,
   getDictionaryCustomAliases,
   getLanguageRouteAliases,
@@ -73,6 +74,7 @@ const builtinSources: DictionarySource[] = [
   { id: 'english', name: '英语 · CMUdict', kind: 'english', builtin: { kind: 'english' } },
   { id: 'kana', name: '日语 · 标准假名', kind: 'kana', builtin: { kind: 'kana' } },
   { id: 'japanese', name: '日语 · MFA 词典', kind: 'japanese', builtin: { kind: 'japanese' } },
+  { id: BUILTIN_KOREAN_ID, name: '韩语 · MFA 严式词典', kind: 'korean', builtin: { kind: 'korean' } },
   { id: BUILTIN_FULL_CANTONESE_ID, name: '粤语 · 完整粤拼词典', kind: 'cantonese', builtin: { kind: 'cantonese' } },
 ];
 const defaultBuiltinSources = builtinSources;
@@ -532,6 +534,9 @@ export function usePronunciationDictionaries() {
         }
         if (dictionaryPrefs.value.jaDictionaryId === request.id) {
           prefsPatch.jaDictionaryId = 'japanese';
+        }
+        if (dictionaryPrefs.value.koDictionaryId === request.id) {
+          prefsPatch.koDictionaryId = BUILTIN_KOREAN_ID;
         }
         if (dictionaryPrefs.value.yueDictionaryId === request.id) {
           prefsPatch.yueDictionaryId = '';

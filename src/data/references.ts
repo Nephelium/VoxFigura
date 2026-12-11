@@ -1154,6 +1154,23 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "citation": "The Unicode Consortium. Unicode Character Database — Unihan Database (Unihan_Readings kCantonese & Unihan_Variants)[DS/OL]. 1991–2026. https://www.unicode.org/Public/UCD/latest/ucd/Unihan.zip.",
     "reference_note": "结合 Unihan kCantonese 与 kTraditionalVariant/kSimplifiedVariant 补全简繁体全字符集粤语读音（共 32,694 汉字，打包压缩后共 453 KB），完整 Unicode License V3 版权与许可文本随包附于 public/licenses/unicode-license-v3.txt。"
   },
+  {
+    "id": "DATA-KOREAN-MFA",
+    "title": "Korean MFA dictionary v2.0.0a (Seoul Core 1.0.0 严式口径版)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 72,
+    "acknowledgement_group": "software",
+    "authors": "Michael McAuliffe and Morgan Sonderegger；Montreal Forced Aligner（音变规则参考 Kyubyong/g2pK）",
+    "license": "CC BY 4.0",
+    "urls": {
+      "model_card": "https://mfa-models.readthedocs.io/en/latest/dictionary/Korean/Korean%20MFA%20dictionary%20v2_0_0a.html",
+      "release": "https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-korean_mfa-v2.0.0a",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/korean-mfa-cc-by-4.0.txt`
+    },
+    "citation": "MCAULIFFE M, SONDEREGGER M. Korean MFA dictionary v2.0.0a[DS/OL]. 2022. https://mfa-models.readthedocs.io/en/latest/dictionary/Korean/Korean%20MFA%20dictionary%20v2_0_0a.html.",
+    "reference_note": "由该版本提取纯谚文词条与高精度词汇化紧音/添音信号，修复上游塞音后假送气与广义记号，按韩国标准发音法与 VoxFigura Core 1.0.0 Seoul Corpus 严式记音规则统一转为音节对齐严式 IPA 并压缩为 16 个分片（共 55,260 词条 / 420 KB）；源摘要、SHA-256 与分片校验见 public/vocal-tract/assets/ko-mfa-v2/manifest.json。"
+  },
   ...additionalReferences,
   ...editionReferences,
 ].sort((a, b) => (b.importance ?? 0) - (a.importance ?? 0));

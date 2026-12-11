@@ -267,7 +267,7 @@ export function tokens(
       } else {
         normalizedRuns.push({ run: hanParen[1], hadSpaceBefore });
         const rest = run.slice(hanParen[1].length);
-        const sub = rest.match(/\p{Script=Han}|\d+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu) ?? [];
+        const sub = rest.match(/\p{Script=Han}|\d+|[\uac00-\ud7a3]+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu) ?? [];
         for (const s of sub) normalizedRuns.push({ run: s, hadSpaceBefore: false });
       }
     } else {
@@ -303,6 +303,7 @@ export function tokens(
     if (
       /^\p{Script=Han}$/u.test(run) ||
       /^\p{Script=Han}\([^()]+\)$/u.test(run) ||
+      /^[\uac00-\ud7a3]+$/u.test(run) ||
       /^\d+$/u.test(run) ||
       pauseMark.test(run)
     ) {
@@ -324,10 +325,10 @@ export function tokens(
       out.push(...splitIpaSpanTokens(run, options));
       continue;
     }
-    // Split plain text run into standard words, numbers, and punctuation
+    // Split plain text run into standard words, Hangul runs, numbers, and punctuation
     const sub =
       run.match(
-        /\d+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu,
+        /\d+|[\uac00-\ud7a3]+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu,
       ) ?? [];
     out.push(...sub);
   }

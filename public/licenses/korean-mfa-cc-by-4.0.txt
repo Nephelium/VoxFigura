@@ -1,0 +1,28 @@
+Korean MFA Dictionary v2.0.0a (Seoul M33 Strict Narrow-IPA Edition) — CC BY 4.0 Attribution Notice
+
+Upstream Project: Montreal Forced Aligner Models (https://github.com/MontrealCorpusTools/mfa-models)
+Upstream Source: Michael McAuliffe and Morgan Sonderegger, Korean MFA dictionary v2.0.0a
+Upstream Release: https://github.com/MontrealCorpusTools/mfa-models/releases/tag/dictionary-korean_mfa-v2.0.0a
+Upstream File SHA-256: 87a47af163535d3430792a4fcaa4c74404e2cd25c80e565409115357d5f387da
+
+License: Creative Commons Attribution 4.0 International (CC BY 4.0)
+Full License Text: https://creativecommons.org/licenses/by/4.0/legalcode
+
+Summary of Terms:
+You are free to Share (copy and redistribute the material in any medium or format) and Adapt
+(remix, transform, and build upon the material) for any purpose, even commercially, under the
+following terms:
+  - Attribution: You must give appropriate credit, provide a link to the license, and indicate
+    if changes were made.
+  - No additional restrictions: You may not apply legal terms or technological measures that
+    legally restrict others from doing anything the license permits.
+
+Modifications made for VoxFigura:
+  - Filtered pure-Hangul headwords (55,155 upstream headwords + 105 core everyday Hangul entries,
+    total 55,260 headwords) and extracted upstream lexical tensification / n-insertion signals.
+  - Repaired upstream post-obstruent aspiration artifacts and converted every entry into
+    syllable-aligned Seoul Corpus M33 strict narrow IPA (43 phones verified against the
+    VoxFigura M33 252-vocab strict narrow-IPA contract) following the Korean Standard
+    Pronunciation Regulations (표준발음법) and Kyubyong/g2pK phonological rules (Apache-2.0).
+  - Packaged into 16 gzipped TSV shards under public/vocal-tract/assets/ko-mfa-v2/ with
+    per-shard SHA-256 verification in manifest.json.

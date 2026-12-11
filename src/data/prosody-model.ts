@@ -265,7 +265,7 @@ export async function predictSpeechProsody(
 
 export interface MixedProsodyRowInput {
   word: string;
-  language?: 'zh' | 'en' | 'ja' | 'ipa';
+  language?: 'zh' | 'en' | 'ja' | 'ko' | 'ipa';
   ipaPhones?: readonly string[];
   ipaTone?: string;
   /** Tone / stress conditioning string for text rows (`zh` Chao digits, `en` '1'|'2'|'0', `ja` 'L'|'H'|'H↘'). */
@@ -318,7 +318,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     const ipaSyllables: IpaProsodySyllableInput[] = [];
     let allTextRowsHavePhones = kind === 'text';
     let hasExplicitLangHint = false;
-    let prevLang: 'zh' | 'en' | 'ja' | 'ipa' | undefined;
+    let prevLang: 'zh' | 'en' | 'ja' | 'ko' | 'ipa' | undefined;
     for (let i = runStart; i < endIndex; i++) {
       const row = rows[i];
       if (kind === 'ipa' || kind === 'ipa-timing') {
@@ -351,7 +351,8 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
         }
         continue;
       }
-      const lang: 'zh' | 'en' | 'ja' = row.language === 'en' ? 'en' : row.language === 'ja' ? 'ja' : 'zh';
+      const lang: 'zh' | 'en' | 'ja' | 'ko' =
+        row.language === 'en' ? 'en' : row.language === 'ja' ? 'ja' : row.language === 'ko' ? 'ko' : 'zh';
       const cleanPhones = (row.ipaPhones ?? [])
         .map((p) => p.replace(/[\[\]\s]+/gu, '').trim())
         .filter(Boolean);
@@ -396,7 +397,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
         if (token) {
           const prevPart = parts[parts.length - 1];
           const afterZhPunct = prevPart === '，' || prevPart === '。';
-          if (parts.length > 0 && !afterZhPunct && (lang === 'en' || prevLang === 'en')) {
+          if (parts.length > 0 && !afterZhPunct && (lang === 'en' || prevLang === 'en' || lang === 'ko' || prevLang === 'ko')) {
             parts.push(' ');
           }
           parts.push(token);
@@ -409,7 +410,8 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
         typeof row.syllableCount !== 'number' ||
         row.syllableIndex + 1 >= row.syllableCount;
       if (isLastInWord && i + 1 < endIndex && !row.linkedToNext && (row.phraseEnd || row.pause >= 160)) {
-        parts.push(row.endsWithQuestion ? (lang === 'en' ? '? ' : '？') : row.pause >= 300 ? (lang === 'en' ? '. ' : '。') : (lang === 'en' ? ', ' : '，'));
+        const useAsciiPunct = lang === 'en' || lang === 'ko';
+        parts.push(row.endsWithQuestion ? (useAsciiPunct ? '? ' : '？') : row.pause >= 300 ? (useAsciiPunct ? '. ' : '。') : (useAsciiPunct ? ', ' : '，'));
         prevLang = undefined;
       }
     }
@@ -440,7 +442,7 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
       activeKind === 'text' ||
       (rows[i + 1]?.eligible &&
         (rows[i + 1].groupKey ?? '') === (row.groupKey ?? '') &&
-        (rows[i + 1].language === 'zh' || rows[i + 1].language === 'en' || rows[i + 1].language === 'ja'));
+        (rows[i + 1].language === 'zh' || rows[i + 1].language === 'en' || rows[i + 1].language === 'ja' || rows[i + 1].language === 'ko'));
     const canEmbedIpaInTextRun =
       row.eligible &&
       row.language === 'ipa' &&
@@ -452,7 +454,9 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
     const isEligibleText =
       canEmbedIpaInTextRun ||
       (row.eligible &&
-        (row.language === 'zh' || row.language === 'en' || (row.language === 'ja' && Boolean(row.ipaPhones?.length))));
+        (row.language === 'zh' ||
+          row.language === 'en' ||
+          ((row.language === 'ja' || row.language === 'ko') && Boolean(row.ipaPhones?.length))));
     if (!isEligibleText && !isEligibleIpa) {
       flush(i);
       continue;

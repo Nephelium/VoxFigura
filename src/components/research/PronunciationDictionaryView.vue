@@ -43,7 +43,7 @@ const batchMode = computed(() => changeScope.value === 'batch');
 const targetName = computed(() => source.value.builtin ? currentPersonal.value.name : source.value.name);
 const sourceLabel = computed(() => ({
   personal: '个人', dialect: '自建方言', preset: '内置方言', mandarin: '普通话转写',
-  english: '英语', kana: '假名', japanese: '日语', cantonese: '粤语',
+  english: '英语', kana: '假名', japanese: '日语', korean: '韩语', cantonese: '粤语',
 })[source.value.kind]);
 const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: string }>(() => {
   const k = source.value.kind;
@@ -68,6 +68,13 @@ const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: st
       title: '纯文本走 Text2Prosody-Lite 东京重音；局部改音标时保留韵律骨架并替换改后音素',
     };
   }
+  if (k === 'korean') {
+    return {
+      label: '神经韵律 + 首尔严式',
+      highlight: true,
+      title: '采用与 Core 1.0.0 训练流形一致的首尔韩语严式 IPA（43 音素），纯文本走 Text2Prosody-Lite 韩语神经韵律',
+    };
+  }
   if (k === 'mandarin' || k === 'english') {
     return {
       label: '神经韵律 + 词典',
@@ -78,7 +85,7 @@ const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: st
   return {
     label: '按词条语种生效',
     highlight: false,
-    title: '普通话/英语/日语保留神经韵律仅替换改后音素；粤语/方言/已存试听曲线按规则合成',
+    title: '普通话/英语/日语/韩语保留神经韵律仅替换改后音素；粤语/方言/已存试听曲线按规则合成',
   };
 });
 
@@ -91,10 +98,11 @@ const variantOptions = computed<ReadonlyArray<SelectOption<string>>>(() =>
   (draft.value?.row?.variants ?? []).map(variant => ({ value: variant, label: variant })),
 );
 
-const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'yue' | 'ipa'>> = [
+const langOptions: ReadonlyArray<SelectOption<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ipa'>> = [
   { value: 'zh', label: '普通话' },
   { value: 'en', label: '英语' },
   { value: 'ja', label: '日语' },
+  { value: 'ko', label: '韩语' },
   { value: 'yue', label: '粤语' },
   { value: 'ipa', label: '直接 IPA' },
 ];

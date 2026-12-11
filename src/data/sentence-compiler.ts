@@ -39,7 +39,7 @@ function shouldSplitAsciiDot(text: string, dotIndex: number, fragmentSoFar: stri
 
   // Embedded dot directly inside identifier, initialism, or bare IPA syllable boundary
   // (e.g. `U.S.A.`, `foo.bar`, `pʰa.ɕi`, `ˈnɔ.ˈməl`, `a.ə`) -> keep in the same sentence (0 ms syllable break).
-  if (!/\p{Script=Han}/u.test(next) && /[\p{L}\p{N}\p{M}ˈˌʰʱʷʲˠˤ˞̚ʼⁿˡ]/u.test(next)) return false;
+  if (!/(?:\p{Script=Han}|[\uac00-\ud7a3])/u.test(next) && /[\p{L}\p{N}\p{M}ˈˌʰʱʷʲˠˤ˞̚ʼⁿˡ]/u.test(next)) return false;
 
   // Ellipsis `...` at top level acts as a real pause boundary.
   if (next === '.' || prev === '.') return true;
@@ -201,9 +201,11 @@ export function classifySentenceLanguage(sentence: string): SentenceLanguage {
   }
 
   const hasKana = /[\p{Script=Hiragana}\p{Script=Katakana}]/u.test(cleaned);
+  const hasHangul = /[\uac00-\ud7a3]/u.test(cleaned);
   const hasHan = /\p{Script=Han}/u.test(cleaned);
   const hasLatin = /\p{Script=Latin}/u.test(cleaned);
 
+  if (hasHangul) return 'rule';
   if (hasKana && !hasLatin) return 'ja';
   if (hasHan && !hasKana && !hasLatin) return 'zh';
   if (hasLatin && !hasHan && !hasKana) return 'en';

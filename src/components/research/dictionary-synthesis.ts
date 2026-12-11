@@ -81,6 +81,7 @@ export function clipLangForDictionarySource(
 ): 'cmn' | 'en' | 'ja' | 'ipa' {
   const g = guessProsodyLangForSource(sourceKind, entryLang);
   if (g === 'zh') return 'cmn';
+  if (g === 'ko') return 'ipa';
   return g;
 }
 
@@ -1046,11 +1047,12 @@ export function compileDialectTextFragment(
 function guessProsodyLangForSource(
   sourceKind: ManagedDictionaryKind,
   entryLang?: LexiconLang,
-): 'zh' | 'en' | 'ja' | 'ipa' {
-  if (entryLang === 'zh' || entryLang === 'en' || entryLang === 'ja') return entryLang;
+): 'zh' | 'en' | 'ja' | 'ko' | 'ipa' {
+  if (entryLang === 'zh' || entryLang === 'en' || entryLang === 'ja' || entryLang === 'ko') return entryLang;
   if (sourceKind === 'mandarin') return 'zh';
   if (sourceKind === 'english') return 'en';
   if (sourceKind === 'kana' || sourceKind === 'japanese') return 'ja';
+  if (sourceKind === 'korean') return 'ko';
   return 'ipa';
 }
 
@@ -1278,6 +1280,7 @@ export async function buildDictionaryEntryCompiledData(params: {
     const singleEntry = units.length === 1 ? entry : undefined;
     const isCohesiveEnglishWord = lang === 'en' && units.length === 1 && item.phones.length >= 2;
     const isJapaneseFlowMora = lang === 'ja' && mode === 'flow' && units.length > 1;
+    const isKoreanFlowSyllable = lang === 'ko' && mode === 'flow';
     const rawJaFlowMs =
       predictedDurMs.get(idx) ??
       Math.round(jaFlowMoraMs * (item.supraseg.durationScale || 1));
@@ -1290,7 +1293,7 @@ export async function buildDictionaryEntryCompiledData(params: {
       : rawJaFlowMs;
     const durMs = singleEntry?.preferredDurationMs
       ? Math.max(55, Math.round(singleEntry.preferredDurationMs * rateScale))
-      : isCohesiveEnglishWord
+      : isCohesiveEnglishWord || isKoreanFlowSyllable
         ? Math.max(55, Math.round(predictedDurMs.get(idx) ?? naturalWeightsMs[idx]))
         : isJapaneseFlowMora
           ? Math.max(55, Math.round(clampedJaFlowMs))

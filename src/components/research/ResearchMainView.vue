@@ -60,9 +60,10 @@ import {
   analyzeJapaneseAccent,
   extractLastLanguageBracketTag,
   japaneseKanjiReadingsFor,
+  koreanReadingsFor,
   loadCantoneseDictionary,
   loadCmu,
-  reviewText, japaneseReadingsFor, type BracketLanguageTag, type CantoneseLexicon, type KanaLexicon,
+  reviewText, japaneseReadingsFor, type BracketLanguageTag, type CantoneseLexicon, type KanaLexicon, type KoreanLexicon,
   mappingStandards,
   type Lexicon,
   type MappingStandard,
@@ -195,6 +196,7 @@ import { coreDialect, planDialect, savedDialects, tokenizeDialect, toneDigits } 
 import { DIALECT_PACKS } from '@/data/dialect-packs';
 import {
   BUILTIN_FULL_CANTONESE_ID,
+  BUILTIN_KOREAN_ID,
   directiveToBracketLanguageTag,
   findManagedDictionary,
   getDictionaryCustomAliases,
@@ -348,6 +350,11 @@ const jaDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: 'kana:only', label: '仅使用内置日语 · 标准假名' },
   ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人字典优先 · ${book.name}` })),
 ]);
+const koDictionaryOptions = computed<SelectOption<string>[]>(() => [
+  { value: `${BUILTIN_KOREAN_ID}:personal`, label: '韩语 · MFA 严式词典 + 个人词典优先' },
+  { value: `${BUILTIN_KOREAN_ID}:only`, label: '仅使用内置韩语 · MFA 严式词典' },
+  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人字典优先 · ${book.name}` })),
+]);
 const yueDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: BUILTIN_FULL_CANTONESE_ID, label: '粤语 · 完整粤拼词典' },
   { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` },
@@ -398,6 +405,7 @@ const activeDictButtonTitle = computed(() => {
     `普通话：${routedLanguageDictionaryName('zh')}`,
     `英语：${routedLanguageDictionaryName('en')}`,
     `日语：${routedLanguageDictionaryName('ja')}`,
+    `韩语：${routedLanguageDictionaryName('ko')}`,
     `粤语：${routedLanguageDictionaryName('yue')}`,
   ];
   if (selectedDictionary.value) parts.unshift(`全局方言：${selectedDictionary.value.name}`);
@@ -414,6 +422,13 @@ const jaDictionarySelectValue = computed(() => {
   const id = routedLanguageDictionaryId('ja');
   if (id === 'kana') return dictionaryPrefs.value.jaMode === 'standard-only' ? 'kana:only' : 'kana:personal';
   if (id === 'japanese') return dictionaryPrefs.value.jaMode === 'standard-only' ? 'japanese:only' : 'japanese:personal';
+  return `book:${id}`;
+});
+const koDictionarySelectValue = computed(() => {
+  const id = routedLanguageDictionaryId('ko');
+  if (id === BUILTIN_KOREAN_ID) {
+    return dictionaryPrefs.value.koMode === 'standard-only' ? `${BUILTIN_KOREAN_ID}:only` : `${BUILTIN_KOREAN_ID}:personal`;
+  }
   return `book:${id}`;
 });
 const yueDictionarySelectValue = computed(() => routedLanguageDictionaryId('yue'));
@@ -449,6 +464,16 @@ function selectJaDictionary(val: string): void {
     updateDictionaryPrefs({ jaDictionaryId: 'kana', jaMode: 'standard-personal' });
   } else if (val.startsWith('book:')) {
     updateDictionaryPrefs({ jaDictionaryId: val.slice(5), jaMode: 'standard-personal' });
+  }
+  runG2pReview();
+}
+function selectKoDictionary(val: string): void {
+  if (val === `${BUILTIN_KOREAN_ID}:only`) {
+    updateDictionaryPrefs({ koDictionaryId: BUILTIN_KOREAN_ID, koMode: 'standard-only' });
+  } else if (val === `${BUILTIN_KOREAN_ID}:personal`) {
+    updateDictionaryPrefs({ koDictionaryId: BUILTIN_KOREAN_ID, koMode: 'standard-personal' });
+  } else if (val.startsWith('book:')) {
+    updateDictionaryPrefs({ koDictionaryId: val.slice(5), koMode: 'standard-personal' });
   }
   runG2pReview();
 }
@@ -676,6 +701,7 @@ async function copyDraftNotation() {
       const personalByLang = buildLanguageRoutedPersonalMaps(zh);
       const cmu = cmuLexicon.value.size ? cmuLexicon.value : await loadCmu();
       const kana = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(parsed.plainText) ? await japaneseReadingsFor(parsed.plainText) : undefined;
+      const koLex = /[\uac00-\ud7a3]/u.test(parsed.plainText) ? await koreanReadingsFor(parsed.plainText) : undefined;
       groups = [];
       for (const chunk of voqsReadingChunks(parsed)) {
         const isJapanese = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(chunk.text) && /\p{Script=Han}/u.test(chunk.text);
@@ -684,6 +710,7 @@ async function copyDraftNotation() {
           continuesSentence: chunk.continuesSentence,
           primaryLang: kanji?.size ? 'ja' : undefined,
           jaKanji: kanji,
+          koLexicon: koLex,
           personalByLang,
         });
         for (const row of rows.filter(item => item.word.trim())) {
@@ -1046,12 +1073,26 @@ watch([quickSelectedKey, catalogQuickIpa], ([key, options]) => {
 // ===== G2P Review & Full-Grammar Compile into Timeline (T-43..T-48, T-33) =====
 let kanaWords: KanaLexicon | undefined;
 let kanaText = '';
+let koWords: KoreanLexicon | undefined;
+let koText = '';
+async function ensureKoLexicon(plain: string): Promise<KoreanLexicon | undefined> {
+  if (!/[\uac00-\ud7a3]/u.test(plain)) return undefined;
+  if (koText === plain && koWords) return koWords;
+  try {
+    const lex = await koreanReadingsFor(plain);
+    koText = plain;
+    koWords = lex;
+    return lex;
+  } catch {
+    return undefined;
+  }
+}
 function buildLanguageRoutedPersonalMaps(
   activeZhStd: MappingStandard,
   overrideBookId?: string,
-  overrideLang?: 'zh' | 'en' | 'ja' | 'yue',
-): Record<'zh' | 'en' | 'ja' | 'yue', Lexicon> {
-  const resolvedBookIdFor = (lang: 'zh' | 'en' | 'ja' | 'yue'): { bookId?: string; bypass: boolean } => {
+  overrideLang?: 'zh' | 'en' | 'ja' | 'ko' | 'yue',
+): Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon> {
+  const resolvedBookIdFor = (lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue'): { bookId?: string; bypass: boolean } => {
     if (overrideBookId && (!overrideLang || overrideLang === lang)) {
       return { bookId: overrideBookId, bypass: true };
     }
@@ -1062,7 +1103,7 @@ function buildLanguageRoutedPersonalMaps(
     }
     return { bookId: undefined, bypass: false };
   };
-  const buildBucket = (lang: 'zh' | 'en' | 'ja' | 'yue'): Lexicon => {
+  const buildBucket = (lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue'): Lexicon => {
     const { bookId, bypass } = resolvedBookIdFor(lang);
     return buildPersonalG2pMap(activeZhStd, bookId, bypass, new Set([lang]));
   };
@@ -1070,6 +1111,7 @@ function buildLanguageRoutedPersonalMaps(
     zh: buildBucket('zh'),
     en: buildBucket('en'),
     ja: buildBucket('ja'),
+    ko: buildBucket('ko'),
     yue: buildBucket('yue'),
   };
 }
@@ -1080,7 +1122,7 @@ function lookupWholeWordEntryForReading(
   bypassGate = false,
 ): ReturnType<typeof lookupUserLexiconEntry> {
   if (!row.sourceWord || row.syllableIndex === undefined) return undefined;
-  const lang = row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'yue'
+  const lang = row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'ko' || row.language === 'yue'
     ? row.language
     : undefined;
   if (!lang) return undefined;
@@ -1097,6 +1139,7 @@ function runG2pReview(): void {
   try {
     const { plainText } = parseVoqsScopedText(g2pText.value);
     reviewRows.value = reviewText(plainText, activeZhStd, cmuLexicon.value, new Map(), kanaText === plainText ? kanaWords : undefined, {
+      koLexicon: koText === plainText ? koWords : undefined,
       personalByLang,
     });
   } catch { reviewRows.value = []; }
@@ -1270,7 +1313,7 @@ function sentenceHasUserOverrideConflict(
   sentenceText: string,
   sentenceLang: SentenceLanguage,
   activeZhStd: MappingStandard,
-  personalByLang: Record<'zh' | 'en' | 'ja' | 'yue', Lexicon>,
+  personalByLang: Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon>,
   activeKana?: KanaLexicon,
 ): boolean {
   if (sentenceLang === 'zh' && resolveDialectProfileById(routedLanguageDictionaryId('zh'))) return true;
@@ -1409,6 +1452,8 @@ async function compileDirectiveAwareSentence(
   const defaultEnPersonalBookId = findManagedDictionary(defaultEnDictId)?.kind === 'personal' ? defaultEnDictId : undefined;
   const defaultJaDictId = routedLanguageDictionaryId('ja');
   const defaultJaPersonalBookId = findManagedDictionary(defaultJaDictId)?.kind === 'personal' ? defaultJaDictId : undefined;
+  const defaultKoDictId = routedLanguageDictionaryId('ko');
+  const defaultKoPersonalBookId = findManagedDictionary(defaultKoDictId)?.kind === 'personal' ? defaultKoDictId : undefined;
   const defaultYueDictId = routedLanguageDictionaryId('yue');
   const defaultYuePersonalBookId = findManagedDictionary(defaultYueDictId)?.kind === 'personal' ? defaultYueDictId : undefined;
 
@@ -1458,9 +1503,11 @@ async function compileDirectiveAwareSentence(
             ? defaultEnPersonalBookId
             : dir?.routedLang === 'ja'
               ? defaultJaPersonalBookId
-              : dir?.routedLang === 'yue'
-                ? defaultYuePersonalBookId
-                : undefined;
+              : dir?.routedLang === 'ko'
+                ? defaultKoPersonalBookId
+                : dir?.routedLang === 'yue'
+                  ? defaultYuePersonalBookId
+                  : undefined;
     const segBypassPrefGate = Boolean(segPersonalBookId);
     const segBracketLang = directiveToBracketLanguageTag(dir);
     const segPlainText = parseVoqsScopedText(seg.text).plainText;
@@ -1518,6 +1565,9 @@ async function compileDirectiveAwareSentence(
       dir?.routedLang === 'yue' ||
       segBracketLang === 'yue';
     const segYueLex = needsCantoneseLex ? await ensureYueLexicon() : undefined;
+    const segKoLex = /[\uac00-\ud7a3]/u.test(segPlainText)
+      ? (opts.koLexicon ?? (await ensureKoLexicon(segPlainText)))
+      : undefined;
     const useJaMfa =
       targetDictId === 'kana'
         ? false
@@ -1535,6 +1585,7 @@ async function compileDirectiveAwareSentence(
       activeZhStd: segMandarinStd,
       personalByLang: segPersonalByLang,
       activeKana: useJaMfa ? opts.activeKana : undefined,
+      koLexicon: segKoLex,
       initialBracketLang: segBracketLang,
       preferredPersonalBookId: segPersonalBookId,
       bypassPersonalPrefGate: segBypassPrefGate,
@@ -1543,6 +1594,7 @@ async function compileDirectiveAwareSentence(
         zh: defaultZhPersonalBookId,
         en: defaultEnPersonalBookId,
         ja: defaultJaPersonalBookId,
+        ko: defaultKoPersonalBookId,
         yue: defaultYuePersonalBookId,
       },
     });
@@ -1616,7 +1668,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
 
     const sentences = splitTextIntoSentences(text);
     if (sentences.length === 0) {
-      store.pushToast('请输入需要编译的中/英/日、[IPA] 或 {VoQS} 文本', 'warning');
+      store.pushToast('请输入需要编译的中/英/日/韩、[IPA] 或 {VoQS} 文本', 'warning');
       return;
     }
 
@@ -1634,6 +1686,11 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
       kanaWords = lexicon;
     }
     const activeKana = jaUsesMfa && kanaText === plainAll ? kanaWords : undefined;
+    let activeKo: KoreanLexicon | undefined;
+    if (/[\uac00-\ud7a3]/u.test(plainAll)) {
+      activeKo = await ensureKoLexicon(plainAll);
+      if (!stillCurrent()) return;
+    }
     runG2pReview();
 
     const rateScale = speechDurationScale[rate];
@@ -1766,6 +1823,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
           activeZhStd,
           personalByLang,
           activeKana,
+          koLexicon: activeKo,
           speaker,
           rateScale,
           fRef,
@@ -1834,7 +1892,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     });
 
     if (mergedOrder.length === 0) {
-      store.pushToast('请输入需要编译的中/英/日、[IPA] 或 {VoQS} 文本', 'warning');
+      store.pushToast('请输入需要编译的中/英/日/韩、[IPA] 或 {VoQS} 文本', 'warning');
       return;
     }
 
@@ -1987,8 +2045,9 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
   const personalByLang = buildLanguageRoutedPersonalMaps(activeZhStd);
   const plainAll = parseVoqsScopedText(g2pText.value.trim()).plainText;
   const activeKana = kanaText === plainAll ? kanaWords : undefined;
+  const activeKo = koText === plainAll ? koWords : undefined;
   const personalBookForLang = (lang: ReadingRow['language']): string | undefined => {
-    if (lang !== 'zh' && lang !== 'en' && lang !== 'ja' && lang !== 'yue') return undefined;
+    if (lang !== 'zh' && lang !== 'en' && lang !== 'ja' && lang !== 'ko' && lang !== 'yue') return undefined;
     const id = routedLanguageDictionaryId(lang);
     return findManagedDictionary(id)?.kind === 'personal' ? id : undefined;
   };
@@ -1998,7 +2057,7 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
 
   const splitRows = (
     sourceText !== undefined
-      ? reviewText(sourceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, { personalByLang })
+      ? reviewText(sourceText, activeZhStd, cmuLexicon.value, new Map(), activeKana, { koLexicon: activeKo, personalByLang })
       : (runG2pReview(), reviewRows.value)
   ).filter((row) => !!row.word.trim());
 
@@ -2012,7 +2071,7 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
       cmuLexicon.value,
       new Map(),
       activeKana,
-      { splitEnglishSyllables: false, personalByLang },
+      { splitEnglishSyllables: false, koLexicon: activeKo, personalByLang },
     ).filter((row) => !!row.word.trim());
     if (rowsMatchSyllables(unsplitRows)) {
       readings = unsplitRows;
@@ -2239,8 +2298,9 @@ function completeTextCompile(
 
 interface CompileRuleSentenceOptions {
   activeZhStd: MappingStandard;
-  personalByLang: Record<'zh' | 'en' | 'ja' | 'yue', Lexicon>;
+  personalByLang: Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon>;
   activeKana?: KanaLexicon;
+  koLexicon?: KoreanLexicon;
   speaker: string;
   rateScale: number;
   fRef: number;
@@ -2252,7 +2312,7 @@ interface CompileRuleSentenceOptions {
   preferredPersonalBookId?: string;
   bypassPersonalPrefGate?: boolean;
   yueLexicon?: CantoneseLexicon;
-  languagePersonalBooks?: Partial<Record<'zh' | 'en' | 'ja' | 'yue', string>>;
+  languagePersonalBooks?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', string>>;
 }
 
 async function compileRuleSentence(
@@ -2315,6 +2375,7 @@ async function compileRuleSentence(
           primaryLang: hasBracketJa || chunkJaKanji?.size ? 'ja' : undefined,
           jaKanji: chunkJaKanji,
           yueLexicon: opts.yueLexicon,
+          koLexicon: opts.koLexicon,
           initialLanguageTag: activeBracketLang,
           personalByLang: opts.personalByLang,
         },
@@ -2491,8 +2552,8 @@ async function compileRuleSentence(
     }
   }
 
-  const speechLangOf = (lang: ReadingRow['language']): 'zh' | 'en' | 'ja' | 'ipa' | undefined =>
-    lang === 'zh' || lang === 'en' || lang === 'ja' || lang === 'ipa' ? lang : (lang ? 'ipa' : undefined);
+  const speechLangOf = (lang: ReadingRow['language']): 'zh' | 'en' | 'ja' | 'ko' | 'ipa' | undefined =>
+    lang === 'zh' || lang === 'en' || lang === 'ja' || lang === 'ko' || lang === 'ipa' ? lang : (lang ? 'ipa' : undefined);
   const naturalDurationWeightsMs = speechRows.map(({ row, supraseg, phonemes }, idx) => {
     const yueOver = yueSandhiOverrides.get(idx);
     const yueCheckedMul = row.language === 'yue' && (yueOver?.checked || supraseg.checked) ? 0.55 : 1;
@@ -2539,7 +2600,7 @@ async function compileRuleSentence(
       if (contiguousGroup) {
         const langBookId =
           opts.preferredPersonalBookId ??
-          (row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'yue'
+          (row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'ko' || row.language === 'yue'
             ? opts.languagePersonalBooks?.[row.language]
             : undefined);
         const bypassGate = Boolean(opts.bypassPersonalPrefGate || langBookId);
@@ -2559,6 +2620,7 @@ async function compileRuleSentence(
       cmuLexicon.value,
       new Map(),
       opts.activeKana,
+      { koLexicon: opts.koLexicon },
     ).filter((r) => r.word.trim().length > 0);
     const runs = extractMixedProsodyRuns(
       speechRows.map(({ row, jaTone, voqsState, userEntry, supraseg, phonemes }, rowIdx) => {
@@ -2613,7 +2675,7 @@ async function compileRuleSentence(
           phraseEnd: row.phraseEnd,
           linkedToNext: row.linkedToNext,
           eligible:
-            (lang === 'zh' || lang === 'en' || lang === 'ja' || lang === 'ipa') &&
+            (lang === 'zh' || lang === 'en' || lang === 'ja' || lang === 'ko' || lang === 'ipa') &&
             !hasExplicitToneConflict &&
             canPredict,
           groupKey: voqsState ? `${voqsState.phonation?.symbol ?? ''}:${voqsState.larynxHeightCm ?? ''}` : 'plain',
@@ -2625,9 +2687,11 @@ async function compileRuleSentence(
         runs.map((run) => {
           if (run.ipaSyllables?.length) {
             const uniqueHints = new Set(
-              run.ipaSyllables.map((s) => s.lang_hint).filter((h): h is 'zh' | 'en' | 'ja' | 'ipa' => Boolean(h)),
+              run.ipaSyllables
+                .map((s) => s.lang_hint)
+                .filter((h): h is 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa' => Boolean(h)),
             );
-            const reqLang: 'auto' | 'zh' | 'en' | 'ja' | 'ipa' =
+            const reqLang: 'auto' | 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa' =
               uniqueHints.size === 1 ? [...uniqueHints][0] : 'auto';
             return predictSpeechProsody(run.text, opts.speaker, opts.rateScale, reqLang, undefined, {
               ipaSyllables: run.ipaSyllables,
@@ -4209,6 +4273,7 @@ const speechLexiconReadings = computed(() => {
     return voqsReadingChunks(parsed).flatMap(chunk => reviewText(chunk.text, standard as MappingStandard, cmuLexicon.value,
       new Map(), kanaText === parsed.plainText ? kanaWords : undefined, {
         continuesSentence: chunk.continuesSentence,
+        koLexicon: koText === parsed.plainText ? koWords : undefined,
         personalByLang,
       }));
   } catch {
@@ -4225,6 +4290,7 @@ const currentLexiconDictionaryLabel = computed(() => {
   if (!selection) return '';
   if (selection.language === 'en') return '英语';
   if (selection.language === 'ja') return '日语';
+  if (selection.language === 'ko') return '韩语';
   if (selection.language === 'ipa') return 'IPA';
   return savedDialects.value.find(pack => pack.id === selection.standard)?.name
     ?? mandarinStandardOptions.find(option => option.value === selection.standard)?.label
@@ -7517,7 +7583,21 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>4. 粤语词典</span>
+            <span>4. 韩语词典</span>
+            <span class="rm-dict-prosody-tag">神经韵律 · 首尔严式</span>
+          </div>
+          <CustomSelect
+            size="xs"
+            :model-value="koDictionarySelectValue"
+            :options="koDictionaryOptions"
+            aria-label="韩语词典"
+            @update:model-value="(v) => selectKoDictionary(String(v))"
+          />
+        </div>
+
+        <div class="rm-dict-sec">
+          <div class="rm-dict-sec-title">
+            <span>5. 粤语词典</span>
             <span class="rm-dict-prosody-tag">调型 / 变调规则</span>
           </div>
           <CustomSelect
@@ -7531,7 +7611,7 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>5. 全局方言模式（可选）</span>
+            <span>6. 全局方言模式（可选）</span>
             <span class="rm-dict-prosody-tag">调型 / 变调规则</span>
           </div>
           <CustomSelect
@@ -7676,7 +7756,7 @@ onBeforeUnmount(() => {
             <div class="rm-rule-item">
               <span class="rm-rule-num">有</span>
               <span>
-                <strong>M33 v3 已训练语种（8 槽位）</strong>：普通话、英语、日语（东京重音）、韩语、阿拉伯语、波斯语、通用无标调 IPA（韩/阿/波斯通过 <code>【韩语/阿拉伯语/波斯语】+[IPA]</code> 触发；桌面端与网页版共用同一 M33 韵律模型）。
+                <strong>M33 v3 已训练语种（8 槽位）</strong>：普通话、英语、日语（东京重音）、韩语（首尔严式词典，直接输入谚文或 <code>【韩语】</code> 均可触发）、阿拉伯语、波斯语、通用无标调 IPA（阿/波斯通过 <code>【阿拉伯语/波斯语】+[IPA]</code> 触发；桌面端与网页版共用同一 M33 韵律模型）。
               </span>
             </div>
             <div class="rm-rule-item">

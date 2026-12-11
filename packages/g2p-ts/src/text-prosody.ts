@@ -6,7 +6,7 @@ export type EnglishEnding='original'|'rise'|'fall';
 const vowels=/^[iyɨʉɯuɪʏʊeøɘɵɤoəɛœɜɞʌɔæɐaɶɑɒɚɝɿʅʮʯᴀᴇ]/u;
 const aliases:Record<string,string>={'g':'ɡ','ɚ':'ə˞','ɝ':'ɜ˞','ɿ':'ɹ','ʅ':'ɻ','ɷ':'ʊ','ᴇ':'ɛ','ᵑ':'ŋ','ᵘ':'u','ᵊ':'ə','ᶺ':'ʌ','ⁱ':'i','ⁿ':'n','ᶨ':'j','ᵝ':'β'};
 // Preserve all IPA 2020 segmental/phonation/release diacritics (except `ʰ` handled via `aspirated` and length marks)
-const secondaryModifiers=/^[ʷʲˠˤ˞ʱʼⁿˡ˔˕˖˗˓˒\u0303\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0351\u0357]$/u;
+const secondaryModifiers=/^[ʷʲˠˤ˞ʱʼⁿˡ˔˕˖˗˓˒\u0303\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0348\u0351\u0357]$/u;
 const ornaments=/^[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4\u1dc5\u1dc8]$/u;
 const affricates=/^(t[szʂʃɕ]|d[zʐʒʑ])/u;
 const normalized=(s:string)=>s.trim().replace(/^\/(.*)\/$|^\[(.*)\]$/u,(_all,a,b)=>a??b).normalize('NFD').replaceAll('c\u0327','ç');

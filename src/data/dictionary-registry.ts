@@ -28,6 +28,7 @@ export type ManagedDictionaryKind =
   | 'english'
   | 'kana'
   | 'japanese'
+  | 'korean'
   | 'cantonese';
 
 export interface ManagedDictionaryInfo {
@@ -40,14 +41,16 @@ export interface ManagedDictionaryInfo {
   readonly: boolean;
 }
 
-export type RoutedLanguageId = 'zh' | 'en' | 'ja' | 'yue';
+export type RoutedLanguageId = 'zh' | 'en' | 'ja' | 'ko' | 'yue';
 
+export const BUILTIN_KOREAN_ID = 'korean';
 export const BUILTIN_FULL_CANTONESE_ID = 'builtin:yue-full';
 
 export const DEFAULT_LANGUAGE_DISPLAY_ALIASES: Readonly<Record<RoutedLanguageId, readonly string[]>> = {
   zh: ['汉语', '中文', '普通话'],
   en: ['英语', '英文'],
   ja: ['日语', '日文'],
+  ko: ['韩语', '韩文'],
   yue: ['粤语', '广东话'],
 };
 
@@ -58,6 +61,8 @@ const COMPAT_LANGUAGE_ALIASES: Readonly<Record<string, RoutedLanguageId>> = {
   'en': 'en', 'en-us': 'en', 'en-gb': 'en', 'english': 'en',
   '日语': 'ja', '日文': 'ja', '日本语': 'ja',
   'ja': 'ja', 'jp': 'ja', 'japanese': 'ja',
+  '韩语': 'ko', '韩文': 'ko', '朝鲜语': 'ko',
+  'ko': 'ko', 'kr': 'ko', 'korean': 'ko',
   '粤语': 'yue', '广东话': 'yue', '广府话': 'yue', '白话': 'yue',
   'yue': 'yue', 'cantonese': 'yue',
 };
@@ -66,6 +71,7 @@ export const ROUTED_LANGUAGE_LABELS: Readonly<Record<RoutedLanguageId, string>> 
   zh: '汉语',
   en: '英语',
   ja: '日语',
+  ko: '韩语',
   yue: '粤语',
 };
 
@@ -96,6 +102,13 @@ export const BUILTIN_DICTIONARY_SOURCES: readonly ManagedDictionaryInfo[] = [
     name: '日语 · MFA 词典',
     kind: 'japanese',
     builtin: { kind: 'japanese' },
+    readonly: true,
+  },
+  {
+    id: BUILTIN_KOREAN_ID,
+    name: '韩语 · MFA 严式词典',
+    kind: 'korean',
+    builtin: { kind: 'korean' },
     readonly: true,
   },
   {
@@ -161,7 +174,7 @@ function loadAliasConfig(): StoredAliasConfig {
     }
     const byLanguage: Partial<Record<RoutedLanguageId, string[]>> = {};
     if (parsed.byLanguage && typeof parsed.byLanguage === 'object') {
-      for (const lang of ['zh', 'en', 'ja', 'yue'] as const) {
+      for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
         const list = parsed.byLanguage[lang];
         if (Array.isArray(list)) {
           byLanguage[lang] = dedupeAliases(list.filter((v): v is string => typeof v === 'string'));
@@ -249,6 +262,10 @@ export function routedLanguageDictionaryId(lang: RoutedLanguageId): string {
     const candidate = prefs.jaDictionaryId || 'japanese';
     return findManagedDictionary(candidate) ? candidate : 'japanese';
   }
+  if (lang === 'ko') {
+    const candidate = prefs.koDictionaryId || BUILTIN_KOREAN_ID;
+    return findManagedDictionary(candidate) ? candidate : BUILTIN_KOREAN_ID;
+  }
   const candidate = prefs.yueDictionaryId || '';
   if (!candidate || candidate === BUILTIN_FULL_CANTONESE_ID) return BUILTIN_FULL_CANTONESE_ID;
   return findManagedDictionary(candidate) ? candidate : BUILTIN_FULL_CANTONESE_ID;
@@ -280,7 +297,7 @@ export function getLanguageRouteAliases(lang: RoutedLanguageId): string[] {
 
 /** Languages currently routed to this dictionary ID in synthesis dictionary settings. */
 export function routedLanguagesForDictionary(dictId: string): RoutedLanguageId[] {
-  return (['zh', 'en', 'ja', 'yue'] as const).filter((lang) => routedLanguageDictionaryId(lang) === dictId);
+  return (['zh', 'en', 'ja', 'ko', 'yue'] as const).filter((lang) => routedLanguageDictionaryId(lang) === dictId);
 }
 
 export interface AliasOwnerInfo {
@@ -303,7 +320,7 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
   }
 
   // 2. Language-routed default bindings (explicit user-edited list first, then built-in compat aliases if not disabled).
-  for (const lang of ['zh', 'en', 'ja', 'yue'] as const) {
+  for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
     const langAliases = getLanguageRouteAliases(lang);
     if (langAliases.some((alias) => canonicalAliasKey(alias) === key)) {
       return {
@@ -322,9 +339,9 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
     };
   }
 
-  // 3. Built-in system directives (Korean, Arabic, Persian, Spanish, IPA, Auto).
+  // 3. Built-in system directives (Arabic, Persian, Spanish, IPA, Auto).
   const sysTag = parseLanguageBracketTag(`【${normalizeBracketAlias(rawAlias)}】`);
-  if (sysTag && !(['zh', 'en', 'ja', 'yue'] as const).includes(sysTag as RoutedLanguageId)) {
+  if (sysTag && !(['zh', 'en', 'ja', 'ko', 'yue'] as const).includes(sysTag as RoutedLanguageId)) {
     return { kind: 'system', id: sysTag, label: `系统语言/模式（${sysTag}）` };
   }
 
@@ -381,7 +398,7 @@ export function setLanguageRouteAliases(lang: RoutedLanguageId, aliases: readonl
   const updatedByLang: Partial<Record<RoutedLanguageId, string[]>> = {
     ...dictionaryAliasConfig.value.byLanguage,
   };
-  for (const other of ['zh', 'en', 'ja', 'yue'] as const) {
+  for (const other of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
     if (other === lang) continue;
     const otherList = updatedByLang[other];
     if (otherList) {
@@ -465,8 +482,8 @@ export function resolveBracketDirective(token: string): ResolvedBracketDirective
     }
   }
 
-  // 2. Routed language trigger labels (zh / en / ja / yue)
-  for (const lang of ['zh', 'en', 'ja', 'yue'] as const) {
+  // 2. Routed language trigger labels (zh / en / ja / ko / yue)
+  for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
     const langAliases = getLanguageRouteAliases(lang);
     if (langAliases.some((alias) => canonicalAliasKey(alias) === key)) {
       return {
@@ -491,9 +508,9 @@ export function resolveBracketDirective(token: string): ResolvedBracketDirective
     };
   }
 
-  // 3. Remaining built-in language/mode directives (`【韩语】`, `【西语】`, `【IPA】`, `【自动】`, ...)
+  // 3. Remaining built-in language/mode directives (`【西语】`, `【阿语】`, `【波斯语】`, `【IPA】`, `【自动】`, ...)
   const sysTag = parseLanguageBracketTag(`【${label}】`);
-  if (sysTag && !(['zh', 'en', 'ja', 'yue'] as const).includes(sysTag as RoutedLanguageId)) {
+  if (sysTag && !(['zh', 'en', 'ja', 'ko', 'yue'] as const).includes(sysTag as RoutedLanguageId)) {
     return {
       rawTag: `【${label}】`,
       label,
@@ -514,12 +531,14 @@ export function directiveToBracketLanguageTag(directive: ResolvedBracketDirectiv
   if (dict.kind === 'mandarin') return 'zh';
   if (dict.kind === 'english') return 'en';
   if (dict.kind === 'kana' || dict.kind === 'japanese') return 'ja';
+  if (dict.kind === 'korean') return 'ko';
   if (dict.kind === 'cantonese') return 'yue';
   if (dict.kind === 'personal') {
     const baseId = dict.book?.baseDictionaryId ?? '';
     if (baseId.startsWith('mandarin:')) return 'zh';
     if (baseId === 'english') return 'en';
     if (baseId === 'kana' || baseId === 'japanese') return 'ja';
+    if (baseId === BUILTIN_KOREAN_ID) return 'ko';
     if (baseId === BUILTIN_FULL_CANTONESE_ID) return 'yue';
     return null;
   }
@@ -686,8 +705,8 @@ export function listActiveCallTagChips(): ActiveCallTagChip[] {
     }
   }
 
-  // 2. Language-routed default display tags (`【汉语】【中文】【英语】【英文】【日语】【粤语】`, etc.).
-  for (const lang of ['zh', 'en', 'ja', 'yue'] as const) {
+  // 2. Language-routed default display tags (`【汉语】【中文】【英语】【英文】【日语】【韩语】【粤语】`, etc.).
+  for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
     const targetId = routedLanguageDictionaryId(lang);
     const targetName = routedLanguageDictionaryName(lang);
     for (const label of getLanguageRouteAliases(lang)) {
