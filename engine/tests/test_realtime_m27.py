@@ -18,6 +18,8 @@ ENGINE_DIR = Path(__file__).resolve().parents[1]
 if str(ENGINE_DIR) not in sys.path:
     sys.path.insert(0, str(ENGINE_DIR))
 
+from m33_onnx_runtime import HOP_24K, M33_INDEX, SR_24K  # noqa: E402
+from m33_voice_morph import M33CustomPresetStore  # noqa: E402
 from realtime_m27 import HOP_16K, RealtimeM27Service, _estimate_speaker_median_f0_hz  # noqa: E402
 
 
@@ -86,13 +88,18 @@ class TestRealtimeM27Service(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertTrue(res["silent"])
         self.assertFalse(res["voiced"])
+        self.assertEqual(res["engine_mode"], "m33")
         self.assertEqual(res["emit_frames"], 5)
         self.assertEqual(len(res["m27_50hz_pa"]), 5)
+        self.assertEqual(np.asarray(res["m33_50hz_phys"]).shape, (5, 33))
+        self.assertEqual(len(res["m33_f0_hz"]), 5)
+        self.assertEqual(len(res["m33_voiced"]), 5)
         self.assertIn("tract_glottis_anim", res)
         self.assertGreaterEqual(len(res["tract_glottis_anim"]["frames"]), 1)
         self.assertIn("pcm16le_base64", res)
+        self.assertEqual(res["audio_sr"], SR_24K)
         pcm = np.frombuffer(base64.b64decode(res["pcm16le_base64"]), dtype="<i2")
-        self.assertEqual(len(pcm), 5 * HOP_16K)
+        self.assertEqual(len(pcm), 5 * HOP_24K)
         self.assertEqual(int(np.max(np.abs(pcm))), 0)
 
     def test_02_tract_only_mode_omits_audio(self) -> None:
@@ -109,7 +116,11 @@ class TestRealtimeM27Service(unittest.TestCase):
         })
         self.assertTrue(res["ok"], res)
         self.assertFalse(res["silent"])
+        self.assertEqual(res["engine_mode"], "m33")
         self.assertEqual(len(res["m27_50hz_pa"]), 5)
+        self.assertEqual(np.asarray(res["m33_50hz_phys"]).shape, (5, 33))
+        self.assertEqual(len(res["m33_f0_hz"]), 5)
+        self.assertEqual(len(res["m33_voiced"]), 5)
         self.assertIn("tract_glottis_anim", res)
         self.assertGreaterEqual(len(res["tract_glottis_anim"]["frames"]), 2)
         self.assertNotIn("pcm16le_base64", res)
@@ -128,9 +139,10 @@ class TestRealtimeM27Service(unittest.TestCase):
         self.assertTrue(res["ok"], res)
         self.assertNotIn("tract_glottis_anim", res)
         self.assertEqual(res["timbre_status"], "builtin-default")
+        self.assertEqual(res["audio_sr"], SR_24K)
         self.assertIn("pcm16le_base64", res)
         pcm = np.frombuffer(base64.b64decode(res["pcm16le_base64"]), dtype="<i2")
-        self.assertEqual(len(pcm), 12 * HOP_16K + res["overlap_left_samples"])
+        self.assertEqual(len(pcm), 12 * HOP_24K + res["overlap_left_samples"])
         self.assertGreater(res["overlap_left_samples"], 0)
 
         # The following silence uses the same left overlap to fade the voiced tail.
@@ -143,9 +155,10 @@ class TestRealtimeM27Service(unittest.TestCase):
             "synthesize_audio": True,
         })
         self.assertTrue(pause["silent"])
+        self.assertEqual(pause["audio_sr"], SR_24K)
         self.assertEqual(pause["overlap_left_samples"], res["overlap_left_samples"])
         pause_pcm = base64.b64decode(pause["pcm16le_base64"])
-        self.assertEqual(pause_pcm, bytes(2 * (7 * HOP_16K + pause["overlap_left_samples"])))
+        self.assertEqual(pause_pcm, bytes(2 * (7 * HOP_24K + pause["overlap_left_samples"])))
 
     def test_04_prepare_speaker_and_full_realtime_pipeline_zero_torch(self) -> None:
         ref_b64 = _make_ref_wav_b64(1.0)
@@ -255,8 +268,11 @@ class TestRealtimeM27Service(unittest.TestCase):
             "phonation_preset": "none",
         })
         self.assertTrue(base["ok"], base)
+        self.assertEqual(base["engine_mode"], "m33")
         self.assertEqual(base["phonation_preset"], "none")
         base_rows = np.asarray(base["m27_50hz_pa"], dtype=np.float64)
+        base_m33 = np.asarray(base["m33_50hz_phys"], dtype=np.float64)
+        self.assertEqual(base_m33.shape, (6, 33))
 
         whisper = self.svc.step({
             "session_id": "test_phon_whisper",
@@ -271,11 +287,16 @@ class TestRealtimeM27Service(unittest.TestCase):
         })
         self.assertTrue(whisper["ok"], whisper)
         self.assertEqual(whisper["phonation_preset"], "whisper")
+        self.assertEqual(whisper["audio_sr"], SR_24K)
         whisper_rows = np.asarray(whisper["m27_50hz_pa"], dtype=np.float64)
-        # Whisper suppresses periodic vibration RA (col 23 -> ~0) and opens posterior gap CA (col 21)
+        whisper_m33 = np.asarray(whisper["m33_50hz_phys"], dtype=np.float64)
+        whisper_v = np.asarray(whisper["m33_voiced"], dtype=np.float64)
+        # Whisper suppresses periodic vibration RA (col 23 -> ~0), opens CA, and injects ASP_G
         self.assertLess(float(np.mean(whisper_rows[:, 23])), 0.05)
         self.assertLess(float(np.mean(whisper_rows[:, 23])), float(np.mean(base_rows[:, 23])))
         self.assertGreater(float(np.mean(whisper_rows[:, 21])), float(np.mean(base_rows[:, 21])) + 0.03)
+        self.assertGreater(float(np.mean(whisper_m33[:, M33_INDEX["ASP_G"]])), 0.6)
+        self.assertLess(float(np.mean(whisper_v)), 0.05)
         self.assertIn("pcm16le_base64", whisper)
 
         falsetto_coupled = self.svc.step({
@@ -306,8 +327,10 @@ class TestRealtimeM27Service(unittest.TestCase):
         self.assertTrue(falsetto_uncoupled["ok"], falsetto_uncoupled)
         fal_on_rows = np.asarray(falsetto_coupled["m27_50hz_pa"], dtype=np.float64)
         fal_off_rows = np.asarray(falsetto_uncoupled["m27_50hz_pa"], dtype=np.float64)
+        fal_on_m33 = np.asarray(falsetto_coupled["m33_50hz_phys"], dtype=np.float64)
         self.assertGreater(float(np.mean(fal_on_rows[:, 17])), float(np.mean(base_rows[:, 17])) + 80.0)
         self.assertAlmostEqual(float(np.mean(fal_off_rows[:, 17])), float(np.mean(base_rows[:, 17])), delta=15.0)
+        self.assertGreater(float(np.mean(fal_on_m33[:, M33_INDEX["REG"]])), float(np.mean(base_m33[:, M33_INDEX["REG"]])) + 0.35)
 
         creaky = self.svc.step({
             "session_id": "test_phon_creaky",
@@ -322,10 +345,53 @@ class TestRealtimeM27Service(unittest.TestCase):
             "phonation_f0_coupling": True,
             "phonation_creak_irregularity": 0.8,
         })
+        creaky_steady = self.svc.step({
+            "session_id": "test_phon_creaky_steady",
+            "pcm16le_base64": pcm_b64,
+            "emit_frames": 6,
+            "lookahead_frames": 3,
+            "include_tract_geometry": False,
+            "use_timbre_model": False,
+            "synthesize_audio": False,
+            "phonation_preset": "creaky",
+            "phonation_strength": 0.9,
+            "phonation_f0_coupling": True,
+            "phonation_creak_irregularity": 0.0,
+        })
+        creak_synth = self.svc.step({
+            "session_id": "test_phon_creak",
+            "pcm16le_base64": pcm_b64,
+            "emit_frames": 6,
+            "lookahead_frames": 3,
+            "include_tract_geometry": False,
+            "use_timbre_model": False,
+            "synthesize_audio": True,
+            "phonation_preset": "creak",
+            "phonation_strength": 0.9,
+            "phonation_f0_coupling": True,
+            "phonation_creak_irregularity": 0.3,
+        })
         self.assertTrue(creaky["ok"], creaky)
+        self.assertTrue(creaky_steady["ok"], creaky_steady)
+        self.assertTrue(creak_synth["ok"], creak_synth)
         creaky_rows = np.asarray(creaky["m27_50hz_pa"], dtype=np.float64)
+        creaky_m33 = np.asarray(creaky["m33_50hz_phys"], dtype=np.float64)
+        creaky_steady_m33 = np.asarray(creaky_steady["m33_50hz_phys"], dtype=np.float64)
+        creak_m33 = np.asarray(creak_synth["m33_50hz_phys"], dtype=np.float64)
+        creak_f0 = np.asarray(creak_synth["m33_f0_hz"], dtype=np.float64)
         self.assertLess(float(np.mean(creaky_rows[:, 17])), float(np.mean(base_rows[:, 17])) - 40.0)
-        self.assertGreater(float(np.mean(creaky_rows[:, 25])), float(np.mean(base_rows[:, 25])) + 10.0)
+        self.assertGreater(float(np.mean(creaky_m33[:, M33_INDEX["DP"]])), 0.35)
+        self.assertGreater(float(np.mean(creak_m33[:, M33_INDEX["DP"]])), 0.40)
+        self.assertLess(float(np.mean(creak_f0)), float(np.mean(base_rows[:, 17])) - 60.0)
+        self.assertGreater(float(np.mean(creaky_m33[:, M33_INDEX["SHIM"]])), float(np.mean(base_m33[:, M33_INDEX["SHIM"]])) + 10.0)
+        self.assertGreater(
+            float(np.mean(creaky_m33[:, M33_INDEX["DP"]])),
+            float(np.mean(creaky_steady_m33[:, M33_INDEX["DP"]])) + 0.10,
+        )
+        self.assertEqual(creak_synth["audio_sr"], SR_24K)
+        creak_pcm = np.frombuffer(base64.b64decode(creak_synth["pcm16le_base64"]), dtype="<i2")
+        self.assertEqual(len(creak_pcm), 6 * HOP_24K + creak_synth["overlap_left_samples"])
+        self.assertGreater(int(np.max(np.abs(creak_pcm))), 50)
 
         raised = self.svc.step({
             "session_id": "test_phon_raised",
@@ -339,9 +405,9 @@ class TestRealtimeM27Service(unittest.TestCase):
             "phonation_strength": 1.0,
         })
         self.assertTrue(raised["ok"], raised)
-        raised_rows = np.asarray(raised["m27_50hz_pa"], dtype=np.float64)
-        # HY (col 1) shifts upward toward -3.5 cm
-        self.assertGreater(float(np.mean(raised_rows[:, 1])), float(np.mean(base_rows[:, 1])) + 0.3)
+        raised_m33 = np.asarray(raised["m33_50hz_phys"], dtype=np.float64)
+        self.assertGreater(float(np.mean(raised_m33[:, M33_INDEX["LH"]])), float(np.mean(base_m33[:, M33_INDEX["LH"]])) + 0.55)
+        self.assertGreater(float(np.mean(raised_m33[:, M33_INDEX["HY"]])), float(np.mean(base_m33[:, M33_INDEX["HY"]])) + 0.15)
         self.assertNotIn("torch", sys.modules, "Realtime phonation modulation must remain pure NumPy/ONNX")
 
     def test_08_realtime_phonation_validation_rejects_invalid_and_out_of_range(self) -> None:
@@ -485,11 +551,52 @@ class TestRealtimeM27Service(unittest.TestCase):
             "phonation_strength": 0.9,
         })
         self.assertTrue(creaky_fal["ok"], creaky_fal)
+        self.assertEqual(creaky_fal["engine_mode"], "m33")
         self.assertEqual(creaky_fal["phonation_preset"], "creaky_falsetto")
         cf_rows = np.asarray(creaky_fal["m27_50hz_pa"], dtype=np.float64)
-        # CF4 lifts low 125 Hz input up toward ~310 Hz falsetto register with controlled subharmonic-ready flutter
+        cf_m33 = np.asarray(creaky_fal["m33_50hz_phys"], dtype=np.float64)
+        # CF4 lifts low 125 Hz input up toward ~340 Hz falsetto register with M33 DP & REG
         self.assertGreater(float(np.mean(cf_rows[:, 17])), 230.0)
-        self.assertGreater(float(np.mean(cf_rows[:, 25])), 12.0)
+        self.assertGreater(float(np.mean(cf_m33[:, M33_INDEX["DP"]])), 0.60)
+        self.assertGreater(float(np.mean(cf_m33[:, M33_INDEX["REG"]])), 0.45)
+        self.assertNotIn("torch", sys.modules)
+
+    def test_11_realtime_custom_m33_preset_from_presets_m33_json(self) -> None:
+        import tempfile
+
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            custom_path = Path(tmp_dir) / "presets_m33.json"
+            store = M33CustomPresetStore(custom_path)
+            store.save_custom(
+                "custom_m33_creak_larynx",
+                label="自定义嘎裂抬喉",
+                source14_phys_pa=[860.0, 0.03, 0.03, 0.005, 1.55, 0.85, 10.0, 0.72, 0.20, 0.02, 0.01, -0.1, 4.0, 0.65],
+                f0_shift_semitones=-4.0,
+                default_f0_coupling=True,
+                is_voiceless_target=False,
+            )
+            pcm_b64 = _make_vowel_like_pcm16_b64(seconds=0.9, f0=165.0, amp=0.30)
+            with patch(
+                "realtime_m27.M33CustomPresetStore",
+                side_effect=lambda *_a, **_kw: M33CustomPresetStore(custom_path),
+            ):
+                res = self.svc.step({
+                    "session_id": "test_custom_m33",
+                    "pcm16le_base64": pcm_b64,
+                    "emit_frames": 6,
+                    "lookahead_frames": 3,
+                    "include_tract_geometry": False,
+                    "use_timbre_model": False,
+                    "synthesize_audio": False,
+                    "phonation_preset": "custom_m33_creak_larynx",
+                    "phonation_strength": 1.0,
+                    "phonation_f0_coupling": True,
+                })
+            self.assertTrue(res["ok"], res)
+            self.assertEqual(res["engine_mode"], "m33")
+            m33 = np.asarray(res["m33_50hz_phys"], dtype=np.float64)
+            self.assertGreater(float(np.mean(m33[:, M33_INDEX["DP"]])), 0.60)
+            self.assertGreater(float(np.mean(m33[:, M33_INDEX["LH"]])), 0.50)
         self.assertNotIn("torch", sys.modules)
 
     def test_09_emit_frames_48_and_strict_range_validation(self) -> None:

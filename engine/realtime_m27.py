@@ -1,9 +1,9 @@
-"""Low-latency sliding-window realtime vocal tract inversion & neural synthesis (zero PyTorch).
+"""Low-latency sliding-window realtime M33 vocal tract inversion & 24 kHz neural synthesis (zero PyTorch).
 
 Supports independent live toggles:
   - `include_tract_geometry`: solve native JD2 2D sagittal contours + glottis state for the emitted frames
   - `use_timbre_model`: load/cache 512-dim speaker embedding via `Vox2Spk-Lite` (once per reference or session)
-  - `synthesize_audio`: synthesize 16 kHz audio via `Tract2Vox-Lite` with 15 ms left overlap for seamless Web Audio crossfade
+  - `synthesize_audio`: synthesize 24 kHz audio via `Tract2Vox-Lite` (V5-Hybrid-TD-FIR) with 15 ms left overlap
 """
 from __future__ import annotations
 
@@ -21,23 +21,45 @@ import numpy as np
 import soundfile as sf
 
 from dense_channel import DenseEngineManager, PARTS, _soft_limit_audio, dp
-from m27_bridge import DEFAULT_TIMBRE_PROFILE, M27Bridge, M27InputError, _decode_speaker_audio, _m27_to_tract19
+from m27_bridge import DEFAULT_TIMBRE_PROFILE, M27Bridge, M27InputError, _decode_speaker_audio
+from m33_onnx_runtime import (
+    F0_SYNTH_MAX,
+    F0_WIDE_MIN,
+    HOP_24K,
+    M33_INDEX,
+    M33_MAX,
+    M33_MIN,
+    M33_TO_VTL19,
+    REST_M33_PHYS,
+    SR_24K,
+    find_vocoder_nsf_sidecar,
+    get_nsf_params,
+    is_tract2vox_m33_session,
+    is_vox2tract_m33_session,
+    m33_phys_to_m27_dpa,
+    normalize_m33,
+    run_vox2tract_m33_session,
+    synthesize_tract2vox_m33_24k_session,
+)
+from m33_voice_morph import (
+    M33CustomPresetStore,
+    M33PresetMorphConfig,
+    VOQS_M33_JSON_PATH,
+    apply_m33_preset_phonation_morph,
+    compute_m33_gates,
+)
 from model_registry_runtime import LOCAL_MODEL_MANAGER, ModelUnloadedError
-import onnx_frontends as ofr
 from onnx_inference import (
-    REST_M27_PHYS,
-    _pack_m27_norm,
     ensure_pure_numpy_imports,
     extract_speaker_embedding,
     extract_swift_f0_50hz,
     load_speaker_profile_embedding,
-    run_vox2tract_chunk,
 )
 from validation import out_of_range_error, validate_scalar_range, validation_error
 
 SAMPLE_RATE_16K = 16000
 HOP_16K = 320  # 20 ms @ 16 kHz (50 Hz control grid)
-LIVE_AUDIO_OVERLAP_16K = 240  # 15 ms @ 16 kHz crossfade overlap
+LIVE_AUDIO_OVERLAP_24K = 360  # 15 ms @ 24 kHz crossfade overlap
 MAX_LIVE_WINDOW_SAMPLES = SAMPLE_RATE_16K * 3  # <= 3.0 s sliding window cap
 MAX_EMIT_FRAMES = 64
 MAX_LOOKAHEAD_FRAMES = 20
@@ -76,7 +98,9 @@ def _estimate_speaker_median_f0_hz(wav_16k: np.ndarray) -> Optional[float]:
 
 class _RealtimeSessionState:
     __slots__ = (
-        "last_m27_dpa",
+        "last_m33_phys",
+        "last_f0_hz",
+        "last_voiced",
         "has_audio_predecessor",
         "self_spk_emb",
         "self_speech_buf",
@@ -86,7 +110,9 @@ class _RealtimeSessionState:
     )
 
     def __init__(self) -> None:
-        self.last_m27_dpa: np.ndarray = REST_M27_PHYS.copy()
+        self.last_m33_phys: np.ndarray = REST_M33_PHYS.copy()
+        self.last_f0_hz: float = 130.0
+        self.last_voiced: float = 0.0
         self.has_audio_predecessor = False
         self.self_spk_emb: Optional[np.ndarray] = None
         self.self_speech_buf: list[np.ndarray] = []
@@ -125,23 +151,31 @@ class RealtimeM27Service:
             self._default_spk = None
 
     def _get_phonation_presets(self) -> Dict[str, Dict[str, Any]]:
-        """Load built-in + custom VoQS phonation presets (mtime-cached, pure NumPy)."""
-        ensure_pure_numpy_imports()
-        from m27_voice_morph.presets import CustomPresetStore
-
-        preset_path = Path(__file__).resolve().parents[1] / ".cache" / "voice-morph" / "presets.json"
+        """Load built-in + custom M33 VoQS phonation presets (mtime-cached, pure NumPy)."""
+        work = Path(__file__).resolve().parents[1] / ".cache" / "voice-morph"
+        m33_path = work / "presets_m33.json"
+        legacy_path = work / "presets.json"
         try:
-            mtime_ns: Optional[int] = preset_path.stat().st_mtime_ns if preset_path.is_file() else -1
+            m33_mtime = m33_path.stat().st_mtime_ns if m33_path.is_file() else -1
         except OSError:
-            mtime_ns = -1
+            m33_mtime = -1
+        try:
+            legacy_mtime = legacy_path.stat().st_mtime_ns if legacy_path.is_file() else -1
+        except OSError:
+            legacy_mtime = -1
+        try:
+            voqs_mtime = VOQS_M33_JSON_PATH.stat().st_mtime_ns if VOQS_M33_JSON_PATH.is_file() else -1
+        except OSError:
+            voqs_mtime = -1
+        cache_key = (m33_mtime, legacy_mtime, voqs_mtime)
         with self._lock:
-            if self._preset_cache is not None and self._preset_cache_mtime_ns == mtime_ns:
+            if self._preset_cache is not None and self._preset_cache_mtime_ns == cache_key:
                 return self._preset_cache
             if self._preset_store is None:
-                self._preset_store = CustomPresetStore(preset_path)
+                self._preset_store = M33CustomPresetStore(m33_path, legacy_path=legacy_path)
             loaded = self._preset_store.load_all()
             self._preset_cache = loaded
-            self._preset_cache_mtime_ns = mtime_ns
+            self._preset_cache_mtime_ns = cache_key
             return loaded
 
     def _resolve_live_speaker_target_f0_hz(
@@ -173,78 +207,74 @@ class RealtimeM27Service:
 
     @staticmethod
     def _apply_speaker_pitch_match(
-        m27_dpa_full: np.ndarray,
-        f0_voiced: Optional[np.ndarray],
+        m33_phys_full: np.ndarray,
+        f0_hz_full: np.ndarray,
+        voiced_full: Optional[np.ndarray],
         *,
         target_f0_hz: Optional[float],
         session: _RealtimeSessionState,
     ) -> Tuple[np.ndarray, float]:
         """Proportionally shift speaker's natural F0 toward target speaker median F0 (preserving intonation contour)."""
-        ensure_pure_numpy_imports()
-        from m27_voice_morph.curves import compute_voicing_and_speech_gates
-
-        phys = np.asarray(m27_dpa_full, dtype=np.float32)
+        phys = np.asarray(m33_phys_full, dtype=np.float32)
+        f0 = np.asarray(f0_hz_full, dtype=np.float32).reshape(-1)
         n_frames = phys.shape[0]
         if n_frames == 0:
-            return phys.copy(), 1.0
+            return f0.copy(), 1.0
 
         voiced_f = (
-            np.asarray(f0_voiced, dtype=np.float32).reshape(-1)[:n_frames]
-            if f0_voiced is not None
+            np.asarray(voiced_full, dtype=np.float32).reshape(-1)[:n_frames]
+            if voiced_full is not None
             else None
         )
-        voiced_gate, _ = compute_voicing_and_speech_gates(phys, f0_voiced=voiced_f, fps=50.0)
-        nat_voiced = (voiced_gate >= 0.5) & np.isfinite(phys[:, 17]) & (phys[:, 17] > 40.0)
+        voiced_gate, _ = compute_m33_gates(phys, f0_voiced=voiced_f, fps=50.0)
+        nat_voiced = (voiced_gate >= 0.5) & np.isfinite(f0) & (f0 > 40.0)
         n_nat = int(np.count_nonzero(nat_voiced))
         if n_nat >= 3:
-            win_med = float(np.median(phys[nat_voiced, 17]))
+            win_med = float(np.median(f0[nat_voiced]))
             if session.self_f0_ref_hz is None:
                 session.self_f0_ref_hz = win_med
             else:
                 session.self_f0_ref_hz = 0.75 * session.self_f0_ref_hz + 0.25 * win_med
 
         if target_f0_hz is None or not np.isfinite(target_f0_hz) or target_f0_hz <= 0.0:
-            return phys.copy(), 1.0
+            return f0.copy(), 1.0
 
         ref_hz = session.self_f0_ref_hz
         if ref_hz is None and n_nat >= 1:
-            ref_hz = float(np.median(phys[nat_voiced, 17]))
+            ref_hz = float(np.median(f0[nat_voiced]))
         if ref_hz is None or ref_hz <= 1e-3:
-            return phys.copy(), 1.0
+            return f0.copy(), 1.0
 
         ratio = float(np.clip(float(target_f0_hz) / ref_hz, 0.40, 2.50))
         if abs(ratio - 1.0) <= 1e-3:
-            return phys.copy(), 1.0
+            return f0.copy(), 1.0
 
-        out = phys.copy()
-        valid = np.isfinite(out[:, 17]) & (out[:, 17] > 0.0)
+        out = f0.copy()
+        valid = np.isfinite(out) & (out > 1.0)
         if np.any(valid):
-            out[valid, 17] = np.maximum(20.0, out[valid, 17] * ratio).astype(np.float32)
+            out[valid] = np.clip(out[valid] * ratio, F0_WIDE_MIN, F0_SYNTH_MAX).astype(np.float32)
         return out, ratio
 
     @staticmethod
     def _apply_realtime_phonation(
-        m27_dpa_full: np.ndarray,
-        f0_voiced: Optional[np.ndarray],
+        m33_phys_full: np.ndarray,
+        f0_hz_full: np.ndarray,
+        voiced_full: np.ndarray,
         *,
         preset_id: Optional[str],
         preset: Optional[Dict[str, Any]],
         strength: float,
         f0_coupling: Optional[bool],
         creak_irregularity: Optional[float],
-    ) -> np.ndarray:
-        """Delegate realtime phonation modulation directly to Voice Morph Studio's finished morpher."""
-        phys_in = np.asarray(m27_dpa_full, dtype=np.float32)
+        time_offset_sec: float = 0.0,
+    ) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+        """Delegate realtime phonation modulation directly to M33 Voice Morph Studio's morpher."""
+        phys_in = np.asarray(m33_phys_full, dtype=np.float32)
+        f0_in = np.asarray(f0_hz_full, dtype=np.float32).reshape(-1)
+        v_in = np.asarray(voiced_full, dtype=np.float32).reshape(-1)
         n_frames = phys_in.shape[0]
         if n_frames == 0 or preset is None or not preset_id or strength <= 1e-4:
-            return phys_in.copy()
-
-        ensure_pure_numpy_imports()
-        from m27_voice_morph.morpher import (
-            PresetMorphConfig,
-            apply_preset_phonation_morph,
-            normalize_m27_phys,
-        )
+            return phys_in.copy(), f0_in.copy(), v_in.copy()
 
         use_f0 = bool(preset.get("default_f0_coupling", False)) if f0_coupling is None else bool(f0_coupling)
         eff_irreg = (
@@ -252,12 +282,7 @@ class RealtimeM27Service:
             if creak_irregularity is None
             else float(creak_irregularity)
         )
-        voiced_f = (
-            np.asarray(f0_voiced, dtype=np.float32).reshape(-1)[:n_frames]
-            if f0_voiced is not None
-            else None
-        )
-        config = PresetMorphConfig(
+        config = M33PresetMorphConfig(
             preset_id=preset_id,
             knots=[{"t": 0.0, "v": float(strength)}, {"t": 1.0, "v": float(strength)}],
             interp_mode="linear",
@@ -267,14 +292,20 @@ class RealtimeM27Service:
             creak_irregularity=eff_irreg,
             fps=50.0,
             output_f0_range_hz=None,
+            time_offset_sec=float(time_offset_sec),
         )
-        res = apply_preset_phonation_morph(
-            normalize_m27_phys(phys_in),
+        res = apply_m33_preset_phonation_morph(
+            normalize_m33(phys_in),
+            f0_in,
+            v_in,
             config,
             preset_dict=preset,
-            f0_voiced=voiced_f,
         )
-        return np.asarray(res["m27_phys"], dtype=np.float32)
+        return (
+            np.asarray(res["m33_phys"], dtype=np.float32),
+            np.asarray(res["f0_hz"], dtype=np.float32),
+            np.asarray(res["voiced"], dtype=np.float32),
+        )
 
     def _get_default_speaker(self) -> np.ndarray:
         with self._lock:
@@ -374,44 +405,49 @@ class RealtimeM27Service:
             frame["pr_pa"] = round(frame.pop("pr") / 10.0, 1)
         return anim
 
-    def _extract_tract_3d_fast(self, m27_row_dpa: np.ndarray, *, include_topology: bool = False) -> Dict[str, Any]:
-        """Extract compact 3D VTL organ vertices (~1 ms, ~27 KB base64) without 65-section or FFT overhead."""
-        p19 = _m27_to_tract19(np.asarray(m27_row_dpa, dtype=np.float64).reshape(-1))
+    def _extract_tract_3d_fast(self, m33_row_phys: np.ndarray, *, include_topology: bool = False) -> Dict[str, Any]:
+        """Extract compact 3D VTL organ vertices (~1 ms, ~27 KB base64) from native M33 19-dim + LH."""
+        row = np.asarray(m33_row_phys, dtype=np.float64).reshape(-1)
+        p19 = row[M33_TO_VTL19]
+        lh = float(np.clip(row[M33_INDEX["LH"]], -1.0, 1.0))
         i_ptr_t = C.POINTER(C.c_int)
         with self._lock:
             cached_topo = self._tract3d_topology_cache
         need_topo = include_topology or cached_topo is None
         topo_built: Optional[List[Dict[str, Any]]] = [] if need_topo else None
 
-        with self._dense.lease("JD2") as eng:
+        with self._dense.lease("JD2", manual_root=True) as eng:
             p_val = eng.validated(p19)
             with eng.geometry_lock:
-                eng.geom.p8_tongue_shape(0.0, 0.0)
-                eng.geom.p10_lip_shape(0.0, 0.0, 0.0, 0.0)
-                eng.geom.p4_larynx(0.0)
-                limited = np.zeros(eng.ntract, dtype=np.float64)
-                eng.geom.p2_update(dp(p_val), 1.0, dp(limited))
-                vert_chunks: List[np.ndarray] = []
-                for idx, (nv, nf, nr, np_) in enumerate(eng.meshmeta):
-                    v = np.empty((nv, 3), dtype=np.float64)
-                    f = np.empty((nf, 3), dtype=np.int32)
-                    counts = np.zeros(4, dtype=np.int32)
-                    eng.geom.p0_mesh(idx, dp(v), f.ctypes.data_as(i_ptr_t), counts.ctypes.data_as(i_ptr_t))
-                    vert_chunks.append(np.ascontiguousarray(v, dtype="<f4").ravel())
-                    if topo_built is not None:
-                        tri_u16 = np.ascontiguousarray(f.ravel(), dtype="<u2")
-                        topo_built.append(
-                            {
-                                "name": PARTS[idx],
-                                "nv": int(nv),
-                                "ribs": int(nr),
-                                "points": int(np_),
-                                "triangles_u16_b64": base64.b64encode(tri_u16.tobytes()).decode("ascii"),
-                            }
-                        )
-                contours = eng._current_contours()
-                _, _, nasal_port = eng._current_nasal()
-                floor_rib = int(eng.geom.p6_floor_rib())
+                try:
+                    eng.geom.p8_tongue_shape(0.0, 0.0)
+                    eng.geom.p10_lip_shape(0.0, 0.0, 0.0, 0.0)
+                    eng.geom.p4_larynx(lh)
+                    limited = np.zeros(eng.ntract, dtype=np.float64)
+                    eng.geom.p2_update(dp(p_val), 1.0, dp(limited))
+                    vert_chunks: List[np.ndarray] = []
+                    for idx, (nv, nf, nr, np_) in enumerate(eng.meshmeta):
+                        v = np.empty((nv, 3), dtype=np.float64)
+                        f = np.empty((nf, 3), dtype=np.int32)
+                        counts = np.zeros(4, dtype=np.int32)
+                        eng.geom.p0_mesh(idx, dp(v), f.ctypes.data_as(i_ptr_t), counts.ctypes.data_as(i_ptr_t))
+                        vert_chunks.append(np.ascontiguousarray(v, dtype="<f4").ravel())
+                        if topo_built is not None:
+                            tri_u16 = np.ascontiguousarray(f.ravel(), dtype="<u2")
+                            topo_built.append(
+                                {
+                                    "name": PARTS[idx],
+                                    "nv": int(nv),
+                                    "ribs": int(nr),
+                                    "points": int(np_),
+                                    "triangles_u16_b64": base64.b64encode(tri_u16.tobytes()).decode("ascii"),
+                                }
+                            )
+                    contours = eng._current_contours()
+                    _, _, nasal_port = eng._current_nasal()
+                    floor_rib = int(eng.geom.p6_floor_rib())
+                finally:
+                    eng.geom.p4_larynx(0.0)
             names = eng.names
 
         if topo_built is not None:
@@ -452,7 +488,8 @@ class RealtimeM27Service:
         with self._lock:
             base = self._neutral_anim_cache
         if base is None:
-            base = self._extract_anim_fast(REST_M27_PHYS[None, :], fps=50)
+            rest_dpa = m33_phys_to_m27_dpa(REST_M33_PHYS[None, :], np.array([130.0], dtype=np.float32))
+            base = self._extract_anim_fast(rest_dpa, fps=50)
             with self._lock:
                 self._neutral_anim_cache = base
         stride = max(1, int(round(50.0 / max(5, min(50, int(fps))))))
@@ -632,23 +669,38 @@ class RealtimeM27Service:
         # Fast-path silence bypass: < 1 ms CPU, zero tongue twitching, zero hallucinated breath noise
         if window_rms_peak < SILENCE_RMS_THRESHOLD or emit_rms_peak < SILENCE_RMS_THRESHOLD:
             # Smoothly relax from previous frame back to resting pose
-            prev = session.last_m27_dpa.copy()
-            emitted_dpa = np.empty((n_emit, 27), dtype=np.float32)
+            prev = session.last_m33_phys.copy()
+            emitted_m33 = np.empty((n_emit, 33), dtype=np.float32)
+            pr_col = M33_INDEX["PR"]
+            ra_col = M33_INDEX["RA"]
+            asp_col = M33_INDEX["ASP_G"]
+            dp_col = M33_INDEX["DP"]
             for k in range(n_emit):
                 alpha_relax = 0.45
-                prev = (1.0 - alpha_relax) * prev + alpha_relax * REST_M27_PHYS
-                prev[18] = 0.0
-                prev[23] = 0.0
-                emitted_dpa[k] = prev
-            session.last_m27_dpa = emitted_dpa[-1].copy()
+                prev = ((1.0 - alpha_relax) * prev + alpha_relax * REST_M33_PHYS).astype(np.float32)
+                prev[pr_col] = 0.0
+                prev[ra_col] = 0.0
+                prev[asp_col] = 0.0
+                prev[dp_col] = 0.0
+                emitted_m33[k] = prev
+            session.last_m33_phys = emitted_m33[-1].copy()
+            session.last_f0_hz = 130.0
+            session.last_voiced = 0.0
             session.emitted_frame_cursor += n_emit
 
+            emitted_f0 = np.full(n_emit, 130.0, dtype=np.float32)
+            emitted_v = np.zeros(n_emit, dtype=np.float32)
+            emitted_dpa = m33_phys_to_m27_dpa(emitted_m33, emitted_f0)
             emitted_pa = emitted_dpa.copy()
             emitted_pa[:, 18] /= 10.0
             out: Dict[str, Any] = {
                 "ok": True,
                 "silent": True,
+                "engine_mode": "m33",
                 "emit_frames": n_emit,
+                "m33_50hz_phys": np.round(emitted_m33, 4).tolist(),
+                "m33_f0_hz": [round(float(x), 1) for x in emitted_f0.tolist()],
+                "m33_voiced": [round(float(x), 3) for x in emitted_v.tolist()],
                 "m27_50hz_pa": np.round(emitted_pa, 4).tolist(),
                 "f0_hz": round(float(emitted_pa[-1, 17]), 1),
                 "pr_pa": 0.0,
@@ -663,24 +715,21 @@ class RealtimeM27Service:
                 out["tract_glottis_anim"] = self._get_neutral_anim(n_emit, fps=fps)
             if include_tract_3d:
                 out["tract_3d"] = self._extract_tract_3d_fast(
-                    emitted_dpa[-1],
+                    emitted_m33[-1],
                     include_topology=include_tract_3d_topology,
                 )
             if synthesize_audio:
                 # A zero-valued overlap fades the preceding voiced block into
-                # silence on the same sample clock as voiced-to-voiced blocks.
-                overlap_l = LIVE_AUDIO_OVERLAP_16K if session.has_audio_predecessor else 0
-                out["audio_sr"] = SAMPLE_RATE_16K
+                # silence on the same 24 kHz sample clock as voiced-to-voiced blocks.
+                overlap_l = LIVE_AUDIO_OVERLAP_24K if session.has_audio_predecessor else 0
+                out["audio_sr"] = SR_24K
                 out["overlap_left_samples"] = overlap_l
                 out["pcm16le_base64"] = base64.b64encode(
-                    np.zeros(overlap_l + n_emit * HOP_16K, dtype="<i2").tobytes()
+                    np.zeros(overlap_l + n_emit * HOP_24K, dtype="<i2").tobytes()
                 ).decode("ascii")
             session.has_audio_predecessor = synthesize_audio
             out["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
             return out
-
-        ensure_pure_numpy_imports()
-        from kf_ipa_synth.m27_contract import denormalize_m27, normalize_f0_m27, normalize_m27
 
         applied_spk_f0_ratio = 1.0
         target_spk_f0_hz = self._resolve_live_speaker_target_f0_hz(
@@ -693,64 +742,82 @@ class RealtimeM27Service:
 
         try:
             with self._infer_lock:
-                # 1. Pitch track on the 50 Hz control grid (SwiftF0 0.3.0 full native range)
-                f0_hz, f0_voiced = extract_swift_f0_50hz(wav_16k, fmin=46.875, fmax=2093.75, num_frames=n_frames)
-                f0_norm = normalize_f0_m27(f0_hz)
+                # 1. Native M33 Vox2Tract-Lite inversion (wide-range F0 + 33-dim physical trajectory)
+                vt_sess, _ = LOCAL_MODEL_MANAGER.require_session("Vox2Tract-Lite", device="cpu")
+                if not is_vox2tract_m33_session(vt_sess):
+                    return {
+                        "ok": False,
+                        "error": {
+                            "code": "model_incompatible",
+                            "model": "Vox2Tract-Lite",
+                            "hint": "实时声道重建需要 M33 版 Vox2Tract-Lite 模型。",
+                        },
+                    }
+                _, m33_phys_full, f0_hz_full, voiced_b, _, _ = run_vox2tract_m33_session(vt_sess, wav_16k)
+                voiced_full = np.asarray(voiced_b, dtype=np.float32).reshape(-1)[:n_frames]
+                f0_hz_full = np.asarray(f0_hz_full, dtype=np.float32).reshape(-1)[:n_frames]
 
-                # 2. Vox2Tract-Lite inversion with left context and lookahead
-                tr17, pr1, gl8, _, _, _ = run_vox2tract_chunk(wav_16k, f0_norm, device="cpu")
-                m27_norm_full = _pack_m27_norm(tr17, f0_norm[None, :], pr1, gl8)[0]
-                m27_dpa_full = denormalize_m27(m27_norm_full)
-
-                # 3. Soft RMS speech gate to suppress mic-noise jitter on silent frames
+                # 2. Soft RMS speech gate directly in M33 space to suppress mic-noise jitter on silent frames
                 soft_gate = np.clip((frame_rms - SILENCE_RMS_THRESHOLD) / max(1e-4, SPEECH_RMS_FULL - SILENCE_RMS_THRESHOLD), 0.0, 1.0)
                 if len(soft_gate) >= 3:
                     soft_gate = np.convolve(np.pad(soft_gate, (1, 1), mode="edge"), np.array([0.25, 0.5, 0.25], dtype=np.float32), mode="valid")
                     if synthesize_audio:
-                        # Keep short low-energy transitions next to speech. Isolated
-                        # quiet windows still take the silence path above.
                         padded = np.pad(soft_gate, (2, 2), mode="edge")
                         nearby = np.maximum(padded[:-4], padded[4:])
                         soft_gate = np.maximum(soft_gate, 0.65 * nearby)
                 g = soft_gate[:, None]
-                m27_dpa_full[:, :17] = g * m27_dpa_full[:, :17] + (1.0 - g) * REST_M27_PHYS[None, :17]
-                m27_dpa_full[:, 18:] = g * m27_dpa_full[:, 18:] + (1.0 - g) * REST_M27_PHYS[None, 18:]
+                m33_phys_full = (g * m33_phys_full + (1.0 - g) * REST_M33_PHYS[None, :]).astype(np.float32)
+                voiced_full = (voiced_full * soft_gate).astype(np.float32)
 
-                # 3a. Proportional F0 register matching to the selected target speaker (same order as synthesis page)
-                m27_dpa_full, applied_spk_f0_ratio = self._apply_speaker_pitch_match(
-                    m27_dpa_full,
-                    f0_voiced,
+                # 3a. Proportional F0 register matching to the selected target speaker
+                f0_hz_full, applied_spk_f0_ratio = self._apply_speaker_pitch_match(
+                    m33_phys_full,
+                    f0_hz_full,
+                    voiced_full,
                     target_f0_hz=target_spk_f0_hz,
                     session=session,
                 )
 
-                # 3b. Delegate VoQS phonation modulation directly to Voice Morph Studio's finished morpher
-                m27_dpa_full = self._apply_realtime_phonation(
-                    m27_dpa_full,
-                    f0_voiced,
+                # 3b. Native 14-dim M33 VoQS phonation modulation (DP, SKEW, REG, ASP_G, ASP_TILT, LH, SHIM)
+                window_start_sec = max(0, session.emitted_frame_cursor - emit_a) / 50.0
+                m33_phys_full, f0_hz_full, voiced_full = self._apply_realtime_phonation(
+                    m33_phys_full,
+                    f0_hz_full,
+                    voiced_full,
                     preset_id=phonation_id,
                     preset=phonation_preset_dict,
                     strength=phonation_strength,
                     f0_coupling=phonation_f0_coupling,
                     creak_irregularity=phonation_creak_irreg,
+                    time_offset_sec=window_start_sec,
                 )
 
                 # Smooth continuity across step boundary with previous emitted frame (first 2 frames only)
-                emitted_dpa = m27_dpa_full[emit_a:emit_b].copy()
-                prev = session.last_m27_dpa
+                emitted_m33 = m33_phys_full[emit_a:emit_b].copy()
+                emitted_f0 = f0_hz_full[emit_a:emit_b].copy()
+                emitted_v = voiced_full[emit_a:emit_b].copy()
+                prev_m33 = session.last_m33_phys
+                prev_f0 = session.last_f0_hz
+                prev_v = session.last_voiced
+                pr_col = M33_INDEX["PR"]
                 for k, (w_prev, w_f0) in enumerate(((0.45, 0.35), (0.20, 0.15))):
-                    if k < len(emitted_dpa):
-                        emitted_dpa[k, :17] = w_prev * prev[:17] + (1.0 - w_prev) * emitted_dpa[k, :17]
-                        emitted_dpa[k, 18:] = w_prev * prev[18:] + (1.0 - w_prev) * emitted_dpa[k, 18:]
-                        if prev[18] > 1500.0 and emitted_dpa[k, 18] > 1500.0 and prev[17] > 20.0 and emitted_dpa[k, 17] > 20.0:
-                            emitted_dpa[k, 17] = float(
-                                np.exp(w_f0 * np.log(float(prev[17])) + (1.0 - w_f0) * np.log(float(emitted_dpa[k, 17])))
+                    if k < len(emitted_m33):
+                        emitted_m33[k] = (w_prev * prev_m33 + (1.0 - w_prev) * emitted_m33[k]).astype(np.float32)
+                        emitted_v[k] = float(w_prev * prev_v + (1.0 - w_prev) * emitted_v[k])
+                        if prev_m33[pr_col] > 150.0 and emitted_m33[k, pr_col] > 150.0 and prev_f0 > 20.0 and emitted_f0[k] > 20.0:
+                            emitted_f0[k] = float(
+                                np.exp(w_f0 * np.log(float(prev_f0)) + (1.0 - w_f0) * np.log(float(emitted_f0[k])))
                             )
-                session.last_m27_dpa = emitted_dpa[-1].copy()
+                emitted_m33 = np.clip(emitted_m33, M33_MIN, M33_MAX).astype(np.float32)
+                session.last_m33_phys = emitted_m33[-1].copy()
+                session.last_f0_hz = float(emitted_f0[-1]) if emitted_f0[-1] > 1.0 else 130.0
+                session.last_voiced = float(emitted_v[-1])
                 session.emitted_frame_cursor += n_emit
-                m27_dpa_full[emit_a:emit_b] = emitted_dpa
+                m33_phys_full[emit_a:emit_b] = emitted_m33
+                f0_hz_full[emit_a:emit_b] = emitted_f0
+                voiced_full[emit_a:emit_b] = emitted_v
 
-                # 4. Optional realtime neural audio synthesis via Tract2Vox-Lite
+                # 4. Optional realtime neural audio synthesis directly at 24 kHz via Tract2Vox-Lite (V5-Hybrid-TD-FIR)
                 audio_pcm_b64: Optional[str] = None
                 overlap_l = 0
                 timbre_status = "off"
@@ -767,59 +834,49 @@ class RealtimeM27Service:
                         active_speech_16k=active_slice,
                     )
                     voc_sess, _ = LOCAL_MODEL_MANAGER.require_session("Tract2Vox-Lite", device="cpu")
+                    if not is_tract2vox_m33_session(voc_sess):
+                        return {
+                            "ok": False,
+                            "error": {
+                                "code": "model_incompatible",
+                                "model": "Tract2Vox-Lite",
+                                "hint": "实时语音合成需要 M33 V5 版 Tract2Vox-Lite 模型。",
+                            },
+                        }
                     ctx_l = min(VOCODER_MAX_LEFT_CONTEXT_FRAMES, VOCODER_BASE_LEFT_CONTEXT_FRAMES + eff_lookahead, emit_a)
                     ctx_r = min(VOCODER_MAX_RIGHT_CONTEXT_FRAMES, n_frames - emit_b)
                     sl_a = emit_a - ctx_l
                     sl_b = emit_b + ctx_r
                     n_voc = sl_b - sl_a
-                    from m33_onnx_runtime import (
-                        find_vocoder_nsf_sidecar,
-                        get_nsf_params,
-                        is_tract2vox_m33_session,
-                        m27_dpa_to_m33_phys,
-                        normalize_m33,
-                        synthesize_tract2vox_m33_24k_session,
+
+                    nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
+                    if nsf_path is None:
+                        raise FileNotFoundError("Tract2Vox-M33-24k 缺少 tract2vox_m33_24k_nsf_params.json")
+                    wav_voc = synthesize_tract2vox_m33_24k_session(
+                        voc_sess,
+                        get_nsf_params(nsf_path),
+                        normalize_m33(m33_phys_full[sl_a:sl_b]),
+                        f0_hz_full[sl_a:sl_b],
+                        voiced_full[sl_a:sl_b],
+                        spk_vec,
+                        seed=20261122,
                     )
+                    expected_24 = n_voc * HOP_24K
+                    if len(wav_voc) > expected_24:
+                        wav_voc = wav_voc[:expected_24]
+                    elif len(wav_voc) < expected_24:
+                        wav_voc = np.pad(wav_voc, (0, expected_24 - len(wav_voc)))
 
-                    if is_tract2vox_m33_session(voc_sess):
-                        from scipy.signal import resample_poly
-
-                        nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
-                        if nsf_path is None:
-                            raise FileNotFoundError("Tract2Vox-M33-24k 缺少 tract2vox_m33_24k_nsf_params.json")
-                        m33_sl_phys, f0_sl, v_sl = m27_dpa_to_m33_phys(m27_dpa_full[sl_a:sl_b])
-                        wav_24k = synthesize_tract2vox_m33_24k_session(
-                            voc_sess, get_nsf_params(nsf_path), normalize_m33(m33_sl_phys), f0_sl, v_sl, spk_vec, seed=20261122
-                        )
-                        wav_voc = resample_poly(wav_24k.astype(np.float64), 2, 3).astype(np.float32)
-                        expected_16 = n_voc * HOP_16K
-                        if len(wav_voc) > expected_16:
-                            wav_voc = wav_voc[:expected_16]
-                        elif len(wav_voc) < expected_16:
-                            wav_voc = np.pad(wav_voc, (0, expected_16 - len(wav_voc)))
-                    else:
-                        m27_voc_norm = normalize_m27(m27_dpa_full[sl_a:sl_b])[None, :, :]
-                        spk_seq = np.repeat(spk_vec[None, None, :], n_voc, axis=1).astype(np.float32)
-                        env_rand, n_wb = ofr.make_vocoder_noise(n_voc, batch_size=1, seed=20261122)
-                        wav_voc = voc_sess.run(
-                            ["wav_16k"],
-                            {
-                                "m27_norm": np.ascontiguousarray(m27_voc_norm, dtype=np.float32),
-                                "spk_seq": np.ascontiguousarray(spk_seq, dtype=np.float32),
-                                "env_rand": env_rand,
-                                "n_wb": n_wb,
-                            },
-                        )[0][0]
-                    base_s0 = ctx_l * HOP_16K
-                    overlap_l = min(LIVE_AUDIO_OVERLAP_16K, base_s0)
+                    base_s0 = ctx_l * HOP_24K
+                    overlap_l = min(LIVE_AUDIO_OVERLAP_24K, base_s0)
                     seg_a = base_s0 - overlap_l
-                    seg_b = base_s0 + n_emit * HOP_16K
+                    seg_b = base_s0 + n_emit * HOP_24K
                     seg = np.ascontiguousarray(wav_voc[seg_a:seg_b], dtype=np.float64)
-                    # Interpolate frame-centered pressure to avoid amplitude steps at 50 Hz.
-                    pr_frame_env = np.clip((m27_dpa_full[sl_a:sl_b, 18] - 20.0) / 180.0, 0.0, 1.0)
+                    # Interpolate frame-centered pressure (Pa) to avoid amplitude steps at 50 Hz.
+                    pr_frame_env = np.clip((m33_phys_full[sl_a:sl_b, pr_col] - 2.0) / 18.0, 0.0, 1.0)
                     pr_samp = np.interp(
                         np.arange(seg_a, seg_b),
-                        (np.arange(n_voc) + 0.5) * HOP_16K,
+                        (np.arange(n_voc) + 0.5) * HOP_24K,
                         pr_frame_env,
                     )
                     seg = _soft_limit_audio(seg * pr_samp, knee=0.82, ceiling=0.95)
@@ -828,17 +885,24 @@ class RealtimeM27Service:
         except ModelUnloadedError as exc:
             return {"ok": False, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}}
 
+        emitted_dpa = m33_phys_to_m27_dpa(emitted_m33, emitted_f0)
         emitted_pa = emitted_dpa.copy()
         emitted_pa[:, 18] /= 10.0
         last_row = emitted_pa[-1]
+        last_m33 = emitted_m33[-1]
+        last_v = float(emitted_v[-1])
         out = {
             "ok": True,
             "silent": False,
+            "engine_mode": "m33",
             "emit_frames": n_emit,
+            "m33_50hz_phys": np.round(emitted_m33, 4).tolist(),
+            "m33_f0_hz": [round(float(x), 1) for x in emitted_f0.tolist()],
+            "m33_voiced": [round(float(x), 3) for x in emitted_v.tolist()],
             "m27_50hz_pa": np.round(emitted_pa, 4).tolist(),
             "f0_hz": round(float(last_row[17]), 1),
             "pr_pa": round(float(last_row[18]), 1),
-            "voiced": bool(last_row[18] > 150.0 and last_row[23] > 0.12),
+            "voiced": bool(last_m33[M33_INDEX["PR"]] > 150.0 and last_m33[M33_INDEX["RA"]] > 0.12 and last_v > 0.1),
             "timbre_status": timbre_status,
             "phonation_preset": phonation_id or "none",
             "speaker_f0_ratio": round(float(applied_spk_f0_ratio), 3),
@@ -848,11 +912,11 @@ class RealtimeM27Service:
             out["tract_glottis_anim"] = self._extract_anim_fast(emitted_dpa, fps=fps)
         if include_tract_3d:
             out["tract_3d"] = self._extract_tract_3d_fast(
-                emitted_dpa[-1],
+                last_m33,
                 include_topology=include_tract_3d_topology,
             )
         if audio_pcm_b64 is not None:
-            out["audio_sr"] = SAMPLE_RATE_16K
+            out["audio_sr"] = SR_24K
             out["overlap_left_samples"] = int(overlap_l)
             out["pcm16le_base64"] = audio_pcm_b64
         session.has_audio_predecessor = audio_pcm_b64 is not None

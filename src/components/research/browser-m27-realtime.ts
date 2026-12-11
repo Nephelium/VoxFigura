@@ -1,6 +1,18 @@
 import { analyzeBrowserTract50Hz, extractBrowserSpeakerEmbedding } from '@/data/browser-audio-analysis';
-import { M27_REST_PA, M27_WIDTH } from '@/data/browser-m27';
-import { F0_WIDE_MAX, F0_WIDE_MIN, M33_WIDTH, REST_M33_PHYS } from '@/data/browser-m33';
+import {
+  F0_SYNTH_MAX,
+  F0_WIDE_MIN,
+  M33_MAX,
+  M33_MIN,
+  M33_WIDTH,
+  m33PhysToM27PaRow,
+  REST_M33_PHYS,
+} from '@/data/browser-m33';
+import {
+  applyM33PhonationMorph,
+  computeM33Gates,
+  resolveBrowserM33PhonationPreset,
+} from '@/data/browser-m33-phonation-morph';
 import { defaultBrowserFemaleSpeakerEmbedding, defaultBrowserSpeakerEmbedding } from '@/data/browser-synthesis';
 import { DEFAULT_FEMALE_SPEAKER_F0_HZ, DEFAULT_FEMALE_SPEAKER_ID } from '@/data/synthesis-speaker';
 import { renderBrowserVocoder } from '@/data/browser-vocoder';
@@ -67,8 +79,10 @@ function limiter(sample: number): number {
 }
 
 export class BrowserM27Realtime {
-  private lastRow = Array.from(M27_REST_PA);
   private lastM33 = Array.from(REST_M33_PHYS);
+  private lastF0Hz = 130;
+  private lastVoiced = 0;
+  private emittedFrameCursor = 0;
   private previousAudio = false;
   private inputPitch?: number;
   private inputVoice?: Float32Array;
@@ -111,8 +125,14 @@ export class BrowserM27Realtime {
       : { embedding: await defaultBrowserSpeakerEmbedding(), status: 'warming-input' };
   }
 
-  private pitchRatio(rows: number[][], m33F0: Float32Array, voiced: (number | null)[], opts: RealtimeOptions) {
-    const values = voiced.filter((hz, index): hz is number => hz !== null && rows[index][18] > 150 && rows[index][23] > 0.12).sort((a, b) => a - b);
+  private pitchRatio(m33Rows: number[][], m33F0: Float32Array, m33Voiced: Float32Array, opts: RealtimeOptions) {
+    const { voicedGate } = computeM33Gates(m33Rows, m33Voiced, 50);
+    const values: number[] = [];
+    for (let i = 0; i < m33Rows.length; i++) {
+      const hz = m33F0[i];
+      if (voicedGate[i] >= 0.5 && Number.isFinite(hz) && hz > 40) values.push(hz);
+    }
+    values.sort((a, b) => a - b);
     if (values.length >= 3) {
       const mid = Math.floor(values.length / 2);
       const estimate = values.length % 2 ? values[mid] : (values[mid - 1] + values[mid]) / 2;
@@ -125,9 +145,10 @@ export class BrowserM27Realtime {
       : null;
     const ratio = target && this.inputPitch ? clamp(target / this.inputPitch, 0.40, 2.50) : 1;
     if (Math.abs(ratio - 1) > 0.001) {
-      for (let i = 0; i < rows.length; i++) {
-        rows[i][17] = clamp(rows[i][17] * ratio, F0_WIDE_MIN, F0_WIDE_MAX);
-        m33F0[i] = clamp(m33F0[i] * ratio, F0_WIDE_MIN, F0_WIDE_MAX);
+      for (let i = 0; i < m33F0.length; i++) {
+        if (Number.isFinite(m33F0[i]) && m33F0[i] > 1.0) {
+          m33F0[i] = clamp(m33F0[i] * ratio, F0_WIDE_MIN, F0_SYNTH_MAX);
+        }
       }
     }
     return { ratio, target };
@@ -136,8 +157,11 @@ export class BrowserM27Realtime {
   async step(
     window: Float32Array, emitFrames: number, lookahead: number, opts: RealtimeOptions, signal?: AbortSignal,
   ): Promise<RealtimeStepPayload> {
-    if (opts.phonationPreset && opts.phonationPreset !== 'none') {
-      throw new Error('网页实时合成暂未接入发声态预设，请选择原声');
+    const rawPreset = typeof opts.phonationPreset === 'string' ? opts.phonationPreset.trim() : '';
+    const phonationId = rawPreset && rawPreset.toLowerCase() !== 'none' ? rawPreset : 'none';
+    const presetObj = phonationId !== 'none' ? resolveBrowserM33PhonationPreset(phonationId) : null;
+    if (phonationId !== 'none' && !presetObj) {
+      throw new Error(`未知发声态预设: ${phonationId}`);
     }
     signal?.throwIfAborted();
     const started = performance.now();
@@ -147,32 +171,34 @@ export class BrowserM27Realtime {
     const levels = frameLevels(window);
     const peak = Math.max(...levels.subarray(Math.max(0, first - 2), Math.min(frames, end + 2)));
     const silent = peak < SILENCE_RMS;
-    let rows: number[][];
     let m33Rows: number[][];
-    let m33F0: Float32Array;
-    let m33Voiced: Float32Array;
+    let m33F0: Float32Array<ArrayBuffer>;
+    let m33Voiced: Float32Array<ArrayBuffer>;
+    let emittedM33: number[][];
+    let emittedF0: Float32Array<ArrayBuffer>;
+    let emittedVoiced: Float32Array<ArrayBuffer>;
     let pitch = { ratio: 1, target: null as number | null };
+
     if (silent) {
       const len = end - first;
-      rows = Array.from({ length: len }, () => {
-        this.lastRow = this.lastRow.map((value, j) => 0.55 * value + 0.45 * M27_REST_PA[j]);
-        this.lastRow[18] = this.lastRow[23] = 0;
-        return this.lastRow;
-      });
       m33Rows = Array.from({ length: len }, () => {
         this.lastM33 = this.lastM33.map((value, j) => 0.55 * value + 0.45 * REST_M33_PHYS[j]);
-        this.lastM33[20] = this.lastM33[25] = this.lastM33[30] = 0;
-        return this.lastM33;
+        this.lastM33[20] = 0;
+        this.lastM33[25] = 0;
+        this.lastM33[27] = 0;
+        this.lastM33[30] = 0;
+        return this.lastM33.slice();
       });
       m33F0 = new Float32Array(len).fill(130);
       m33Voiced = new Float32Array(len);
+      this.lastF0Hz = 130;
+      this.lastVoiced = 0;
+      this.emittedFrameCursor += len;
+      emittedM33 = m33Rows;
+      emittedF0 = m33F0;
+      emittedVoiced = m33Voiced;
     } else {
       const analysis = await analyzeBrowserTract50Hz(window, false, signal);
-      rows = Array.from({ length: frames }, (_, i) => {
-        const source = analysis.values.subarray(i * M27_WIDTH, (i + 1) * M27_WIDTH);
-        const gate = rmsGate(levels[i]);
-        return Array.from(source, (value, j) => j === 17 ? value : gate * value + (1 - gate) * M27_REST_PA[j]);
-      });
       m33Rows = Array.from({ length: frames }, (_, i) => {
         const source = analysis.m33Values.subarray(i * M33_WIDTH, (i + 1) * M33_WIDTH);
         const gate = rmsGate(levels[i]);
@@ -180,15 +206,53 @@ export class BrowserM27Realtime {
       });
       m33F0 = new Float32Array(analysis.m33F0);
       m33Voiced = Float32Array.from(analysis.m33Voiced, (v, i) => v * rmsGate(levels[i]));
-      pitch = this.pitchRatio(rows, m33F0, analysis.f0Hz, opts);
-      for (const [i, weight] of [[first, 0.45], [first + 1, 0.20]]) {
-        if (i >= end) break;
-        rows[i] = rows[i].map((value, j) => j === 17 ? value : weight * this.lastRow[j] + (1 - weight) * value);
-        m33Rows[i] = m33Rows[i].map((value, j) => weight * this.lastM33[j] + (1 - weight) * value);
+      pitch = this.pitchRatio(m33Rows, m33F0, m33Voiced, opts);
+
+      const strength = clamp(opts.phonationStrength ?? 0.85, 0, 1);
+      if (presetObj && strength > 1e-4) {
+        const useF0 = typeof opts.phonationF0Coupling === 'boolean'
+          ? opts.phonationF0Coupling
+          : Boolean(presetObj.default_f0_coupling);
+        const timeOffsetSec = Math.max(0, this.emittedFrameCursor - first) / 50;
+        const morphed = applyM33PhonationMorph(m33Rows, m33F0, m33Voiced, {
+          preset: presetObj,
+          knots: [{ t: 0, v: strength }, { t: 1, v: strength }],
+          interpMode: 'linear',
+          enableVoicingGate: true,
+          smoothMs: 0,
+          enableF0Coupling: useF0,
+          creakIrregularity: opts.phonationCreakIrregularity ?? null,
+          fps: 50,
+          timeOffsetSec,
+        });
+        m33Rows = morphed.m33Rows;
+        m33F0 = morphed.f0Hz;
+        m33Voiced = morphed.voiced;
       }
-      this.lastRow = rows[end - 1];
-      this.lastM33 = m33Rows[end - 1];
+
+      for (const [offset, wPrev, wF0] of [[0, 0.45, 0.35], [1, 0.20, 0.15]] as const) {
+        const idx = first + offset;
+        if (idx >= end) break;
+        const prevPr = this.lastM33[20];
+        const curPr = m33Rows[idx][20];
+        m33Rows[idx] = m33Rows[idx].map((value, j) =>
+          clamp(wPrev * this.lastM33[j] + (1 - wPrev) * value, M33_MIN[j], M33_MAX[j]),
+        );
+        m33Voiced[idx] = wPrev * this.lastVoiced + (1 - wPrev) * m33Voiced[idx];
+        if (prevPr > 150 && curPr > 150 && this.lastF0Hz > 20 && m33F0[idx] > 20) {
+          m33F0[idx] = Math.exp(wF0 * Math.log(this.lastF0Hz) + (1 - wF0) * Math.log(m33F0[idx]));
+        }
+      }
+      emittedM33 = m33Rows.slice(first, end);
+      emittedF0 = m33F0.slice(first, end);
+      emittedVoiced = m33Voiced.slice(first, end);
+      this.lastM33 = emittedM33[emittedM33.length - 1].slice();
+      this.lastF0Hz = emittedF0[emittedF0.length - 1] > 1 ? emittedF0[emittedF0.length - 1] : 130;
+      this.lastVoiced = emittedVoiced[emittedVoiced.length - 1];
+      this.emittedFrameCursor += emittedM33.length;
     }
+
+    const rows = m33Rows.map((r, i) => m33PhysToM27PaRow(r, m33F0[i]));
     const emitted = silent ? rows : rows.slice(first, end);
     const geometry = opts.includeTractGeometry ? browserM27Animation(emitted, signal) : Promise.resolve(undefined);
     const audioPromise = opts.synthesizeAudio
@@ -198,11 +262,28 @@ export class BrowserM27Realtime {
     signal?.throwIfAborted();
     this.previousAudio = opts.synthesizeAudio;
     const last = emitted[emitted.length - 1];
+    const lastM33 = emittedM33[emittedM33.length - 1];
+    const lastVoiced = emittedVoiced[emittedVoiced.length - 1];
     return {
-      ok: true, emit_frames: emitted.length, silent, m27_50hz_pa: emitted,
-      tract_glottis_anim: animation, f0_hz: last[17], pr_pa: last[18], voiced: !silent && last[18] > 150 && last[23] > 0.12,
-      timbre_status: audio.status, speaker_f0_ratio: pitch.ratio, speaker_target_f0_hz: pitch.target,
-      audioFloat32: audio.audioFloat32, overlap_left_samples: audio.overlap, audio_sr: VOCODER_RATE,
+      ok: true,
+      engine_mode: 'm33',
+      emit_frames: emitted.length,
+      silent,
+      m33_50hz_phys: emittedM33,
+      m33_f0_hz: Array.from(emittedF0, (hz) => Number(hz.toFixed(1))),
+      m33_voiced: Array.from(emittedVoiced, (v) => Number(v.toFixed(3))),
+      m27_50hz_pa: emitted,
+      tract_glottis_anim: animation,
+      f0_hz: last[17],
+      pr_pa: last[18],
+      voiced: !silent && lastM33[20] > 150 && lastM33[25] > 0.12 && lastVoiced > 0.1,
+      timbre_status: audio.status,
+      phonation_preset: phonationId,
+      speaker_f0_ratio: pitch.ratio,
+      speaker_target_f0_hz: pitch.target,
+      audioFloat32: audio.audioFloat32,
+      overlap_left_samples: audio.overlap,
+      audio_sr: VOCODER_RATE,
       compute_ms: Math.round(performance.now() - started),
     };
   }

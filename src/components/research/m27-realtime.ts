@@ -78,7 +78,11 @@ export interface DecodedTract3DFrame {
 export interface RealtimeStepPayload {
   ok: boolean;
   silent?: boolean;
+  engine_mode?: 'm33' | 'm27';
   emit_frames?: number;
+  m33_50hz_phys?: number[][];
+  m33_f0_hz?: number[];
+  m33_voiced?: number[];
   m27_50hz_pa?: number[][];
   tract_glottis_anim?: M27TrajectoryAnim;
   tract_3d?: Tract3DRawPayload;

@@ -2,7 +2,7 @@
 import '@/styles/acoustic-charts.css';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { SAMPLE_RATE_HZ, parseTextGrid, type TextGridDocument } from '@vocalcut/core';
-import { M27Adapter, type M27AnimFrame, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
+import { M27Adapter, type AnatomyVtlnMode, type M27AnimFrame, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { defaultTractParams, tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
 import {
   drawM27GlottisCanvas,
@@ -60,6 +60,7 @@ import {
   type RealtimeStepPayload,
 } from './m27-realtime';
 import LiveHead3DStage from './LiveHead3DStage.vue';
+import { BROWSER_M33_BUILTIN_PRESET_EXTRAS } from '@/data/browser-m33-phonation-morph';
 import {
   VOQS_BUILTIN_PRESET_DEFAULTS,
   isCreakyMixerPreset,
@@ -154,8 +155,16 @@ const {
   showLabels,
   vibMode,
   curveMode,
+  anatomyVtlnMode,
   status,
 } = m27Session;
+
+const anatomyVtlnOptions: SelectOption<AnatomyVtlnMode>[] = [
+  { value: 'auto', label: '自动（双斜率 VTLN）' },
+  { value: 'female', label: '标准女声（咽 0.86 / 口 0.94）' },
+  { value: 'female_low', label: '低女声 / 高男声（咽 0.91 / 口 0.96）' },
+  { value: 'off', label: '关闭（原始频谱）' },
+];
 
 // DOM refs
 const audio = ref<HTMLAudioElement | null>(null);
@@ -246,19 +255,24 @@ const DEFAULT_CREAK_IRREG_BY_ID: Readonly<Record<string, number>> = {
 };
 
 function buildFallbackPhonationPresets(): MixerPreset[] {
-  return Object.entries(VOQS_BUILTIN_PRESET_DEFAULTS).map(([id, item]) => ({
-    id,
-    label: item.label,
-    desc: item.desc,
-    f0_shift_semitones: item.f0_shift_semitones,
-    default_f0_coupling: item.default_f0_coupling,
-    is_voiceless_target: id === 'whisper' || id === 'voiceless',
-    supports_creak_irregularity: isCreakyMixerPreset({ id }),
-    default_creak_irregularity: DEFAULT_CREAK_IRREG_BY_ID[id] ?? null,
-    experimental: isMixerPresetExperimental({ id, builtin: true }),
-    builtin: true,
-    source9_phys_pa: item.source9_phys_pa,
-  }));
+  return Object.entries(VOQS_BUILTIN_PRESET_DEFAULTS).map(([id, item]) => {
+    const extra = BROWSER_M33_BUILTIN_PRESET_EXTRAS[id];
+    return {
+      id,
+      label: item.label,
+      desc: item.desc,
+      f0_shift_semitones: item.f0_shift_semitones,
+      ...(extra?.f0_target_hz !== undefined ? { f0_target_hz: extra.f0_target_hz } : {}),
+      default_f0_coupling: item.default_f0_coupling,
+      is_voiceless_target: Boolean(extra?.is_voiceless_target ?? (id === 'voiceless')),
+      supports_creak_irregularity: Boolean(extra?.supports_creak_irregularity ?? isCreakyMixerPreset({ id })),
+      default_creak_irregularity: extra?.default_creak_irregularity ?? DEFAULT_CREAK_IRREG_BY_ID[id] ?? null,
+      experimental: Boolean(extra?.experimental ?? isMixerPresetExperimental({ id, builtin: true })),
+      builtin: true,
+      source9_phys_pa: item.source9_phys_pa,
+      ...(item.source14_phys_pa ? { source14_phys_pa: item.source14_phys_pa } : {}),
+    };
+  });
 }
 
 const livePhonationPresets = shallowRef<MixerPreset[]>(buildFallbackPhonationPresets());
@@ -1895,6 +1909,7 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
 async function runBrowserRecordingAnalysis(
   file: Blob,
   guide?: { text: string; lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko' },
+  vtlnMode?: AnatomyVtlnMode,
 ) {
   if (!__APP_STATIC_WEB__) throw new Error('浏览器推理仅在纯网页版启用');
   browserAnalysisRequest?.abort();
@@ -1907,7 +1922,7 @@ async function runBrowserRecordingAnalysis(
     const browserGuide = guide
       ? { text: guide.text, lang: guide.lang }
       : undefined;
-    return await analyzeBrowserTract50Hz(samples, true, signal, browserGuide);
+    return await analyzeBrowserTract50Hz(samples, true, signal, browserGuide, vtlnMode ? { vtlnMode } : undefined);
   } finally {
     if (browserAnalysisRequest === request) browserAnalysisRequest = null;
   }
@@ -1996,7 +2011,11 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       const file = sourceFile.value;
       const matchSpeakerF0 = speakerChoice.value !== inputVoice;
       if (action === 'reconstruct') {
-        const analysis = await runBrowserRecordingAnalysis(file, guide ? { text, lang: alignmentLang.value } : undefined);
+        const analysis = await runBrowserRecordingAnalysis(
+          file,
+          guide ? { text, lang: alignmentLang.value } : undefined,
+          anatomyVtlnMode.value,
+        );
         if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
         rows.value = Array.from({ length: analysis.frames }, (_, index) =>
           [...analysis.values.subarray(index * 27, (index + 1) * 27)]);
@@ -2057,9 +2076,12 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         playheadSec.value = 0;
         if (audio.value) audio.value.currentTime = 0;
         const readyLabels = [neural ? '神经重合成' : '', physical ? '物理重合成' : ''].filter(Boolean);
-        status.value = readyLabels.length
+        const vtlnSuffix = analysis.anatomyVtln?.active
+          ? ` · 双斜率 VTLN ${analysis.anatomyVtln.alphaPharynx.toFixed(2)}/${analysis.anatomyVtln.alphaOral.toFixed(2)}`
+          : '';
+        status.value = (readyLabels.length
           ? `声道重建完成 · ${readyLabels.join(' / ')}已就绪`
-          : '声道重建完成 · 50 Hz 轨迹';
+          : '声道重建完成 · 50 Hz 轨迹') + vtlnSuffix;
         rememberSource(true);
         return;
       }
@@ -2141,6 +2163,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           text: guide ? text : undefined,
           lang: alignmentLang.value,
           alignment_mode: guide ? 'guided' : undefined,
+          anatomy_vtln_mode: anatomyVtlnMode.value,
         })
       : await adapter.resynthesize({
           ...shared,
@@ -2169,6 +2192,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         wav_base64: source,
         fps: 25,
         alignment_mode: 'none',
+        anatomy_vtln_mode: anatomyVtlnMode.value,
       });
     }
 
@@ -2234,10 +2258,15 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
 
     playheadSec.value = 0;
     if (audio.value) audio.value.currentTime = 0;
+    const vtlnSuffix =
+      action === 'reconstruct' && 'anatomy_vtln' in data && data.anatomy_vtln?.active
+        ? ` · 双斜率 VTLN ${data.anatomy_vtln.alpha_pharynx.toFixed(2)}/${data.anatomy_vtln.alpha_oral.toFixed(2)}`
+        : '';
     status.value =
       (action === 'reconstruct' ? '声道重建完成' : '重合成完成') +
       (urls.value[renderMode] ? ' · ' + voiceRenderLabels[renderMode] : '') +
-      (data.voice_profile && isBuiltinVoiceChoice(data.voice_profile) ? ' · ' + builtinVoiceLabel(data.voice_profile) : '');
+      (data.voice_profile && isBuiltinVoiceChoice(data.voice_profile) ? ' · ' + builtinVoiceLabel(data.voice_profile) : '') +
+      vtlnSuffix;
     rememberSource(true);
   } catch (e) {
     if (token === requestGeneration) status.value = safeReason(e);
@@ -2736,7 +2765,30 @@ async function startRealtimeMode() {
           } else if (metrics.engineSupportsPhonation) {
             liveStaleEngineWarning.value = false;
           }
-          if (Array.isArray(data.m27_50hz_pa) && data.m27_50hz_pa.length) {
+          if (Array.isArray(data.m33_50hz_phys) && data.m33_50hz_phys.length) {
+            const f0List = Array.isArray(data.m33_f0_hz) ? data.m33_f0_hz : [];
+            for (let idx = 0; idx < data.m33_50hz_phys.length; idx++) {
+              const row33 = data.m33_50hz_phys[idx];
+              const f0 = typeof f0List[idx] === 'number' && f0List[idx] > 0
+                ? f0List[idx]
+                : (data.m27_50hz_pa?.[idx]?.[17] ?? 0);
+              const pr = row33[20] ?? 0;
+              liveTraceHistory.push([...row33.slice(0, 33), f0]);
+              if (Number.isFinite(f0) && f0 > 0) {
+                if (f0 < liveMinF0.value) liveMinF0.value = Math.max(0, Math.floor(f0 / 10) * 10);
+                if (f0 > liveMaxF0.value) liveMaxF0.value = Math.ceil(f0 / 50) * 50;
+              }
+              if (Number.isFinite(pr) && pr > liveMaxPR.value) {
+                liveMaxPR.value = Math.min(1600, Math.ceil(pr / 200) * 200);
+              }
+            }
+            if (liveTraceHistory.length > 250) {
+              liveTraceHistory = liveTraceHistory.slice(-250);
+            }
+            if (Array.isArray(data.m27_50hz_pa) && data.m27_50hz_pa.length) {
+              liveLatestM27Row.value = data.m27_50hz_pa[data.m27_50hz_pa.length - 1];
+            }
+          } else if (Array.isArray(data.m27_50hz_pa) && data.m27_50hz_pa.length) {
             for (const row of data.m27_50hz_pa) {
               liveTraceHistory.push(m27RowToDisplay34(row));
               const f0 = row[17];
@@ -3995,6 +4047,15 @@ onBeforeUnmount(() => {
               <span>合成模型</span>
               <VoiceRenderSelect size="sm" :custom-title="voiceRenderHint" />
             </label>
+            <label class="engine-select-field" title="Fitch-Giedd 分段双斜率 VTLN（1800 Hz 折点，仅对反演前端生效，不影响对齐）">
+              <span>声道解剖补偿</span>
+              <CustomSelect
+                v-model="anatomyVtlnMode"
+                aria-label="声道解剖补偿"
+                size="sm"
+                :options="anatomyVtlnOptions"
+              />
+            </label>
           </div>
           <div class="button-row main-run-row">
             <button
@@ -4085,7 +4146,7 @@ onBeforeUnmount(() => {
                 </span>
               </label>
             </div>
-            <div v-if="!staticWebRealtime" class="live-rt-field">
+            <div class="live-rt-field">
               <div class="live-rt-field-head">
                 <span>发声态</span>
                 <small class="muted">{{ activeLivePhonationPreset ? '复用发声调音台' : '保持原声' }}</small>
@@ -4101,8 +4162,7 @@ onBeforeUnmount(() => {
                 @update:model-value="selectLivePhonationPreset"
               />
             </div>
-            <small v-else class="live-rt-desc muted">网页实时合成保持原声发声态。</small>
-            <template v-if="!staticWebRealtime && activeLivePhonationPreset">
+            <template v-if="activeLivePhonationPreset">
               <small class="live-rt-desc muted">{{ activeLivePhonationPreset.desc }}</small>
               <CompactSlider
                 v-model="livePhonationStrengthPct"

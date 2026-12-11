@@ -747,6 +747,7 @@ class M33PresetMorphConfig:
     diplophonia_ratio: float = 0.73
     fps: float = 50.0
     output_f0_range_hz: Optional[Tuple[float, float]] = None
+    time_offset_sec: float = 0.0
 
 
 def _shift_f0_register_m33(
@@ -1036,7 +1037,7 @@ def apply_m33_preset_phonation_morph(
         f0_jitter_ratio = float(preset_dict.get("f0_jitter_ratio") or 0.0)
         pr_pulse_ratio = float(preset_dict.get("pr_pulse_ratio") or 0.0)
         if (f0_jitter_ratio > 1e-4 or pr_pulse_ratio > 1e-4) and irreg > 1e-4:
-            t_sec = np.arange(n_frames, dtype=np.float64) / float(config.fps)
+            t_sec = float(config.time_offset_sec) + np.arange(n_frames, dtype=np.float64) / float(config.fps)
             j_gate = (w_smooth * np.minimum(voiced_gate / 0.75, 1.0)).astype(np.float64) if config.enable_voicing_gate else w_smooth.astype(np.float64)
             if f0_jitter_ratio > 1e-4:
                 f0_wave = (
@@ -1076,7 +1077,7 @@ def apply_m33_preset_phonation_morph(
         f0_sec = base_contour * ratio
         slow_drift = float(spec["slow_drift"])
         if slow_drift > 0.0 and n_frames > 0:
-            t_sec = np.arange(n_frames, dtype=np.float64) / float(config.fps)
+            t_sec = float(config.time_offset_sec) + np.arange(n_frames, dtype=np.float64) / float(config.fps)
             f0_sec = f0_sec * (1.0 + slow_drift * np.sin(2.0 * np.pi * 2.7 * t_sec) + 0.6 * slow_drift * np.sin(2.0 * np.pi * 6.3 * t_sec + 1.1))
         active_v = v_mask & (w_smooth > 1e-4)
         if config.output_f0_range_hz is not None and np.any(active_v):
