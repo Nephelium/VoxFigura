@@ -39,6 +39,7 @@ import {
   type WorkbenchStore,
 } from '@/stores/workbench';
 import type { CardModuleId } from './layout-tree';
+import { VOWEL_TRAIL_WINDOW_S, type VowelTrailPoint } from './blocks/acoustic-blocks';
 import type { ResolvedContinuumAsset, ResolvedIpaRichAsset } from './real-module-assets';
 import {
   exploreCaseNaturalDurationSec,
@@ -86,7 +87,8 @@ export interface EvaluatedDynamicFrame {
   activeSymbol: string;
   vowelSymbolA: string;
   vowelSymbolB: string;
-  trailPoints: Array<{ f1: number; f2: number }>;
+  trailPoints: VowelTrailPoint[];
+  trailPointsB: VowelTrailPoint[];
 }
 
 const DEFAULT_GLOTTIS: GlottisM27Params = {
@@ -429,6 +431,239 @@ export function resolveAutoPlaybackSource(
   return 'explore';
 }
 
+function isVowelOrApproximantPhone(raw: string | null | undefined): boolean {
+  const sym = raw?.trim() ?? '';
+  return Boolean(sym) && sym !== 'sil' && sym !== 'sp' && isVowelOrApproximant(sym);
+}
+
+function collect50HzVowelTrail(opts: {
+  rows: readonly (readonly number[])[];
+  absTime_s: number;
+  baseParams: Record<TractParamName, number>;
+  symbolAtTime: (t_s: number) => string;
+  window_s?: number;
+}): VowelTrailPoint[] {
+  const { rows, absTime_s, baseParams, symbolAtTime } = opts;
+  if (!rows.length) return [];
+  const window_s = opts.window_s ?? VOWEL_TRAIL_WINDOW_S;
+  const curIdx = Math.max(0, Math.min(rows.length - 1, Math.round(absTime_s * 50 - 0.5)));
+  const minTime_s = Math.max(0, absTime_s - window_s);
+  const startIdx = Math.max(0, Math.floor(minTime_s * 50));
+  const out: VowelTrailPoint[] = [];
+  let runId = 0;
+  let inRun = false;
+  let lastEmittedK = -1;
+
+  for (let k = startIdx; k <= curIdx; k++) {
+    const frameCenter_s = (k + 0.5) / 50;
+    const isInitialZeroFrame = k === 0 && absTime_s < frameCenter_s;
+    const sampleTime_s = isInitialZeroFrame ? absTime_s : frameCenter_s;
+    if (!isInitialZeroFrame && frameCenter_s > absTime_s + 1e-6) continue;
+    const age_s = Math.max(0, absTime_s - sampleTime_s);
+    if (age_s > window_s + 1e-6) continue;
+
+    const sym = symbolAtTime(sampleTime_s).trim();
+    if (!isVowelOrApproximantPhone(sym)) {
+      if (inRun) {
+        runId++;
+        inRun = false;
+      }
+      continue;
+    }
+
+    const isRunStart = !inRun;
+    inRun = true;
+    const nextCenter_s = (k + 1.5) / 50;
+    const nextWithinRange = k < curIdx && nextCenter_s <= absTime_s + 1e-6;
+    const nextValid = nextWithinRange && isVowelOrApproximantPhone(symbolAtTime(nextCenter_s));
+    const isRunEnd = !nextValid;
+    if (!isRunStart && !isRunEnd && lastEmittedK >= 0 && k - lastEmittedK < 2) continue;
+
+    lastEmittedK = k;
+    const m = computeAnalyticalMetrics(row27TractParamsForDisplay(rows[k], baseParams));
+    out.push({
+      f1: m.f1_hz,
+      f2: m.f2_hz,
+      age_s: Number(age_s.toFixed(3)),
+      runId,
+      symbol: sym,
+    });
+  }
+  return out;
+}
+
+function collectTimedTractTrail(opts: {
+  frames: ReadonlyArray<{ u: number; params: readonly number[] }>;
+  absTime_s: number;
+  timeToU: (t_s: number) => number;
+  symbolAtTime: (t_s: number) => string;
+  window_s?: number;
+  step_s?: number;
+}): VowelTrailPoint[] {
+  const { frames, absTime_s, timeToU, symbolAtTime } = opts;
+  if (!frames.length) return [];
+  const window_s = opts.window_s ?? VOWEL_TRAIL_WINDOW_S;
+  const step_s = opts.step_s ?? 0.04;
+  const minTime_s = Math.max(0, absTime_s - window_s);
+  const out: VowelTrailPoint[] = [];
+  let runId = 0;
+  let inRun = false;
+
+  const totalSteps = Math.max(0, Math.floor((absTime_s - minTime_s) / step_s));
+  for (let i = 0; i <= totalSteps; i++) {
+    const t_s = i === totalSteps ? absTime_s : Math.min(absTime_s, minTime_s + i * step_s);
+    const sym = symbolAtTime(t_s).trim();
+    if (!isVowelOrApproximantPhone(sym)) {
+      if (inRun) {
+        runId++;
+        inRun = false;
+      }
+      continue;
+    }
+    inRun = true;
+    const u = Math.max(0, Math.min(1, timeToU(t_s)));
+    const tf = trackFrameAt(frames as Parameters<typeof trackFrameAt>[0], u);
+    if (!tf) continue;
+    const m = computeAnalyticalMetrics(tractArray19ToRecord(tf.params));
+    out.push({
+      f1: m.f1_hz,
+      f2: m.f2_hz,
+      age_s: Number(Math.max(0, absTime_s - t_s).toFixed(3)),
+      runId,
+      symbol: sym,
+    });
+  }
+  return out;
+}
+
+function collectReferenceClipVowelTrail(opts: {
+  frames: ReadonlyArray<Parameters<typeof referenceFrameToTractMetrics>[0] & { t_s?: number }>;
+  phase01: number;
+  duration_s: number;
+  symbolAtPhase: (u: number) => string;
+  window_s?: number;
+}): VowelTrailPoint[] {
+  const { frames, phase01, duration_s, symbolAtPhase } = opts;
+  if (!frames.length) return [];
+  const window_s = opts.window_s ?? VOWEL_TRAIL_WINDOW_S;
+  const safeDur = Math.max(0.05, duration_s);
+  const curTime_s = Math.max(0, Math.min(1, phase01)) * safeDur;
+  const curIdx = Math.min(frames.length - 1, Math.round(Math.max(0, Math.min(1, phase01)) * (frames.length - 1)));
+  const out: VowelTrailPoint[] = [];
+  let runId = 0;
+  let inRun = false;
+  let lastEmittedK = -1;
+
+  for (let k = 0; k <= curIdx; k++) {
+    const u = frames.length <= 1 ? 0 : k / (frames.length - 1);
+    const t_s = u * safeDur;
+    const age_s = Math.max(0, curTime_s - t_s);
+    if (age_s > window_s + 1e-6) continue;
+    const sym = symbolAtPhase(u).trim();
+    if (!isVowelOrApproximantPhone(sym)) {
+      if (inRun) {
+        runId++;
+        inRun = false;
+      }
+      continue;
+    }
+    const isRunStart = !inRun;
+    inRun = true;
+    const nextValid =
+      k < curIdx
+      && isVowelOrApproximantPhone(symbolAtPhase((k + 1) / Math.max(1, frames.length - 1)));
+    const isRunEnd = !nextValid;
+    if (!isRunStart && !isRunEnd && lastEmittedK >= 0 && k - lastEmittedK < 2) continue;
+
+    lastEmittedK = k;
+    const m = referenceFrameToTractMetrics(frames[k]);
+    out.push({
+      f1: m.f1_hz,
+      f2: m.f2_hz,
+      age_s: Number(age_s.toFixed(3)),
+      runId,
+      symbol: sym,
+    });
+  }
+  return out;
+}
+
+interface LiveVowelSample {
+  time_s: number;
+  f1: number;
+  f2: number;
+  runId: number;
+  symbol: string;
+}
+
+/**
+ * Stateful sequential VTL formant trail tracker used during continuous playback and video export
+ * so live VTL engine formants leave an exact, time-fading 2-second trail with zero analytical offset.
+ */
+export class LiveVowelTrailTracker {
+  private key = '';
+  private lastTime_s = -1;
+  private runId = 0;
+  private inRun = false;
+  private samples: LiveVowelSample[] = [];
+
+  reset(): void {
+    this.key = '';
+    this.lastTime_s = -1;
+    this.runId = 0;
+    this.inRun = false;
+    this.samples = [];
+  }
+
+  hasTrackingFor(sourceKey: string, time_s: number): boolean {
+    return this.key === sourceKey && this.lastTime_s >= 0 && time_s >= this.lastTime_s - 0.02;
+  }
+
+  recordAndBuild(opts: {
+    sourceKey: string;
+    time_s: number;
+    symbol: string;
+    f1_hz: number;
+    f2_hz: number;
+    window_s?: number;
+  }): VowelTrailPoint[] {
+    const window_s = opts.window_s ?? VOWEL_TRAIL_WINDOW_S;
+    const { sourceKey, time_s, f1_hz, f2_hz } = opts;
+    const sym = opts.symbol.trim();
+    if (sourceKey !== this.key || time_s < this.lastTime_s - 0.02) {
+      this.reset();
+      this.key = sourceKey;
+    }
+
+    const isSameFrame = this.lastTime_s >= 0 && Math.abs(time_s - this.lastTime_s) <= 0.002;
+    const validPhone = isVowelOrApproximantPhone(sym);
+
+    if (!isSameFrame) {
+      if (validPhone && Number.isFinite(f1_hz) && Number.isFinite(f2_hz) && f1_hz > 0 && f2_hz > 0) {
+        this.inRun = true;
+        this.samples.push({ time_s, f1: f1_hz, f2: f2_hz, runId: this.runId, symbol: sym });
+      } else if (this.inRun) {
+        this.runId++;
+        this.inRun = false;
+      }
+      this.lastTime_s = time_s;
+    }
+
+    const cutoff = time_s - window_s;
+    while (this.samples.length > 0 && this.samples[0].time_s < cutoff - 1e-6) {
+      this.samples.shift();
+    }
+
+    return this.samples.map((s) => ({
+      f1: s.f1,
+      f2: s.f2,
+      age_s: Number(Math.max(0, time_s - s.time_s).toFixed(3)),
+      runId: s.runId,
+      symbol: s.symbol,
+    }));
+  }
+}
+
 export function evaluateDynamicCardState(opts: {
   source: Exclude<CardPlaybackSourceId, 'auto'>;
   localTime_s: number;
@@ -469,7 +704,8 @@ export function evaluateDynamicCardState(opts: {
   let vowelSymbolB = '';
   let metricsOverrideA: TractMetrics | null = null;
   let metricsOverrideB: TractMetrics | null = null;
-  const trailPoints: Array<{ f1: number; f2: number }> = [];
+  let trailPoints: VowelTrailPoint[] = [];
+  let trailPointsB: VowelTrailPoint[] = [];
 
   if (source === 'synthesis') {
     const syn = panelSnapshots.synthesis.value;
@@ -484,7 +720,12 @@ export function evaluateDynamicCardState(opts: {
     const phone = findActiveClipPhoneAt(clip, curSmp);
     const symbol = phone?.ipa.trim() ?? '';
     activeSymbol = symbol === 'sil' ? '' : symbol;
-    const vowelSpan = phone && isVowelOrApproximant(activeSymbol) ? phone : null;
+    const clipSymbolAtTime = (t_s: number): string => {
+      const tSmp = audioStartSmp + Math.floor(t_s * SAMPLE_RATE_HZ);
+      const seg = findActiveClipPhoneAt(clip, tSmp);
+      const raw = seg?.ipa.trim() ?? '';
+      return raw === 'sil' ? '' : raw;
+    };
 
     if (syn?.m27RowsPa?.length) {
       const idx = Math.max(0, Math.min(syn.m27RowsPa.length - 1, Math.round(absTime_s * 50 - 0.5)));
@@ -495,31 +736,60 @@ export function evaluateDynamicCardState(opts: {
       } else {
         paramsA = row27TractParamsForDisplay(syn.m27RowsPa[idx], baseParamsA);
       }
-      if (vowelSpan) {
-        for (let k = Math.max(0, idx - 18); k <= idx; k += 2) {
-          const tSmp = audioStartSmp + (k + 0.5) * (SAMPLE_RATE_HZ / 50);
-          if (tSmp < vowelSpan.start_smp || tSmp >= vowelSpan.end_smp) continue;
-          const m = computeAnalyticalMetrics(row27TractParamsForDisplay(syn.m27RowsPa[k], baseParamsA));
-          trailPoints.push({ f1: m.f1_hz, f2: m.f2_hz });
-        }
-      }
+      trailPoints = collect50HzVowelTrail({
+        rows: syn.m27RowsPa,
+        absTime_s,
+        baseParams: baseParamsA,
+        symbolAtTime: clipSymbolAtTime,
+      });
     } else if (syn?.tractFrames?.length) {
       const fr = trackFrameAt(syn.tractFrames, clipProgress01);
       if (fr) paramsA = tractArray19ToRecord(fr.params);
-      if (vowelSpan) {
-        for (let s = Math.max(0, clipProgress01 - 0.3); s <= clipProgress01; s += 0.04) {
-          const tf = trackFrameAt(syn.tractFrames, s);
-          if (!tf) continue;
-          const tSmp = clipStartSmp + Math.round(tf.u * totalSmp);
-          if (tSmp < vowelSpan.start_smp || tSmp >= vowelSpan.end_smp) continue;
-          const m = computeAnalyticalMetrics(tractArray19ToRecord(tf.params));
-          trailPoints.push({ f1: m.f1_hz, f2: m.f2_hz });
+      trailPoints = collectTimedTractTrail({
+        frames: syn.tractFrames,
+        absTime_s,
+        timeToU: (t_s) => (audioStartSmp + Math.floor(t_s * SAMPLE_RATE_HZ) - clipStartSmp) / totalSmp,
+        symbolAtTime: clipSymbolAtTime,
+      });
+    } else {
+      if (activeSymbol) {
+        const resolved = resolvePtbIpaPose(activeSymbol, speaker);
+        paramsA = { ...resolved.params };
+        extrasA = cloneTractExtras(resolved.extras);
+      }
+      if (clip) {
+        let runId = 0;
+        let inRun = false;
+        for (const sid of clip.syllable_order) {
+          const syl = clip.syllables[sid];
+          if (!syl) continue;
+          for (const seg of syl.segments) {
+            const segStart_s = (seg.start_smp - audioStartSmp) / SAMPLE_RATE_HZ;
+            const segEnd_s = (seg.end_smp - audioStartSmp) / SAMPLE_RATE_HZ;
+            if (segStart_s > absTime_s) break;
+            if (segEnd_s < absTime_s - VOWEL_TRAIL_WINDOW_S) continue;
+            const sym = seg.ipa.trim();
+            if (!isVowelOrApproximantPhone(sym)) {
+              if (inRun) {
+                runId++;
+                inRun = false;
+              }
+              continue;
+            }
+            inRun = true;
+            const resolved = resolvePtbIpaPose(sym, speaker);
+            const m = computeAnalyticalMetrics(resolved.params);
+            const sampleTime_s = Math.min(absTime_s, segEnd_s);
+            trailPoints.push({
+              f1: m.f1_hz,
+              f2: m.f2_hz,
+              age_s: Number(Math.max(0, absTime_s - sampleTime_s).toFixed(3)),
+              runId,
+              symbol: sym,
+            });
+          }
         }
       }
-    } else if (activeSymbol) {
-      const resolved = resolvePtbIpaPose(activeSymbol, speaker);
-      paramsA = { ...resolved.params };
-      extrasA = cloneTractExtras(resolved.extras);
     }
   } else if (source === 'reconstruct') {
     const rows = m27Session.rows.value;
@@ -543,20 +813,29 @@ export function evaluateDynamicCardState(opts: {
       } else {
         paramsA = row27TractParamsForDisplay(rows[idx], baseParamsA);
       }
-      if (hitIv && isVowelOrApproximant(hitIv.text)) {
-        for (let k = Math.max(0, idx - 20); k <= idx; k += 2) {
-          const t_s = (k + 0.5) / 50;
-          if (t_s < hitIv.xmin || t_s >= hitIv.xmax) continue;
-          const m = computeAnalyticalMetrics(row27TractParamsForDisplay(rows[k], baseParamsA));
-          trailPoints.push({ f1: m.f1_hz, f2: m.f2_hz });
-        }
-      }
+      trailPoints = collect50HzVowelTrail({
+        rows,
+        absTime_s,
+        baseParams: baseParamsA,
+        symbolAtTime: (t_s) => nonSil.find((iv) => t_s >= iv.xmin && t_s < iv.xmax)?.text ?? '',
+      });
     }
   } else if (source === 'arranger') {
     const arr = panelSnapshots.arranger.value;
     const totalSec = arr?.endSmp ? arr.endSmp / SAMPLE_RATE_HZ : safeDur;
     clipProgress01 = Math.max(0, Math.min(1, absTime_s / Math.max(0.05, totalSec)));
     const curSmp = Math.round(absTime_s * SAMPLE_RATE_HZ);
+
+    const arrSymbolAtTime = (t_s: number): string => {
+      if (!arr?.notes?.length) return '';
+      const tSmp = Math.round(t_s * SAMPLE_RATE_HZ);
+      if (arr.phones.length) {
+        const hitP = arr.phones.find((p) => p.ipa && p.ipa !== 'sil' && tSmp >= p.start_smp && tSmp < p.end_smp);
+        return hitP?.ipa ?? '';
+      }
+      const hitN = arr.notes.find((n) => tSmp >= n.start_smp && tSmp < n.end_smp);
+      return hitN?.ipa ?? '';
+    };
 
     if (arr?.notes?.length) {
       const ipaSeq = arr.notes.map((n) => n.ipa).filter(Boolean);
@@ -578,9 +857,21 @@ export function evaluateDynamicCardState(opts: {
       } else {
         paramsA = row27TractParamsForDisplay(arr.m27RowsPa[idx], baseParamsA);
       }
+      trailPoints = collect50HzVowelTrail({
+        rows: arr.m27RowsPa,
+        absTime_s,
+        baseParams: baseParamsA,
+        symbolAtTime: arrSymbolAtTime,
+      });
     } else if (arr?.poseFrames?.length) {
       const fr = trackFrameAt(arr.poseFrames, clipProgress01);
       if (fr) paramsA = tractArray19ToRecord(fr.params);
+      trailPoints = collectTimedTractTrail({
+        frames: arr.poseFrames,
+        absTime_s,
+        timeToU: (t_s) => t_s / Math.max(0.05, totalSec),
+        symbolAtTime: arrSymbolAtTime,
+      });
     } else if (activeSymbol) {
       const resolved = resolvePtbIpaPose(activeSymbol, speaker);
       paramsA = { ...resolved.params };
@@ -623,9 +914,19 @@ export function evaluateDynamicCardState(opts: {
       const vowelContinuum = isVowelOrApproximant(ipaA) && isVowelOrApproximant(ipaB);
       vowelSymbolA = cell.blend === 0 ? ipaA : cell.blend === 1 ? ipaB : vowelContinuum ? `${ipaA}/${ipaB}` : '';
       if (vowelContinuum) {
+        const partTimeByKey = new Map((cont?.sequenceParts ?? []).map((p) => [p.key, p.start_s]));
         for (let k = 0; k <= cellIdx; k++) {
+          const cellT = partTimeByKey.get(cells[k].key) ?? (k / Math.max(1, cells.length)) * totalSec;
+          const age_s = Math.max(0, absTime_s - cellT);
+          if (age_s > VOWEL_TRAIL_WINDOW_S + 1e-6) continue;
           const m = cells[k].metrics ?? computeAnalyticalMetrics(cells[k].params);
-          trailPoints.push({ f1: m.f1_hz, f2: m.f2_hz });
+          trailPoints.push({
+            f1: m.f1_hz,
+            f2: m.f2_hz,
+            age_s: Number(age_s.toFixed(3)),
+            runId: 0,
+            symbol: cells[k].blend === 0 ? ipaA : cells[k].blend === 1 ? ipaB : `${ipaA}/${ipaB}`,
+          });
         }
       }
     }
@@ -675,11 +976,23 @@ export function evaluateDynamicCardState(opts: {
           paramsA = row27TractParamsForDisplay(rows[idx], paramsA);
         }
         const phones = ipa.referencePhones;
+        const ipaSymbolAtTime = (t_s: number): string => {
+          if (phones?.length) {
+            return phones.find((p) => t_s >= p.start_s && t_s < p.end_s)?.label ?? '';
+          }
+          return ipa.symbol;
+        };
         if (phones?.length) {
           const hit = phones.find((p) => absTime_s >= p.start_s && absTime_s < p.end_s);
           if (hit?.label) activeSymbol = hit.label;
           vowelSymbolA = hit?.label ?? '';
         }
+        trailPoints = collect50HzVowelTrail({
+          rows,
+          absTime_s,
+          baseParams: paramsA,
+          symbolAtTime: ipaSymbolAtTime,
+        });
       }
     }
   } else {
@@ -711,15 +1024,21 @@ export function evaluateDynamicCardState(opts: {
         activeSymbol = swanPhoneAtPhase(phase01);
         vowelSymbolA = activeSymbol;
         vowelSymbolB = swanPhoneAtPhase(phase01, true);
-        if (sampled.clipA?.geometry_frames.length && isVowelOrApproximant(activeSymbol)) {
-          const frames = sampled.clipA.geometry_frames;
-          const curIdx = Math.min(frames.length - 1, Math.round(phase01 * (frames.length - 1)));
-          const startIdx = Math.max(0, curIdx - 12);
-          for (let k = startIdx; k <= curIdx; k += 2) {
-            if (swanPhoneAtPhase(k / Math.max(1, frames.length - 1)) !== activeSymbol) continue;
-            const m = referenceFrameToTractMetrics(frames[k]);
-            trailPoints.push({ f1: m.f1_hz, f2: m.f2_hz });
-          }
+        if (sampled.clipA?.geometry_frames.length) {
+          trailPoints = collectReferenceClipVowelTrail({
+            frames: sampled.clipA.geometry_frames,
+            phase01,
+            duration_s: safeDur,
+            symbolAtPhase: (u) => swanPhoneAtPhase(u, false),
+          });
+        }
+        if (sampled.clipB?.geometry_frames.length) {
+          trailPointsB = collectReferenceClipVowelTrail({
+            frames: sampled.clipB.geometry_frames,
+            phase01,
+            duration_s: safeDur,
+            symbolAtPhase: (u) => swanPhoneAtPhase(u, true),
+          });
         }
       } else if (localTime_s > 0.001) {
         // Synchronized dual-tract animation for all other compare cases: BOTH A and B articulate together!
@@ -733,9 +1052,20 @@ export function evaluateDynamicCardState(opts: {
         extrasB = lerpExtras(baseExtrasB, midExtras, alphaB * 0.75);
         activeSymbol = alphaA < 0.35 ? cleanA : alphaA > 0.65 ? cleanB : `${cleanA}↔${cleanB}`;
         if (isVowelOrApproximant(cleanA) && isVowelOrApproximant(cleanB)) {
-          for (let s = 0; s <= alphaA * 0.65; s += 0.1) {
-            const m = computeAnalyticalMetrics(lerpTract(baseParamsA, baseParamsB, s));
-            trailPoints.push({ f1: m.f1_hz, f2: m.f2_hz });
+          const minT = Math.max(0, localTime_s - VOWEL_TRAIL_WINDOW_S);
+          const steps = Math.max(1, Math.min(40, Math.round((localTime_s - minT) / 0.05)));
+          for (let i = 0; i <= steps; i++) {
+            const t_s = minT + ((localTime_s - minT) * i) / steps;
+            const ph = Math.max(0, Math.min(1, t_s / safeDur));
+            const aAtT = 0.5 * (1 - Math.cos(ph * Math.PI * 2));
+            const m = computeAnalyticalMetrics(lerpTract(baseParamsA, baseParamsB, aAtT * 0.65));
+            trailPoints.push({
+              f1: m.f1_hz,
+              f2: m.f2_hz,
+              age_s: Number(Math.max(0, localTime_s - t_s).toFixed(3)),
+              runId: 0,
+              symbol: cleanA,
+            });
           }
         }
       } else {
@@ -748,7 +1078,17 @@ export function evaluateDynamicCardState(opts: {
       if (sampled?.frameA && (localTime_s > 0.001 || caseId === 'swan')) {
         paramsA = tractArray19ToRecord(sampled.frameA.params);
         metricsOverrideA = referenceFrameToTractMetrics(sampled.frameA);
-        if (caseId === 'swan') vowelSymbolA = swanPhoneAtPhase(phase01);
+        if (caseId === 'swan') {
+          vowelSymbolA = swanPhoneAtPhase(phase01);
+          if (sampled.clipA?.geometry_frames.length) {
+            trailPoints = collectReferenceClipVowelTrail({
+              frames: sampled.clipA.geometry_frames,
+              phase01,
+              duration_s: safeDur,
+              symbolAtPhase: (u) => swanPhoneAtPhase(u, false),
+            });
+          }
+        }
       }
     }
   }
@@ -760,9 +1100,21 @@ export function evaluateDynamicCardState(opts: {
     const current = playingB ? b : a;
     const frames = current && store.synthesisInfo(current)?.tractFrames;
     if (frames?.length && current) {
-      const frame = trackFrameAt(frames, (absTime_s - (playingB ? a!.duration : 0)) / current.duration);
+      const localClipTime = absTime_s - (playingB ? a!.duration : 0);
+      const frame = trackFrameAt(frames, localClipTime / current.duration);
       if (frame && playingB) paramsB = tractArray19ToRecord(frame.params);
       else if (frame) paramsA = tractArray19ToRecord(frame.params);
+      const sym = playingB ? vowelSymbolB : (vowelSymbolA ?? activeSymbol);
+      if (isVowelOrApproximantPhone(sym)) {
+        const built = collectTimedTractTrail({
+          frames,
+          absTime_s: localClipTime,
+          timeToU: (t_s) => t_s / Math.max(0.05, current.duration),
+          symbolAtTime: () => sym,
+        });
+        if (playingB) trailPointsB = built;
+        else trailPoints = built;
+      }
     }
   }
   return {
@@ -783,6 +1135,7 @@ export function evaluateDynamicCardState(opts: {
     vowelSymbolA: vowelSymbolA ?? activeSymbol,
     vowelSymbolB,
     trailPoints,
+    trailPointsB,
   };
 }
 

@@ -36,6 +36,19 @@ import {
 export type RasterCardImage = HTMLImageElement | HTMLCanvasElement;
 export type SubPaneDirection = 'auto' | 'row' | 'col';
 
+export const VOWEL_TRAIL_WINDOW_S = 2.0;
+
+export interface VowelTrailPoint {
+  f1: number;
+  f2: number;
+  /** Seconds elapsed since this sample relative to current playhead (`0` = newest, `<= VOWEL_TRAIL_WINDOW_S`). */
+  age_s?: number;
+  /** Continuous vowel/approximant run identifier; strokes only connect adjacent points within the same run. */
+  runId?: number;
+  /** Optional IPA symbol for this sample. */
+  symbol?: string;
+}
+
 export interface AcousticBlockContext {
   ctx: CanvasRenderingContext2D;
   box: CardBox;
@@ -67,7 +80,8 @@ export interface AcousticBlockContext {
   crossLipDirection: SubPaneDirection;
   glottisDirection: SubPaneDirection;
   vowelRefs: readonly CardVowelRefPoint[];
-  trailPoints: ReadonlyArray<{ f1: number; f2: number }>;
+  trailPoints: ReadonlyArray<VowelTrailPoint>;
+  trailPointsB?: ReadonlyArray<VowelTrailPoint>;
   time_s: number;
 }
 
@@ -945,19 +959,119 @@ export function drawVowelSpaceBlock(b: AcousticBlockContext): void {
     ctx.restore();
   }
 
-  // Layer 2 (Middle): Dynamic trajectory trail
-  if (showA && trailPoints.length >= 2) {
+  // Layer 2 (Middle): Time-decaying dynamic trajectory trail (up to VOWEL_TRAIL_WINDOW_S, vowels & approximants only)
+  const drawFadingTrail = (
+    points: ReadonlyArray<VowelTrailPoint> | undefined,
+    inkColor: string,
+    isSecondary: boolean,
+    hasActiveMarker: boolean,
+  ): void => {
+    if (!points || points.length === 0) return;
+    interface PreparedTrailPt {
+      x: number;
+      y: number;
+      decay: number;
+      runId: number;
+      visible: boolean;
+    }
+    const prepared: PreparedTrailPt[] = [];
+    const total = points.length;
+    for (let i = 0; i < total; i++) {
+      const pt = points[i];
+      if (!Number.isFinite(pt.f1) || !Number.isFinite(pt.f2)) continue;
+      if (typeof pt.symbol === 'string' && pt.symbol.trim().length > 0 && !isVowelOrApproximant(pt.symbol)) {
+        continue;
+      }
+      let freshness: number;
+      if (typeof pt.age_s === 'number' && Number.isFinite(pt.age_s)) {
+        if (pt.age_s > VOWEL_TRAIL_WINDOW_S || pt.age_s < -0.05) continue;
+        freshness = Math.max(0, Math.min(1, 1 - Math.max(0, pt.age_s) / VOWEL_TRAIL_WINDOW_S));
+      } else {
+        freshness = total <= 1 ? 1 : i / (total - 1);
+      }
+      const decay = Math.pow(freshness, 1.45);
+      if (decay <= 0.015) continue;
+      prepared.push({
+        x: fx(pt.f2),
+        y: fy(pt.f1),
+        decay,
+        runId: pt.runId ?? 0,
+        visible: inView(pt.f1, pt.f2),
+      });
+    }
+    if (prepared.length === 0) return;
+
     ctx.save();
-    ctx.strokeStyle = theme.primaryInk;
-    ctx.lineWidth = Math.max(1.8, 2.4 * u);
-    ctx.globalAlpha = 0.72;
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-    ctx.beginPath();
-    trailPoints.forEach((pt, idx) => (idx === 0 ? ctx.moveTo(fx(pt.f2), fy(pt.f1)) : ctx.lineTo(fx(pt.f2), fy(pt.f1))));
-    ctx.stroke();
+    ctx.strokeStyle = inkColor;
+    ctx.fillStyle = inkColor;
+
+    // 2a. Tapered, time-fading stroke segments within each continuous vowel/approximant run
+    for (let i = 1; i < prepared.length; i++) {
+      const prev = prepared[i - 1];
+      const curr = prepared[i];
+      if (!prev.visible || !curr.visible || prev.runId !== curr.runId) continue;
+      const segDecay = (prev.decay + curr.decay) * 0.5;
+      ctx.globalAlpha = Math.min(0.92, (isSecondary ? 0.8 : 0.88) * segDecay);
+      ctx.lineWidth = Math.max(1.0, (0.95 + (isSecondary ? 1.85 : 2.25) * segDecay) * u);
+      ctx.beginPath();
+      ctx.moveTo(prev.x, prev.y);
+      ctx.lineTo(curr.x, curr.y);
+      ctx.stroke();
+    }
+
+    // 2b. Time-fading sample dots (older = paler/smaller, newer = deeper/larger)
+    const minDotSpacing = 4.2 * u;
+    let lastDotX = Number.NaN;
+    let lastDotY = Number.NaN;
+    let lastDotRun = -1;
+    let newestVisibleIdx = -1;
+    for (let i = prepared.length - 1; i >= 0; i--) {
+      if (prepared[i].visible) {
+        newestVisibleIdx = i;
+        break;
+      }
+    }
+
+    for (let i = 0; i < prepared.length; i++) {
+      const pt = prepared[i];
+      if (!pt.visible) continue;
+      const isRunStart = i === 0 || prepared[i - 1].runId !== pt.runId || !prepared[i - 1].visible;
+      const isRunEnd = i === prepared.length - 1 || prepared[i + 1].runId !== pt.runId || !prepared[i + 1].visible;
+      const farEnough =
+        pt.runId !== lastDotRun
+        || !Number.isFinite(lastDotX)
+        || Math.hypot(pt.x - lastDotX, pt.y - lastDotY) >= minDotSpacing;
+      if (!isRunStart && !isRunEnd && !farEnough) continue;
+
+      const dotR = Math.max(1.3, (1.35 + (isSecondary ? 2.1 : 2.65) * pt.decay) * u);
+      ctx.globalAlpha = Math.min(0.95, (isSecondary ? 0.85 : 0.94) * pt.decay);
+      ctx.beginPath();
+      ctx.arc(pt.x, pt.y, dotR, 0, Math.PI * 2);
+      ctx.fill();
+
+      // When a vowel/approximant just ended (current sound is consonant/silence), softly ring its fading head dot
+      if (i === newestVisibleIdx && !hasActiveMarker && pt.decay > 0.12) {
+        ctx.save();
+        ctx.strokeStyle = theme.cardSurface;
+        ctx.lineWidth = Math.max(1.1, 1.5 * u);
+        ctx.globalAlpha = 0.75 * pt.decay;
+        ctx.stroke();
+        ctx.restore();
+      }
+      lastDotX = pt.x;
+      lastDotY = pt.y;
+      lastDotRun = pt.runId;
+    }
+
     ctx.restore();
+  };
+
+  if (compare && b.trailPointsB?.length) {
+    drawFadingTrail(b.trailPointsB, theme.secondaryInk, true, showB);
   }
+  drawFadingTrail(trailPoints, theme.primaryInk, false, showA);
 
   // Layer 3 (Top): Active sound marker(s) + Enlarged real-time IPA symbol
   markers.forEach(({ metrics, symbol }, idx) => {

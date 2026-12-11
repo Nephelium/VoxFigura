@@ -580,3 +580,72 @@ export function mixerAnchors(a: TextGridDocument, b: TextGridDocument, durationA
   if (anchors.length > 300) throw new Error('匹配的 TextGrid 区间层超过 300 个内部边界。');
   return anchors;
 }
+
+export type MixerHandoffSource = 'raw' | 'baseline' | 'output' | 'sourceB';
+
+export interface MixerHandoffAvailability {
+  mode: 'preset' | 'dual';
+  hasRaw: boolean;
+  hasBaseline: boolean;
+  hasOutput: boolean;
+  hasSourceB?: boolean;
+}
+
+function isHandoffSourceAvailable(source: MixerHandoffSource, avail: MixerHandoffAvailability): boolean {
+  switch (source) {
+    case 'output':
+      return avail.hasOutput;
+    case 'baseline':
+      return avail.hasBaseline;
+    case 'raw':
+      return avail.hasRaw;
+    case 'sourceB':
+      return avail.mode === 'dual' && Boolean(avail.hasSourceB);
+  }
+}
+
+/**
+ * 解析当前调音台实际应发送的音频源：若用户偏好源可用则直接返回，否则按模式约定回退到首个可用音频源。
+ */
+export function resolveMixerHandoffSource(
+  preferred: MixerHandoffSource,
+  avail: MixerHandoffAvailability,
+): MixerHandoffSource | null {
+  if (isHandoffSourceAvailable(preferred, avail)) return preferred;
+  const fallbackOrder: readonly MixerHandoffSource[] =
+    avail.mode === 'dual' ? ['output', 'raw', 'sourceB', 'baseline'] : ['output', 'raw', 'baseline'];
+  for (const candidate of fallbackOrder) {
+    if (isHandoffSourceAvailable(candidate, avail)) return candidate;
+  }
+  return null;
+}
+
+/**
+ * 生成调音台发送或导出音频时使用的规范化文件名。
+ */
+export function buildMixerHandoffFileName(params: {
+  source: MixerHandoffSource;
+  mode: 'preset' | 'dual';
+  baseName?: string;
+  sourceBName?: string;
+  presetLabel?: string;
+}): string {
+  const stripExt = (n: string) => n.replace(/\.[^.]+$/, '');
+  const ensureExt = (n: string) => (/\.[^.]+$/.test(n) ? n : `${n}.wav`);
+  const baseStem = stripExt(params.baseName?.trim() || '发声调音台音频') || '发声调音台音频';
+
+  if (params.source === 'output') {
+    if (params.mode === 'preset') {
+      const presetTitle = parsePresetTitle(params.presetLabel ?? '发声态调制').zh || '发声态调制';
+      return `${baseStem} · ${presetTitle}.wav`;
+    }
+    return `${baseStem} · 双人器官混合.wav`;
+  }
+  if (params.source === 'baseline') {
+    return params.mode === 'preset' ? `${baseStem} · 声道重建合成.wav` : `${baseStem} · A声道重建合成.wav`;
+  }
+  if (params.source === 'sourceB') {
+    return ensureExt(params.sourceBName?.trim() || '说话人 B 原声.wav');
+  }
+  return ensureExt(params.baseName?.trim() || '发声调音台音频.wav');
+}

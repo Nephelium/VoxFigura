@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BT709_TV_COLOR_SPACE,
   encodeGif89aFromRgbaFrames,
   muxMp4FromEncodedChunks,
+  rgbaToI420Bt709Tv,
 } from '@/components/phonetic-card/card/browser-card-encoder';
 
 function makeRgbaFrame(width: number, height: number, fillR: number, fillG: number, fillB: number, boxX: number): Uint8ClampedArray {
@@ -99,5 +101,75 @@ describe('browser-card-encoder', () => {
     expect(Array.from(mp4.subarray(mdatPayloadOffset + v0.length, mdatPayloadOffset + v0.length + v1.length))).toEqual(Array.from(v1));
     const audioStart = mdatPayloadOffset + v0.length + v1.length;
     expect(Array.from(mp4.subarray(audioStart, audioStart + a0.length))).toEqual(Array.from(a0));
+  });
+
+  it('writes an ISO-BMFF colr (nclx) box inside avc1 when colorSpace is specified', () => {
+    const avcC = new Uint8Array([0x01, 0x64, 0x00, 0x28, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x28, 0x01, 0x00, 0x02, 0x68, 0xee]);
+    const v0 = new Uint8Array([0x00, 0x00, 0x00, 0x04, 0x65, 0x88, 0x84, 0x21]);
+    const mp4 = muxMp4FromEncodedChunks({
+      width: 640,
+      height: 360,
+      videoTimescale: 90_000,
+      avcC,
+      colorSpace: BT709_TV_COLOR_SPACE,
+      videoChunks: [{ data: v0, durationTicks: 3750, isKey: true }],
+    });
+
+    // Locate 'colr' + 'nclx' atom inside moov -> trak -> mdia -> minf -> stbl -> stsd -> avc1
+    const sig = [0x63, 0x6f, 0x6c, 0x72, 0x6e, 0x63, 0x6c, 0x78]; // 'colrnclx'
+    let foundAt = -1;
+    for (let i = 4; i <= mp4.length - 15; i++) {
+      if (sig.every((b, k) => mp4[i + k] === b)) {
+        foundAt = i - 4;
+        break;
+      }
+    }
+    expect(foundAt).toBeGreaterThan(0);
+    const dv = new DataView(mp4.buffer, mp4.byteOffset + foundAt, 19);
+    expect(dv.getUint32(0, false)).toBe(19); // 8 header + 4 'nclx' + 7 payload
+    expect(dv.getUint16(12, false)).toBe(1); // BT.709 primaries
+    expect(dv.getUint16(14, false)).toBe(1); // BT.709 transfer
+    expect(dv.getUint16(16, false)).toBe(1); // BT.709 matrix
+    expect(mp4[foundAt + 18]).toBe(0x00); // TV/limited range flag = 0
+  });
+
+  it('converts RGBA pixels into exact BT.709 limited-range (16..235) I420 planes without neutral chroma drift', () => {
+    const w = 4;
+    const h = 4;
+    const solid = (r: number, g: number, b: number) => {
+      const rgba = new Uint8ClampedArray(w * h * 4);
+      for (let i = 0; i < rgba.length; i += 4) {
+        rgba[i] = r;
+        rgba[i + 1] = g;
+        rgba[i + 2] = b;
+        rgba[i + 3] = 255;
+      }
+      return rgbaToI420Bt709Tv(rgba, w, h);
+    };
+
+    const ySize = w * h;
+    const uvSize = (w >> 1) * (h >> 1);
+    const black = solid(0, 0, 0);
+    expect(black[0]).toBe(16);
+    expect(black[ySize]).toBe(128);
+    expect(black[ySize + uvSize]).toBe(128);
+
+    const white = solid(255, 255, 255);
+    expect(white[0]).toBe(235);
+    expect(white[ySize]).toBe(128);
+    expect(white[ySize + uvSize]).toBe(128);
+
+    // Light UI surface (#f2f3f6) must stay strictly below 235 (never clip to pure white)
+    const lightSurface = solid(242, 243, 246);
+    expect(lightSurface[0]).toBeGreaterThanOrEqual(223);
+    expect(lightSurface[0]).toBeLessThanOrEqual(226);
+
+    // Saturated primaries stay within TV chroma bounds [16, 240]
+    const blue = solid(0, 0, 255);
+    expect(blue[ySize]).toBe(240);
+    expect(blue[ySize + uvSize]).toBeGreaterThanOrEqual(16);
+    const red = solid(255, 0, 0);
+    expect(red[ySize + uvSize]).toBe(240);
+    expect(red[ySize]).toBeGreaterThanOrEqual(16);
   });
 });

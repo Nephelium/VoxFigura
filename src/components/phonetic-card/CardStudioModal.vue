@@ -68,6 +68,7 @@ import {
 } from './card/card-composer';
 import { CARD_FONT_OPTIONS, type CardFontId } from './card/draw-primitives';
 import {
+  LiveVowelTrailTracker,
   encodeAudioBufferToWavBlob,
   evaluateDynamicCardState,
   hasAnyRealExperimentData,
@@ -1172,6 +1173,10 @@ let activeExportAbort: AbortController | null = null;
 let offscreenRenderer: OffscreenVtlRenderer | null = null;
 let offscreenRendererKey = '';
 const poseCache = new Map<string, Promise<Record<string, unknown> | null>>();
+const previewTrailTrackerA = new LiveVowelTrailTracker();
+const previewTrailTrackerB = new LiveVowelTrailTracker();
+const exportTrailTrackerA = new LiveVowelTrailTracker();
+const exportTrailTrackerB = new LiveVowelTrailTracker();
 let renderSeq = 0;
 let paintRafId = 0;
 let paintInFlight = false;
@@ -1305,6 +1310,68 @@ async function renderCardFrameToCanvas(
   const metricsA = dyn.metricsOverrideA ?? parseMetricsFromSnapshot(stateA, dyn.paramsA);
   const metricsB = compare ? (dyn.metricsOverrideB ?? parseMetricsFromSnapshot(stateB, dyn.paramsB)) : null;
 
+  const trailSourceKey = `${speaker}|${dyn.resolvedSource}|${compare ? 'cmp' : 'one'}|${session.exploreActiveCaseId.value}|${wb.activeClipId.value}|${dyn.utteranceIpa}`;
+  let resolvedTrailA = dyn.trailPoints;
+  let resolvedTrailB = dyn.trailPointsB;
+  if (!dyn.metricsOverrideA && metricsA.source === 'vtl-engine') {
+    if (isFinalExport && animated) {
+      resolvedTrailA = exportTrailTrackerA.recordAndBuild({
+        sourceKey: trailSourceKey,
+        time_s: dyn.time_s,
+        symbol: dyn.vowelSymbolA,
+        f1_hz: metricsA.f1_hz,
+        f2_hz: metricsA.f2_hz,
+      });
+    } else if (!isFinalExport && isPlayingPreview.value) {
+      resolvedTrailA = previewTrailTrackerA.recordAndBuild({
+        sourceKey: trailSourceKey,
+        time_s: dyn.time_s,
+        symbol: dyn.vowelSymbolA,
+        f1_hz: metricsA.f1_hz,
+        f2_hz: metricsA.f2_hz,
+      });
+    } else if (previewTrailTrackerA.hasTrackingFor(trailSourceKey, dyn.time_s)) {
+      resolvedTrailA = previewTrailTrackerA.recordAndBuild({
+        sourceKey: trailSourceKey,
+        time_s: dyn.time_s,
+        symbol: dyn.vowelSymbolA,
+        f1_hz: metricsA.f1_hz,
+        f2_hz: metricsA.f2_hz,
+      });
+    } else if (!isFinalExport) {
+      previewTrailTrackerA.reset();
+    }
+  }
+  if (compare && metricsB && !dyn.metricsOverrideB && metricsB.source === 'vtl-engine') {
+    if (isFinalExport && animated) {
+      resolvedTrailB = exportTrailTrackerB.recordAndBuild({
+        sourceKey: trailSourceKey,
+        time_s: dyn.time_s,
+        symbol: dyn.vowelSymbolB,
+        f1_hz: metricsB.f1_hz,
+        f2_hz: metricsB.f2_hz,
+      });
+    } else if (!isFinalExport && isPlayingPreview.value) {
+      resolvedTrailB = previewTrailTrackerB.recordAndBuild({
+        sourceKey: trailSourceKey,
+        time_s: dyn.time_s,
+        symbol: dyn.vowelSymbolB,
+        f1_hz: metricsB.f1_hz,
+        f2_hz: metricsB.f2_hz,
+      });
+    } else if (previewTrailTrackerB.hasTrackingFor(trailSourceKey, dyn.time_s)) {
+      resolvedTrailB = previewTrailTrackerB.recordAndBuild({
+        sourceKey: trailSourceKey,
+        time_s: dyn.time_s,
+        symbol: dyn.vowelSymbolB,
+        f1_hz: metricsB.f1_hz,
+        f2_hz: metricsB.f2_hz,
+      });
+    } else if (!isFinalExport) {
+      previewTrailTrackerB.reset();
+    }
+  }
+
   const explicitTitle = titleOverride.value.trim();
   const resolvedTitle = explicitTitle || (design.showHeader ? computeSuggestedTitle() : '');
   const isExploreSource = resolvedPlaybackId.value === 'explore';
@@ -1364,7 +1431,8 @@ async function renderCardFrameToCanvas(
     animated,
     clipProgress01: dyn.clipProgress01,
     time_s: dyn.time_s,
-    trailPoints: dyn.trailPoints,
+    trailPoints: resolvedTrailA,
+    trailPointsB: resolvedTrailB,
     ipaAsset,
     continuumAsset,
     continuumCellIndex: dyn.continuumCellIndex,
@@ -1770,8 +1838,12 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
   const fps = fmt === 'MP4' ? mp4Fps.value : gifFps.value;
   const dur = safeDuration_s.value;
   const totalFrames = Math.max(6, Math.min(450, Math.round(dur * fps)));
+  exportTrailTrackerA.reset();
+  exportTrailTrackerB.reset();
 
   if (__APP_STATIC_WEB__) {
+    // Request a CPU-readback-friendly 2D context once upfront for fast GIF/I420 pixel extraction
+    outCanvas.getContext('2d', { willReadFrequently: true });
     let audioBuf: AudioBuffer | null = null;
     if (fmt === 'MP4' && includeAudioInMp4.value) {
       progressText.value = '正在准备模块同步发声音轨…';
@@ -1797,7 +1869,11 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
         fps,
         durationSec: dur,
         totalFrames,
-        renderFrame: async (_i, t) => {
+        renderFrame: async (frameIdx, t) => {
+          if (frameIdx === 0) {
+            exportTrailTrackerA.reset();
+            exportTrailTrackerB.reset();
+          }
           await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
           const ctx = outCanvas.getContext('2d', { willReadFrequently: true });
           if (!ctx) throw new Error('浏览器画布上下文初始化失败。');
@@ -1819,7 +1895,11 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
       durationSec: dur,
       totalFrames,
       audioBuffer: audioBuf,
-      renderFrame: async (_i, t) => {
+      renderFrame: async (frameIdx, t) => {
+        if (frameIdx === 0) {
+          exportTrailTrackerA.reset();
+          exportTrailTrackerB.reset();
+        }
         await renderCardFrameToCanvas(outCanvas, w, h, t, true, true);
       },
       onProgress: (ratio, text) => {
@@ -2170,6 +2250,8 @@ watch(isOpen, (open) => {
     session.cardDemoNoticeOpen.value = false;
     stopRealtimePreview();
     revokeEncodedPreview();
+    previewTrailTrackerA.reset();
+    previewTrailTrackerB.reset();
     draggingModuleId.value = null;
     hoverDropTarget.value = null;
   }

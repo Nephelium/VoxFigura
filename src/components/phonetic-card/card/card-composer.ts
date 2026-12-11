@@ -32,6 +32,7 @@ import {
   type AcousticBlockContext,
   type RasterCardImage,
   type SubPaneDirection,
+  type VowelTrailPoint,
 } from './blocks/acoustic-blocks';
 import {
   drawArrangerRollBlock,
@@ -111,7 +112,8 @@ export interface ComposeCardInput {
   animated: boolean;
   clipProgress01: number;
   time_s: number;
-  trailPoints: ReadonlyArray<{ f1: number; f2: number }>;
+  trailPoints: ReadonlyArray<VowelTrailPoint>;
+  trailPointsB?: ReadonlyArray<VowelTrailPoint>;
   ipaAsset?: ResolvedIpaRichAsset | null;
   continuumAsset?: ResolvedContinuumAsset | null;
   continuumCellIndex?: number;
@@ -360,6 +362,7 @@ export function composeCardToCanvas(input: ComposeCardInput): ComposeCardGeometr
         glottisDirection: design.glottisDirection ?? 'auto',
         vowelRefs: input.vowelRefs,
         trailPoints: input.trailPoints,
+        trailPointsB: input.trailPointsB,
         time_s: input.time_s,
       };
 

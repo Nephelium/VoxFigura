@@ -6,6 +6,7 @@ import type {
   DiplophoniaMode,
   MixerAudio,
   MixerDevice,
+  MixerHandoffSource,
   MixerMeta,
   MixerRender,
   MixerSynth,
@@ -80,6 +81,10 @@ const persistedLocalBaselineCache = new Map<string, Blob>();
 const persistedCompareExpanded = persistedRef(false);
 const persistedAbActiveSlot = persistedRef<'orig' | 'recon' | 'out'>('out');
 const persistedDualActiveSlot = persistedRef<'a' | 'b' | 'out'>('out');
+const persistedHandoffSource = persistedRef<Record<Mode, MixerHandoffSource>>({
+  preset: 'output',
+  dual: 'output',
+});
 const persistedLiveSource14 = persistedRef<number[]>([]);
 const persistedAdvF0Enabled = persistedRef(false);
 const persistedAdvF0Mode = persistedRef<'semitones' | 'target_hz'>('semitones');
@@ -119,6 +124,7 @@ import { MixerSpectrogramCache } from './mixer-spectrogram';
 import {
   DIPLOPHONIA_MODE_OPTIONS,
   TIMING_PROSODY_GROUP,
+  buildMixerHandoffFileName,
   curveSparklinePath,
   formatSemitoneShift,
   getDisabledMixerPresetNotice,
@@ -133,6 +139,7 @@ import {
   normalizeMixerPreset,
   parsePresetTitle,
   parseTextGridContent,
+  resolveMixerHandoffSource,
   resolvePresetSource14Pa,
   type MixerGroup,
   type MixerPreset,
@@ -225,6 +232,7 @@ const output = computed(() => outputs.value[mode.value]);
 const rawOrigins = persistedRawOrigins;
 const transferredBaselines = persistedTransferredBaselines;
 const localBaselineCache = persistedLocalBaselineCache;
+const handoffSource = persistedHandoffSource;
 
 // Curve editor & knot precision editing state
 const canvas = ref<HTMLCanvasElement>();
@@ -741,8 +749,19 @@ function setAudio(id: InputId, next: MixerAudio) {
   const previous = audio.value[id];
   if (previous?.url !== next.url && previous?.url) URL.revokeObjectURL(previous.url);
   if (previous?.url !== next.url) {
-    if (id === 'preset') presetGrid.value = null;
-    else grids.value = { ...grids.value, [id]: undefined };
+    if (id === 'preset') {
+      presetGrid.value = null;
+      handoffSource.value = { ...handoffSource.value, preset: 'output' };
+    } else {
+      grids.value = { ...grids.value, [id]: undefined };
+      const curDual = handoffSource.value.dual;
+      if (
+        (id === 'a' && (curDual === 'raw' || curDual === 'baseline')) ||
+        (id === 'b' && curDual === 'sourceB')
+      ) {
+        handoffSource.value = { ...handoffSource.value, dual: 'output' };
+      }
+    }
     rawOrigins.value = { ...rawOrigins.value, [id]: next.file };
     transferredBaselines.value = { ...transferredBaselines.value, [id]: undefined };
   }
@@ -769,6 +788,14 @@ function swapSpeakers() {
   const oldTA = dualTranscript.value;
   dualTranscript.value = dualTranscriptB.value;
   dualTranscriptB.value = oldTA;
+  const curDual = handoffSource.value.dual;
+  if (curDual === 'raw') {
+    handoffSource.value = { ...handoffSource.value, dual: 'sourceB' };
+  } else if (curDual === 'sourceB') {
+    handoffSource.value = { ...handoffSource.value, dual: 'raw' };
+  } else if (curDual === 'baseline') {
+    handoffSource.value = { ...handoffSource.value, dual: 'output' };
+  }
   clearOutput('dual');
   statusNote.value = '已互换说话人 A 与说话人 B';
 }
@@ -1520,15 +1547,165 @@ function handleWindowKeydown(ev: KeyboardEvent) {
   }
 }
 
-const handoffBlob = computed(() => output.value?.blob ?? base.value?.file ?? null);
-const handoffSourceName = computed(() => {
-  const baseName = (base.value?.name ?? '发声调音台音频').replace(/\.[^.]+$/, '');
-  if (output.value) {
-    return mode.value === 'preset'
-      ? `${baseName} · ${parsePresetTitle(preset.value?.label ?? '发声态调制').zh}.wav`
-      : `${baseName} · 双人器官混合.wav`;
+const outputDownloadName = computed(() =>
+  buildMixerHandoffFileName({
+    source: 'output',
+    mode: mode.value,
+    baseName: base.value?.name,
+    presetLabel: preset.value?.label,
+  }),
+);
+const baselineDownloadName = computed(() =>
+  buildMixerHandoffFileName({
+    source: 'baseline',
+    mode: mode.value,
+    baseName: base.value?.name,
+  }),
+);
+
+const preferredHandoffSource = computed<MixerHandoffSource>(() => handoffSource.value[mode.value]);
+const effectiveHandoffSource = computed<MixerHandoffSource | null>(() =>
+  resolveMixerHandoffSource(preferredHandoffSource.value, {
+    mode: mode.value,
+    hasRaw: Boolean(base.value?.file),
+    hasBaseline: Boolean(comparisonBaseline.value),
+    hasOutput: Boolean(output.value?.blob),
+    hasSourceB: Boolean(audio.value.b?.file),
+  }),
+);
+const handoffBlob = computed<Blob | null>(() => {
+  switch (effectiveHandoffSource.value) {
+    case 'output':
+      return output.value?.blob ?? null;
+    case 'baseline':
+      return comparisonBaseline.value ?? null;
+    case 'sourceB':
+      return audio.value.b?.file ?? null;
+    case 'raw':
+      return base.value?.file ?? null;
+    default:
+      return null;
   }
-  return base.value?.name ?? '发声调音台音频.wav';
+});
+const handoffSourceName = computed(() => {
+  if (!effectiveHandoffSource.value) return '发声调音台音频.wav';
+  return buildMixerHandoffFileName({
+    source: effectiveHandoffSource.value,
+    mode: mode.value,
+    baseName: base.value?.name,
+    sourceBName: audio.value.b?.name,
+    presetLabel: preset.value?.label,
+  });
+});
+
+interface HandoffSourceOption {
+  id: MixerHandoffSource;
+  label: string;
+  available: boolean;
+  title: string;
+}
+
+const handoffSourceOptions = computed<HandoffSourceOption[]>(() => {
+  if (mode.value === 'preset') {
+    const hasRaw = Boolean(base.value?.file);
+    const hasBaseline = Boolean(comparisonBaseline.value);
+    const hasOutput = Boolean(output.value?.blob);
+    return [
+      {
+        id: 'raw',
+        label: '原始录音',
+        available: hasRaw,
+        title: hasRaw ? '发送未调制的原始录音' : '请先载入或录制原声',
+      },
+      {
+        id: 'baseline',
+        label: '声道重建合成',
+        available: hasBaseline,
+        title: hasBaseline
+          ? renderBaseline.value
+            ? '发送原声经声道重建合成的 0% 未调音基线'
+            : '发送来自声道重建工作区的原声重建合成'
+          : '生成音频后可发送 0% 声道重建合成',
+      },
+      {
+        id: 'output',
+        label: '调音成品',
+        available: hasOutput,
+        title: hasOutput ? '发送改变发声类型后的时变调制成品' : '点击上方「生成时变调制音频」后可发送调音成品',
+      },
+    ];
+  }
+  const hasA = Boolean(audio.value.a?.file);
+  const hasB = Boolean(audio.value.b?.file);
+  const hasBaseline = Boolean(comparisonBaseline.value);
+  const hasOutput = Boolean(output.value?.blob);
+  return [
+    {
+      id: 'raw',
+      label: '说话人 A',
+      available: hasA,
+      title: hasA ? '发送说话人 A 原始录音' : '请先载入说话人 A 原声',
+    },
+    {
+      id: 'sourceB',
+      label: '说话人 B',
+      available: hasB,
+      title: hasB ? '发送说话人 B 原始录音' : '请先载入说话人 B 原声',
+    },
+    {
+      id: 'baseline',
+      label: 'A 重建合成',
+      available: hasBaseline,
+      title: hasBaseline ? '发送说话人 A 的 0% 声道重建合成基线' : '生成混合音频后可发送说话人 A 的重建合成',
+    },
+    {
+      id: 'output',
+      label: '混合成品',
+      available: hasOutput,
+      title: hasOutput ? '发送双人器官时变混合成品 (A → B)' : '点击上方「生成双人时变混合音频」后可发送混合成品',
+    },
+  ];
+});
+
+function selectHandoffSource(id: MixerHandoffSource) {
+  const opt = handoffSourceOptions.value.find((item) => item.id === id);
+  if (!opt?.available) return;
+  handoffSource.value = { ...handoffSource.value, [mode.value]: id };
+}
+
+const handoffFallbackWarn = computed(() =>
+  Boolean(effectiveHandoffSource.value && preferredHandoffSource.value === 'output' && effectiveHandoffSource.value !== 'output'),
+);
+
+const handoffStatusText = computed(() => {
+  const src = effectiveHandoffSource.value;
+  if (!src) return '载入或生成音频后可发送至其他工作区或双人混合 A / B';
+  if (mode.value === 'preset') {
+    if (src === 'output') {
+      return `当前发送：调音成品 · ${parsePresetTitle(preset.value?.label ?? '发声态调制').zh}`;
+    }
+    if (src === 'baseline') {
+      return renderBaseline.value
+        ? '当前发送：声道重建合成（0% 未调音基线）'
+        : '当前发送：声道重建合成（来自声道重建工作区）';
+    }
+    return handoffFallbackWarn.value
+      ? '当前发送：原始录音（点击上方「生成」后将发送调音成品）'
+      : '当前发送：原始录音（未调制原声）';
+  }
+  if (src === 'output') return '当前发送：双人混合成品 (A → B)';
+  if (src === 'baseline') return '当前发送：说话人 A 声道重建合成（0% 未调音基线）';
+  if (src === 'sourceB') return '当前发送：说话人 B 原声';
+  return handoffFallbackWarn.value
+    ? '当前发送：说话人 A 原声（点击上方「生成」后将发送混合成品）'
+    : '当前发送：说话人 A 原声';
+});
+
+const handoffMenuTitle = computed(() => {
+  const opt = handoffSourceOptions.value.find((item) => item.id === effectiveHandoffSource.value);
+  return opt
+    ? `将「${opt.label}」发送到其他工作区或双人混合说话人 A / B`
+    : '将当前调音台音频发送到其他工作区或双人混合说话人 A / B';
 });
 
 const mixerSendItems = computed<SendAudioMenuItem[]>(() => {
@@ -1601,16 +1778,30 @@ const mixerSendItems = computed<SendAudioMenuItem[]>(() => {
 
 function sendToWorkspace(target: AudioDestination) {
   const blob = handoffBlob.value;
-  if (!blob) return;
+  const sourceKind = effectiveHandoffSource.value;
+  if (!blob || !sourceKind) return;
   const name = handoffSourceName.value;
-  const file = new File([blob], name.endsWith('.wav') ? name : `${name}.wav`, { type: blob.type || 'audio/wav' });
-  const grid = mode.value === 'preset' ? presetGrid.value : grids.value.a?.grid ?? null;
-  const durSmp = Math.max(1, Math.ceil(Math.max(baseDuration.value, grid?.xmax ?? 0, 0.04) * SAMPLE_RATE_HZ));
+  const fileName = /\.[^.]+$/.test(name) ? name : `${name}.wav`;
+  const file = new File([blob], fileName, { type: blob.type || 'audio/wav' });
+  const isSourceB = mode.value === 'dual' && sourceKind === 'sourceB';
+  const grid = isSourceB
+    ? (grids.value.b?.grid ?? null)
+    : mode.value === 'preset'
+      ? presetGrid.value
+      : (grids.value.a?.grid ?? null);
+  const durSec = isSourceB
+    ? (audio.value.b?.analysis?.dur_sec ?? audio.value.b?.duration ?? 3)
+    : sourceKind === 'output' && output.value?.result.out_dur_sec
+      ? output.value.result.out_dur_sec
+      : baseDuration.value;
+  const durSmp = Math.max(1, Math.ceil(Math.max(durSec, grid?.xmax ?? 0, 0.04) * SAMPLE_RATE_HZ));
   const clip = grid ? clipFromTextGrid(grid, durSmp, store.activeClipId.value, store.activeVoiceId.value) : undefined;
-  const transcript = (mode.value === 'preset' ? presetTranscript.value : dualTranscript.value).trim() || undefined;
+  const transcript = (
+    isSourceB ? dualTranscriptB.value : mode.value === 'preset' ? presetTranscript.value : dualTranscript.value
+  ).trim() || undefined;
   sendWorkspaceAudio(target, {
     file,
-    label: name.replace(/\.wav$/i, ''),
+    label: fileName.replace(/\.[^.]+$/, ''),
     textGrid: grid ?? undefined,
     clip,
     alignmentText: transcript,
@@ -2923,7 +3114,7 @@ onBeforeUnmount(() => {
                 v-if="output"
                 class="btn xs primary"
                 :href="output.url"
-                :download="handoffSourceName"
+                :download="outputDownloadName"
               >
                 <IconSvg name="download" :size="11" />
                 <span>下载 WAV</span>
@@ -2959,6 +3150,7 @@ onBeforeUnmount(() => {
                   :src="output.baselineUrl"
                   label="声道重建合成"
                   :duration-hint="audio.preset?.analysis?.dur_sec ?? audio.preset?.duration ?? 0"
+                  :download-name="output?.baselineUrl ? baselineDownloadName : ''"
                   placeholder="声道重建基线音频"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('recon', $event)"
@@ -2972,7 +3164,7 @@ onBeforeUnmount(() => {
                   :src="output?.url ?? null"
                   label="发声调音结果"
                   :duration-hint="audio.preset?.analysis?.dur_sec ?? audio.preset?.duration ?? 0"
-                  :download-name="output ? handoffSourceName : ''"
+                  :download-name="output ? outputDownloadName : ''"
                   placeholder="点击「生成时变调制音频」后试听与导出"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('out', $event)"
@@ -3016,7 +3208,7 @@ onBeforeUnmount(() => {
                   :src="output?.url ?? null"
                   label="时变混合结果"
                   :duration-hint="output?.result.out_dur_sec ?? audio.a?.analysis?.dur_sec ?? audio.a?.duration ?? 0"
-                  :download-name="output ? handoffSourceName : ''"
+                  :download-name="output ? outputDownloadName : ''"
                   placeholder="点击「生成双人时变混合音频」后试听"
                   @playhead="handlePlayhead"
                   @playing="handlePlayerPlaying('dualOut', $event)"
@@ -3063,23 +3255,36 @@ onBeforeUnmount(() => {
             <!-- Unified Send Audio Menu -->
             <div class="mx-handoff-strip" data-tour="mixer-handoff">
               <div class="mx-handoff-title">
-                <span class="muted" :class="{ 'mx-handoff-warn': !output && !!base }">
-                  {{
-                    output
-                      ? '当前发送：调音成品'
-                      : base
-                        ? '当前发送：未调制原声（点击上方「生成」后将发送调音成品）'
-                        : '载入或生成音频后可发送至其他工作区或双人混合 A / B'
-                  }}
+                <span class="muted" :class="{ 'mx-handoff-warn': handoffFallbackWarn }">
+                  {{ handoffStatusText }}
                 </span>
               </div>
               <div class="mx-handoff-btns">
+                <div
+                  class="seg control-seg sm mx-handoff-seg"
+                  role="radiogroup"
+                  aria-label="选择要发送的音频"
+                >
+                  <button
+                    v-for="opt in handoffSourceOptions"
+                    :key="opt.id"
+                    type="button"
+                    role="radio"
+                    :class="{ active: effectiveHandoffSource === opt.id }"
+                    :aria-checked="effectiveHandoffSource === opt.id"
+                    :disabled="!opt.available"
+                    :title="opt.title"
+                    @click="selectHandoffSource(opt.id)"
+                  >
+                    {{ opt.label }}
+                  </button>
+                </div>
                 <SendAudioMenu
                   :items="mixerSendItems"
                   :disabled="!handoffBlob"
                   size="sm"
                   align="right"
-                  title="将当前调音台音频发送到其他工作区或双人混合说话人 A / B"
+                  :title="handoffMenuTitle"
                   @select="sendToWorkspace($event as AudioDestination)"
                 />
               </div>
@@ -4259,7 +4464,16 @@ onBeforeUnmount(() => {
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 5px;
+  gap: 8px;
+}
+
+.mx-handoff-seg button:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+.mx-handoff-seg button:disabled:hover {
+  color: var(--muted);
 }
 
 .mx-err-text {

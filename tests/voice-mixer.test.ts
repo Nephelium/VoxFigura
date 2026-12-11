@@ -3,6 +3,7 @@ import type { TextGridDocument, TextGridInterval } from '@vocalcut/core';
 import {
   DIPLOPHONIA_MODE_OPTIONS,
   VOQS_BUILTIN_PRESET_DEFAULTS,
+  buildMixerHandoffFileName,
   curveSparklinePath,
   extractAlignedIntervals,
   formatAudioTime,
@@ -16,6 +17,7 @@ import {
   mixerAnchors,
   normalizeMixerPreset,
   parsePresetTitle,
+  resolveMixerHandoffSource,
 } from '../src/components/research/voice-mixer';
 import { VOQS_PRESET_CURVES } from '../src/data/voqs-preset-curves';
 
@@ -129,5 +131,153 @@ describe('调音台界面纯函数工具', () => {
     }
     expect(isCreakyMixerPreset({ id: 'falsetto' })).toBe(false);
     expect(isCreakyMixerPreset({ id: 'pressed' })).toBe(false);
+  });
+
+  it('在单人与双人模式下按可用性解析发送音源并支持保留重建基线或原声选择', () => {
+    expect(
+      resolveMixerHandoffSource('output', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: false,
+        hasOutput: false,
+      }),
+    ).toBe('raw');
+
+    expect(
+      resolveMixerHandoffSource('output', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: false,
+      }),
+    ).toBe('raw');
+
+    expect(
+      resolveMixerHandoffSource('output', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: true,
+      }),
+    ).toBe('output');
+
+    expect(
+      resolveMixerHandoffSource('baseline', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: true,
+      }),
+    ).toBe('baseline');
+
+    // 清空旧调音成品后，若声道重建基线仍在则保留用户的基线选择
+    expect(
+      resolveMixerHandoffSource('baseline', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: false,
+      }),
+    ).toBe('baseline');
+
+    expect(
+      resolveMixerHandoffSource('raw', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: true,
+      }),
+    ).toBe('raw');
+
+    // preset 模式不允许选择双人模式专属的 sourceB
+    expect(
+      resolveMixerHandoffSource('sourceB', {
+        mode: 'preset',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: true,
+        hasSourceB: true,
+      }),
+    ).toBe('output');
+
+    expect(
+      resolveMixerHandoffSource('sourceB', {
+        mode: 'dual',
+        hasRaw: true,
+        hasBaseline: true,
+        hasOutput: true,
+        hasSourceB: true,
+      }),
+    ).toBe('sourceB');
+
+    expect(
+      resolveMixerHandoffSource('output', {
+        mode: 'dual',
+        hasRaw: false,
+        hasBaseline: false,
+        hasOutput: false,
+        hasSourceB: false,
+      }),
+    ).toBeNull();
+  });
+
+  it('按选择的发送音源与模式生成清晰的文件名', () => {
+    expect(
+      buildMixerHandoffFileName({
+        source: 'output',
+        mode: 'preset',
+        baseName: '春江花月夜.flac',
+        presetLabel: '气声 (Breathy)',
+      }),
+    ).toBe('春江花月夜 · 气声.wav');
+
+    expect(
+      buildMixerHandoffFileName({
+        source: 'baseline',
+        mode: 'preset',
+        baseName: '春江花月夜.wav',
+      }),
+    ).toBe('春江花月夜 · 声道重建合成.wav');
+
+    expect(
+      buildMixerHandoffFileName({
+        source: 'raw',
+        mode: 'preset',
+        baseName: '春江花月夜.flac',
+      }),
+    ).toBe('春江花月夜.flac');
+
+    expect(
+      buildMixerHandoffFileName({
+        source: 'raw',
+        mode: 'preset',
+        baseName: '无后缀录音',
+      }),
+    ).toBe('无后缀录音.wav');
+
+    expect(
+      buildMixerHandoffFileName({
+        source: 'output',
+        mode: 'dual',
+        baseName: '说话人甲.wav',
+      }),
+    ).toBe('说话人甲 · 双人器官混合.wav');
+
+    expect(
+      buildMixerHandoffFileName({
+        source: 'baseline',
+        mode: 'dual',
+        baseName: '说话人甲.wav',
+      }),
+    ).toBe('说话人甲 · A声道重建合成.wav');
+
+    expect(
+      buildMixerHandoffFileName({
+        source: 'sourceB',
+        mode: 'dual',
+        baseName: '说话人甲.wav',
+        sourceBName: '说话人乙',
+      }),
+    ).toBe('说话人乙.wav');
   });
 });

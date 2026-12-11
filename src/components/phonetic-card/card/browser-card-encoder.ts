@@ -38,11 +38,30 @@ export interface EncodedAudioChunkInput {
   durationSamples: number;
 }
 
+export interface Mp4ColorSpace {
+  /** ISO/IEC 23091-2 colour_primaries (1 = BT.709, 5 = BT.470BG, 6 = SMPTE 170M) */
+  primaries: number;
+  /** ISO/IEC 23091-2 transfer_characteristics (1 = BT.709, 6 = SMPTE 170M, 13 = sRGB) */
+  transfer: number;
+  /** ISO/IEC 23091-2 matrix_coefficients (0 = RGB, 1 = BT.709, 5 = BT.470BG, 6 = SMPTE 170M) */
+  matrix: number;
+  /** false = TV/limited range (16-235), true = PC/full range (0-255) */
+  fullRange: boolean;
+}
+
+export const BT709_TV_COLOR_SPACE: Mp4ColorSpace = {
+  primaries: 1,
+  transfer: 1,
+  matrix: 1,
+  fullRange: false,
+};
+
 export interface Mp4MuxInput {
   width: number;
   height: number;
   videoTimescale: number;
   avcC: Uint8Array;
+  colorSpace?: Mp4ColorSpace;
   videoChunks: readonly EncodedVideoChunkInput[];
   audio?: {
     sampleRate: number;
@@ -717,6 +736,118 @@ function buildEsdsBox(asc: Uint8Array, bitrate: number): Uint8Array {
   return mp4FullBox('esds', 0, 0, esDesc);
 }
 
+function buildColrNclxBox(cs: Mp4ColorSpace): Uint8Array {
+  const body = new Uint8Array(11);
+  body.set(asciiBytes('nclx'), 0);
+  const dv = new DataView(body.buffer);
+  dv.setUint16(4, cs.primaries & 0xffff, false);
+  dv.setUint16(6, cs.transfer & 0xffff, false);
+  dv.setUint16(8, cs.matrix & 0xffff, false);
+  body[10] = cs.fullRange ? 0x80 : 0x00;
+  return mp4Box('colr', body);
+}
+
+function resolveMp4ColorSpace(
+  cs: VideoColorSpaceInit | null | undefined,
+  fallback: Mp4ColorSpace = BT709_TV_COLOR_SPACE,
+): Mp4ColorSpace {
+  if (!cs) return fallback;
+  const primariesMap: Record<string, number> = {
+    bt709: 1,
+    bt470bg: 5,
+    smpte170m: 6,
+  };
+  const transferMap: Record<string, number> = {
+    bt709: 1,
+    smpte170m: 6,
+    linear: 8,
+    'iec61966-2-1': 13,
+  };
+  const matrixMap: Record<string, number> = {
+    rgb: 0,
+    bt709: 1,
+    fcc: 4,
+    bt470bg: 5,
+    smpte170m: 6,
+  };
+  return {
+    primaries: (cs.primaries && primariesMap[cs.primaries]) ?? fallback.primaries,
+    transfer: (cs.transfer && transferMap[cs.transfer]) ?? fallback.transfer,
+    matrix: (cs.matrix && matrixMap[cs.matrix]) ?? fallback.matrix,
+    fullRange: typeof cs.fullRange === 'boolean' ? cs.fullRange : fallback.fullRange,
+  };
+}
+
+/**
+ * Convert full-range sRGB RGBA pixels into standard ITU-R BT.709 limited-range (TV: Y 16..235,
+ * Cb/Cr 16..240) I420 planes so hardware H.264 encoders (especially Windows MediaFoundation, which
+ * omits H.264 SPS VUI flags when fed raw full-range Canvas frames) produce universally accurate SDR
+ * brightness across browsers, desktop players, and social transcoders.
+ */
+export function rgbaToI420Bt709Tv(
+  rgba: Uint8ClampedArray,
+  width: number,
+  height: number,
+  target?: Uint8Array,
+): Uint8Array {
+  const w = Math.max(2, width & ~1);
+  const h = Math.max(2, height & ~1);
+  const ySize = w * h;
+  const uvW = w >> 1;
+  const uvSize = uvW * (h >> 1);
+  const totalBytes = ySize + uvSize * 2;
+  const out = target && target.byteLength >= totalBytes ? target : new Uint8Array(totalBytes);
+  const uOff = ySize;
+  const vOff = ySize + uvSize;
+
+  for (let y = 0; y < h; y += 2) {
+    const srcRow0 = y * width;
+    const srcRow1 = srcRow0 + width;
+    const dstRow0 = y * w;
+    const dstRow1 = dstRow0 + w;
+    const uvRow = (y >> 1) * uvW;
+    for (let x = 0; x < w; x += 2) {
+      const p00 = (srcRow0 + x) << 2;
+      const p01 = p00 + 4;
+      const p10 = (srcRow1 + x) << 2;
+      const p11 = p10 + 4;
+
+      const r00 = rgba[p00];
+      const g00 = rgba[p00 + 1];
+      const b00 = rgba[p00 + 2];
+      const r01 = rgba[p01];
+      const g01 = rgba[p01 + 1];
+      const b01 = rgba[p01 + 2];
+      const r10 = rgba[p10];
+      const g10 = rgba[p10 + 1];
+      const b10 = rgba[p10 + 2];
+      const r11 = rgba[p11];
+      const g11 = rgba[p11 + 1];
+      const b11 = rgba[p11 + 2];
+
+      const y00 = (11966 * r00 + 40254 * g00 + 4064 * b00 + 1081344) >> 16;
+      const y01 = (11966 * r01 + 40254 * g01 + 4064 * b01 + 1081344) >> 16;
+      const y10 = (11966 * r10 + 40254 * g10 + 4064 * b10 + 1081344) >> 16;
+      const y11 = (11966 * r11 + 40254 * g11 + 4064 * b11 + 1081344) >> 16;
+
+      out[dstRow0 + x] = y00 < 16 ? 16 : y00 > 235 ? 235 : y00;
+      out[dstRow0 + x + 1] = y01 < 16 ? 16 : y01 > 235 ? 235 : y01;
+      out[dstRow1 + x] = y10 < 16 ? 16 : y10 > 235 ? 235 : y10;
+      out[dstRow1 + x + 1] = y11 < 16 ? 16 : y11 > 235 ? 235 : y11;
+
+      const ra = (r00 + r01 + r10 + r11 + 2) >> 2;
+      const ga = (g00 + g01 + g10 + g11 + 2) >> 2;
+      const ba = (b00 + b01 + b10 + b11 + 2) >> 2;
+      const cb = (-6596 * ra - 22189 * ga + 28785 * ba + 8421376) >> 16;
+      const cr = (28784 * ra - 26145 * ga - 2639 * ba + 8421376) >> 16;
+      const uvIdx = uvRow + (x >> 1);
+      out[uOff + uvIdx] = cb < 16 ? 16 : cb > 240 ? 240 : cb;
+      out[vOff + uvIdx] = cr < 16 ? 16 : cr > 240 ? 240 : cr;
+    }
+  }
+  return out;
+}
+
 /** Build a fast-start ISO-BMFF MP4 file (`ftyp` + `moov` + `mdat`) from encoded H.264 (AVCC) and optional AAC chunks. */
 export function muxMp4FromEncodedChunks(input: Mp4MuxInput): Uint8Array {
   const movieTimescale = input.videoTimescale;
@@ -833,7 +964,9 @@ export function muxMp4FromEncodedChunks(input: Mp4MuxInput): Uint8Array {
     avcDv.setUint16(74, 0x0018, false); // depth 24
     avcDv.setInt16(76, -1, false);
     const avcCBox = mp4Box('avcC', input.avcC);
-    const avc1Box = mp4Box('avc1', avc1Header, avcCBox);
+    const avc1Box = input.colorSpace
+      ? mp4Box('avc1', avc1Header, avcCBox, buildColrNclxBox(input.colorSpace))
+      : mp4Box('avc1', avc1Header, avcCBox);
     const stsdV = mp4FullBox('stsd', 0, 0, u32be(1), avc1Box);
     const stblV = mp4Box(
       'stbl',
@@ -1145,12 +1278,22 @@ export async function encodeBrowserCardMp4(
   const ticksPerFrame = Math.round(videoTimescale / fps);
   const videoChunks: EncodedVideoChunkInput[] = [];
   let avcC: Uint8Array | null = null;
+  let encodedColorSpace: VideoColorSpaceInit | null = null;
   let encError: unknown = null;
 
   const encoder = new VideoEncoder({
     output: (chunk, meta) => {
       if (!avcC && meta?.decoderConfig?.description) {
         avcC = copyBufferSourceToU8(meta.decoderConfig.description);
+      }
+      if (!encodedColorSpace && meta?.decoderConfig?.colorSpace) {
+        const cs = meta.decoderConfig.colorSpace;
+        encodedColorSpace = {
+          primaries: cs.primaries ?? undefined,
+          transfer: cs.transfer ?? undefined,
+          matrix: cs.matrix ?? undefined,
+          fullRange: cs.fullRange ?? undefined,
+        };
       }
       const buf = new Uint8Array(chunk.byteLength);
       chunk.copyTo(buf);
@@ -1166,6 +1309,10 @@ export async function encodeBrowserCardMp4(
   });
   encoder.configure(avcConfig);
 
+  const readCtx = opts.canvas.getContext('2d', { willReadFrequently: true });
+  const i420Buffer = readCtx ? new Uint8Array(width * height + (width >> 1) * (height >> 1) * 2) : null;
+  let usedI420Tv = false;
+
   try {
     const keyInterval = Math.max(12, fps * 2);
     for (let i = 0; i < opts.totalFrames; i++) {
@@ -1174,10 +1321,29 @@ export async function encodeBrowserCardMp4(
       opts.onProgress?.(((i + 1) / opts.totalFrames) * 0.82, `正在本地编码 MP4 帧 ${i + 1} / ${opts.totalFrames}…`);
       const t = (i / Math.max(1, opts.totalFrames)) * opts.durationSec;
       await opts.renderFrame(i, t);
-      const frame = new VideoFrame(opts.canvas, {
-        timestamp: Math.round((i * 1_000_000) / fps),
-        duration: Math.round(1_000_000 / fps),
-      });
+      const timestamp = Math.round((i * 1_000_000) / fps);
+      const duration = Math.round(1_000_000 / fps);
+      let frame: VideoFrame;
+      if (readCtx && i420Buffer && opts.canvas.width >= width && opts.canvas.height >= height) {
+        const rgba = readCtx.getImageData(0, 0, width, height).data;
+        rgbaToI420Bt709Tv(rgba, width, height, i420Buffer);
+        frame = new VideoFrame(i420Buffer, {
+          format: 'I420',
+          codedWidth: width,
+          codedHeight: height,
+          timestamp,
+          duration,
+          colorSpace: {
+            primaries: 'bt709',
+            transfer: 'bt709',
+            matrix: 'bt709',
+            fullRange: false,
+          },
+        });
+        usedI420Tv = true;
+      } else {
+        frame = new VideoFrame(opts.canvas, { timestamp, duration });
+      }
       encoder.encode(frame, { keyFrame: i === 0 || i % keyInterval === 0 });
       frame.close();
       while (encoder.encodeQueueSize > 8) {
@@ -1201,12 +1367,20 @@ export async function encodeBrowserCardMp4(
     audioMux = await encodeAudioBufferToAac(opts.audioBuffer, opts.durationSec, opts.signal);
   }
 
+  const muxColorSpace = resolveMp4ColorSpace(
+    encodedColorSpace,
+    usedI420Tv
+      ? BT709_TV_COLOR_SPACE
+      : { primaries: 1, transfer: 13, matrix: 1, fullRange: true },
+  );
+
   opts.onProgress?.(0.96, '正在封装 MP4 视频文件…');
   const mp4Bytes = muxMp4FromEncodedChunks({
     width,
     height,
     videoTimescale,
     avcC,
+    colorSpace: muxColorSpace,
     videoChunks,
     audio: audioMux,
   });
