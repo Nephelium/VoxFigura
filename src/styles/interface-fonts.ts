@@ -42,5 +42,5 @@ export function interfaceFontStack(input?: Partial<InterfaceFonts>): string {
   const chinese = CHINESE_FONTS.find(item => item.id === fonts.chinese)!.family;
   const latin = LATIN_FONTS.find(item => item.id === fonts.latin)!.family;
   const fallback = '"PingFang SC", "Microsoft YaHei", sans-serif';
-  return [fonts.unified ? chinese : latin + ', ' + chinese, fallback].join(', ');
+  return ['"VC Chao Tone"', fonts.unified ? chinese : latin + ', ' + chinese, fallback].join(', ');
 }

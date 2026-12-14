@@ -1,4 +1,4 @@
-import { SAMPLE_RATE_HZ, assertValidF0Hz, type Clip, type Result, type SegmentAnchor, type Syllable, type TractParamName } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, assertValidF0Hz, type Clip, type GlottisM27Params, type Result, type SegmentAnchor, type Syllable, type TractParamName } from '@vocalcut/core';
 import { audioBufferFile, type WorkspaceAudio } from '@/data/workspace-transfer';
 import { shallowReactive } from 'vue';
 import { M27Adapter, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
@@ -696,7 +696,7 @@ export async function cellMovie(
       ctx.fillStyle = '#fff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.font = '600 24px "PTBIPAPlus", "Microsoft YaHei", sans-serif';
+      ctx.font = '600 24px "VC Chao Tone", "PTBIPAPlus", "Microsoft YaHei", sans-serif';
       ctx.fillText([label.text, phone?.ipa && `[${phone.ipa}]`].filter(Boolean).join('   '), width / 2, height - 25, width - 32);
     };
     draw(0);
@@ -786,4 +786,265 @@ export async function buildStimulusZip(params: {
   const copy = new Uint8Array(zipped.byteLength);
   copy.set(zipped);
   return new Blob([copy], { type: 'application/zip' });
+}
+
+export interface ContinuumM33TrackInterpolationParams {
+  resolvedA: WorkspaceAudio | null;
+  resolvedB: WorkspaceAudio | null;
+  wholeA: number;
+  wholeB: number;
+  alpha: number;
+  frameCount: number;
+  warp: (u: number) => readonly [number, number];
+  trajA: Trajectory;
+  trajB: Trajectory;
+  leftEndpointF0Hz: number;
+  rightEndpointF0Hz: number;
+  poses100Hz: readonly number[][];
+  controls100Hz: ReadonlyArray<{ f0: number; pressure: number; glottis: number[] }>;
+  durationOverrideS?: number | null;
+  glottis: GlottisM27Params;
+  phonationCoeff?: number | null;
+  blendedM33Source14?: readonly number[];
+  blendedHyDeltaCm?: number;
+  pressureOverridePa?: number | null;
+  f0AxisOverrideHz?: number | null;
+  larynxHeightDelta?: number;
+  applyLocksAndAxes19?: (left19: number[], blend19: number[]) => number[];
+}
+
+export interface ContinuumM33TrackInterpolationResult {
+  rowsData: number[][];
+  m33RowsData?: number[][];
+  m33F0Data?: number[];
+  m33VoicedData?: number[];
+}
+
+const DEFAULT_MODAL_M33_SOURCE14: readonly number[] = [
+  1072, 0.06, 0.05, 0.035, 1.35, 0.55, 15, 0, 0.15, 0.15, 0.04, 0, 12, 0,
+];
+
+function m33RowToTract19ForBlend(m: readonly number[]): number[] {
+  return [
+    m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9],
+    m[10], m[11], m[12], m[13], m[17], m[18], m[14], m[15], m[16],
+  ];
+}
+
+/**
+ * Shared 50 Hz M33 alignment and 27-D M27 control-row builder used identically by
+ * `ContinuumView.vue` and the live guide continuum demo.
+ */
+export function interpolateContinuumM33Tracks(
+  params: ContinuumM33TrackInterpolationParams,
+): ContinuumM33TrackInterpolationResult {
+  const {
+    resolvedA,
+    resolvedB,
+    wholeA,
+    wholeB,
+    alpha,
+    frameCount,
+    warp,
+    trajA,
+    trajB,
+    leftEndpointF0Hz,
+    rightEndpointF0Hz,
+    poses100Hz,
+    controls100Hz,
+    durationOverrideS = null,
+    glottis: gl,
+    phonationCoeff = null,
+    blendedM33Source14 = DEFAULT_MODAL_M33_SOURCE14,
+    blendedHyDeltaCm = 0,
+    pressureOverridePa = null,
+    f0AxisOverrideHz = null,
+    larynxHeightDelta = 0,
+    applyLocksAndAxes19,
+  } = params;
+
+  const downsample100To50 = () =>
+    poses100Hz.flatMap((pose, i) =>
+      i % 2 ? [] : [[...pose.slice(0, 14), ...pose.slice(16), controls100Hz[i].f0, controls100Hz[i].pressure, ...controls100Hz[i].glottis]],
+    );
+
+  const hasAnyM33 = Boolean(resolvedA?.m33Rows?.length || resolvedB?.m33Rows?.length);
+  if (!hasAnyM33) {
+    return { rowsData: downsample100To50() };
+  }
+
+  let n50 = Math.max(2, frameCount / 2);
+  if (
+    alpha <= 1e-6 &&
+    durationOverrideS === null &&
+    resolvedA?.m33Rows?.length &&
+    !sourceHasSubClipWindow(resolvedA, wholeA) &&
+    Math.abs(n50 - resolvedA.m33Rows.length) <= 1
+  ) {
+    n50 = resolvedA.m33Rows.length;
+  } else if (
+    alpha >= 1 - 1e-6 &&
+    durationOverrideS === null &&
+    resolvedB?.m33Rows?.length &&
+    !sourceHasSubClipWindow(resolvedB, wholeB) &&
+    Math.abs(n50 - resolvedB.m33Rows.length) <= 1
+  ) {
+    n50 = resolvedB.m33Rows.length;
+  }
+
+  const baseGlottis = [gl.xb_cm, gl.xt_cm, gl.ca_cm2, gl.lag_rad, gl.ra, gl.ps, gl.fl, gl.shim];
+  const staticToM33 = (pose19: number[], f0Hz: number, prPa: number, gl8: number[]): ContinuumM33Frame => ({
+    m33: [
+      pose19[0], pose19[1], pose19[2], pose19[3], pose19[4], pose19[5], pose19[6], pose19[7],
+      pose19[8], pose19[9], pose19[10], pose19[11], pose19[12], pose19[13],
+      pose19[16], pose19[17], pose19[18], pose19[14], pose19[15], blendedM33Source14[13] ?? 0,
+      prPa,
+      blendedM33Source14[1] ?? gl8[0],
+      blendedM33Source14[2] ?? gl8[1],
+      blendedM33Source14[3] ?? gl8[2],
+      blendedM33Source14[4] ?? gl8[3],
+      blendedM33Source14[5] ?? gl8[4],
+      blendedM33Source14[6] ?? gl8[6],
+      blendedM33Source14[7] ?? 0,
+      blendedM33Source14[8] ?? 0.15,
+      blendedM33Source14[9] ?? 0.15,
+      blendedM33Source14[10] ?? 0,
+      blendedM33Source14[11] ?? 0,
+      blendedM33Source14[12] ?? gl8[7],
+    ],
+    f0Hz,
+    voiced: prPa > 5 && (blendedM33Source14[5] ?? gl8[4]) > 0.12 ? 1 : 0,
+  });
+
+  const nextRows27: number[][] = [];
+  const nextM33: number[][] = [];
+  const nextM33F0: number[] = [];
+  const nextM33Voiced: number[] = [];
+  let m33Valid = true;
+
+  for (let k = 0; k < n50; k++) {
+    const uCenter = (k + 0.5) / n50;
+    const [atA, atB] = warp(uCenter);
+    const leftM33 =
+      sourceM33Controls(resolvedA, wholeA, atA) ??
+      (!resolvedA ? staticToM33(interpolatePose(trajA, atA), leftEndpointF0Hz, gl.pr_pa, baseGlottis) : undefined);
+    const rightM33 =
+      sourceM33Controls(resolvedB, wholeB, atB) ??
+      (!resolvedB ? staticToM33(interpolatePose(trajB, atB), rightEndpointF0Hz, gl.pr_pa, baseGlottis) : undefined);
+    if (!leftM33 || !rightM33) {
+      m33Valid = false;
+      break;
+    }
+
+    const row33 =
+      alpha <= 1e-6
+        ? [...leftM33.m33]
+        : alpha >= 1 - 1e-6
+          ? [...rightM33.m33]
+          : leftM33.m33.map((v, d) => v + (rightM33.m33[d] - v) * alpha);
+
+    if (applyLocksAndAxes19) {
+      const adj19 = applyLocksAndAxes19(m33RowToTract19ForBlend(leftM33.m33), m33RowToTract19ForBlend(row33));
+      for (let d = 0; d < 14; d++) row33[d] = adj19[d];
+      row33[14] = adj19[16];
+      row33[15] = adj19[17];
+      row33[16] = adj19[18];
+      row33[17] = adj19[14];
+      row33[18] = adj19[15];
+    }
+
+    const origPr = row33[20];
+    if (phonationCoeff !== null) {
+      if (origPr <= 5.0) {
+        row33[20] = 0;
+        row33[30] = 0;
+      } else {
+        row33[20] = pressureOverridePa ?? blendedM33Source14[0];
+        for (let sIdx = 1; sIdx < 13; sIdx++) {
+          row33[20 + sIdx] = blendedM33Source14[sIdx];
+        }
+      }
+      const lhTarget = (blendedM33Source14[13] ?? 0) + larynxHeightDelta;
+      row33[19] = Math.max(-1, Math.min(1, lhTarget));
+      if (Math.abs(blendedHyDeltaCm) > 1e-5) {
+        row33[1] = Math.max(-6.0, Math.min(-3.5, row33[1] + blendedHyDeltaCm));
+      }
+    } else if (pressureOverridePa !== null && origPr > 5.0) {
+      row33[20] = pressureOverridePa;
+    }
+
+    let frameF0: number;
+    if (f0AxisOverrideHz !== null) {
+      const f0Res = resolveContinuumFramePitch({
+        leftF0Hz: leftM33.f0Hz,
+        rightF0Hz: rightM33.f0Hz,
+        leftEndpointF0Hz,
+        rightEndpointF0Hz,
+        alpha,
+        axisOverrideHz: f0AxisOverrideHz,
+        frameIndex: k,
+      });
+      if (!f0Res.ok) throw new Error(f0Res.error.hint);
+      frameF0 = f0Res.value;
+    } else if (alpha <= 1e-6) {
+      frameF0 = leftM33.f0Hz;
+    } else if (alpha >= 1 - 1e-6) {
+      frameF0 = rightM33.f0Hz;
+    } else if (leftM33.voiced > 0.5 && rightM33.voiced > 0.5 && leftM33.f0Hz > 10 && rightM33.f0Hz > 10) {
+      frameF0 = Math.exp(Math.log(leftM33.f0Hz) * (1 - alpha) + Math.log(rightM33.f0Hz) * alpha);
+    } else if (leftM33.voiced > 0.5 && leftM33.f0Hz > 10 && (rightM33.voiced <= 0.5 || alpha < 0.5)) {
+      frameF0 = leftM33.f0Hz;
+    } else if (rightM33.voiced > 0.5 && rightM33.f0Hz > 10) {
+      frameF0 = rightM33.f0Hz;
+    } else {
+      frameF0 = leftM33.f0Hz + (rightM33.f0Hz - leftM33.f0Hz) * alpha;
+    }
+
+    const f0Validated = resolveContinuumFramePitch({
+      leftF0Hz: frameF0,
+      rightF0Hz: frameF0,
+      leftEndpointF0Hz,
+      rightEndpointF0Hz,
+      alpha: 0,
+      axisOverrideHz: null,
+      frameIndex: k,
+    });
+    if (!f0Validated.ok) throw new Error(f0Validated.error.hint);
+    frameF0 = f0Validated.value;
+
+    const frameVoiced =
+      row33[20] <= 1.0
+        ? 0
+        : phonationCoeff !== null
+          ? (row33[25] > 0.12 ? 1 : 0)
+          : Math.max(0, Math.min(1, leftM33.voiced + (rightM33.voiced - leftM33.voiced) * alpha));
+
+    nextM33.push(row33);
+    nextM33F0.push(frameF0);
+    nextM33Voiced.push(frameVoiced);
+    const m27Ps =
+      phonationCoeff !== null
+        ? gl.ps
+        : (sourceControls(resolvedA, wholeA, atA)?.[24] ?? gl.ps) +
+          ((sourceControls(resolvedB, wholeB, atB)?.[24] ?? gl.ps) -
+            (sourceControls(resolvedA, wholeA, atA)?.[24] ?? gl.ps)) *
+            alpha;
+    nextRows27.push([
+      row33[0], row33[1], row33[2], row33[3], row33[4], row33[5], row33[6], row33[7],
+      row33[8], row33[9], row33[10], row33[11], row33[12], row33[13], row33[14], row33[15], row33[16],
+      frameF0,
+      row33[20],
+      row33[21], row33[22], row33[23], row33[24], row33[25], m27Ps, row33[26], row33[32],
+    ]);
+  }
+
+  if (m33Valid && nextM33.length === n50) {
+    return {
+      rowsData: nextRows27,
+      m33RowsData: nextM33,
+      m33F0Data: nextM33F0,
+      m33VoicedData: nextM33Voiced,
+    };
+  }
+  return { rowsData: downsample100To50() };
 }

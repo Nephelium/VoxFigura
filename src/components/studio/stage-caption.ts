@@ -218,8 +218,8 @@ export function drawStageCaption(ctx: CanvasRenderingContext2D, tokens: StageCap
   size: number, x = 0, y = 0, options: { gap?: number; weight?: number; shadow?: string; karaokeFill?: boolean; strokeColor?: string; strokeWidth?: number } = {}): StageCaptionBounds | null {
   if (!tokens.length) return null;
   const family = (style?.font_family ?? '').replace(/["\\\n\r]/g, '').trim();
-  const lyricFamily = `${LYRIC_FONT_STACK},${family ? `"${family}",` : ''}"Segoe UI","Microsoft YaHei",sans-serif`;
-  const ipaFamily = '"PTBIPAPlus","Doulos SIL",serif';
+  const lyricFamily = `"VC Chao Tone",${LYRIC_FONT_STACK},${family ? `"${family}",` : ''}"Segoe UI","Microsoft YaHei",sans-serif`;
+  const ipaFamily = '"VC Chao Tone","PTBIPAPlus","Doulos SIL",serif';
   const weight = options.weight ?? 650;
   const font = (pixels: number, ipa = false) => `${weight} ${pixels.toFixed(3)}px ${ipa ? ipaFamily : lyricFamily}`;
   const ipaVisible = !!style?.show_ipa && tokens.some(token => token.ipa);

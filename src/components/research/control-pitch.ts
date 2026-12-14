@@ -34,10 +34,51 @@ export function setUnmarkedIpaPitchMode(mode: UnmarkedIpaPitchMode): void {
   }
 }
 
-const PIANO_ROLL_RULE = 'piano-roll-absolute';
-const isPianoNote = (span: QtaTargetSpan) => span.candidates.user?.rule === PIANO_ROLL_RULE;
+export const PIANO_ROLL_RULE = 'piano-roll-absolute';
+export const isPianoNote = (span: QtaTargetSpan) => span.candidates.user?.rule === PIANO_ROLL_RULE;
 export const isArrangedNote = (span: QtaTargetSpan) => span.candidates.score?.rule === ARRANGED_NOTE_RULE
   || span.candidates.score?.rule === ARRANGED_PORTAMENTO_RULE;
+export const isAbsolutePitchTarget = (span: QtaTargetSpan) => isPianoNote(span) || isArrangedNote(span);
+
+export function resolveQtaTargetCandidate(span: QtaTargetSpan | null | undefined) {
+  if (!span) return undefined;
+  return span.candidates.user ?? span.candidates.transfer ?? span.candidates.score ?? span.candidates.default;
+}
+
+export function effectiveSpeechRegisterRatio(
+  syllables: readonly Syllable[],
+  speechRegisterRatio?: number,
+): number {
+  if (
+    typeof speechRegisterRatio !== 'number' ||
+    !Number.isFinite(speechRegisterRatio) ||
+    speechRegisterRatio <= 0 ||
+    Math.abs(speechRegisterRatio - 1) <= 1e-3
+  ) {
+    return 1;
+  }
+  const hasArranged = syllables.some((syl) => syl.targets?.some(isArrangedNote));
+  return hasArranged ? 1 : speechRegisterRatio;
+}
+
+export function resolveQtaTargetScale(
+  span: QtaTargetSpan | null | undefined,
+  syllables: readonly Syllable[],
+  speechRegisterRatio?: number,
+): number {
+  if (span && isAbsolutePitchTarget(span)) return 1;
+  return effectiveSpeechRegisterRatio(syllables, speechRegisterRatio);
+}
+
+export function displayTargetHzFromSt(st: number, referenceHz: number, scale: number): number {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return stToHz(st, referenceHz) * safeScale;
+}
+
+export function storedTargetStFromDisplayHz(displayHz: number, referenceHz: number, scale: number): number {
+  const safeScale = Number.isFinite(scale) && scale > 0 ? scale : 1;
+  return Number(hzToSt(displayHz / safeScale, referenceHz).toFixed(2));
+}
 
 export function absolutePianoNotes(syllables: readonly Syllable[], referenceHz: number) {
   return syllables.flatMap((syllable) => syllable.targets.filter(isPianoNote).map((span) => ({

@@ -14,7 +14,11 @@ import {
 import { denoiseFile } from "@/data/denoise";
 import { normalizeAudioFile } from '@/data/voice-renderer';
 import {
+  chaoYToHz as mapChaoYToHz,
+  clampChaoY,
+  computeChaoPchip,
   estimateSpeakerPitchRangeFromCurves,
+  evalChaoPchipY,
   fitChaoFromPitchCurve,
   isValidSpeakerPitchRange,
   swiftPitchRecording,
@@ -285,14 +289,7 @@ function levelToY(lv: number): number {
 }
 
 function chaoYToHz(y: number): number {
-  const norm = Math.max(0, Math.min(1, 1 - (y - 22) / 80));
-  const range = speakerPitchRange.value;
-  if (range) {
-    const logMin = Math.log(range.minHz);
-    const logMax = Math.log(range.maxHz);
-    return Math.round(Math.exp(logMin + norm * (logMax - logMin)));
-  }
-  return Math.round(115 + norm * 185); // 115..300 Hz default Chao register
+  return mapChaoYToHz(y, speakerPitchRange.value);
 }
 
 const pitchBounds = computed(() => {
@@ -315,59 +312,6 @@ function canvasYToHz(y: number): number {
   const norm = Math.max(0, Math.min(1, (112 - y) / 96));
   const {min,max}=pitchBounds.value;
   return Math.round(min + norm * (max-min));
-}
-
-interface ChaoPchipSegments {
-  y0: number;
-  y1: number;
-  y2: number;
-  c1y: number;
-  c2y: number;
-  c3y: number;
-  c4y: number;
-}
-
-function clampChaoY(y: number): number {
-  return Math.max(22, Math.min(102, y));
-}
-
-function computeChaoPchip(pts: number[]): ChaoPchipSegments {
-  const y0 = clampChaoY(pts[0] ?? 62);
-  const y1 = clampChaoY(pts[1] ?? 62);
-  const y2 = clampChaoY(pts[2] ?? 62);
-  const d0 = y1 - y0;
-  const d1 = y2 - y1;
-  // Monotone-preserving PCHIP interior slope at midpoint (zero at local extremum -> bottoms/peaks right on y1!)
-  const m1 = d0 * d1 <= 0 ? 0 : (2 * d0 * d1) / (d0 + d1);
-  // Shape-preserving non-overshooting endpoint slopes
-  let m0 = 0.5 * (3 * d0 - m1);
-  if (m0 * d0 <= 0) m0 = 0;
-  else if (Math.abs(m0) > 3 * Math.abs(d0)) m0 = 3 * d0;
-  let m2 = 0.5 * (3 * d1 - m1);
-  if (m2 * d1 <= 0) m2 = 0;
-  else if (Math.abs(m2) > 3 * Math.abs(d1)) m2 = 3 * d1;
-
-  return {
-    y0,
-    y1,
-    y2,
-    c1y: clampChaoY(y0 + m0 / 3),
-    c2y: clampChaoY(y1 - m1 / 3),
-    c3y: clampChaoY(y1 + m1 / 3),
-    c4y: clampChaoY(y2 - m2 / 3),
-  };
-}
-
-function evalChaoPchipY(seg: ChaoPchipSegments, u: number): number {
-  const clampedU = Math.max(0, Math.min(1, u));
-  if (clampedU <= 0.5) {
-    const t = clampedU * 2;
-    const v = 1 - t;
-    return v * v * v * seg.y0 + 3 * v * v * t * seg.c1y + 3 * v * t * t * seg.c2y + t * t * t * seg.y1;
-  }
-  const t = (clampedU - 0.5) * 2;
-  const v = 1 - t;
-  return v * v * v * seg.y1 + 3 * v * v * t * seg.c3y + 3 * v * t * t * seg.c4y + t * t * t * seg.y2;
 }
 
 function rebuildF0OverlayFromActiveTone(): void {
@@ -1620,7 +1564,7 @@ watchEffect(() => {
 }
 
 .dia-ipa-inp {
-  font-family: "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", var(--font-ui);
+  font-family: "VC Chao Tone", "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", var(--font-ui);
 }
 
 .dia-trace-bar {

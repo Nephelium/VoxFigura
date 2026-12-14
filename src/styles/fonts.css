@@ -1,5 +1,24 @@
 /* Bundled IPA & Monospace Fonts — VoxFigura */
 
+/* Isolate Chao tone bar codepoints into their own font run so PTBIPAPlus ccmp ligatures connect even inside mixed text */
+@font-face {
+  font-family: "VC Chao Tone";
+  src: url("/fonts/PTBIPAPlus-Regular.ttf") format("truetype");
+  unicode-range: U+02E5-02E9, U+A712-A716;
+  font-weight: 100 900;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "VC Chao Tone";
+  src: url("/fonts/PTBIPAPlus-Regular.ttf") format("truetype");
+  unicode-range: U+02E5-02E9, U+A712-A716;
+  font-weight: 100 900;
+  font-style: italic;
+  font-display: swap;
+}
+
 @font-face {
   font-family: "PTBIPAPlus";
   src: url("/fonts/PTBIPAPlus-Regular.ttf") format("truetype");
@@ -33,9 +52,9 @@
 }
 
 :root {
-  --font-ui: "VC Noto Serif SC", "Noto Serif CJK SC", "SimSun", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "Consolas", "Cascadia Code", monospace;
-  --font-ipa: "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", "Charis SIL", serif;
+  --font-ui: "VC Chao Tone", "VC Noto Serif SC", "Noto Serif CJK SC", "SimSun", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "VC Chao Tone", "JetBrains Mono", "Consolas", "Cascadia Code", monospace;
+  --font-ipa: "VC Chao Tone", "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", "Charis SIL", serif;
   --font-figure: var(--font-ui);
 }
 

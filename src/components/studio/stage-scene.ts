@@ -147,6 +147,7 @@ function ensureStageFontsReady(): Promise<unknown> | void {
   return Promise.all([
     document.fonts.load('700 40px "VC Noto Serif SC"', '声形').catch(() => []),
     document.fonts.load('900 40px "VC Noto Serif SC"', '声形').catch(() => []),
+    document.fonts.load('400 24px "VC Chao Tone"', '˥˧').catch(() => []),
   ]).then(() => document.fonts.ready).then(() => { fontsReadyResolved = true; });
 }
 onSessionMediaUrlReleased(url => {

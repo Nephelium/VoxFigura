@@ -3,7 +3,7 @@ import type { CardResolvedTheme } from './card-themes';
 
 export const SANS_TYPEFACE = '"VC Inter", "VC Noto Sans SC", "Noto Sans SC", "Microsoft YaHei", "Segoe UI", sans-serif';
 export const SERIF_TYPEFACE = '"VC Lora", "VC Noto Serif SC", "Noto Serif SC", "Songti SC", "SimSun", Georgia, serif';
-export const IPA_TYPEFACE = '"PTBIPAPlus", "Doulos SIL", "Charis SIL", "VC Inter", serif';
+export const IPA_TYPEFACE = '"VC Chao Tone", "PTBIPAPlus", "Doulos SIL", "Charis SIL", "VC Inter", serif';
 export const MONO_TYPEFACE = '"JetBrains Mono", "Consolas", monospace';
 
 export type CardFontId =

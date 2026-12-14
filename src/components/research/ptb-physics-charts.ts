@@ -1354,7 +1354,7 @@ export function drawPtbVowelSpace(
       const labelText = formatVowelChartLabel(refPt.symbol);
       const isCompound = labelText.length > 2;
       const fontSize = (isCompound ? 9.4 : 11.2) * fontScale;
-      targetCtx.font = `600 ${fontSize}px "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", serif`;
+      targetCtx.font = `600 ${fontSize}px "VC Chao Tone", "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", serif`;
       const halfW = Math.max(5.5 * fontScale, targetCtx.measureText(labelText).width * 0.5 + 1.5);
       const halfH = fontSize * 0.52;
       visibleRefs.push({
@@ -1424,7 +1424,7 @@ export function drawPtbVowelSpace(
         targetCtx.globalAlpha = 0.55;
         targetCtx.fill();
       }
-      targetCtx.font = `600 ${fontSize}px "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", serif`;
+      targetCtx.font = `600 ${fontSize}px "VC Chao Tone", "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", serif`;
 
       targetCtx.strokeStyle = theme.panel;
       targetCtx.lineWidth = 2.6 * fontScale;

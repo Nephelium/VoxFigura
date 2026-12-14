@@ -1552,7 +1552,7 @@ function createWorkbenchStore(): WorkbenchStore {
               };
               syll.targets.push(span);
             }
-            const prevCand = span.candidates.user ?? span.candidates.default;
+            const prevCand = span.candidates.user ?? span.candidates.transfer ?? span.candidates.score ?? span.candidates.default;
             let nextLambda = prevCand?.lambda_per_s ?? 28;
             if (p.lambda_per_s !== undefined) {
               const lamChk = assertInRange('lambda_per_s', Number(p.lambda_per_s), 1, 120, '1/s', 'qTA 收敛速率 lambda_per_s 须在 1–120 1/s 之间');
@@ -1560,6 +1560,7 @@ function createWorkbenchStore(): WorkbenchStore {
               nextLambda = lamChk.value;
             }
             span.candidates.user = {
+              ...(span.candidates.user?.rule === 'piano-roll-absolute' ? { rule: span.candidates.user.rule } : {}),
               m_st_per_s: mStPerS ?? prevCand?.m_st_per_s ?? 0,
               b_end_st: bEndSt ?? prevCand?.b_end_st ?? 0,
               lambda_per_s: nextLambda,

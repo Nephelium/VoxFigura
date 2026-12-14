@@ -1,6 +1,6 @@
 import { msToSamples, type Clip, type PhonationAnchor, type Syllable } from '@vocalcut/core';
 import { matchingIpaReferences, type IpaReference } from '@/data/ipa-reference-library';
-import { normalizedPhone, phoneTraits } from '@/data/ipa-segments';
+import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, phoneTraits } from '@/data/ipa-segments';
 import { buildSegmentsForSyllable, replaceSegmentIpa, type QuickIpaItem } from './research-utils';
 
 export interface QuickIpaGroup {
@@ -9,50 +9,126 @@ export interface QuickIpaGroup {
   items: QuickIpaItem[];
 }
 
-export interface QuickIpaCatalog {
-  entries: { id: string; insertText: string; display: string; nameZh: string; isExample?: boolean }[];
-  charts: { ipa: { kind: string; id: string; ids?: string[]; rows?: {
+export interface QuickIpaChartSpec {
+  kind: string;
+  id: string;
+  ids?: string[];
+  rows?: {
     label: string;
     cells: { ids: string[]; rows?: string[][] }[];
-  }[] }[] };
+  }[];
 }
+
+export interface QuickIpaCatalog {
+  entries: { id: string; insertText: string; display: string; nameZh: string; isExample?: boolean }[];
+  charts: {
+    ipa: QuickIpaChartSpec[];
+    extipa?: QuickIpaChartSpec[];
+  };
+}
+
+const CHAO_SUPERSCRIPT_ITEMS: readonly QuickIpaItem[] = [
+  { entryId: 'chao-tone-5', symbol: '⁵', display: '⁵', nameZh: '五度超高调上标 5', category: 'tone' },
+  { entryId: 'chao-tone-4', symbol: '⁴', display: '⁴', nameZh: '五度高调上标 4', category: 'tone' },
+  { entryId: 'chao-tone-3', symbol: '³', display: '³', nameZh: '五度中调上标 3', category: 'tone' },
+  { entryId: 'chao-tone-2', symbol: '²', display: '²', nameZh: '五度低调上标 2', category: 'tone' },
+  { entryId: 'chao-tone-1', symbol: '¹', display: '¹', nameZh: '五度超低调上标 1', category: 'tone' },
+];
+
+const TIMED_PAUSE_ITEM: QuickIpaItem = {
+  entryId: 'extipa-timed-pause',
+  symbol: '(0.5s)',
+  display: '(0.5s)',
+  nameZh: '定时停顿（可改秒/毫秒）',
+  category: 'prosody',
+};
+
+const PROSODY_STRESS_LENGTH_SYMBOLS = new Set(['ˈ', 'ˌ', 'ː', 'ˑ', '\u0306']);
+
+export const FALLBACK_TONE_GROUPS: readonly QuickIpaGroup[] = [
+  {
+    label: '五度调符',
+    category: 'tone',
+    items: [
+      { entryId: 'ipa-tones-001', symbol: '˥', display: '˥', nameZh: '超高调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-004', symbol: '˦', display: '˦', nameZh: '高调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-007', symbol: '˧', display: '˧', nameZh: '中调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-010', symbol: '˨', display: '˨', nameZh: '低调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-013', symbol: '˩', display: '˩', nameZh: '超低调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-016', symbol: '˩˥', display: '˩˥', nameZh: '升调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-019', symbol: '˥˩', display: '˥˩', nameZh: '降调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-022', symbol: '˦˥', display: '˦˥', nameZh: '高升调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-025', symbol: '˩˨', display: '˩˨', nameZh: '低升调（调符）', category: 'tone' },
+      { entryId: 'ipa-tones-028', symbol: '˧˦˧', display: '˧˦˧', nameZh: '升降调（调符）', category: 'tone' },
+      ...CHAO_SUPERSCRIPT_ITEMS,
+    ],
+  },
+  {
+    label: '声调附加记号',
+    category: 'tone',
+    items: [
+      { entryId: 'ipa-tones-002', symbol: '̋', display: '◌̋', nameZh: '超高调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-005', symbol: '́', display: '◌́', nameZh: '高调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-008', symbol: '̄', display: '◌̄', nameZh: '中调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-011', symbol: '̀', display: '◌̀', nameZh: '低调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-014', symbol: '̏', display: '◌̏', nameZh: '超低调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-017', symbol: '̌', display: '◌̌', nameZh: '升调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-020', symbol: '̂', display: '◌̂', nameZh: '降调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-023', symbol: '᷄', display: '◌᷄', nameZh: '高升调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-026', symbol: '᷅', display: '◌᷅', nameZh: '低升调（附加记号）', category: 'tone' },
+      { entryId: 'ipa-tones-029', symbol: '᷈', display: '◌᷈', nameZh: '升降调（附加记号）', category: 'tone' },
+    ],
+  },
+  {
+    label: '阶调与语调',
+    category: 'tone',
+    items: [
+      { entryId: 'ipa-tones-031', symbol: 'ꜜ', display: 'ꜜ', nameZh: '降阶', category: 'tone' },
+      { entryId: 'ipa-tones-032', symbol: 'ꜛ', display: 'ꜛ', nameZh: '升阶', category: 'tone' },
+      { entryId: 'ipa-tones-033', symbol: '↗', display: '↗', nameZh: '整体上升', category: 'tone' },
+      { entryId: 'ipa-tones-034', symbol: '↘', display: '↘', nameZh: '整体下降', category: 'tone' },
+    ],
+  },
+];
+
+export const FALLBACK_PROSODY_GROUPS: readonly QuickIpaGroup[] = [
+  {
+    label: '重音与音长',
+    category: 'prosody',
+    items: [
+      { entryId: 'ipa-suprasegmentals-001', symbol: 'ˈ', display: 'ˈ', nameZh: '主重音', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-003', symbol: 'ˌ', display: 'ˌ', nameZh: '次重音', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-004', symbol: 'ː', display: 'ː', nameZh: '长', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-006', symbol: 'ˑ', display: 'ˑ', nameZh: '半长', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-008', symbol: '̆', display: '◌̆', nameZh: '超短', category: 'prosody' },
+    ],
+  },
+  {
+    label: '停顿与连读',
+    category: 'prosody',
+    items: [
+      { entryId: 'ipa-suprasegmentals-012', symbol: '.', display: '.', nameZh: '音节间隔', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-014', symbol: '‿', display: '‿', nameZh: '连接(间隔不出现)', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-010', symbol: '|', display: '|', nameZh: '小(音步)组块', category: 'prosody' },
+      { entryId: 'ipa-suprasegmentals-011', symbol: '‖', display: '‖', nameZh: '大(语调)组块', category: 'prosody' },
+      { entryId: 'extipa-rhythm-001', symbol: '(.)', display: '(.)', nameZh: '短停顿 (80 ms)', category: 'prosody' },
+      { entryId: 'extipa-rhythm-002', symbol: '(..)', display: '(..)', nameZh: '中等停顿 (180 ms)', category: 'prosody' },
+      { entryId: 'extipa-rhythm-003', symbol: '(...)', display: '(...)', nameZh: '长停顿 (350 ms)', category: 'prosody' },
+      TIMED_PAUSE_ITEM,
+    ],
+  },
+];
 
 const simplePhone = /^[\p{Ll}\p{Lo}]̥?ʰ?ʼ?$/u;
 const affricate = /^[\p{Ll}\p{Lo}][͜͡]?[\p{Ll}\p{Lo}]̥?ʰ?ʼ?$/u;
 
-const AFFRICATE_ALIAS_PAIRS: ReadonlyArray<[string, string]> = [
-  ['ȶɕ', 'tɕ'],
-  ['ȡʑ', 'dʑ'],
-  ['ʈʂ', 'tʂ'],
-  ['ɖʐ', 'dʐ'],
-];
-
 export function quickIpaKey(symbol?: string): string {
-  let key = normalizedPhone(symbol ?? '').replace(/[͜͡]/gu, '').replaceAll('g', 'ɡ');
-  for (const [alias, canonical] of AFFRICATE_ALIAS_PAIRS) {
-    if (key.startsWith(alias)) {
-      key = canonical + key.slice(alias.length);
-      break;
-    }
-  }
-  return key;
+  const base = normalizedPhone(symbol ?? '').replace(/[͜͡]/gu, '').replaceAll('g', 'ɡ');
+  return canonicalizeAffricateIpa(base);
 }
 
 export function quickIpaAliases(symbol: string): string[] {
-  const base = normalizedPhone(symbol).replace(/[͜͡]/gu, '').replaceAll('g', 'ɡ');
-  const set = new Set<string>([symbol, base]);
-  for (const [alias, canonical] of AFFRICATE_ALIAS_PAIRS) {
-    if (base.startsWith(alias)) {
-      const rest = base.slice(alias.length);
-      set.add(canonical + rest);
-      set.add(`${canonical[0]}͡${canonical[1]}${rest}`);
-    } else if (base.startsWith(canonical)) {
-      const rest = base.slice(canonical.length);
-      set.add(alias + rest);
-      set.add(`${alias[0]}͡${alias[1]}${rest}`);
-    }
-  }
-  return [...set];
+  return affricateEquivalenceVariants(symbol);
 }
 
 export function buildQuickIpaGroups(catalog: QuickIpaCatalog): QuickIpaGroup[] {
@@ -97,6 +173,51 @@ export function buildQuickIpaGroups(catalog: QuickIpaCatalog): QuickIpaGroup[] {
       }] : [];
     }),
   });
+
+  const toneIds = catalog.charts.ipa.find(chart => chart.kind === 'list' && chart.id === 'tones')?.ids ?? [];
+  const toneEntries: QuickIpaItem[] = toneIds.flatMap(id => {
+    const entry = entries.get(id);
+    return entry?.insertText && !entry.isExample ? [{
+      entryId: id, symbol: entry.insertText, display: entry.display, nameZh: entry.nameZh, category: 'tone' as const,
+    }] : [];
+  });
+  const chaoBars: QuickIpaItem[] = [];
+  const toneMarks: QuickIpaItem[] = [];
+  const toneSteps: QuickIpaItem[] = [];
+  for (const item of toneEntries) {
+    if (/[˥˦˧˨˩]/u.test(item.symbol)) chaoBars.push(item);
+    else if (/\p{Mn}/u.test(item.symbol)) toneMarks.push(item);
+    else toneSteps.push(item);
+  }
+  groups.push(
+    { label: '五度调符', category: 'tone', items: [...chaoBars, ...CHAO_SUPERSCRIPT_ITEMS] },
+    { label: '声调附加记号', category: 'tone', items: toneMarks },
+    { label: '阶调与语调', category: 'tone', items: toneSteps },
+  );
+
+  const supraIds = catalog.charts.ipa.find(chart => chart.kind === 'list' && chart.id === 'suprasegmentals')?.ids ?? [];
+  const supraEntries: QuickIpaItem[] = supraIds.flatMap(id => {
+    const entry = entries.get(id);
+    return entry?.insertText && !entry.isExample ? [{
+      entryId: id, symbol: entry.insertText, display: entry.display, nameZh: entry.nameZh, category: 'prosody' as const,
+    }] : [];
+  });
+  const stressAndLength = supraEntries.filter(item => PROSODY_STRESS_LENGTH_SYMBOLS.has(item.symbol));
+  const boundarySupra = supraEntries.filter(item => !PROSODY_STRESS_LENGTH_SYMBOLS.has(item.symbol));
+  const extPauseIds = new Set(['extipa-rhythm-001', 'extipa-rhythm-002', 'extipa-rhythm-003']);
+  const rhythmIds = catalog.charts.extipa?.find(chart => chart.kind === 'list' && chart.id === 'rhythm')?.ids ?? [];
+  const pauseEntries: QuickIpaItem[] = rhythmIds.flatMap(id => {
+    if (!extPauseIds.has(id)) return [];
+    const entry = entries.get(id);
+    return entry?.insertText && !entry.isExample ? [{
+      entryId: id, symbol: entry.insertText, display: entry.display, nameZh: entry.nameZh, category: 'prosody' as const,
+    }] : [];
+  });
+  groups.push(
+    { label: '重音与音长', category: 'prosody', items: stressAndLength },
+    { label: '停顿与连读', category: 'prosody', items: [...boundarySupra, ...pauseEntries, TIMED_PAUSE_ITEM] },
+  );
+
   return groups.filter(group => group.items.length > 0);
 }
 

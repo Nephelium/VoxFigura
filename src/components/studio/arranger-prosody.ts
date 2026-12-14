@@ -1,6 +1,6 @@
 import { msToSamples, samplesToMs, type SegmentAnchor, type StopTiming } from '@vocalcut/core';
 import { analyzeJapaneseAccent, type LyricsLanguage } from '@vocalcut/g2p';
-import { splitIpaToPhonemes } from '@/components/research/research-utils';
+import { findSyllableNucleusIndex, splitIpaToPhonemes } from '@/components/research/research-utils';
 import { phoneTraits } from '@/data/ipa-segments';
 import {
   predictSpeechProsody,
@@ -53,11 +53,7 @@ function sameWord(text: string): string {
 }
 
 function findNucleusIndex(phones: readonly string[]): number {
-  const traits = phones.map(phoneTraits);
-  let nuc = traits.findIndex((t) => t.syllabic);
-  if (nuc < 0) nuc = traits.findIndex((t) => t.vowel && !t.nonSyllabic);
-  if (nuc < 0) nuc = phones.length > 1 ? 1 : 0;
-  return Math.max(0, Math.min(phones.length - 1, nuc));
+  return findSyllableNucleusIndex(phones);
 }
 
 function distributeTotalMs(totalMs: number, weights: readonly number[], minFloorMs = 15): number[] {
@@ -276,6 +272,10 @@ function consonantTempoScale(refBpm: number, activeBpm: number): number {
   return Math.max(0.8, Math.min(1.12, Math.pow(ratio, 0.25)));
 }
 
+function isOnsetGlideOrHighMedial(_ipa: string, role: SegmentAnchor['role'], traits: ReturnType<typeof phoneTraits>): boolean {
+  return isGlidePhone(_ipa, traits) || (role === 'onset' && traits.vowel && /^[iuyɪʏʊ]/u.test(traits.base));
+}
+
 /**
  * Convert isolated VCV citation priors (`speechPhoneDurations`) into crisp singing articulation
  * baselines so fricatives (`s/x`), nasal onsets (`m/n`), and codas do not bloat in ballads.
@@ -284,7 +284,7 @@ function singingFallbackScale(ipa: string, role: SegmentAnchor['role']): number 
   const traits = phoneTraits(ipa);
   if (role === 'nucleus') return 0.78;
   if (role === 'onset') {
-    if (isGlidePhone(ipa, traits)) return 0.62;
+    if (isOnsetGlideOrHighMedial(ipa, role, traits)) return 0.62;
     if (traits.affricate) return traits.aspirated ? 0.68 : 1.0;
     if (traits.stop) return traits.aspirated ? 0.78 : traits.voiced ? 0.85 : 1.15;
     if (traits.fricative) return traits.voiced ? 0.56 : 0.54;
@@ -304,7 +304,7 @@ function singingFallbackScale(ipa: string, role: SegmentAnchor['role']): number 
 function singingPhoneBounds(ipa: string, role: SegmentAnchor['role']): [number, number] {
   const traits = phoneTraits(ipa);
   if (role === 'onset') {
-    if (isGlidePhone(ipa, traits)) return [30, 68];
+    if (isOnsetGlideOrHighMedial(ipa, role, traits)) return [30, 68];
     if (traits.affricate) return traits.aspirated ? [68, 122] : [44, 88];
     if (traits.stop) return traits.aspirated ? [50, 96] : traits.voiced ? [28, 62] : [24, 54];
     if (traits.fricative) return traits.voiced ? [42, 92] : [48, 108];

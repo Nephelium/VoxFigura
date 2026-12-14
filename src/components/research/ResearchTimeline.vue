@@ -6,12 +6,10 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import {
   PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
-  hzToSt,
   isValidF0Hz,
   msToSamples,
   retime,
   samplesToMs,
-  stToHz,
   type F0PinSegment,
   type PhonationAnchor,
   type QtaTargetSpan,
@@ -30,7 +28,17 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import { sendWorkspaceAudio } from '@/data/workspace-transfer';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
-import { evaluateControlPitch, setUnmarkedIpaPitchMode, unmarkedIpaPitchMode } from './control-pitch';
+import {
+  displayTargetHzFromSt,
+  effectiveSpeechRegisterRatio,
+  evaluateControlPitch,
+  isPianoNote,
+  resolveQtaTargetCandidate,
+  resolveQtaTargetScale,
+  setUnmarkedIpaPitchMode,
+  storedTargetStFromDisplayHz,
+  unmarkedIpaPitchMode,
+} from './control-pitch';
 import { isSegmentVoicedAt } from '@/data/speech-timing';
 import { buildF0CurvePaths, type F0CurvePoint } from './f0-curve-paths';
 import { SYNTHESIS_VOQS_PROFILES, voqsAnchorLabel, voqsAnchorPatch, voqsLane, voqsProfile, voqsSynthesisLaneIndex } from '@/data/voqs-library';
@@ -2232,18 +2240,21 @@ const f0AutoBounds = computed<{ min: number; max: number }>(() => {
   for (const syl of syllables.value) {
     if (!syl.segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1))) continue;
     for (const span of syl.targets) {
-      const cand = span.candidates.user ?? span.candidates.default;
+      const cand = resolveQtaTargetCandidate(span);
       if (!cand) continue;
+      const scale = resolveQtaTargetScale(span, syllables.value, registerOptions.value.speechRegisterRatio);
       const durS = Math.max(0.03, ((span.end_smp ?? syl.end_smp) - (span.start_smp ?? syl.start_smp)) / SAMPLE_RATE_HZ);
       const startSt = cand.b_end_st - cand.m_st_per_s * durS;
-      pushHz(stToHz(startSt, fRefHz.value));
-      pushHz(stToHz(cand.b_end_st, fRefHz.value));
+      pushHz(displayTargetHzFromSt(startSt, fRefHz.value, scale));
+      pushHz(displayTargetHzFromSt(cand.b_end_st, fRefHz.value, scale));
     }
   }
 
   if (!Number.isFinite(lo) || !Number.isFinite(hi)) {
-    lo = Math.max(10, fRefHz.value * 0.72);
-    hi = Math.max(lo + 30, fRefHz.value * 1.42);
+    const fallbackRatio = effectiveSpeechRegisterRatio(syllables.value, registerOptions.value.speechRegisterRatio);
+    const refScaled = fRefHz.value * fallbackRatio;
+    lo = Math.max(10, refScaled * 0.72);
+    hi = Math.max(lo + 30, refScaled * 1.42);
   }
 
   const center = 0.5 * (lo + hi);
@@ -2374,6 +2385,9 @@ const registerOptions = computed(() => {
     synthMode: voiceRenderMode.value,
   };
 });
+const targetRegisterRatio = computed(() =>
+  effectiveSpeechRegisterRatio(effectiveSyllablesForF0.value, registerOptions.value.speechRegisterRatio),
+);
 const f0RuleEval = computed(() => {
   if (showF0Pins.value || !(store.project.value.f0_pins?.length)) return null;
   const result = evaluateControlPitch(store.project.value, effectiveSyllablesForF0.value, totalDurationSmp.value, fRefHz.value, false, true, undefined, registerOptions.value);
@@ -2489,13 +2503,14 @@ const f0TargetLines = computed(() => {
           },
         ];
     return spans.map((span, targetIdx) => {
-      const cand = span.candidates.user ?? span.candidates.default ?? { m_st_per_s: 0, b_end_st: 0, lambda_per_s: 32 };
+      const cand = resolveQtaTargetCandidate(span) ?? { m_st_per_s: 0, b_end_st: 0, lambda_per_s: 32 };
+      const scale = resolveQtaTargetScale(span, effectiveSyllablesForF0.value, registerOptions.value.speechRegisterRatio);
       const s0 = span.start_smp ?? syl.start_smp;
       const s1 = span.end_smp ?? syl.end_smp;
       const durS = Math.max(0.03, (s1 - s0) / SAMPLE_RATE_HZ);
       const startSt = cand.b_end_st - cand.m_st_per_s * durS;
-      const hz0 = stToHz(startSt, fRefHz.value);
-      const hz1 = stToHz(cand.b_end_st, fRefHz.value);
+      const hz0 = displayTargetHzFromSt(startSt, fRefHz.value, scale);
+      const hz1 = displayTargetHzFromSt(cand.b_end_st, fRefHz.value, scale);
       return {
         key: `${syl.id}_${targetIdx}`,
         syl,
@@ -2580,8 +2595,12 @@ function onF0PointerDown(e: PointerEvent): void {
     cleanup();
     if (sorted.length >= 2 && sorted[sorted.length - 1].t_smp > sorted[0].t_smp) {
       showF0Pins.value = true;
-      const startSmp = sorted[0].t_smp;
-      const endSmp = sorted[sorted.length - 1].t_smp;
+      const ratio = targetRegisterRatio.value;
+      const storedPoints = Math.abs(ratio - 1) > 1e-3
+        ? sorted.map((pt) => ({ t_smp: pt.t_smp, f0_hz: Number((pt.f0_hz / ratio).toFixed(2)) }))
+        : sorted;
+      const startSmp = storedPoints[0].t_smp;
+      const endSmp = storedPoints[storedPoints.length - 1].t_smp;
       const origPins = store.project.value.f0_pins ?? [];
       const hasOverlap = origPins.some((p) => p.end_smp > startSmp && p.start_smp < endSmp);
       if (hasOverlap) {
@@ -2591,22 +2610,22 @@ function onF0PointerDown(e: PointerEvent): void {
           id: `pin_${crypto.randomUUID()}`,
           start_smp: startSmp,
           end_smp: endSmp,
-          points: sorted,
+          points: storedPoints,
           transition_ms: 30,
           exit_fit_ms: 35,
         });
         nextProject.f0_pins = trimmed;
         const res = store.executeCommand({
           type: 'project.replace',
-          label: `手绘 F0 曲线 (${sorted.length} 点)`,
+          label: `手绘 F0 曲线 (${storedPoints.length} 点)`,
           payload: { project: nextProject },
         });
         if (res.ok) invalidateSynthesisBufferIfNeeded();
       } else {
         const res = store.executeCommand({
           type: 'f0.draw',
-          label: `手绘 F0 曲线 (${sorted.length} 点)`,
-          payload: { points: sorted },
+          label: `手绘 F0 曲线 (${storedPoints.length} 点)`,
+          payload: { points: storedPoints },
         });
         if (res.ok) invalidateSynthesisBufferIfNeeded();
       }
@@ -2639,7 +2658,9 @@ function startF0TargetDrag(syl: Syllable, targetIdx: number, e: PointerEvent): v
           },
         ];
 
-  let lastHz = fRefHz.value;
+  const initialSpan = baseTargets[targetIdx] ?? baseTargets[0];
+  const targetScale = resolveQtaTargetScale(initialSpan, effectiveSyllablesForF0.value, registerOptions.value.speechRegisterRatio);
+  let lastHz = fRefHz.value * targetScale;
   let moved = false;
 
   const onMove = (ev: PointerEvent) => {
@@ -2651,10 +2672,11 @@ function startF0TargetDrag(syl: Syllable, targetIdx: number, e: PointerEvent): v
     const nextTargets = JSON.parse(JSON.stringify(baseTargets)) as QtaTargetSpan[];
     const targetSpan = nextTargets[targetIdx] ?? nextTargets[0];
     if (targetSpan) {
-      const prev = targetSpan.candidates.user ?? targetSpan.candidates.default;
+      const prev = resolveQtaTargetCandidate(targetSpan);
       targetSpan.candidates.user = {
+        ...(isPianoNote(targetSpan) ? { rule: targetSpan.candidates.user!.rule } : {}),
         m_st_per_s: prev?.m_st_per_s ?? 0,
-        b_end_st: Number(hzToSt(lastHz, fRefHz.value).toFixed(2)),
+        b_end_st: storedTargetStFromDisplayHz(lastHz, fRefHz.value, targetScale),
         lambda_per_s: prev?.lambda_per_s ?? 32,
         source: 'user',
       };
@@ -2693,7 +2715,7 @@ function startF0TargetDrag(syl: Syllable, targetIdx: number, e: PointerEvent): v
         clip_id: store.activeClipId.value,
         syllable_id: syl.id,
         f0_hz: lastHz,
-        b_end_st: Number(hzToSt(lastHz, fRefHz.value).toFixed(2)),
+        b_end_st: storedTargetStFromDisplayHz(lastHz, fRefHz.value, targetScale),
       },
     });
     if (res.ok) invalidateSynthesisBufferIfNeeded();

@@ -7,9 +7,9 @@
   color-scheme: light;
 
   /* Typography Stacks (default to bundled Source Han Serif / VC Noto Serif SC & JetBrains Mono) */
-  --font-ui: "VC Noto Serif SC", "Noto Serif CJK SC", "SimSun", "PingFang SC", "Microsoft YaHei", sans-serif;
-  --font-mono: "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
-  --font-ipa: "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", "Charis SIL", serif;
+  --font-ui: "VC Chao Tone", "VC Noto Serif SC", "Noto Serif CJK SC", "SimSun", "PingFang SC", "Microsoft YaHei", sans-serif;
+  --font-mono: "VC Chao Tone", "JetBrains Mono", "Cascadia Code", "Consolas", monospace;
+  --font-ipa: "VC Chao Tone", "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", "Charis SIL", serif;
   --font-figure: var(--font-ui);
 
   /* 29+1 Codex Palette Semantic Surfaces & Accents */

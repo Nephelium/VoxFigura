@@ -9,8 +9,6 @@ import {
   msToSamples,
   retime,
   samplesToMs,
-  stToHz,
-  hzToSt,
   type F0PinSegment,
   type SegmentAnchor,
   type Syllable,
@@ -33,11 +31,20 @@ import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { speakerReferenceId, speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { referenceRegisterRatio } from './annotation-audio';
 import {
   annotationSource,
   referenceForClip,
+  renderSpeakerF0,
   resolveEffectiveAnnotationSpeakerWav,
 } from './annotation-reference-context';
+import {
+  displayTargetHzFromSt,
+  isPianoNote,
+  resolveQtaTargetCandidate,
+  resolveQtaTargetScale,
+  storedTargetStFromDisplayHz,
+} from './control-pitch';
 
 const props = defineProps<{
   open: boolean;
@@ -63,6 +70,15 @@ const measuredPose = ref<Record<string,unknown>|null>(null);
 
 const activeVoice = computed(() => store.project.value.voices[store.activeVoiceId.value]);
 const fRefHz = computed(() => activeVoice.value?.f0_ref_hz ?? 220);
+const targetRegisterScale = computed(() => {
+  const clip = store.project.value.clips[store.activeClipId.value];
+  const reference = clip && referenceForClip(store.project.value, clip, store.annotationTractFrames.value);
+  const rawRatio = referenceRegisterRatio(fRefHz.value, renderSpeakerF0(), reference);
+  const clipSyllables = clip
+    ? clip.syllable_order.map((id) => clip.syllables[id]).filter((s): s is Syllable => Boolean(s))
+    : props.syllable ? [props.syllable] : [];
+  return resolveQtaTargetScale(props.syllable?.targets[0], clipSyllables, rawRatio);
+});
 
 const localMetrics = computed(() => {
   const estimated=computeAnalyticalMetrics(localParams.value);
@@ -161,8 +177,10 @@ function syncFromProps(): void {
   localExtras.value = extractSegmentExtras(seg, activeVoice.value?.speaker);
   // Display raw values without silent clamping; out-of-range values are highlighted and blocked on commit.
   durationMs.value = Math.round(samplesToMs(seg.end_smp - seg.start_smp));
-  const cand = syl.targets[0]?.candidates.user ?? syl.targets[0]?.candidates.default;
-  const hz = cand ? stToHz(cand.b_end_st, fRefHz.value) : store.currentGlottisParams.value.f0_hz;
+  const cand = resolveQtaTargetCandidate(syl.targets[0]);
+  const hz = cand
+    ? displayTargetHzFromSt(cand.b_end_st, fRefHz.value, targetRegisterScale.value)
+    : displayTargetHzFromSt(0, fRefHz.value, targetRegisterScale.value);
   f0TargetHz.value = Math.round(hz);
 }
 
@@ -254,7 +272,7 @@ function commitF0(hz: number): void {
     store.pushToast(f0Chk.error.hint, 'danger', 3600);
     return;
   }
-  const bEndSt = Number(hzToSt(hz, fRefHz.value).toFixed(2));
+  const bEndSt = storedTargetStFromDisplayHz(hz, fRefHz.value, targetRegisterScale.value);
   const origPins = store.project.value.f0_pins ?? [];
   const pinsHadOverlap = origPins.some(
     (p) => p.end_smp > props.syllable!.start_smp && p.start_smp < props.syllable!.end_smp,
@@ -275,8 +293,9 @@ function commitF0(hz: number): void {
           candidates: { default: { m_st_per_s: 0, b_end_st: 0, lambda_per_s: 28, source: 'default' } },
         });
       }
-      const prevCand = nextSyl.targets[0].candidates.user ?? nextSyl.targets[0].candidates.default;
+      const prevCand = resolveQtaTargetCandidate(nextSyl.targets[0]);
       nextSyl.targets[0].candidates.user = {
+        ...(isPianoNote(nextSyl.targets[0]) ? { rule: nextSyl.targets[0].candidates.user!.rule } : {}),
         m_st_per_s: prevCand?.m_st_per_s ?? 0,
         b_end_st: bEndSt,
         lambda_per_s: prevCand?.lambda_per_s ?? 28,
@@ -388,7 +407,7 @@ function onDialogBackdropClick(e: MouseEvent): void {
 }
 
 watch(
-  () => [props.open, props.dotIdx, props.segment?.id, store.project.value.revision],
+  () => [props.open, props.dotIdx, props.segment?.id, store.project.value.revision, targetRegisterScale.value],
   () => {
     syncFromProps();
     void nextTick(() => {

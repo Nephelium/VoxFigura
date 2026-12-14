@@ -17,6 +17,7 @@ import {
   endpointEffectiveDuration,
   endpointSelections,
   inspectWavHeader,
+  interpolateContinuumM33Tracks,
   interpolatePose,
   joinContinuumAudio,
   needsContinuumAnalysis,
@@ -29,8 +30,6 @@ import {
   resolveContinuumFramePitch,
   resolveContinuumSource,
   sourceControls,
-  sourceHasSubClipWindow,
-  sourceM33Controls,
   sourceTrajectory,
   timeWarp,
   validPose,
@@ -1747,226 +1746,73 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
         : null;
       const globalSpkProfile: 'default-male' | 'default-female' =
         globalSpkId === DEFAULT_FEMALE_SPEAKER_ID ? 'default-female' : 'default-male';
-      let rowsData: number[][];
-      let m33RowsData: number[][] | undefined;
-      let m33F0Data: number[] | undefined;
-      let m33VoicedData: number[] | undefined;
+      const MODAL_M33_SOURCE14: readonly number[] = [
+        1072, 0.06, 0.05, 0.035, 1.35, 0.55, 15, 0, 0.15, 0.15, 0.04, 0, 12, 0,
+      ];
+      const profileA = voqsProfile(regimeA.value);
+      const profileB = voqsProfile(regimeB.value);
+      const m33Source14A =
+        (takeA.value?.m33_source14?.length === 14 ? takeA.value.m33_source14 : profileA?.m33_source14) ?? MODAL_M33_SOURCE14;
+      const m33Source14B =
+        (takeB.value?.m33_source14?.length === 14 ? takeB.value.m33_source14 : profileB?.m33_source14) ?? MODAL_M33_SOURCE14;
+      const blendedM33Source14 =
+        phonation !== null
+          ? m33Source14A.map((v, idx) => mix(v, m33Source14B[idx] ?? v, phonation))
+          : MODAL_M33_SOURCE14;
+      const blendedHyDeltaCm =
+        phonation !== null
+          ? mix(profileA?.hy_delta_cm ?? 0, profileB?.hy_delta_cm ?? 0, phonation)
+          : 0;
+      const hasTractLocksOrAxis =
+        lockLips.value ||
+        lockTongueBody.value ||
+        lockTongueTip.value ||
+        lockVelum.value ||
+        lockJaw.value ||
+        axes.value.some((ax) => TRACT_PARAM_KEYS.has(ax.kind));
+      const f0AxisOverride = axisValue('f0', cell.alphaA, cell.alphaB);
 
-      const hasAnyM33 = Boolean(resolvedA?.m33Rows?.length || resolvedB?.m33Rows?.length);
-      if (hasAnyM33) {
-        let n50 = Math.max(2, frameCount / 2);
-        if (
-          alpha <= 1e-6 &&
-          cell.durationS === null &&
-          resolvedA?.m33Rows?.length &&
-          !sourceHasSubClipWindow(resolvedA, wholeA) &&
-          Math.abs(n50 - resolvedA.m33Rows.length) <= 1
-        ) {
-          n50 = resolvedA.m33Rows.length;
-        } else if (
-          alpha >= 1 - 1e-6 &&
-          cell.durationS === null &&
-          resolvedB?.m33Rows?.length &&
-          !sourceHasSubClipWindow(resolvedB, wholeB) &&
-          Math.abs(n50 - resolvedB.m33Rows.length) <= 1
-        ) {
-          n50 = resolvedB.m33Rows.length;
-        }
-        const MODAL_M33_SOURCE14: readonly number[] = [
-          1072, 0.06, 0.05, 0.035, 1.35, 0.55, 15, 0, 0.15, 0.15, 0.04, 0, 12, 0,
-        ];
-        const profileA = voqsProfile(regimeA.value);
-        const profileB = voqsProfile(regimeB.value);
-        const m33Source14A =
-          (takeA.value?.m33_source14?.length === 14 ? takeA.value.m33_source14 : profileA?.m33_source14) ?? MODAL_M33_SOURCE14;
-        const m33Source14B =
-          (takeB.value?.m33_source14?.length === 14 ? takeB.value.m33_source14 : profileB?.m33_source14) ?? MODAL_M33_SOURCE14;
-        const blendedM33Source14 =
-          phonation !== null
-            ? m33Source14A.map((v, idx) => mix(v, m33Source14B[idx] ?? v, phonation))
-            : MODAL_M33_SOURCE14;
-        const blendedHyDeltaCm =
-          phonation !== null
-            ? mix(profileA?.hy_delta_cm ?? 0, profileB?.hy_delta_cm ?? 0, phonation)
-            : 0;
-        const m33ToTract19 = (m: readonly number[]): number[] => [
-          m[0], m[1], m[2], m[3], m[4], m[5], m[6], m[7], m[8], m[9],
-          m[10], m[11], m[12], m[13], m[17], m[18], m[14], m[15], m[16],
-        ];
-        // Map static endpoint to calibrated 33-dim M33 space (dim 27 is DP [0..1], dim 28 is SKEW [-0.5..0.5], never M27 PS).
-        const staticToM33 = (pose19: number[], f0Hz: number, prPa: number, gl8: number[]) => ({
-          m33: [
-            pose19[0], pose19[1], pose19[2], pose19[3], pose19[4], pose19[5], pose19[6], pose19[7],
-            pose19[8], pose19[9], pose19[10], pose19[11], pose19[12], pose19[13],
-            pose19[16], pose19[17], pose19[18], pose19[14], pose19[15], blendedM33Source14[13] ?? 0,
-            prPa,
-            blendedM33Source14[1] ?? gl8[0],
-            blendedM33Source14[2] ?? gl8[1],
-            blendedM33Source14[3] ?? gl8[2],
-            blendedM33Source14[4] ?? gl8[3],
-            blendedM33Source14[5] ?? gl8[4],
-            blendedM33Source14[6] ?? gl8[6],
-            blendedM33Source14[7] ?? 0,
-            blendedM33Source14[8] ?? 0.15,
-            blendedM33Source14[9] ?? 0.15,
-            blendedM33Source14[10] ?? 0,
-            blendedM33Source14[11] ?? 0,
-            blendedM33Source14[12] ?? gl8[7],
-          ],
-          f0Hz,
-          voiced: prPa > 5 && (blendedM33Source14[5] ?? gl8[4]) > 0.12 ? 1 : 0,
+      let interpolatedTracks: ReturnType<typeof interpolateContinuumM33Tracks>;
+      try {
+        interpolatedTracks = interpolateContinuumM33Tracks({
+          resolvedA,
+          resolvedB,
+          wholeA,
+          wholeB,
+          alpha,
+          frameCount,
+          warp,
+          trajA: p,
+          trajB: q,
+          leftEndpointF0Hz: leftEndpoint.f0Hz,
+          rightEndpointF0Hz: rightEndpoint.f0Hz,
+          poses100Hz: poses,
+          controls100Hz: controls,
+          durationOverrideS: cell.durationS,
+          glottis: gl,
+          phonationCoeff: phonation,
+          blendedM33Source14,
+          blendedHyDeltaCm,
+          pressureOverridePa: cell.pressurePa,
+          f0AxisOverrideHz: f0AxisOverride,
+          larynxHeightDelta: cell.extras?.larynx_height ?? 0,
+          applyLocksAndAxes19: hasTractLocksOrAxis
+            ? (left19, blend19) =>
+                tractRecordToArray19(
+                  applyParameterAxes(
+                    applyLocks(tractArray19ToRecord(left19), tractArray19ToRecord(blend19)),
+                    cell.alphaA,
+                    cell.alphaB,
+                  ),
+                )
+            : undefined,
         });
-        const hasTractLocksOrAxis =
-          lockLips.value ||
-          lockTongueBody.value ||
-          lockTongueTip.value ||
-          lockVelum.value ||
-          lockJaw.value ||
-          axes.value.some((ax) => TRACT_PARAM_KEYS.has(ax.kind));
-        const f0AxisOverride = axisValue('f0', cell.alphaA, cell.alphaB);
-
-        const nextRows27: number[][] = [];
-        const nextM33: number[][] = [];
-        const nextM33F0: number[] = [];
-        const nextM33Voiced: number[] = [];
-        let m33Valid = true;
-        for (let k = 0; k < n50; k++) {
-          const uCenter = (k + 0.5) / n50;
-          const [atA, atB] = warp(uCenter);
-          const leftM33 =
-            sourceM33Controls(resolvedA, wholeA, atA) ??
-            (!resolvedA ? staticToM33(interpolatePose(p, atA), leftEndpoint.f0Hz, gl.pr_pa, baseGlottis) : undefined);
-          const rightM33 =
-            sourceM33Controls(resolvedB, wholeB, atB) ??
-            (!resolvedB ? staticToM33(interpolatePose(q, atB), rightEndpoint.f0Hz, gl.pr_pa, baseGlottis) : undefined);
-          if (!leftM33 || !rightM33) {
-            m33Valid = false;
-            break;
-          }
-          const row33 =
-            alpha <= 1e-6
-              ? [...leftM33.m33]
-              : alpha >= 1 - 1e-6
-                ? [...rightM33.m33]
-                : leftM33.m33.map((v, d) => mix(v, rightM33.m33[d], alpha));
-          if (hasTractLocksOrAxis) {
-            const left19Rec = tractArray19ToRecord(m33ToTract19(leftM33.m33));
-            const blend19Rec = tractArray19ToRecord(m33ToTract19(row33));
-            const adj19 = tractRecordToArray19(
-              applyParameterAxes(applyLocks(left19Rec, blend19Rec), cell.alphaA, cell.alphaB),
-            );
-            for (let d = 0; d < 14; d++) row33[d] = adj19[d];
-            row33[14] = adj19[16];
-            row33[15] = adj19[17];
-            row33[16] = adj19[18];
-            row33[17] = adj19[14];
-            row33[18] = adj19[15];
-          }
-          const origPr = row33[20];
-          if (phonation !== null) {
-            // Preserve silence frames on dynamic recordings (never leak pressure or aspiration noise into <= 5 Pa frames).
-            if (origPr <= 5.0) {
-              row33[20] = 0;
-              row33[30] = 0;
-            } else {
-              row33[20] = cell.pressurePa ?? blendedM33Source14[0];
-              for (let sIdx = 1; sIdx < 13; sIdx++) {
-                row33[20 + sIdx] = blendedM33Source14[sIdx];
-              }
-            }
-            const lhTarget = (blendedM33Source14[13] ?? 0) + (cell.extras?.larynx_height ?? 0);
-            row33[19] = Math.max(-1, Math.min(1, lhTarget));
-            if (Math.abs(blendedHyDeltaCm) > 1e-5) {
-              row33[1] = Math.max(-6.0, Math.min(-3.5, row33[1] + blendedHyDeltaCm));
-            }
-          } else if (cell.pressurePa !== null && origPr > 5.0) {
-            row33[20] = cell.pressurePa;
-          }
-
-          let frameF0: number;
-          if (f0AxisOverride !== null) {
-            const f0Res = resolveContinuumFramePitch({
-              leftF0Hz: leftM33.f0Hz,
-              rightF0Hz: rightM33.f0Hz,
-              leftEndpointF0Hz: leftEndpoint.f0Hz,
-              rightEndpointF0Hz: rightEndpoint.f0Hz,
-              alpha,
-              axisOverrideHz: f0AxisOverride,
-              frameIndex: k,
-            });
-            if (!f0Res.ok) {
-              store.pushToast(f0Res.error.hint, 'warning', 4500);
-              throw new Error(f0Res.error.hint);
-            }
-            frameF0 = f0Res.value;
-          } else if (alpha <= 1e-6) {
-            frameF0 = leftM33.f0Hz;
-          } else if (alpha >= 1 - 1e-6) {
-            frameF0 = rightM33.f0Hz;
-          } else if (leftM33.voiced > 0.5 && rightM33.voiced > 0.5 && leftM33.f0Hz > 10 && rightM33.f0Hz > 10) {
-            frameF0 = Math.exp(mix(Math.log(leftM33.f0Hz), Math.log(rightM33.f0Hz), alpha));
-          } else if (leftM33.voiced > 0.5 && leftM33.f0Hz > 10 && (rightM33.voiced <= 0.5 || alpha < 0.5)) {
-            frameF0 = leftM33.f0Hz;
-          } else if (rightM33.voiced > 0.5 && rightM33.f0Hz > 10) {
-            frameF0 = rightM33.f0Hz;
-          } else {
-            frameF0 = mix(leftM33.f0Hz, rightM33.f0Hz, alpha);
-          }
-          const f0Validated = resolveContinuumFramePitch({
-            leftF0Hz: frameF0,
-            rightF0Hz: frameF0,
-            leftEndpointF0Hz: leftEndpoint.f0Hz,
-            rightEndpointF0Hz: rightEndpoint.f0Hz,
-            alpha: 0,
-            axisOverrideHz: null,
-            frameIndex: k,
-          });
-          if (!f0Validated.ok) {
-            store.pushToast(f0Validated.error.hint, 'warning', 4500);
-            throw new Error(f0Validated.error.hint);
-          }
-          frameF0 = f0Validated.value;
-          const frameVoiced =
-            row33[20] <= 1.0
-              ? 0
-              : phonation !== null
-                ? (row33[25] > 0.12 ? 1 : 0)
-                : Math.max(0, Math.min(1, mix(leftM33.voiced, rightM33.voiced, alpha)));
-
-          nextM33.push(row33);
-          nextM33F0.push(frameF0);
-          nextM33Voiced.push(frameVoiced);
-          const m27Ps =
-            phonation !== null
-              ? gl.ps
-              : mix(
-                  sourceControls(resolvedA, wholeA, atA)?.[24] ?? gl.ps,
-                  sourceControls(resolvedB, wholeB, atB)?.[24] ?? gl.ps,
-                  alpha,
-                );
-          nextRows27.push([
-            row33[0], row33[1], row33[2], row33[3], row33[4], row33[5], row33[6], row33[7],
-            row33[8], row33[9], row33[10], row33[11], row33[12], row33[13], row33[14], row33[15], row33[16],
-            frameF0,
-            row33[20],
-            row33[21], row33[22], row33[23], row33[24], row33[25], m27Ps, row33[26], row33[32],
-          ]);
-        }
-        if (m33Valid && nextM33.length === n50) {
-          rowsData = nextRows27;
-          m33RowsData = nextM33;
-          m33F0Data = nextM33F0;
-          m33VoicedData = nextM33Voiced;
-        } else {
-          rowsData = poses.flatMap((pose, i) =>
-            i % 2 ? [] : [[...pose.slice(0, 14), ...pose.slice(16), controls[i].f0, controls[i].pressure, ...controls[i].glottis]],
-          );
-        }
-      } else {
-        rowsData = poses.flatMap((pose, i) =>
-          i % 2 ? [] : [[...pose.slice(0, 14), ...pose.slice(16), controls[i].f0, controls[i].pressure, ...controls[i].glottis]],
-        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : '连续统音高参数无效';
+        store.pushToast(msg, 'warning', 4500);
+        throw err instanceof Error ? err : new Error(msg);
       }
+      const { rowsData, m33RowsData, m33F0Data, m33VoicedData } = interpolatedTracks;
 
       if (__APP_STATIC_WEB__) {
         const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
@@ -3333,7 +3179,7 @@ watchEffect(() => {
 }
 
 .cont-ep-lbl {
-  font-family: "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", var(--font-ui);
+  font-family: "VC Chao Tone", "PTBIPAPlus", "PTB-Doulos", "Doulos SIL", var(--font-ui);
 }
 
 .cont-sel-info {

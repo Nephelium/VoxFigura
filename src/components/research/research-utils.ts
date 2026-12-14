@@ -41,7 +41,7 @@ export interface QuickIpaItem {
   symbol: string;
   display?: string;
   nameZh: string;
-  category: 'vowel' | 'consonant' | 'diacritic';
+  category: 'vowel' | 'consonant' | 'diacritic' | 'tone' | 'prosody';
   entryId?: string;
 }
 
@@ -411,6 +411,32 @@ export function estimateSyllableNaturalDurationMs(
   return Math.max(floorMs, Math.round(rawMs * durationScale * tempoScale));
 }
 
+function vowelSonorityRank(base: string): number {
+  const lead = Array.from(base)[0] ?? '';
+  if ('aᴀɑæɐɶɒ'.includes(lead)) return 3;
+  if ('ɛɔœɜɞʌᴇeoøɤəɚɝɘɵ'.includes(lead)) return 2;
+  return 1;
+}
+
+export function findSyllableNucleusIndex(phones: readonly string[]): number {
+  if (!phones.length) return 0;
+  const traits = phones.map(phoneTraits);
+  let nucIdx = traits.findIndex(t => t.syllabic);
+  if (nucIdx < 0) {
+    let bestRank = -1;
+    for (let i = 0; i < traits.length; i++) {
+      if (!traits[i].vowel || traits[i].nonSyllabic) continue;
+      const rank = vowelSonorityRank(traits[i].base);
+      if (rank > bestRank) {
+        bestRank = rank;
+        nucIdx = i;
+      }
+    }
+  }
+  if (nucIdx < 0) nucIdx = phones.length > 1 ? 1 : 0;
+  return Math.max(0, Math.min(phones.length - 1, nucIdx));
+}
+
 export function buildSegmentsForSyllable(
   sylId: string,
   ipaTokens: string[],
@@ -424,9 +450,7 @@ export function buildSegmentsForSyllable(
   const totalSmp = Math.max(safeTokens.length, endSmp - startSmp);
   const segCount = safeTokens.length;
   const traits = safeTokens.map(phoneTraits);
-  let nucIdx = traits.findIndex(t => t.syllabic);
-  if (nucIdx < 0) nucIdx = traits.findIndex(t => t.vowel && !t.nonSyllabic);
-  if (nucIdx < 0) nucIdx = segCount > 1 ? 1 : 0;
+  const nucIdx = findSyllableNucleusIndex(safeTokens);
 
   const hasValidUserRatios =
     Boolean(options?.segmentRatios) &&
@@ -507,7 +531,8 @@ export function buildSegmentsForSyllable(
     const closureMs = Math.max(10, Math.min(Math.max(10, Math.floor(durMs - 1)), Math.round(durMs * 0.6)));
     const remAfterClosure = Math.max(1, Math.floor(durMs - closureMs));
     const releaseMs = sym.endsWith('̚') || traits[idx].unreleased ? 1 : Math.max(1, Math.min(50, remAfterClosure, Math.round(durMs * 0.14)));
-    const aspMs = sym.includes('ʰ') ? Math.max(0, Math.min(Math.max(0, remAfterClosure - releaseMs), Math.round(durMs * 0.26))) : 0;
+    const hasAsp = sym.includes('ʰ') || sym.includes('ʱ');
+    const aspMs = hasAsp ? Math.max(0, Math.min(Math.max(0, remAfterClosure - releaseMs), Math.round(durMs * 0.26))) : 0;
 
     return {
       id: `${sylId}_seg_${idx}`,
@@ -529,7 +554,7 @@ export function buildSegmentsForSyllable(
               closure_ms: closureMs,
               release_ms: releaseMs,
               aspiration_ms: aspMs,
-              vot_ms: voiced ? -Math.min(10, closureMs) : sym.includes('ʰ') ? Math.min(38, releaseMs + aspMs) : Math.min(12, releaseMs + aspMs),
+              vot_ms: voiced ? -Math.min(10, closureMs) : hasAsp ? Math.min(38, releaseMs + aspMs) : Math.min(12, releaseMs + aspMs),
               auto_generated: true,
             },
           }

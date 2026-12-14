@@ -1467,11 +1467,17 @@ async function runCanvasPaint(): Promise<void> {
   const [pw, ph] = previewSize.value;
   try {
     const selectedFontMeta = CARD_FONT_OPTIONS.find((f) => f.value === design.font);
-    if (selectedFontMeta?.preloadFamily && document.fonts?.load) {
-      await Promise.allSettled([
-        document.fonts.load(`400 16px "${selectedFontMeta.preloadFamily}"`),
-        document.fonts.load(`700 16px "${selectedFontMeta.preloadFamily}"`),
-      ]);
+    if (document.fonts?.load) {
+      const loads: Promise<unknown>[] = [
+        document.fonts.load('400 16px "VC Chao Tone"', '˥˧'),
+      ];
+      if (selectedFontMeta?.preloadFamily) {
+        loads.push(
+          document.fonts.load(`400 16px "${selectedFontMeta.preloadFamily}"`),
+          document.fonts.load(`700 16px "${selectedFontMeta.preloadFamily}"`),
+        );
+      }
+      await Promise.allSettled(loads);
     }
     await document.fonts?.ready;
     const geom = await renderCardFrameToCanvas(
