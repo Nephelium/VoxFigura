@@ -323,6 +323,7 @@ export async function fetchMediaWikiDocument(
     isHtml: true,
     stripWikiClutter: true,
   });
+  doc.id = `wiki:${host}:${canonicalTitle}`;
   doc.subtitle = `来自 ${host} · 文内 [IPA] 与 /IPA/ 已转为可试听按钮`;
   return doc;
 }

@@ -807,7 +807,7 @@ function applyToneToSelectedSyllable(): void {
   if (!t) return;
   const syl = selectedMainSyllable.value;
   if (!syl) {
-    store.pushToast('请先在语音合成或编曲页选中一个音节，再写入主轨', 'info');
+    store.pushToast('请先在语音合成主轨选中一个音节，再写入调型', 'info');
     return;
   }
   const pts = f0OverlayPoints.value.length >= 2
@@ -907,7 +907,7 @@ watchEffect(() => {
             <button
               type="button"
               class="btn xs primary"
-              :title="selectedMainSyllable ? `将当前调型写入音节「${selectedMainSyllable.text}」` : '请先在语音合成或编曲页选中一个音节'"
+              :title="selectedMainSyllable ? `将当前调型写入音节「${selectedMainSyllable.text}」` : '请先在语音合成主轨选中一个音节'"
               @click="applyToneToSelectedSyllable"
             >
               <span>写入主轨</span>

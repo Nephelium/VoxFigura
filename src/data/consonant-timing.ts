@@ -71,9 +71,9 @@ export const CONSONANT_FLOOR_MODE_OPTIONS: ReadonlyArray<{
   label: string;
   badge?: string;
 }> = [
-  { value: 'off', label: '送气擦音 · 关', badge: '默认' },
-  { value: 'min_ms', label: '送气擦音 · ms', badge: '最小时长' },
-  { value: 'min_ratio', label: '送气擦音 · %', badge: '最小比例' },
+  { value: 'off', label: '送气音/擦音设置 · 关', badge: '默认' },
+  { value: 'min_ms', label: '送气音/擦音设置 · ms', badge: '最小时长' },
+  { value: 'min_ratio', label: '送气音/擦音设置 · %', badge: '最小比例' },
 ];
 
 export function isConsonantFloorMode(value: unknown): value is ConsonantFloorMode {

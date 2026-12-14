@@ -1335,21 +1335,6 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "reference_note": "仅提取 `data/meihui_char_table.tsv` 与 `data/meihui_forms.tsv` 并压缩为独立 CC BY-SA 4.0 数据分片（排除 `dist/` 下混合 LGPL 产物），区分 6 调单字表与 8 调槽词条并转为带入声无声除阻的客家话 IPA。"
   },
   {
-    "id": "DATA-NANNING-DIALECT",
-    "title": "南宁话与南宁亭子平话单字读音总表 (leimaau/Nanning-Dialect-Manual)",
-    "modules": ["发音词典管理", "语音合成", "编曲"],
-    "importance": 69.95,
-    "acknowledgement_group": "software",
-    "authors": "LeiMaau（leimaau）",
-    "license": "MIT",
-    "urls": {
-      "repo": "https://github.com/leimaau/Nanning-Dialect-Manual",
-      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/nanning-dialect-manual-mit.txt`
-    },
-    "citation": "LEIMAAU. 《南宁话单字和词汇读音快速查询手册》（南宁白话与亭子平话单字总表）[DS/OL]. commit 1be08c3. https://github.com/leimaau/Nanning-Dialect-Manual.",
-    "reference_note": "严格仅提取《南宁白话单字读音表(总表).tsv》与《南宁亭子平话单字读音表(总表).tsv》（排除《现代汉语词汇表》），保留心母清边擦音 [ɬ] 并规范入声无声除阻与分级多音排序。"
-  },
-  {
     "id": "DATA-SHUPIN-CD",
     "title": "蜀拼 · 四川话通用拼音成都词表 (Papnas/shupin)",
     "modules": ["发音词典管理", "语音合成", "编曲"],
@@ -1365,83 +1350,8 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "reference_note": "依 shupin_cendu.schema.yaml 成都音系代数规则（入派阳平、平翘合流、hu→fu 等）转换为带五度调值 IPA（阴平 55 / 阳平 21 / 上声 53 / 去声 213）并附 OpenCC 简体扩展索引。"
   },
   {
-    "id": "DATA-BEIDASINITIC",
-    "title": "北京大学《汉语方言词汇》18 点方言 CLDF 数据集 (lexibank/beidasinitic)",
-    "modules": ["发音词典管理"],
-    "importance": 69.92,
-    "acknowledgement_group": "academic",
-    "authors": "北京大学中国语言文学系语言学教研室（1964）；Johann-Mattis List 等（CLDF 数字化整理）",
-    "license": "CC BY 4.0",
-    "urls": {
-      "repo": "https://github.com/lexibank/beidasinitic",
-      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/beidasinitic-cc-by-4.0.txt`
-    },
-    "citation": "北京大学中国语言文学系语言学教研室. 汉语方言词汇[M]. 北京: 文字改革出版社, 1964.\nLIST J M, et al. CLDF dataset derived from Beijing University's \"Hànyǔ fāngyán cíhuì\" (lexibank/beidasinitic)[DS/OL]. commit 6bb8f57. https://github.com/lexibank/beidasinitic.",
-    "reference_note": "覆盖北京、济南、沈阳、西安、成都、昆明、合肥、扬州、苏州、温州、长沙、双峰、南昌、梅县、广州、阳江、厦门、潮州、福州共 18 点（实载 20 地点条目）方言对比参考库，设为浏览对比与单条试听沙盒，不参与整句自动转写。"
-  },
-  {
-    "id": "DATA-BEIDAZIHUI",
-    "title": "北京大学《汉语方音字汇》18 点单字音 CLDF 数据集 (lexibank/beidazihui)",
-    "modules": ["发音词典管理"],
-    "importance": 69.915,
-    "acknowledgement_group": "academic",
-    "authors": "北京大学中国语言文学系语言学教研室（1962）；Johann-Mattis List 等（CLDF 数字化整理）",
-    "license": "CC BY 4.0",
-    "urls": {
-      "repo": "https://github.com/lexibank/beidazihui",
-      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/beidazihui-cc-by-4.0.txt`
-    },
-    "citation": "北京大学中国语言文学系语言学教研室. 汉语方音字汇[M]. 北京: 文字改革出版社, 1962.\nLIST J M, et al. CLDF dataset derived from Beijing University's \"Hànyǔ fāngyán zìhuì\" (lexibank/beidazihui)[DS/OL]. commit 816ce3f. https://github.com/lexibank/beidazihui.",
-    "reference_note": "收录汉口（武汉）、苏州、温州、成都、双峰、扬州、济南、西安等 18 个现代汉语方言点约 550 核心单字 IPA 与五度调值（排除中原音韵行），设为浏览对比与单条试听沙盒，不参与整句自动转写。"
-  },
-  {
-    "id": "DATA-LIUSINITIC",
-    "title": "现代汉语方言核心词·特征词集 19 点 CLDF 数据集 (lexibank/liusinitic)",
-    "modules": ["发音词典管理"],
-    "importance": 69.91,
-    "acknowledgement_group": "academic",
-    "authors": "刘俐李、王洪君、柏莹（2007）；Johann-Mattis List 等（CLDF 数字化整理）",
-    "license": "CC BY 4.0",
-    "urls": {
-      "repo": "https://github.com/lexibank/liusinitic",
-      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/liusinitic-cc-by-4.0.txt`
-    },
-    "citation": "刘俐李, 王洪君, 柏莹. 现代汉语方言核心词·特征词集[M]. 南京: 凤凰出版社, 2007.\nLIST J M, et al. CLDF dataset derived from Liú et al.'s \"Collection of Basic Words in Chinese Dialects\" (lexibank/liusinitic)[DS/OL]. commit 54f6742. https://github.com/lexibank/liusinitic.",
-    "reference_note": "覆盖南京、哈尔滨（东北）、苏州、温州、成都、荣成、绩溪、娄底、桂林等 19 地点约 204 核心词带调 IPA 与连读变调记录，设为浏览对比与单条试听沙盒，不参与整句自动转写。"
-  },
-  {
-    "id": "DATA-IONKAON-NINGBO",
-    "title": "甬江话字典字表 (ionkaon/dictionary)",
-    "modules": ["发音词典管理", "语音合成", "编曲"],
-    "importance": 69.9,
-    "acknowledgement_group": "software",
-    "authors": "Shin Zoqchiuq（ionkaon）",
-    "license": "CC BY 4.0",
-    "urls": {
-      "repo": "https://github.com/ionkaon/dictionary",
-      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/ionkaon-dictionary-cc-by-4.0.txt`
-    },
-    "citation": "ZOQCHIUQ S. Yonkaon Dictionary 字表.tsv (ionkaon/dictionary)[DS/OL]. commit 525deb9. https://github.com/ionkaon/dictionary.",
-    "reference_note": "严格仅读取 CC BY 4.0 的 `字表.tsv` 并剥离原书页码出处注解（硬性排除 `詞表.tsv`），依据宁波老三区音韵规约洁净转换为带五度调值与裸喉塞尾 `ʔ` 的窄式 IPA。"
-  },
-  {
-    "id": "DATA-CIKLINBEKIN-1929",
-    "title": "1929《福州方言字典》数字字表 (only3km/ciklinbekin)",
-    "modules": ["发音词典管理", "语音合成", "编曲"],
-    "importance": 69.88,
-    "acknowledgement_group": "academic",
-    "authors": "R. S. Maclay；C. C. Baldwin；S. H. Leger（1929）；only3km（2023 数字化）",
-    "license": "MIT（Digitization）+ 1929 Public Domain",
-    "urls": {
-      "repo": "https://github.com/only3km/ciklinbekin",
-      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/ciklinbekin-mit.txt`
-    },
-    "citation": "MACLAY R S, BALDWIN C C, LEGER S H. Dictionary of the Foochow Dialect (3rd ed.)[M]. Shanghai: Presbyterian Mission Press, 1929.\nONLY3KM. DFDCharacters Digitized Table (ciklinbekin)[DS/OL]. commit 8a8d71e. https://github.com/only3km/ciklinbekin.",
-    "reference_note": "严格仅采纳 1929 年公版重录字表 `DFDCharacters.txt` 与声调转换规则（排除 2001 校注本 `CikLinBekIn.md`），完整体现老派福州话紧松韵母交替与 `-ʔ` 入声韵尾。"
-  },
-  {
     "id": "DATA-WIKIPRON-SINITIC",
-    "title": "WikiPron / English Wiktionary 汉语方言宽式 IPA 词表（10 支独立分片）",
+    "title": "WikiPron / English Wiktionary 上海吴语 IPA 词表 (wuu-sh 独立分片)",
     "modules": ["发音词典管理", "语音合成", "编曲"],
     "importance": 69.85,
     "acknowledgement_group": "academic",
@@ -1455,7 +1365,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
       "aggregation_notice": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/sinitic-dialects-attribution.txt`
     },
     "citation": "LEE J L, ASHBY L F E, GARZA M E, LEE-SIKKA Y, MILLER S, WONG A, MCCARTHY A D, GORMAN K. Massively multilingual pronunciation modeling with WikiPron[C]//Proceedings of the Twelfth Language Resources and Evaluation Conference (LREC 2020). Marseille: ELRA, 2020: 4223–4228. https://aclanthology.org/2020.lrec-1.521/.",
-    "reference_note": "覆盖上海、潮汕、福州、莆仙、梅县、长沙、太原、建瓯、南昌、雷州共 10 支汉语方言独立分片（总计约 9.7 万读音，已清洗舌尖元音与 `⁴¹⁻⁴⁴` 连读调）；众包词典数据可能随维基词典来源混杂少许变体转写，供第二梯队查缺与试听。"
+    "reference_note": "收录上海吴语约 4.8 千单字与 1.4 万带左主导连读调的多字词汇（如上海 [zɑ̃˨˨ he˦˦]，已清洗舌尖元音与连读调）；其余各地纯单字方言表请通过本地只读挂载《汉字音典》获取。"
   },
   {
     "id": "REF-UNT-QIEYUN-2026",

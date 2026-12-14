@@ -6,11 +6,14 @@ import {
   findAliasOwner,
   findManagedDictionary,
   matchSupersededBuiltinDialects,
+  pinnedBuiltinDictIds,
   registerImportedDictionaryAliases,
   removeAliasesForDeletedDictionary,
   setDictionaryAliases,
+  togglePinnedBuiltinDictionary,
 } from './dictionary-registry';
 import { personalEntryForReading } from './pronunciation-dictionaries';
+import { exportRemoteMcpDictDialect } from './mcpdict-remote';
 import {
   deleteUserLexiconBook,
   dictionaryPrefs,
@@ -27,7 +30,7 @@ export const MCPDICT_RELEASES_URL = 'https://github.com/osfans/MCPDict/releases/
 export const MCPDICT_REPO_URL = 'https://github.com/osfans/MCPDict';
 
 export const MCPDICT_BYOD_NOTICE =
-  '因版权与开源许可原因，VoxFigura 不支持内置《汉字音典》(osfans/MCPDict) 的任何方言或古音字表内容（零内置、不托管亦不代理下载），与 MCPDict 及各分表原著者无隶属关系。您可自行前往官方发布页下载最新版 APK 或 SQLite 数据库并在本机只读挂载，固定副本仅保存在本机 IndexedDB 供个人学习研究，切勿对外再分发。';
+  '因版权与开源许可原因，VoxFigura 不支持内置《汉字音典》(osfans/MCPDict) 的任何方言或古音字表内容（零内置、不托管亦不代理下载），与 MCPDict 及各分表原著者无隶属关系。您可在浏览器中直接从官方 GitHub 仓库按点拉取并固定单张字表，或在桌面端/本地引擎只读挂载自行下载的 MCPDict.APK / mcpdict.db；固定副本仅保存在本机 IndexedDB 供个人学习研究，切勿对外再分发。';
 
 export interface McpDictExtractState {
   state: 'idle' | 'extracting' | 'ready' | 'error';
@@ -62,10 +65,11 @@ export interface McpDictDialectMeta {
   reference: string;
   isHistorical: boolean;
   isMicro: boolean;
+  isToneless?: boolean;
   synthTier: 'ipa_ready' | 'lookup_only';
   probeReason: string;
   duplicateBuiltinId?: string;
-  duplicateKind?: 'exact' | 'upgrade' | '';
+  duplicateKind?: 'exact' | 'upgrade' | 'complementary' | '';
 }
 
 export interface McpDictFacet {
@@ -346,7 +350,10 @@ const inFlightPinOps = new Map<
   }>
 >();
 
-export async function pinMcpDictDialect(langKey: string): Promise<{
+export async function pinMcpDictDialect(
+  langKey: string,
+  options?: { source?: 'local' | 'remote'; signal?: AbortSignal },
+): Promise<{
   book: UserLexiconBook;
   alreadyPinned: boolean;
   supersededNames: string[];
@@ -356,13 +363,19 @@ export async function pinMcpDictDialect(langKey: string): Promise<{
     return { book: existing, alreadyPinned: true, supersededNames: [] };
   }
 
-  const pending = inFlightPinOps.get(langKey);
+  const resolvedSource: 'local' | 'remote' = options?.source ?? (isStaticWebMode() ? 'remote' : 'local');
+  const opKey = `${resolvedSource}:${langKey}`;
+  const pending = inFlightPinOps.get(opKey);
   if (pending) {
     return pending;
   }
 
   const task = (async () => {
-    const exported = await exportMcpDictDialect(langKey);
+    const exported =
+      resolvedSource === 'remote'
+        ? await exportRemoteMcpDictDialect(langKey, options?.signal)
+        : await exportMcpDictDialect(langKey, options?.signal);
+    const sourceUrl = 'sourceUrl' in exported && typeof exported.sourceUrl === 'string' ? exported.sourceUrl : '';
     const raced = findPinnedMcpDictBook(langKey);
     if (raced) {
       return { book: raced, alreadyPinned: true, supersededNames: [] };
@@ -475,6 +488,8 @@ export async function pinMcpDictDialect(langKey: string): Promise<{
       synthTier: dialect.synthTier,
       isMicro: dialect.isMicro,
       cleanerVersion: exported.cleanerVersion,
+      sourceOrigin: resolvedSource === 'remote' ? 'remote-repo' : 'local-apk',
+      ...(sourceUrl ? { sourceUrl } : {}),
     },
     entries: entryMap,
   });
@@ -489,6 +504,32 @@ export async function pinMcpDictDialect(langKey: string): Promise<{
     registerImportedDictionaryAliases(imported.id, chosenAliases);
   }
 
+  // Migrate any active routing prefs / pinned built-ins away from superseded IDs so dropdowns never show blank "请选择"
+  if (supersedesDictIds.length > 0) {
+    const prefs = dictionaryPrefs.value;
+    const patch: Partial<typeof prefs> = {};
+    if (prefs.ltcDictionaryId && supersedesDictIds.includes(prefs.ltcDictionaryId)) {
+      patch.ltcDictionaryId = imported.id;
+    }
+    if (prefs.dialectPackId && supersedesDictIds.includes(prefs.dialectPackId)) {
+      patch.dialectPackId = imported.id;
+    }
+    if (prefs.zhDictionaryId && supersedesDictIds.includes(prefs.zhDictionaryId)) {
+      patch.zhDictionaryId = imported.id;
+    }
+    if (prefs.yueDictionaryId && supersedesDictIds.includes(prefs.yueDictionaryId)) {
+      patch.yueDictionaryId = imported.id;
+    }
+    if (Object.keys(patch).length > 0) {
+      updateDictionaryPrefs(patch);
+    }
+    for (const sid of supersedesDictIds) {
+      if (pinnedBuiltinDictIds.value.includes(sid)) {
+        togglePinnedBuiltinDictionary(sid);
+      }
+    }
+  }
+
     return {
       book: imported,
       alreadyPinned: false,
@@ -496,11 +537,11 @@ export async function pinMcpDictDialect(langKey: string): Promise<{
     };
   })();
 
-  inFlightPinOps.set(langKey, task);
+  inFlightPinOps.set(opKey, task);
   try {
     return await task;
   } finally {
-    inFlightPinOps.delete(langKey);
+    inFlightPinOps.delete(opKey);
   }
 }
 

@@ -377,23 +377,22 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
     if not dia_manifest.is_file():
         raise RuntimeError(f"Missing Sinitic dialects manifest: {dia_manifest}")
     dia_manifest_data = json_file(dia_manifest)
+    staged_dia_licenses: set[Path] = set()
     for fname, meta in dia_manifest_data.get("files", {}).items():
         shard_path = dia_dir / fname
         if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
             raise RuntimeError(f"Missing or corrupted Sinitic dialect shard: {shard_path}")
         lic_rel = str(meta.get("licenseFile") or "").strip()
-        if lic_rel and not (ROOT / lic_rel).is_file():
-            raise RuntimeError(f"Missing Sinitic dialect license file: {ROOT / lic_rel}")
-    stage_file(stage, "licenses/CHHOETAIGI-ITAIGI-CC0-1.0.txt", ROOT / "public/licenses/chhoetaigi-itaigi-cc0-1.0.txt")
-    stage_file(stage, "licenses/CC-BY-SA-4.0.txt", ROOT / "public/licenses/cc-by-sa-4.0.txt")
-    stage_file(stage, "licenses/NANNING-DIALECT-MANUAL-MIT.txt", ROOT / "public/licenses/nanning-dialect-manual-mit.txt")
-    stage_file(stage, "licenses/BEIDASINITIC-CC-BY-4.0.txt", ROOT / "public/licenses/beidasinitic-cc-by-4.0.txt")
-    stage_file(stage, "licenses/IONKAON-DICTIONARY-CC-BY-4.0.txt", ROOT / "public/licenses/ionkaon-dictionary-cc-by-4.0.txt")
-    stage_file(stage, "licenses/CIKLINBEKIN-MIT.txt", ROOT / "public/licenses/ciklinbekin-mit.txt")
-    stage_file(stage, "licenses/WIKIPRON-APACHE-2.0.txt", ROOT / "public/licenses/wikipron-apache-2.0.txt")
-    stage_file(stage, "licenses/SHUPIN-GPL-3.0.txt", ROOT / "public/licenses/shupin-gpl-3.0.txt")
-    stage_file(stage, "licenses/BEIDAZIHUI-CC-BY-4.0.txt", ROOT / "public/licenses/beidazihui-cc-by-4.0.txt")
-    stage_file(stage, "licenses/LIUSINITIC-CC-BY-4.0.txt", ROOT / "public/licenses/liusinitic-cc-by-4.0.txt")
+        if lic_rel:
+            lic_src = ROOT / lic_rel
+            if not lic_src.is_file():
+                raise RuntimeError(f"Missing Sinitic dialect license file: {lic_src}")
+            if lic_src not in staged_dia_licenses:
+                staged_dia_licenses.add(lic_src)
+                stage_file(stage, f"licenses/{lic_src.name.upper()}", lic_src)
+    wikipron_apache = ROOT / "public/licenses/wikipron-apache-2.0.txt"
+    if wikipron_apache.is_file():
+        stage_file(stage, "licenses/WIKIPRON-APACHE-2.0.txt", wikipron_apache)
     stage_file(stage, "licenses/SINITIC-DIALECTS-ATTRIBUTION.txt", ROOT / "public/licenses/sinitic-dialects-attribution.txt")
     stage_file(stage, "licenses/PDFJS-APACHE-2.0.txt", ROOT / "public/licenses/pdfjs-apache-2.0.txt")
     for name in server_files(edition):

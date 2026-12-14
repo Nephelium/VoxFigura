@@ -1,6 +1,6 @@
 import { SAMPLE_RATE_HZ, type Clip, type VcProject } from '@vocalcut/core';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
-import { speakerReferenceAudio, speakerReferenceId } from '@/data/synthesis-speaker';
+import { effectiveSpeakerBaseF0Hz, speakerReferenceAudio, speakerReferenceId, speakerReferenceRevision } from '@/data/synthesis-speaker';
 import { defaultTractParams, tractRecordToArray19, type WorkbenchStore } from '@/stores/workbench';
 import { type AnnotationIpaPoseSource } from '@/components/research/annotation-audio';
 import { spliceAnnotationPcm, type AnnotationTractFrame } from '@/components/research/annotation-edit';
@@ -93,6 +93,7 @@ function captureAudioState(store: WorkbenchStore, project: VcProject, activeClip
   return {
     store, project, activeClipId, clips, mode: voiceRenderMode.value, audioGain: synthesisGainMode.value,
     device: store.computeDevice.value, speakerId: speakerReferenceId.value,
+    speakerRev: speakerReferenceRevision.value, speakerBaseF0: effectiveSpeakerBaseF0Hz.value,
     speakerWavBase64: speakerReferenceAudio.value, poseSource: textPoseSource.value,
   };
 }
@@ -173,7 +174,8 @@ async function synthesizePhrase(state: StageAudioState, clip: NleClip, phrase: C
     ]
     : null;
   const key = JSON.stringify([
-    project.id, scoped, voice, mode, audioGain, mode === 'neural' ? [device, state.speakerId] : 'cpu',
+    project.id, scoped, voice, mode, audioGain,
+    mode === 'neural' ? [device, state.speakerId, state.speakerRev, state.speakerBaseF0] : 'cpu',
     referenceKey, referenceTrack ? null : state.poseSource, ipaPoseSetRevision.value,
   ]);
   let entry = renderedPhrases.get(key);

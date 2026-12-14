@@ -3,21 +3,30 @@ import {
   BUILTIN_DICTIONARY_SOURCES,
   addDictionaryAlias,
   getDictionaryCustomAliases,
+  isDictionaryPinned,
   listActiveCallTagChips,
+  listAllPinnedDictionaries,
   listPriorityCallTagChips,
   matchSupersededBuiltinDialects,
   resetDictionaryCustomAliases,
   resolveBracketDirective,
   setDictionaryAliases,
   supersededBuiltinDictIds,
+  togglePinnedDictionary,
 } from './dictionary-registry';
 import { resolveDictionaryCitations } from './dictionary-citations';
 import { MCPDICT_BYOD_NOTICE, pinMcpDictDialect, unpinMcpDictDialect } from './mcpdict-client';
 import { personalEntryForReading } from './pronunciation-dictionaries';
 import {
+  activeUserLexiconBook,
   buildPersonalG2pMap,
   deleteUserLexiconBook,
+  dictionaryPrefs,
   importUserLexiconBook,
+  isPersonalOverrideBook,
+  isStandaloneExternalBook,
+  personalOverrideBooks,
+  updateDictionaryPrefs,
   userLexiconBooks,
   writeUserLexiconEntries,
 } from './user-lexicon';
@@ -353,5 +362,53 @@ describe('MCPDict pin superseding, lazy lexicon storage, and universal dictionar
       (c) => c.targetId === pinnedZz.book.id && (c.label === '郑张上古' || c.label === '鄭張上古'),
     );
     expect(zzChips).toHaveLength(1);
+  });
+
+  it('guards activeBookId against standalone external/MCPDict books and unifies pinning across built-ins and personal books', async () => {
+    const prevPrefs = { ...dictionaryPrefs.value };
+    try {
+      const mcpEntry = personalEntryForReading('老', 'ltc', 'lɑu˨˩˦');
+      const histBook = importUserLexiconBook({
+        name: '老國音',
+        baseDictionaryId: 'external:mcpdict',
+        sourceMeta: {
+          provider: 'mcpdict',
+          langId: '老國音',
+          langName: '老國音',
+          partition: '近代官話',
+          isHistorical: true,
+          pinned: true,
+        },
+        entries: mcpEntry ? { [mcpEntry.key]: mcpEntry } : {},
+      });
+      expect(histBook).not.toBeNull();
+      createdBookIds.push(histBook!.id);
+
+      expect(isPersonalOverrideBook(histBook!)).toBe(false);
+      expect(isStandaloneExternalBook(histBook!)).toBe(true);
+      expect(personalOverrideBooks.value.some((b) => b.id === histBook!.id)).toBe(false);
+
+      // Even if a caller attempts to write a pinned MCPDict book ID into activeBookId, self-healing refuses it
+      updateDictionaryPrefs({ activeBookId: histBook!.id });
+      expect(dictionaryPrefs.value.activeBookId).not.toBe(histBook!.id);
+      expect(isPersonalOverrideBook(activeUserLexiconBook.value)).toBe(true);
+
+      // Unified pinning supports personal books and built-in dialects without creating duplicates
+      const defaultPersonalId = activeUserLexiconBook.value.id;
+      const wasPinned = isDictionaryPinned(defaultPersonalId);
+      if (!wasPinned) togglePinnedDictionary(defaultPersonalId);
+      try {
+        const pinnedIds = listAllPinnedDictionaries().map((d) => d.id);
+        expect(pinnedIds).toContain(histBook!.id);
+        expect(pinnedIds).toContain(defaultPersonalId);
+        expect(new Set(pinnedIds).size).toBe(pinnedIds.length);
+      } finally {
+        if (!wasPinned && isDictionaryPinned(defaultPersonalId)) {
+          togglePinnedDictionary(defaultPersonalId);
+        }
+      }
+    } finally {
+      updateDictionaryPrefs(prevPrefs);
+    }
   });
 });

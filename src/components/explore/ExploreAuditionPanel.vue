@@ -24,7 +24,7 @@ import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback
 import { synthesisGainMode } from '@/data/voice-renderer';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
 import { canSynthesizeQuickIpa } from '@/components/research/quick-ipa';
-import { audioBufferFile, sendWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
+import { audioBufferFile, buildClipTextGridForHandoff, sendWorkspaceAudio, type AudioDestination } from '@/data/workspace-transfer';
 import * as cardSession from '@/components/phonetic-card/session';
 import { buildSourcePronunciationWithProsody, formatSourceIpaForSynthesis } from './source-pronunciation';
 import { normalizeSourceIpa, stripBracketsAndNormalizeIpa, stripVoqsTagsForPreview } from './explore-content';
@@ -77,6 +77,7 @@ let playToken = 0;
 let renderAbort: AbortController | null = null;
 let prosodyDebounceTimer: number | null = null;
 let lastLoadedSeq = 0;
+let speakerResynthPending = false;
 
 const activeSpeaker = computed(() => wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2');
 const activeVoiceRefF0 = computed(() => wb.project.value.voices[wb.activeVoiceId.value]?.f0_ref_hz ?? 165);
@@ -84,13 +85,80 @@ const speechRegisterRatio = computed(() =>
   referenceRegisterRatio(activeVoiceRefF0.value, renderSpeakerF0(synthMode.value)),
 );
 
-const sendMenuItems: SendAudioMenuItem[] = [
-  { id: 'continuumA', label: '声道连续统 · 音 A', icon: 'git-compare' },
-  { id: 'continuumB', label: '声道连续统 · 音 B', icon: 'git-compare' },
-  { id: 'mixer', label: '发声调音台', icon: 'sliders' },
-  { id: 'm27Align', label: '声道动态重建', icon: 'activity' },
-  { id: 'studio', label: '多轨剪辑', icon: 'film' },
-];
+const sendMenuItems = computed<SendAudioMenuItem[]>(() => {
+  const disabled = !renderedBuffer.value || !editedClip.value || isRendering.value;
+  return [
+    {
+      id: 'm27Align',
+      label: '发送到声道重建',
+      icon: 'reconstruct',
+      disabled,
+      title: '将当前音频与对齐边界送入声道重建页进行三视图解剖与精修',
+    },
+    {
+      id: 'annotation',
+      label: '发送到标注页',
+      icon: 'timeline',
+      disabled,
+      title: '将当前音频、音素时长与手绘 F0 曲线送入语音合成与标注页',
+    },
+    {
+      id: 'arranger',
+      label: '发送到编曲工作台',
+      icon: 'piano',
+      disabled,
+      title: '将当前音素与音频送入编曲工作台编辑旋律与节奏',
+    },
+    {
+      id: 'studio',
+      label: '发送到剪辑',
+      icon: 'stage',
+      disabled,
+      title: '将当前音频与声道轨迹发送到多轨剪辑',
+    },
+    {
+      id: 'mixer',
+      label: '发送到发声调音台（单人调制）',
+      icon: 'sliders',
+      dividerBefore: true,
+      disabled,
+      title: '将当前音频与对齐边界送入发声调音台进行单人发声态调制',
+    },
+    {
+      id: 'mixerA',
+      label: '发送到发声调音台 · 说话人 A',
+      icon: 'sliders',
+      badge: 'A',
+      disabled,
+      title: '将当前音频送入发声调音台双人器官混合的说话人 A 槽位',
+    },
+    {
+      id: 'mixerB',
+      label: '发送到发声调音台 · 说话人 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled,
+      title: '将当前音频送入发声调音台双人器官混合的说话人 B 槽位',
+    },
+    {
+      id: 'continuumA',
+      label: '发送到连续统端点 A',
+      icon: 'sliders',
+      badge: 'A',
+      dividerBefore: true,
+      disabled,
+      title: '送入声道连续统实验室端点 A',
+    },
+    {
+      id: 'continuumB',
+      label: '发送到连续统端点 B',
+      icon: 'sliders',
+      badge: 'B',
+      disabled,
+      title: '送入声道连续统实验室端点 B',
+    },
+  ];
+});
 
 function stopAudioOnly(): void {
   playToken++;
@@ -181,6 +249,7 @@ function playBufferWithTractSync(buf: AudioBuffer): void {
 }
 
 async function synthesizeAndOptionallyPlay(clip: Clip, autoPlay: boolean): Promise<void> {
+  speakerResynthPending = false;
   renderAbort?.abort();
   const controller = new AbortController();
   renderAbort = controller;
@@ -229,6 +298,7 @@ async function synthesizeAndOptionallyPlay(clip: Clip, autoPlay: boolean): Promi
 }
 
 async function loadTargetIpa(rawIpa: string, label: string, autoPlay = true): Promise<void> {
+  speakerResynthPending = false;
   const clean = stripBracketsAndNormalizeIpa(rawIpa);
   if (!clean) {
     errorText.value = '音标内容为空，请输入或选中有效的国际音标。';
@@ -306,13 +376,21 @@ watch(
     } else if (props.target && props.target.seq !== lastLoadedSeq) {
       lastLoadedSeq = props.target.seq;
       void loadTargetIpa(props.target.ipa, props.target.label ?? '', props.target.autoPlay !== false);
+    } else if (speakerResynthPending && editedClip.value && synthMode.value === 'neural') {
+      speakerResynthPending = false;
+      void synthesizeAndOptionallyPlay(editedClip.value, false);
     }
   },
 );
 
 watch([effectiveSpeakerBaseF0Hz, speakerReferenceRevision], () => {
-  if (props.active && editedClip.value && synthMode.value === 'neural') {
+  if (!editedClip.value || synthMode.value !== 'neural') return;
+  if (props.active) {
+    speakerResynthPending = false;
     void synthesizeAndOptionallyPlay(editedClip.value, false);
+  } else {
+    renderedBuffer.value = null;
+    speakerResynthPending = true;
   }
 });
 
@@ -393,39 +471,37 @@ function switchSynthMode(mode: VoiceRenderMode): void {
   }
 }
 
-function sendToSpeechSynthesis(): void {
-  if (!renderedBuffer.value || !editedClip.value) return;
+function sendToWorkspace(target: AudioDestination): void {
+  if (!renderedBuffer.value || !editedClip.value || isRendering.value) return;
   const ipa = ipaInput.value.trim();
   const label = titleLabel.value || `[${ipa}]`;
   const file = audioBufferFile(renderedBuffer.value, `${label.replace(/[^\p{L}\p{N}_-]+/gu, '_')}.wav`);
   const anchors = Object.values(editedClip.value.annotation_controls?.phonation_anchors ?? {});
-  sendWorkspaceAudio('annotation', {
+  const durationSmp = Math.round(renderedBuffer.value.duration * SAMPLE_RATE_HZ);
+  const needsTextGrid = target === 'mixer' || target === 'mixerA' || target === 'mixerB' || target === 'm27Align';
+  const textGrid = needsTextGrid ? buildClipTextGridForHandoff(editedClip.value, durationSmp) : undefined;
+  const m27RowsPa = wb.synthesisInfo(renderedBuffer.value)?.m27RowsPa;
+  sendWorkspaceAudio(target, {
     file,
     renderedAudio: renderedBuffer.value,
     clip: editedClip.value,
     f0Pins: editedClip.value.annotation_controls?.f0_pins,
     phonationAnchors: anchors.length ? anchors : undefined,
+    textGrid,
     alignmentText: `[${ipa}]`,
     label,
     frames: tractFrames.value,
+    m27RowsPa,
     sourceKind: 'ipa-synth',
   });
 }
 
+function sendToSpeechSynthesis(): void {
+  sendToWorkspace('annotation');
+}
+
 function onSendToOther(destId: string): void {
-  if (!renderedBuffer.value || !editedClip.value) return;
-  const ipa = ipaInput.value.trim();
-  const label = titleLabel.value || `[${ipa}]`;
-  const file = audioBufferFile(renderedBuffer.value, `${label.replace(/[^\p{L}\p{N}_-]+/gu, '_')}.wav`);
-  sendWorkspaceAudio(destId as AudioDestination, {
-    file,
-    renderedAudio: renderedBuffer.value,
-    clip: editedClip.value,
-    alignmentText: `[${ipa}]`,
-    label,
-    frames: tractFrames.value,
-    sourceKind: 'ipa-synth',
-  });
+  sendToWorkspace(destId as AudioDestination);
 }
 
 function sendToCardStudio(): void {
@@ -654,7 +730,7 @@ onBeforeUnmount(() => {
           label="发送至…"
           size="xs"
           align="right"
-          :disabled="!renderedBuffer || !editedClip"
+          :disabled="!renderedBuffer || !editedClip || isRendering"
           @select="onSendToOther"
         />
         <button

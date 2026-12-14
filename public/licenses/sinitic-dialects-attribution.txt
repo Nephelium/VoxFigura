@@ -4,7 +4,7 @@ VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggr
 1. GPLv3 §5 Mere Aggregation Notice (CRITICAL LICENSE BOUNDARY):
    - VoxFigura application source code is licensed under GNU GPL-3.0-or-later.
    - All runtime dictionary shards inside `public/vocal-tract/assets/sinitic-dialects-v1/` marked
-     `CC-BY-SA-4.0` (`nan-tw-taihoa.tsv.gz`, `hak-mh.tsv.gz`, and the 10 WikiPron Wiktionary shards)
+     `CC-BY-SA-4.0` (`nan-tw-taihoa.tsv.gz`, `hak-mh.tsv.gz`, and `wuu-sh.tsv.gz`)
      are distributed strictly as separate, independent aggregate data assets loaded dynamically at runtime.
    - These `CC-BY-SA-4.0` shards are NOT statically linked into program source code and are NOT
      relicensed under GPL-3.0-or-later; each shard remains governed by CC BY-SA 4.0 with no DRM or
@@ -13,7 +13,7 @@ VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggr
      In combination with VoxFigura source code (`GPL-3.0-or-later`), both are compatible under GPL v3;
      downstream redistributors wishing to redistribute the collection under a version strictly later than
      GPL-3.0 must remove or replace `cmn-cd.tsv.gz`.
-   - All other shards use GPL-3.0-or-later-compatible permissive/attribution licenses (`CC0-1.0`, `MIT`, `CC-BY-4.0`).
+   - `nan-tw-itaigi.tsv.gz` uses GPL-3.0-or-later-compatible `CC0-1.0`.
 
 2. Per-Source Attributions, Pinned Commits & Modifications:
    - ChhoeTaigi #7 (iTaigi 華台對照典): CC0-1.0 (`nan-tw-itaigi.tsv.gz`).
@@ -24,19 +24,7 @@ VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggr
    - Syndict Meihui Hakka Wordlist (梅惠客家話詞表): CC BY-SA 4.0 (`hak-mh.tsv.gz`).
      Authors: Syndict Hakka Language Collective (薪典客家話小組, syndict.com) & contributors.
      Source: syndict/hakka @ c2fc8fd2a13c327531b85f5ed3b5f3f4111cf180 (https://zenodo.org/records/24754884), strictly raw `data/meihui_*.tsv` only (excluded `dist/*.dict.yaml`).
-   - Nanning Dialect Manual (南寧話單字讀音表): MIT (`yue-nn.tsv.gz`, `csp-nn.tsv.gz`).
-     Author: LeiMaau (leimaau/Nanning-Dialect-Manual @ 1be08c3eac18da37a2dcbc593c37d535b78d284b), strictly the two single-character tables.
-   - Beida Sinitic Dialect Vocabularies CLDF (北大漢語方言詞彙): CC BY 4.0 (`beida-18.tsv.gz`).
-     Derived from Peking University (1964) 《汉语方言词汇》; curated by Lexibank / Cross-Linguistic Data Formats (lexibank/beidasinitic @ 6bb8f57330f3b28c126a633f2c2adc6d01d0f555).
-   - Yongjiang / Ningbo Dialect Character Table (甬江話字詞表): CC BY 4.0 (`wuu-nb.tsv.gz`).
-     Author: Shin Zoqchiuq (ionkaon/dictionary @ 525deb97b9159fd76c435cff54c2757b0db2421e), strictly `字表.tsv` only with book citations stripped (excluded `詞表.tsv`).
-   - 1929 Dictionary of the Foochow Dialect (戚林八音 / 福州話字表): MIT + 1929 Public Domain (`cdo-fz-1929.tsv.gz`).
-     Original 1929 3rd ed. by R. S. Maclay, C. C. Baldwin, & Samuel Howard Leger (d. 1960); digitized by Hector Sioh (only3km/ciklinbekin @ 8a8d71e8ba41423c9a934dea45e87a0ef21a4935), strictly `DFDCharacters.txt` only (excluded 2001 `CikLinBekIn.md`).
-   - English Wiktionary & WikiPron: CC BY-SA 4.0 (Wiktionary data) + Apache-2.0 (WikiPron scraper tools, CUNY-CL/wikipron @ d282e848a211ea31cfd730f0ced8bc8cdab9e83d).
+   - English Wiktionary & WikiPron (Shanghai Wu `wuu-sh.tsv.gz`): CC BY-SA 4.0 (Wiktionary data) + Apache-2.0 (WikiPron scraper tools, CUNY-CL/wikipron @ d282e848a211ea31cfd730f0ced8bc8cdab9e83d).
      Authors: English Wiktionary contributors (https://en.wiktionary.org/, including community revisions derived from Module:zh/data/dial-pron) & Jackson L. Lee, Lucas F.E. Ashby, M. Elizabeth Garza, Yeonju Lee-Sikka, Sean Miller, Alan Wong, Arya D. McCarthy, & Kyle Gorman (LREC 2020, "Massively Multilingual Pronunciation Modeling with WikiPron").
    - Chengdu Shupin Dialect Lexicon (四川话通用拼音 · 成都词表): GPL-3.0 (`cmn-cd.tsv.gz`).
      Authors: Papnas, Ciphotis, & Shupin contributors (Papnas/shupin @ fad8ebe464effbc12466d218b81afbce047b3b5b).
-   - Beida Hanyu Fangyin Zihui CLDF (北大《汉语方音字汇》18 点): CC BY 4.0 (`beida-zihui.tsv.gz`).
-     Derived from Peking University (1962) 《汉语方音字汇》; curated by Lexibank / Cross-Linguistic Data Formats (lexibank/beidazihui @ 816ce3fb2d0c22341764bf3023930d36b4856b5b).
-   - Liu et al. 19-Dialect Core Vocabulary CLDF (《现代汉语方言核心词·特征词集》19 点): CC BY 4.0 (`liu-19.tsv.gz`).
-     Derived from Liu, Wang, & Bai (2007); curated by Lexibank / Cross-Linguistic Data Formats (lexibank/liusinitic @ 54f6742d9fa60315ae41b91d0d1e02f04036efb5).

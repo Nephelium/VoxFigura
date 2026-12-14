@@ -63,6 +63,7 @@ export const m27Session = {
   originalSpeaker: shallowRef<File | null>(null),
   /** T-11: Default strictly to 'input' ("沿用输入音色"), never lecture voice. */
   speakerChoice: ref<string>('input'),
+  syncedGlobalSpeakerRev: ref(-1),
   voiceName: ref(''),
 
   sourceReference: shallowRef<IpaReference | null>(null),

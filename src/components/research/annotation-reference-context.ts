@@ -23,9 +23,11 @@ export function shouldUseAnnotationSourceSpeaker(
   customSpeakerWav: string | null | undefined,
   source: typeof annotationSource.value,
   currentSpeakerRev: number,
+  speakerRefId?: string,
 ): boolean {
+  const hasGlobalSpeaker = Boolean(customSpeakerWav || (speakerRefId && speakerRefId !== 'default'));
   return Boolean(
-    !customSpeakerWav &&
+    !hasGlobalSpeaker &&
       source?.speakerWavBase64 &&
       (source.speakerRevAtLoad === undefined || currentSpeakerRev === source.speakerRevAtLoad),
   );
@@ -35,9 +37,10 @@ export function resolveEffectiveAnnotationSpeakerWav(
   customSpeakerWav: string | null | undefined,
   source: typeof annotationSource.value,
   currentSpeakerRev: number,
+  speakerRefId?: string,
 ): string | undefined {
   if (customSpeakerWav) return customSpeakerWav;
-  if (shouldUseAnnotationSourceSpeaker(customSpeakerWav, source, currentSpeakerRev)) {
+  if (shouldUseAnnotationSourceSpeaker(customSpeakerWav, source, currentSpeakerRev, speakerRefId)) {
     return source?.speakerWavBase64 ?? undefined;
   }
   return undefined;

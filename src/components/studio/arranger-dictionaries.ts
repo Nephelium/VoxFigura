@@ -8,7 +8,6 @@ import {
   type SiniticDialectId,
 } from '@vocalcut/g2p';
 import type { SelectOption } from '@/components/common/CustomSelect.vue';
-import { DIALECT_PACKS } from '@/data/dialect-packs';
 import { savedDialects, type SavedDialect } from '@/data/dialect-user-library';
 import {
   BUILTIN_FULL_CANTONESE_ID,
@@ -16,11 +15,12 @@ import {
   DEFAULT_HISTORICAL_CHINESE_ID,
   findManagedDictionary,
   historicalSchemeFromDictionaryId,
-  isBuiltinDictionaryPinned,
+  isDialectCompatibleBook,
   isDictionarySuperseded,
+  listAllPinnedDictionaries,
   mandarinStandardFromDictionaryId,
-  pinnedBuiltinDictIds,
   resolveDialectProfileById,
+  resolveLegacyDictionaryId,
   routedLanguageDictionaryId,
   siniticDialectFromDictionaryId,
   type ManagedDictionaryKind,
@@ -34,11 +34,18 @@ import {
 import {
   buildPersonalG2pMap,
   dictionaryPrefs,
+  isMcpHistoricalBook,
+  isPersonalOverrideBook,
+  isPinnedMcpDictBook,
+  isStandaloneExternalBook,
+  isStandaloneHistoricalBook,
   userLexiconBookEntryCount,
   userLexiconBooks,
   type LexiconLang,
   type UserLexiconBook,
 } from '@/data/user-lexicon';
+
+export { isMcpHistoricalBook };
 
 export interface ResolvedArrangerDictionary {
   /** Canonical dictionary identifier persisted on track/draft (`MappingStandard` bare string for Mandarin). */
@@ -184,11 +191,7 @@ export function resolveArrangerDictionary(
       const nextVisited = new Set(visited);
       nextVisited.add(trimmed);
       const isMcpHistorical = isMcpHistoricalBook(book);
-      const isStandaloneLtc =
-        book.baseDictionaryId === 'external:ltc' ||
-        book.baseDictionaryId === 'custom-oc-rules' ||
-        Boolean(book.customOcRules) ||
-        isMcpHistorical;
+      const isStandaloneLtc = isStandaloneHistoricalBook(book);
       const isStandaloneSinitic =
         book.baseDictionaryId === 'external:sinitic' ||
         (book.baseDictionaryId === 'external:mcpdict' && !isMcpHistorical);
@@ -271,6 +274,13 @@ export function resolveArrangerDictionary(
         useKoreanMfa: true,
       };
     }
+
+    const legacyResolved = resolveLegacyDictionaryId(trimmed);
+    if (legacyResolved && legacyResolved !== trimmed && !visited.has(legacyResolved)) {
+      const nextVisited = new Set(visited);
+      nextVisited.add(trimmed);
+      return resolveArrangerDictionary(legacyResolved, nextVisited);
+    }
   }
 
   return {
@@ -325,34 +335,12 @@ export function arrangerDictionaryFullName(dictId?: string): string {
   return resolveArrangerDictionary(dictId).name;
 }
 
-function isPersonalDialectBook(book: UserLexiconBook): boolean {
-  const baseId = book.baseDictionaryId;
-  if (!baseId) return false;
-  if (baseId === 'external:mcpdict') {
-    return !isMcpHistoricalBook(book);
-  }
-  return (
-    baseId === 'external:sinitic'
-    || baseId === BUILTIN_FULL_CANTONESE_ID
-    || siniticDialectFromDictionaryId(baseId) !== null
-    || Boolean(resolveDialectProfileById(baseId))
-  );
-}
-
-export function isMcpHistoricalBook(book?: UserLexiconBook): boolean {
-  if (!book || book.baseDictionaryId !== 'external:mcpdict') return false;
-  if (book.sourceMeta?.isHistorical) return true;
-  return /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(
-    `${book.sourceMeta?.partition ?? ''} ${book.sourceMeta?.langName ?? ''}`,
-  );
-}
-
 /** Build grouped options for the arranger dialect dictionary selector (built-in Sinitic, Cantonese, custom packs, and dialect books). */
 export function buildArrangerDialectOptions(): SelectOption<string>[] {
-  const personalDialectBooks = userLexiconBooks.value.filter(isPersonalDialectBook);
-  const pinnedMcpBooks = personalDialectBooks.filter((b) => b.sourceMeta?.provider === 'mcpdict' && b.sourceMeta?.pinned !== false);
-  const otherDialectBooks = personalDialectBooks.filter((b) => !(b.sourceMeta?.provider === 'mcpdict' && b.sourceMeta?.pinned !== false));
-  const hideYueDemo = isDictionarySuperseded('yue');
+  const dialectBooks = userLexiconBooks.value.filter(isDialectCompatibleBook);
+  const pinnedMcpBooks = dialectBooks.filter((b) => isPinnedMcpDictBook(b));
+  const pinnedIds = new Set(pinnedMcpBooks.map((b) => b.id));
+  const otherDialectBooks = dialectBooks.filter((b) => !pinnedIds.has(b.id));
   return [
     ...pinnedMcpBooks.map((book): SelectOption<string> => ({
       value: book.id,
@@ -376,15 +364,11 @@ export function buildArrangerDialectOptions(): SelectOption<string>[] {
       label: `方言 · ${pack.name}`,
       group: '粤语与自定义方言',
     })),
-    ...(hideYueDemo ? [] : [{
-      value: 'yue',
-      label: `内置方言 · ${DIALECT_PACKS.yue.name}`,
-      group: '粤语与自定义方言',
-    } satisfies SelectOption<string>]),
     ...otherDialectBooks.map((book): SelectOption<string> => ({
       value: book.id,
-      label: `个人方言 · ${book.name} (${userLexiconBookEntryCount(book)})`,
-      group: '导入 / 个人方言词典',
+      label: `外挂 / 方言 · ${book.name} (${userLexiconBookEntryCount(book)})`,
+      group: '导入 / 外挂方言词典',
+      keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
     })),
   ];
 }
@@ -394,76 +378,87 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
   const mandarinLabelByStd = new Map<string, string>(
     mandarinDictionaryOptions.map((opt) => [opt.value, opt.label]),
   );
-  const pinnedMcpBooks = userLexiconBooks.value.filter(
-    (b) => b.sourceMeta?.provider === 'mcpdict' && b.sourceMeta?.pinned !== false,
-  );
-  const otherPersonalBooks = userLexiconBooks.value.filter(
-    (b) => !(b.sourceMeta?.provider === 'mcpdict' && b.sourceMeta?.pinned !== false),
-  );
-  const pinnedBuiltins: SelectOption<string>[] = [];
-  for (const dictId of pinnedBuiltinDictIds.value) {
-    if (isDictionarySuperseded(dictId)) continue;
-    const hist = HISTORICAL_CHINESE_SCHEMES.find((s) => s.dictId === dictId);
-    if (hist) {
-      pinnedBuiltins.push({ value: hist.dictId, label: hist.name, group: '常用 / 已固定', keywords: hist.defaultAliases.join(' ') });
-      continue;
-    }
-    const sin = SINITIC_DIALECT_SCHEMES.find((s) => !s.catalogOnly && s.dictId === dictId);
-    if (sin) {
-      pinnedBuiltins.push({ value: sin.dictId, label: sin.name, group: '常用 / 已固定', keywords: sin.defaultAliases.join(' ') });
-    }
-  }
-  const hideYueDemo = isDictionarySuperseded('yue');
-  return [
-    ...pinnedMcpBooks.map((book): SelectOption<string> => ({
-      value: book.id,
-      label: `${book.name} (${userLexiconBookEntryCount(book)})`,
+  const pinnedOptions: SelectOption<string>[] = [];
+  const pinnedValues = new Set<string>();
+  for (const info of listAllPinnedDictionaries()) {
+    const normalizedValue = mandarinStandardFromDictionaryId(info.id) ?? info.id;
+    if (pinnedValues.has(normalizedValue)) continue;
+    pinnedValues.add(normalizedValue);
+    const label = info.kind === 'personal' && info.book
+      ? `${info.name} (${userLexiconBookEntryCount(info.book)})`
+      : info.name;
+    pinnedOptions.push({
+      value: normalizedValue,
+      label,
       group: '常用 / 已固定',
-      keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
-    })),
-    ...pinnedBuiltins,
-    ...visibleMandarinStandards.map((std): SelectOption<string> => ({
-      value: std,
-      label: mandarinLabelByStd.get(std) ?? std,
-      group: '普通话',
-    })),
-    ...HISTORICAL_CHINESE_SCHEMES.filter((scheme) => !isDictionarySuperseded(scheme.dictId)).map((scheme): SelectOption<string> => ({
-      value: scheme.dictId,
-      label: scheme.name,
-      group: '古汉语拟音（上古至近代）',
-      keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')}`,
-    })),
-    ...SINITIC_DIALECT_SCHEMES.filter((scheme) => !scheme.catalogOnly && !isDictionarySuperseded(scheme.dictId)).map((scheme): SelectOption<string> => ({
-      value: scheme.dictId,
-      label: scheme.name,
-      group: '内置方言词典',
-      keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')}`,
-    })),
-    {
+      keywords: info.keywords,
+    });
+  }
+
+  const unpinnedPersonalBooks = userLexiconBooks.value.filter(
+    (b) => !pinnedValues.has(b.id) && isPersonalOverrideBook(b),
+  );
+  const unpinnedExternalBooks = userLexiconBooks.value.filter(
+    (b) => !pinnedValues.has(b.id) && isStandaloneExternalBook(b),
+  );
+
+  const foreignOptions: SelectOption<string>[] = [
+    { value: 'english', label: '英语 · CMUdict', group: '外语内置词典' },
+    { value: 'japanese', label: '日语 · MFA 词典', group: '外语内置词典' },
+    { value: 'kana', label: '日语 · 标准假名', group: '外语内置词典' },
+    { value: BUILTIN_KOREAN_ID, label: '韩语 · MFA 严式词典', group: '外语内置词典' },
+  ];
+
+  return [
+    ...pinnedOptions,
+    ...visibleMandarinStandards
+      .filter((std) => !pinnedValues.has(std))
+      .map((std): SelectOption<string> => ({
+        value: std,
+        label: mandarinLabelByStd.get(std) ?? std,
+        group: '普通话',
+      })),
+    ...HISTORICAL_CHINESE_SCHEMES
+      .filter((scheme) => !isDictionarySuperseded(scheme.dictId) && !pinnedValues.has(scheme.dictId))
+      .map((scheme): SelectOption<string> => ({
+        value: scheme.dictId,
+        label: scheme.name,
+        group: '古汉语拟音（上古至近代）',
+        keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')}`,
+      })),
+    ...SINITIC_DIALECT_SCHEMES
+      .filter((scheme) => !scheme.catalogOnly && !isDictionarySuperseded(scheme.dictId) && !pinnedValues.has(scheme.dictId))
+      .map((scheme): SelectOption<string> => ({
+        value: scheme.dictId,
+        label: scheme.name,
+        group: '内置方言词典',
+        keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')}`,
+      })),
+    ...(pinnedValues.has(BUILTIN_FULL_CANTONESE_ID) ? [] : [{
       value: BUILTIN_FULL_CANTONESE_ID,
       label: '粤语 · 完整粤拼词典',
       group: '粤语与方言',
-    },
-    ...savedDialects.value.map((pack): SelectOption<string> => ({
-      value: pack.id,
-      label: `方言 · ${pack.name}`,
-      group: '粤语与方言',
-    })),
-    ...(hideYueDemo ? [] : [{
-      value: 'yue',
-      label: `内置方言 · ${DIALECT_PACKS.yue.name}`,
-      group: '粤语与方言',
     } satisfies SelectOption<string>]),
-    ...otherPersonalBooks.map((book): SelectOption<string> => ({
+    ...savedDialects.value
+      .filter((pack) => !pinnedValues.has(pack.id))
+      .map((pack): SelectOption<string> => ({
+        value: pack.id,
+        label: `方言 · ${pack.name}`,
+        group: '粤语与方言',
+      })),
+    ...unpinnedPersonalBooks.map((book): SelectOption<string> => ({
       value: book.id,
       label: `${book.name} (${userLexiconBookEntryCount(book)})`,
       group: '个人自定义词典',
       keywords: (book.callAliases ?? []).join(' '),
     })),
-    { value: 'english', label: '英语 · CMUdict', group: '外语内置词典' },
-    { value: 'japanese', label: '日语 · MFA 词典', group: '外语内置词典' },
-    { value: 'kana', label: '日语 · 标准假名', group: '外语内置词典' },
-    { value: BUILTIN_KOREAN_ID, label: '韩语 · MFA 严式词典', group: '外语内置词典' },
+    ...unpinnedExternalBooks.map((book): SelectOption<string> => ({
+      value: book.id,
+      label: `${book.name} (${userLexiconBookEntryCount(book)})`,
+      group: '外挂 / 导入词典',
+      keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
+    })),
+    ...foreignOptions.filter((opt) => !pinnedValues.has(opt.value)),
   ];
 }
 

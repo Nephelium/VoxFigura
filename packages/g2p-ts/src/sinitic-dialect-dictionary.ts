@@ -6,27 +6,43 @@
  * See `public/vocal-tract/assets/sinitic-dialects-v1/manifest.json` & `THIRD_PARTY.md`.
  */
 
+import { zhScriptFallbackChars, zhScriptFallbackWords } from './zh-fold.ts';
+
 export type SiniticDialectId =
   | 'nan-tw'
   | 'hak-mh'
-  | 'yue-nn'
-  | 'csp-nn'
-  | 'beida-18'
-  | 'wuu-nb'
-  | 'cdo-fz-1929'
-  | 'wuu-sh'
-  | 'nan-tc'
-  | 'cdo-fz'
-  | 'cpx-pt'
-  | 'hak-mx'
-  | 'hsn-cs'
-  | 'cjy-ty'
-  | 'mnp-jo'
-  | 'gan-nc'
-  | 'luh-lz'
   | 'cmn-cd'
-  | 'beida-zihui'
-  | 'liu-19';
+  | 'wuu-sh';
+
+export const LEGACY_SINITIC_DIALECT_FALLBACKS: Readonly<Record<string, SiniticDialectId | null>> = {
+  'hak-mx': 'hak-mh',
+  'yue-nn': null,
+  'csp-nn': null,
+  'beida-18': null,
+  'wuu-nb': null,
+  'cdo-fz-1929': null,
+  'nan-tc': null,
+  'cdo-fz': null,
+  'cpx-pt': null,
+  'hsn-cs': null,
+  'cjy-ty': null,
+  'mnp-jo': null,
+  'gan-nc': null,
+  'luh-lz': null,
+  'beida-zihui': null,
+  'liu-19': null,
+};
+
+export function resolveLegacySiniticDialectId(rawId: string | undefined): SiniticDialectId | null {
+  if (!rawId) return null;
+  const trimmed = rawId.startsWith('builtin:dia-') ? rawId.slice('builtin:dia-'.length) : rawId;
+  if (trimmed === 'nan-tw' || trimmed === 'hak-mh' || trimmed === 'cmn-cd' || trimmed === 'wuu-sh') {
+    return trimmed;
+  }
+  return Object.hasOwn(LEGACY_SINITIC_DIALECT_FALLBACKS, trimmed)
+    ? LEGACY_SINITIC_DIALECT_FALLBACKS[trimmed]
+    : null;
+}
 
 export interface SiniticDialectMeta {
   readonly id: SiniticDialectId;
@@ -70,199 +86,17 @@ export const SINITIC_DIALECT_SCHEMES: readonly SiniticDialectMeta[] = [
     shards: ['hak-mh.tsv.gz'],
   },
   {
-    id: 'yue-nn',
-    dictId: 'builtin:dia-yue-nn',
-    name: '南宁白话 · 单字读音总表',
-    shortLabel: '南宁白话',
-    tier: 1,
-    license: 'MIT',
-    catalogOnly: false,
-    description: '取自 LeiMaau《南宁话单字和词汇读音快速查询手册》（MIT），跨十余部文献审定，含心母清边擦音 [ɬ] 与按通用字表分级排序的多音。',
-    phonologyNote: '单字客观读音表；含清边擦音 [ɬ]，可切换 VTL 2.4 进行气阻微调。',
-    defaultAliases: ['南宁白话'],
-    shards: ['yue-nn.tsv.gz'],
-  },
-  {
-    id: 'csp-nn',
-    dictId: 'builtin:dia-csp-nn',
-    name: '南宁亭子平话 · 单字读音总表',
-    shortLabel: '南宁平话',
-    tier: 1,
-    license: 'MIT',
-    catalogOnly: false,
-    description: '取自 LeiMaau 南宁亭子平话单字读音总表（MIT），保留桂南平话心母 [ɬ] 及阴平 53 / 阴去 55 等声调特征。',
-    phonologyNote: '桂南平话代表点单字读音表；含 [ɬ] 特征。',
-    defaultAliases: ['南宁平话', '平话'],
-    shards: ['csp-nn.tsv.gz'],
-  },
-  {
-    id: 'beida-18',
-    dictId: 'builtin:dia-beida-18',
-    name: '十八方言对比 · 北大汉语方言词汇',
-    shortLabel: '北大18方言',
-    tier: 1,
-    license: 'CC BY 4.0',
-    catalogOnly: true,
-    description: '源自北京大学 (1964)《汉语方言词汇》CLDF 数据集（lexibank/beidasinitic，CC BY 4.0），收录北京、成都、苏州、温州、长沙、南昌、梅县、广州、厦门、潮州、福州等 18 点 905 核心词 IPA。',
-    phonologyNote: '多方言对比研究沙盒（仅限词典管理页检索对比、单条试听与发送至合成，不参与自由整句自动转写）。',
-    defaultAliases: [],
-    shards: ['beida-18.tsv.gz'],
-  },
-  {
-    id: 'wuu-nb',
-    dictId: 'builtin:dia-wuu-nb',
-    name: '宁波吴语 · 甬江话单字表',
-    shortLabel: '宁波吴语',
-    tier: 2,
-    license: 'CC BY 4.0',
-    catalogOnly: false,
-    description: '取自 Shin Zoqchiuq 甬江话字表（ionkaon/dictionary `字表.tsv`，CC BY 4.0，严格排除 `詞表.tsv` 并剥离原书页码），采用独立规则转换为带五度调值与裸 ʔ 的宁波老三区单字 IPA。',
-    phonologyNote: '单字本调参考（不含句中广用式连读变调与词首清音浊流弛声控制）。',
-    defaultAliases: ['宁波话', '宁波吴语'],
-    shards: ['wuu-nb.tsv.gz'],
-  },
-  {
-    id: 'cdo-fz-1929',
-    dictId: 'builtin:dia-cdo-fz-1929',
-    name: '福州闽东语 · 1929 老派单字音表',
-    shortLabel: '福州老派',
-    tier: 2,
-    license: 'MIT + 1929 全球公版',
-    catalogOnly: false,
-    description: '取自 only3km/ciklinbekin 1929 年 Maclay & Baldwin《福州方言字典》第 3 版字表（`DFDCharacters.txt`，MIT + 全球公版，严格排除 2001 校注本），含紧松韵母交替与 -ʔ 入声。',
-    phonologyNote: '反映清末民初老派福州单字音系（不含现代福州话连读变韵与后字声母类化）。',
-    defaultAliases: ['福州老派'],
-    shards: ['cdo-fz-1929.tsv.gz'],
-  },
-  {
     id: 'wuu-sh',
     dictId: 'builtin:dia-wuu-sh',
-    name: '上海吴语 · Wiktionary 补位词表',
+    name: '上海吴语 · 常用词连读变调词表',
     shortLabel: '上海话',
-    tier: 2,
+    tier: 1,
     license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
     catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 上海吴语 IPA 词表（CC BY-SA 4.0 独立数据分片），含约 1.4 万条直出 IPA 与五度调值。',
-    phonologyNote: '以单字引用调为主且浊塞音采用宽式 b/d/ɡ，未包含上海话左主导广用式连读调型与弛声切换。',
+    description: '取自英语维基词典 / WikiPron 上海吴语 IPA 词表（CC BY-SA 4.0 独立数据分片），收录约 4.8 千单字与 1.4 万带左主导连读调多字词（如上海 [zɑ̃˨˨ he˦˦]）。',
+    phonologyNote: '词典已收录的多字词汇保留上海话左主导广用式表层连读调；词表外自由散字按单字宽式浊音与单字引用调拼接。',
     defaultAliases: ['上海话', '沪语', '吴语'],
     shards: ['wuu-sh.tsv.gz'],
-  },
-  {
-    id: 'nan-tc',
-    dictId: 'builtin:dia-nan-tc',
-    name: '潮汕话 · Wiktionary 补位词表',
-    shortLabel: '潮汕话',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 潮州/潮汕 IPA 词表（CC BY-SA 4.0 独立数据分片），部分多字词条保留连读变调记号并已转为标准本调(连读调)格式。',
-    phonologyNote: '鼻化元音与三套塞音韵尾较密集，可结合 VTL 2.4 调节鼻腔参数。',
-    defaultAliases: ['潮汕话', '潮州话'],
-    shards: ['nan-tc.tsv.gz'],
-  },
-  {
-    id: 'cdo-fz',
-    dictId: 'builtin:dia-cdo-fz',
-    name: '福州话 · Wiktionary 补位词表',
-    shortLabel: '福州话',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 现代福州话 IPA 词表（CC BY-SA 4.0 独立数据分片），约 9 千条词条与变调读音。',
-    phonologyNote: '词典内已录词条包含表面连读结果，未录散字连拼时不含自动声母类化。',
-    defaultAliases: ['福州话', '闽东语'],
-    shards: ['cdo-fz.tsv.gz'],
-  },
-  {
-    id: 'cpx-pt',
-    dictId: 'builtin:dia-cpx-pt',
-    name: '莆仙话 · Wiktionary 补位词表',
-    shortLabel: '莆仙话',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 莆田莆仙话 IPA 词表（CC BY-SA 4.0 独立数据分片），约 8.7 千条。',
-    phonologyNote: '含清边擦音 [ɬ] 与喉塞入声，自由拼接暂不含自动声母类化。',
-    defaultAliases: ['莆田话', '莆仙话'],
-    shards: ['cpx-pt.tsv.gz'],
-  },
-  {
-    id: 'hak-mx',
-    dictId: 'builtin:dia-hak-mx',
-    name: '梅县客家话 · Wiktionary 补位词表',
-    shortLabel: '梅县客语',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 梅县客家话 IPA 词表（CC BY-SA 4.0 独立数据分片，已将 z̩ 清洗为舌尖元音 ɿ）。',
-    phonologyNote: '可与第一梯队梅惠客家话互补对照。',
-    defaultAliases: ['梅县客语'],
-    shards: ['hak-mx.tsv.gz'],
-  },
-  {
-    id: 'hsn-cs',
-    dictId: 'builtin:dia-hsn-cs',
-    name: '长沙湘语 · Wiktionary 补位词表',
-    shortLabel: '长沙湘语',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 长沙新湘语 IPA 词表（CC BY-SA 4.0 独立数据分片），约 6.1 千条。',
-    phonologyNote: '保留长沙 6 调及入声低降/中升特征。',
-    defaultAliases: ['长沙话', '湘语'],
-    shards: ['hsn-cs.tsv.gz'],
-  },
-  {
-    id: 'cjy-ty',
-    dictId: 'builtin:dia-cjy-ty',
-    name: '太原晋语 · Wiktionary 补位词表',
-    shortLabel: '太原晋语',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 太原晋语 IPA 词表（CC BY-SA 4.0 独立数据分片，已清洗舌尖元音并规范连读调与裸 ʔ）。',
-    phonologyNote: '包含分音词与阴阳入声 ʔ 韵尾特征。',
-    defaultAliases: ['太原话', '晋语'],
-    shards: ['cjy-ty.tsv.gz'],
-  },
-  {
-    id: 'mnp-jo',
-    dictId: 'builtin:dia-mnp-jo',
-    name: '建瓯闽北语 · Wiktionary 补位词表',
-    shortLabel: '建瓯闽北',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 建瓯闽北语 IPA 词表（CC BY-SA 4.0 独立数据分片），约 3.6 千条。',
-    phonologyNote: '反映建瓯音系调值特征，词表未收字将严格标缺。',
-    defaultAliases: ['建瓯话', '闽北语'],
-    shards: ['mnp-jo.tsv.gz'],
-  },
-  {
-    id: 'gan-nc',
-    dictId: 'builtin:dia-gan-nc',
-    name: '南昌赣语 · Wiktionary 补位词表',
-    shortLabel: '南昌赣语',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 南昌赣语 IPA 词表（CC BY-SA 4.0 独立数据分片，已清洗舌尖元音与 -t̚/-k̚ 韵尾）。',
-    phonologyNote: '包含全浊送气与 -t/-k 入声韵尾。',
-    defaultAliases: ['南昌话', '赣语'],
-    shards: ['gan-nc.tsv.gz'],
-  },
-  {
-    id: 'luh-lz',
-    dictId: 'builtin:dia-luh-lz',
-    name: '雷州闽语 · Wiktionary 补位词表',
-    shortLabel: '雷州闽语',
-    tier: 2,
-    license: 'CC BY-SA 4.0 (WikiPron 独立聚合分片)',
-    catalogOnly: false,
-    description: '取自英语维基词典 / WikiPron 雷州话 IPA 词表（CC BY-SA 4.0 独立数据分片），约 1.9 千条。',
-    phonologyNote: '部分浊塞擦音与鼻化特征可结合 VTL 2.4 参数细调。',
-    defaultAliases: ['雷州话'],
-    shards: ['luh-lz.tsv.gz'],
   },
   {
     id: 'cmn-cd',
@@ -276,32 +110,6 @@ export const SINITIC_DIALECT_SCHEMES: readonly SiniticDialectMeta[] = [
     phonologyNote: '成都主流音系：全浊入声与古清入合并派入阳平 21，保留见系细音腭化与舌尖元音 [ɿ]。',
     defaultAliases: ['四川话', '成都话'],
     shards: ['cmn-cd.tsv.gz'],
-  },
-  {
-    id: 'beida-zihui',
-    dictId: 'builtin:dia-beida-zihui',
-    name: '十八方言单字对比 · 北大方音字汇',
-    shortLabel: '方音字汇',
-    tier: 1,
-    license: 'CC BY 4.0',
-    catalogOnly: true,
-    description: '源自北京大学 (1962)《汉语方音字汇》CLDF 数据集（lexibank/beidazihui，CC BY 4.0），收录汉口（武汉）、苏州、温州、成都、北京、济南、西安、太原、扬州、双峰、长沙、南昌、梅县、广州、厦门、潮州、福州共 18 地点约 550 核心单字 IPA 与五度调值。',
-    phonologyNote: '多方言单字对比沙盒（仅限词典管理页检索对比、单条试听与发送至合成，不参与自由整句自动转写）。',
-    defaultAliases: [],
-    shards: ['beida-zihui.tsv.gz'],
-  },
-  {
-    id: 'liu-19',
-    dictId: 'builtin:dia-liu-19',
-    name: '十九方言核心词 · 现代方言特征词集',
-    shortLabel: '十九方言核心词',
-    tier: 1,
-    license: 'CC BY 4.0',
-    catalogOnly: true,
-    description: '源自刘俐李等 (2007)《现代汉语方言核心词·特征词集》CLDF 数据集（lexibank/liusinitic，CC BY 4.0），覆盖南京、哈尔滨（东北）、苏州、温州、成都、荣成、绩溪、娄底、桂林等 19 地点约 204 核心词带调 IPA。',
-    phonologyNote: '多方言核心词对比沙盒（仅限词典管理页检索对比、单条试听与发送至合成，不参与自由整句自动转写）。',
-    defaultAliases: [],
-    shards: ['liu-19.tsv.gz'],
   },
 ] as const;
 
@@ -533,6 +341,32 @@ export function lookupSiniticDialectHanRun(
   if (lexicon.catalogOnly) {
     return Array.from(hanRun, () => []);
   }
+  const lookupWord = (slice: string) => {
+    const direct = lexicon.words.get(slice);
+    if (direct && direct.length === [...slice].length) return direct;
+    for (const alt of zhScriptFallbackWords(slice)) {
+      const hit = lexicon.words.get(alt);
+      if (hit && hit.length === [...slice].length) return hit;
+    }
+    return undefined;
+  };
+  const lookupChar = (ch: string): string[] => {
+    const direct = lexicon.chars.get(ch);
+    if (direct && direct.length > 0) return [...direct];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const altCh of zhScriptFallbackChars(ch)) {
+      const alts = lexicon.chars.get(altCh);
+      if (!alts) continue;
+      for (const ipa of alts) {
+        if (!seen.has(ipa)) {
+          seen.add(ipa);
+          out.push(ipa);
+        }
+      }
+    }
+    return out;
+  };
   const chars = Array.from(hanRun);
   const resolved: string[][] = new Array(chars.length);
   let i = 0;
@@ -541,13 +375,13 @@ export function lookupSiniticDialectHanRun(
     const maxLen = Math.min(lexicon.maxWordLen, chars.length - i);
     for (let len = maxLen; len >= 2; len--) {
       const slice = chars.slice(i, i + len).join('');
-      const hit = lexicon.words.get(slice);
+      const hit = lookupWord(slice);
       if (hit && hit.length === len) {
         matchedLen = len;
         for (let k = 0; k < len; k++) {
           const ch = chars[i + k];
           const primaryList = hit[k];
-          const alts = lexicon.chars.get(ch) ?? [];
+          const alts = lookupChar(ch);
           resolved[i + k] = [...primaryList, ...alts.filter((a) => !primaryList.includes(a))];
         }
         break;
@@ -557,7 +391,7 @@ export function lookupSiniticDialectHanRun(
       i += matchedLen;
     } else {
       const ch = chars[i];
-      resolved[i] = [...(lexicon.chars.get(ch) ?? [])];
+      resolved[i] = lookupChar(ch);
       i += 1;
     }
   }

@@ -32,7 +32,7 @@ import { extractSegmentExtras } from './research-utils';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { textPoseSource } from '@/data/ipa-pose-source';
-import { speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { speakerReferenceId, speakerReferenceRevision } from '@/data/synthesis-speaker';
 import {
   annotationSource,
   referenceForClip,
@@ -340,6 +340,7 @@ async function auditionLocal200ms(): Promise<void> {
         store.customSpeakerAudioBase64.value,
         source,
         speakerReferenceRevision.value,
+        speakerReferenceId.value,
       );
       const buf = await store.synthesizeRange({
         annotation: true,

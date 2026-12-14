@@ -293,11 +293,17 @@ describe('arranger dictionary switching and lyric rebinding', () => {
       expect(options.some((o) => o.value === scheme.dictId && o.group === '古汉语拟音（上古至近代）')).toBe(true);
     }
     expect(options.some((o) => o.value === 'builtin:yue-full')).toBe(true);
-    expect(options.some((o) => o.value === 'yue')).toBe(true);
+    expect(options.some((o) => o.value === 'yue')).toBe(false);
     expect(options.some((o) => o.value === 'english')).toBe(true);
     expect(options.some((o) => o.value === 'japanese')).toBe(true);
     expect(options.some((o) => o.value === 'kana')).toBe(true);
     expect(options.some((o) => o.value === 'korean')).toBe(true);
+
+    // Every option value in buildArrangerDictionaryOptions must be unique (no Vue duplicate keys)
+    const optionValues = options.map((o) => o.value);
+    expect(new Set(optionValues).size).toBe(optionValues.length);
+    // Legacy retired dialect ID migrates cleanly to surviving flagship
+    expect(resolveArrangerDictionary('builtin:dia-hak-mx').id).toBe('builtin:dia-hak-mh');
   });
 
   it('switches《琵琶行》opening to historical Chinese reconstructions without applying Mandarin overrides and works in batch fill', async () => {
@@ -462,10 +468,10 @@ describe('arranger dictionary switching and lyric rebinding', () => {
       }
       expect(diaOpts.some((o) => o.value === 'builtin:dia-beida-18')).toBe(false);
       expect(diaOpts.some((o) => o.value === 'builtin:yue-full' && o.group === '粤语与自定义方言')).toBe(true);
-      expect(diaOpts.some((o) => o.value === 'yue' && o.group === '粤语与自定义方言')).toBe(true);
+      expect(diaOpts.some((o) => o.value === 'yue')).toBe(false);
       expect(diaOpts.some((o) => o.value === dialect.id && o.group === '粤语与自定义方言')).toBe(true);
       if (externalSiniticBookId) {
-        expect(diaOpts.some((o) => o.value === externalSiniticBookId && o.group === '导入 / 个人方言词典')).toBe(true);
+        expect(diaOpts.some((o) => o.value === externalSiniticBookId && o.group === '导入 / 外挂方言词典')).toBe(true);
       }
 
       expect(isDialectArrangerDictionary('builtin:dia-nan-tw')).toBe(true);
@@ -494,16 +500,16 @@ describe('arranger dictionary switching and lyric rebinding', () => {
         primaryLang: 'ja',
         singing: true,
       });
-      const nbRows = await analyzeLyrics(snippet, 'builtin:dia-wuu-nb', 'JD2', false, {
+      const mhRows = await analyzeLyrics(snippet, 'builtin:dia-hak-mh', 'JD2', false, {
         primaryLang: 'zh',
         singing: true,
       });
       expect(nanRows).toHaveLength(7);
       expect(nanRows.every((r) => r.language === 'ipa' && r.ipa.length > 0)).toBe(true);
       expect(nanRows.map((r) => r.ipa)).not.toEqual(mandarinRows.map((r) => r.ipa));
-      expect(nbRows).toHaveLength(7);
-      expect(nbRows.every((r) => r.language === 'ipa' && r.ipa.length > 0)).toBe(true);
-      expect(nbRows.map((r) => r.ipa)).not.toEqual(nanRows.map((r) => r.ipa));
+      expect(mhRows).toHaveLength(7);
+      expect(mhRows.every((r) => r.language === 'ipa' && r.ipa.length > 0)).toBe(true);
+      expect(mhRows.map((r) => r.ipa)).not.toEqual(nanRows.map((r) => r.ipa));
 
       const rebound = rebindLyrics(mandarinRows, nanRows, {
         refreshIpa: true,

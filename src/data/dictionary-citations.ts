@@ -134,24 +134,8 @@ const HISTORICAL_CITATION_IDS: Readonly<Record<HistoricalChineseSchemeId, readon
 const SINITIC_CITATION_IDS: Readonly<Record<SiniticDialectId, readonly string[]>> = {
   'nan-tw': ['DATA-CHHOETAIGI', 'DATA-OPENCC'],
   'hak-mh': ['DATA-SYNDICT-HAKKA', 'DATA-OPENCC'],
-  'yue-nn': ['DATA-NANNING-DIALECT', 'DATA-OPENCC'],
-  'csp-nn': ['DATA-NANNING-DIALECT', 'DATA-OPENCC'],
-  'beida-18': ['DATA-BEIDASINITIC'],
-  'wuu-nb': ['DATA-IONKAON-NINGBO', 'DATA-OPENCC'],
-  'cdo-fz-1929': ['DATA-CIKLINBEKIN-1929', 'DATA-OPENCC'],
-  'wuu-sh': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'nan-tc': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'cdo-fz': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'cpx-pt': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'hak-mx': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'hsn-cs': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'cjy-ty': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'mnp-jo': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'gan-nc': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
-  'luh-lz': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
   'cmn-cd': ['DATA-SHUPIN-CD', 'DATA-OPENCC'],
-  'beida-zihui': ['DATA-BEIDAZIHUI'],
-  'liu-19': ['DATA-LIUSINITIC'],
+  'wuu-sh': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
 };
 
 function resolveBuiltinBaseCitations(params: {
@@ -273,13 +257,13 @@ export function resolveDictionaryCitations(params: {
   siniticDialectId?: SiniticDialectId;
   mandarinStandard?: MappingStandard;
 }): DictionaryCitationBundle {
-  // 1. Virtual MCPDict local hub
+  // 1. Virtual MCPDict hub (official repository on-demand fetch + local APK/DB mount)
   if (params.id === 'mcpdict:hub' || params.kind === 'mcpdict') {
     const items = collectRefItems(['SRC-MCPDICT-BRIDGE', 'DATA-OPENCC']);
     return {
-      summary: '汉字音典（osfans/MCPDict）本地只读挂载台：所有方言点、上古音与中古音分表均来自用户在本地指定的 APK/SQLite 数据库。',
-      licenseBadge: '零内置 · BYOD 本地挂载',
-      originNote: 'VoxFigura 仅运行本地音标清洗与只读检索桥接，不分发数据库内容；固定任意语言点时会自动留存原库「字表來源」与「參考文獻」。',
+      summary: '汉字音典（osfans/MCPDict）零内置双模式接入：支持从官方仓库按需拉取单个语言点字表，或本地只读挂载 APK / SQLite 数据库。',
+      licenseBadge: '零内置 · 仓库直连 / 本地挂载',
+      originNote: 'VoxFigura 不托管也不代理任何音典数据，只负责浏览器端/本机音标清洗；固定任意语言点时会自动留存原库「字表來源」与「參考文獻」。',
       items,
     };
   }
@@ -306,11 +290,12 @@ export function resolveDictionaryCitations(params: {
     const book = params.book;
     const meta = book.sourceMeta;
 
-    // 4a. Pinned or derived from local MCPDict
+    // 4a. Pinned or derived from MCPDict (remote repository or local APK)
     if (meta?.provider === 'mcpdict' || book.baseDictionaryId === 'external:mcpdict') {
+      const isRemote = meta?.sourceOrigin === 'remote-repo';
       const mcpSpecificItem: DictionaryCitationItem = {
         id: `MCPDICT-${meta?.langId || book.id}`,
-        title: `${book.name}（汉字音典本地提取）`,
+        title: `${book.name}（${isRemote ? '汉字音典官方仓库按点拉取' : '汉字音典本地提取'}）`,
         authors: meta?.sourceBook || '详见《汉字音典》原字表来源',
         license: '外部词表版权归原编者与原出版物所有（仅限本地学习研究，禁止再分发）',
         citation: [
@@ -319,15 +304,18 @@ export function resolveDictionaryCitations(params: {
           meta?.region || meta?.partition ? `地点与分区：${[meta?.region, meta?.partition].filter(Boolean).join(' · ')}` : '',
         ]
           .filter(Boolean)
-          .join('\n') || '由用户从本地汉字音典数据库提取。',
+          .join('\n') || (isRemote ? '由浏览器直接从《汉字音典》官方仓库按需拉取。' : '由用户从本地汉字音典数据库提取。'),
         note: book.externalNotice || '本地研究副本；原表未收字不回退普通话。',
-        links: [{ label: '汉字音典项目主页', url: 'https://github.com/osfans/MCPDict' }],
+        links: [
+          ...(meta?.sourceUrl ? [{ label: '查看该表上游源文件', url: meta.sourceUrl }] : []),
+          { label: '汉字音典项目主页', url: 'https://github.com/osfans/MCPDict' },
+        ],
       };
       const bridgeItems = collectRefItems(['SRC-MCPDICT-BRIDGE', 'DATA-OPENCC']);
       return {
-        summary: `从本地《汉字音典》固定生成的「${book.name}」词典${meta?.isHistorical ? '（历史汉语拟音）' : '（方言读音）'}。`,
-        licenseBadge: meta?.pinned === false ? '音典副本 · 个人保存' : '汉字音典 · 已固定',
-        originNote: book.externalNotice || '来源与参考文献已从本地汉字音典数据库 info 表自动同步。',
+        summary: `${isRemote ? '从《汉字音典》官方仓库按点拉取' : '从本地《汉字音典》固定生成'}的「${book.name}」词典${meta?.isHistorical ? '（历史汉语拟音）' : '（方言读音）'}。`,
+        licenseBadge: meta?.pinned === false ? '音典副本 · 个人保存' : isRemote ? '音典仓库 · 已固定' : '汉字音典 · 已固定',
+        originNote: book.externalNotice || '来源与参考文献已从《汉字音典》元数据自动同步。',
         items: [mcpSpecificItem, ...bridgeItems],
       };
     }

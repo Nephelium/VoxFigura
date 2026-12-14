@@ -1,4 +1,5 @@
 import {
+  SINITIC_DIALECT_SCHEMES,
   arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, jyutpingToNarrowIpa, koreanWordInventory,
   listHistoricalChineseCatalogEntries, listSiniticDialectCatalogEntries, loadCantoneseDictionary, loadCmu,
   loadHistoricalChineseDictionary, loadSiniticDialectDictionary, mandarinCharacters,
@@ -137,7 +138,7 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
     return catalogue(keys, (word) => byWord.get(word));
   }
   if (source.kind === 'sinitic') {
-    const dialectId = source.dialectId ?? 'nan-tw';
+    const dialectId = source.dialectId ?? SINITIC_DIALECT_SCHEMES[0]?.id ?? 'nan-tw';
     const lex = await loadSiniticDialectDictionary(dialectId);
     const entries = listSiniticDialectCatalogEntries(lex);
     const byWord = new Map<string, DictionaryRow>();
@@ -303,7 +304,7 @@ export function builtInReadingScope(source: BuiltinDictionary, index: number, co
     : 'ja';
   const standard =
     source.kind === 'historical' ? `builtin:ltc-${source.schemeId ?? 'unt'}`
-    : source.kind === 'sinitic' ? `builtin:dia-${source.dialectId ?? 'nan-tw'}`
+    : source.kind === 'sinitic' ? `builtin:dia-${source.dialectId ?? SINITIC_DIALECT_SCHEMES[0]?.id ?? 'nan-tw'}`
     : source.standard;
   const indexed = count > 1 && language !== 'zh' && language !== 'yue' && language !== 'ltc' && language !== 'ipa';
   return { language, standard, syllableIndex: indexed ? index : undefined, syllableCount: indexed ? count : undefined };
@@ -317,7 +318,7 @@ export function effectiveBuiltinRow(row: DictionaryRow, source: BuiltinDictionar
     return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
   }
   if (source.kind === 'sinitic') {
-    const std = `builtin:dia-${source.dialectId ?? 'nan-tw'}`;
+    const std = `builtin:dia-${source.dialectId ?? SINITIC_DIALECT_SCHEMES[0]?.id ?? 'nan-tw'}`;
     const entry = book.entries[userLexiconEntryKey(row.word, 'ipa', { standard: std })];
     const ipa = entry?.ipaJoined || row.ipa;
     return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };

@@ -147,9 +147,11 @@ export {
 
 export {
   SINITIC_DIALECT_SCHEMES,
+  LEGACY_SINITIC_DIALECT_FALLBACKS,
   isSiniticDialectId,
   getSiniticDialectMeta,
   siniticDialectFromDictId,
+  resolveLegacySiniticDialectId,
   loadSiniticDialectDictionary,
   isSiniticDialectDictionaryLoaded,
   getCachedSiniticDialectDictionary,
@@ -216,4 +218,4 @@ export {
   type LyricsLanguageOption,
 } from './multilang-g2p.ts';
 
-export { foldZhTradToSimp } from './zh-fold.ts';
+export { foldZhTradToSimp, zhScriptFallbackChars, zhScriptFallbackWords } from './zh-fold.ts';

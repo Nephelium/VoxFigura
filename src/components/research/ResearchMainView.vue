@@ -222,9 +222,14 @@ import {
   ensureUserLexiconBookLoaded,
   exportUserLexiconJson,
   importUserLexiconJson,
+  isPersonalOverrideBook,
+  isStandaloneDialectBook,
+  isStandaloneExternalBook,
+  isStandaloneHistoricalBook,
   isUserLexiconBookLoaded,
   lookupUserLexiconEntry,
   lookupUserLexiconReading,
+  personalOverrideBooks,
   setUserLexiconStorageErrorHandler,
   updateDictionaryPrefs,
   userLexiconBookEntryCount,
@@ -233,7 +238,6 @@ import {
 } from '@/data/user-lexicon';
 import { fetchIpaReferences, ipaReferenceUrl } from '@/data/ipa-reference-library';
 import { coreDialect, planDialect, savedDialects, tokenizeDialect, toneDigits } from '@/data/dialect-user-library';
-import { DIALECT_PACKS } from '@/data/dialect-packs';
 import {
   BUILTIN_FULL_CANTONESE_ID,
   BUILTIN_KOREAN_ID,
@@ -241,9 +245,13 @@ import {
   directiveToBracketLanguageTag,
   findManagedDictionary,
   getDictionaryCustomAliases,
+  getLanguageRouteAliases,
   historicalSchemeFromDictionaryId,
+  isBookCompatibleWithLanguage,
+  isDialectCompatibleBook,
   isDictionarySuperseded,
   listActiveCallTagChips,
+  listAllPinnedDictionaries,
   listPriorityCallTagChips,
   mandarinStandardFromDictionaryId,
   registerImportedDictionaryAliases,
@@ -374,37 +382,11 @@ const reconstructLangOptions: ReadonlyArray<SelectOption<'auto' | 'zh' | 'en'>> 
   { value: 'zh', label: '普通话 (中文)' },
   { value: 'en', label: '英语 (English)' },
 ];
-const isMcpHistoricalBook = (book: (typeof userLexiconBooks.value)[number]) =>
-  book.baseDictionaryId === 'external:mcpdict' &&
-  (Boolean(book.sourceMeta?.isHistorical) ||
-    /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(
-      `${book.sourceMeta?.partition ?? ''} ${book.sourceMeta?.langName ?? ''}`,
-    ));
-const isDialectScopedBook = (book: (typeof userLexiconBooks.value)[number]) =>
-  book.baseDictionaryId === 'external:sinitic' ||
-  (book.baseDictionaryId === 'external:mcpdict' && !isMcpHistoricalBook(book));
-const isHistoricalScopedBook = (book: (typeof userLexiconBooks.value)[number]) =>
-  book.baseDictionaryId === 'external:ltc' ||
-  book.baseDictionaryId === 'custom-oc-rules' ||
-  Boolean(book.customOcRules) ||
-  isMcpHistoricalBook(book);
-const isForeignOrMandarinBook = (
-  book: (typeof userLexiconBooks.value)[number],
-  lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue',
-): boolean => {
-  if (isDialectScopedBook(book) || isHistoricalScopedBook(book)) return false;
-  const baseId = book.baseDictionaryId ?? '';
-  if (!baseId) return true;
-  if (lang === 'zh') return baseId.startsWith('mandarin:');
-  if (lang === 'en') return baseId === 'english';
-  if (lang === 'ja') return baseId === 'japanese' || baseId === 'kana';
-  if (lang === 'ko') return baseId === BUILTIN_KOREAN_ID;
-  return baseId === BUILTIN_FULL_CANTONESE_ID;
-};
+const isDialectScopedBook = isStandaloneDialectBook;
+const isHistoricalScopedBook = isStandaloneHistoricalBook;
 
 const dialectPackOptions = computed<SelectOption<string>[]>(() => {
-  const mcpDialectBooks = userLexiconBooks.value.filter(isDialectScopedBook);
-  const hideYueDemo = isDictionarySuperseded('yue');
+  const mcpDialectBooks = userLexiconBooks.value.filter(isDialectCompatibleBook);
   return [
     { value: '', label: '不启用全局方言（按各语种与【标签】混排）', group: '默认模式' },
     ...mcpDialectBooks.map((book): SelectOption<string> => ({
@@ -424,41 +406,34 @@ const dialectPackOptions = computed<SelectOption<string>[]>(() => {
       label: `方言 · ${pack.name}`,
       group: '自定义方言包',
     })),
-    ...(hideYueDemo ? [] : [{
-      value: 'yue',
-      label: `内置方言 · ${DIALECT_PACKS.yue.name}`,
-      group: '自定义方言包',
-    } satisfies SelectOption<string>]),
   ];
 });
 const zhDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...mandarinDictionaryOptions.map((opt) => ({ value: `mandarin:${opt.value}`, label: opt.label })),
-  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'zh')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'zh')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
   ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言词典 · ${pack.name}` })),
-  ...(isDictionarySuperseded('yue') ? [] : [{ value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` }]),
 ]);
 const enDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: 'english:personal', label: '英语 · CMUdict + 个人词典优先（支持多音节切分）' },
   { value: 'english:only', label: '仅使用内置英语 · CMUdict' },
-  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'en')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'en')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 const jaDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: 'japanese:personal', label: '日语 · MFA 词典 + 个人词典优先' },
   { value: 'japanese:only', label: '仅使用内置日语 · MFA 词典' },
   { value: 'kana:personal', label: '日语 · 标准假名 + 个人词典优先' },
   { value: 'kana:only', label: '仅使用内置日语 · 标准假名' },
-  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'ja')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'ja')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 const koDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: `${BUILTIN_KOREAN_ID}:personal`, label: '韩语 · MFA 严式词典 + 个人词典优先' },
   { value: `${BUILTIN_KOREAN_ID}:only`, label: '仅使用内置韩语 · MFA 严式词典' },
-  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'ko')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'ko')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 const yueDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: BUILTIN_FULL_CANTONESE_ID, label: '粤语 · 完整粤拼词典' },
-  ...(isDictionarySuperseded('yue') ? [] : [{ value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` }]),
   ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言词典 · ${pack.name}` })),
-  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'yue')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'yue')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
 ]);
 const ltcDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...HISTORICAL_CHINESE_SCHEMES.filter((s) => !isDictionarySuperseded(s.dictId)).map((s) => ({
@@ -467,26 +442,75 @@ const ltcDictionaryOptions = computed<SelectOption<string>[]>(() => [
     keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}`,
   })),
   ...userLexiconBooks.value
-    .filter((b) => isHistoricalScopedBook(b) || !b.baseDictionaryId)
-    .map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+    .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
+    .map((book) => ({ value: book.id, label: `外挂 / 古音 · ${book.name}` })),
 ]);
 const saveTargetDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  ...userLexiconBooks.value.map((book) => ({
+  ...personalOverrideBooks.value.map((book) => ({
     value: book.id,
     label: `个人词典 · ${book.name} (${userLexiconBookEntryCount(book)})`,
+    group: '个人词典',
   })),
+  ...userLexiconBooks.value
+    .filter((book) => isStandaloneExternalBook(book))
+    .map((book) => ({
+      value: book.id,
+      label: `外挂 / 已固定 · ${book.name} (${userLexiconBookEntryCount(book)})`,
+      group: '外挂 / 已固定词典',
+    })),
   ...savedDialects.value.map((pack) => ({
     value: pack.id,
     label: `方言词典 · ${pack.name} (${pack.lexicon.length})`,
+    group: '自定义方言包',
   })),
-  { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}（保存时建副本）` },
 ]);
 const userLexiconBookOptions = computed<SelectOption<string>[]>(() =>
-  userLexiconBooks.value.map((book) => ({
+  personalOverrideBooks.value.map((book) => ({
     value: book.id,
     label: `${book.name} (${userLexiconBookEntryCount(book)})`,
   })),
 );
+const pinnedQuickItems = computed(() =>
+  listAllPinnedDictionaries().map((info) => {
+    const customAlias = getDictionaryCustomAliases(info.id)[0];
+    const schemeTag =
+      info.builtin?.kind === 'historical'
+        ? HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === info.builtin?.schemeId)?.defaultAliases[0]
+        : info.builtin?.kind === 'sinitic'
+          ? SINITIC_DIALECT_SCHEMES.find((s) => s.id === info.builtin?.dialectId)?.defaultAliases[0]
+          : info.builtin?.kind === 'mandarin'
+            ? getLanguageRouteAliases('zh')[0]
+            : info.builtin?.kind === 'english'
+              ? getLanguageRouteAliases('en')[0]
+              : info.builtin?.kind === 'japanese' || info.builtin?.kind === 'kana'
+                ? getLanguageRouteAliases('ja')[0]
+                : info.builtin?.kind === 'korean'
+                  ? getLanguageRouteAliases('ko')[0]
+                  : info.builtin?.kind === 'cantonese'
+                    ? getLanguageRouteAliases('yue')[0]
+                    : undefined;
+    const tag = customAlias || schemeTag || '';
+    const isPersonal = Boolean(info.book && isPersonalOverrideBook(info.book));
+    return {
+      id: info.id,
+      name: info.name,
+      tag: tag ? `【${tag}】` : '',
+      isPersonal,
+      hint: tag ? `点击插入 【${tag}】` : isPersonal ? `点击切换为当前个人词典「${info.name}」` : info.name,
+    };
+  }),
+);
+function onPickPinnedQuickItem(item: (typeof pinnedQuickItems.value)[number]): void {
+  if (item.tag) {
+    insertDirectiveTag(item.tag);
+    return;
+  }
+  if (item.isPersonal) {
+    updateDictionaryPrefs({ activeBookId: item.id });
+    runG2pReview();
+    store.pushToast(`已切换当前个人词典为「${item.name}」`, 'success', 2000);
+  }
+}
 const activeCallTagChips = computed(() => listActiveCallTagChips());
 const priorityCallTagChips = computed(() => listPriorityCallTagChips());
 const showAllCallTags = ref(false);
@@ -541,7 +565,14 @@ const globalDialectDirective = computed<ResolvedBracketDirective | null>(() => {
     dictionaryId: id,
   };
 });
-const activeDictButtonLabel = computed(() => '词典管理');
+const activeDictButtonLabel = computed(() => {
+  if (selectedDictionary.value) return `方言 · ${selectedDictionary.value.name}`;
+  if (selectedGlobalSiniticDictId.value) {
+    const name = findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? selectedGlobalSiniticDictId.value;
+    return `方言 · ${name}`;
+  }
+  return '词典管理';
+});
 const activeDictButtonTitle = computed(() => {
   const parts = [
     `普通话：${routedLanguageDictionaryName('zh')}`,
@@ -1422,17 +1453,27 @@ function setAnnotationSource(next: typeof annotationSource.value): void {
   if (next) lastCompileProsody.value = null;
 }
 function shouldUseAnnotationSourceSpeaker(source: typeof annotationSource.value): boolean {
-  return shouldUseSourceSpeakerHelper(store.customSpeakerAudioBase64.value, source, speakerReferenceRevision.value);
+  return shouldUseSourceSpeakerHelper(
+    store.customSpeakerAudioBase64.value,
+    source,
+    speakerReferenceRevision.value,
+    speakerReferenceId.value,
+  );
 }
 function resolveEffectiveSpeakerWav(source: typeof annotationSource.value): string | undefined {
-  return resolveEffectiveAnnotationSpeakerWav(store.customSpeakerAudioBase64.value, source, speakerReferenceRevision.value);
+  return resolveEffectiveAnnotationSpeakerWav(
+    store.customSpeakerAudioBase64.value,
+    source,
+    speakerReferenceRevision.value,
+    speakerReferenceId.value,
+  );
 }
 const annotationRenderKey = computed(() => {
   const project = store.project.value, clip = activeClip.value;
   const source = annotationSource.value?.projectId === project.id && annotationSource.value.baseline.id === clip?.id
     ? annotationSource.value
     : null;
-  const spkTag = store.customSpeakerAudioBase64.value
+  const spkTag = store.customSpeakerAudioBase64.value || speakerReferenceId.value !== 'default'
     ? `custom:${speakerReferenceId.value}:${effectiveSpeakerBaseF0Hz.value}:${speakerReferenceRevision.value}`
     : shouldUseAnnotationSourceSpeaker(source)
       ? `input:${source!.speakerWavBase64!.slice(0, 24)}`
@@ -1749,7 +1790,7 @@ function runG2pReview(): void {
     const { plainText } = parseVoqsScopedText(g2pText.value);
     const split = splitTextByDictionaryDirectives(plainText, globalDialectDirective.value);
     const hasCustomDir = split.segments.some((seg) => seg.directive && seg.directive.kind !== 'language-route');
-    if (split.hasDirective && hasCustomDir) {
+    if ((split.hasDirective || Boolean(globalDialectDirective.value)) && hasCustomDir) {
       const merged: ReadingRow[] = [];
       for (const seg of split.segments) {
         if (!seg.text.trim()) continue;
@@ -8327,7 +8368,7 @@ onBeforeUnmount(() => {
             :class="{ active: dictMenuOpen || Boolean(selectedDictionary) || Boolean(selectedGlobalSiniticDictId) }"
             aria-haspopup="dialog"
             :aria-expanded="dictMenuOpen"
-            :title="activeDictButtonTitle"
+            :title="dictMenuOpen ? undefined : activeDictButtonTitle"
             @click="toggleDictMenu"
           >
             <IconSvg name="book" :size="11" />
@@ -8536,6 +8577,25 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" class="btn xs icon-only" aria-label="关闭词典管理" @click="dictMenuOpen = false">
               <IconSvg name="close" :size="11" />
+            </button>
+          </div>
+        </div>
+
+        <div v-if="pinnedQuickItems.length" class="rm-dict-sec">
+          <div class="rm-dict-sec-title">
+            <span>常用 / 已固定</span>
+            <span class="muted">点选插入【…】或切换</span>
+          </div>
+          <div class="rm-dict-tag-chips">
+            <button
+              v-for="item in pinnedQuickItems"
+              :key="'rm-pin:' + item.id"
+              type="button"
+              class="btn xs rm-dict-tag-chip"
+              :title="item.hint"
+              @click="onPickPinnedQuickItem(item)"
+            >
+              <span>{{ item.name }}</span>
             </button>
           </div>
         </div>
@@ -9429,7 +9489,7 @@ onBeforeUnmount(() => {
 }
 
 .rm-consonant-floor-sel {
-  width: 112px;
+  min-width: 158px;
   flex: none;
 }
 

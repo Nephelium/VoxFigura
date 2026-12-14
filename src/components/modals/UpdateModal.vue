@@ -6,6 +6,7 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import { copyTextToClipboard } from '@/components/common/clipboard';
 import { openExternalUrl } from '@/utils/desktop-window';
 import { APP_BRAND_NAME, APP_VERSION } from '@/data/app-branding';
+import { resolveUpdateModalNotesMarkdown } from '@/data/release-notes';
 import {
   checkForAppUpdate,
   closeUpdateModal,
@@ -61,17 +62,13 @@ const downloadHref = computed(() =>
   resolveChannelDownloadHref(latestRelease.value, updateSourceMode.value, resolvedUpdateSource.value),
 );
 
-const releaseNotesMarkdown = computed(() => {
-  const md = latestRelease.value?.notes_markdown;
-  if (typeof md === 'string' && md.trim()) return md.trim();
-  const list = latestRelease.value?.notes;
-  if (!Array.isArray(list)) return '';
-  const cleaned = list.filter((x) => typeof x === 'string' && x.trim());
-  if (!cleaned.length) return '';
-  return cleaned
-    .map((line) => (/^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(line) ? line : `- ${line}`))
-    .join('\n');
-});
+const releaseNotesMarkdown = computed(() =>
+  resolveUpdateModalNotesMarkdown({
+    hasUpdate: hasUpdate.value,
+    latestRelease: latestRelease.value,
+    currentVersion: APP_VERSION,
+  }),
+);
 
 const releaseNotesHtml = computed(() =>
   releaseNotesMarkdown.value
@@ -273,13 +270,13 @@ async function copyDownloadUrl(): Promise<void> {
                   <template v-if="latestRelease.title"> · {{ latestRelease.title }}</template>
                 </span>
               </div>
+            </div>
 
-              <div v-if="releaseNotesHtml" class="vc-upd-notes">
-                <div class="vc-upd-notes-head">
-                  <span class="vc-upd-notes-title">当前版本更新说明</span>
-                </div>
-                <div class="vc-upd-notes-scroll md-body selectable" v-html="releaseNotesHtml" @click="onNotesClick" />
+            <div v-if="!hasUpdate && releaseNotesHtml" class="vc-upd-notes">
+              <div class="vc-upd-notes-head">
+                <span class="vc-upd-notes-title">当前版本更新说明（v{{ APP_VERSION }}）</span>
               </div>
+              <div class="vc-upd-notes-scroll md-body selectable" v-html="releaseNotesHtml" @click="onNotesClick" />
             </div>
           </div>
 
@@ -536,7 +533,7 @@ async function copyDownloadUrl(): Promise<void> {
 }
 
 .vc-upd-notes-scroll {
-  max-height: 280px;
+  max-height: min(44vh, 360px);
   overflow-y: auto;
   padding-right: 4px;
   font-size: 0.92rem;

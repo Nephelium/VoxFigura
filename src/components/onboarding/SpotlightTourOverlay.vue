@@ -1022,7 +1022,17 @@ onBeforeUnmount(() => {
 
 .vc-tour-action-btn {
   width: 100%;
+  min-height: var(--control-height-sm);
+  height: auto;
+  padding: 5px 10px;
+  white-space: normal;
+  line-height: 1.38;
+  text-align: center;
   justify-content: center;
+}
+
+.vc-tour-action-btn :deep(.vc-icon) {
+  flex: none;
 }
 
 .vc-tour-footer {

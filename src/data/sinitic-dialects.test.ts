@@ -4,12 +4,14 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   HISTORICAL_CHINESE_SCHEMES,
+  LEGACY_SINITIC_DIALECT_FALLBACKS,
   SINITIC_DIALECT_SCHEMES,
   japaneseKanjiReadingsFor,
   loadHistoricalChineseDictionary,
   loadSiniticDialectDictionary,
   lookupSiniticDialectHanRun,
   planReading,
+  resolveLegacySiniticDialectId,
   reviewText,
   type MappingStandard,
 } from '@vocalcut/g2p';
@@ -42,8 +44,8 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
       files: Record<string, { bytes: number; sha256: string; licenseFile: string; dialectId: string }>;
     };
     const fileEntries = Object.entries(manifest.files);
-    expect(fileEntries.length).toBe(21);
-    expect(manifest.totalShards).toBe(21);
+    expect(fileEntries.length).toBe(5);
+    expect(manifest.totalShards).toBe(5);
 
     const forbiddenPattern = /Taijit|Maryknoll|Embree|Kauiokpoo|KamJitian|CikLinBekIn\.md|詞表\.tsv|dist\/|現代漢語|hokkien|nanning\.tsv/i;
     for (const [fname, meta] of fileEntries) {
@@ -60,8 +62,13 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
     }
   });
 
-  it('loads all 20 built-in dialect schemes cleanly with normalized IPA and enforces beida-18/beida-zihui/liu-19 catalogOnly', async () => {
-    expect(SINITIC_DIALECT_SCHEMES.length).toBe(20);
+  it('loads all 4 built-in flagship dialect schemes cleanly with normalized IPA and resolves legacy dialect migrations', async () => {
+    expect(SINITIC_DIALECT_SCHEMES.length).toBe(4);
+    expect(Object.keys(LEGACY_SINITIC_DIALECT_FALLBACKS)).toHaveLength(16);
+    expect(resolveLegacySiniticDialectId('hak-mx')).toBe('hak-mh');
+    expect(resolveLegacySiniticDialectId('builtin:dia-hak-mx')).toBe('hak-mh');
+    expect(resolveLegacySiniticDialectId('yue-nn')).toBeNull();
+    expect(resolveLegacySiniticDialectId('nan-tw')).toBe('nan-tw');
 
     const forbiddenArtifacts = /ʔ̚|z[\u0329\u030d]|ʐ[\u0329\u030d]|⁻|[¹²³⁴⁵]/u;
     for (const scheme of SINITIC_DIALECT_SCHEMES) {
@@ -90,31 +97,6 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
     const hakSample = [...hakMh.chars.values()].flat();
     expect(hakSample.some((ipa) => /[t͡]?ʃ|p̚|t̚|k̚/u.test(ipa))).toBe(true);
 
-    const yueNn = await loadSiniticDialectDictionary('yue-nn');
-    const yueNnSample = [...yueNn.chars.values()].flat();
-    expect(yueNnSample.some((ipa) => ipa.includes('ɬ'))).toBe(true);
-
-    const cspNn = await loadSiniticDialectDictionary('csp-nn');
-    expect([...cspNn.chars.values()].flat().some((ipa) => ipa.includes('ɬ'))).toBe(true);
-
-    const wuuNb = await loadSiniticDialectDictionary('wuu-nb');
-    const wuuNbSample = [...wuuNb.chars.values()].flat();
-    expect(wuuNbSample.some((ipa) => ipa.includes('ʔ'))).toBe(true);
-    expect(wuuNbSample.some((ipa) => ipa.includes('ŋ̩'))).toBe(true);
-    expect(wuuNb.chars.get('魚')?.some((ipa) => ipa.startsWith('ɦy'))).toBe(true);
-    expect(wuuNb.chars.get('夜')?.some((ipa) => ipa.startsWith('ɦia'))).toBe(true);
-    expect(wuuNb.chars.get('用')?.some((ipa) => ipa.startsWith('ɦyoŋ'))).toBe(true);
-    expect(wuuNb.chars.get('華')?.some((ipa) => ipa.startsWith('ɦu'))).toBe(true);
-
-    const fz1929 = await loadSiniticDialectDictionary('cdo-fz-1929');
-    const fzSample = [...fz1929.chars.values()].flat();
-    expect(fzSample.some((ipa) => ipa.includes('ʔ'))).toBe(true);
-    expect(fzSample.some((ipa) => ipa.includes('ɔyŋ') || ipa.includes('ɔyʔ'))).toBe(true);
-
-    const beida = await loadSiniticDialectDictionary('beida-18');
-    expect(beida.catalogOnly).toBe(true);
-    expect(lookupSiniticDialectHanRun('北京上海', beida)).toEqual([[], [], [], []]);
-
     const cmnCd = await loadSiniticDialectDictionary('cmn-cd');
     expect(cmnCd.catalogOnly).toBeFalsy();
     expect(lookupSiniticDialectHanRun('日好上儿', cmnCd).map((list) => list[0])).toEqual([
@@ -128,16 +110,9 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
       'so˨˩',
     ]);
 
-    const zihui = await loadSiniticDialectDictionary('beida-zihui');
-    expect(zihui.catalogOnly).toBe(true);
-    for (const entry of zihui.entries.values()) {
-      for (const ipa of entry.ipas) {
-        expect(ipa).not.toContain('(');
-      }
-    }
-
-    const liu19 = await loadSiniticDialectDictionary('liu-19');
-    expect(liu19.catalogOnly).toBe(true);
+    const wuuSh = await loadSiniticDialectDictionary('wuu-sh');
+    expect(wuuSh.catalogOnly).toBeFalsy();
+    expect(wuuSh.orderedKeys.length).toBeGreaterThan(500);
   });
 
   it('has zero canonical alias collisions across language routes, historical schemes, and sinitic schemes', () => {
@@ -165,9 +140,10 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
         expect(directiveProsodyHint(dir), alias).toBe('ipa');
       }
     }
-    // `白话` must stay bound to Cantonese, while `南宁白话` routes to `builtin:dia-yue-nn`
+    // `白话` must stay bound to Cantonese; surviving built-in dialect aliases resolve cleanly
     expect(resolveBracketDirective('【白话】')?.routedLang).toBe('yue');
-    expect(resolveBracketDirective('【南宁白话】')?.dictionaryId).toBe('builtin:dia-yue-nn');
+    const nanTwScheme = SINITIC_DIALECT_SCHEMES.find((s) => s.id === 'nan-tw')!;
+    expect(resolveBracketDirective(`【${nanTwScheme.defaultAliases[0]}】`)?.dictionaryId).toBe('builtin:dia-nan-tw');
   });
 
   it('normalizes z̩/ʐ̩/ŋ̍, splits U+207B sandhi tones, and scales bare ʔ checked tones shorter', async () => {

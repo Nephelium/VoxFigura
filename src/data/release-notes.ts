@@ -1,0 +1,224 @@
+import { computed, ref } from 'vue';
+import { APP_VERSION } from '@/data/app-branding';
+import { compareSemver, type UpdateChannelInfo } from '@/data/app-update';
+
+export interface BundledReleaseNotes {
+  readonly version: string;
+  readonly releasedAt: string;
+  readonly title: string;
+  readonly markdown: string;
+}
+
+export const WEB_RELEASE_NOTES_SEEN_STORAGE_KEY = 'vc.webReleaseNotes.seenVersion.v1';
+
+const V1_1_0_RELEASE_NOTES_MARKDOWN = `**\`1.1.0\`干了三件蓄谋已久的大事**：把底层九模套件正式升级到**VoxFigura Core 2.2**，把**韩语、20套历时古汉语拟音，以及通过《汉字音典》按点搜索导入或本地挂载各地汉语方言与古音**（汉字音典数据由用户本机直连原仓库按需拉取或自行下载整包，VoxFigura自身零内置不托管噢）一整套搬进了词典系统，顺手把原本挂在参赛版里的知乎探索页改造成了人人可用的**发音探索**独立模块。大家可以直接在里面内置的维基词典里搜索词条并点击将音标合成为语音（p.s.维基词典里的一些音标比如/ɹ/也依然是宽式记音，合成的时候确实会有一些不一致，大家注意分辨）。
+
+然后，顺便把以前听着或者用着别扭的几处bug也趁机一块修掉了嘻嘻。
+
+---
+
+## 首先，底层核心升级到了VoxFigura Core 2.2。
+
+这次升级覆盖了**桌面版、Windows免安装便携版和纯静态网页端**，三端挂载的是同一套9槽位纯ONNX权重（自研7项核心模型合计**77.67 M参数、149.20 MiB**，加上第三方开源前置\`DPDFNet\`和\`SwiftF0\`共计**80.28 M参数、159.34 MiB**，这两项前置依然非自研，完整许可见仓库的\`THIRD_PARTY.md\`）。
+
+在7项自研模型里，我们给5项核心模型做了单向无环的级联微调。至于\`Vox2Spk-Lite\` v3.1和\`Tract2Area-Proxy\` v2，实测下来它们在跨发声态解耦和声道截面积代理（6区平均R² = 0.99805）上已经很稳了，韶子这里就直接冻结沿用，没必要为了刷版本号硬改。
+
+### 那具体好在哪儿了？我们直接看几个最直观的改动。
+
+第一个改动在**声道反演（\`Vox2Tract-Lite\`）**。之前反演模型吃的是上游对齐模型传下来的信号，一旦对齐漂了一点，声道部位就会跟着偏。Core 2.2直接切断了这条误差回传链路，顺手把网络里的归一化层换成了\`MaskedGroupNorm\`来消除填充漂移，3秒音频的纯CPU单次前向耗时还从34.07 ms降到了**27.32 ms**。
+
+最明显的收益在辅音调音部位上。在213条真人IPA实录的闭环测试里，以前最容易翻车的**软腭音部位准确率从Core 1.0的0.3000提到了0.8333**（把软腭音误判成双唇音的比例从0.6333压到了0.1333），**小舌音也从0.4286提到了0.8571**，软腭、小舌与龈后综合部位准确率从0.5167涨到了**0.7833**。拿完全没参与训练的外部生理数据集盲测，USC-TIMIT EMA辅音9-DOF舌位相关性达到**0.6081**、下颌开口JA达到**0.5112**，UCLA EGG 7语种周期倍增ROC-AUC也升到了**0.7711**（常态嗓音误报依然维持在0.0）。
+
+第二个改动在**24 kHz神经声码器（\`Tract2Vox-Lite\` V5-Hybrid-TD-FIR）**。上一代清塞音在持阻闭塞段偶尔会从0–492 Hz漏出一点低频噪声，放进语谱图里看就像清音偷偷带了条浊音杠。这次我们在训练期加了10 ms统一尺度的清塞抑噪，再把新版反演、教师轨迹和旧版轨迹按比例混在一起微调。
+
+结果非常解气。VCV清不送气塞音\`[apa / ata / aka]\`的**对齐后验从Core 1.0的\`0.560 / 0.026 / 0.875\`一口气提到了\`0.955 / 0.875 / 0.942\`**（对，前代\`[ata]\`那个\`0.026\`确实有点惨不忍睹hhh），闭塞期浊声泄漏压到了\`-32.1\`至\`-32.5 dB\`。5曲真声闭环重合成的PESQ升到**1.819**，停顿信噪比升到**26.36 dB**（比Core 1.0高了2.26 dB），3秒纯CPU端到端耗时**109.97 ms**（RTF 0.0367）。之前\`1.0.1\`做的\`600–3200 Hz\`宽域高音带限合成和\`< 80 Hz\`极低嘎裂音色保持也都原样留着。
+
+第三个改动在**协同构音规划（\`IPA2Tract-Lite\`）**。写古汉语和方言的朋友大概碰到过，以前拼**中古汉语疑母\`/ŋ-/\`**（比如\`[ŋa]\`）的时候，词首软腭老是闭不严实，听着发虚。Core 2.2专门给词首软腭鼻音加了单侧闭塞截面积约束，现在\`[ŋa]\`**词首舌背最小截面积从0.3686 cm²压实到了0.0294 cm²**，同时腭咽口中位维持在0.3620 cm²开启，浊软腭塞音\`[aɡa / oɡo / uɡu]\`的对齐后验也稳在了**0.940 / 0.983 / 0.968**（Core 1.0时\`[oɡo]\`和\`[uɡu]\`分别只有0.201和0.025）。（之前是受到日语的影响，很多ga行内容记音的时候都记为/g/，但是实际读的时候好多都读成了/ŋ/，所以污染了相关的语料qwq）
+
+第四个改动是**严式对齐（\`Vox2Align-Lite v2\`）和多语韵律（\`Text2Prosody-Lite\`）**。对齐模型这次喂进了2754条三向喉部对立合成锚点（清不送气、清送气、浊塞音在非目标声道维上严格零偏移），训练时外挂了上下文音位变体路由器（推理导出时直接剥离，不增加一丁点耗时），还把韩语训练标签里混杂的78459帧强音附加符\`U+0348\`彻底清零。实测引导对齐准确率达到**82.07%**，无文本自动标音**81.91%**，TIMIT人工金标MAE降到**7.99 ms**，中文音素MAE降到**8.76 ms**，-36 dB噪底误报从0.03958降了一个数量级到**0.00365**。界面里还多了一个**纯音素（不限语种）**对齐模式，以后拿方言田野录音或者古音实录做对齐，不用再硬选普通话凑合了。韵律模型那边重构了142666训练集/15495验证集的零泄漏双盲缓存，日语HTS音素匹配率跑到了**100.0%**，韩语重音短语（AP）的基频相关性从0.5291提到了**0.5643**（即便不给词界标注，盲态也能到0.5491）。
+
+---
+
+## 接下来，我们看看新增的韩语、古汉语和汉语方言。
+
+以前想在工作台里拼几句古音或者方言，基本只能自己查好音标一条条往里贴。1.1.0把整套多语与历时词典底座都补齐了，内置部分做成轻量化离线分片按需加载，各地汉语方言与更多古音则直接打通了《汉字音典》。
+
+先说**韩语**。仓库新增了\`ko-mfa-v2\`词典分片和完整的韩语G2P，直接转出和Core 2.2训练流形一致的首尔韩语43音素严式IPA，接上\`Text2Prosody-Lite\`的韩语神经韵律就能直接合成。
+
+再说**20套历时古汉语拟音（\`mc-qieyun-v1\`）**，时间线从上古一路贯通到民国老国音。
+
+- **上古与东汉（7套）**：Nulll PBOC（基于文献的上古汉语）、沙加尔等2019核心词（281个基础词根，BS体系）、许思莱最小上古音OCM（约3000核心词源字）、许思莱东汉后汉音LHan，外加依据CC0《广韵》与Apache-2.0《说文》段注推导的王力、李方桂、郑张尚芳上古拟音。
+- **中古《切韵/广韵》（7套）**：unt 2026 Diachronica切韵拟音、msoeg V8、Polyhedron古韵实用拟音、郑张尚芳、潘悟云、王力、高本汉。
+- **唐宋元至近代（6套）**：盛唐平水韵、中唐韵图、北宋声音唱和图、元代蒙古字韵、元代中原音韵，以及民国初年的老国音。
+
+（p.s.这里必须叠个学术甲。上面那三套王力、李方桂、郑张尚芳上古方案是由公开《广韵》与《说文》数据按规则洁净推导出来的，**不能等同于原著逐字考订表**，软件里也专门标了提示。像许思莱这种核心词源字表，没收录的字会老老实实标缺，绝不私自拿别的拟音体系帮你蒙混拼凑。）
+
+如果你手头有自己偏爱的上古构拟参数，词典管理页还多了一个**上古规则**生成器。里面预置了王力1985、李方桂1971和通用六元音教学三套起点模板，你可以自己改42个声母、传统30韵部、二三等及合口介音、清鼻流音和声调模式，动态推导出约**2.1万字**的个人上古词典，想改哪几个字的读音还能再单独覆盖。
+
+### 方言与更多古音：我们直接打通了《汉字音典》和外部词表导入。
+
+这里韶子先说一句原则。出于版权与开源协议合规考虑，**VoxFigura零内置、不托管也不中转[《汉字音典》（osfans/MCPDict）](https://github.com/osfans/MCPDict)以及白一平–沙加尔（BS2014）等受版权约束的原表**。
+
+不过汉语方言点实在太多，靠少数内置词表远远覆盖不全，而《汉字音典》官方仓库本身已经把全国各地**3000多个方言点和历时古音方案**（覆盖官话、吴语、粤语、闽语、湘语、赣语、客语、晋语等各大方言区，也包含郑张上古、白一平–沙加尔上古、广韵、中唐、中原音韵等古音表）整理成了统一格式的单表与索引。所以这次我们把**官方仓库在线按点搜索导入**和**本地整包挂载**两条路都打通了，网页端和桌面端都能直接用：
+
+- **在线按点搜索下载导入（网页端与桌面端通用，最省事）**：在词典管理页的《汉字音典》入口里，直接由你的浏览器或本机直连[《汉字音典》官方仓库](https://github.com/osfans/MCPDict)索引（优先走jsDelivr CDN，失败自动回退GitHub raw），搜索想要的方言点或古音方案（比如广州、苏州、武汉、长沙、福州、太原、潮州、温州、南京、西安等，页面里也放了常用方言快选按钮），按点拉取对应的几十KB单表即可，选谁下谁，不用为了用一两个方言去下两百多MB的整包APK。拉下来以后会在前端实时探针校验IPA、清洗并写入本机**IndexedDB**离线复用，纯网页版也能直接解锁全国3000多个方言与古音点，设为全局方言词典或者用调用标签就能直接拼整句合成。
+- **本地整包只读挂载（桌面端与本地引擎版互补）**：如果你需要完全离线使用，或者想在全库3000多个点里做单字横向对比，依然可以自己前往[《汉字音典》官方发布页](https://github.com/osfans/MCPDict/releases/latest)下载最新版\`MCPDict.APK\`或\`mcpdict.db\`在本机只读挂载（还保留了扫描本机下载目录的快捷入口），符合IPA条件的同样能一键清洗并固定到本机**IndexedDB**词典库。
+- **自备单表纯前端转换**：手里有现成的单方言或古音TSV/XLSX词表也能直接导入（古汉语支持自动识别、BS2014、郑张ASCII、Starostin记法转换，方言BYOD支持蜀拼、武汉汉腔、邵东湘语、台湾大埔客语、兴化平话字和音典单表规则转换）。所有拉取与转换都在你自己的设备上跑，切记受版权保护的词表只作个人学习研究，一定不要对外二次分发。
+
+顺带提几个词典日常体验上的小调整。普通话默认标音切成了更通用的**UntPhesoca宽式**，词典列表支持**常用置顶**和**单音节/语流双模式试听**，大体积个人词典和音典固定库统一迁进了**IndexedDB**，终于不用担心存两本方言词典就把\`localStorage\`撑爆了。
+
+---
+
+## 然后，我们把「发音探索」独立成了一个通用文献阅读器。
+
+平时读语音学论文、翻方言调查报告或者查维基词典，看到一串密密麻麻的国际音标，很多时候只能在脑子里空想它到底怎么念，或者一个个复制粘贴到合成器里。1.1.0把原本偏向知乎场景的探索页彻底通用化，做成了所有版本都能直接用的**发音探索**工作区。
+
+现在你可以直接把本地的**PDF**（内置\`pdf.js\`文本提取，专门做了IPA附加符号粘合，单次最多提200页）、**Word（\`.docx\`）**、**Excel（\`.xlsx\`，能自动识别里面的IPA列并分页浏览）**、**CSV/TSV**、**Markdown**、**HTML**或纯文本拖进左侧阅读区，也可以直接在顶栏检索中英文维基词典、中英文维基百科，或者读取公开HTTPS网页。
+
+文档进来以后，正文里的\`[IPA]\`会自动变成可点击的发音按钮（没识别到的词组，鼠标一划就能手动标成按钮，标错了随时撤销）。右侧常驻**声道动画和实时韵律微调面板**，点一下就能听发音、看舌位，不满意还能当场手绘F0曲线、拖长或缩短单个音素的时长、整体移调，或者顺手把两个容易听混的音钉进**A/B双音对比台**反复对听。
+
+---
+
+## 实时声道变声吃上了原生33维参数模型，顺带补了两项物理声学底座。
+
+声道重建页里的实时麦克风反演与变声，以前跑的还是老一代27维16 kHz管线。1.1.0把它整体迁到了**新一代33维声道与声门实时反演+24 kHz \`Tract2Vox-Lite V5\`滑动窗合成**，桌面引擎和浏览器端同步支持，而且直接接通了33维声门发声态实时调制（包含自定义预设的热重载）。
+
+底层声学分析和物理声道这块，我们还补上了**零重训的Fitch-Giedd双斜率VTLN**（分开缩放咽腔与口腔比例，比单一均匀缩放更贴合真实的男女及跨年龄声道解剖差异）和基于MRI规律的**3-DOF非均匀声道解剖**变形能力，同步校准了一批严式IPA构型。
+
+---
+
+## 最后，是一些用起来会顺手不少的工作流修补。
+
+- **声乐编曲台**：现在可以直接给音轨切换古汉语拟音、多地方言、韩语或个人词典并即时刷新音标。碰到词典没收录的生僻字，新增了**缺字汇总与同音字查补**，缺了哪些字、在第几处一目了然，直接查一个同音字就能一键补齐，再也不用因为歌里混进两三个冷门字卡住整轨编译。
+- **发声调音台与发音卡**：发声调音台加上了音频接力源选择，你可以自选把原始录音、声道重建合成、调音成品，或者双人混合里的任意一轨送到其他工作区继续折腾。发音卡进一步完善了浏览器端零后端MP4/GIF编码和上下文音源自动匹配。
+- **交互与桌面壳稳定性**：修掉了在录音准备弹窗里拖动波形选区、鼠标一不小心滑到遮罩上松手就把整个弹窗关掉的经典误触。Windows Tauri 2单文件桌面壳给后端子进程绑上了**Job Object（\`KILL_ON_JOB_CLOSE\`）**，哪怕桌面窗口异常退出，系统也会连带着把后台的Node和Python进程一起收干净，不会再留僵尸进程占端口。
+- **清理与官网同步**：顺手清掉了一大波历史死代码和冗余静态资源，项目官网也同步加上了基于内置调校工程的《诗经·隰有苌楚》上古拟音朗读演示。
+
+---
+
+## 照例，把目前的局限和还没做好的地方也摊开来说。
+
+做科研工具总不能只报喜不报忧（这也算是韶子写技术报告的老习惯了）。在Core 2.2的62项三代独立盲测指标里，**60项达标，有2项没有跨过预设门槛**，这里如实记一笔：
+
+1. **9条真人EGG VoQS闭环重合成的绝对谱距离**实测为\`16.77 dB\`，比预设容差多出\`0.26 dB\`。查下来主因是这一版整体输出响度比原录音高了\`+0.88 dB\`，把电平对齐之后看频谱包络误差其实是\`11.82 dB\`，反而略好于Core 1.0的\`11.85 dB\`。
+2. **留出15名JVS日语说话人词中\`/ɡ/\`的鼻浊音化（bidakuon）检出率**为\`0.5419\`，低于预设的\`0.60\`。不过这一版实现了零\`[ɣ / ɰ]\`误判，某种程度上也更如实反映了现代东京日语里词中\`/ɡ/\`和\`[ŋ]\`并存的真实分布。
+
+另外有几条物理与评估边界也和之前保持透明：整套声道与声门合成管线依然只覆盖**肺部呼气气流**（搭嘴音、内爆音等非肺部音段只是符号层面兼容，不具备对应腔室气流模拟）；少数非咝弱清擦音（\`[θ / x / h]\`）的帧级对齐后验仍然偏低；\`600–3200 Hz\`高音区与\`< 80 Hz\`极低嘎裂区属于基于探测包络的工程物理外推；此外全仓目前的验证均为客观声学与生理指标，还没有组织外部大规模人类主观MOS盲听众测。
+
+---
+
+好啦，1.1.0的主要改动就这些。项目官网在[https://www.phonetictoolbox.com/voxfigura/](https://www.phonetictoolbox.com/voxfigura/)，想零安装先试水可以直接进在线工作台[https://www.phonetictoolbox.com/voxfigura/app/](https://www.phonetictoolbox.com/voxfigura/app/)，源码与完整技术报告继续放在GitHub（[https://github.com/Nephelium/VoxFigura](https://github.com/Nephelium/VoxFigura)）。
+
+如果大家在试听古音、方言、韩语或者拿论文PDF丢进发音探索时撞上了什么奇怪的音标翻车案例，欢迎直接提Issue或者来交流群（QQ群\`698116028\`）甩给韶子，我们一条一条接着修2333。`;
+
+export const BUNDLED_RELEASE_NOTES: Readonly<Record<string, BundledReleaseNotes>> = {
+  '1.1.0': {
+    version: '1.1.0',
+    releasedAt: '2026-12-14',
+    title: 'VoxFigura v1.1.0更新说明',
+    markdown: V1_1_0_RELEASE_NOTES_MARKDOWN,
+  },
+};
+
+export function getBundledReleaseNotes(version: string = APP_VERSION): BundledReleaseNotes | null {
+  const normalized = String(version ?? '').trim().replace(/^v/i, '');
+  return BUNDLED_RELEASE_NOTES[normalized] ?? null;
+}
+
+export function formatChannelNotesMarkdown(channel: UpdateChannelInfo | null | undefined): string {
+  if (!channel) return '';
+  const md = channel.notes_markdown;
+  if (typeof md === 'string' && md.trim()) return md.trim();
+  const list = channel.notes;
+  if (!Array.isArray(list)) return '';
+  const cleaned = list.filter((x) => typeof x === 'string' && x.trim());
+  if (!cleaned.length) return '';
+  return cleaned
+    .map((line) => (/^\s*(?:#{1,6}\s|[-*+]\s|\d+[.)]\s|>)/.test(line) ? line : `- ${line}`))
+    .join('\n');
+}
+
+export function resolveUpdateModalNotesMarkdown(options: {
+  hasUpdate: boolean;
+  latestRelease: UpdateChannelInfo | null | undefined;
+  currentVersion?: string;
+}): string {
+  if (options.hasUpdate && options.latestRelease) {
+    return formatChannelNotesMarkdown(options.latestRelease);
+  }
+  const currentVersion = options.currentVersion ?? APP_VERSION;
+  const sameVersionRemote =
+    options.latestRelease?.version && compareSemver(options.latestRelease.version, currentVersion) === 0
+      ? options.latestRelease
+      : null;
+  if (sameVersionRemote?.notes_markdown && sameVersionRemote.notes_markdown.trim()) {
+    return sameVersionRemote.notes_markdown.trim();
+  }
+  const bundled = getBundledReleaseNotes(currentVersion);
+  if (bundled?.markdown.trim()) {
+    return bundled.markdown.trim();
+  }
+  if (sameVersionRemote) {
+    return formatChannelNotesMarkdown(sameVersionRemote);
+  }
+  return '';
+}
+
+export const webReleaseNotesModalOpen = ref(false);
+export const currentBundledReleaseNotes = computed<BundledReleaseNotes | null>(() =>
+  getBundledReleaseNotes(APP_VERSION),
+);
+
+function readSeenVersionFromStorage(): string {
+  if (typeof window === 'undefined') return '';
+  try {
+    return (window.localStorage.getItem(WEB_RELEASE_NOTES_SEEN_STORAGE_KEY) ?? '').trim();
+  } catch {
+    return '';
+  }
+}
+
+export function hasSeenWebReleaseNotes(version: string = APP_VERSION): boolean {
+  const seen = readSeenVersionFromStorage();
+  if (!seen) return false;
+  if (seen === version) return true;
+  return compareSemver(seen, version) >= 0;
+}
+
+export function markWebReleaseNotesSeen(version: string = APP_VERSION): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    window.localStorage.setItem(WEB_RELEASE_NOTES_SEEN_STORAGE_KEY, version);
+    return window.localStorage.getItem(WEB_RELEASE_NOTES_SEEN_STORAGE_KEY) === version;
+  } catch {
+    return false;
+  }
+}
+
+export function maybeAutoOpenWebReleaseNotes(options: {
+  isStaticWeb?: boolean;
+  version?: string;
+} = {}): boolean {
+  const isStatic = options.isStaticWeb ?? (typeof __APP_STATIC_WEB__ !== 'undefined' && __APP_STATIC_WEB__);
+  if (!isStatic) return false;
+  const version = options.version ?? APP_VERSION;
+  const notes = getBundledReleaseNotes(version);
+  if (!notes || webReleaseNotesModalOpen.value) return false;
+  if (hasSeenWebReleaseNotes(version)) return false;
+  if (!markWebReleaseNotesSeen(version)) return false;
+  webReleaseNotesModalOpen.value = true;
+  return true;
+}
+
+export function openWebReleaseNotesModal(): void {
+  if (!currentBundledReleaseNotes.value) return;
+  webReleaseNotesModalOpen.value = true;
+}
+
+export function closeWebReleaseNotesModal(): void {
+  webReleaseNotesModalOpen.value = false;
+}
+
+export function resetWebReleaseNotesStateForTests(): void {
+  webReleaseNotesModalOpen.value = false;
+}

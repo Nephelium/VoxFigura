@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import {
   assertSafeXmlContent,
   decodeTextWithFallback,
+  detectCandidateIpaColumns,
   detectIpaColumns,
   isOle2Binary,
   markdownToSafeHtml,
@@ -11,7 +12,13 @@ import {
   parseXlsxBytes,
 } from '@/components/explore/document-importers';
 import { isDirectMarkIpa, normalizeSourceIpa, validIpa } from '@/components/explore/explore-content';
-import { buildCuratedExploreDocuments } from '@/components/explore/curated-showcase';
+import {
+  buildCuratedExploreDocuments,
+  CURATED_NARROW_IPA_DEMO_ID,
+  CURATED_TOUR_FRENCH_IPA,
+  CURATED_TOUR_VOQS_IPA,
+  CURATED_WORLD_LANGUAGES_DEMO_ID,
+} from '@/components/explore/curated-showcase';
 import { buildSourcePronunciation } from '@/components/explore/source-pronunciation';
 import {
   applyFreehandF0Stroke,
@@ -185,6 +192,33 @@ describe('Phonetic Explore multi-format importers & security guards', () => {
         expect(validIpa(token), `curated doc ${doc.id} token [${token}]`).toBe(true);
       }
     }
+
+    // Tour local examples exist in curated docs 1 and 4 and validate cleanly
+    const doc1 = curatedDocs.find((d) => d.id === CURATED_NARROW_IPA_DEMO_ID);
+    const doc4 = curatedDocs.find((d) => d.id === CURATED_WORLD_LANGUAGES_DEMO_ID);
+    expect(doc1?.plainText).toContain(`[${CURATED_TOUR_VOQS_IPA}]`);
+    expect(doc4?.plainText).toContain(`[${CURATED_TOUR_FRENCH_IPA}]`);
+    expect(validIpa(CURATED_TOUR_VOQS_IPA)).toBe(true);
+    expect(validIpa(CURATED_TOUR_FRENCH_IPA)).toBe(true);
+
+    // Candidate IPA column toggle appears only on relevant columns, not word/language/note columns
+    const tableDoc = curatedDocs.find((d) => d.id === 'curated:historical-dialect-table');
+    const sheet = tableDoc?.sheets?.[0];
+    expect(sheet).toBeDefined();
+    expect(detectCandidateIpaColumns(sheet!.headers, sheet!.rows, sheet!.ipaColumnIndices)).toEqual([2]);
+
+    expect(
+      detectCandidateIpaColumns(
+        ['Word', 'Col2', 'Col3', 'Note'],
+        [
+          ['swan', '中文说明', 'pa', 'note'],
+          ['help', '解释二', 'ma', 'desc'],
+          ['cat', '注释三', 'ta', 'info'],
+          ['dog', '备注四', 'ka', 'text'],
+        ],
+        [],
+      ),
+    ).toEqual([2]);
   });
 
   it('enforces public HTTPS URL checks & SSRF IP guards cleanly', () => {

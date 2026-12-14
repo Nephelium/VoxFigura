@@ -32,7 +32,9 @@ if str(ENGINE_DIR) not in sys.path:
 if str(REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(REPO_ROOT))
 
-from dense_channel import DenseEngineManager  # noqa: E402
+from dense_channel import DenseEngineManager, dp  # noqa: E402
+from keyframe_lite import apply_annotation_trajectory  # noqa: E402
+from m27_bridge import M27Bridge  # noqa: E402
 
 
 def _interp_tract_keyframes(keyframes: List[tuple[float, np.ndarray]], n_frames: int, step_hz: int = 200) -> List[List[float]]:
@@ -93,6 +95,143 @@ def _save_case(manager: DenseEngineManager, case_id: str, title: str, payload: D
         "wav_url": res["wav_url"],
         "json_url": f"/prewarm/{case_id}.json",
     }
+
+
+def _build_neural_geometry_frames(
+    manager: DenseEngineManager,
+    pred_payload: Dict[str, Any],
+    m27_50hz_pa: List[List[float]],
+) -> List[Dict[str, Any]]:
+    """Compute exact VTL 2.4 contours, areas, and transfer functions at 50 Hz over neural articulation frames."""
+    step_hz = int(pred_payload.get("step_hz", 200))
+    factor = max(1, step_hz // 50)
+    tract_frames_200 = pred_payload["tract_frames"]
+    n_50 = len(m27_50hz_pa)
+    geometry_frames: List[Dict[str, Any]] = []
+    with manager.lease("JD2") as eng:
+        for k in range(n_50):
+            i200 = min(len(tract_frames_200) - 1, k * factor + factor // 2)
+            p_vec = eng.validated(tract_frames_200[i200])
+            tube = eng.prepare_tube(p_vec, 1.0, 0.0, None, None)
+            with eng.geometry_lock:
+                contours = eng._current_contours()
+                _, _, nasal_port = eng._current_nasal()
+                mag = np.empty(4096)
+                phase = np.empty(4096)
+                eng.geom.p2_transfer(4096, dp(mag), dp(phase))
+            freq, db, resonances = eng._transfer_peaks(mag)
+            keep = freq <= 5000.0
+            areas = tube["areas"]
+            lengths = tube["lengths"]
+            row50 = m27_50hz_pa[k]
+            geometry_frames.append(
+                {
+                    "t_s": round(k / 50.0, 4),
+                    "params": p_vec.round(5).tolist(),
+                    "contours": contours,
+                    "tube_areas": areas.round(5).tolist(),
+                    "tube_lengths": lengths.round(5).tolist(),
+                    "oral_min_area_cm2": round(float(areas[16:].min()), 5),
+                    "nasal_area_cm2": round(max(0.0001, float(nasal_port[1])), 5),
+                    "resonances_hz": [float(r) for r in resonances[:3]],
+                    "frequency_hz": freq[keep][::4].round(1).tolist(),
+                    "transfer_db": db[keep][::4].round(2).tolist(),
+                    "f0_hz": round(float(row50[17]), 2),
+                    "pressure_pa": round(float(row50[18]), 2),
+                    "glottis": [round(float(v), 5) for v in row50[19:27]],
+                }
+            )
+    return geometry_frames
+
+
+def _save_neural_case(
+    manager: DenseEngineManager,
+    bridge: M27Bridge,
+    case_id: str,
+    title: str,
+    payload: Dict[str, Any],
+) -> Dict[str, Any]:
+    pred_payload, predicted_rows, _articulation = apply_annotation_trajectory(payload)
+    res = bridge.synthesize_dense_neural(pred_payload, predicted_rows)
+    if not res.get("ok") or not res.get("wav_base64") or not res.get("m27_control_50hz_pa"):
+        raise RuntimeError(f"Neural prewarm case {case_id} failed: {res}")
+
+    wav_bytes = base64.b64decode(res["wav_base64"])
+    ffmpeg = shutil.which(os.environ.get("VOCALCUT_FFMPEG", "ffmpeg"))
+    if ffmpeg is None:
+        raise RuntimeError("FFmpeg with libmp3lame is needed to regenerate prewarm audio")
+    from scripts.portable.encode_references import encode_mp3
+
+    wav_path = SOURCE_AUDIO_DIR / f"{case_id}.wav"
+    SOURCE_AUDIO_DIR.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".encode-", dir=SOURCE_AUDIO_DIR) as directory:
+        source = Path(directory) / wav_path.name
+        source.write_bytes(wav_bytes)
+        encoded = source.with_suffix(".mp3")
+        encode_mp3(source, encoded, Path(ffmpeg))
+        source.replace(wav_path)
+        encoded.replace(PREWARM_DIR / encoded.name)
+
+    geometry_frames = _build_neural_geometry_frames(manager, pred_payload, res["m27_control_50hz_pa"])
+    dur_s = round(float(res["duration_s"]), 4)
+    json_payload = {
+        "ok": True,
+        "speaker": "JD2",
+        "sample_rate_hz": 48000,
+        "num_frames": len(pred_payload["f0_hz"]),
+        "duration_s": dur_s,
+        "geometry_frames": geometry_frames,
+        "source_badge": "IPA2Tract-Lite + Tract2Vox-Lite",
+        "interpolation_note": "逐帧神经声道轨迹",
+        "case_id": case_id,
+        "title": title,
+        "wav_url": f"/prewarm/{case_id}.mp3",
+    }
+    json_path = PREWARM_DIR / f"{case_id}.json"
+    json_path.write_text(json.dumps(json_payload, ensure_ascii=False), encoding="utf-8")
+    return {
+        "case_id": case_id,
+        "title": title,
+        "speaker": "JD2",
+        "duration_s": dur_s,
+        "wav_url": f"/prewarm/{case_id}.mp3",
+        "json_url": f"/prewarm/{case_id}.json",
+    }
+
+
+def main_neural_plans(plans_path: Path) -> None:
+    PREWARM_DIR.mkdir(parents=True, exist_ok=True)
+    plans = json.loads(plans_path.read_text(encoding="utf-8"))
+    if not isinstance(plans, list) or not plans:
+        raise RuntimeError(f"Expected non-empty plan list in {plans_path}")
+
+    manager = DenseEngineManager()
+    bridge = M27Bridge(manager)
+    updated_by_id: Dict[str, Dict[str, Any]] = {}
+    for item in plans:
+        cid = str(item["case_id"])
+        title = str(item["title"])
+        entry = _save_neural_case(manager, bridge, cid, title, item["payload"])
+        updated_by_id[cid] = entry
+        print(f"Generated neural prewarm {cid}: dur={entry['duration_s']}s", flush=True)
+
+    index_path = PREWARM_DIR / "index.json"
+    index_data = json.loads(index_path.read_text(encoding="utf-8")) if index_path.is_file() else {"schema": "vocalcut/prewarm-index", "version": 1, "cases": []}
+    cases_list = list(index_data.get("cases") or [])
+    seen = set()
+    new_cases: List[Dict[str, Any]] = []
+    for entry in cases_list:
+        cid = entry.get("case_id")
+        if cid in updated_by_id:
+            new_cases.append(updated_by_id[cid])
+            seen.add(cid)
+        else:
+            new_cases.append(entry)
+    for cid, entry in updated_by_id.items():
+        if cid not in seen:
+            new_cases.append(entry)
+    index_data["cases"] = new_cases
+    index_path.write_text(json.dumps(index_data, ensure_ascii=False, indent=2), encoding="utf-8")
 
 
 def main(glottis_only: bool = False) -> None:
@@ -388,4 +527,10 @@ def main(glottis_only: bool = False) -> None:
 
 
 if __name__ == "__main__":
-    main(glottis_only="--glottis-only" in sys.argv[1:])
+    if "--neural-plans" in sys.argv[1:]:
+        idx = sys.argv.index("--neural-plans")
+        if idx + 1 >= len(sys.argv):
+            raise SystemExit("Usage: generate_prewarm.py --neural-plans <json_path>")
+        main_neural_plans(Path(sys.argv[idx + 1]))
+    else:
+        main(glottis_only="--glottis-only" in sys.argv[1:])

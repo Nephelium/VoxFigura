@@ -2,7 +2,7 @@ import { ref, shallowRef } from 'vue';
 import type { StageAudioTrack } from '@/components/studio/nle-timeline';
 import type { Instrument } from '@/components/studio/instrument-voices';
 import type { InstrumentRegion } from '@/components/studio/arranger-audio';
-import type { Clip, F0PinSegment, PhonationAnchor, TextGridDocument } from '@vocalcut/core';
+import { SAMPLE_RATE_HZ, type Clip, type F0PinSegment, type PhonationAnchor, type TextGridDocument } from '@vocalcut/core';
 import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
 import type { LexiconLang, UserLexiconEntry } from './user-lexicon';
 import type { ManagedDictionaryKind } from './dictionary-registry';
@@ -173,6 +173,46 @@ export function takeWorkspaceAudio(target: AudioDestination) {
   const data = pending.get(target) ?? null;
   pending.delete(target);
   return data;
+}
+
+export function buildClipTextGridForHandoff(clip: Clip, durationSmp: number): TextGridDocument | undefined {
+  if (!clip.syllable_order.length) return undefined;
+  const clipStart = clip.start_smp ?? 0;
+  const xmax = Math.max(0.02, Math.max(durationSmp, clip.end_smp - clipStart) / SAMPLE_RATE_HZ);
+  const toSec = (smp: number) => Math.max(0, Math.min(xmax, (smp - clipStart) / SAMPLE_RATE_HZ));
+  const buildIntervals = (spans: Array<{ xmin: number; xmax: number; text: string }>) => {
+    const out: Array<{ xmin: number; xmax: number; text: string }> = [];
+    let cursor = 0;
+    for (const sp of spans) {
+      const a = Math.max(cursor, sp.xmin);
+      const b = Math.max(a, sp.xmax);
+      if (a > cursor + 1e-5) out.push({ xmin: cursor, xmax: a, text: '' });
+      if (b > a + 1e-5) {
+        out.push({ xmin: a, xmax: b, text: sp.text });
+        cursor = b;
+      }
+    }
+    if (xmax > cursor + 1e-5) out.push({ xmin: cursor, xmax, text: '' });
+    return out;
+  };
+  const sylSpans: Array<{ xmin: number; xmax: number; text: string }> = [];
+  const phoneSpans: Array<{ xmin: number; xmax: number; text: string }> = [];
+  for (const sid of clip.syllable_order) {
+    const syl = clip.syllables[sid];
+    if (!syl) continue;
+    sylSpans.push({ xmin: toSec(syl.start_smp), xmax: toSec(syl.end_smp), text: syl.text || syl.ipa.join('') });
+    for (const seg of syl.segments) {
+      phoneSpans.push({ xmin: toSec(seg.start_smp), xmax: toSec(seg.end_smp), text: seg.ipa === 'sil' ? '' : seg.ipa });
+    }
+  }
+  return {
+    xmin: 0,
+    xmax,
+    tiers: [
+      { kind: 'IntervalTier', name: 'syllables', xmin: 0, xmax, intervals: buildIntervals(sylSpans) },
+      { kind: 'IntervalTier', name: 'phones', xmin: 0, xmax, intervals: buildIntervals(phoneSpans) },
+    ],
+  };
 }
 
 export function audioBufferFile(buffer: AudioBuffer, name: string): File {

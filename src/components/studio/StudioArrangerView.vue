@@ -149,7 +149,10 @@ import { HISTORICAL_CHINESE_SCHEMES, LYRICS_LANGUAGE_OPTIONS } from '@vocalcut/g
 import {
   BUILTIN_KOREAN_ID,
   DEFAULT_HISTORICAL_CHINESE_ID,
+  isBookCompatibleWithLanguage,
   isDictionarySuperseded,
+  listAllPinnedDictionaries,
+  mandarinStandardFromDictionaryId,
   routedLanguageDictionaryId,
 } from '@/data/dictionary-registry';
 import { DEFAULT_TRACT_EXTRAS, useWorkbenchStore, type PlayAudioOptions } from '@/stores/workbench';
@@ -160,6 +163,7 @@ import {
   arrangerStageTarget,
   arrangerStageOrigin,
   audioBufferFile,
+  openPronunciationDictionaryManager,
   sendWorkspaceAudio,
   takeWorkspaceAudio,
   type AudioDestination,
@@ -171,7 +175,10 @@ import {
   activeUserEntryCount,
   activeUserLexiconBook,
   dictionaryPrefs,
+  isPersonalOverrideBook,
+  isStandaloneHistoricalBook,
   lookupUserLexiconReading,
+  personalOverrideBooks,
   saveSyllableToUserLexicon,
   updateDictionaryPrefs,
   userLexiconBookEntryCount,
@@ -1155,6 +1162,33 @@ function effectivePartDictionaryId(part?: Pick<VoiceDraft, 'dictionaryId'>): str
 const activeDictionaryId = computed(() => effectivePartDictionaryId(active.value));
 const arrangerDictionaryOptions = computed(() => buildArrangerDictionaryOptions());
 const arrangerDialectOptions = computed(() => buildArrangerDialectOptions());
+const pinnedQuickDictionaries = computed(() =>
+  listAllPinnedDictionaries().map((info) => ({
+    id: mandarinStandardFromDictionaryId(info.id) ?? info.id,
+    name: info.name,
+  })),
+);
+const personalOverrideBookOptions = computed(() =>
+  personalOverrideBooks.value.map((book) => ({
+    value: book.id,
+    label: `${book.name} (${userLexiconBookEntryCount(book)})`,
+  })),
+);
+const ltcDictionaryOptions = computed(() => [
+  ...HISTORICAL_CHINESE_SCHEMES
+    .filter((s) => !isDictionarySuperseded(s.dictId))
+    .map((s) => ({ value: s.dictId, label: s.name, keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}` })),
+  ...userLexiconBooks.value
+    .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
+    .map((book) => ({ value: book.id, label: `外挂 / 古音 · ${book.name}` })),
+]);
+const missingSaveTargetBookName = computed(() => {
+  const ctx = resolveRowLexiconContext({ language: selectedMissingRow.value?.language }, activeDictionaryId.value);
+  if (ctx.bookId) {
+    return userLexiconBooks.value.find((b) => b.id === ctx.bookId)?.name ?? activeUserLexiconBook.value.name;
+  }
+  return activeUserLexiconBook.value.name;
+});
 const selectedDialectDictionaryId = computed(() => {
   if (isDialectArrangerDictionary(activeDictionaryId.value)) {
     return activeDictionaryId.value;
@@ -1176,7 +1210,9 @@ const enDictionarySelectValue = computed(() => {
 const enDictionaryOptions = computed(() => [
   { value: 'english:personal', label: 'CMUdict + 个人词典优先' },
   { value: 'english:only', label: '仅 CMUdict 标准词典' },
-  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  ...userLexiconBooks.value
+    .filter((b) => isBookCompatibleWithLanguage(b, 'en'))
+    .map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 
 const jaDictionarySelectValue = computed(() => {
@@ -1190,7 +1226,9 @@ const jaDictionaryOptions = computed(() => [
   { value: 'japanese:only', label: '仅 MFA 词典' },
   { value: 'kana:personal', label: '标准假名 + 个人词典优先' },
   { value: 'kana:only', label: '仅标准假名' },
-  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+  ...userLexiconBooks.value
+    .filter((b) => isBookCompatibleWithLanguage(b, 'ja'))
+    .map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 
 function buildPartDictionaryKey(
@@ -1401,10 +1439,13 @@ function syncDictionaryPrefsForSelection(dictId: string): void {
   } else if (resolved.kind === 'korean') {
     updateDictionaryPrefs({ koDictionaryId: BUILTIN_KOREAN_ID });
   } else if (resolved.kind === 'personal' && resolved.personalBook) {
-    updateDictionaryPrefs({
-      activeBookId: resolved.personalBook.id,
-      ...(isDialectArrangerDictionary(resolved.id) ? { dialectPackId: resolved.id } : {}),
-    });
+    if (isPersonalOverrideBook(resolved.personalBook)) {
+      updateDictionaryPrefs({ activeBookId: resolved.personalBook.id });
+    } else if (isStandaloneHistoricalBook(resolved.personalBook)) {
+      updateDictionaryPrefs({ ltcDictionaryId: resolved.personalBook.id });
+    } else if (isDialectArrangerDictionary(resolved.id)) {
+      updateDictionaryPrefs({ dialectPackId: resolved.id });
+    }
   }
 }
 
@@ -1503,7 +1544,7 @@ function onDialectDictionaryPrefChange(val: string): void {
 
 function onActiveBookPrefChange(val: string): void {
   const currentResolved = resolveArrangerDictionary(activeDictionaryId.value);
-  if (currentResolved.kind === 'personal') {
+  if (currentResolved.kind === 'personal' && isPersonalOverrideBook(currentResolved.personalBook)) {
     onStandardChange(val);
     return;
   }
@@ -3280,6 +3321,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         part.interludeInstrument = 'piano';
         part.gain = song.vocalGain ?? 1;
         if (song.speakerReferenceId !== undefined) part.speakerReferenceId = song.speakerReferenceId;
+        else delete part.speakerReferenceId;
         if (song.dampingRate !== undefined) part.dampingRate = song.dampingRate;
         const fmt = formatEventsAsNotation(part.events, part.rows, nextTonic, nextBpm, song.notation, leadingSmp, beatMap);
         part.scoreEditor = fmt.full;
@@ -3362,6 +3404,7 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
         part.interludeInstrument = parsedAccompaniments.length > 0 ? 'piano' : (song.interludeInstrument ?? 'piano');
         part.gain = song.vocalGain ?? 1;
         if (song.speakerReferenceId !== undefined) part.speakerReferenceId = song.speakerReferenceId;
+        else delete part.speakerReferenceId;
         if (song.dampingRate !== undefined) part.dampingRate = song.dampingRate;
         part.scoreEditor = song.score;
         part.appliedScoreEditor = song.score;
@@ -6463,7 +6506,7 @@ onBeforeUnmount(() => {
                 class="btn xs dict-trigger"
                 :class="{ active: dictMenuOpen }"
                 :aria-expanded="dictMenuOpen"
-                :title="`当前词典：${dictionaryFullName}（点击切换任意词典与多语种偏好）`"
+                :title="dictMenuOpen ? undefined : `当前词典：${dictionaryFullName}（点击切换任意词典与多语种偏好）`"
                 @click="toggleDictMenu"
               >
                 <IconSvg name="book" :size="12" />
@@ -6891,7 +6934,7 @@ onBeforeUnmount(() => {
             :class="{ active: rollMoreOpen }"
             :aria-expanded="rollMoreOpen"
             aria-haspopup="dialog"
-            title="展开网格吸附、参考轨、辅音抢拍与送气擦音下限设置"
+            title="展开网格吸附、参考轨、辅音抢拍与送气音/擦音设置"
             @click="toggleRollMore"
           >
             <IconSvg name="sliders" :size="12" />
@@ -7562,9 +7605,33 @@ onBeforeUnmount(() => {
       >
         <div class="dict-pop-head">
           <strong>多语种词典设置</strong>
-          <button type="button" class="btn xs icon-only" aria-label="关闭词典设置" @click="dictMenuOpen = false">
-            <IconSvg name="close" :size="11" />
-          </button>
+          <div class="dict-pop-actions">
+            <button
+              type="button"
+              class="btn xs"
+              title="前往发音词典管理页编辑词条与固定常用"
+              @click="dictMenuOpen = false; openPronunciationDictionaryManager(activeDictionaryId)"
+            >
+              <IconSvg name="external-link" :size="11" />
+              <span>词典管理</span>
+            </button>
+            <button type="button" class="btn xs icon-only" aria-label="关闭词典设置" @click="dictMenuOpen = false">
+              <IconSvg name="close" :size="11" />
+            </button>
+          </div>
+        </div>
+        <div v-if="pinnedQuickDictionaries.length" class="dict-pinned-sec">
+          <span class="dict-pinned-label">常用 / 已固定（点选切换当前轨）</span>
+          <div class="dict-pinned-chips">
+            <button
+              v-for="item in pinnedQuickDictionaries"
+              :key="item.id"
+              type="button"
+              class="btn xs"
+              :class="{ active: activeDictionaryId === item.id }"
+              @click="onStandardChange(item.id)"
+            >{{ item.name }}</button>
+          </div>
         </div>
         <label class="dict-field">
           <span>当前轨词典（可选任意词典）</span>
@@ -7626,10 +7693,7 @@ onBeforeUnmount(() => {
             searchable
             search-placeholder="搜索上古/中古拟音（如 nulll）..."
             aria-label="古汉语拟音词典"
-            :options="[
-              ...HISTORICAL_CHINESE_SCHEMES.filter((s) => !isDictionarySuperseded(s.dictId)).map((s) => ({ value: s.dictId, label: s.name, keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}` })),
-              ...userLexiconBooks.map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
-            ]"
+            :options="ltcDictionaryOptions"
             @update:model-value="onLtcDictionaryPrefChange(String($event))"
           />
         </label>
@@ -7670,7 +7734,7 @@ onBeforeUnmount(() => {
             class="dict-select"
             size="sm"
             aria-label="当前个人词典本"
-            :options="userLexiconBooks.map((book) => ({ value: book.id, label: `${book.name} (${userLexiconBookEntryCount(book)})` }))"
+            :options="personalOverrideBookOptions"
             @update:model-value="onActiveBookPrefChange(String($event))"
           />
         </label>
@@ -8073,7 +8137,7 @@ onBeforeUnmount(() => {
                 </label>
                 <label class="dict-check">
                   <input v-model="missingSaveToLexicon" type="checkbox" />
-                  <span>同时存入个人词典以便后续复用</span>
+                  <span>同时存入「{{ missingSaveTargetBookName }}」以便后续复用</span>
                 </label>
               </div>
             </div>
@@ -8658,7 +8722,7 @@ onBeforeUnmount(() => {
   gap: 4px;
   flex: none;
 }
-.consonant-floor-select { width: 112px; flex: none; }
+.consonant-floor-select { min-width: 158px; flex: none; }
 .consonant-floor-inp {
   width: 48px;
   height: var(--control-height-xs);
@@ -9041,6 +9105,26 @@ onBeforeUnmount(() => {
   padding-bottom: 5px;
   border-bottom: 1px solid var(--border);
 }
+.dict-pop-actions {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.dict-pinned-sec {
+  display: grid;
+  gap: 5px;
+  padding-bottom: 6px;
+  border-bottom: 1px dashed var(--border);
+}
+.dict-pinned-label {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+.dict-pinned-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
 .dict-field {
   display: grid;
   gap: 4px;
@@ -9070,7 +9154,10 @@ onBeforeUnmount(() => {
 }
 
 .midi-modal-card {
-  width: min(560px, calc(100vw - 32px));
+  width: min(580px, calc(100vw - 32px));
+  padding: 18px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: grid;
   gap: 12px;
 }
@@ -9141,7 +9228,7 @@ onBeforeUnmount(() => {
   display: flex;
   justify-content: flex-end;
   gap: 8px;
-  padding-top: 4px;
+  padding-top: 12px;
   border-top: 1px solid var(--border);
 }
 .singing-lang-grid {
@@ -9150,9 +9237,12 @@ onBeforeUnmount(() => {
   gap: 10px;
 }
 .batch-fill-card {
-  width: min(640px, calc(100vw - 32px));
+  width: min(660px, calc(100vw - 32px));
+  padding: 18px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 .batch-fill-controls {
   display: grid;
@@ -9183,9 +9273,12 @@ onBeforeUnmount(() => {
   border-radius: var(--r-ctrl);
 }
 .missing-ipa-modal-card {
-  width: min(580px, calc(100vw - 32px));
+  width: min(620px, calc(100vw - 32px));
+  padding: 18px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: grid;
-  gap: 10px;
+  gap: 12px;
 }
 .missing-char-chips {
   display: flex;
@@ -9193,7 +9286,7 @@ onBeforeUnmount(() => {
   gap: 6px;
   max-height: 92px;
   overflow-y: auto;
-  padding: 6px;
+  padding: 8px;
   border: 1px solid var(--border);
   border-radius: var(--r-ctrl);
   background: color-mix(in srgb, var(--sidebar) 40%, var(--panel));
@@ -9203,14 +9296,14 @@ onBeforeUnmount(() => {
 }
 .missing-ipa-body {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 .missing-target-head {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding: 6px 8px;
+  padding: 8px 10px;
   border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
   border-radius: var(--r-ctrl);
   background: color-mix(in srgb, var(--warning) 10%, var(--panel));
@@ -9236,7 +9329,7 @@ onBeforeUnmount(() => {
 }
 .missing-method-grid {
   display: grid;
-  gap: 8px;
+  gap: 10px;
 }
 .missing-input-row {
   display: grid;

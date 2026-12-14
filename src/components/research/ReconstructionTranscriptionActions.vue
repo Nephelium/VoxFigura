@@ -257,7 +257,10 @@ function runAfterReady() {
   gap: 6px;
 }
 .asr-modal-card {
-  width: min(480px, calc(100vw - 32px));
+  width: min(500px, calc(100vw - 32px));
+  padding: 18px 20px;
+  overflow-y: auto;
+  scrollbar-width: thin;
   display: grid;
   gap: 14px;
 }

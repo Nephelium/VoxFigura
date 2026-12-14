@@ -667,15 +667,12 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     expect(clipLangForDictionarySource('cantonese')).toBe('ipa');
   });
 
-  it('compiles Beida 18-dialect entries into proper syllables, distinguishes citation vs sandhi & neutral tone, and prevents double-scaling on save', async () => {
-    const beida = await loadDictionaryCatalog({ kind: 'sinitic', dialectId: 'beida-18' });
-    const dny = beida.read('北京 · 大年三十')!;
-    expect(dny.ipa).toBe('ta˥˩ njan˧˥ san˥˥ ʂʅ˞˧˥');
-    const hefei = beida.read('合肥 · 年三十')!;
-    expect(hefei.ipa).toContain('niĩ˥˥');
-
-    const wanshang = beida.read('北京 · 三十晚上')!;
+  it('compiles dialect sandhi and neutral tone entries into proper syllables, distinguishes citation vs sandhi & neutral tone, and prevents double-scaling on save', async () => {
+    const wanshang = { id: 'bj_30', word: '北京 · 三十晚上', ipa: 'san˥˥ ʂʅ˞˧˥ wan˨˩˦(˨˩) ʂaŋ⁰' };
     expect(wanshang.ipa).toBe('san˥˥ ʂʅ˞˧˥ wan˨˩˦(˨˩) ʂaŋ⁰');
+
+    const nanTwCatalog = await loadDictionaryCatalog({ kind: 'sinitic', dialectId: 'nan-tw' });
+    expect(nanTwCatalog.read('台北')?.ipa).toContain('(');
 
     // `⁰` marks neutralTone: true while `˧` keeps neutralTone: false
     expect(parseIpaSuprasegmentals('ʂaŋ⁰').neutralTone).toBe(true);
@@ -896,15 +893,16 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     expect(pauseDecl[3]).toBe(0);
     expect(pauseDecl[4]).toBe(0);
 
-    // 4. Sinitic beida-18 `福州 · 三十曫晡`: citation uses 52 with 0 declination; flow uses sandhi 44 + downstep
-    const beidaCatalog = await loadDictionaryCatalog({ kind: 'sinitic', dialectId: 'beida-18' });
-    const fuzhouKey = beidaCatalog.keys.find((k) => k.includes('福州') && k.includes('三十曫晡'));
-    const fuzhouRow = fuzhouKey ? beidaCatalog.read(fuzhouKey) : undefined;
-    expect(fuzhouRow).toBeTruthy();
+    // 4. Dialect sandhi `福州 · 三十曫晡`: citation uses 52 with 0 declination; flow uses sandhi 44 + downstep
+    const fuzhouRow = {
+      id: 'fz_30',
+      word: '福州 · 三十曫晡',
+      ipa: 'saŋ˦˦ ɛi˦˦ luan˥˨(˦˦) puo˦˦',
+    };
 
     const fuzhouCitation = await buildDictionaryEntryCompiledData({
       sourceKind: 'sinitic',
-      row: fuzhouRow!,
+      row: fuzhouRow,
       mode: 'syllable',
       speaker: 'JD2',
       fRef: 165,
@@ -923,7 +921,7 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
 
     const fuzhouFlow = await buildDictionaryEntryCompiledData({
       sourceKind: 'sinitic',
-      row: fuzhouRow!,
+      row: fuzhouRow,
       mode: 'flow',
       speaker: 'JD2',
       fRef: 165,

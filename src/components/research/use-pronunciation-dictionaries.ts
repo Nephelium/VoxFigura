@@ -47,6 +47,8 @@ import {
   hasDefaultDictionaryAliases,
   historicalSchemeFromDictionaryId,
   isBuiltinDictionaryPinned,
+  isDictionaryPinned,
+  listAllPinnedDictionaries,
   mandarinStandardFromDictionaryId,
   normalizeBracketAlias,
   pinnedBuiltinDictIds,
@@ -55,11 +57,12 @@ import {
   removeDictionaryAlias,
   resetDictionaryCustomAliases,
   resetLanguageRouteAliases,
+  resolveLegacyDictionaryId,
   routedLanguagesForDictionary,
   setLanguageRouteAliases,
   siniticDialectFromDictionaryId,
   supersededBuiltinDictIds,
-  togglePinnedBuiltinDictionary,
+  togglePinnedDictionary,
   type RoutedLanguageId,
 } from '@/data/dictionary-registry';
 import {
@@ -85,6 +88,11 @@ import {
   type McpDictReading,
   type McpDictStatus,
 } from '@/data/mcpdict-client';
+import {
+  loadRemoteMcpIndex,
+  lookupRemoteMcpDialectChar,
+  queryRemoteMcpCatalog,
+} from '@/data/mcpdict-remote';
 import { hasSavedProsodyState } from '@/data/lexicon-prosody';
 import {
   builtInDialectProfile, builtInReadingScope, dialectDraftKey, dictionaryIpaUnits, effectiveBuiltinRow, ipaUnitKey,
@@ -94,8 +102,11 @@ import {
 import {
   activeUserLexiconBook, createUserLexiconBook, deleteUserLexiconBook, detectWordLanguage, dictionaryPrefs,
   ensureUserLexiconBookLoaded, exportUserLexiconJson, importUserLexiconBook, importUserLexiconJson,
-  isUserLexiconBookLoaded, removeUserLexiconEntry, renameUserLexiconBook, setUiSelectedLexiconBookId,
-  updateDictionaryPrefs, updateUserLexiconBookRules, userLexiconBooks, userLexiconEntryKey, writeUserLexiconEntries,
+  isCustomOcRuleBook, isMcpDictBook, isMcpHistoricalBook, isPersonalOverrideBook, isPinnedMcpDictBook,
+  isStandaloneDialectBook, isStandaloneHistoricalBook,
+  isUserLexiconBookLoaded, personalOverrideBooks, removeUserLexiconEntry, renameUserLexiconBook,
+  setUiSelectedLexiconBookId, updateDictionaryPrefs, updateUserLexiconBookRules, userLexiconBooks,
+  userLexiconEntryKey, writeUserLexiconEntries,
   type LexiconLang, type UserLexiconEntry,
 } from '@/data/user-lexicon';
 import {
@@ -119,6 +130,8 @@ interface DictionarySource {
   kind: 'personal' | 'dialect' | 'preset' | 'mcpdict' | BuiltinDictionary['kind'];
   builtin?: BuiltinDictionary;
   keywords?: string;
+  roleBadge?: string;
+  isMcpPinned?: boolean;
 }
 
 export const MCPDICT_HUB_ID = 'mcpdict:hub';
@@ -141,8 +154,14 @@ const DEFAULT_DICTIONARY_ID = 'mandarin:UntPhesoca宽';
 const selectedKey = 'vocalcut.pronunciation.active';
 const pageSize = 32;
 const initialSource = () => {
-  try { return localStorage.getItem(selectedKey) ?? localStorage.getItem('vocalcut.dialect.active'); }
-  catch { return null; }
+  try {
+    const raw = localStorage.getItem(selectedKey) ?? localStorage.getItem('vocalcut.dialect.active');
+    if (!raw) return null;
+    if (raw === 'yue') return BUILTIN_FULL_CANTONESE_ID;
+    return resolveLegacyDictionaryId(raw) ?? raw;
+  } catch {
+    return null;
+  }
 };
 const builtinSources: DictionarySource[] = [
   ...mandarinDictionaryOptions.map(({ value, label }): DictionarySource => ({
@@ -201,7 +220,6 @@ export function usePronunciationDictionaries() {
 
   const allDialectGroupSources = computed<DictionarySource[]>(() => [
     ...savedDialects.value.map(pack => ({ id: pack.id, name: pack.name, kind: 'dialect' as const })),
-    { id: 'yue', name: DIALECT_PACKS.yue.name, kind: 'preset' as const, keywords: '粤语 广州话' },
     ...(readDialectDraft('new').tones?.length ? [{ id: 'new', name: '旧版方言草稿', kind: 'preset' as const }] : []),
   ]);
 
@@ -234,6 +252,59 @@ export function usePronunciationDictionaries() {
     ].filter((item) => sup.has(item.id));
   });
 
+  function personalRoleBadge(b: (typeof userLexiconBooks.value)[number]): string | undefined {
+    if (isPinnedMcpDictBook(b)) return '音典固定';
+    if (isCustomOcRuleBook(b)) return '上古规则';
+    if (isMcpHistoricalBook(b) || b.baseDictionaryId === 'external:ltc') return '外挂古音';
+    if (isMcpDictBook(b) || b.baseDictionaryId === 'external:sinitic') return '外挂方言';
+    return undefined;
+  }
+
+  function mapManagedToSource(info: ReturnType<typeof listAllPinnedDictionaries>[number]): DictionarySource {
+    if (info.kind === 'personal') {
+      const b = userLexiconBooks.value.find((item) => item.id === info.id);
+      const isMcp = isPinnedMcpDictBook(b);
+      return {
+        id: info.id,
+        name: info.name,
+        kind: 'personal',
+        builtin: b?.baseDictionaryId ? allBuiltinSources.find((s) => s.id === b.baseDictionaryId)?.builtin : undefined,
+        keywords: info.keywords,
+        isMcpPinned: isMcp,
+        roleBadge: isMcp ? '已固定' : (personalRoleBadge(b!) ?? '已固定'),
+      };
+    }
+    if (info.kind === 'dialect' || info.kind === 'preset') {
+      return {
+        id: info.id,
+        name: info.name,
+        kind: info.kind,
+        keywords: info.keywords,
+        roleBadge: '常用',
+      };
+    }
+    const matchedBuiltin = allBuiltinSources.find((s) => s.id === info.id);
+    if (matchedBuiltin) {
+      return { ...matchedBuiltin, roleBadge: '常用' };
+    }
+    return {
+      id: info.id,
+      name: info.name,
+      kind: 'mandarin',
+      builtin: info.builtin,
+      keywords: info.keywords,
+      roleBadge: '常用',
+    };
+  }
+
+  const allPinnedSources = computed<DictionarySource[]>(() =>
+    listAllPinnedDictionaries().map(mapManagedToSource),
+  );
+
+  const pinnedIdSet = computed<Set<string>>(() =>
+    new Set(allPinnedSources.value.map((s) => s.id)),
+  );
+
   const rawGroups = computed<Array<{
     kind: 'mcpdict' | 'personal' | 'builtin' | 'historical' | 'sinitic' | 'dialect';
     title: string;
@@ -241,6 +312,7 @@ export function usePronunciationDictionaries() {
     sources: DictionarySource[];
   }>>(() => {
     const sup = supersededBuiltinDictIds.value;
+    const pinned = pinnedIdSet.value;
     return [
       {
         kind: 'mcpdict' as const,
@@ -249,9 +321,9 @@ export function usePronunciationDictionaries() {
         sources: [
           {
             id: MCPDICT_HUB_ID,
-            name: '汉字音典 · 本地库 (MCPDict)',
+            name: '汉字音典 (MCPDict)',
             kind: 'mcpdict' as const,
-            keywords: 'mcpdict 汉字音典 多方言 上古音 中古音 广韵 中原音韵 老国音 白沙 郑张',
+            keywords: 'mcpdict 汉字音典 多方言 上古音 中古音 广韵 中原音韵 老国音 白沙 郑张 官方仓库',
           },
         ],
       },
@@ -259,13 +331,16 @@ export function usePronunciationDictionaries() {
         kind: 'personal' as const,
         title: '个人词典',
         collapsible: false,
-        sources: userLexiconBooks.value.map(book => ({
-          id: book.id,
-          name: book.name,
-          kind: 'personal' as const,
-          builtin: allBuiltinSources.find(item => item.id === book.baseDictionaryId)?.builtin,
-          keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
-        })),
+        sources: userLexiconBooks.value
+          .filter((b) => !pinned.has(b.id))
+          .map((book) => ({
+            id: book.id,
+            name: book.name,
+            kind: 'personal' as const,
+            builtin: allBuiltinSources.find(item => item.id === book.baseDictionaryId)?.builtin,
+            keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
+            roleBadge: personalRoleBadge(book),
+          })),
       },
       { kind: 'builtin' as const, title: '内置词典', collapsible: false, sources: defaultBuiltinSources },
       {
@@ -303,40 +378,32 @@ export function usePronunciationDictionaries() {
   });
 
   const pinnedSidebarSources = computed<DictionarySource[]>(() => {
-    const out: DictionarySource[] = [];
-    const seen = new Set<string>();
-    for (const bookItem of userLexiconBooks.value) {
-      if (bookItem.sourceMeta?.provider === 'mcpdict' && bookItem.sourceMeta.pinned !== false) {
-        seen.add(bookItem.id);
-        out.push({
-          id: bookItem.id,
-          name: bookItem.name,
-          kind: 'personal',
-          keywords: `${bookItem.sourceMeta.region ?? ''} ${bookItem.sourceMeta.partition ?? ''}`,
-        });
-      }
-    }
-    for (const pid of pinnedBuiltinDictIds.value) {
-      if (seen.has(pid) || supersededBuiltinDictIds.value.has(pid)) continue;
-      const found = rawGroups.value.flatMap((g) => g.sources).find((s) => s.id === pid);
-      if (found) {
-        seen.add(pid);
-        out.push(found);
-      }
-    }
-    return out;
+    const q = libraryQuery.value.trim().normalize('NFC').toLowerCase();
+    if (!q) return allPinnedSources.value;
+    return allPinnedSources.value.filter((item) =>
+      `${item.name} ${item.id} ${item.keywords ?? ''}`.normalize('NFC').toLowerCase().includes(q),
+    );
   });
 
   function togglePinSource(dictId: string): boolean {
-    return togglePinnedBuiltinDictionary(dictId);
+    const bookTarget = userLexiconBooks.value.find((b) => b.id === dictId);
+    if (isPinnedMcpDictBook(bookTarget)) {
+      requestUnpinMcpDialect(dictId);
+      return false;
+    }
+    return togglePinnedDictionary(dictId);
   }
 
   const selectedId = ref(initialSource() ?? DEFAULT_DICTIONARY_ID);
   const source = computed<DictionarySource>(() => {
-    const all = [...rawGroups.value.flatMap(group => group.sources), ...supersededSources.value];
+    const all = [
+      ...allPinnedSources.value,
+      ...rawGroups.value.flatMap(group => group.sources),
+      ...supersededSources.value,
+    ];
     return all.find(item => item.id === selectedId.value)
       ?? all.find(item => item.id === DEFAULT_DICTIONARY_ID)
-      ?? rawGroups.value[1]?.sources[0]
+      ?? all.find(item => item.kind !== 'mcpdict')
       ?? rawGroups.value[0].sources[0];
   });
   const isMcpDictHub = computed(() => source.value.id === MCPDICT_HUB_ID);
@@ -472,7 +539,21 @@ export function usePronunciationDictionaries() {
     changeScope.value = 'single';
     clearBatch();
   }
-  function selectDictionary(id: string) { selectedId.value = id; }
+  function selectDictionary(id: string) {
+    if (id.startsWith('mcp:')) {
+      const langKey = id.slice(4);
+      const pinned = findPinnedMcpDictBook(langKey);
+      if (pinned) {
+        selectedId.value = pinned.id;
+        return;
+      }
+      selectedId.value = MCPDICT_HUB_ID;
+      mcpSelectedLangKey.value = langKey;
+      return;
+    }
+    const resolved = resolveLegacyDictionaryId(id);
+    selectedId.value = resolved ?? id;
+  }
   function applySearch() {
     page.value = 0;
     appliedFilter.value = { query: query.value, mode: searchMode.value };
@@ -551,17 +632,12 @@ export function usePronunciationDictionaries() {
 
   function openEntry(row: DictionaryRow, mode: EntryDraft['mode'] = 'edit') {
     clearEditor();
-    const isExternalDialectBook = book.value?.baseDictionaryId === 'external:sinitic' || book.value?.baseDictionaryId === 'external:mcpdict';
-    const isHistoricalMcpBook =
-      book.value?.baseDictionaryId === 'external:mcpdict' &&
-      (Boolean(book.value?.sourceMeta?.isHistorical) ||
-        /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(
-          `${book.value?.sourceMeta?.partition ?? ''} ${book.value?.sourceMeta?.langName ?? ''}`,
-        ));
+    const isHistoricalBook = isStandaloneHistoricalBook(book.value);
+    const isDialectBook = isStandaloneDialectBook(book.value);
     const defaultLang: LexiconLang =
-      isHistoricalMcpBook || source.value.kind === 'historical' || book.value?.baseDictionaryId === 'external:ltc'
+      isHistoricalBook || source.value.kind === 'historical'
         ? 'ltc'
-        : (source.value.kind === 'sinitic' || isExternalDialectBook)
+        : (source.value.kind === 'sinitic' || isDialectBook)
           ? 'ipa'
           : detectWordLanguage(row.word);
     draft.value = {
@@ -573,17 +649,12 @@ export function usePronunciationDictionaries() {
   function addEntry() {
     if (book.value) personalOnly.value = true;
     clearEditor();
-    const isExternalDialectBook = book.value?.baseDictionaryId === 'external:sinitic' || book.value?.baseDictionaryId === 'external:mcpdict';
-    const isHistoricalMcpBook =
-      book.value?.baseDictionaryId === 'external:mcpdict' &&
-      (Boolean(book.value?.sourceMeta?.isHistorical) ||
-        /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(
-          `${book.value?.sourceMeta?.partition ?? ''} ${book.value?.sourceMeta?.langName ?? ''}`,
-        ));
+    const isHistoricalBook = isStandaloneHistoricalBook(book.value);
+    const isDialectBook = isStandaloneDialectBook(book.value);
     const defaultLang: LexiconLang =
-      isHistoricalMcpBook || book.value?.baseDictionaryId === 'external:ltc'
+      isHistoricalBook
         ? 'ltc'
-        : isExternalDialectBook
+        : isDialectBook
           ? 'ipa'
           : 'zh';
     draft.value = { mode: 'add', baseIpa: '', unit: 0, editedUnits: {}, word: '', ipa: '', note: '', tone: '', language: defaultLang, standard: '' };
@@ -841,11 +912,69 @@ export function usePronunciationDictionaries() {
       store.pushToast(`已复制为「${name}」`, 'success');
     } catch (error) { notifyError(error); }
   }
+  const canSetPersonalActive = computed(() => Boolean(book.value && isPersonalOverrideBook(book.value)));
+
+  const defaultRouteRole = computed<'ltc' | 'dialect' | null>(() => {
+    if (source.value.id === MCPDICT_HUB_ID) return null;
+    if (source.value.kind === 'historical' || isStandaloneHistoricalBook(book.value)) return 'ltc';
+    if (
+      (source.value.kind === 'sinitic' && !selectedSiniticMeta.value?.catalogOnly)
+      || source.value.kind === 'dialect'
+      || isStandaloneDialectBook(book.value)
+    ) {
+      return 'dialect';
+    }
+    return null;
+  });
+
+  const isDefaultRouteActive = computed(() => {
+    if (defaultRouteRole.value === 'ltc') return dictionaryPrefs.value.ltcDictionaryId === source.value.id;
+    if (defaultRouteRole.value === 'dialect') return dictionaryPrefs.value.dialectPackId === source.value.id;
+    return false;
+  });
+
   function useSelectedBook() {
-    if (!book.value) return;
+    if (!book.value || !isPersonalOverrideBook(book.value)) return;
     const standard = source.value.builtin?.standard;
     updateDictionaryPrefs({ activeBookId: book.value.id, ...(standard ? { zhStandard: standard } : {}) });
     store.pushToast(`已在语音合成和编曲中使用「${book.value.name}」`, 'success');
+  }
+
+  function setAsDefaultRoute() {
+    const role = defaultRouteRole.value;
+    if (!role) return;
+    if (role === 'ltc') {
+      updateDictionaryPrefs({ ltcDictionaryId: source.value.id });
+      store.pushToast(`已将「${source.value.name}」设为默认古汉语词典`, 'success');
+      return;
+    }
+    updateDictionaryPrefs({ dialectPackId: source.value.id });
+    store.pushToast(`已将「${source.value.name}」设为全局方言词典`, 'success');
+  }
+
+  function selectMcpHotDialect(keyword: string): void {
+    const clean = keyword.trim();
+    mcpActiveChar.value = '';
+    mcpLookupResult.value = null;
+    mcpSelectedFacet.value = '';
+    mcpHistoryOnly.value = false;
+    mcpPinnedOnly.value = false;
+    mcpDialectQuery.value = mcpDialectQuery.value.trim() === clean ? '' : clean;
+    void loadMcpCatalog(false);
+  }
+
+  function openMcpUpgradeSearch(keyword: string): void {
+    selectDictionary(MCPDICT_HUB_ID);
+    mcpSourceMode.value = !isStaticWeb && mcpStatus.value.mounted ? 'local' : 'remote';
+    mcpActiveChar.value = '';
+    mcpLookupResult.value = null;
+    mcpRemotePreviewItem.value = null;
+    mcpSelectedFacet.value = '';
+    mcpHistoryOnly.value = true;
+    mcpHideBuiltinDups.value = false;
+    mcpPinnedOnly.value = false;
+    mcpDialectQuery.value = keyword;
+    void (mcpSourceMode.value === 'remote' ? ensureRemoteMcpCatalog(false) : loadMcpCatalog(false));
   }
 
   const deletion = ref<{ type: 'dictionary' | 'entry'; id: string; label: string }>();
@@ -1646,7 +1775,18 @@ export function usePronunciationDictionaries() {
     store.pushToast('已恢复该词典的默认调用方式', 'success', 2000);
   }
 
-  // ===== MCPDict (汉字音典) Local Bridge State & Actions =====
+  // ===== MCPDict (汉字音典) Dual-Mode Bridge (Official Repo + Local APK/DB) =====
+  const mcpSourceMode = ref<'remote' | 'local'>('remote');
+  const mcpRemoteReady = ref(false);
+  const mcpRemoteLoading = ref(false);
+  const mcpRemoteTotal = ref(0);
+  const mcpRemoteMirror = ref('');
+  const mcpRemoteFetchedAt = ref(0);
+  const mcpRemoteLimit = ref(120);
+  const mcpRemotePreviewChar = ref('水');
+  const mcpRemotePreviewBusy = ref(false);
+  const mcpRemotePreviewError = ref('');
+  const mcpRemotePreviewItem = shallowRef<McpDictLookupItem | null>(null);
   const mcpStatus = ref<McpDictStatus>({
     ok: true,
     mounted: false,
@@ -1740,12 +1880,82 @@ export function usePronunciationDictionaries() {
     }
   }
 
-  async function initMcpHub(): Promise<void> {
-    const st = await refreshMcpStatus();
-    if (!st || disposed) return;
-    if (st.mounted && !mcpCatalog.value) {
-      await loadMcpCatalog();
+  async function ensureRemoteMcpCatalog(forceRefresh = false): Promise<void> {
+    const seq = ++mcpQuerySeq;
+    mcpQueryController?.abort();
+    const controller = new AbortController();
+    mcpQueryController = controller;
+    if (forceRefresh || !mcpRemoteReady.value) {
+      mcpRemoteLoading.value = true;
     }
+    mcpBusy.value = true;
+    mcpError.value = '';
+    try {
+      const meta = await loadRemoteMcpIndex({ forceRefresh, signal: controller.signal });
+      if (disposed || seq !== mcpQuerySeq) return;
+      mcpRemoteReady.value = true;
+      mcpRemoteTotal.value = meta.total;
+      mcpRemoteMirror.value = meta.mirrorLabel;
+      mcpRemoteFetchedAt.value = meta.fetchedAt;
+      if (mcpSourceMode.value === 'remote') {
+        await loadMcpCatalog(false);
+      }
+      if (forceRefresh && !disposed && seq === mcpQuerySeq) {
+        store.pushToast(`已刷新《汉字音典》官方仓库目录（${meta.total} 点 · ${meta.mirrorLabel}）`, 'success', 2600);
+      }
+    } catch (err) {
+      if (!disposed && seq === mcpQuerySeq && !(err instanceof Error && err.name === 'AbortError')) {
+        mcpError.value = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      if (mcpQueryController === controller) mcpQueryController = null;
+      if (!disposed && seq === mcpQuerySeq) {
+        mcpRemoteLoading.value = false;
+        mcpBusy.value = false;
+      }
+    }
+  }
+
+  async function refreshRemoteMcpIndex(): Promise<void> {
+    await ensureRemoteMcpCatalog(true);
+  }
+
+  function setMcpSourceMode(mode: 'remote' | 'local'): void {
+    mcpSourceMode.value = mode;
+    mcpError.value = '';
+    mcpActiveChar.value = '';
+    mcpLookupResult.value = null;
+    mcpSelectedFacet.value = '';
+    mcpRemotePreviewItem.value = null;
+    mcpRemotePreviewError.value = '';
+    if (mode === 'remote') {
+      void ensureRemoteMcpCatalog(false);
+      return;
+    }
+    mcpCatalog.value = null;
+    if (!isStaticWeb) {
+      void refreshMcpStatus().then((st) => {
+        if (!disposed && st?.mounted && mcpSourceMode.value === 'local') {
+          void loadMcpCatalog(false);
+        }
+      });
+    }
+  }
+
+  async function initMcpHub(): Promise<void> {
+    if (!isStaticWeb) {
+      const st = await refreshMcpStatus({ silent: true });
+      if (disposed) return;
+      if (st?.mounted) {
+        mcpSourceMode.value = 'local';
+        if (!mcpCatalog.value) {
+          await loadMcpCatalog();
+        }
+        return;
+      }
+    }
+    mcpSourceMode.value = 'remote';
+    await ensureRemoteMcpCatalog(false);
   }
 
   function pinnedMcpLangKeys(): string[] {
@@ -1785,7 +1995,6 @@ export function usePronunciationDictionaries() {
   }
 
   async function loadMcpCatalog(append = false): Promise<void> {
-    if (isStaticWeb || !mcpStatus.value.mounted) return;
     const filters = buildMcpFilterArgs();
     if (mcpPinnedOnly.value && (!filters.langKeys || filters.langKeys.length === 0)) {
       ++mcpQuerySeq;
@@ -1800,6 +2009,25 @@ export function usePronunciationDictionaries() {
       };
       return;
     }
+    if (mcpSourceMode.value === 'remote') {
+      if (!mcpRemoteReady.value) {
+        await ensureRemoteMcpCatalog(false);
+        return;
+      }
+      mcpError.value = '';
+      mcpRemoteLimit.value = append ? mcpRemoteLimit.value + 100 : 120;
+      const res = queryRemoteMcpCatalog({
+        ...filters,
+        limit: mcpPinnedOnly.value ? 300 : mcpRemoteLimit.value,
+        offset: 0,
+      });
+      mcpCatalog.value = res;
+      if (res.items.length > 0 && !res.items.some((i) => i.langKey === mcpSelectedLangKey.value)) {
+        mcpSelectedLangKey.value = res.items[0].langKey;
+      }
+      return;
+    }
+    if (isStaticWeb || !mcpStatus.value.mounted) return;
     const currentItems = append ? (mcpCatalog.value?.items ?? []) : [];
     const seq = ++mcpQuerySeq;
     mcpQueryController?.abort();
@@ -2058,6 +2286,33 @@ export function usePronunciationDictionaries() {
   function selectMcpItem(langKey: string): void {
     mcpSelectedLangKey.value = langKey;
     mcpUnpinPrompt.value = null;
+    if (mcpRemotePreviewItem.value && mcpRemotePreviewItem.value.langKey !== langKey) {
+      mcpRemotePreviewItem.value = null;
+      mcpRemotePreviewError.value = '';
+    }
+  }
+
+  async function previewRemoteMcpChar(item = mcpSelectedItem.value): Promise<void> {
+    if (!item || mcpSourceMode.value !== 'remote') return;
+    const ch = mcpRemotePreviewChar.value.trim();
+    if (!ch) {
+      mcpRemotePreviewError.value = '请输入 1 个汉字进行单点在线试听';
+      return;
+    }
+    mcpRemotePreviewBusy.value = true;
+    mcpRemotePreviewError.value = '';
+    try {
+      const res = await lookupRemoteMcpDialectChar(item.langKey, ch);
+      if (disposed) return;
+      mcpRemotePreviewItem.value = res.item;
+      await loadMcpCatalog(false);
+    } catch (err) {
+      if (!disposed) {
+        mcpRemotePreviewError.value = err instanceof Error ? err.message : String(err);
+      }
+    } finally {
+      if (!disposed) mcpRemotePreviewBusy.value = false;
+    }
   }
 
   function loadMoreMcpItems(): void {
@@ -2083,8 +2338,13 @@ export function usePronunciationDictionaries() {
     if (mcpPinningLangKey.value) return;
     mcpPinningLangKey.value = item.langKey;
     try {
-      const { book: pinnedBook, alreadyPinned, supersededNames } = await pinMcpDictDialect(item.langKey);
+      const { book: pinnedBook, alreadyPinned, supersededNames } = await pinMcpDictDialect(item.langKey, {
+        source: mcpSourceMode.value,
+      });
       if (disposed) return;
+      if (mcpSourceMode.value === 'remote') {
+        await loadMcpCatalog(false);
+      }
       if (alreadyPinned) {
         store.pushToast(`「${pinnedBook.name}」已在本地固定词典中`, 'info', 2200);
         return;
@@ -2092,6 +2352,9 @@ export function usePronunciationDictionaries() {
       const supMsg = supersededNames.length ? `，并已替代内置「${supersededNames.join('、')}」` : '';
       store.pushToast(`已固定「${pinnedBook.name}」至本地词典（${pinnedBook.entryCount ?? 0} 条${supMsg}）`, 'success', 4200);
     } catch (err) {
+      if (mcpSourceMode.value === 'remote') {
+        void loadMcpCatalog(false);
+      }
       if (!disposed) notifyError(err);
     } finally {
       if (!disposed) mcpPinningLangKey.value = '';
@@ -2138,7 +2401,10 @@ export function usePronunciationDictionaries() {
   }
 
   function buildMcpSyntheticRow(item: McpDictDialectMeta, reading: McpDictReading): DictionaryRow {
-    const ch = mcpActiveChar.value || item.shortName || '音';
+    const ch =
+      (mcpSourceMode.value === 'remote' ? Array.from(mcpRemotePreviewChar.value.trim())[0] ?? '' : mcpActiveChar.value) ||
+      item.shortName ||
+      '音';
     return {
       id: `mcp:${item.langKey}:${reading.ipa}`,
       word: ch,
@@ -2305,9 +2571,12 @@ export function usePronunciationDictionaries() {
   }
 
   return {
-    groups, libraryQuery, pinnedSidebarSources, supersededSources, togglePinSource, isBuiltinDictionaryPinned,
+    groups, libraryQuery, pinnedSidebarSources, supersededSources, togglePinSource,
+    isBuiltinDictionaryPinned, isDictionaryPinned,
     source, book, dialect, selectedHistoricalMeta, selectedSiniticMeta, selectedCitations, isMcpDictHub,
-    currentPersonal, dictionaryPrefs, userLexiconBooks, builtinEditing, personalOnly,
+    currentPersonal, dictionaryPrefs, userLexiconBooks, personalOverrideBooks, builtinEditing, personalOnly,
+    canSetPersonalActive, defaultRouteRole, isDefaultRouteActive, setAsDefaultRoute,
+    openMcpUpgradeSearch, selectMcpHotDialect,
     query, searchMode, page, pageCount, visibleRows, filteredKeys, loading, catalogError,
     draft, editorUnits, pendingUnitEdits, draftPreviewIpa, changeScope, matchCount, scanning, scanProgress, selectDictionary, applySearch,
     openEntry, addEntry, selectVariant, selectUnit, clearEditor, clearBatch, previewBatch, saveEntry, saveDialectTools,
@@ -2321,6 +2590,9 @@ export function usePronunciationDictionaries() {
     submitCallAlias, deleteCallAlias, removeLanguageAlias, restoreLanguageAliases, restoreDictionaryAliases,
     isStaticWeb, MCPDICT_BYOD_NOTICE, MCPDICT_RELEASES_URL, MCPDICT_REPO_URL,
     mcpStatus, mcpBusy, mcpScanningDownloads, mcpDownloadCandidates, mcpLastDownloadsDir,
+    mcpSourceMode, mcpRemoteReady, mcpRemoteLoading, mcpRemoteTotal, mcpRemoteMirror, mcpRemoteFetchedAt,
+    mcpRemotePreviewChar, mcpRemotePreviewBusy, mcpRemotePreviewError, mcpRemotePreviewItem,
+    setMcpSourceMode, refreshRemoteMcpIndex, previewRemoteMcpChar,
     mcpError, mcpPathInput, mcpCharQuery, mcpActiveChar, mcpDialectQuery,
     mcpGroupBy, mcpSelectedFacet, mcpIpaOnly, mcpHistoryOnly, mcpHideBuiltinDups, mcpPinnedOnly,
     mcpCatalog, mcpLookupResult, mcpDisplayItems, mcpSelectedItem, mcpPinningLangKey, mcpUnpinPrompt,

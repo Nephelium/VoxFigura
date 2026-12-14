@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { saveDialect, deleteDialect } from '@/data/dialect-user-library';
+import { deleteUserLexiconBook, importUserLexiconBook, makeUserLexiconEntry } from '@/data/user-lexicon';
 import { compileArrangement } from '@/components/studio/arranger-compile';
 import { analyzeLyrics, type LyricRow } from '@/components/studio/arranger-edit';
 import {
@@ -200,6 +201,49 @@ describe('arranger missing IPA layout preservation, locator, homophone lookup & 
       expect(batchFix.rows[1].ipa).toBe('zɑɔ˩˧');
       expect(batchFix.rows[2].ipa).toBe('zɑɔ˨˧');
       expect(batchFix.rows[2].unresolved).toBeUndefined();
+    }
+  });
+
+  it('fills missing simplified chars from Traditional-only external MCPDict entries and cross-script homophones', async () => {
+    const rawEntries = [
+      makeUserLexiconEntry({ word: '間', language: 'ipa', ipaPhones: ['tɕ', 'i', 'ɛ', 'n'], ipaJoined: 'tɕiɛn˥˥' }),
+      makeUserLexiconEntry({ word: '絕', language: 'ipa', ipaPhones: ['tɕ', 'y', 'ɛ'], ipaJoined: 'tɕyɛ˧˥' }),
+      makeUserLexiconEntry({ word: '顏', language: 'ipa', ipaPhones: ['i', 'ɛ', 'n'], ipaJoined: 'iɛn˧˥' }),
+      makeUserLexiconEntry({ word: '妝', language: 'ipa', ipaPhones: ['ʈʂ', 'u', 'ɑ', 'ŋ'], ipaJoined: 'ʈʂuɑŋ˥˥' }),
+    ].filter((e): e is NonNullable<typeof e> => e !== null);
+
+    const book = importUserLexiconBook({
+      name: '天津话测试本',
+      baseDictionaryId: 'external:mcpdict',
+      sourceMeta: {
+        provider: 'mcpdict',
+        pinned: true,
+        langId: 'cmn-tj-test',
+        langName: '天津话',
+      },
+      entries: Object.fromEntries(rawEntries.map((entry) => [entry.key, entry])),
+    });
+    expect(book).not.toBeNull();
+    if (!book) return;
+
+    try {
+      const rows = await analyzeLyrics('间绝颜妆捻', book.id, 'JD2', false, { singing: true });
+      expect(rows.map((r) => r.char)).toEqual(['间', '绝', '颜', '妆', '捻']);
+      expect(rows[0].ipa).toBe('tɕiɛn˥˥');
+      expect(rows[0].unresolved).toBeFalsy();
+      expect(rows[1].ipa).toBe('tɕyɛ˧˥');
+      expect(rows[2].ipa).toBe('iɛn˧˥');
+      expect(rows[3].ipa).toBe('ʈʂuɑŋ˥˥');
+      expect(rows[4].unresolved).toBe(true);
+
+      const summary = collectMissingIpaSummary(rows);
+      expect(summary.groups.map((g) => g.char)).toEqual(['捻']);
+
+      const homophone = await lookupHomophoneReadingsInDictionary('间', book.id, { speaker: 'JD2' });
+      expect(homophone.ok).toBe(true);
+      expect(homophone.readings).toContain('tɕiɛn˥˥');
+    } finally {
+      deleteUserLexiconBook(book.id);
     }
   });
 });

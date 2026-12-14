@@ -10,6 +10,8 @@
  *  - Unicode Unihan Database (`kCantonese` & `Unihan_Variants`): Unicode License V3
  */
 
+import { zhScriptFallbackChars, zhScriptFallbackWords } from './zh-fold.ts';
+
 export interface CantoneseLexicon {
   chars: ReadonlyMap<string, readonly string[]>;
   words: ReadonlyMap<string, readonly string[]>;
@@ -86,6 +88,32 @@ export function lookupCantoneseHanRun(
   hanRun: string,
   lexicon: CantoneseLexicon,
 ): string[][] {
+  const lookupWord = (sub: string) => {
+    const direct = lexicon.words.get(sub);
+    if (direct && direct.length === [...sub].length) return direct;
+    for (const alt of zhScriptFallbackWords(sub)) {
+      const hit = lexicon.words.get(alt);
+      if (hit && hit.length === [...sub].length) return hit;
+    }
+    return undefined;
+  };
+  const lookupChar = (ch: string): string[] => {
+    const direct = lexicon.chars.get(ch);
+    if (direct && direct.length > 0) return [...direct];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const altCh of zhScriptFallbackChars(ch)) {
+      const alts = lexicon.chars.get(altCh);
+      if (!alts) continue;
+      for (const jp of alts) {
+        if (!seen.has(jp)) {
+          seen.add(jp);
+          out.push(jp);
+        }
+      }
+    }
+    return out;
+  };
   const chars = [...hanRun];
   const out: string[][] = [];
   let i = 0;
@@ -94,7 +122,7 @@ export function lookupCantoneseHanRun(
     let matchedJps: readonly string[] | undefined;
     for (let len = Math.min(5, chars.length - i); len >= 2; len--) {
       const sub = chars.slice(i, i + len).join('');
-      const hit = lexicon.words.get(sub);
+      const hit = lookupWord(sub);
       if (hit && hit.length === len) {
         matchedLen = len;
         matchedJps = hit;
@@ -105,13 +133,13 @@ export function lookupCantoneseHanRun(
       for (let k = 0; k < matchedLen; k++) {
         const ch = chars[i + k];
         const primary = matchedJps[k];
-        const alts = lexicon.chars.get(ch) ?? [];
+        const alts = lookupChar(ch);
         out.push([primary, ...alts.filter((a) => a !== primary)]);
       }
       i += matchedLen;
     } else {
       const ch = chars[i];
-      out.push([...(lexicon.chars.get(ch) ?? [])]);
+      out.push(lookupChar(ch));
       i += 1;
     }
   }

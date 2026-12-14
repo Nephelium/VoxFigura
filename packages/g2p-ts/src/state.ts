@@ -1,6 +1,7 @@
 import {tr} from './shims.ts';
 import rawData from './ipa-data.json' with {type:'json'};
 import {isUnt,untReading,untTranscription} from './unt.ts';
+import {zhScriptFallbackChars} from './zh-fold.ts';
 
 export const mappingStandards=[
   'Standard Chinese (Beijing)',
@@ -205,7 +206,23 @@ export const variantKey=(char:string,position:number)=>`${char}_${position}`;
 export function convertText(text:string,standard:IpaStandard,selectedVariants:Readonly<Record<string,number>>={},showTone=true,erhuaPairs:Readonly<Record<string,boolean>>={}):ConversionToken[]{
   const result:ConversionToken[]=[];
   [...text].forEach((char,position)=>{
-    const variants=index.get(char);
+    let variants=index.get(char);
+    if(!variants?.length&&/^\p{Script=Han}$/u.test(char)){
+      const merged:IpaEntry[]=[];
+      const seen=new Set<string>();
+      for(const altCh of zhScriptFallbackChars(char)){
+        const altEntries=index.get(altCh);
+        if(!altEntries?.length)continue;
+        for(const item of altEntries){
+          const sig=`${item.pinyin}:${item.tone}`;
+          if(!seen.has(sig)){
+            seen.add(sig);
+            merged.push(item);
+          }
+        }
+      }
+      if(merged.length)variants=merged;
+    }
     if(!variants?.length){result.push({kind:'literal',index:position,char,newline:char==='\n'});return;}
     const requested=selectedVariants[variantKey(char,position)],selected=Number.isInteger(requested)&&requested>=0&&requested<variants.length?requested:0;
     const entry=variants[selected];result.push({kind:'mapped',index:position,char,value:displayEntry(entry,standard,showTone),entry,variants,selectedVariant:selected});

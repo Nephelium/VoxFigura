@@ -2,6 +2,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { CURATED_NARROW_IPA_DEMO_ID, CURATED_ZHIHU_SHOWCASE } from '@/editions/hackathon/curated-zhihu-showcase';
 import { findSourceSounds, validIpa } from '@/editions/hackathon/zhihu-content';
 import { buildSourcePronunciation, formatSourceIpaForSynthesis } from '@/editions/hackathon/source-pronunciation';
+import { buildClipTextGridForHandoff } from '@/data/workspace-transfer';
+import {
+  resolveEffectiveAnnotationSpeakerWav,
+  shouldUseAnnotationSourceSpeaker,
+} from '@/components/research/annotation-reference-context';
+import { m27Session } from '@/components/research/m27-session';
 import { canSynthesizeQuickIpa } from '@/components/research/quick-ipa';
 import * as cardSession from '@/components/phonetic-card/session';
 import { hasAnyRealExperimentData } from '@/components/phonetic-card/card/playback-sources';
@@ -243,5 +249,65 @@ describe('browser-model-activity hub', () => {
       ),
     ).rejects.toThrow('simulated failure');
     expect(browserModelStatusSummary.value.foregroundWaiting).toBe(false);
+  });
+});
+
+describe('buildClipTextGridForHandoff', () => {
+  it('returns undefined for clips without syllables and builds non-overlapping tiers otherwise', () => {
+    const emptyClip = buildSourcePronunciation('', 'JD2', 'v0', 165);
+    expect(buildClipTextGridForHandoff(emptyClip, 24000)).toBeUndefined();
+
+    const clip = buildSourcePronunciation('pa.ta', 'JD2', 'v0', 165);
+    const firstId = clip.syllable_order[0];
+    const firstSeg = clip.syllables[firstId].segments[0];
+    firstSeg.ipa = 'sil';
+    const durationSmp = clip.end_smp + 4800;
+    const grid = buildClipTextGridForHandoff(clip, durationSmp);
+
+    expect(grid).toBeDefined();
+    expect(grid!.xmin).toBe(0);
+    expect(grid!.xmax).toBeCloseTo(durationSmp / 48000, 6);
+    expect(grid!.tiers.map((t) => t.name)).toEqual(['syllables', 'phones']);
+
+    for (const tier of grid!.tiers) {
+      expect(tier.kind).toBe('IntervalTier');
+      if (tier.kind !== 'IntervalTier') continue;
+      expect(tier.intervals[0].xmin).toBe(0);
+      expect(tier.intervals.at(-1)!.xmax).toBeCloseTo(grid!.xmax, 6);
+      for (let i = 1; i < tier.intervals.length; i++) {
+        expect(tier.intervals[i].xmin).toBeCloseTo(tier.intervals[i - 1].xmax, 6);
+        expect(tier.intervals[i].xmax).toBeGreaterThan(tier.intervals[i].xmin);
+      }
+    }
+
+    const phoneTier = grid!.tiers[1];
+    expect(phoneTier.kind).toBe('IntervalTier');
+    if (phoneTier.kind !== 'IntervalTier') return;
+    const phoneTexts = phoneTier.intervals.map((iv) => iv.text);
+    expect(phoneTexts).not.toContain('sil');
+    expect(phoneTexts[0]).toBe('');
+    expect(phoneTexts.at(-1)).toBe('');
+  });
+});
+
+describe('Global default speaker propagation helpers', () => {
+  it('overrides imported annotation source speaker when static-web default-female has empty wavBase64', () => {
+    const source = {
+      projectId: 'p1',
+      baseline: buildSourcePronunciation('pa', 'JD2', 'v0', 165),
+      controls: '{}',
+      speakerWavBase64: 'UklGRg==',
+      speakerRevAtLoad: 2,
+    };
+    expect(shouldUseAnnotationSourceSpeaker(null, source, 2, 'default')).toBe(true);
+    expect(resolveEffectiveAnnotationSpeakerWav(null, source, 2, 'default')).toBe('UklGRg==');
+
+    // Static web built-in female uses empty wavBase64 + speakerRefId='default-female'.
+    expect(shouldUseAnnotationSourceSpeaker('', source, 2, 'default-female')).toBe(false);
+    expect(resolveEffectiveAnnotationSpeakerWav('', source, 2, 'default-female')).toBeUndefined();
+  });
+
+  it('initializes m27Session.syncedGlobalSpeakerRev to -1 to preserve T-11 cold-start default', () => {
+    expect(m27Session.syncedGlobalSpeakerRev.value).toBe(-1);
   });
 });

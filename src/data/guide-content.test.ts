@@ -1,4 +1,6 @@
 import { describe, expect, it } from 'vitest';
+import { readFileSync } from 'node:fs';
+import { resolve } from 'node:path';
 import { DEFAULT_BASE_PRESSURE_PA, DYNAMIC_STEP_PA, msToSamples } from '@vocalcut/core';
 import { analyzeLyrics, applyMandarinReadingOverrides, midiHz, readingStandard } from '@/components/studio/arranger-edit';
 import { parseScoreToEvents } from '@/components/studio/arranger-notation-sync';
@@ -305,7 +307,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
   });
 
   it('computes real production-pipeline manual charts and dialect sandhi cases without synthetic shortcuts', () => {
-    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v8');
+    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v9');
 
     const phys = computeMainSynthesisPhysicsData();
     expect(phys.msSteps.length).toBeGreaterThanOrEqual(45);
@@ -374,5 +376,48 @@ describe('Modular Guide & Technical Report Integrity', () => {
       modules: ALL_GUIDE_MODULES.filter((mod) => mod.id !== 'explore'),
     });
     expect(publicOnlySerialized).not.toMatch(/知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b/i);
+  });
+
+  it('uses Tract2Vox-Lite neural prewarms and bumped demo cache schema v9', () => {
+    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v9');
+
+    const rootDir = resolve(__dirname, '../..');
+    const prewarmSamples = ALL_GUIDE_MODULES.flatMap((mod) =>
+      (mod.audioSamples ?? []).flatMap((group) => group.clips),
+    );
+    const neuralPrewarms = [
+      'cantonese_checked.json',
+      'creaky_vs_breathy.json',
+      'voqs_quality.json',
+    ] as const;
+
+    for (const fileName of neuralPrewarms) {
+      const payload = JSON.parse(
+        readFileSync(resolve(rootDir, 'public/prewarm', fileName), 'utf8'),
+      ) as {
+        source_badge?: string;
+        duration_s?: number;
+        geometry_frames?: Array<{ contours?: unknown; resonances_hz?: unknown }>;
+      };
+
+      expect(payload.source_badge).toContain('Tract2Vox-Lite');
+      expect(payload.source_badge).not.toContain('VTL 2.4');
+      expect(Array.isArray(payload.geometry_frames)).toBe(true);
+      expect(payload.geometry_frames?.length ?? 0).toBeGreaterThan(0);
+      expect(payload.geometry_frames?.[0]?.contours).toBeDefined();
+      expect(payload.geometry_frames?.[0]?.resonances_hz).toBeDefined();
+
+      const maxEndSec = prewarmSamples
+        .filter((clip) => clip.src.endsWith(`/${fileName.replace(/\.json$/u, '.mp3')}`))
+        .reduce((max, clip) => Math.max(max, clip.endSec ?? 0), 0);
+      expect(payload.duration_s ?? 0).toBeGreaterThanOrEqual(maxEndSec);
+    }
+
+    for (const humanFile of ['suan_mandarin.json', 'swan_english.json'] as const) {
+      const payload = JSON.parse(
+        readFileSync(resolve(rootDir, 'public/prewarm', humanFile), 'utf8'),
+      ) as { source_badge?: string };
+      expect(payload.source_badge).toContain('Vox2Tract-Lite');
+    }
   });
 });

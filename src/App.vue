@@ -18,6 +18,7 @@ import StyleLabBackdoor from '@/components/common/StyleLabBackdoor.vue';
 import StartupSplash from '@/components/common/StartupSplash.vue';
 import SpotlightTourOverlay from '@/components/onboarding/SpotlightTourOverlay.vue';
 import UpdateModal from '@/components/modals/UpdateModal.vue';
+import ReleaseNotesModal from '@/components/modals/ReleaseNotesModal.vue';
 import AnnouncementModal from '@/components/modals/AnnouncementModal.vue';
 import WebOfflineNoticeModal from '@/components/modals/WebOfflineNoticeModal.vue';
 import ToastHost from '@/components/common/ToastHost.vue';
@@ -25,6 +26,7 @@ import BrowserModelStatusBanner from '@/components/common/BrowserModelStatusBann
 import TooltipHost from '@/components/common/TooltipHost.vue';
 import { browserModelStatusSummary } from '@/data/browser-model-activity';
 import { cancelUpdateCheck, checkForAppUpdate, closeUpdateModal, updateModalOpen } from '@/data/app-update';
+import { closeWebReleaseNotesModal, maybeAutoOpenWebReleaseNotes, webReleaseNotesModalOpen } from '@/data/release-notes';
 import { announcementModalOpen, cancelAnnouncementCheck, checkForAppAnnouncements, closeAnnouncementModal } from '@/data/app-announcements';
 import { startupBootCompleted } from '@/data/startup-splash';
 import { useOnboardingStore } from '@/stores/onboarding';
@@ -73,6 +75,7 @@ const imageColors = ref<ArtworkImageColors>();
 const staticWebNoticeOpen = ref(false);
 let autoTourTimer: number | undefined;
 let autoUpdateTimer: number | undefined;
+let autoReleaseNotesTimer: number | undefined;
 let autoAnnouncementTimer: number | undefined;
 let periodicUpdateTimer: number | undefined;
 let startupUpdateChecked = false;
@@ -203,6 +206,10 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
       window.dispatchEvent(new Event('vocalcut:request-close-web-notice'));
       return;
     }
+    if (webReleaseNotesModalOpen.value) {
+      closeWebReleaseNotesModal();
+      return;
+    }
     if (announcementModalOpen.value) {
       closeAnnouncementModal();
       return;
@@ -254,6 +261,7 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     || store.referencesModalOpen.value
     || store.styleLabOpen.value
     || updateModalOpen.value
+    || webReleaseNotesModalOpen.value
     || announcementModalOpen.value
     || staticWebNoticeOpen.value,
   );
@@ -283,6 +291,7 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     || store.activeModuleGuide.value
     || store.styleLabOpen.value
     || updateModalOpen.value
+    || webReleaseNotesModalOpen.value
     || announcementModalOpen.value
     || staticWebNoticeOpen.value
     || onboarding.isActive.value
@@ -378,6 +387,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('vocalcut:stale-chunk', onStaleChunkDetected);
   window.clearTimeout(autoTourTimer);
   window.clearTimeout(autoUpdateTimer);
+  window.clearTimeout(autoReleaseNotesTimer);
   window.clearTimeout(autoAnnouncementTimer);
   window.clearInterval(periodicUpdateTimer);
   cancelUpdateCheck();
@@ -410,6 +420,19 @@ watch(
 );
 
 watch(
+  [startupBootCompleted, staticWebNoticeOpen, updateModalOpen, announcementModalOpen],
+  ([booted, webNoticeOpen, updOpen, annOpen]) => {
+    window.clearTimeout(autoReleaseNotesTimer);
+    if (!__APP_STATIC_WEB__ || !booted || webNoticeOpen || updOpen || annOpen) return;
+    autoReleaseNotesTimer = window.setTimeout(() => {
+      if (staticWebNoticeOpen.value || updateModalOpen.value || announcementModalOpen.value) return;
+      maybeAutoOpenWebReleaseNotes();
+    }, 320);
+  },
+  { immediate: true },
+);
+
+watch(
   [
     startupBootCompleted,
     () => store.activeWorkspace.value,
@@ -423,10 +446,11 @@ watch(
     () => cardStudioOpen.value,
     () => cardDemoNoticeOpen.value,
     staticWebNoticeOpen,
+    webReleaseNotesModalOpen,
   ],
   ([booted]) => {
     window.clearTimeout(autoTourTimer);
-    if (!booted || staticWebNoticeOpen.value) return;
+    if (!booted || staticWebNoticeOpen.value || webReleaseNotesModalOpen.value) return;
     const pageId = onboarding.resolvePageIdFromWorkbench(store);
     if (!pageId) {
       if (onboarding.isActive.value) {
@@ -615,6 +639,7 @@ watch(
     <ModuleGuideModal v-if="store.activeModuleGuide.value" />
     <SpotlightTourOverlay />
     <UpdateModal />
+    <ReleaseNotesModal />
     <AnnouncementModal />
     <WebOfflineNoticeModal @visibility="staticWebNoticeOpen = $event" />
     <component :is="EditionCardModal" v-if="EditionCardModal" />

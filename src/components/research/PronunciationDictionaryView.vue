@@ -15,15 +15,24 @@ import { DIALECT_BYOD_NOTICE, DIALECT_BYOD_PRESETS } from '@/data/dialect-byod-i
 import { ROUTED_LANGUAGE_LABELS } from '@/data/dictionary-registry';
 import type { McpDictDialectMeta, McpDictLookupItem, McpDictReading } from '@/data/mcpdict-client';
 import { mandarinDictionaryOptions, sameDictionaryIpa, type DictionaryRow } from '@/data/pronunciation-dictionaries';
+import {
+  isPersonalOverrideBook,
+  isPinnedMcpDictBook,
+  isStandaloneDialectBook,
+  isStandaloneHistoricalBook,
+} from '@/data/user-lexicon';
 import CustomOcRuleModal from './CustomOcRuleModal.vue';
 import DialectStudioView from './DialectStudioView.vue';
 import { MCPDICT_HUB_ID, usePronunciationDictionaries } from './use-pronunciation-dictionaries';
 import { usePronunciationColumns } from './use-pronunciation-columns';
 
 const {
-  groups, libraryQuery, pinnedSidebarSources, supersededSources, togglePinSource, isBuiltinDictionaryPinned,
+  groups, libraryQuery, pinnedSidebarSources, supersededSources, togglePinSource,
+  isDictionaryPinned,
   source, book, dialect, selectedHistoricalMeta, selectedSiniticMeta, selectedCitations, isMcpDictHub,
-  currentPersonal, userLexiconBooks, builtinEditing, personalOnly,
+  currentPersonal, personalOverrideBooks, builtinEditing, personalOnly,
+  canSetPersonalActive, defaultRouteRole, isDefaultRouteActive, setAsDefaultRoute,
+  openMcpUpgradeSearch, selectMcpHotDialect,
   query, searchMode, page, pageCount, visibleRows, filteredKeys, loading, catalogError,
   draft, editorUnits, pendingUnitEdits, draftPreviewIpa, changeScope, matchCount, scanning, scanProgress,
   selectDictionary, applySearch,
@@ -38,6 +47,9 @@ const {
   submitCallAlias, deleteCallAlias, removeLanguageAlias, restoreLanguageAliases, restoreDictionaryAliases,
   isStaticWeb, MCPDICT_BYOD_NOTICE, MCPDICT_RELEASES_URL, MCPDICT_REPO_URL,
   mcpStatus, mcpBusy, mcpScanningDownloads, mcpDownloadCandidates, mcpLastDownloadsDir,
+  mcpSourceMode, mcpRemoteReady, mcpRemoteLoading, mcpRemoteTotal, mcpRemoteMirror, mcpRemoteFetchedAt,
+  mcpRemotePreviewChar, mcpRemotePreviewBusy, mcpRemotePreviewError, mcpRemotePreviewItem,
+  setMcpSourceMode, refreshRemoteMcpIndex, previewRemoteMcpChar,
   mcpError, mcpPathInput, mcpCharQuery, mcpActiveChar, mcpDialectQuery,
   mcpGroupBy, mcpSelectedFacet, mcpIpaOnly, mcpHistoryOnly, mcpHideBuiltinDups, mcpPinnedOnly,
   mcpCatalog, mcpLookupResult, mcpDisplayItems, mcpSelectedItem, mcpPinningLangKey, mcpUnpinPrompt,
@@ -79,23 +91,39 @@ const editorTab = ref<'entry' | 'sandhi'>('entry');
 const hasSandhiEditor = computed(() => dialect.value !== undefined && dialect.value.base !== 'cmn');
 watch(() => source.value.id, () => { editorTab.value = 'entry'; });
 const isEditable = computed(() => source.value.kind === 'personal' || source.value.kind === 'dialect');
-const isCurrent = computed(() => book.value?.id === currentPersonal.value.id);
+const isCurrent = computed(() => Boolean(book.value && isPersonalOverrideBook(book.value) && book.value.id === currentPersonal.value.id));
+const MCP_HOT_DIALECTS = ['廣州', '蘇州', '武漢', '長沙', '南昌', '太原', '福州', '潮州', '溫州', '南京', '西安', '哈爾濱'] as const;
+const historicalUpgradeKeyword = computed(() =>
+  source.value.id === 'builtin:ltc-zhengzhang-oc'
+    ? '鄭張'
+    : source.value.id === 'builtin:ltc-sagart2019-oc'
+      ? '白沙'
+      : '',
+);
 const batchMode = computed(() => changeScope.value === 'batch');
 const targetName = computed(() => source.value.builtin ? currentPersonal.value.name : source.value.name);
-const sourceLabel = computed(() => ({
-  personal: book.value?.sourceMeta?.provider === 'mcpdict' ? '音典固定' : '个人',
-  dialect: '自建方言',
-  preset: '内置方言',
-  mcpdict: '多方言本地库',
-  mandarin: '普通话转写',
-  english: '英语',
-  kana: '假名',
-  japanese: '日语',
-  korean: '韩语',
-  cantonese: '粤语',
-  historical: '历史汉语',
-  sinitic: '方言词典',
-})[source.value.kind]);
+const sourceLabel = computed(() => {
+  if (source.value.kind === 'personal') {
+    if (isPinnedMcpDictBook(book.value)) return '音典固定';
+    if (book.value?.customOcRules) return '上古规则';
+    if (isStandaloneHistoricalBook(book.value)) return '外挂古音';
+    if (isStandaloneDialectBook(book.value)) return '外挂方言';
+    return '个人';
+  }
+  return ({
+    dialect: '自建方言',
+    preset: '内置方言',
+    mcpdict: '多方言本地库',
+    mandarin: '普通话转写',
+    english: '英语',
+    kana: '假名',
+    japanese: '日语',
+    korean: '韩语',
+    cantonese: '粤语',
+    historical: '历史汉语',
+    sinitic: '方言词典',
+  })[source.value.kind];
+});
 const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: string }>(() => {
   const k = source.value.kind;
   if (k === 'mcpdict') {
@@ -406,8 +434,27 @@ const mcpTotalCount = computed(() =>
     : (mcpCatalog.value?.total ?? 0),
 );
 
+const mcpPreviewDisplayTitle = computed(() =>
+  mcpSourceMode.value === 'remote'
+    ? (Array.from(mcpRemotePreviewChar.value.trim())[0] || '单字')
+    : mcpActiveChar.value,
+);
+
+function formatMcpFetchedTime(ts: number): string {
+  if (!Number.isFinite(ts) || ts <= 0) return '';
+  try {
+    return new Date(ts).toLocaleString();
+  } catch {
+    return '';
+  }
+}
+
 function mcpReadingsForItem(item: McpDictDialectMeta | McpDictLookupItem) {
-  return 'readings' in item ? item.readings : [];
+  if ('readings' in item) return item.readings;
+  if (mcpSourceMode.value === 'remote' && mcpRemotePreviewItem.value?.langKey === item.langKey) {
+    return mcpRemotePreviewItem.value.readings;
+  }
+  return [];
 }
 
 function mcpPartitionToneClass(item: McpDictDialectMeta): string {
@@ -486,16 +533,16 @@ onBeforeUnmount(() => {
         <input v-model="libraryQuery" class="inp" type="search" placeholder="筛选词典 / 方案 / 标签…" aria-label="筛选左侧词典列表" />
       </div>
       <div ref="libraryBody" class="p-body pd-scroll">
-        <section v-if="pinnedSidebarSources.length && !libraryQuery.trim()" class="pd-group">
+        <section v-if="pinnedSidebarSources.length" class="pd-group">
           <h3><IconSvg name="pin" :size="11" /> 常用 / 已固定</h3>
           <div v-for="item in pinnedSidebarSources" :key="'pinned:' + item.id" class="pd-source-wrap">
             <button type="button" class="pd-source" :class="{ selected: source.id === item.id }"
               :aria-pressed="source.id === item.id" @click="selectDictionary(item.id)">
               <IconSvg name="star" :size="12" />
               <span>{{ item.name }}</span>
-              <small v-if="item.kind === 'personal'" class="pd-badge-muted">已固定</small>
+              <small v-if="item.roleBadge" class="pd-badge-muted">{{ item.roleBadge }}</small>
             </button>
-            <button v-if="item.builtin" type="button" class="btn xs icon-only pd-pin-toggle"
+            <button v-if="item.kind !== 'mcpdict'" type="button" class="btn xs icon-only pd-pin-toggle"
               title="从常用/已固定移除" aria-label="取消常用" @click.stop="togglePinSource(item.id)">
               <IconSvg name="close" :size="10" />
             </button>
@@ -522,6 +569,9 @@ onBeforeUnmount(() => {
             </button>
           </form>
           <template v-if="isGroupExpanded(group)">
+            <p v-if="group.kind === 'personal' && !group.sources.length" class="muted pd-empty-inline">
+              暂无未固定的个人词典
+            </p>
             <div v-for="item in group.sources" :key="item.id" class="pd-source-wrap">
               <button type="button" class="pd-source"
                 :data-tour="item.kind === 'mcpdict' ? 'dialect-mcpdict-entry' : undefined"
@@ -530,14 +580,19 @@ onBeforeUnmount(() => {
                 <IconSvg :name="item.kind === 'mcpdict' ? 'dialect' : 'book'" :size="13" />
                 <span>{{ item.name }}</span>
                 <small v-if="item.kind === 'mcpdict'" class="pd-badge-muted">
-                  {{ isStaticWeb ? '网页受限' : (mcpStatus.mounted ? `${mcpStatus.dialectCount} 点` : '未挂载') }}
+                  {{ !isStaticWeb && mcpStatus.mounted
+                    ? `${mcpStatus.dialectCount} 点·本地`
+                    : mcpRemoteReady
+                      ? `${mcpRemoteTotal} 点·仓库`
+                      : (isStaticWeb ? '仓库按点' : '仓库 / APK') }}
                 </small>
                 <small v-else-if="item.id === currentPersonal.id" class="pd-current">在用</small>
+                <small v-else-if="item.roleBadge" class="pd-badge-muted">{{ item.roleBadge }}</small>
                 <small v-else-if="item.kind === 'preset'" class="pd-badge-muted">内置</small>
               </button>
-              <button v-if="item.builtin" type="button" class="btn xs icon-only pd-pin-toggle"
-                :class="{ active: isBuiltinDictionaryPinned(item.id) }"
-                :title="isBuiltinDictionaryPinned(item.id) ? '取消固定到常用' : '固定到常用'"
+              <button v-if="item.kind !== 'mcpdict'" type="button" class="btn xs icon-only pd-pin-toggle"
+                :class="{ active: isDictionaryPinned(item.id) }"
+                :title="isDictionaryPinned(item.id) ? '取消固定到常用' : '固定到常用'"
                 :aria-label="`固定 ${item.name}`"
                 @click.stop="togglePinSource(item.id)">
                 <IconSvg name="pin" :size="10" />
@@ -567,33 +622,57 @@ onBeforeUnmount(() => {
       <template v-if="isMcpDictHub">
         <header class="p-head">
           <div class="pd-head-left">
-            <h2 id="pd-list-title">汉字音典 · 本地多方言与古音库</h2>
-            <span v-if="!isStaticWeb && mcpStatus.mounted" class="muted mono pd-count">
+            <h2 id="pd-list-title">汉字音典 · 多方言与古音库</h2>
+            <span v-if="(mcpSourceMode === 'remote' && mcpRemoteReady) || (!isStaticWeb && mcpStatus.mounted)" class="muted mono pd-count">
               {{ mcpDisplayItems.length }} / {{ mcpTotalCount.toLocaleString() }}
             </span>
           </div>
-          <span class="pd-badge-muted">零内置 · BYOD</span>
+          <span class="pd-badge-muted">零内置 · 仓库 / 本地</span>
         </header>
 
-        <div v-if="isStaticWeb" class="p-body pd-scroll pd-mcp-pad">
+        <div class="pd-mcp-mode-bar">
+          <div class="seg" role="group" aria-label="汉字音典获取方式">
+            <button type="button" class="btn xs" :class="{ active: mcpSourceMode === 'remote' }" @click="setMcpSourceMode('remote')">
+              官方仓库按点下载
+            </button>
+            <button type="button" class="btn xs" :class="{ active: mcpSourceMode === 'local' }" @click="setMcpSourceMode('local')">
+              本地 APK / DB 挂载
+            </button>
+          </div>
+          <button
+            v-if="mcpSourceMode === 'remote'"
+            type="button"
+            class="btn xs"
+            :disabled="mcpRemoteLoading || mcpBusy"
+            title="从 osfans/MCPDict 仓库重新拉取 _詳情.json 目录"
+            @click="refreshRemoteMcpIndex"
+          >
+            {{ mcpRemoteLoading ? '正在同步…' : '刷新目录' }}
+          </button>
+        </div>
+
+        <div v-if="mcpSourceMode === 'local' && isStaticWeb" class="p-body pd-scroll pd-mcp-pad">
           <div class="pd-inline pd-tips" role="note">
-            <strong>因版权原因，不支持内置《汉字音典》内容</strong>
-            <p>受限于浏览器沙盒，纯网页版无法直接读取 280 MB 级本地 SQLite/APK 数据库。如需挂载完整《汉字音典》或浏览 3,000+ 方言/上古中古音并固定到本地离线使用，请先从官方发布页下载 APK 并在 VoxFigura Windows 桌面版或本地引擎版挂载。</p>
+            <strong>纯网页端暂不支持直接挂载本地 APK / SQLite</strong>
+            <p>受限于浏览器沙盒，纯网页端无法读取 280 MB 级本地数据库。建议直接切换上方的「官方仓库按点下载」，浏览全部 3,400+ 方言/古音点并仅下载需要的单点字表（几十 KB），也可下载 APK 到桌面端离线挂载。</p>
             <p>{{ MCPDICT_BYOD_NOTICE }}</p>
             <div class="pd-actions">
-              <a class="btn xs primary pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
-                <IconSvg name="external-link" :size="12" /> 前往汉字音典官方发布页下载 APK
+              <button type="button" class="btn xs primary" @click="setMcpSourceMode('remote')">
+                <IconSvg name="search" :size="12" /> 切回官方仓库按点下载
+              </button>
+              <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
+                <IconSvg name="external-link" :size="12" /> 前往官方发布页下载 APK
               </a>
               <button type="button" class="btn xs" @click="openMcpSingleTableImport">
-                <IconSvg name="upload" :size="12" /> 导入音典单方言 / 古音 TSV·XLSX
+                <IconSvg name="upload" :size="12" /> 导入单方言 TSV · XLSX
               </button>
             </div>
           </div>
         </div>
 
-        <div v-else-if="!mcpStatus.mounted" class="p-body pd-scroll pd-mcp-pad">
+        <div v-else-if="mcpSourceMode === 'local' && !mcpStatus.mounted" class="p-body pd-scroll pd-mcp-pad">
           <div class="pd-inline pd-tips" role="note">
-            <strong>因版权原因，不支持内置《汉字音典》内容（仅限本机只读挂载）</strong>
+            <strong>本地只读挂载《汉字音典》完整 APK / 数据库（离线全库查字）</strong>
             <p>{{ MCPDICT_BYOD_NOTICE }}</p>
             <div class="pd-actions">
               <a class="btn xs primary pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
@@ -654,8 +733,25 @@ onBeforeUnmount(() => {
           </div>
         </div>
 
+        <div v-else-if="mcpSourceMode === 'remote' && !mcpRemoteReady" class="p-body pd-scroll pd-mcp-pad">
+          <div class="pd-inline pd-tips" role="note">
+            <strong>从《汉字音典》官方仓库直连按点拉取（零内置 · 不经我方服务器）</strong>
+            <p>正在直接向 <code>osfans/MCPDict</code> 仓库读取公开语言点目录 <code>_詳情.json</code>（约 490 KB，首次拉取后缓存在本机 IndexedDB）。选定具体语言点后，再直接从上游仓库按需拉取单张 <code>.tsv</code> 并按声调与音系规范清洗入库。</p>
+            <p v-if="mcpRemoteLoading" class="muted">正在加载官方仓库语言点目录…</p>
+            <p v-if="mcpError" class="pd-danger" role="alert">{{ mcpError }}</p>
+            <div class="pd-actions">
+              <button type="button" class="btn xs primary" :disabled="mcpRemoteLoading" @click="refreshRemoteMcpIndex">
+                {{ mcpRemoteLoading ? '正在加载…' : '重试拉取官方目录' }}
+              </button>
+              <a class="btn xs pd-ext-link" :href="MCPDICT_REPO_URL" target="_blank" rel="noopener noreferrer">
+                <IconSvg name="external-link" :size="12" /> 访问 osfans/MCPDict 仓库
+              </a>
+            </div>
+          </div>
+        </div>
+
         <template v-else>
-          <form class="pd-search pd-mcp-char-bar" @submit.prevent="() => runMcpCharLookup(false)">
+          <form v-if="mcpSourceMode === 'local'" class="pd-search pd-mcp-char-bar" @submit.prevent="() => runMcpCharLookup(false)">
             <input
               v-model="mcpCharQuery"
               class="inp"
@@ -697,6 +793,17 @@ onBeforeUnmount(() => {
                 <button type="submit" class="btn xs">筛选</button>
               </form>
             </div>
+            <div class="pd-mcp-hot-bar" role="group" aria-label="常用方言快选">
+              <span class="muted">常用方言快选</span>
+              <button
+                v-for="kw in MCP_HOT_DIALECTS"
+                :key="kw"
+                type="button"
+                class="btn xs"
+                :class="{ active: mcpDialectQuery.trim() === kw }"
+                @click="selectMcpHotDialect(kw)"
+              >{{ kw }}</button>
+            </div>
             <div class="pd-mcp-toggles">
               <label class="pd-checkbox"><input v-model="mcpIpaOnly" type="checkbox" @change="refreshMcpQuery()" /> 仅可合成 IPA</label>
               <label class="pd-checkbox"><input v-model="mcpHistoryOnly" type="checkbox" @change="refreshMcpQuery()" /> 仅看上古/中古/近代</label>
@@ -706,8 +813,13 @@ onBeforeUnmount(() => {
           </div>
 
           <p class="pd-mcp-notice-strip">
-            以下读音均为单字本调（不含连续变调）；外部字表版权归原编者所有，仅限本机学习研究。
-            <span v-if="mcpLookupResult?.variants?.length && mcpActiveChar" class="mono"> · 已含简繁异体：{{ mcpLookupResult.variants.join('') }}</span>
+            <template v-if="mcpSourceMode === 'remote'">
+              以下数据由浏览器直连 <code>osfans/MCPDict</code> 拉取单点字表，均为单字本调（不含连续变调），版权归原编者所有；需要一次查遍 3,500+ 点可切至「本地 APK / DB 挂载」。
+            </template>
+            <template v-else>
+              以下读音均为单字本调（不含连续变调）；外部字表版权归原编者所有，仅限本机学习研究。
+              <span v-if="mcpLookupResult?.variants?.length && mcpActiveChar" class="mono"> · 已含简繁异体：{{ mcpLookupResult.variants.join('') }}</span>
+            </template>
           </p>
 
           <p v-if="mcpError" class="pd-empty pd-danger" role="alert">{{ mcpError }}</p>
@@ -730,8 +842,10 @@ onBeforeUnmount(() => {
                   {{ item.name }}
                   <small v-if="item.isHistorical" class="pd-badge-muted">历史音</small>
                   <small v-if="item.isMicro" class="pd-badge-muted">微型词表</small>
+                  <small v-if="item.isToneless" class="pd-badge-muted" title="原字表无调值记录，合成与试听仅作平调参考">无调值</small>
                   <small v-if="findPinnedMcpDictBook(item.langKey)" class="pd-prosody-flag">已固定</small>
                   <small v-else-if="item.duplicateKind === 'upgrade'" class="pd-prosody-flag">可升级内置</small>
+                  <small v-else-if="item.duplicateKind === 'complementary'" class="pd-badge-muted">与内置互补</small>
                   <small v-else-if="item.duplicateKind === 'exact'" class="pd-badge-muted">已内置</small>
                   <small v-if="item.synthTier === 'lookup_only'" class="pd-badge-muted">仅查阅</small>
                 </strong>
@@ -771,11 +885,11 @@ onBeforeUnmount(() => {
                   type="button"
                   class="btn xs pd-row-act"
                   :disabled="mcpPinningLangKey === item.langKey || item.synthTier === 'lookup_only'"
-                  :title="item.synthTier === 'lookup_only' ? (item.probeReason || '非 IPA 格式暂不开放固定') : '导出清洗并固定到本机词典库'"
+                  :title="item.synthTier === 'lookup_only' ? (item.probeReason || '非 IPA 格式暂不开放固定') : (mcpSourceMode === 'remote' ? '从官方仓库下载清洗并固定到本机词典库' : '导出清洗并固定到本机词典库')"
                   @click="handlePinMcpDialect(item)"
                 >
                   <IconSvg name="pin" :size="10" />
-                  <span>{{ mcpPinningLangKey === item.langKey ? '固定中…' : '固定' }}</span>
+                  <span>{{ mcpPinningLangKey === item.langKey ? (mcpSourceMode === 'remote' ? '下载中…' : '固定中…') : (mcpSourceMode === 'remote' ? '下载并固定' : '固定') }}</span>
                 </button>
               </span>
             </div>
@@ -896,7 +1010,7 @@ onBeforeUnmount(() => {
         </header>
         <div class="p-body pd-scroll pd-form">
           <p v-if="!mcpSelectedItem" class="pd-empty muted">
-            {{ mcpStatus.mounted ? '从左侧汉字音典列表中选择一个方言点或古音方案以查看字表来源、声调与详细读音。' : '请先在中间栏挂载本地 MCPDict.APK 或 mcpdict.db。' }}
+            {{ ((mcpSourceMode === 'remote' && mcpRemoteReady) || mcpStatus.mounted) ? '从左侧汉字音典列表中选择一个方言点或古音方案以查看字表来源、声调与详细读音。' : '请先在中间栏等待官方目录加载或挂载本地 MCPDict.APK / mcpdict.db。' }}
           </p>
           <template v-else>
             <div class="pd-reading selectable">
@@ -929,7 +1043,11 @@ onBeforeUnmount(() => {
                   @click="handlePinMcpDialect(mcpSelectedItem)"
                 >
                   <IconSvg name="pin" :size="11" />
-                  <span>{{ mcpPinningLangKey === mcpSelectedItem.langKey ? '正在导出并清洗…' : '固定为本地词典' }}</span>
+                  <span>
+                    {{ mcpPinningLangKey === mcpSelectedItem.langKey
+                      ? (mcpSourceMode === 'remote' ? '正在下载并清洗…' : '正在导出并清洗…')
+                      : (mcpSourceMode === 'remote' ? '下载并固定为本地词典' : '固定为本地词典') }}
+                  </span>
                 </button>
               </div>
             </div>
@@ -947,6 +1065,10 @@ onBeforeUnmount(() => {
             <div v-if="mcpSelectedItem.isMicro" class="pd-inline pd-tips">
               <strong>微型词表（不足 500 字）</strong>
               <p>该方言点仅收录少量调查单字，可用于查字对比、试听或单条发送；固定后用于整句自动合成时未收字率会偏高。</p>
+            </div>
+            <div v-if="mcpSelectedItem.isToneless" class="pd-inline pd-tips">
+              <strong>原库字表未附声调调值</strong>
+              <p>原字表仅记录声类或音节而无五度调值定义，试听与整句合成时将按中性平调处理。</p>
             </div>
             <div v-if="mcpSelectedItem.synthTier === 'lookup_only'" class="pd-inline pd-tips">
               <strong>仅支持查阅（暂不可语音合成）</strong>
@@ -966,21 +1088,43 @@ onBeforeUnmount(() => {
                 <p>固定此本地音典词表后，将自动接管对应【…】调用标签并将内置同源条目收起防重，随时取消固定即可恢复。</p>
               </template>
             </div>
+            <div v-else-if="mcpSelectedItem.duplicateKind === 'complementary'" class="pd-inline pd-tips">
+              <strong>与内置旗舰方言分片互补</strong>
+              <p>内置分片包含多字词与连读变调规则，音典本表则提供更完整的单字字表覆盖；可按需固定并同时保留两者对比选用。</p>
+            </div>
             <div v-else-if="mcpSelectedItem.duplicateKind === 'exact'" class="pd-inline pd-tips">
               <strong>已存在同名内置方案</strong>
               <p>该古音拟音与现有内置切韵/近古方案一致；若固定本表，将自动隐藏重复的内置条目。</p>
             </div>
 
             <div class="pd-section">
-              <span class="pd-section-title">元数据与来源（来自本地库 info 表）</span>
+              <span class="pd-section-title">元数据与来源（{{ mcpSourceMode === 'remote' ? '来自官方仓库 _詳情.json' : '来自本地库 info 表' }}）</span>
               <p v-if="mcpSelectedItem.toneSummary"><strong>声调：</strong><span class="mono">{{ mcpSelectedItem.toneSummary }}</span></p>
               <p v-if="mcpSelectedItem.sourceBook"><strong>字表来源：</strong>{{ mcpSelectedItem.sourceBook }}</p>
               <p v-if="mcpSelectedItem.reference"><strong>参考文献：</strong>{{ mcpSelectedItem.reference }}</p>
-              <p v-if="!mcpSelectedItem.sourceBook && !mcpSelectedItem.reference" class="muted">原库 info 表未附额外字表出处。</p>
+              <p v-if="!mcpSelectedItem.sourceBook && !mcpSelectedItem.reference" class="muted">原库元数据未附额外字表出处。</p>
+            </div>
+
+            <div v-if="mcpSourceMode === 'remote'" class="pd-inline pd-tips">
+              <strong>单点在线试听（按需拉取本点 .tsv）</strong>
+              <form class="pd-alias-form" @submit.prevent="previewRemoteMcpChar(mcpSelectedItem)">
+                <input
+                  v-model="mcpRemotePreviewChar"
+                  class="inp"
+                  type="text"
+                  maxlength="4"
+                  placeholder="输入 1 个汉字试听（如 水）"
+                  aria-label="单点在线试听汉字"
+                />
+                <button type="submit" class="btn xs primary" :disabled="mcpRemotePreviewBusy || mcpSelectedItem.synthTier === 'lookup_only'">
+                  {{ mcpRemotePreviewBusy ? '拉取中…' : '拉取并试听' }}
+                </button>
+              </form>
+              <p v-if="mcpRemotePreviewError" class="pd-danger" role="alert">{{ mcpRemotePreviewError }}</p>
             </div>
 
             <div v-if="mcpReadingsForItem(mcpSelectedItem).length" class="pd-section">
-              <span class="pd-section-title">「{{ mcpActiveChar }}」全部清洗读音（{{ mcpReadingsForItem(mcpSelectedItem).length }}）</span>
+              <span class="pd-section-title">「{{ mcpPreviewDisplayTitle }}」全部清洗读音（{{ mcpReadingsForItem(mcpSelectedItem).length }}）</span>
               <div v-for="(rd, idx) in mcpReadingsForItem(mcpSelectedItem)" :key="idx" class="pd-inline pd-mcp-reading-card">
                 <div class="pd-alias-head">
                   <span class="ipa notranslate" translate="no">[{{ rd.ipa }}]</span>
@@ -1215,27 +1359,60 @@ onBeforeUnmount(() => {
         <div class="pd-tool-summary">
           <strong>{{ source.name }}</strong>
           <span v-if="isCurrent" class="pd-current">合成和编曲在用</span>
+          <span v-else-if="isDefaultRouteActive" class="pd-current">
+            {{ defaultRouteRole === 'ltc' ? '古汉语默认在用' : '全局方言在用' }}
+          </span>
           <span :class="prosodyModeBadge.highlight ? 'tree-tag' : 'pd-badge-muted'" :title="prosodyModeBadge.title">
             {{ prosodyModeBadge.label }}
           </span>
         </div>
         <div class="pd-actions pd-tool-actions">
-          <button v-if="book && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">设为当前个人词典</button>
+          <button v-if="canSetPersonalActive && !isCurrent" class="btn xs primary" type="button" @click="useSelectedBook">设为当前个人词典</button>
+          <button v-if="defaultRouteRole && !isDefaultRouteActive" class="btn xs primary" type="button" @click="setAsDefaultRoute">
+            {{ defaultRouteRole === 'ltc' ? '设为默认古汉语词典' : '设为全局方言词典' }}
+          </button>
+          <button
+            v-if="historicalUpgradeKeyword"
+            class="btn xs"
+            type="button"
+            @click="openMcpUpgradeSearch(historicalUpgradeKeyword)"
+          >
+            使用音典原表升级
+          </button>
           <button v-if="book?.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false" class="btn xs" type="button" @click="requestUnpinMcpDialect(book.id)">
             <IconSvg name="pin" :size="11" /> 取消音典固定
+          </button>
+          <button v-else-if="!isMcpDictHub" class="btn xs" type="button" @click="togglePinSource(source.id)">
+            <IconSvg name="pin" :size="11" /> {{ isDictionaryPinned(source.id) ? '取消常用固定' : '固定到常用' }}
           </button>
           <button v-if="book?.customOcRules" class="btn xs" type="button" @click="openRuleModal(true)">编辑声韵规则</button>
           <button v-if="isEditable" class="btn xs" type="button" @click="beginRename">重命名</button>
           <button v-if="!isMcpDictHub" class="btn xs" type="button" @click="copyDictionary(currentDialectDraft())">
             <IconSvg name="copy" :size="12" />复制词典
           </button>
-          <button v-if="isEditable" class="btn xs pd-danger" type="button"
-            :disabled="Boolean(book && userLexiconBooks.length === 1)" @click="beginDelete('dictionary')">
+          <button v-if="isEditable && !isPinnedMcpDictBook(book)" class="btn xs pd-danger" type="button"
+            :disabled="Boolean(book && isPersonalOverrideBook(book) && personalOverrideBooks.length <= 1)" @click="beginDelete('dictionary')">
             <IconSvg name="trash" :size="12" />删除词典
           </button>
         </div>
 
-        <section v-if="isMcpDictHub && !isStaticWeb && mcpStatus.mounted" class="pd-inline pd-tips" aria-label="本地音典挂载控制">
+        <section v-if="isMcpDictHub && mcpSourceMode === 'remote'" class="pd-inline pd-tips" aria-label="汉字音典官方仓库状态">
+          <strong>当前来源：osfans/MCPDict 官方仓库</strong>
+          <p class="muted">
+            {{ mcpRemoteReady ? `已索引 ${mcpRemoteTotal} 点 · 镜像：${mcpRemoteMirror}` : '尚未加载官方仓库索引' }}
+            <span v-if="mcpRemoteFetchedAt"> · 同步于 {{ formatMcpFetchedTime(mcpRemoteFetchedAt) }}</span>
+          </p>
+          <div class="pd-actions">
+            <button type="button" class="btn xs" :disabled="mcpRemoteLoading || mcpBusy" @click="refreshRemoteMcpIndex">
+              {{ mcpRemoteLoading ? '正在同步…' : '刷新目录' }}
+            </button>
+            <button v-if="!isStaticWeb" type="button" class="btn xs" @click="setMcpSourceMode('local')">切到本地 APK 挂载</button>
+            <a class="btn xs pd-ext-link" :href="MCPDICT_REPO_URL" target="_blank" rel="noopener noreferrer">官方仓库主页</a>
+            <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">官方发布页</a>
+          </div>
+        </section>
+
+        <section v-else-if="isMcpDictHub && !isStaticWeb && mcpStatus.mounted" class="pd-inline pd-tips" aria-label="本地音典挂载控制">
           <strong>当前挂载状态{{ mcpStatus.sourceKind ? `（${mcpStatus.sourceKind.toUpperCase()}）` : '' }}</strong>
           <p class="mono">{{ mcpStatus.sourcePath }}</p>
           <p class="muted">共索引 {{ mcpStatus.dialectCount }} 个方言/历史音点</p>
@@ -1500,6 +1677,11 @@ onBeforeUnmount(() => {
             <p>选择词条后直接编辑 IPA。副本继承内置词条，保存的修改可在「个人词条」查看。</p>
             <p>在语音合成或编曲的词典菜单启用个人词典优先，即可使用这些读音。</p>
           </template>
+          <template v-else-if="book && !isPersonalOverrideBook(book)">
+            <strong>独立外挂 / 规则词典</strong>
+            <p>本词典作为独立古汉语、方言或音典分表使用，不混入普通话/英语默认个人词典改音簿。</p>
+            <p>可在上方设成默认古汉语/全局方言，用【…】标签调用，或在编曲轨词典菜单直接选用。</p>
+          </template>
           <template v-else>
             <strong>读音同步</strong>
             <p>语音合成与编曲共用当前个人词典。两页保存的读音也会出现在这里。</p>
@@ -1539,17 +1721,16 @@ onBeforeUnmount(() => {
 
             <template v-if="importTab === 'mcpdict'">
               <div class="pd-inline pd-tips">
-                <strong>汉字音典（osfans/MCPDict · 因版权原因不支持内置，仅限本地挂载）</strong>
+                <strong>汉字音典（osfans/MCPDict · 仓库按点拉取 + 本地 APK 挂载）</strong>
                 <p>{{ MCPDICT_BYOD_NOTICE }}</p>
-                <p v-if="!isStaticWeb">支持先从官方发布页下载最新版 <code>MCPDict.APK</code>，再点下方「前往汉字音典本地挂载台」，即可扫描本机下载目录、拖入或选择文件只读挂载，一站检索现代方言、中古《广韵》《中唐》《中原音韵》及上古音并固定为本机离线词典。</p>
-                <p v-else>纯网页端不支持直接挂载本地 APK/DB。您可先前往官方发布页下载并在桌面版挂载，或在「文件 / 拖入」导入单个方言/古音 TSV 或 XLSX 并选择「汉字音典单方言表」规则清洗。</p>
+                <p>在「汉字音典 (MCPDict)」面板中，网页端与桌面端均可直接浏览官方仓库目录并按需下载单个方言/古音点；桌面端还支持扫描、拖入或选择本地 <code>MCPDict.APK</code> / <code>mcpdict.db</code> 离线查遍全部 3,500+ 语言点。</p>
                 <div class="pd-actions">
-                  <a class="btn xs primary pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
+                  <button type="button" class="btn xs primary" @click="jumpToMcpDictHub">
+                    <IconSvg name="dialect" :size="12" /> 前往汉字音典面板
+                  </button>
+                  <a class="btn xs pd-ext-link" :href="MCPDICT_RELEASES_URL" target="_blank" rel="noopener noreferrer">
                     <IconSvg name="external-link" :size="12" /> 前往官方发布页下载 APK
                   </a>
-                  <button v-if="!isStaticWeb" type="button" class="btn xs" @click="jumpToMcpDictHub">
-                    <IconSvg name="dialect" :size="12" /> 前往汉字音典本地挂载台
-                  </button>
                   <button type="button" class="btn xs" @click="importTab = 'file'">
                     <IconSvg name="upload" :size="12" /> 改用单方言 TSV / XLSX 导入
                   </button>
@@ -2078,7 +2259,7 @@ onBeforeUnmount(() => {
 .pd-import-body {
   display: grid;
   gap: 10px;
-  padding: 12px;
+  padding: 14px 16px;
   overflow: auto;
 }
 .pd-import-grid {
@@ -2189,6 +2370,15 @@ onBeforeUnmount(() => {
   gap: 8px;
   align-content: start;
 }
+.pd-mcp-mode-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  padding: 6px 8px 4px;
+  border-bottom: 1px solid var(--panel-border);
+}
 .pd-mcp-progress-wrap {
   display: grid;
   gap: 4px;
@@ -2225,6 +2415,17 @@ onBeforeUnmount(() => {
   display: flex;
   flex-wrap: wrap;
   gap: 6px 10px;
+  font-size: 0.82rem;
+}
+.pd-mcp-hot-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.8rem;
+}
+.pd-empty-inline {
+  margin: 2px 5px;
   font-size: 0.82rem;
 }
 .pd-mcp-notice-strip {

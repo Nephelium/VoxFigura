@@ -85,6 +85,24 @@ describe('onboarding spotlight tour definitions', () => {
     const explorePagerStep = HACKATHON_EXPLORE_TOUR.steps.find((s) => s.id === 'explore-article-pager');
     expect(explorePagerStep?.allowPageInteraction).toBe(true);
     expect(explorePagerStep?.action?.id).toBe('explore-next-article');
+    const publicExploreSteps = PUBLIC_EXPLORE_TOUR.steps;
+    expect(publicExploreSteps.find((s) => s.id === 'explore-search')?.action?.id).toBe('explore-demo-search-help');
+    const publicReaderStep = publicExploreSteps.find((s) => s.id === 'explore-reader');
+    expect(publicReaderStep?.action?.id).toBe('explore-demo-local-voqs');
+    expect(publicReaderStep?.action?.label).toContain('ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹʷi W}');
+    const publicAuditionStep = publicExploreSteps.find((s) => s.id === 'explore-audition');
+    expect(publicAuditionStep?.action?.id).toBe('explore-demo-local-french');
+    expect(publicAuditionStep?.action?.label).toContain('ʒə vudʁɛ yn baɡɛt');
+
+    const exploreReaderSrc = readFileSync(
+      resolve(__dirname, '../src/components/explore/ExploreReaderPanel.vue'),
+      'utf8',
+    );
+    expect(exploreReaderSrc).toContain("actionId === 'explore-demo-search-help'");
+    expect(exploreReaderSrc).toContain('await openSearchHit(targetHit)');
+    expect(exploreReaderSrc).toContain("actionId === 'explore-demo-local-voqs'");
+    expect(exploreReaderSrc).toContain("actionId === 'explore-demo-local-french'");
+
     const explorePanelSrc = readFileSync(
       resolve(__dirname, '../src/editions/hackathon/ExploreZhihuPanel.vue'),
       'utf8',

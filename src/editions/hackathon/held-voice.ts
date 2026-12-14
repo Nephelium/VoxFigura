@@ -6,7 +6,7 @@ import {
   type TractPoseExtras,
 } from '@/stores/workbench';
 import { applyPeakAudioGain, synthesisGainMode } from '@/data/voice-renderer';
-import { speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { speakerReferenceAudio, speakerReferenceId, speakerReferenceRevision } from '@/data/synthesis-speaker';
 import { localModelsRevision } from '@/data/local-models';
 
 export interface HeldVoice {
@@ -53,11 +53,14 @@ export async function renderHeldVoice(
   timeoutMs = 6500,
 ): Promise<HeldVoice & { cache: boolean }> {
   const audio_gain = synthesisGainMode.value;
+  const spkId = speakerReferenceId.value;
+  const spkWav = speakerReferenceAudio.value;
   const key = JSON.stringify([
     context.sampleRate,
     controls,
     frames,
     audio_gain,
+    spkId,
     speakerReferenceRevision.value,
     localModelsRevision.value,
   ]);
@@ -68,7 +71,12 @@ export async function renderHeldVoice(
     return { ...cached, cache: true };
   }
   const previewRes = await defaultM27Adapter.holdPreview(
-    { controls, frames, audio_gain },
+    {
+      controls,
+      frames,
+      audio_gain,
+      ...(spkWav ? { speaker_wav_base64: spkWav } : { speaker_profile: spkId }),
+    },
     { signal, timeoutMs },
   );
   if (!previewRes.ok) throw new Error(previewRes.error.hint || 'Tract2Vox-Lite 未返回试听音频');

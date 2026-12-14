@@ -3,6 +3,8 @@ import {
   HISTORICAL_CHINESE_SCHEMES,
   historicalSchemeFromDictId,
   SINITIC_DIALECT_SCHEMES,
+  isSiniticDialectId,
+  resolveLegacySiniticDialectId,
   siniticDialectFromDictId,
   mappingStandards,
   parseLanguageBracketTag,
@@ -22,6 +24,12 @@ import {
 } from './pronunciation-dictionaries';
 import {
   dictionaryPrefs,
+  isCustomOcRuleBook,
+  isMcpHistoricalBook,
+  isPinnedMcpDictBook,
+  isStandaloneDialectBook,
+  isStandaloneHistoricalBook,
+  pinnedMcpDictBooks,
   userLexiconBooks,
   type UserLexiconBook,
 } from './user-lexicon';
@@ -47,6 +55,7 @@ export interface ManagedDictionaryInfo {
   builtin?: BuiltinDictionary;
   book?: UserLexiconBook;
   dialect?: SavedDialect;
+  keywords?: string;
   readonly: boolean;
 }
 
@@ -165,23 +174,12 @@ interface StoredAliasConfig {
 const STORAGE_ALIASES_KEY = 'vocalcut.dictionaryAliases.v1';
 const STORAGE_PINNED_DICT_KEY = 'vocalcut.pinnedDictionaries.v1';
 
-const SUPERSEDE_DIALECT_RULES: ReadonlyArray<{ pattern: RegExp; dictIds: readonly string[] }> = [
-  { pattern: /上海/u, dictIds: ['builtin:dia-wuu-sh'] },
-  { pattern: /潮州|潮汕|汕頭|汕头/u, dictIds: ['builtin:dia-nan-tc'] },
-  { pattern: /福州/u, dictIds: ['builtin:dia-cdo-fz', 'builtin:dia-cdo-fz-1929'] },
-  { pattern: /莆田|仙遊|仙游|興化|兴化/u, dictIds: ['builtin:dia-cpx-pt'] },
-  { pattern: /梅縣|梅县|梅州/u, dictIds: ['builtin:dia-hak-mx', 'builtin:dia-hak-mh'] },
-  { pattern: /長沙|长沙/u, dictIds: ['builtin:dia-hsn-cs'] },
-  { pattern: /太原/u, dictIds: ['builtin:dia-cjy-ty'] },
-  { pattern: /建甌|建瓯/u, dictIds: ['builtin:dia-mnp-jo'] },
-  { pattern: /南昌/u, dictIds: ['builtin:dia-gan-nc'] },
-  { pattern: /雷州|海康/u, dictIds: ['builtin:dia-luh-lz'] },
-  { pattern: /寧波|宁波|甬江/u, dictIds: ['builtin:dia-wuu-nb'] },
-  { pattern: /臺北|台北|臺南|台南|高雄|臺灣閩南|台湾闽南|廈門|厦门/u, dictIds: ['builtin:dia-nan-tw'] },
-  { pattern: /南寧白話|南宁白话|^南寧$|^南宁$/u, dictIds: ['builtin:dia-yue-nn'] },
-  { pattern: /南寧平話|南宁平话|亭子/u, dictIds: ['builtin:dia-csp-nn'] },
-  { pattern: /成都|四川/u, dictIds: ['builtin:dia-cmn-cd'] },
-  { pattern: /廣州|广州|香港/u, dictIds: ['yue'] },
+const SUPERSEDE_DIALECT_RULES: ReadonlyArray<{ pattern: RegExp; excludePattern?: RegExp; dictIds: readonly string[] }> = [
+  { pattern: /^上海(?:閒話|闲话|話|话|市區|市区|南市)?$/u, dictIds: ['builtin:dia-wuu-sh'] },
+  { pattern: /^成都(?:話|话)?$/u, excludePattern: /土廣東|土广东|客家/u, dictIds: ['builtin:dia-cmn-cd'] },
+  { pattern: /^(?:臺北|台北|臺南|台南|高雄|臺灣閩南|台湾闽南|廈門|厦门|厦門)/u, dictIds: ['builtin:dia-nan-tw'] },
+  { pattern: /^(?:梅縣|梅县|梅州)/u, dictIds: ['builtin:dia-hak-mh'] },
+  { pattern: /^(?:廣州|广州|香港)/u, dictIds: ['yue'] },
 ];
 
 const SUPERSEDE_HISTORICAL_RULES: ReadonlyArray<{ pattern: RegExp; excludePattern?: RegExp; dictIds: readonly string[] }> = [
@@ -207,6 +205,11 @@ const SUPERSEDE_HISTORICAL_RULES: ReadonlyArray<{ pattern: RegExp; excludePatter
   { pattern: /許思萊.*(?:東漢|後漢)|许思莱.*(?:东汉|后汉)|\blhan\b/iu, dictIds: ['builtin:ltc-schuessler-lhan'] },
 ];
 
+const LIVE_BUILTIN_AND_PRESET_IDS: ReadonlySet<string> = new Set([
+  ...BUILTIN_DICTIONARY_SOURCES.map((s) => s.id),
+  'yue',
+]);
+
 export function matchSupersededBuiltinDialects(
   langName: string,
   region = '',
@@ -215,12 +218,20 @@ export function matchSupersededBuiltinDialects(
 ): string[] {
   const candidates = [langName, region, ...aliases].map((s) => s.trim()).filter(Boolean);
   const matched = new Set<string>();
+  const addLive = (id: string) => {
+    const trimmed = id.trim();
+    if (!trimmed) return;
+    if (LIVE_BUILTIN_AND_PRESET_IDS.has(trimmed)) matched.add(trimmed);
+  };
   if (explicitDuplicateId && explicitDuplicateId.trim()) {
-    matched.add(explicitDuplicateId.trim());
+    addLive(explicitDuplicateId);
   }
   for (const rule of SUPERSEDE_DIALECT_RULES) {
+    if (rule.excludePattern && candidates.some((text) => rule.excludePattern!.test(text))) {
+      continue;
+    }
     if (candidates.some((text) => rule.pattern.test(text))) {
-      for (const id of rule.dictIds) matched.add(id);
+      for (const id of rule.dictIds) addLive(id);
     }
   }
   for (const rule of SUPERSEDE_HISTORICAL_RULES) {
@@ -228,7 +239,7 @@ export function matchSupersededBuiltinDialects(
       continue;
     }
     if (candidates.some((text) => rule.pattern.test(text))) {
-      for (const id of rule.dictIds) matched.add(id);
+      for (const id of rule.dictIds) addLive(id);
     }
   }
   return [...matched];
@@ -250,13 +261,34 @@ export function isDictionarySuperseded(dictId: string): boolean {
   return supersededBuiltinDictIds.value.has(dictId);
 }
 
+function normalizeStoredPinnedIds(rawIds: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const id of rawIds) {
+    if (typeof id !== 'string' || !id) continue;
+    let next = id;
+    if (id.startsWith('builtin:dia-') && !siniticDialectFromDictId(id)) {
+      const migrated = resolveLegacySiniticDialectId(id);
+      if (!migrated) continue;
+      next = `builtin:dia-${migrated}`;
+    }
+    if (!seen.has(next)) {
+      seen.add(next);
+      out.push(next);
+    }
+  }
+  return out;
+}
+
 function loadPinnedBuiltinDictIds(): string[] {
   if (typeof localStorage === 'undefined') return [];
   try {
     const raw = localStorage.getItem(STORAGE_PINNED_DICT_KEY);
     if (!raw) return [];
     const parsed = JSON.parse(raw);
-    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+    return Array.isArray(parsed)
+      ? normalizeStoredPinnedIds(parsed.filter((x): x is string => typeof x === 'string' && x.length > 0))
+      : [];
   } catch {
     return [];
   }
@@ -266,6 +298,12 @@ export const pinnedBuiltinDictIds = ref<string[]>(loadPinnedBuiltinDictIds());
 
 export function isBuiltinDictionaryPinned(dictId: string): boolean {
   return pinnedBuiltinDictIds.value.includes(dictId);
+}
+
+export function isDictionaryPinned(dictId: string): boolean {
+  if (!dictId) return false;
+  if (pinnedBuiltinDictIds.value.includes(dictId)) return true;
+  return pinnedMcpDictBooks.value.some((b) => b.id === dictId);
 }
 
 export function togglePinnedBuiltinDictionary(dictId: string): boolean {
@@ -281,6 +319,10 @@ export function togglePinnedBuiltinDictionary(dictId: string): boolean {
     // ignore quota error
   }
   return next.includes(dictId);
+}
+
+export function togglePinnedDictionary(dictId: string): boolean {
+  return togglePinnedBuiltinDictionary(dictId);
 }
 
 export function normalizeBracketAlias(raw: string): string {
@@ -321,6 +363,7 @@ function loadAliasConfig(): StoredAliasConfig {
     if (parsed.byDictionary && typeof parsed.byDictionary === 'object') {
       for (const [id, list] of Object.entries(parsed.byDictionary)) {
         if (id === '__proto__' || id === 'constructor' || id === 'prototype') continue;
+        if (id.startsWith('builtin:dia-') && !siniticDialectFromDictId(id)) continue;
         if (Array.isArray(list)) {
           byDictionary[id] = dedupeAliases(list.filter((v): v is string => typeof v === 'string'));
         }
@@ -375,9 +418,18 @@ export const allManagedDictionaries = computed<ManagedDictionaryInfo[]>(() => [
     kind: 'personal',
     builtin: BUILTIN_DICTIONARY_SOURCES.find((src) => src.id === book.baseDictionaryId)?.builtin,
     book,
+    keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`.trim() || undefined,
     readonly: false,
   })),
-  ...BUILTIN_DICTIONARY_SOURCES,
+  ...BUILTIN_DICTIONARY_SOURCES.map((src): ManagedDictionaryInfo => {
+    const schemeKeywords =
+      src.builtin?.kind === 'historical'
+        ? HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === src.builtin?.schemeId)?.defaultAliases.join(' ')
+        : src.builtin?.kind === 'sinitic'
+          ? SINITIC_DIALECT_SCHEMES.find((s) => s.id === src.builtin?.dialectId)?.defaultAliases.join(' ')
+          : undefined;
+    return schemeKeywords ? { ...src, keywords: schemeKeywords } : src;
+  }),
   ...savedDialects.value.map((pack): ManagedDictionaryInfo => ({
     id: pack.id,
     name: pack.name,
@@ -760,13 +812,9 @@ export function directiveToBracketLanguageTag(directive: ResolvedBracketDirectiv
     if (historicalSchemeFromDictId(baseId)) return 'ltc';
     if (siniticDialectFromDictId(baseId) || baseId === 'external:sinitic') return 'ipa';
     if (baseId === 'external:mcpdict') {
-      if (dict.book?.sourceMeta?.isHistorical) return 'ltc';
-      const part = `${dict.book?.sourceMeta?.partition ?? ''} ${dict.book?.sourceMeta?.langName ?? ''}`;
-      return /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(part)
-        ? 'ltc'
-        : 'ipa';
+      return isMcpHistoricalBook(dict.book) ? 'ltc' : 'ipa';
     }
-    if (baseId === 'external:ltc' || baseId === 'custom-oc-rules' || dict.book?.customOcRules) return 'ltc';
+    if (baseId === 'external:ltc' || isCustomOcRuleBook(dict.book)) return 'ltc';
     return null;
   }
   if (dict.kind === 'dialect' || dict.kind === 'preset') {
@@ -954,6 +1002,91 @@ export function listActiveCallTagChips(): ActiveCallTagChip[] {
   return chips;
 }
 
+/** Unified list of all currently pinned dictionaries (MCPDict + pinned built-ins/dialects/personal). */
+export function listAllPinnedDictionaries(): ManagedDictionaryInfo[] {
+  const managedById = new Map<string, ManagedDictionaryInfo>(
+    allManagedDictionaries.value.map((d) => [d.id, d]),
+  );
+  const superseded = supersededBuiltinDictIds.value;
+  const out: ManagedDictionaryInfo[] = [];
+  const seen = new Set<string>();
+
+  for (const book of pinnedMcpDictBooks.value) {
+    const info = managedById.get(book.id);
+    if (!info || seen.has(info.id)) continue;
+    seen.add(info.id);
+    out.push(info);
+  }
+  for (const id of pinnedBuiltinDictIds.value) {
+    if (seen.has(id) || superseded.has(id)) continue;
+    const info = managedById.get(id);
+    if (!info) continue;
+    if (info.builtin?.kind === 'sinitic' && SINITIC_DIALECT_SCHEMES.find((s) => s.id === info.builtin?.dialectId)?.catalogOnly) {
+      continue;
+    }
+    seen.add(id);
+    out.push(info);
+  }
+  return out;
+}
+
+/** Whether a `UserLexiconBook` is appropriate for a specific language routing selector. */
+export function isBookCompatibleWithLanguage(book: UserLexiconBook, lang: RoutedLanguageId): boolean {
+  const base = book.baseDictionaryId ?? '';
+  if (lang === 'ltc') {
+    if (isStandaloneDialectBook(book)) return false;
+    if (isStandaloneHistoricalBook(book)) return true;
+    return !base || base.startsWith('builtin:ltc-');
+  }
+  if (lang === 'yue') {
+    if (isStandaloneHistoricalBook(book) || book.baseDictionaryId === 'external:sinitic') return false;
+    if (book.sourceMeta?.provider === 'mcpdict') {
+      const hay = `${book.sourceMeta.partition ?? ''} ${book.sourceMeta.atlasPartition ?? ''} ${book.sourceMeta.langName ?? ''}`;
+      return /粵|粤|廣府|广府|白話|白话|香港|澳門|澳门/u.test(hay);
+    }
+    return !base || base === BUILTIN_FULL_CANTONESE_ID || base === 'yue' || base.startsWith('builtin:dia-yue');
+  }
+  if (lang === 'zh') {
+    if (isStandaloneHistoricalBook(book) || isStandaloneDialectBook(book)) return false;
+    return !base || base.startsWith('mandarin:');
+  }
+  // en / ja / ko
+  if (isStandaloneHistoricalBook(book) || isStandaloneDialectBook(book)) return false;
+  if (!base) return true;
+  if (lang === 'en') return base === 'english';
+  if (lang === 'ja') return base === 'japanese' || base === 'kana';
+  return base === BUILTIN_KOREAN_ID;
+}
+
+/** Whether a `UserLexiconBook` represents a modern Sinitic dialect dictionary. */
+export function isDialectCompatibleBook(book: UserLexiconBook): boolean {
+  if (isStandaloneHistoricalBook(book)) return false;
+  if (isStandaloneDialectBook(book)) return true;
+  const base = book.baseDictionaryId ?? '';
+  return base.startsWith('builtin:dia-') || base === BUILTIN_FULL_CANTONESE_ID || base === 'yue' || isSiniticDialectId(base);
+}
+
+/**
+ * Resolve a legacy or retired dictionary ID (`builtin:dia-<removed>`) into either a surviving
+ * built-in dictionary ID, a matching pinned MCPDict replacement, or `null` if unavailable.
+ */
+export function resolveLegacyDictionaryId(rawId: string | undefined): string | null {
+  if (!rawId) return null;
+  if (findManagedDictionary(rawId)) return rawId;
+  if (rawId.startsWith('builtin:dia-')) {
+    const mapped = resolveLegacySiniticDialectId(rawId);
+    if (mapped) {
+      const targetId = `builtin:dia-${mapped}`;
+      if (findManagedDictionary(targetId)) return targetId;
+    }
+    const pinnedReplacement = pinnedMcpDictBooks.value.find(
+      (b) => b.sourceMeta?.supersedesDictIds?.includes(rawId),
+    );
+    if (pinnedReplacement) return pinnedReplacement.id;
+  }
+  return null;
+}
+
 /** Concise high-priority call tags (custom/pinned/MCPDict dictionaries + primary language routes) to avoid tag-wall bloat. */
 export function listPriorityCallTagChips(): ActiveCallTagChip[] {
   const chips: ActiveCallTagChip[] = [];
@@ -970,7 +1103,7 @@ export function listPriorityCallTagChips(): ActiveCallTagChip[] {
       || hasExplicitOverride;
     if (!isPersonalOrPinned) continue;
     const aliases = getDictionaryCustomAliases(dict.id);
-    for (const label of aliases) {
+    for (const label of aliases.slice(0, 2)) {
       const key = canonicalAliasKey(label);
       if (!key || seenKeys.has(key)) continue;
       seenKeys.add(key);

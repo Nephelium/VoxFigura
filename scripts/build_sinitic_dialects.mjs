@@ -1643,32 +1643,20 @@ async function main() {
   fs.mkdirSync(LIC_DIR, { recursive: true });
   const { t2s, s2t } = loadOpenCcCharMaps();
 
-  console.log('[1/11] Fetching upstream license texts...');
-  const [cc0Text, syndictLicData, nanningMit, beidaLic, ningboLic, ciklinMit, wikipronApache, shupinGpl, zihuiLic, liuLic] = await Promise.all([
+  console.log('[1/4] Fetching curated upstream license texts...');
+  const [cc0Text, syndictLicData, wikipronApache, shupinGpl] = await Promise.all([
     fetchPinned('chhoetaigi', 'LICENSE').catch(() => ''),
     fetchPinned('hakka', 'LICENSE-DATA'),
-    fetchPinned('nanning', 'LICENSE'),
-    fetchPinned('beida', 'LICENSE'),
-    fetchPinned('ningbo', 'LICENSE'),
-    fetchPinned('ciklin', 'LICENSE'),
     fetchPinned('wikipron', 'LICENSE.txt'),
     fetchPinned('shupin', 'LICENSE.md'),
-    fetchPinned('beidazihui', 'LICENSE'),
-    fetchPinned('liusinitic', 'LICENSE'),
   ]);
 
-  // Verify syndict/hakka README Zenodo DOI and WikiPron NOTICE absence
+  // Verify syndict/hakka README Zenodo DOI
   const hakkaReadme = await fetchPinned('hakka', 'README.md');
   const zenodoMatch = /https:\/\/zenodo\.org\/records\/(\d+)/u.exec(hakkaReadme);
   const hakkaZenodo = zenodoMatch ? zenodoMatch[0] : 'https://zenodo.org/records/24754884';
-  const wikipronNoticeCheck = await fetch(
-    `https://raw.githubusercontent.com/${UPSTREAM.wikipron.repo}/${UPSTREAM.wikipron.commit}/NOTICE`,
-  );
-  if (wikipronNoticeCheck.ok) {
-    throw new Error('Unexpected NOTICE file appeared in CUNY-CL/wikipron; update script to bundle it.');
-  }
 
-  // Write the 8 required license/attribution files under public/licenses/
+  // Write the 4 required license files under public/licenses/
   const ccBySaBody = syndictLicData.slice(syndictLicData.indexOf('Attribution-ShareAlike 4.0 International'));
   const cc0FallbackLegal = fs.existsSync(path.join(LIC_DIR, 'nk2028-cc0-1.0.txt'))
     ? '\n' + fs.readFileSync(path.join(LIC_DIR, 'nk2028-cc0-1.0.txt'), 'utf8')
@@ -1678,14 +1666,8 @@ async function main() {
     : `CC0 1.0 Universal (Public Domain Dedication)\nSource: ChhoeTaigi_iTaigiHoataiTuichiautian.csv (iTaigi 華台對照典)\nUpstream: https://github.com/ChhoeTaigi/ChhoeTaigiDatabase/commit/${UPSTREAM.chhoetaigi.commit}\nFull Legal Code: https://creativecommons.org/publicdomain/zero/1.0/legalcode\n${cc0FallbackLegal}`;
   fs.writeFileSync(path.join(LIC_DIR, 'chhoetaigi-itaigi-cc0-1.0.txt'), cc0Canonical, 'utf8');
   fs.writeFileSync(path.join(LIC_DIR, 'cc-by-sa-4.0.txt'), ccBySaBody, 'utf8');
-  fs.writeFileSync(path.join(LIC_DIR, 'nanning-dialect-manual-mit.txt'), nanningMit, 'utf8');
-  fs.writeFileSync(path.join(LIC_DIR, 'beidasinitic-cc-by-4.0.txt'), beidaLic, 'utf8');
-  fs.writeFileSync(path.join(LIC_DIR, 'ionkaon-dictionary-cc-by-4.0.txt'), ningboLic, 'utf8');
-  fs.writeFileSync(path.join(LIC_DIR, 'ciklinbekin-mit.txt'), ciklinMit, 'utf8');
   fs.writeFileSync(path.join(LIC_DIR, 'wikipron-apache-2.0.txt'), wikipronApache, 'utf8');
   fs.writeFileSync(path.join(LIC_DIR, 'shupin-gpl-3.0.txt'), shupinGpl, 'utf8');
-  fs.writeFileSync(path.join(LIC_DIR, 'beidazihui-cc-by-4.0.txt'), zihuiLic, 'utf8');
-  fs.writeFileSync(path.join(LIC_DIR, 'liusinitic-cc-by-4.0.txt'), liuLic, 'utf8');
 
   const manifestShards = {};
 
@@ -1738,109 +1720,10 @@ async function main() {
   };
   console.log(`  hak-mh: ${hakkaBuilt.outLines.length} rows (unmapped=${hakkaBuilt.stats.unmappedCount})`);
 
-  // 4. Nanning Baakwaa & Nanning Tingzi Bingwaa (MIT)
-  console.log('[4/8] Building Nanning Baakwaa & Pinghua (`leimaau/Nanning-Dialect-Manual`, MIT)...');
-  const nnBaakwaa = await fetchPinned('nanning', '南寧白話單字讀音表(總表).tsv');
-  const nnBingwaa = await fetchPinned('nanning', '南寧亭子平話單字讀音表(總表).tsv');
-  const nnBaakwaaLines = buildNanningShard(nnBaakwaa, s2t);
-  const nnBingwaaLines = buildNanningShard(nnBingwaa, s2t);
-  manifestShards['yue-nn.tsv.gz'] = {
-    ...writeGzipShard('yue-nn.tsv.gz', nnBaakwaaLines),
-    dialectId: 'yue-nn',
-    license: 'MIT',
-    licenseFile: 'public/licenses/nanning-dialect-manual-mit.txt',
-    upstreamRepo: UPSTREAM.nanning.repo,
-    commit: UPSTREAM.nanning.commit,
-    sourceFiles: ['南寧白話單字讀音表(總表).tsv'],
-    excludedFiles: ['現代漢語詞彙表'],
-    modifications: 'Stripped ∅ onset placeholder, mapped ASCII digits to Chao tone bars, normalized ̚ on unreleased oral stops and kept native ɬ, indexed Trad+Simp sorted by LEVEL.',
-  };
-  manifestShards['csp-nn.tsv.gz'] = {
-    ...writeGzipShard('csp-nn.tsv.gz', nnBingwaaLines),
-    dialectId: 'csp-nn',
-    license: 'MIT',
-    licenseFile: 'public/licenses/nanning-dialect-manual-mit.txt',
-    upstreamRepo: UPSTREAM.nanning.repo,
-    commit: UPSTREAM.nanning.commit,
-    sourceFiles: ['南寧亭子平話單字讀音表(總表).tsv'],
-    excludedFiles: ['現代漢語詞彙表'],
-    modifications: 'Stripped ∅ onset placeholder, mapped ASCII digits to Chao tone bars, normalized ̚ on unreleased oral stops and kept native ɬ, indexed Trad+Simp sorted by LEVEL.',
-  };
-  console.log(`  yue-nn: ${nnBaakwaaLines.length} rows | csp-nn: ${nnBingwaaLines.length} rows`);
-
-  // 5. Beida 18-Dialect CLDF (CC BY 4.0, catalogOnly)
-  console.log('[5/8] Building Beida 18-Dialect CLDF (`lexibank/beidasinitic`, CC BY 4.0)...');
-  const [bLang, bParam, bForms] = await Promise.all([
-    fetchPinned('beida', 'cldf/languages.csv'),
-    fetchPinned('beida', 'cldf/parameters.csv'),
-    fetchPinned('beida', 'cldf/forms.csv'),
-  ]);
-  const beidaLines = buildBeida18Shard(bLang, bParam, bForms);
-  manifestShards['beida-18.tsv.gz'] = {
-    ...writeGzipShard('beida-18.tsv.gz', beidaLines),
-    dialectId: 'beida-18',
-    license: 'CC-BY-4.0',
-    licenseFile: 'public/licenses/beidasinitic-cc-by-4.0.txt',
-    upstreamRepo: UPSTREAM.beida.repo,
-    commit: UPSTREAM.beida.commit,
-    sourceFiles: ['cldf/languages.csv', 'cldf/parameters.csv', 'cldf/forms.csv'],
-    modifications: 'Converted curated CLDF Segments (+ syllable boundaries) using explicit slash whitelist (preserving erhua vowels and Hefei/Yangzhou iĩ medial), merged bare-glide splits, added affricate tie-bars and -p/-t/-k unreleased marks, converted sandhi/citation tones to Chao citation(sandhi) while preserving neutral ⁰. Catalog-only comparative sandbox.',
-  };
-  console.log(`  beida-18: ${beidaLines.length} rows`);
-
-  // 6. Ningbo Wu Single-Character (`ionkaon/dictionary/字表.tsv`, CC BY 4.0)
-  console.log('[6/8] Building Ningbo Wu (`ionkaon/dictionary/字表.tsv`, CC BY 4.0)...');
-  const ningboTsv = await fetchPinned('ningbo', '字表.tsv');
-  const ningboLines = buildNingboShard(ningboTsv);
-  manifestShards['wuu-nb.tsv.gz'] = {
-    ...writeGzipShard('wuu-nb.tsv.gz', ningboLines),
-    dialectId: 'wuu-nb',
-    license: 'CC-BY-4.0',
-    licenseFile: 'public/licenses/ionkaon-dictionary-cc-by-4.0.txt',
-    upstreamRepo: UPSTREAM.ningbo.repo,
-    commit: UPSTREAM.ningbo.commit,
-    sourceFiles: ['字表.tsv'],
-    excludedFiles: ['詞表.tsv', '出處/* columns & editorial notes stripped'],
-    modifications: 'Applied clean-room Wugniu-to-IPA citation conversion on 字表.tsv only; stripped all source book citations/notes; normalized ŋ̍->ŋ̩ and bare ʔ.',
-  };
-  console.log(`  wuu-nb: ${ningboLines.length} rows`);
-
-  // 7. 1929 Fuzhou (`only3km/ciklinbekin/DFDCharacters.txt`, MIT + 1929 PD)
-  console.log('[7/8] Building 1929 Historical Fuzhou (`DFDCharacters.txt`, MIT + 1929 PD)...');
-  const [dfdTxt, convertTsv] = await Promise.all([
-    fetchPinned('ciklin', 'DFDCharacters.txt'),
-    fetchPinned('ciklin', 'convert.tsv'),
-  ]);
-  if (!convertTsv.includes('春公') || convertTsv.includes('蔡士泮')) {
-    throw new Error('Unexpected content in ciklinbekin/convert.tsv');
-  }
-  const fz1929Built = buildFuzhou1929Shard(dfdTxt, t2s);
-  manifestShards['cdo-fz-1929.tsv.gz'] = {
-    ...writeGzipShard('cdo-fz-1929.tsv.gz', fz1929Built.outLines),
-    dialectId: 'cdo-fz-1929',
-    license: 'MIT',
-    licenseFile: 'public/licenses/ciklinbekin-mit.txt',
-    upstreamRepo: UPSTREAM.ciklin.repo,
-    commit: UPSTREAM.ciklin.commit,
-    sourceFiles: ['DFDCharacters.txt', 'convert.tsv'],
-    excludedFiles: ['CikLinBekIn.md'],
-    modifications: 'Converted 1929 Foochow Dictionary character romanization to IPA with tight/loose vowel alternation and bare ʔ checked coda; added OpenCC simplified keys.',
-  };
-  console.log(`  cdo-fz-1929: ${fz1929Built.outLines.length} rows (unmapped=${fz1929Built.unmappedCount})`);
-
-  // 8. WikiPron 10 Gap-Fill Dialects (CC BY-SA 4.0)
-  console.log('[8/8] Building 10 WikiPron Gap-Fill Shards (`CC BY-SA 4.0`)...');
+  // 4. WikiPron Shanghai Wu (CC BY-SA 4.0)
+  console.log('[4/5] Building WikiPron Shanghai Wu (`wuu-sh`, `CC BY-SA 4.0`)...');
   const WIKIPRON_SPECS = [
-    { id: 'wuu-sh', src: 'data/scrape/tsv/wuu_hani_shanghai_broad.tsv', note: '上海吴语 · Wiktionary 单字引用调（宽式浊音）' },
-    { id: 'nan-tc', src: 'data/scrape/tsv/nan_hani_teochew_broad.tsv', note: '潮汕话 · Wiktionary' },
-    { id: 'cdo-fz', src: 'data/scrape/tsv/cdo_hani_fuzhou_broad.tsv', note: '福州话 · Wiktionary' },
-    { id: 'cpx-pt', src: 'data/scrape/tsv/cpx_hani_putian_broad.tsv', note: '莆仙话 · Wiktionary' },
-    { id: 'hak-mx', src: 'data/scrape/tsv/hak_hani_meixian_broad.tsv', note: '梅县客家话 · Wiktionary' },
-    { id: 'hsn-cs', src: 'data/scrape/tsv/hsn_hani_changsha_broad.tsv', note: '长沙湘语 · Wiktionary' },
-    { id: 'cjy-ty', src: 'data/scrape/tsv/cjy_hani_taiyuan_broad.tsv', note: '太原晋语 · Wiktionary' },
-    { id: 'mnp-jo', src: 'data/scrape/tsv/mnp_hani_jianou_broad.tsv', note: '建瓯闽北语 · Wiktionary' },
-    { id: 'gan-nc', src: 'data/scrape/tsv/gan_hani_nanchang_broad.tsv', note: '南昌赣语 · Wiktionary' },
-    { id: 'luh-lz', src: 'data/scrape/tsv/luh_hani_leizhou_broad.tsv', note: '雷州闽语 · Wiktionary' },
+    { id: 'wuu-sh', src: 'data/scrape/tsv/wuu_hani_shanghai_broad.tsv', note: '上海吴语 · 常用词左主导连读变调' },
   ];
   for (const spec of WIKIPRON_SPECS) {
     const raw = await fetchPinned('wikipron', spec.src);
@@ -1859,12 +1742,12 @@ async function main() {
       upstreamRepo: UPSTREAM.wikipron.repo,
       commit: UPSTREAM.wikipron.commit,
       sourceFiles: [spec.src],
-      modifications: 'Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0.',
+      modifications: 'Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, preserved Shanghai left-dominant sandhi multi-char forms, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0.',
     };
   }
 
-  // 9. Chengdu Shupin (`Papnas/shupin`, GPL-3.0)
-  console.log('[9/11] Building Chengdu Sichuanese (`Papnas/shupin`, GPL-3.0)...');
+  // 5. Chengdu Shupin (`Papnas/shupin`, GPL-3.0)
+  console.log('[5/5] Building Chengdu Sichuanese (`Papnas/shupin`, GPL-3.0)...');
   const shupinDict = await fetchPinned('shupin', 'shupin.dict.yaml');
   const shupinBuilt = buildChengduShupinShard(shupinDict, t2s);
   manifestShards['cmn-cd.tsv.gz'] = {
@@ -1879,46 +1762,6 @@ async function main() {
   };
   console.log(`  cmn-cd: ${shupinBuilt.outLines.length} rows (raw=${shupinBuilt.totalRows}, unmapped=${shupinBuilt.unmappedCount})`);
 
-  // 10. Beida Hanyu Fangyin Zihui 18-Dialect CLDF (`lexibank/beidazihui`, CC BY 4.0, catalogOnly)
-  console.log('[10/11] Building Beida Hanyu Fangyin Zihui CLDF (`lexibank/beidazihui`, CC BY 4.0)...');
-  const [zhLang, zhParam, zhForms] = await Promise.all([
-    fetchPinned('beidazihui', 'cldf/languages.csv'),
-    fetchPinned('beidazihui', 'cldf/parameters.csv'),
-    fetchPinned('beidazihui', 'cldf/forms.csv'),
-  ]);
-  const zihuiLines = buildBeidaZihuiShard(zhLang, zhParam, zhForms, t2s);
-  manifestShards['beida-zihui.tsv.gz'] = {
-    ...writeGzipShard('beida-zihui.tsv.gz', zihuiLines),
-    dialectId: 'beida-zihui',
-    license: 'CC-BY-4.0',
-    licenseFile: 'public/licenses/beidazihui-cc-by-4.0.txt',
-    upstreamRepo: UPSTREAM.beidazihui.repo,
-    commit: UPSTREAM.beidazihui.commit,
-    sourceFiles: ['cldf/languages.csv', 'cldf/parameters.csv', 'cldf/forms.csv'],
-    modifications: 'Converted curated CLDF Segments (+ syllable boundaries) to normalized narrow IPA with Chao tone bars, excluded ZhongyuanYinyun historical rows. Catalog-only comparative sandbox.',
-  };
-  console.log(`  beida-zihui: ${zihuiLines.length} rows`);
-
-  // 11. Liu et al. 19-Dialect Core Words CLDF (`lexibank/liusinitic`, CC BY 4.0, catalogOnly)
-  console.log('[11/11] Building Liu et al. 19-Dialect Core Words CLDF (`lexibank/liusinitic`, CC BY 4.0)...');
-  const [liuLang, liuParam, liuForms] = await Promise.all([
-    fetchPinned('liusinitic', 'cldf/languages.csv'),
-    fetchPinned('liusinitic', 'cldf/parameters.csv'),
-    fetchPinned('liusinitic', 'cldf/forms.csv'),
-  ]);
-  const liuLines = buildLiu19Shard(liuLang, liuParam, liuForms);
-  manifestShards['liu-19.tsv.gz'] = {
-    ...writeGzipShard('liu-19.tsv.gz', liuLines),
-    dialectId: 'liu-19',
-    license: 'CC-BY-4.0',
-    licenseFile: 'public/licenses/liusinitic-cc-by-4.0.txt',
-    upstreamRepo: UPSTREAM.liusinitic.repo,
-    commit: UPSTREAM.liusinitic.commit,
-    sourceFiles: ['cldf/languages.csv', 'cldf/parameters.csv', 'cldf/forms.csv'],
-    modifications: 'Converted curated CLDF Segments (+ syllable boundaries) to normalized narrow IPA with Chao tone bars, preserving citation/sandhi pairs. Catalog-only comparative sandbox.',
-  };
-  console.log(`  liu-19: ${liuLines.length} rows`);
-
   // Write comprehensive attribution file
   const attributionText = `VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggregation Notice
 ===============================================================================================
@@ -1926,7 +1769,7 @@ async function main() {
 1. GPLv3 §5 Mere Aggregation Notice (CRITICAL LICENSE BOUNDARY):
    - VoxFigura application source code is licensed under GNU GPL-3.0-or-later.
    - All runtime dictionary shards inside \`public/vocal-tract/assets/sinitic-dialects-v1/\` marked
-     \`CC-BY-SA-4.0\` (\`nan-tw-taihoa.tsv.gz\`, \`hak-mh.tsv.gz\`, and the 10 WikiPron Wiktionary shards)
+     \`CC-BY-SA-4.0\` (\`nan-tw-taihoa.tsv.gz\`, \`hak-mh.tsv.gz\`, and \`wuu-sh.tsv.gz\`)
      are distributed strictly as separate, independent aggregate data assets loaded dynamically at runtime.
    - These \`CC-BY-SA-4.0\` shards are NOT statically linked into program source code and are NOT
      relicensed under GPL-3.0-or-later; each shard remains governed by CC BY-SA 4.0 with no DRM or
@@ -1935,7 +1778,7 @@ async function main() {
      In combination with VoxFigura source code (\`GPL-3.0-or-later\`), both are compatible under GPL v3;
      downstream redistributors wishing to redistribute the collection under a version strictly later than
      GPL-3.0 must remove or replace \`cmn-cd.tsv.gz\`.
-   - All other shards use GPL-3.0-or-later-compatible permissive/attribution licenses (\`CC0-1.0\`, \`MIT\`, \`CC-BY-4.0\`).
+   - \`nan-tw-itaigi.tsv.gz\` uses GPL-3.0-or-later-compatible \`CC0-1.0\`.
 
 2. Per-Source Attributions, Pinned Commits & Modifications:
    - ChhoeTaigi #7 (iTaigi 華台對照典): CC0-1.0 (\`nan-tw-itaigi.tsv.gz\`).
@@ -1946,22 +1789,10 @@ async function main() {
    - Syndict Meihui Hakka Wordlist (梅惠客家話詞表): CC BY-SA 4.0 (\`hak-mh.tsv.gz\`).
      Authors: Syndict Hakka Language Collective (薪典客家話小組, syndict.com) & contributors.
      Source: ${UPSTREAM.hakka.repo} @ ${UPSTREAM.hakka.commit} (${hakkaZenodo}), strictly raw \`data/meihui_*.tsv\` only (excluded \`dist/*.dict.yaml\`).
-   - Nanning Dialect Manual (南寧話單字讀音表): MIT (\`yue-nn.tsv.gz\`, \`csp-nn.tsv.gz\`).
-     Author: LeiMaau (${UPSTREAM.nanning.repo} @ ${UPSTREAM.nanning.commit}), strictly the two single-character tables.
-   - Beida Sinitic Dialect Vocabularies CLDF (北大漢語方言詞彙): CC BY 4.0 (\`beida-18.tsv.gz\`).
-     Derived from Peking University (1964) 《汉语方言词汇》; curated by Lexibank / Cross-Linguistic Data Formats (${UPSTREAM.beida.repo} @ ${UPSTREAM.beida.commit}).
-   - Yongjiang / Ningbo Dialect Character Table (甬江話字詞表): CC BY 4.0 (\`wuu-nb.tsv.gz\`).
-     Author: Shin Zoqchiuq (${UPSTREAM.ningbo.repo} @ ${UPSTREAM.ningbo.commit}), strictly \`字表.tsv\` only with book citations stripped (excluded \`詞表.tsv\`).
-   - 1929 Dictionary of the Foochow Dialect (戚林八音 / 福州話字表): MIT + 1929 Public Domain (\`cdo-fz-1929.tsv.gz\`).
-     Original 1929 3rd ed. by R. S. Maclay, C. C. Baldwin, & Samuel Howard Leger (d. 1960); digitized by Hector Sioh (${UPSTREAM.ciklin.repo} @ ${UPSTREAM.ciklin.commit}), strictly \`DFDCharacters.txt\` only (excluded 2001 \`CikLinBekIn.md\`).
-   - English Wiktionary & WikiPron: CC BY-SA 4.0 (Wiktionary data) + Apache-2.0 (WikiPron scraper tools, ${UPSTREAM.wikipron.repo} @ ${UPSTREAM.wikipron.commit}).
+   - English Wiktionary & WikiPron (Shanghai Wu \`wuu-sh.tsv.gz\`): CC BY-SA 4.0 (Wiktionary data) + Apache-2.0 (WikiPron scraper tools, ${UPSTREAM.wikipron.repo} @ ${UPSTREAM.wikipron.commit}).
      Authors: English Wiktionary contributors (https://en.wiktionary.org/, including community revisions derived from Module:zh/data/dial-pron) & Jackson L. Lee, Lucas F.E. Ashby, M. Elizabeth Garza, Yeonju Lee-Sikka, Sean Miller, Alan Wong, Arya D. McCarthy, & Kyle Gorman (LREC 2020, "Massively Multilingual Pronunciation Modeling with WikiPron").
    - Chengdu Shupin Dialect Lexicon (四川话通用拼音 · 成都词表): GPL-3.0 (\`cmn-cd.tsv.gz\`).
      Authors: Papnas, Ciphotis, & Shupin contributors (${UPSTREAM.shupin.repo} @ ${UPSTREAM.shupin.commit}).
-   - Beida Hanyu Fangyin Zihui CLDF (北大《汉语方音字汇》18 点): CC BY 4.0 (\`beida-zihui.tsv.gz\`).
-     Derived from Peking University (1962) 《汉语方音字汇》; curated by Lexibank / Cross-Linguistic Data Formats (${UPSTREAM.beidazihui.repo} @ ${UPSTREAM.beidazihui.commit}).
-   - Liu et al. 19-Dialect Core Vocabulary CLDF (《现代汉语方言核心词·特征词集》19 点): CC BY 4.0 (\`liu-19.tsv.gz\`).
-     Derived from Liu, Wang, & Bai (2007); curated by Lexibank / Cross-Linguistic Data Formats (${UPSTREAM.liusinitic.repo} @ ${UPSTREAM.liusinitic.commit}).
 `;
   fs.writeFileSync(path.join(LIC_DIR, 'sinitic-dialects-attribution.txt'), attributionText, 'utf8');
 

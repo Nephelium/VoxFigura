@@ -350,6 +350,74 @@ class BackendEnhancementsTest(unittest.TestCase):
         self.assertEqual(info["total_bytes"], summed_bytes)
         self.assertAlmostEqual(info["total_size_mb"], round(summed_bytes / (1024.0 * 1024.0), 2), places=2)
 
+    def test_speaker_profile_passthrough_for_dense_neural_and_hold_preview(self) -> None:
+        bridge = M27Bridge()
+        n = 10
+        base_payload = {
+            "speaker": "JD2",
+            "step_hz": 50,
+            "f0_hz": [220.0] * n,
+            "pressure_pa": [700.0] * n,
+            "tract_frames": [self.poses["a"][:] for _ in range(n)],
+            "glottis_frames": [[0.04, 0.04, 0.02, 1.222044, 0.85, 0.45, 10.0, 5.0] for _ in range(n)],
+            "sample_count": n * 960,
+        }
+        female_emb = np.full((1, 512), 0.25, dtype=np.float32)
+        custom_emb = np.full((1, 512), 0.5, dtype=np.float32)
+        captured: dict = {}
+
+        def fake_gen(inputs, spk_emb):
+            captured["spk_emb"] = np.asarray(spk_emb, dtype=np.float32)
+            shape = tuple(np.asarray(inputs).shape)
+            return np.zeros((1, shape[1] * 320), dtype=np.float32)
+
+        fake_models = {"device": "cpu", "gen": fake_gen}
+        with patch.object(bridge, "_preview_timbre", return_value=female_emb) as mock_preview, \
+             patch.object(bridge, "_load_tract2vox", return_value=(fake_models, "cpu")):
+            res = bridge.synthesize_dense_neural({**base_payload, "speaker_profile": "default-female"})
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["voice_profile"], "default-female")
+            mock_preview.assert_called_once_with(fake_models, profile_id="default-female")
+            np.testing.assert_allclose(captured["spk_emb"], female_emb)
+
+        hold_row = [
+            *self.poses["a"][:14],
+            *self.poses["a"][16:19],
+            220.0,
+            700.0,
+            0.04, 0.04, 0.02, 1.222044, 0.85, 0.45, 10.0, 5.0,
+        ]
+        bad_hold = bridge.hold_preview({"controls": hold_row, "frames": 30, "speaker_wav_base64": 123})
+        self.assertFalse(bad_hold["ok"])
+        self.assertEqual(bad_hold["error"]["field"], "speaker_wav_base64")
+
+        with patch.object(bridge, "_preview_timbre", return_value=female_emb) as mock_preview, \
+             patch.object(bridge, "_load_tract2vox", return_value=(fake_models, "cpu")):
+            hold_res = bridge.hold_preview({
+                "controls": hold_row,
+                "frames": 30,
+                "speaker_profile": "default-female",
+            })
+            self.assertTrue(hold_res["ok"])
+            mock_preview.assert_called_once_with(fake_models, profile_id="default-female")
+            np.testing.assert_allclose(captured["spk_emb"], female_emb)
+
+        sr = 16000
+        t = np.arange(sr // 2, dtype=np.float32) / sr
+        wav_buf = io.BytesIO()
+        sf.write(wav_buf, 0.2 * np.sin(2.0 * np.pi * 220.0 * t), sr, format="WAV", subtype="PCM_16")
+        b64 = base64.b64encode(wav_buf.getvalue()).decode("ascii")
+        with patch.object(bridge, "_resolve_custom_timbre", return_value=custom_emb) as mock_custom, \
+             patch.object(bridge, "_load_tract2vox", return_value=(fake_models, "cpu")):
+            hold_custom = bridge.hold_preview({
+                "controls": hold_row,
+                "frames": 30,
+                "speaker_wav_base64": b64,
+            })
+            self.assertTrue(hold_custom["ok"])
+            mock_custom.assert_called_once()
+            np.testing.assert_allclose(captured["spk_emb"], custom_emb)
+
 
 if __name__ == "__main__":
     unittest.main()

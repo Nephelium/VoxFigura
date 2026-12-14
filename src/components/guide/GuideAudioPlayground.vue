@@ -36,6 +36,8 @@ const loadErr = ref<string | null>(null);
 const framesCache = new Map<string, PrewarmPayload>();
 const mainFrames = ref<PrewarmFrame[]>([]);
 const compareFrames = ref<PrewarmFrame[]>([]);
+const mainDurationSec = ref(0);
+const compareDurationSec = ref(0);
 
 let audioEl: HTMLAudioElement | null = null;
 let rafId = 0;
@@ -54,34 +56,47 @@ function assetUrl(relPath: string): string {
   return `${baseUrl}${relPath.replace(/^\/+/, '')}`;
 }
 
-async function fetchTractJson(relPath: string): Promise<PrewarmFrame[]> {
+async function fetchTractPayload(relPath: string): Promise<PrewarmPayload | null> {
   if (framesCache.has(relPath)) {
-    return framesCache.get(relPath)?.geometry_frames ?? [];
+    return framesCache.get(relPath) ?? null;
   }
   try {
     const res = await fetch(assetUrl(relPath));
-    if (!res.ok) return [];
+    if (!res.ok) return null;
     const data = (await res.json()) as PrewarmPayload;
     framesCache.set(relPath, data);
-    return data.geometry_frames ?? [];
+    return data;
   } catch {
-    return [];
+    return null;
   }
 }
 
 async function syncClipTracts(clip: GuideQuickAudioClip | undefined): Promise<void> {
+  if (playingId.value === null) {
+    progress.value = 0.45;
+  }
   if (!clip?.tractJson) {
     mainFrames.value = [];
     compareFrames.value = [];
+    mainDurationSec.value = 0;
+    compareDurationSec.value = 0;
     return;
   }
   const [primary, secondary] = await Promise.all([
-    fetchTractJson(clip.tractJson),
-    clip.compareTractJson ? fetchTractJson(clip.compareTractJson) : Promise.resolve([]),
+    fetchTractPayload(clip.tractJson),
+    clip.compareTractJson ? fetchTractPayload(clip.compareTractJson) : Promise.resolve(null),
   ]);
   if (activeClip.value?.id !== clip.id) return;
-  mainFrames.value = primary;
-  compareFrames.value = secondary;
+  const pFrames = primary?.geometry_frames ?? [];
+  const sFrames = secondary?.geometry_frames ?? [];
+  mainFrames.value = pFrames;
+  compareFrames.value = sFrames;
+  mainDurationSec.value = primary?.duration_s && primary.duration_s > 0
+    ? primary.duration_s
+    : (pFrames[pFrames.length - 1]?.t_s ?? 0);
+  compareDurationSec.value = secondary?.duration_s && secondary.duration_s > 0
+    ? secondary.duration_s
+    : (sFrames[sFrames.length - 1]?.t_s ?? 0);
 }
 
 watch(
@@ -92,14 +107,42 @@ watch(
   { immediate: true },
 );
 
-function frameAtProgress(frames: PrewarmFrame[], p: number): PrewarmFrame | null {
+function frameAtProgress(
+  frames: PrewarmFrame[],
+  p: number,
+  clip?: Pick<GuideQuickAudioClip, 'startSec' | 'endSec'>,
+  totalDurSec?: number,
+): PrewarmFrame | null {
   if (!frames.length) return null;
-  const idx = Math.max(0, Math.min(frames.length - 1, Math.round(p * (frames.length - 1))));
+  const clampedP = Math.max(0, Math.min(1, p));
+  if (clip && (clip.startSec !== undefined || clip.endSec !== undefined) && frames.length > 1) {
+    const total = totalDurSec && totalDurSec > 0 ? totalDurSec : (frames[frames.length - 1]?.t_s ?? 1);
+    const s0 = Math.max(0, clip.startSec ?? 0);
+    const s1 = clip.endSec !== undefined ? Math.min(total, clip.endSec) : total;
+    const targetT = s0 + clampedP * Math.max(0.01, s1 - s0);
+    let best = frames[0];
+    let bestDiff = Math.abs(best.t_s - targetT);
+    for (let i = 1; i < frames.length; i++) {
+      const diff = Math.abs(frames[i].t_s - targetT);
+      if (diff <= bestDiff) {
+        best = frames[i];
+        bestDiff = diff;
+      } else if (frames[i].t_s > targetT) {
+        break;
+      }
+    }
+    return best;
+  }
+  const idx = Math.max(0, Math.min(frames.length - 1, Math.round(clampedP * (frames.length - 1))));
   return frames[idx] ?? null;
 }
 
-const currentMainFrame = computed(() => frameAtProgress(mainFrames.value, progress.value));
-const currentCompareFrame = computed(() => frameAtProgress(compareFrames.value, progress.value));
+const currentMainFrame = computed(() =>
+  frameAtProgress(mainFrames.value, progress.value, activeClip.value, mainDurationSec.value),
+);
+const currentCompareFrame = computed(() =>
+  frameAtProgress(compareFrames.value, progress.value, undefined, compareDurationSec.value),
+);
 
 function contourPath(contours: ContourDict | undefined, key: string, close = false): string {
   const pts = contours?.[key];

@@ -980,13 +980,15 @@ class M27Bridge:
                         "start_frame": sp["start_frame"] + lead_in_step,
                         "end_frame": sp["end_frame"] + lead_in_step,
                     })
+        req_profile = str(payload.get("speaker_profile") or "").strip() or None
+        effective_profile = req_profile if req_profile in BUILTIN_VOICE_PROFILES else DEFAULT_VOICE_ID
         try:
             with self._vocoder_lock:
                 models, actual = self._load_tract2vox(str(device))
             e_spk = (
                 self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
                 if custom_spk_b64
-                else self._preview_timbre(models)
+                else self._preview_timbre(models, profile_id=effective_profile)
             )
             inputs = normalize_m27(controls)[None, :, :]
             chunk_gen = models.get("chunk_gen")
@@ -1026,7 +1028,7 @@ class M27Bridge:
             "model_ms": round((time.perf_counter() - before) * 1000),
             "source_badge": "Tract2Vox-Lite · 自定义音色" if custom_spk_b64 else "Tract2Vox-Lite 神经声码器",
             "synth_mode": "neural",
-            "voice_profile": "custom-reference" if custom_spk_b64 else DEFAULT_TIMBRE_PROFILE.name.removesuffix(".spk.json"),
+            "voice_profile": "custom-reference" if custom_spk_b64 else effective_profile,
         }
         if chunk_stats is not None:
             result["chunk_stats"] = chunk_stats
@@ -1210,6 +1212,8 @@ class M27Bridge:
             yield validation_error("audio_gain", "audio_gain 须为 'peak' 或 'original'")
             return
 
+        req_profile = str(payload.get("speaker_profile") or "").strip() or None
+        effective_profile = req_profile if req_profile in BUILTIN_VOICE_PROFILES else DEFAULT_VOICE_ID
         before = time.perf_counter()
         try:
             with self._vocoder_lock:
@@ -1217,7 +1221,7 @@ class M27Bridge:
             e_spk = (
                 self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
                 if custom_spk_b64
-                else self._preview_timbre(models)
+                else self._preview_timbre(models, profile_id=effective_profile)
             )
         except M27InputError as exc:
             yield {"ok": False, "error": exc.detail}
@@ -1277,7 +1281,7 @@ class M27Bridge:
             "device_effective": "cuda" if "cuda" in actual else "cpu",
             "source_badge": "Tract2Vox-Lite · 自定义音色" if custom_spk_b64 else "Tract2Vox-Lite 神经声码器",
             "synth_mode": "neural",
-            "voice_profile": "custom-reference" if custom_spk_b64 else DEFAULT_TIMBRE_PROFILE.name.removesuffix(".spk.json"),
+            "voice_profile": "custom-reference" if custom_spk_b64 else effective_profile,
         }
         if extras:
             meta_base["ignored_geometry_fields"] = sorted({item["field"] for item in extras})
@@ -1357,6 +1361,15 @@ class M27Bridge:
             return err
         assert arr is not None
 
+        raw_spk_b64 = payload.get("speaker_wav_base64")
+        if raw_spk_b64 is None:
+            raw_spk_b64 = payload.get("speaker_ref_wav_base64")
+        if raw_spk_b64 is not None and not isinstance(raw_spk_b64, str):
+            return validation_error("speaker_wav_base64", "speaker_wav_base64 须为 Base64 WAV 字符串")
+        custom_spk_b64 = raw_spk_b64.strip() if isinstance(raw_spk_b64, str) and raw_spk_b64.strip() else None
+        req_profile = str(payload.get("speaker_profile") or "").strip() or None
+        effective_profile = req_profile if req_profile in BUILTIN_VOICE_PROFILES else DEFAULT_VOICE_ID
+
         self.ensure_tt3_imports()
         from kf_ipa_synth.m27_contract import normalize_m27
 
@@ -1367,17 +1380,25 @@ class M27Bridge:
         try:
             with self._vocoder_lock:
                 models, actual = self._load_tract2vox(target_dev)
+            e_spk = (
+                self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
+                if custom_spk_b64
+                else self._preview_timbre(models, profile_id=effective_profile)
+            )
+            with self._vocoder_lock:
                 normalized = normalize_m27(controls)[None, :, :]
                 chunk_gen = models.get("chunk_gen")
                 if callable(chunk_gen):
                     gen_wav, gen_st = chunk_gen(
-                        normalized, self._preview_timbre(models), m27_phys_dpa=controls, return_native_sr=True,
+                        normalized, e_spk, m27_phys_dpa=controls, return_native_sr=True,
                     )
                     generated = np.asarray(gen_wav, dtype=np.float64).reshape(-1)
                     out_sr = int(gen_st.get("sample_rate_hz", SAMPLE_RATE_16K))
                 else:
-                    generated = np.asarray(models["gen"](normalized, self._preview_timbre(models))).reshape(-1).astype(np.float64)
+                    generated = np.asarray(models["gen"](normalized, e_spk)).reshape(-1).astype(np.float64)
                     out_sr = SAMPLE_RATE_16K
+        except M27InputError as exc:
+            return {"ok": False, "error": exc.detail}
         except ModelUnloadedError as exc:
             return {"ok": False, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}}
         hop = out_sr // CONTROL_HZ_50

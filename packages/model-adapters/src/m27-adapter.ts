@@ -470,7 +470,13 @@ export class M27Adapter {
   }
 
   async holdPreview(
-    body: { controls: number[]; frames: number; audio_gain?: SynthesisGainMode },
+    body: {
+      controls: number[];
+      frames: number;
+      audio_gain?: SynthesisGainMode;
+      speaker_wav_base64?: string;
+      speaker_profile?: string;
+    },
     options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Result<{ wav_base64: string; device?: string; model_ms?: number }>> {
     try {

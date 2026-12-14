@@ -16,6 +16,8 @@
  * Works in both browser (fetch + magic-byte checked DecompressionStream) and Node/Vitest (fs + zlib).
  */
 
+import { zhScriptFallbackChars, zhScriptFallbackWords } from './zh-fold.ts';
+
 export type HistoricalChineseSchemeId =
   | 'pboc'
   | 'sagart2019-oc'
@@ -576,7 +578,16 @@ export function lookupHistoricalChineseHanRun(
     const maxLen = Math.min(lexicon.maxWordLen, chars.length - idx);
     for (let len = maxLen; len >= 2; len--) {
       const slice = chars.slice(idx, idx + len).join('');
-      const pids = lexicon.words.get(slice);
+      let pids = lexicon.words.get(slice);
+      if (!pids || pids.length !== len) {
+        for (const altWord of zhScriptFallbackWords(slice)) {
+          const altPids = lexicon.words.get(altWord);
+          if (altPids && altPids.length === len) {
+            pids = altPids;
+            break;
+          }
+        }
+      }
       if (pids && pids.length === len) {
         for (let k = 0; k < len; k++) resolvedPosPerChar[idx + k] = pids[k];
         matchedLen = len;
@@ -594,6 +605,14 @@ export function lookupHistoricalChineseHanRun(
     if (entry) {
       for (const pid of entry.posIds) {
         if (pid !== wordPid) orderedPids.push(pid);
+      }
+    } else {
+      for (const altCh of zhScriptFallbackChars(ch)) {
+        const altEntry = lexicon.chars.get(altCh);
+        if (!altEntry) continue;
+        for (const pid of altEntry.posIds) {
+          if (pid !== wordPid && !orderedPids.includes(pid)) orderedPids.push(pid);
+        }
       }
     }
     const ipas: string[] = [];
@@ -613,19 +632,31 @@ export function lookupHistoricalCharDetails(
   ch: string,
   lexicon: HistoricalChineseLexicon,
 ): readonly HistoricalReadingDetail[] {
-  const entry = lexicon.chars.get(ch);
-  if (!entry) return [];
+  const pushDetails = (entry: NonNullable<ReturnType<typeof lexicon.chars.get>>, seenPids: Set<string>, out: HistoricalReadingDetail[]) => {
+    for (const pid of entry.posIds) {
+      if (seenPids.has(pid)) continue;
+      seenPids.add(pid);
+      const rec = lexicon.readings.get(pid);
+      if (!rec) continue;
+      out.push({
+        posId: pid,
+        ipa: rec.ipa,
+        extraNote: rec.extraNote,
+        tradOrigin: entry.tradOrigin,
+        meta: lexicon.positions.get(pid),
+      });
+    }
+  };
   const out: HistoricalReadingDetail[] = [];
-  for (const pid of entry.posIds) {
-    const rec = lexicon.readings.get(pid);
-    if (!rec) continue;
-    out.push({
-      posId: pid,
-      ipa: rec.ipa,
-      extraNote: rec.extraNote,
-      tradOrigin: entry.tradOrigin,
-      meta: lexicon.positions.get(pid),
-    });
+  const seenPids = new Set<string>();
+  const direct = lexicon.chars.get(ch);
+  if (direct) {
+    pushDetails(direct, seenPids, out);
+    return out;
+  }
+  for (const altCh of zhScriptFallbackChars(ch)) {
+    const altEntry = lexicon.chars.get(altCh);
+    if (altEntry) pushDetails(altEntry, seenPids, out);
   }
   return out;
 }

@@ -28,6 +28,7 @@ import { fetchOnboardingAudioFile, ONBOARDING_AUDIO_SLOTS } from '@/data/onboard
 import { localModelsRevision } from '@/data/local-models';
 import {
   DEFAULT_FEMALE_SPEAKER_ID,
+  initializeSpeakerReferences,
   resolveSpeakerReferenceAudio,
   speakerReferenceId,
   speakerReferenceRevision,
@@ -128,6 +129,7 @@ const {
   speakerFile,
   originalSpeaker,
   speakerChoice,
+  syncedGlobalSpeakerRev,
   voiceName,
   sourceReference,
   sourceTextGrid,
@@ -1425,7 +1427,8 @@ async function syncSpeakerFromGlobalSettings(forceDefaultMale: boolean): Promise
   }
 }
 
-watch(speakerReferenceRevision, () => {
+watch(speakerReferenceRevision, (rev) => {
+  syncedGlobalSpeakerRev.value = rev;
   void syncSpeakerFromGlobalSettings(true);
 });
 
@@ -3656,13 +3659,22 @@ onMounted(() => {
     .catch(() => {
       if (!unmounted) historyStatus.value = '本地历史无法读取';
     });
-  void loadReconstructionVoices()
-    .then(() => {
-      if (!unmounted && speakerChoice.value === inputVoice && !speakerFile.value && speakerReferenceId.value !== 'default') {
-        void syncSpeakerFromGlobalSettings(false);
-      }
-    })
-    .catch(() => undefined);
+  void Promise.all([
+    initializeSpeakerReferences().catch(() => undefined),
+    loadReconstructionVoices().catch(() => undefined),
+  ]).then(() => {
+    if (unmounted) return;
+    const rev = speakerReferenceRevision.value;
+    const hadExplicitGlobalChange = syncedGlobalSpeakerRev.value >= 0
+      ? rev !== syncedGlobalSpeakerRev.value
+      : rev > 0;
+    syncedGlobalSpeakerRev.value = rev;
+    if (hadExplicitGlobalChange) {
+      void syncSpeakerFromGlobalSettings(true);
+    } else if (speakerChoice.value === inputVoice && !speakerFile.value && speakerReferenceId.value !== 'default') {
+      void syncSpeakerFromGlobalSettings(false);
+    }
+  });
   void mixerRequest<MixerMeta>()
     .then((meta) => {
       if (!unmounted && Array.isArray(meta?.presets) && meta.presets.length) {

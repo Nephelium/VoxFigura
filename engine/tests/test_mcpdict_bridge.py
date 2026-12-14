@@ -745,6 +745,85 @@ class McpDictBridgeTest(unittest.TestCase):
             self.assertIn("部分缓存删除受阻", st["extraction"]["message"])
             bridge.unmount(delete_cache=True)
 
+    def test_romanization_rejection_toneless_flag_duplicate_rules_and_probe_cache_version(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp_dir = Path(tmp)
+            db_path = tmp_dir / "hardened.db"
+            cache_dir = tmp_dir / "cache"
+            conn = sqlite3.connect(str(db_path))
+            try:
+                conn.execute(
+                    'CREATE TABLE info ("語言" TEXT,"簡稱" TEXT,"地點" TEXT,"地圖集二分區" TEXT,"音典分區" TEXT,"聲調" TEXT,"字表來源" TEXT,"參考文獻" TEXT,"字數" INTEGER)'
+                )
+                conn.execute(
+                    'CREATE TABLE mcpdict ("漢字" TEXT,"香港" TEXT,"高雄" TEXT,"海口" TEXT,"1900梅惠" TEXT,"臺北" TEXT)'
+                )
+                hk_tones = json.dumps({"1": ["55", "陰平"], "2": ["35", "陰上"], "4": ["11", "陽平"], "6": ["22", "陽去"]})
+                kh_tones = json.dumps({"1": ["55", "陰平"], "4": ["3", "陰入"], "7": ["33", "陽去"], "8": ["5", "陽入"]})
+                haik_tones = json.dumps({"1": ["23", "陰平"], "2": ["31", "陽平"], "6": ["33", "陽去"]})
+                toneless_mh = json.dumps({"1": ["", "陰平"], "3": ["", "上聲"], "5": ["", "去聲"]})
+                tp_tones = json.dumps({"1": ["44", "陰平"], "7": ["32", "陰入"]})
+                conn.executemany(
+                    'INSERT INTO info ("語言","簡稱","地點","地圖集二分區","音典分區","聲調","字表來源","參考文獻","字數") VALUES (?,?,?,?,?,?,?,?,?)',
+                    [
+                        ("香港粵語標準音", "香港", "香港", "粵語", "粵語", hk_tones, "粵拼字表", "", 15000),
+                        ("高雄話", "高雄", "臺灣 高雄", "閩南語", "閩南語", kh_tones, "台羅字表", "", 12000),
+                        ("海口話", "海口", "海南 海口", "閩語", "瓊文區", haik_tones, "海口話音檔", "", 8000),
+                        ("1900年梅惠客家話", "1900梅惠", "廣東 梅州", "客家話", "客語", toneless_mh, "梅惠無調值表", "", 6000),
+                        ("臺北話", "臺北", "臺灣 臺北", "閩南語", "閩語", tp_tones, "臺北單字表", "", 10000),
+                    ],
+                )
+                rows = [
+                    ("一", "jat1", "it4", "ɗit1", "it1", "tsit8"),
+                    ("二", "ji6", "tshit4", "ɗi6", "ȵi5", "loŋ1"),
+                    ("三", "saam1", "tng7", "sa1", "sam1", "sã1"),
+                    ("四", "sei3", "ting1", "si6", "si5", "tsʰien2"),
+                    ("水", "seoi2", "tsui2", "tsui2", "sui3", "tsui2"),
+                    ("人", "jan4", "lang5", "loŋ2", "ŋin1", "laŋ2"),
+                    ("話", "waa6", "ue7", "ua6", "va5", "ue7"),
+                    ("光", "gwong1", "kng1", "koŋ1", "kɔŋ1", "kɔŋ1"),
+                    ("誇", "kwaa1", "khua1", "kua1", "kʰa1", "kʰua1"),
+                    ("月", "jyut6", "gueh8", "ŋue1", "ŋiɛt1", "ɡioʔ8"),
+                ]
+                conn.executemany(
+                    'INSERT INTO mcpdict ("漢字","香港","高雄","海口","1900梅惠","臺北") VALUES (?,?,?,?,?,?)',
+                    rows,
+                )
+                conn.commit()
+            finally:
+                conn.close()
+
+            bridge = McpDictBridge(cache_dir=cache_dir)
+            try:
+                bridge.mount(str(db_path))
+                with bridge._open_ro_conn() as ro:
+                    hk_meta = bridge._public_item_meta(bridge._info_by_key["香港"], with_probe=True, conn=ro)
+                    kh_meta = bridge._public_item_meta(bridge._info_by_key["高雄"], with_probe=True, conn=ro)
+                    haik_meta = bridge._public_item_meta(bridge._info_by_key["海口"], with_probe=True, conn=ro)
+                    mh_meta = bridge._public_item_meta(bridge._info_by_key["1900梅惠"], with_probe=True, conn=ro)
+                    tp_meta = bridge._public_item_meta(bridge._info_by_key["臺北"], with_probe=True, conn=ro)
+
+                self.assertEqual(hk_meta["synthTier"], "lookup_only")
+                self.assertEqual(kh_meta["synthTier"], "lookup_only")
+                self.assertEqual(haik_meta["synthTier"], "ipa_ready")
+                self.assertEqual(mh_meta["synthTier"], "ipa_ready")
+                self.assertTrue(mh_meta["isToneless"])
+                self.assertFalse(tp_meta["isToneless"])
+                self.assertEqual(tp_meta["duplicateBuiltinId"], "builtin:dia-nan-tw")
+                self.assertEqual(tp_meta["duplicateKind"], "complementary")
+
+                # Stale v1 probe-cache.json must be ignored on remount
+                bridge._save_probe_cache()
+                pcf = bridge._probe_cache_file()
+                stale = json.loads(pcf.read_text(encoding="utf-8"))
+                stale["cleanerVersion"] = 1
+                stale["probes"]["香港"] = {"synthTier": "ipa_ready", "probeReason": ""}
+                pcf.write_text(json.dumps(stale), encoding="utf-8")
+                bridge.mount(str(db_path))
+                self.assertNotIn("香港", bridge._probe_cache)
+            finally:
+                bridge.unmount(delete_cache=True)
+
 
 if __name__ == "__main__":
     unittest.main()

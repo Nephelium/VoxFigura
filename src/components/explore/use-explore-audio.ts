@@ -28,7 +28,7 @@ import { phoneTraits } from '@/data/ipa-segments';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
 import { canSynthesizeQuickIpa } from '@/components/research/quick-ipa';
 import { localModelsRevision } from '@/data/local-models';
-import { speakerReferenceRevision } from '@/data/synthesis-speaker';
+import { effectiveSpeakerBaseF0Hz, speakerReferenceRevision } from '@/data/synthesis-speaker';
 import { createVoicePlaybackBus, voicePlaybackGain } from '@/data/voice-playback-gain';
 import {
   applyPeakAudioGain,
@@ -127,13 +127,19 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
   let disposed = false;
 
   const fixedControls = computed(() => ({
-    values: tract2VoxControls(wb.currentTractParams.value, wb.currentGlottisParams.value),
+    values: tract2VoxControls(
+      wb.currentTractParams.value,
+      voicePreference.value === 'neural' && !showPhonationDemo.value
+        ? { ...wb.currentGlottisParams.value, f0_hz: effectiveSpeakerBaseF0Hz.value }
+        : wb.currentGlottisParams.value,
+    ),
     compatible: supportsTract2Vox(
       wb.project.value.voices[wb.activeVoiceId.value]?.speaker ?? 'JD2',
       wb.currentTractExtras.value,
     ),
     device: voicePreference.value,
     speaker: wb.project.value.voices[wb.activeVoiceId.value]?.speaker,
+    speakerRev: speakerReferenceRevision.value,
     extras: wb.currentTractExtras.value,
     root: [wb.currentTractParams.value.TRX, wb.currentTractParams.value.TRY],
   }));
@@ -944,7 +950,10 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         supportsTract2Vox(speaker, extras)
       ) {
         try {
-          const controls = tract2VoxControls(pose, glottis);
+          const neuralGlottis = showPhonationDemo.value
+            ? glottis
+            : { ...glottis, f0_hz: effectiveSpeakerBaseF0Hz.value };
+          const controls = tract2VoxControls(pose, neuralGlottis);
           const sound = await renderHeldVoice(audio, controls, 42, controller.signal, 10000);
           buffer = sound.buffer;
           readout = `Tract2Vox-Lite · ${sideTag}`;

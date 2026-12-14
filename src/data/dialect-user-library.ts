@@ -1,4 +1,5 @@
 import { shallowRef } from 'vue';
+import { zhScriptFallbackChars } from '@vocalcut/g2p';
 import { applyDialectSandhi, type DialectTonePack, type SandhiRule, type SandhiSyllableInput } from '@vocalcut/core';
 import type { DialectSandhiRule, DialectTone } from './dialect-packs';
 import { writtenToneLevels } from './ipa-segments';
@@ -135,7 +136,22 @@ export function tokenizeDialect(text: string, lexicon: readonly DialectLexiconEn
       domain++;
       cursor += char.length;
     } else {
-      tokens.push({ text: char, key: String(cursor), phrase, domain, pause: 0, readings: [] });
+      let fallbackReadings: DialectLexiconEntry[] = [];
+      if (/^\p{Script=Han}$/u.test(char)) {
+        const seen = new Set<string>();
+        for (const altCh of zhScriptFallbackChars(char)) {
+          const hits = dictionary.get(altCh);
+          if (!hits) continue;
+          for (const entry of hits) {
+            const sig = `${entry.ipa}\u0000${entry.tone ?? ''}`;
+            if (!seen.has(sig)) {
+              seen.add(sig);
+              fallbackReadings.push(entry);
+            }
+          }
+        }
+      }
+      tokens.push({ text: char, key: String(cursor), phrase, domain, pause: 0, readings: fallbackReadings });
       cursor += char.length;
     }
   }

@@ -1358,6 +1358,14 @@ details.adv-box summary {
   flex-direction: column;
 }
 
+:where(.export-modal-card) > .p-head {
+  padding-inline: 14px;
+}
+
+:where(.export-modal-card) > .p-body {
+  padding: 14px 16px;
+}
+
 /* Statusbar */
 .statusbar {
   height: 24px;

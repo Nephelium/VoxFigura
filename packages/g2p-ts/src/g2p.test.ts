@@ -7,6 +7,8 @@ import {
   createDraft,
   extractChunkOnlyPause,
   foldZhTradToSimp,
+  zhScriptFallbackChars,
+  zhScriptFallbackWords,
   japaneseKanjiReadingsFor,
   japaneseReadingsFor,
   jyutpingToNarrowIpa,
@@ -743,5 +745,47 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(parseLanguageBracketTag('【老國音】')).toBe('ltc');
     expect(parseLanguageBracketTag('【國際音標】')).toBe('ipa');
     expect(parseLanguageBracketTag('【自動】')).toBe('auto');
+  });
+
+  it('falls back across Simplified and Traditional variants while preserving original chars', () => {
+    expect(zhScriptFallbackChars('间')).toContain('間');
+    expect(zhScriptFallbackChars('發')).toContain('发');
+    expect(zhScriptFallbackChars('髮')).toContain('发');
+    expect(zhScriptFallbackWords('间绝')).toContain('間絕');
+
+    const rows = reviewText(
+      '间绝颜妆发𪚥',
+      'UntPhesoca宽',
+      new Map(),
+      new Map(),
+      undefined,
+      {
+        primaryLang: 'zh',
+        personalByLang: {
+          zh: new Map([
+            ['間', ['tɕiɛn˥˥']],
+            ['絕', ['tɕyɛ˧˥']],
+            ['顏', ['iɛn˧˥']],
+            ['妝', ['ʈʂuɑŋ˥˥']],
+            ['發', ['fa˥˥']],
+            ['髮', ['fa˥˩']],
+            ['间', ['kɑn˥˥']],
+          ]),
+        },
+      },
+    );
+
+    const words = rows.map((row) => row.word);
+    expect(words).toEqual(['间', '绝', '颜', '妆', '发', '𪚥']);
+
+    // Exact match '间' stays ahead of fallback '間'
+    expect(rows[0].ipa).toBe('kɑn˥˥');
+    expect(rows[1].ipa).toBe('tɕyɛ˧˥');
+    expect(rows[2].ipa).toBe('iɛn˧˥');
+    expect(rows[3].ipa).toBe('ʈʂuɑŋ˥˥');
+    expect(rows[4].choices).toContain('fa˥˥');
+    expect(rows[4].choices).toContain('fa˥˩');
+    expect(rows[5].ipa).toBe('');
+    expect(rows[5].choices).toEqual([]);
   });
 });

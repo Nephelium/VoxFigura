@@ -2,6 +2,9 @@ import type { ExploreDocument } from './explore-content';
 import { sanitizeExploreHtml } from './explore-content';
 
 export const CURATED_NARROW_IPA_DEMO_ID = 'curated:narrow-ipa-demo';
+export const CURATED_WORLD_LANGUAGES_DEMO_ID = 'curated:world-languages-narrow';
+export const CURATED_TOUR_VOQS_IPA = 'ˈnɔ˞məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹʷi W}';
+export const CURATED_TOUR_FRENCH_IPA = 'ʒə vudʁɛ yn baɡɛt';
 
 interface CuratedSeed {
   id: string;
@@ -52,7 +55,7 @@ const CURATED_SEEDS: readonly CuratedSeed[] = [
     ],
   },
   {
-    id: 'curated:world-languages-narrow',
+    id: CURATED_WORLD_LANGUAGES_DEMO_ID,
     title: '多语严式国际音标与公式排版：法语鼻元音、德语擦音、俄语腭化与日语促音',
     subtitle: 'VoxFigura 跨语种语音笔记 · 演示按需 KaTeX 声学公式渲染',
     paragraphs: [
@@ -70,7 +73,7 @@ const CURATED_SEEDS: readonly CuratedSeed[] = [
     subtitle: '演示 Excel / CSV 方言调查表中的裸音标列自动识别与上古构拟星号保护',
     format: 'table',
     paragraphs: [
-      '田野调查表（Excel / CSV）或古音对照表往往整列都是未加方括号的裸音标。VoxFigura 会自动识别表头为「严式音标 / 拟音 / 读音 / IPA」的列并点亮列头的「音标列」开关；点击任意列的「音标列」按钮，均可立即把整列裸音标批量转为可试听按钮，同时正确保护如 *kˤron 等历史构拟星号不被当成斜体语法。',
+      '田野调查表（Excel / CSV）或古音对照表往往整列都是未加方括号的裸音标。VoxFigura 会自动识别表头为「严式音标 / 拟音 / 读音 / IPA」的列并点亮列头的「音标列」开关；点击对应列头的「音标列」开关，即可随时切换整列裸音标与可试听按钮，同时正确保护如 *kˤron 等历史构拟星号不被当成斜体语法。',
     ],
     table: {
       headers: ['词目', '语种/时代', '严式音标（裸音标列）', '上古/对照备注'],

@@ -24,6 +24,7 @@ import {
   type BracketLanguageTag,
   type ProsodyLangHint,
 } from './text-tokens.ts';
+import { zhScriptFallbackChars, zhScriptFallbackWords } from './zh-fold.ts';
 export {
   speechTokens,
   mixedSpeechTokens,
@@ -617,14 +618,55 @@ export function reviewText(
     predicate?: (e: PhraseEntry) => boolean,
   ): PhraseEntry | undefined => {
     if (!idx?.size) return undefined;
-    const headKey = normPersonalPart(words[startIndex], isJa);
-    return idx
+    const headWord = words[startIndex];
+    const headKey = normPersonalPart(headWord, isJa);
+    const direct = idx
       .get(headKey)
       ?.find(
         (e) =>
           (!predicate || predicate(e)) &&
           e.parts.every((p, j) => words[startIndex + j] !== undefined && normPersonalPart(words[startIndex + j], isJa) === p),
       );
+    if (direct) return direct;
+    if (!isJa && /^\p{Script=Han}$/u.test(headWord)) {
+      let hanRunLen = 1;
+      while (hanRunLen < 5 && words[startIndex + hanRunLen] !== undefined && /^\p{Script=Han}$/u.test(words[startIndex + hanRunLen])) {
+        hanRunLen++;
+      }
+      for (let len = hanRunLen; len >= 2; len--) {
+        const origSlice = words.slice(startIndex, startIndex + len);
+        for (const altWord of zhScriptFallbackWords(origSlice.join(''))) {
+          const altChars = Array.from(altWord);
+          if (altChars.length !== len) continue;
+          const altParts = altChars.map((ch) => key(ch));
+          const hit = idx
+            .get(altParts[0])
+            ?.find((e) => e.parts.length === len && (!predicate || predicate(e)) && e.parts.every((p, j) => p === altParts[j]));
+          if (hit) {
+            return { parts: origSlice.map((ch) => key(ch)), choices: hit.choices };
+          }
+        }
+      }
+      const mergedChoices: string[] = [];
+      const seen = new Set<string>();
+      for (const altCh of zhScriptFallbackChars(headWord)) {
+        const list = idx.get(key(altCh));
+        if (!list) continue;
+        for (const e of list) {
+          if (e.parts.length !== 1 || (predicate && !predicate(e))) continue;
+          for (const chIpa of e.choices) {
+            if (!seen.has(chIpa)) {
+              seen.add(chIpa);
+              mergedChoices.push(chIpa);
+            }
+          }
+        }
+      }
+      if (mergedChoices.length > 0) {
+        return { parts: [headKey], choices: mergedChoices };
+      }
+    }
+    return undefined;
   };
 
   for(let i=0;i<words.length;i++){

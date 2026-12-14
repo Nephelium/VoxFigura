@@ -42,8 +42,11 @@ onDeactivated(() => {
   viewActive.value = false;
 });
 
-async function openAudition(payload: { ipa: string; label: string }): Promise<void> {
+async function openAudition(payload: { ipa: string; label: string; forceReader?: boolean }): Promise<void> {
   rightDockOpen.value = true;
+  if (payload.forceReader && exploreSubMode.value !== 'reader') {
+    exploreSubMode.value = 'reader';
+  }
   if (exploreSubMode.value === 'compare') {
     const side = compareFillSlot.value;
     const key = `${payload.ipa}|${payload.label}`;

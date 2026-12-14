@@ -241,7 +241,7 @@ onBeforeUnmount(detachOpenListeners);
       class="vc-sel-btn"
       :class="{ 'vc-sel-labelled': triggerLabel }"
       :disabled="disabled"
-      :title="title || displayLabel"
+      :title="open ? undefined : (title || undefined)"
       :aria-label="accessibleLabel"
       :aria-expanded="open ? 'true' : 'false'"
       aria-haspopup="listbox"

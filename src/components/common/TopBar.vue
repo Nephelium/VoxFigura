@@ -719,7 +719,7 @@ onBeforeUnmount(() => {
             </button>
             <button type="button" @click="menu = null; openUpdateModal(true)">
               <NavArtwork item="check-updates" toolbar />
-              <span>检查更新</span>
+              <span>检查更新与说明</span>
               <span v-if="hasUpdate && latestRelease" class="help-upd-pill mono">v{{ latestRelease.version }}</span>
             </button>
             <button type="button" @click="store.openOverlay('about'); menu = null">

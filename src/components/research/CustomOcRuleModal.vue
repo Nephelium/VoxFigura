@@ -311,7 +311,7 @@ function submitRules() {
 .oc-rule-body {
   display: grid;
   gap: 10px;
-  padding: 12px;
+  padding: 14px 16px;
   overflow: auto;
 }
 .oc-rule-top-grid {

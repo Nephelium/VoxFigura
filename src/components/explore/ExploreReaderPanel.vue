@@ -13,8 +13,15 @@ import {
   type ExploreTableSheet,
 } from './explore-content';
 import { renderMathInContainer } from './explore-math';
-import { buildCuratedExploreDocuments, CURATED_NARROW_IPA_DEMO_ID } from './curated-showcase';
 import {
+  buildCuratedExploreDocuments,
+  CURATED_NARROW_IPA_DEMO_ID,
+  CURATED_TOUR_FRENCH_IPA,
+  CURATED_TOUR_VOQS_IPA,
+  CURATED_WORLD_LANGUAGES_DEMO_ID,
+} from './curated-showcase';
+import {
+  detectCandidateIpaColumns,
   importExploreFile,
   parsePlainOrHtmlDocument,
 } from './document-importers';
@@ -34,7 +41,7 @@ const props = defineProps<{
 }>();
 
 const emit = defineEmits<{
-  'select-ipa': [payload: { ipa: string; label: string }];
+  'select-ipa': [payload: { ipa: string; label: string; forceReader?: boolean }];
   'pin-ab': [payload: { side: 'A' | 'B'; ipa: string; label: string }];
   'first-ipa-change': [payload: { ipa: string; label: string } | null];
 }>();
@@ -157,6 +164,15 @@ watch(activeSheetIndex, (idx) => {
 const activeSheet = computed<ExploreTableSheet | null>(
   () => activeDoc.value.sheets?.[activeSheetIndex.value] ?? null,
 );
+
+const candidateIpaCols = computed<Set<number>>(() => {
+  const sheet = activeSheet.value;
+  if (!sheet) return new Set();
+  return new Set([
+    ...detectCandidateIpaColumns(sheet.headers, sheet.rows, sheet.ipaColumnIndices),
+    ...activeIpaCols.value,
+  ]);
+});
 
 const filteredTableRows = computed(() => {
   const sheet = activeSheet.value;
@@ -581,14 +597,53 @@ function onKeydownGlobal(ev: KeyboardEvent): void {
   }
 }
 
+async function openCuratedDemoIpa(docId: string, ipa: string): Promise<void> {
+  searchOpen.value = false;
+  activeDocId.value = docId;
+  inDocSearch.value = '';
+  onlyIpaBlocks.value = false;
+  await nextTick();
+  const buttons = readerBodyRef.value?.querySelectorAll<HTMLButtonElement>('button[data-ipa]') ?? [];
+  for (const btn of buttons) {
+    if (btn.dataset.ipa === ipa) {
+      btn.scrollIntoView({ block: 'center', behavior: 'smooth' });
+      break;
+    }
+  }
+  emit('select-ipa', { ipa, label: `[${ipa}]`, forceReader: true });
+}
+
 async function onTourAction(e: Event): Promise<void> {
   const detail = (e as CustomEvent<{ id?: string; actionId?: string; done?: (ok?: boolean) => void }>).detail;
   const actionId = detail?.actionId ?? detail?.id;
   if (actionId === 'explore-demo-search-help') {
-    searchSource.value = 'en.wiktionary.org';
-    queryInput.value = 'help';
-    await runSearchOrOpen();
-    detail?.done?.(true);
+    let ok = true;
+    try {
+      searchSource.value = 'en.wiktionary.org';
+      queryInput.value = 'help';
+      const seqBefore = searchSeq;
+      await runSearchOrOpen();
+      if (searchSeq === seqBefore + 1 && searchHits.value.length > 0) {
+        const targetHit = searchHits.value.find((h) => h.recommended) ?? searchHits.value[0];
+        await openSearchHit(targetHit);
+      }
+    } catch {
+      ok = false;
+    } finally {
+      detail?.done?.(ok);
+    }
+  } else if (actionId === 'explore-demo-local-voqs') {
+    try {
+      await openCuratedDemoIpa(CURATED_NARROW_IPA_DEMO_ID, CURATED_TOUR_VOQS_IPA);
+    } finally {
+      detail?.done?.(true);
+    }
+  } else if (actionId === 'explore-demo-local-french') {
+    try {
+      await openCuratedDemoIpa(CURATED_WORLD_LANGUAGES_DEMO_ID, CURATED_TOUR_FRENCH_IPA);
+    } finally {
+      detail?.done?.(true);
+    }
   }
 }
 
@@ -883,9 +938,11 @@ const selectionIsValidIpa = computed(() =>
                     <div class="er-th-inner">
                       <span>{{ header }}</span>
                       <button
+                        v-if="candidateIpaCols.has(colIdx)"
                         type="button"
                         class="btn xs er-col-ipa-pill"
                         :class="{ active: activeIpaCols.has(colIdx) }"
+                        :aria-pressed="activeIpaCols.has(colIdx)"
                         :title="activeIpaCols.has(colIdx) ? '点击取消整列裸音标自动转按钮' : '点击将该列整列裸音标批量转为可试听按钮'"
                         @click.stop="toggleColumnIpa(colIdx)"
                       >
@@ -1487,7 +1544,7 @@ const selectionIsValidIpa = computed(() =>
 
 .er-paste-card {
   width: min(92vw, 660px);
-  padding: 14px 16px;
+  padding: 16px 18px;
   border-radius: var(--r-panel);
   background: var(--panel);
   border: var(--border-w) solid var(--panel-border);

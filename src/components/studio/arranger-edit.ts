@@ -641,6 +641,8 @@ export async function analyzeLyrics(
       const dir = seg.directive;
       const segBracketLang = directiveToBracketLanguageTag(dir);
       const managedDict = findManagedDictionary(dir?.dictionaryId);
+      const segIsMcpHistorical =
+        managedDict?.kind === 'personal' && isMcpHistoricalBook(managedDict.book);
       if (managedDict?.dialect && dir?.routedLang !== 'yue') {
         const dialectRows = analyzeDialectSegment(seg.text, managedDict.dialect, overrideBookId, hasGenericPersonalFallback);
         mergedRows.push(...dialectRows);
@@ -661,6 +663,7 @@ export async function analyzeLyrics(
           : (!dir ? activeCustomLtcBook : undefined);
       const segIsExternalLtc =
         (managedDict?.kind === 'personal' && managedDict.book?.baseDictionaryId === 'external:ltc') ||
+        segIsMcpHistorical ||
         (!dir && activeIsExternalLtc);
       const segLtcScheme =
         segCustomLtcBook || segIsExternalLtc
@@ -698,8 +701,6 @@ export async function analyzeLyrics(
       if (personalBookId) {
         await ensureUserLexiconBookLoaded(personalBookId);
       }
-      const segIsMcpHistorical =
-        managedDict?.kind === 'personal' && isMcpHistoricalBook(managedDict.book);
       const segIsExternalSinitic =
         (managedDict?.kind === 'personal' &&
           (managedDict.book?.baseDictionaryId === 'external:sinitic' ||

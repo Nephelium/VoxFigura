@@ -1,6 +1,7 @@
 import { computed, ref } from 'vue';
 import { APP_VERSION } from '@/data/app-branding';
 import { compareSemver, updateModalOpen } from '@/data/app-update';
+import { webReleaseNotesModalOpen } from '@/data/release-notes';
 
 export type AnnouncementPlatform = 'windows' | 'web';
 
@@ -465,7 +466,13 @@ export async function checkForAppAnnouncements(options: {
       }
       announcementsLoaded.value = true;
 
-      if (autoOpenUnread && persistenceHealthy && !announcementModalOpen.value && !updateModalOpen.value) {
+      if (
+        autoOpenUnread
+        && persistenceHealthy
+        && !announcementModalOpen.value
+        && !updateModalOpen.value
+        && !webReleaseNotesModalOpen.value
+      ) {
         seenIds.value = loadSeenIds();
         const nextUnread = unreadAnnouncements.value[0];
         if (nextUnread && markAnnouncementsSeen([nextUnread.id])) {

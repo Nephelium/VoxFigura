@@ -75,7 +75,8 @@ import {
   type RecordingTrack,
 } from '@/data/ipa-recording-edits';
 import { getActiveSplitterValue } from '@/data/splitter-layout';
-import { normalizeAudioFile, synthesisGainMode, voiceRenderLabels, type VoiceRenderMode } from '@/data/voice-renderer';
+import { normalizeAudioFile, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
+import { effectiveSpeakerBaseF0Hz } from '@/data/synthesis-speaker';
 import IpaMaterialDownloads from './IpaMaterialDownloads.vue';
 import IpaVowelComparison from './IpaVowelComparison.vue';
 import { writeRecordedVoqs } from './voqs-actions';
@@ -1489,7 +1490,7 @@ async function auditionSingle(): Promise<void> {
     speaker: activeSpeaker.value,
     tractParams: editorParams.value,
     durationMs: 480,
-    f0Hz: store.currentGlottisParams.value.f0_hz,
+    f0Hz: voiceRenderMode.value === 'neural' ? effectiveSpeakerBaseF0Hz.value : store.currentGlottisParams.value.f0_hz,
   });
   if (buf) await store.playAudioBuffer(buf);
 }

@@ -76,6 +76,7 @@ import { parseScoreToEvents } from '@/components/studio/arranger-notation-sync';
 import { compileArrangement } from '@/components/studio/arranger-compile';
 import { everlastingRegretExample } from '@/components/studio/arranger-examples';
 import { buildAnnotationSynthesis } from '@/components/research/annotation-audio';
+import { resynthesizeBrowserNeuralWav } from '@/components/research/browser-m27-resynthesis';
 import { evaluateControlPitch } from '@/components/research/control-pitch';
 import {
   alignEndpointTimings,
@@ -557,7 +558,7 @@ function m27RowToTract19(row: readonly number[]): number[] {
 
 /* ----------------------------------------------------------------------------
  * 1. ResearchMainView: Real VoQS Parser + VoQS Recording Anchors +
- *    buildAnnotationSynthesis + VTL 2.4 Synthesis
+ *    buildAnnotationSynthesis + IPA2Tract-Lite v4 & Tract2Vox-Lite V5 Neural Synthesis
  * ---------------------------------------------------------------------------- */
 
 async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
@@ -643,52 +644,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
   const sylStartSmp = leadSilSmp;
   const sylEndSmp = leadSilSmp + speechSmp;
   let usedNeural = false;
-
-  const smoothBoundaryPressureRamp = (
-    pressurePa: number[],
-    stepHz: number,
-    voqs14?: Array<number[] | null>,
-  ): void => {
-    const firstActive = pressurePa.findIndex((p) => p > 1);
-    let lastActive = -1;
-    for (let i = pressurePa.length - 1; i >= 0; i--) {
-      if (pressurePa[i] > 1) {
-        lastActive = i;
-        break;
-      }
-    }
-    if (firstActive < 0 || lastActive <= firstActive) return;
-    const activeLen = lastActive - firstActive + 1;
-    const attackFrames = Math.min(Math.floor(activeLen * 0.25), Math.max(2, Math.round((0.040) * stepHz)));
-    const releaseFrames = Math.min(Math.floor(activeLen * 0.30), Math.max(2, Math.round((0.055) * stepHz)));
-    for (let k = 0; k < attackFrames; k++) {
-      const u = (k + 0.5) / attackFrames;
-      const env = 0.5 - 0.5 * Math.cos(Math.PI * u);
-      pressurePa[firstActive + k] = Number((pressurePa[firstActive + k] * env).toFixed(2));
-    }
-    for (let k = 0; k < releaseFrames; k++) {
-      const u = (k + 0.5) / releaseFrames;
-      const env = 0.5 + 0.5 * Math.cos(Math.PI * u);
-      pressurePa[lastActive - releaseFrames + 1 + k] = Number(
-        (pressurePa[lastActive - releaseFrames + 1 + k] * env).toFixed(2),
-      );
-    }
-    if (voqs14 && voqs14.length > 0) {
-      const factor = Math.max(1, Math.round(stepHz / 50));
-      for (let idx50 = 0; idx50 < voqs14.length; idx50++) {
-        const row14 = voqs14[idx50];
-        if (!row14) continue;
-        const centerIdx = Math.min(pressurePa.length - 1, idx50 * factor + Math.floor(factor / 2));
-        if (centerIdx < firstActive + attackFrames || centerIdx > lastActive - releaseFrames) {
-          const origPr = row14[0];
-          const ramped = pressurePa[centerIdx];
-          if (origPr > 1 && ramped < origPr) {
-            row14[0] = Number(Math.max(0, ramped).toFixed(2));
-          }
-        }
-      }
-    }
-  };
+  const useFemale = Boolean(femaleWavB64 || __APP_STATIC_WEB__);
 
   for (const sp of specs) {
     // Parse real VoQS brace syntax via production recursive-descent parser (same pipeline as Speech Synthesis)
@@ -726,10 +682,10 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
         poses: [],
         f0_resid: [],
         pressure: [
-          { u: 0, pressure_pa: 0 },
-          { u: 0.14, pressure_pa: 820 },
-          { u: 0.82, pressure_pa: 780 },
-          { u: 1, pressure_pa: 0 },
+          { u: 0, pressure_pa: 640 },
+          { u: 0.35, pressure_pa: 840 },
+          { u: 0.85, pressure_pa: 760 },
+          { u: 1, pressure_pa: 500 },
         ],
         glottis: [{ u0: 0, u1: 1, preset: 'modal', blend: 1 }],
       },
@@ -740,6 +696,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       voice_id: voiceId,
       start_smp: 0,
       end_smp: totalSmp,
+      source: { lyrics: sp.charText, lang: 'cmn' },
       syllable_order: [sylId],
       syllables: { [sylId]: syllable },
     };
@@ -763,28 +720,14 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       },
       undefined,
       'model',
-      femaleWavB64 ? DEFAULT_FEMALE_SPEAKER_F0_HZ : undefined,
+      useFemale ? DEFAULT_FEMALE_SPEAKER_F0_HZ : undefined,
       'neural',
     );
     if (!plan.ok) {
       throw new Error(plan.error.hint || `发声质量示范编译失败（${sp.notation}）`);
     }
 
-    const planPayload = {
-      ...plan.value,
-      pressure_pa: [...plan.value.pressure_pa],
-      ...('voqs_m33_source14_50hz' in plan.value && Array.isArray(plan.value.voqs_m33_source14_50hz)
-        ? {
-            voqs_m33_source14_50hz: plan.value.voqs_m33_source14_50hz.map((row) => (row ? [...row] : null)),
-          }
-        : {}),
-    };
-    smoothBoundaryPressureRamp(
-      planPayload.pressure_pa,
-      planPayload.step_hz ?? 200,
-      'voqs_m33_source14_50hz' in planPayload ? planPayload.voqs_m33_source14_50hz : undefined,
-    );
-
+    const planPayload = plan.value;
     let wavBase64: string | undefined;
     let durationSec = totalSec;
     let frames: TractAnimFrame[] = [];
@@ -797,7 +740,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
       return_control_track: true,
       sample_count: totalSmp,
       audio_gain: 'peak',
-      speaker_profile: femaleWavB64 ? DEFAULT_FEMALE_SPEAKER_ID : 'default-male',
+      speaker_profile: useFemale ? DEFAULT_FEMALE_SPEAKER_ID : 'default-male',
       ...(femaleWavB64 ? { speaker_wav_base64: femaleWavB64 } : {}),
     };
 
@@ -946,7 +889,7 @@ async function runMainVoqsDemo(signal?: AbortSignal): Promise<{
     payload: { kind: 'main-voqs', clips },
     audios,
     engineLabel: usedNeural
-      ? (femaleWavB64 ? '本地神经语音合成（默认女声 · 模型默认构型）' : '本地神经语音合成（模型默认构型）')
+      ? (useFemale ? '本地神经语音合成（默认女声 · 模型默认构型）' : '本地神经语音合成（模型默认构型）')
       : '本地物理声道合成（VTL 2.4）',
   };
 }
@@ -1016,18 +959,32 @@ async function solveRealIpaReferenceVowel(
       }
       return pr;
     });
-    const neuralRes = await defaultM27Adapter
-      .resynthesize({
-        m27_50hz_pa: slice,
-        synth_mode: 'neural',
-        compute_device: 'wasm-cpu',
-        audio_gain: 'peak',
+    if (__APP_STATIC_WEB__) {
+      const browserWav = await resynthesizeBrowserNeuralWav({
+        rows: slice,
+        matchSpeakerF0: false,
+        audioGain: 'peak',
         signal,
-      })
-      .catch(() => null);
-    if (neuralRes?.ok && neuralRes.value.neural_16k_wav_base64) {
-      reconAudio = base64ToArrayBuffer(neuralRes.value.neural_16k_wav_base64);
-    } else {
+      }).catch(() => null);
+      if (browserWav) {
+        reconAudio = await browserWav.arrayBuffer();
+      }
+    }
+    if (!reconAudio) {
+      const neuralRes = await defaultM27Adapter
+        .resynthesize({
+          m27_50hz_pa: slice,
+          synth_mode: 'neural',
+          compute_device: 'wasm-cpu',
+          audio_gain: 'peak',
+          signal,
+        })
+        .catch(() => null);
+      if (neuralRes?.ok && neuralRes.value.neural_16k_wav_base64) {
+        reconAudio = base64ToArrayBuffer(neuralRes.value.neural_16k_wav_base64);
+      }
+    }
+    if (!reconAudio) {
       const synth = await synthesizeViaEngine(
         {
           step_hz: 50,
@@ -1698,6 +1655,104 @@ async function runContinuumSuanSwanDemo(signal?: AbortSignal): Promise<{
           : interpolateVec(repPoseA, repPoseB, alpha);
     pose19Oral[7] = 0;
 
+    let frames: TractAnimFrame[] = [];
+    let wavBuf: ArrayBuffer | null = null;
+    let stepDurSec = totalSec;
+
+    if (__APP_STATIC_WEB__ && !neuralUnavailable) {
+      const [snapRes, browserBlob] = await Promise.all([
+        poseViaEngine(pose19Oral, {}, signal),
+        resynthesizeBrowserNeuralWav({
+          rows: rowsData,
+          m33Rows: m33RowsData,
+          m33F0: m33F0Data,
+          m33Voiced: m33VoicedData,
+          speakerFile: recA.file,
+          matchSpeakerF0: false,
+          audioGain: 'peak',
+          signal,
+        }).catch((err: unknown) => {
+          if (err instanceof DOMException && err.name === 'AbortError') throw err;
+          return null;
+        }),
+      ]);
+      if (signal?.aborted) throw new DOMException('已取消连续统合成', 'AbortError');
+      const resHz = snapRes.resonances ?? [];
+      if (browserBlob) {
+        usedNeural = true;
+        wavBuf = await browserBlob.arrayBuffer();
+        stepDurSec = rowsData.length / 50;
+        const sampleCount = Math.min(18, rowsData.length);
+        const sampledIndices = Array.from({ length: sampleCount }, (_, k) =>
+          Math.round((k / Math.max(1, sampleCount - 1)) * (rowsData.length - 1)),
+        );
+        const batchRes = await defaultVtlTransport.requestBatchContours(
+          {
+            speaker: 'JD2',
+            poses: sampledIndices.map((idx) => m27RowToTract19(rowsData[idx])),
+          },
+          { signal, timeoutMs: 30_000 },
+        );
+        if (batchRes.ok && Array.isArray(batchRes.value.items) && Array.isArray(batchRes.value.parts) && Array.isArray(batchRes.value.part_sizes)) {
+          const { parts, part_sizes, items } = batchRes.value;
+          frames = items.flatMap((item, k) => {
+            const contours = splitM27TractParts(item.pts, parts, part_sizes);
+            if (!Object.keys(contours).length) return [];
+            const fi = sampledIndices[k] ?? 0;
+            const row = rowsData[fi];
+            return [{
+              t: Number(((fi + 0.5) / 50).toFixed(2)),
+              contours,
+              f0: Math.round(row?.[17] ?? 0),
+              prPa: Math.round(row?.[18] ?? 0),
+            }];
+          });
+        }
+      } else {
+        neuralUnavailable = true;
+        fallbackNote = '当前浏览器神经声码器暂不可用，已自动降级为物理声管合成（VTL 2.4）。';
+      }
+
+      if (neuralUnavailable || !wavBuf || !frames.length) {
+        const synth = await synthesizeViaEngine(
+          {
+            step_hz: STEP_HZ,
+            f0_hz: f0Series100,
+            pressure_pa: prSeries100,
+            tract_frames: poses,
+            glottis_frames: glottisSeries100,
+            per_frame_shimmer: true,
+            fps: 18,
+            include_geometry: true,
+          },
+          signal,
+        );
+        if (!frames.length) {
+          frames = mapGeometryFrames(synth.geometry_frames, f0Series100[Math.floor(f0Series100.length / 2)], 800);
+        }
+        if (!wavBuf && synth.wav_base64) {
+          wavBuf = base64ToArrayBuffer(synth.wav_base64);
+          stepDurSec = synth.duration_s ?? totalSec;
+        }
+      }
+      if (!frames.length || !wavBuf) {
+        throw new Error(`引擎未能返回连续统第 S${s} 格的真实声道几何帧或音频`);
+      }
+      steps.push({
+        index: s,
+        u: Number(alpha.toFixed(2)),
+        label: s === 0 ? '汉语「算」' : s === count - 1 ? '英语「swan」' : `融合 ${Math.round(alpha * 100)}%`,
+        f1Hz: Math.round(resHz[0] ?? 0),
+        f2Hz: Math.round(resHz[1] ?? 0),
+        f3Hz: Math.round(resHz[2] ?? 0),
+        aminCm2: Number((snapRes.oral_min_area ?? 0).toFixed(3)),
+        durationSec: Number(stepDurSec.toFixed(2)),
+        frames,
+      });
+      audios[`s${s}`] = wavBuf;
+      continue;
+    }
+
     const [snap, neuralRes] = await Promise.all([
       poseViaEngine(pose19Oral, {}, signal),
       neuralUnavailable
@@ -1723,9 +1778,6 @@ async function runContinuumSuanSwanDemo(signal?: AbortSignal): Promise<{
     if (signal?.aborted) throw new DOMException('已取消连续统合成', 'AbortError');
 
     const resHz = snap.resonances ?? [];
-    let frames: TractAnimFrame[] = [];
-    let wavBuf: ArrayBuffer | null = null;
-    let stepDurSec = totalSec;
 
     if (neuralRes && !neuralRes.ok) {
       const hint = neuralRes.error.hint ?? '';
@@ -2310,22 +2362,44 @@ async function synthesizeCompiledClipWav(
     },
     undefined,
     'model',
+    undefined,
+    'neural',
   );
   if (!plan.ok) return { errorHint: plan.error.hint };
 
   const femaleWavB64 = await resolveSpeakerReferenceAudio(DEFAULT_FEMALE_SPEAKER_ID).catch(() => null);
+  const useFemale = Boolean(femaleWavB64 || __APP_STATIC_WEB__);
   const wantTrack = Boolean(options?.returnControlTrack);
+  const neuralBody: Record<string, unknown> = {
+    ...plan.value,
+    speaker: 'JD2',
+    sample_count: clip.end_smp,
+    synth_mode: 'neural',
+    device: 'cpu',
+    audio_gain: 'peak',
+    return_control_track: wantTrack,
+    speaker_profile: useFemale ? DEFAULT_FEMALE_SPEAKER_ID : 'default-male',
+    ...(femaleWavB64 ? { speaker_wav_base64: femaleWavB64 } : {}),
+  };
+
+  if (__APP_STATIC_WEB__) {
+    try {
+      const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
+      const audioCtx = new OfflineAudioContext(1, Math.max(1, clip.end_smp), SAMPLE_RATE_HZ);
+      const rendered = await synthesizeBrowserDense(neuralBody, audioCtx, signal);
+      const wavBlob = encodeWavFromAudioBuffer(rendered.buffer);
+      return {
+        wav: await wavBlob.arrayBuffer(),
+        usedNeural: true,
+        m27Control50HzPa: Array.isArray(rendered.rows) ? rendered.rows : undefined,
+      };
+    } catch {
+      // Fall through to VTL fallback only if browser neural models are unavailable
+    }
+  }
 
   const neuralRes = await defaultVtlTransport.requestSynthesizeRaw(
-    {
-      ...plan.value,
-      sample_count: clip.end_smp,
-      synth_mode: 'neural',
-      device: 'cpu',
-      audio_gain: 'peak',
-      return_control_track: wantTrack,
-      ...(femaleWavB64 ? { speaker_wav_base64: femaleWavB64 } : {}),
-    },
+    neuralBody,
     { signal: makeSignal(signal, 60_000), timeoutMs: 60_000 },
   );
   if (neuralRes.ok) {

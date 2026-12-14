@@ -8,7 +8,16 @@
  */
 
 import { computed, ref, shallowRef } from 'vue';
-import { listHistoricalChineseCatalogEntries, mappingStandards, type MappingStandard, type ReadingRow } from '@vocalcut/g2p';
+import {
+  listHistoricalChineseCatalogEntries,
+  mappingStandards,
+  resolveLegacySiniticDialectId,
+  siniticDialectFromDictId,
+  zhScriptFallbackChars,
+  zhScriptFallbackWords,
+  type MappingStandard,
+  type ReadingRow,
+} from '@vocalcut/g2p';
 import { normalizeJapaneseWord, normalizeKoreanWord } from '@vocalcut/g2p';
 import { cloneCustomOcRules, ensureCustomOcRuleLexicon, sanitizeCustomOcRuleProfile, type CustomOcRuleProfile } from './custom-oc-rules';
 import { idbDeleteBookEntries, idbLoadBookEntries, idbPutBookEntries, isIdbAvailable } from './user-lexicon-idb';
@@ -89,6 +98,8 @@ export interface UserLexiconSourceMeta {
   synthTier?: 'ipa_ready' | 'lookup_only';
   isMicro?: boolean;
   cleanerVersion?: number;
+  sourceOrigin?: 'local-apk' | 'remote-repo';
+  sourceUrl?: string;
 }
 
 export interface UserLexiconBook {
@@ -136,6 +147,60 @@ export interface MultiLangDictionaryPrefs {
 const STORAGE_LEXICON_KEY = 'vocalcut.userLexicon.v1';
 const STORAGE_DICT_PREFS_KEY = 'vocalcut.dictPrefs.v1';
 export const DEFAULT_USER_BOOK_ID = 'user-default';
+
+const MCP_HISTORICAL_RE = /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u;
+
+export function isMcpDictBook(book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta'>): boolean {
+  return Boolean(book && (book.sourceMeta?.provider === 'mcpdict' || book.baseDictionaryId === 'external:mcpdict'));
+}
+
+export function isPinnedMcpDictBook(book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta'>): boolean {
+  return Boolean(book && book.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false);
+}
+
+export function isMcpHistoricalBook(book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta'>): boolean {
+  if (!isMcpDictBook(book)) return false;
+  if (book?.sourceMeta?.isHistorical) return true;
+  return MCP_HISTORICAL_RE.test(`${book?.sourceMeta?.partition ?? ''} ${book?.sourceMeta?.langName ?? ''}`);
+}
+
+export function isCustomOcRuleBook(book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'customOcRules'>): boolean {
+  return Boolean(book && (book.baseDictionaryId === 'custom-oc-rules' || book.customOcRules));
+}
+
+export function isStandaloneHistoricalBook(
+  book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta' | 'customOcRules'>,
+): boolean {
+  return Boolean(
+    book && (book.baseDictionaryId === 'external:ltc' || isCustomOcRuleBook(book) || isMcpHistoricalBook(book)),
+  );
+}
+
+export function isStandaloneDialectBook(book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta'>): boolean {
+  return Boolean(
+    book && (book.baseDictionaryId === 'external:sinitic' || (isMcpDictBook(book) && !isMcpHistoricalBook(book))),
+  );
+}
+
+/** Standalone complete external/rule lexicons — never eligible as the global personal override notebook (`activeBookId`). */
+export function isStandaloneExternalBook(
+  book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta' | 'customOcRules'>,
+): boolean {
+  return Boolean(
+    book &&
+      (isMcpDictBook(book) ||
+        book.baseDictionaryId === 'external:ltc' ||
+        book.baseDictionaryId === 'external:sinitic' ||
+        isCustomOcRuleBook(book)),
+  );
+}
+
+/** True only for editable personal override books eligible for `activeBookId` ("当前个人词典本" / "在用"). */
+export function isPersonalOverrideBook(
+  book?: Pick<UserLexiconBook, 'baseDictionaryId' | 'sourceMeta' | 'customOcRules'>,
+): boolean {
+  return Boolean(book && !isStandaloneExternalBook(book));
+}
 
 function normalizeWordKey(word: string, lang: LexiconLang): string {
   const clean = word.normalize('NFC').trim().replace(/\s+/gu, ' ');
@@ -233,6 +298,8 @@ function sanitizeSourceMeta(raw: unknown): UserLexiconSourceMeta | undefined {
     ...(r.synthTier === 'ipa_ready' || r.synthTier === 'lookup_only' ? { synthTier: r.synthTier } : {}),
     ...(typeof r.isMicro === 'boolean' ? { isMicro: r.isMicro } : {}),
     ...(typeof r.cleanerVersion === 'number' && Number.isFinite(r.cleanerVersion) ? { cleanerVersion: r.cleanerVersion } : {}),
+    ...(r.sourceOrigin === 'local-apk' || r.sourceOrigin === 'remote-repo' ? { sourceOrigin: r.sourceOrigin } : {}),
+    ...(str('sourceUrl') ? { sourceUrl: str('sourceUrl') } : {}),
   };
 }
 
@@ -283,6 +350,10 @@ function loadStoredBooks(): UserLexiconBook[] {
       if (b.storage === 'idb') {
         unhydratedIdbBookIds.add(b.id);
       }
+      if (b.baseDictionaryId?.startsWith('builtin:dia-') && !siniticDialectFromDictId(b.baseDictionaryId)) {
+        const migrated = resolveLegacySiniticDialectId(b.baseDictionaryId);
+        b.baseDictionaryId = migrated ? `builtin:dia-${migrated}` : 'external:sinitic';
+      }
       if (b.sourceMeta) {
         const cleanMeta = sanitizeSourceMeta(b.sourceMeta);
         if (cleanMeta) b.sourceMeta = cleanMeta;
@@ -298,13 +369,38 @@ function loadStoredBooks(): UserLexiconBook[] {
         else delete b.customOcRules;
       }
     }
-    return valid.length > 0 ? valid : fallback;
+    if (valid.length === 0) return fallback;
+    if (!valid.some(isPersonalOverrideBook)) {
+      const defId = valid.some((b) => b.id === DEFAULT_USER_BOOK_ID)
+        ? `${DEFAULT_USER_BOOK_ID}_local`
+        : DEFAULT_USER_BOOK_ID;
+      valid.unshift({ id: defId, name: '我的自定义词典', entries: {} });
+    }
+    return valid;
   } catch {
     return fallback;
   }
 }
 
-function loadDictPrefs(): MultiLangDictionaryPrefs {
+function resolveOverrideBookId(books: readonly UserLexiconBook[], candidate?: string): string {
+  if (candidate) {
+    const exact = books.find((b) => b.id === candidate && isPersonalOverrideBook(b));
+    if (exact) return exact.id;
+  }
+  return books.find(isPersonalOverrideBook)?.id ?? DEFAULT_USER_BOOK_ID;
+}
+
+function migrateLegacyDialectPrefId(rawId: unknown): string {
+  if (typeof rawId !== 'string' || !rawId) return '';
+  if (rawId.startsWith('builtin:dia-') && !siniticDialectFromDictId(rawId)) {
+    const resolved = resolveLegacySiniticDialectId(rawId);
+    return resolved ? `builtin:dia-${resolved}` : '';
+  }
+  return rawId;
+}
+
+function loadDictPrefs(books: readonly UserLexiconBook[]): { prefs: MultiLangDictionaryPrefs; healed: boolean } {
+  const defaultOverrideId = resolveOverrideBookId(books);
   const defaults: MultiLangDictionaryPrefs = {
     zhStandard: 'UntPhesoca宽',
     zhDictionaryId: 'mandarin:UntPhesoca宽',
@@ -318,44 +414,67 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
     yueDictionaryId: '',
     ltcDictionaryId: 'builtin:ltc-unt',
     dialectPackId: '',
-    activeBookId: DEFAULT_USER_BOOK_ID,
+    activeBookId: defaultOverrideId,
   };
-  if (typeof localStorage === 'undefined') return defaults;
+  if (typeof localStorage === 'undefined') return { prefs: defaults, healed: false };
   try {
     const raw = localStorage.getItem(STORAGE_DICT_PREFS_KEY);
-    if (!raw) return defaults;
+    if (!raw) return { prefs: defaults, healed: false };
     const parsed = JSON.parse(raw) as Partial<MultiLangDictionaryPrefs> & { defaultVersion?: number };
     const migratedZh =
       (parsed.defaultVersion ?? 0) < 2 && parsed.zhStandard === 'Standard Chinese (Beijing)'
         ? defaults.zhStandard
         : (parsed.zhStandard ?? defaults.zhStandard);
     const zhStandard = mappingStandards.includes(migratedZh) ? migratedZh : defaults.zhStandard;
+    const rawActive = typeof parsed.activeBookId === 'string' && parsed.activeBookId ? parsed.activeBookId : defaultOverrideId;
+    const activeBookId = resolveOverrideBookId(books, rawActive);
+    const rawDialect = typeof parsed.dialectPackId === 'string' ? parsed.dialectPackId : '';
+    const dialectPackId = migrateLegacyDialectPrefId(rawDialect);
+    const healed = activeBookId !== rawActive || dialectPackId !== rawDialect;
     return {
-      zhStandard,
-      zhDictionaryId: typeof parsed.zhDictionaryId === 'string' && parsed.zhDictionaryId
-        ? parsed.zhDictionaryId
-        : `mandarin:${zhStandard}`,
-      zhUsePersonal: parsed.zhUsePersonal ?? true,
-      enMode: parsed.enMode === 'cmudict-only' ? 'cmudict-only' : 'cmudict-personal',
-      enDictionaryId: typeof parsed.enDictionaryId === 'string' && parsed.enDictionaryId ? parsed.enDictionaryId : 'english',
-      jaMode: parsed.jaMode === 'standard-only' ? 'standard-only' : 'standard-personal',
-      jaDictionaryId: typeof parsed.jaDictionaryId === 'string' && parsed.jaDictionaryId ? parsed.jaDictionaryId : 'japanese',
-      koMode: parsed.koMode === 'standard-only' ? 'standard-only' : 'standard-personal',
-      koDictionaryId: typeof parsed.koDictionaryId === 'string' && parsed.koDictionaryId ? parsed.koDictionaryId : 'korean',
-      yueDictionaryId: typeof parsed.yueDictionaryId === 'string' ? parsed.yueDictionaryId : '',
-      ltcDictionaryId: typeof parsed.ltcDictionaryId === 'string' && parsed.ltcDictionaryId
-        ? parsed.ltcDictionaryId
-        : defaults.ltcDictionaryId,
-      dialectPackId: typeof parsed.dialectPackId === 'string' ? parsed.dialectPackId : '',
-      activeBookId: typeof parsed.activeBookId === 'string' && parsed.activeBookId ? parsed.activeBookId : DEFAULT_USER_BOOK_ID,
+      prefs: {
+        zhStandard,
+        zhDictionaryId: typeof parsed.zhDictionaryId === 'string' && parsed.zhDictionaryId
+          ? parsed.zhDictionaryId
+          : `mandarin:${zhStandard}`,
+        zhUsePersonal: parsed.zhUsePersonal ?? true,
+        enMode: parsed.enMode === 'cmudict-only' ? 'cmudict-only' : 'cmudict-personal',
+        enDictionaryId: typeof parsed.enDictionaryId === 'string' && parsed.enDictionaryId ? parsed.enDictionaryId : 'english',
+        jaMode: parsed.jaMode === 'standard-only' ? 'standard-only' : 'standard-personal',
+        jaDictionaryId: typeof parsed.jaDictionaryId === 'string' && parsed.jaDictionaryId ? parsed.jaDictionaryId : 'japanese',
+        koMode: parsed.koMode === 'standard-only' ? 'standard-only' : 'standard-personal',
+        koDictionaryId: typeof parsed.koDictionaryId === 'string' && parsed.koDictionaryId ? parsed.koDictionaryId : 'korean',
+        yueDictionaryId: typeof parsed.yueDictionaryId === 'string' ? parsed.yueDictionaryId : '',
+        ltcDictionaryId: typeof parsed.ltcDictionaryId === 'string' && parsed.ltcDictionaryId
+          ? parsed.ltcDictionaryId
+          : defaults.ltcDictionaryId,
+        dialectPackId,
+        activeBookId,
+      },
+      healed,
     };
   } catch {
-    return defaults;
+    return { prefs: defaults, healed: false };
   }
 }
 
-export const userLexiconBooks = shallowRef<UserLexiconBook[]>(loadStoredBooks());
-export const dictionaryPrefs = ref<MultiLangDictionaryPrefs>(loadDictPrefs());
+const initialStoredBooks = loadStoredBooks();
+const initialPrefsResult = loadDictPrefs(initialStoredBooks);
+export const userLexiconBooks = shallowRef<UserLexiconBook[]>(initialStoredBooks);
+export const dictionaryPrefs = ref<MultiLangDictionaryPrefs>(initialPrefsResult.prefs);
+export const personalOverrideBooks = computed<UserLexiconBook[]>(() =>
+  userLexiconBooks.value.filter(isPersonalOverrideBook),
+);
+export const pinnedMcpDictBooks = computed<UserLexiconBook[]>(() =>
+  userLexiconBooks.value.filter(isPinnedMcpDictBook),
+);
+if (initialPrefsResult.healed && typeof localStorage !== 'undefined') {
+  try {
+    localStorage.setItem(STORAGE_DICT_PREFS_KEY, JSON.stringify({ ...initialPrefsResult.prefs, defaultVersion: 3 }));
+  } catch {
+    // ignore storage quota error
+  }
+}
 
 function touchLoadedIdbBook(bookId: string): void {
   const idx = loadedIdbLruOrder.indexOf(bookId);
@@ -621,13 +740,19 @@ function persistDictPrefs(): void {
 }
 
 export function updateDictionaryPrefs(patch: Partial<MultiLangDictionaryPrefs>): void {
-  dictionaryPrefs.value = { ...dictionaryPrefs.value, ...patch };
+  const safePatch: Partial<MultiLangDictionaryPrefs> = { ...patch };
+  if (safePatch.activeBookId !== undefined) {
+    safePatch.activeBookId = resolveOverrideBookId(userLexiconBooks.value, safePatch.activeBookId);
+  }
+  dictionaryPrefs.value = { ...dictionaryPrefs.value, ...safePatch };
   persistDictPrefs();
 }
 
 export const activeUserLexiconBook = computed<UserLexiconBook>(() => {
+  const overrides = personalOverrideBooks.value;
   return (
-    userLexiconBooks.value.find((b) => b.id === dictionaryPrefs.value.activeBookId) ??
+    overrides.find((b) => b.id === dictionaryPrefs.value.activeBookId) ??
+    overrides[0] ??
     userLexiconBooks.value[0]
   );
 });
@@ -648,15 +773,26 @@ export function createUserLexiconBook(name: string, sourceId?: string, baseDicti
   const id = `ubook_${crypto.randomUUID()}`;
   const entries = source ? JSON.parse(JSON.stringify(source.entries)) as UserLexiconBook['entries'] : {};
   const rules = source?.customOcRules ? cloneCustomOcRules(source.customOcRules) : undefined;
-  if (!writeBooks([...userLexiconBooks.value, {
+  const copiedMeta: UserLexiconSourceMeta | undefined = source?.sourceMeta
+    ? {
+        ...source.sourceMeta,
+        ...(source.sourceMeta.provider === 'mcpdict' ? { pinned: false, supersedesDictIds: [] } : {}),
+      }
+    : undefined;
+  const createdBook: UserLexiconBook = {
     id,
     name: trimmed,
     baseDictionaryId: source?.baseDictionaryId ?? baseDictionaryId,
     ...(source?.externalNotice ? { externalNotice: source.externalNotice } : {}),
+    ...(copiedMeta ? { sourceMeta: copiedMeta } : {}),
     ...(rules ? { customOcRules: rules } : {}),
+    entryCount: Object.keys(entries).length,
     entries,
-  }], new Set([id]))) return null;
-  if (activate) updateDictionaryPrefs({ activeBookId: id });
+  };
+  if (!writeBooks([...userLexiconBooks.value, createdBook], new Set([id]))) return null;
+  if (activate && isPersonalOverrideBook(createdBook)) {
+    updateDictionaryPrefs({ activeBookId: id });
+  }
   return id;
 }
 
@@ -709,8 +845,14 @@ export function updateUserLexiconBookMeta(
 }
 
 export function deleteUserLexiconBook(id: string): boolean {
+  const target = userLexiconBooks.value.find((book) => book.id === id);
+  if (!target) return false;
   const books = userLexiconBooks.value.filter(book => book.id !== id);
-  if (!books.length || books.length === userLexiconBooks.value.length || !writeBooks(books)) return false;
+  if (!books.length || books.length === userLexiconBooks.value.length) return false;
+  if (isPersonalOverrideBook(target) && !books.some(isPersonalOverrideBook)) {
+    return false;
+  }
+  if (!writeBooks(books)) return false;
   unhydratedIdbBookIds.delete(id);
   preHydrationRemovedKeys.delete(id);
   preHydrationDirtyBookIds.delete(id);
@@ -721,7 +863,9 @@ export function deleteUserLexiconBook(id: string): boolean {
       reportUserLexiconStorageError('IndexedDB 词典删除失败', res.error);
     }
   });
-  if (dictionaryPrefs.value.activeBookId === id) updateDictionaryPrefs({ activeBookId: books[0].id });
+  if (dictionaryPrefs.value.activeBookId === id) {
+    updateDictionaryPrefs({ activeBookId: resolveOverrideBookId(books) });
+  }
   return true;
 }
 
@@ -873,7 +1017,32 @@ export function lookupUserLexiconEntry(
     : activeUserLexiconBook.value;
   if (!book) return undefined;
   const entries = book.entries;
-  return entries[scopedWordKey(key, scope)] ?? (scope.syllableIndex === undefined ? entries[key] : undefined);
+  const direct = entries[scopedWordKey(key, scope)] ?? (scope.syllableIndex === undefined ? entries[key] : undefined);
+  if (direct) return direct;
+  if ((language === 'zh' || language === 'yue' || language === 'ltc' || language === 'ipa') && /\p{Script=Han}/u.test(clean)) {
+    if (Array.from(clean).length === 1) {
+      const matched: UserLexiconEntry[] = [];
+      for (const altCh of zhScriptFallbackChars(clean)) {
+        const altKey = normalizeWordKey(altCh, language);
+        const hit = entries[scopedWordKey(altKey, scope)] ?? (scope.syllableIndex === undefined ? entries[altKey] : undefined);
+        if (hit) matched.push(hit);
+      }
+      if (matched.length === 1) return matched[0];
+      if (matched.length > 1) {
+        const first = matched[0];
+        const allIpas = [...new Set(matched.flatMap((m) => [m.ipaJoined, ...(m.altIpas ?? [])]).filter(Boolean))];
+        const altIpas = allIpas.filter((ipa) => ipa !== first.ipaJoined);
+        return altIpas.length ? { ...first, altIpas } : first;
+      }
+    } else {
+      for (const altWord of zhScriptFallbackWords(clean)) {
+        const altKey = normalizeWordKey(altWord, language);
+        const hit = entries[scopedWordKey(altKey, scope)] ?? (scope.syllableIndex === undefined ? entries[altKey] : undefined);
+        if (hit) return hit;
+      }
+    }
+  }
+  return undefined;
 }
 
 export function lookupUserLexiconReading(

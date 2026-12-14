@@ -19,6 +19,7 @@ const MAX_FILE_BYTES = 50 * 1024 * 1024;
 
 const OLE2_MAGIC = [0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1];
 const IPA_HEADER_RE = /ipa|音标|读音|拟音|严式|宽式|pronunciation|phonetic|transcription|方言|发音|声母|韵母|切韵|上古|中古/iu;
+const NON_IPA_HEADER_RE = /^(?:词目|词条|例词|字头|汉字|词形|释义|词义|义项|备注|注释|说明|语种|语言|时代|出处|来源|编号|序号|id|no\.?|word|lemma|orthography|spelling|gloss|meaning|note|notes|comment|comments|language|source|ref)$/iu;
 const DISTINCTIVE_IPA_RE = /[ɑɐɒæɓʙβɔɕçɗɖðəɘɚɛɜɝɞɟʄɡɠɢʛɦɧħɥʜɨɪʝɭɬɫɮʟɱɯɰŋɳɲɴøɵɸθœɶʘɹɺɾɻʀʁɽʂʃʈʧʉʊʋⱱʌɣɤʍχʎʏʑʐʒʔʡʕʢǀǁǂǃʰʱʲʷˠˤˡⁿ̚ːˑˈˌ˥˦˧˨˩]/u;
 
 export function isOle2Binary(bytes: Uint8Array): boolean {
@@ -188,6 +189,63 @@ export function detectIpaColumns(headers: readonly string[], rows: readonly (rea
   }
 
   return detected;
+}
+
+/**
+ * Identify spreadsheet columns that plausibly hold IPA transcriptions so the
+ * "音标列" toggle only appears on relevant columns instead of every column.
+ */
+export function detectCandidateIpaColumns(
+  headers: readonly string[],
+  rows: readonly (readonly string[])[],
+  autoDetectedIndices: readonly number[] = [],
+): number[] {
+  const colCount = Math.max(headers.length, ...rows.slice(0, 40).map((r) => r.length), 0);
+  const autoSet = new Set(autoDetectedIndices);
+  const candidates: number[] = [];
+
+  for (let col = 0; col < colCount; col++) {
+    if (autoSet.has(col)) {
+      candidates.push(col);
+      continue;
+    }
+    const header = (headers[col] ?? '').trim();
+    const headerHint = IPA_HEADER_RE.test(header);
+    const nonIpaHeader = NON_IPA_HEADER_RE.test(header);
+    const sample = rows
+      .slice(0, 40)
+      .map((r) => (r[col] ?? '').trim())
+      .filter(Boolean);
+    if (!sample.length) continue;
+
+    let validCount = 0;
+    let distinctiveCount = 0;
+    for (const cell of sample) {
+      const bare = stripBracketsAndNormalizeIpa(cell);
+      if (bare && isDirectMarkIpa(bare)) {
+        validCount++;
+        if (
+          DISTINCTIVE_IPA_RE.test(bare) ||
+          /[¹²³⁴⁵⁶⁷⁸⁹⁰]/u.test(cell) ||
+          /[\[［\/].+[\]］\/]/u.test(cell)
+        ) {
+          distinctiveCount++;
+        }
+      }
+    }
+    if (validCount === 0) continue;
+
+    const validRatio = validCount / sample.length;
+    if (
+      (headerHint && validCount >= 1 && validRatio >= 0.2) ||
+      (distinctiveCount >= 1 && validRatio >= 0.25) ||
+      (!nonIpaHeader && validCount >= 2 && validRatio >= 0.5)
+    ) {
+      candidates.push(col);
+    }
+  }
+
+  return candidates;
 }
 
 function renderDocxRunsHtml(xmlBody: string): string {
@@ -515,7 +573,7 @@ export function parseXlsxBytes(bytes: Uint8Array, fileName = 'spreadsheet.xlsx')
   return {
     id: `file-xlsx:${Date.now()}:${Math.random().toString(36).slice(2, 7)}`,
     title: fileName.replace(/\.xlsx$/iu, '') || 'Excel 表格',
-    subtitle: `共 ${sheets.length} 张工作表 · 可点按任意列头「音标列」批量转按钮`,
+    subtitle: `共 ${sheets.length} 张工作表 · 可点按列头「音标列」开关批量转按钮`,
     source: 'file',
     sourceLabel: 'XLSX 表格',
     format: 'table',

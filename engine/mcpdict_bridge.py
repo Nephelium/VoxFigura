@@ -18,7 +18,7 @@ import zipfile
 from typing import Any
 
 
-CLEANER_VERSION = 1
+CLEANER_VERSION = 2
 APK_DB_MEMBER = "assets/databases/mcpdict.db"
 MAX_APK_DB_UNCOMPRESSED_BYTES = 1_500_000_000  # 1.5 GB anti-zip-bomb cap
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -101,6 +101,13 @@ BUILTIN_HISTORICAL_DUPLICATE_RULES: tuple[tuple[re.Pattern[str], str, str], ...]
     (re.compile(r"古韻實用|polyhedron", re.I), "builtin:ltc-polyhedron", "exact"),
 )
 
+BUILTIN_DIALECT_DUPLICATE_RULES: tuple[tuple[re.Pattern[str], str, str], ...] = (
+    (re.compile(r"^(?:臺北|台北)(?:話|话)?$"), "builtin:dia-nan-tw", "complementary"),
+    (re.compile(r"^(?:梅縣|梅县)(?:話|话)?$"), "builtin:dia-hak-mh", "complementary"),
+    (re.compile(r"^(?:成都)(?:話|话)?$"), "builtin:dia-cmn-cd", "complementary"),
+    (re.compile(r"^(?:上海)(?:閒話|闲话|話|话)?$"), "builtin:dia-wuu-sh", "complementary"),
+)
+
 MAX_DOWNLOAD_SCAN_DEPTH = 3
 MAX_DOWNLOAD_SCAN_DIRS = 200
 MAX_DOWNLOAD_SCAN_FILES = 80
@@ -138,7 +145,13 @@ CHAO_MAP = {"1": "˩", "2": "˨", "3": "˧", "4": "˦", "5": "˥"}
 SUPER_CHAO_MAP = {"¹": "˩", "²": "˨", "³": "˧", "⁴": "˦", "⁵": "˥"}
 CHAO_CHARS = set("˩˨˧˦˥⁰")
 PINYIN_DIGRAM_RE = re.compile(r"(?:^|[^a-z])(?:zh|ch|sh|[bpmfdtnlgkhjqxrzcsyw]?(?:iang|uang|iong|ang|eng|ing|ong|iao|uai|uei|ian|uan|uen))(?:$|[^a-z])", re.I)
-IPA_EXCLUSIVE_RE = re.compile(r"[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏʰʱʷʲˠˤ˞̩̍̚]")
+ROMANIZATION_DIGRAM_RE = re.compile(
+    r"(?:^|[^a-z])(?:zh|ch|sh|tsh|gw|kw|jyu?|ph|th|kh|[bpmfdtnlgkhjqxrzcsyw]?(?:iang|uang|iong|ang|eng|ing|ong|iao|uai|uei|ian|uan|uen))"
+    r"|(?:ng|aa|oe|eo|oo)(?=[0-9a-z=\\/*+@?-]|$)",
+    re.I,
+)
+ASCII_ONLY_READING_RE = re.compile(r"^[a-z0-9\s,'\-./=\\+*?@]+$", re.I)
+IPA_EXCLUSIVE_RE = re.compile(r"[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]")
 HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003347f]")
 NON_IPA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]")
 SUPER_GLIDE_MAP = {"\u1d58": "ʷ", "\u2071": "ʲ", "\u02b8": "ᶣ"}
@@ -1192,7 +1205,14 @@ class McpDictBridge:
                             dup_builtin_id = b_id
                             dup_kind = d_kind
                             break
+                else:
+                    for pat, b_id, d_kind in BUILTIN_DIALECT_DUPLICATE_RULES:
+                        if pat.match(lang_key) or pat.match(name):
+                            dup_builtin_id = b_id
+                            dup_kind = d_kind
+                            break
 
+                is_toneless_meta = bool((not is_historical) and bool(tones_map) and not any(v[0] for v in tones_map.values()))
                 disp_name = name or lang_key
                 disp_short = short_name or name or lang_key
                 disp_part = yindian_part or atlas_part or ("歷史音" if is_historical else "")
@@ -1222,6 +1242,7 @@ class McpDictBridge:
                         "isNonIpaMeta": is_non_ipa_meta,
                         "isHistorical": is_historical,
                         "isMicro": is_micro,
+                        "isTonelessMeta": is_toneless_meta,
                         "duplicateBuiltinId": dup_builtin_id,
                         "duplicateKind": dup_kind,
                         "nameFold": self._fold_zh(disp_name),
@@ -1294,7 +1315,7 @@ class McpDictBridge:
             if pcf.is_file():
                 try:
                     raw_pc = json.loads(pcf.read_text(encoding="utf-8"))
-                    if raw_pc.get("fingerprint") == fp and isinstance(raw_pc.get("probes"), dict):
+                    if raw_pc.get("fingerprint") == fp and raw_pc.get("cleanerVersion") == CLEANER_VERSION and isinstance(raw_pc.get("probes"), dict):
                         probe_cache = raw_pc["probes"]
                 except Exception:
                     pass
@@ -1345,7 +1366,7 @@ class McpDictBridge:
                 snapshot = dict(self._probe_cache)
                 self._cache_dir.mkdir(parents=True, exist_ok=True)
                 self._probe_cache_file().write_text(
-                    json.dumps({"fingerprint": fp, "probes": snapshot}, ensure_ascii=False),
+                    json.dumps({"fingerprint": fp, "cleanerVersion": CLEANER_VERSION, "probes": snapshot}, ensure_ascii=False),
                     encoding="utf-8",
                 )
         except Exception:
@@ -1540,7 +1561,7 @@ class McpDictBridge:
                     if pcf.is_file():
                         try:
                             raw_pc = json.loads(pcf.read_text(encoding="utf-8"))
-                            if raw_pc.get("fingerprint") == fp and isinstance(raw_pc.get("probes"), dict):
+                            if raw_pc.get("fingerprint") == fp and raw_pc.get("cleanerVersion") == CLEANER_VERSION and isinstance(raw_pc.get("probes"), dict):
                                 restored_probes = raw_pc["probes"]
                         except Exception:
                             pass
@@ -1774,10 +1795,13 @@ class McpDictBridge:
         hanzi_count = 0
         non_ipa_script_count = 0
         pinyin_digram_count = 0
+        roman_digram_count = 0
+        ascii_only_count = 0
         ipa_exclusive_count = 0
         tone_key_total = 0
         tone_key_hits = 0
         valid_normalized = 0
+        with_chao_tone = 0
         total_readings = 0
 
         for cell in samples:
@@ -1791,6 +1815,10 @@ class McpDictBridge:
                 non_ipa_script_count += 1
             if PINYIN_DIGRAM_RE.search(stripped):
                 pinyin_digram_count += 1
+            if ROMANIZATION_DIGRAM_RE.search(stripped):
+                roman_digram_count += 1
+            if ASCII_ONLY_READING_RE.match(stripped):
+                ascii_only_count += 1
             if IPA_EXCLUSIVE_RE.search(stripped):
                 ipa_exclusive_count += 1
             clean_var = TRAILING_VARIANT_RE.sub("", stripped.split(",")[0].split()[0]).strip()
@@ -1800,23 +1828,34 @@ class McpDictBridge:
                 tk = m_tk.group(1).lower()
                 if tk in tones_map or bool(re.fullmatch(r"[1-6]{2,4}|0", tk)):
                     tone_key_hits += 1
-            if normalize_mcpdict_cell(cell, tones_map):
+            norm = normalize_mcpdict_cell(cell, tones_map)
+            if norm:
                 valid_normalized += 1
+                if any(TONE_CHARS_TAIL_RE.search(r["ipa"]) for r in norm):
+                    with_chao_tone += 1
+
+        is_toneless = bool(
+            (not item.get("isHistorical"))
+            and (
+                bool(item.get("isTonelessMeta"))
+                or (valid_normalized > 0 and (with_chao_tone / valid_normalized) < 0.20)
+            )
+        )
 
         if total_readings == 0:
-            res = {"synthTier": "lookup_only", "probeReason": "无有效样本条目"}
+            res = {"synthTier": "lookup_only", "probeReason": "无有效样本条目", "isToneless": is_toneless}
         elif hanzi_count / total_readings > 0.05:
-            res = {"synthTier": "lookup_only", "probeReason": "含汉字反切/直音或释义，非纯 IPA 表"}
+            res = {"synthTier": "lookup_only", "probeReason": "含汉字反切/直音或释义，非纯 IPA 表", "isToneless": is_toneless}
         elif non_ipa_script_count / total_readings > 0.05:
-            res = {"synthTier": "lookup_only", "probeReason": "含假名/谚文/国语字等非 IPA 文字"}
-        elif pinyin_digram_count / total_readings > 0.25 and ipa_exclusive_count == 0:
-            res = {"synthTier": "lookup_only", "probeReason": "疑似拼音或罗马字拼写方案"}
+            res = {"synthTier": "lookup_only", "probeReason": "含假名/谚文/国语字等非 IPA 文字", "isToneless": is_toneless}
+        elif (pinyin_digram_count / total_readings > 0.25 or roman_digram_count / total_readings > 0.12) and ipa_exclusive_count == 0:
+            res = {"synthTier": "lookup_only", "probeReason": "疑似粤拼/台罗/拼音等纯拉丁罗马字拼写方案，非标准 IPA", "isToneless": is_toneless}
         elif tones_map and tone_key_total >= 10 and (tone_key_hits / tone_key_total) < 0.70:
-            res = {"synthTier": "lookup_only", "probeReason": "读音调类与声调调值定义匹配度低于 70%"}
+            res = {"synthTier": "lookup_only", "probeReason": "读音调类与声调调值定义匹配度低于 70%", "isToneless": is_toneless}
         elif valid_normalized / total_readings < 0.90:
-            res = {"synthTier": "lookup_only", "probeReason": f"音标规范准入率 {round(100 * valid_normalized / total_readings)}% 低于阈值"}
+            res = {"synthTier": "lookup_only", "probeReason": f"音标规范准入率 {round(100 * valid_normalized / total_readings)}% 低于阈值", "isToneless": is_toneless}
         else:
-            res = {"synthTier": "ipa_ready", "probeReason": ""}
+            res = {"synthTier": "ipa_ready", "probeReason": "", "isToneless": is_toneless}
 
         with self._lock:
             self._probe_cache[lang_key] = res
@@ -1870,6 +1909,7 @@ class McpDictBridge:
             "reference": item["reference"],
             "isHistorical": item["isHistorical"],
             "isMicro": item["isMicro"],
+            "isToneless": bool(probe.get("isToneless")) if probe is not None and "isToneless" in probe else bool(item.get("isTonelessMeta")),
             "synthTier": synth_tier,
             "probeReason": probe_reason,
             "duplicateBuiltinId": item.get("duplicateBuiltinId") or "",

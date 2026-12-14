@@ -46,6 +46,15 @@ import { createContinuumPlayback, type ContinuumPlaybackPart } from './continuum
 import { useContinuumViewport } from './continuum-viewport';
 import { loadReferenceGeometry, paintReferenceFrame, type PaintableTractFrame } from '@/data/reference-geometry';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels } from '@/data/voice-renderer';
+import {
+  DEFAULT_FEMALE_SPEAKER_ID,
+  effectiveSpeakerBaseF0Hz,
+  resolveSpeakerReferenceAudio,
+  speakerReferenceAudio,
+  speakerReferenceId,
+  speakerReferenceName,
+  speakerReferenceRevision,
+} from '@/data/synthesis-speaker';
 import { triggerDownload } from '@/components/modals/download';
 import { studioAudioContext } from '@/components/studio/studio-media';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch, watchEffect } from 'vue';
@@ -543,11 +552,11 @@ const baseMix = ref(continuumPersisted.baseMix);
 const STEP_HZ = 100;
 const synthesis = ref<'vtl' | 'neural'>(continuumPersisted.synthesis);
 const speakerRefMode = ref<ContinuumSpeakerRefMode>(continuumPersisted.speakerRefMode);
-const speakerRefOptions: ReadonlyArray<SelectOption<ContinuumSpeakerRefMode>> = [
+const speakerRefOptions = computed<ReadonlyArray<SelectOption<ContinuumSpeakerRefMode>>>(() => [
   { value: 'endpoint_a', label: '固定端点 A 声纹（无则回退 B）' },
   { value: 'endpoint_b', label: '固定端点 B 声纹（无则回退 A）' },
-  { value: 'builtin', label: '固定本机默认声纹' },
-];
+  { value: 'builtin', label: `固定全局默认声纹（${speakerReferenceName.value}）` },
+]);
 
 function resolveUniformSpeakerRef(
   a: typeof audioA.value,
@@ -963,12 +972,13 @@ function resolveEndpoint(
   if (src === 'phoneme') {
     const q = QUICK_IPA_ITEMS.find((x) => x.symbol === sym);
     const full = getFullPoseForIpa(sym, undefined, spk);
+    const baseHz = synthesis.value === 'neural' ? effectiveSpeakerBaseF0Hz.value : 165;
     return {
       label: q ? `[${q.symbol}] ${q.nameZh}` : `[${sym}]`,
       ipa: sym,
       params: full.params,
       extras: full.extras,
-      f0Hz: fallbackM27 === 'A' ? 185 : 155,
+      f0Hz: Math.round(baseHz * (fallbackM27 === 'A' ? 1.12 : 0.94)),
       ready: true,
     };
   }
@@ -1577,6 +1587,9 @@ const audioDepsKey = computed(() => {
     values: a.setting?.values ?? null,
     regimes: a.kind === 'phonation' ? [regimeA.value, regimeB.value] : null,
   }));
+  const spkChoice = synthesis.value === 'neural'
+    ? resolveUniformSpeakerRef(audioA.value, audioB.value, speakerRefMode.value)
+    : null;
   return JSON.stringify({
     geom: geometryDepsKey.value,
     axes: activeAxisMeta,
@@ -1584,7 +1597,11 @@ const audioDepsKey = computed(() => {
     f0B: endpointB.value.f0Hz,
     eq: equalizeDuration.value,
     synth: synthesis.value,
-    spkRef: synthesis.value === 'neural' ? speakerRefMode.value : null,
+    spkRef: synthesis.value === 'neural'
+      ? (spkChoice?.sourceSide === 'builtin'
+          ? `builtin:${speakerReferenceId.value}:${speakerReferenceRevision.value}:${effectiveSpeakerBaseF0Hz.value}`
+          : speakerRefMode.value)
+      : null,
   });
 });
 
@@ -1724,6 +1741,12 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
     if (synth === 'neural') {
       const spkChoice = resolveUniformSpeakerRef(a, b, speakerRefMode.value);
       const speakerRef = spkChoice.file;
+      const globalSpkId = speakerReferenceId.value;
+      const globalSpkWav = !speakerRef
+        ? (speakerReferenceAudio.value || (await resolveSpeakerReferenceAudio(globalSpkId)))
+        : null;
+      const globalSpkProfile: 'default-male' | 'default-female' =
+        globalSpkId === DEFAULT_FEMALE_SPEAKER_ID ? 'default-female' : 'default-male';
       let rowsData: number[][];
       let m33RowsData: number[][] | undefined;
       let m33F0Data: number[] | undefined;
@@ -1961,7 +1984,9 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
             predict_articulation: false,
             ...(speakerRef
               ? { speaker_ref_wav_base64: await blobToBase64(speakerRef) }
-              : { speaker_profile: 'default-male' }),
+              : globalSpkWav
+                ? { speaker_ref_wav_base64: globalSpkWav }
+                : { speaker_profile: globalSpkProfile }),
           },
           studioAudioContext(),
           signal,
@@ -2034,8 +2059,19 @@ async function prepareCell(cell: GridCellView): Promise<RenderedCell> {
         compute_device: store.computeDevice.value,
         audio_gain: 'original',
         match_speaker_f0: false,
-        speaker_ref_wav_base64: speakerRef ? await blobToBase64(speakerRef) : undefined,
-        speaker_ref_filename: speakerRef?.name,
+        ...(speakerRef
+          ? {
+              speaker_ref_wav_base64: await blobToBase64(speakerRef),
+              speaker_ref_filename: speakerRef.name,
+            }
+          : globalSpkWav
+            ? {
+                speaker_ref_wav_base64: globalSpkWav,
+                speaker_ref_filename: `${speakerReferenceName.value}.wav`,
+              }
+            : {
+                speaker_profile: globalSpkProfile,
+              }),
         signal,
       });
       if (signal.aborted) throw new DOMException('已取消合成', 'AbortError');
@@ -2470,6 +2506,9 @@ function buildStimulusBundle() {
             mode: speakerRefMode.value,
             effective_source: spkChoice.sourceSide,
             filename: spkChoice.file?.name ?? null,
+            ...(spkChoice.sourceSide === 'builtin'
+              ? { profile: speakerReferenceId.value, label: speakerReferenceName.value }
+              : {}),
           }
         : null,
     phonation: hasPhonationAxis.value

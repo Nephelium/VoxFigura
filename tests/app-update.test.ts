@@ -17,6 +17,16 @@ import {
 } from '../src/data/app-update';
 import { renderMarkdown } from '../src/components/ai/markdown-render';
 import { ONBOARDING_AUDIO_SLOTS } from '../src/data/onboarding-samples';
+import {
+  WEB_RELEASE_NOTES_SEEN_STORAGE_KEY,
+  closeWebReleaseNotesModal,
+  getBundledReleaseNotes,
+  hasSeenWebReleaseNotes,
+  maybeAutoOpenWebReleaseNotes,
+  resetWebReleaseNotesStateForTests,
+  resolveUpdateModalNotesMarkdown,
+  webReleaseNotesModalOpen,
+} from '../src/data/release-notes';
 
 function makeStorageMock() {
   const map = new Map<string, string>();
@@ -295,5 +305,116 @@ describe('onboarding sample transcripts', () => {
     expect(ONBOARDING_AUDIO_SLOTS.zh_spk_a.transcript.length).toBeGreaterThan(0);
     expect(ONBOARDING_AUDIO_SLOTS.zh_spk_b.transcript.length).toBeGreaterThan(0);
     expect(ONBOARDING_AUDIO_SLOTS.en_demo.transcript.length).toBeGreaterThan(0);
+  });
+});
+
+describe('bundled v1.1.0 release notes & web one-time modal', () => {
+  beforeEach(() => {
+    resetWebReleaseNotesStateForTests();
+    vi.stubGlobal('window', {
+      localStorage: makeStorageMock(),
+    });
+  });
+
+  afterEach(() => {
+    resetWebReleaseNotesStateForTests();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it('ships v1.1.0 release notes without thousand commas or CJK-ASCII spaces and renders cleanly', () => {
+    const notes = getBundledReleaseNotes('1.1.0');
+    expect(notes).not.toBeNull();
+    const md = notes!.markdown;
+    expect(md).not.toMatch(/\d,\d{3}/);
+    expect(md).not.toMatch(/\bM(?:27|33)\b/);
+    expect(md).not.toContain('哨音声');
+    expect(md).toContain('600–3200 Hz`高音区');
+    const plain = md.replace(/\*\*/g, '').replace(/`/g, '');
+    expect(plain).not.toMatch(/[\u4e00-\u9fff][ \t]+[A-Za-z0-9]/);
+    expect(plain).not.toMatch(/[A-Za-z0-9][ \t]+[\u4e00-\u9fff]/);
+    const html = renderMarkdown(md, { allowImages: true, allowLinks: true });
+    expect(html).toContain('<h2 class="md-h md-h2">首先，底层核心升级到了VoxFigura Core 2.2。</h2>');
+    expect(html).toContain('href="https://github.com/osfans/MCPDict"');
+    expect(html).toContain('href="https://www.phonetictoolbox.com/voxfigura/"');
+    expect(html).toContain('<strong>');
+  });
+
+  it('resolves UpdateModal notes for app offline, older remote, current remote, and newer remote', () => {
+    const bundled = getBundledReleaseNotes('1.1.0')!.markdown;
+
+    // Offline / before fetch completes
+    expect(
+      resolveUpdateModalNotesMarkdown({ hasUpdate: false, latestRelease: null, currentVersion: '1.1.0' }),
+    ).toBe(bundled);
+
+    // Remote manifest still on older 1.0.2 must NOT leak old notes as current version
+    expect(
+      resolveUpdateModalNotesMarkdown({
+        hasUpdate: false,
+        latestRelease: { version: '1.0.2', notes_markdown: '旧版本说明' },
+        currentVersion: '1.1.0',
+      }),
+    ).toBe(bundled);
+
+    // Remote manifest on 1.1.0 without notes_markdown falls back to rich bundled notes
+    expect(
+      resolveUpdateModalNotesMarkdown({
+        hasUpdate: false,
+        latestRelease: { version: '1.1.0', notes: ['简短条目'] },
+        currentVersion: '1.1.0',
+      }),
+    ).toBe(bundled);
+
+    // Remote manifest on 1.1.0 with explicit notes_markdown takes precedence
+    expect(
+      resolveUpdateModalNotesMarkdown({
+        hasUpdate: false,
+        latestRelease: { version: '1.1.0', notes_markdown: '远端热修版说明' },
+        currentVersion: '1.1.0',
+      }),
+    ).toBe('远端热修版说明');
+
+    // Newer remote version 1.2.0 always displays the new version's notes
+    expect(
+      resolveUpdateModalNotesMarkdown({
+        hasUpdate: true,
+        latestRelease: { version: '1.2.0', notes_markdown: '新版本1.2.0说明' },
+        currentVersion: '1.1.0',
+      }),
+    ).toBe('新版本1.2.0说明');
+  });
+
+  it('auto-opens web release notes modal exactly once on static web and never on desktop app', () => {
+    // Desktop / local-engine app must NOT auto-open
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: false, version: '1.1.0' })).toBe(false);
+    expect(webReleaseNotesModalOpen.value).toBe(false);
+    expect(hasSeenWebReleaseNotes('1.1.0')).toBe(false);
+
+    // Static web opens once and persists immediately
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.0' })).toBe(true);
+    expect(webReleaseNotesModalOpen.value).toBe(true);
+    expect(window.localStorage.getItem(WEB_RELEASE_NOTES_SEEN_STORAGE_KEY)).toBe('1.1.0');
+    expect(hasSeenWebReleaseNotes('1.1.0')).toBe(true);
+
+    closeWebReleaseNotesModal();
+    expect(webReleaseNotesModalOpen.value).toBe(false);
+
+    // Subsequent visits / reloads on 1.1.0 must NOT re-open
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.0' })).toBe(false);
+    expect(webReleaseNotesModalOpen.value).toBe(false);
+  });
+
+  it('does not auto-open on web if localStorage cannot persist seen state', () => {
+    vi.stubGlobal('window', {
+      localStorage: {
+        getItem: () => null,
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+      },
+    });
+    expect(maybeAutoOpenWebReleaseNotes({ isStaticWeb: true, version: '1.1.0' })).toBe(false);
+    expect(webReleaseNotesModalOpen.value).toBe(false);
   });
 });
