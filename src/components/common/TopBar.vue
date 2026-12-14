@@ -10,7 +10,7 @@ import {
   unreadAnnouncementCount,
 } from '@/data/app-announcements';
 import { activeWorkspaceBackground, workspaceIconUrl } from '@/data/workspace-images';
-import { EditionCardHeaderAction, exploreLabel } from '@vocalcut/edition';
+import { EditionCardHeaderAction, exploreLabel, initialWorkspace } from '@vocalcut/edition';
 import {
   WORKBENCH_NAV_ITEMS,
   isWorkbenchNavActive,
@@ -159,7 +159,7 @@ const colorModeActionLabel = computed(() => isDarkMode.value ? '切换为浅色�
 const brandHomeTitle = computed(() =>
   store.activeOverlay.value !== 'none'
     ? '返回工作台'
-    : exploreLabel
+    : initialWorkspace === 'explore' && exploreLabel
       ? `返回${exploreLabel}`
       : '返回首页',
 );
@@ -170,7 +170,7 @@ function onBrandHomeClick(): void {
     store.closeOverlay();
     return;
   }
-  store.setWorkspace(exploreLabel ? 'explore' : 'home');
+  store.setWorkspace(initialWorkspace);
 }
 
 function toggleSettingsOverlay(): void {

@@ -3,7 +3,6 @@ import { ref as persistedRef, shallowRef as persistedShallowRef } from 'vue';
 import type { TextGridDocument } from '@vocalcut/core';
 import type { MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
 import type {
-  DiplophoniaMode,
   MixerAudio,
   MixerDevice,
   MixerHandoffSource,
@@ -64,8 +63,6 @@ const persistedSettings = persistedRef({
     gate: true,
     f0: false,
     creakIrregularity: 30,
-    diplophoniaMode: 'parallel' as DiplophoniaMode,
-    diplophoniaRatio: 0.73,
   },
   dual: { interpolation: 'smoothstep' as 'smoothstep' | 'linear', smoothMs: 25, gate: true, f0: false },
 });
@@ -122,7 +119,6 @@ import MixerPresetHoverCard, { type HoverAnchorRect } from './MixerPresetHoverCa
 import { buildSegmentPlateauKnots, countAnnotatedSegments, extractIntervalTiers } from './mixer-prep-utils';
 import { MixerSpectrogramCache } from './mixer-spectrogram';
 import {
-  DIPLOPHONIA_MODE_OPTIONS,
   TIMING_PROSODY_GROUP,
   buildMixerHandoffFileName,
   curveSparklinePath,
@@ -130,7 +126,6 @@ import {
   getDisabledMixerPresetNotice,
   isCreakyMixerPreset,
   isCurveEngaged,
-  isDiplophoniaMixerPreset,
   isMixerPresetDisabled,
   isMixerPresetExperimental,
   mixerAnchors,
@@ -549,19 +544,6 @@ async function loadMetadata() {
   }
 }
 
-const diplophoniaDefaultRatio = computed(() => {
-  const opt = DIPLOPHONIA_MODE_OPTIONS.find((item) => item.id === settings.value.preset.diplophoniaMode);
-  return opt?.defaultRatio ?? preset.value?.default_diplophonia_ratio ?? 0.73;
-});
-
-function selectDiplophoniaMode(nextMode: DiplophoniaMode) {
-  if (working.value) return;
-  settings.value.preset.diplophoniaMode = nextMode;
-  const opt = DIPLOPHONIA_MODE_OPTIONS.find((item) => item.id === nextMode);
-  if (opt) settings.value.preset.diplophoniaRatio = opt.defaultRatio;
-  clearOutput('preset');
-}
-
 function syncAdvancedFromPreset(nextId: string) {
   const item = allPresets.value.find((p) => p.id === nextId);
   if (!item) return;
@@ -591,15 +573,6 @@ function syncPresetF0Coupling(nextId: string) {
     );
   } else if (isCreakyMixerPreset(item)) {
     settings.value.preset.creakIrregularity = 30;
-  }
-  if (isDiplophoniaMixerPreset(item)) {
-    const validMode = DIPLOPHONIA_MODE_OPTIONS.some((m) => m.id === settings.value.preset.diplophoniaMode);
-    if (!validMode) {
-      settings.value.preset.diplophoniaMode = item.default_diplophonia_mode ?? 'parallel';
-    }
-    if (!Number.isFinite(settings.value.preset.diplophoniaRatio)) {
-      settings.value.preset.diplophoniaRatio = item.default_diplophonia_ratio ?? 0.73;
-    }
   }
   shift.value = '';
   shiftError.value = '';
@@ -1303,12 +1276,6 @@ async function render() {
               : {}),
             ...(isM33Mode.value && advVoicelessEnabled.value ? { is_voiceless_target: advIsVoiceless.value } : {}),
             creak_irregularity: Number((settings.value.preset.creakIrregularity / 100).toFixed(2)),
-            ...(isDiplophoniaMixerPreset(preset.value)
-              ? {
-                  diplophonia_mode: settings.value.preset.diplophoniaMode,
-                  diplophonia_ratio: Number(settings.value.preset.diplophoniaRatio.toFixed(2)),
-                }
-              : {}),
           }
         : {
             action: 'render_dual',
@@ -1510,32 +1477,41 @@ function isEditableElement(target: EventTarget | null): boolean {
   return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target.isContentEditable;
 }
 
+function toggleMixerPlayback(): boolean {
+  if (store.researchTab.value !== 'mixer' || prepOpen.value || advancedOpen.value) return false;
+  const candidates =
+    mode.value === 'preset'
+      ? [cmpOutPresetRef.value, cmpReconPresetRef.value, cmpOrigRef.value]
+      : [cmpOutDualRef.value, cmpARef.value, cmpBRef.value];
+  const playingRef = candidates.find((p) => p?.isPlaying());
+  if (playingRef) {
+    playingRef.pause();
+    return true;
+  }
+  const preferred =
+    mode.value === 'preset'
+      ? (abActiveSlot.value === 'orig' ? cmpOrigRef.value : abActiveSlot.value === 'recon' ? cmpReconPresetRef.value : cmpOutPresetRef.value) ??
+        cmpOutPresetRef.value ??
+        cmpOrigRef.value
+      : (dualActiveSlot.value === 'a' ? cmpARef.value : dualActiveSlot.value === 'b' ? cmpBRef.value : cmpOutDualRef.value) ??
+        cmpOutDualRef.value ??
+        cmpARef.value;
+  if (preferred && ((mode.value === 'preset' && (output.value?.url || audio.value.preset?.url)) || (mode.value === 'dual' && (output.value?.url || audio.value.a?.url || audio.value.b?.url)))) {
+    void preferred.playAt(0);
+    return true;
+  }
+  return false;
+}
+
+function onMixerPlayShortcut() {
+  toggleMixerPlayback();
+}
+
 function handleWindowKeydown(ev: KeyboardEvent) {
-  if (store.researchTab.value !== 'mixer' || prepOpen.value || advancedOpen.value || isEditableElement(ev.target)) return;
+  if (ev.defaultPrevented || store.researchTab.value !== 'mixer' || prepOpen.value || advancedOpen.value || isEditableElement(ev.target)) return;
   if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
   if (ev.code === 'Space' && !(ev.target instanceof HTMLButtonElement)) {
-    const candidates =
-      mode.value === 'preset'
-        ? [cmpOutPresetRef.value, cmpReconPresetRef.value, cmpOrigRef.value]
-        : [cmpOutDualRef.value, cmpARef.value, cmpBRef.value];
-    const playingRef = candidates.find((p) => p?.isPlaying());
-    if (playingRef) {
-      ev.preventDefault();
-      playingRef.pause();
-      return;
-    }
-    const preferred =
-      mode.value === 'preset'
-        ? (abActiveSlot.value === 'orig' ? cmpOrigRef.value : abActiveSlot.value === 'recon' ? cmpReconPresetRef.value : cmpOutPresetRef.value) ??
-          cmpOutPresetRef.value ??
-          cmpOrigRef.value
-        : (dualActiveSlot.value === 'a' ? cmpARef.value : dualActiveSlot.value === 'b' ? cmpBRef.value : cmpOutDualRef.value) ??
-          cmpOutDualRef.value ??
-          cmpARef.value;
-    if (preferred && ((mode.value === 'preset' && (output.value?.url || audio.value.preset?.url)) || (mode.value === 'dual' && (output.value?.url || audio.value.a?.url || audio.value.b?.url)))) {
-      ev.preventDefault();
-      void preferred.playAt(0);
-    }
+    if (toggleMixerPlayback()) ev.preventDefault();
   } else if (ev.key.toLowerCase() === 'b') {
     if (mode.value === 'preset' && audio.value.preset?.url && output.value?.url) {
       ev.preventDefault();
@@ -1883,6 +1859,7 @@ onMounted(() => {
     void refreshSpectrogram();
   }
   window.addEventListener('vocalcut:tour-action', handleMixerTourAction);
+  window.addEventListener('vocalcut:mixer-play', onMixerPlayShortcut);
   window.addEventListener('keydown', handleWindowKeydown);
 });
 
@@ -1985,6 +1962,7 @@ watchEffect(() => {
 onBeforeUnmount(() => {
   pauseAllPlayers();
   window.removeEventListener('vocalcut:tour-action', handleMixerTourAction);
+  window.removeEventListener('vocalcut:mixer-play', onMixerPlayShortcut);
   window.removeEventListener('keydown', handleWindowKeydown);
   mixerTourAbort?.abort();
   mixerTourAbort = null;
@@ -2143,28 +2121,24 @@ onBeforeUnmount(() => {
                           class="mx-f0-tag mono"
                           :class="{
                             'auto-f0': item.default_f0_coupling,
-                            exp: Boolean(item.larynx_hy_delta_cm || isDiplophoniaMixerPreset(item)),
+                            exp: Boolean(item.larynx_hy_delta_cm),
                           }"
                           :title="
-                            isDiplophoniaMixerPreset(item)
-                              ? '同声道双声源叠加，可在曲线下方切换耦合机制并调节频率比 f₂/f₁'
-                              : item.larynx_hy_delta_cm
-                                ? '随调制曲线同步施加喉位高度偏移'
-                                : item.default_f0_coupling
-                                  ? '切换到该预设时自动开启基频联动'
-                                  : '可选 F0 联动参考偏移'
+                            item.larynx_hy_delta_cm
+                              ? '随调制曲线同步施加喉位高度偏移'
+                              : item.default_f0_coupling
+                                ? '切换到该预设时自动开启基频联动'
+                                : '可选 F0 联动参考偏移'
                           "
                         >
                           {{
-                            isDiplophoniaMixerPreset(item)
-                              ? `双频 ${(item.id === presetId ? settings.preset.diplophoniaRatio : (item.default_diplophonia_ratio ?? 0.73)).toFixed(2)}×`
-                              : item.larynx_hy_delta_cm
-                                ? `LH ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${(item.source14_phys_pa?.[13] ?? item.larynx_hy_delta_cm).toFixed(2)}`
-                                : item.f0_target_hz
-                                  ? `约 ${item.f0_target_hz} Hz`
-                                  : item.default_f0_coupling
-                                    ? `${formatSemitoneShift(item.f0_shift_semitones)} ${item.f0_shift_semitones < 0 ? '降调' : '升调'}`
-                                    : formatSemitoneShift(item.f0_shift_semitones)
+                            item.larynx_hy_delta_cm
+                              ? `LH ${item.larynx_hy_delta_cm > 0 ? '+' : ''}${(item.source14_phys_pa?.[13] ?? item.larynx_hy_delta_cm).toFixed(2)}`
+                              : item.f0_target_hz
+                                ? `约 ${item.f0_target_hz} Hz`
+                                : item.default_f0_coupling
+                                  ? `${formatSemitoneShift(item.f0_shift_semitones)} ${item.f0_shift_semitones < 0 ? '降调' : '升调'}`
+                                  : formatSemitoneShift(item.f0_shift_semitones)
                           }}
                         </span>
                       </div>
@@ -2518,7 +2492,7 @@ onBeforeUnmount(() => {
               />
 
               <p v-if="align === 'dtw'" class="mx-help">
-                DTW 在 17 维声道构音 + 声门下压上计算单调弯曲路径，将说话人 B 的轨迹平滑重采样到 A 的时间网格。
+                DTW 在 20 维声道构音 + 声门下压上计算单调弯曲路径，将说话人 B 的轨迹平滑重采样到 A 的时间网格。
               </p>
 
               <template v-else-if="align === 'transcript'">
@@ -2968,39 +2942,6 @@ onBeforeUnmount(() => {
                       :disabled="!!working"
                     />
                   </div>
-                  <template v-if="mode === 'preset' && isDiplophoniaMixerPreset(preset)">
-                    <div class="seg control-seg xs" role="radiogroup" aria-label="双音调耦合机制">
-                      <button
-                        v-for="opt in DIPLOPHONIA_MODE_OPTIONS"
-                        :key="opt.id"
-                        type="button"
-                        role="radio"
-                        :class="{ active: settings.preset.diplophoniaMode === opt.id }"
-                        :aria-checked="settings.preset.diplophoniaMode === opt.id"
-                        :title="opt.hint"
-                        :disabled="!!working"
-                        @click="selectDiplophoniaMode(opt.id)"
-                      >
-                        {{ opt.label }}
-                      </button>
-                    </div>
-                    <div
-                      class="mx-smooth-slider"
-                      title="调节双声源振动频率比 f₂/f₁（避开 0.5 / 1.0 / 1.5 等整数倍双音调感更明显；双击重置当前机制默认值）"
-                    >
-                      <CompactSlider
-                        v-model="settings.preset.diplophoniaRatio"
-                        label="频率比 f₂/f₁"
-                        :min="0.4"
-                        :max="1.8"
-                        :step="0.01"
-                        :decimals="2"
-                        unit="×"
-                        :default-value="diplophoniaDefaultRatio"
-                        :disabled="!!working"
-                      />
-                    </div>
-                  </template>
                   <div class="mx-f0-control" :title="f0ControlHint">
                     <label class="mx-acoustic-toggle">
                       <input v-model="setup.f0" type="checkbox" />

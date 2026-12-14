@@ -1404,11 +1404,11 @@ export function synthesizeWidebandGlottisExcV5_24k(
     let eb = (coreBase * oddEvenBase * triBase * shimBase + subBase) * vUp[i] * prScale;
     let eh = (coreHi * oddEvenHi * triHi * shimHi + subHi) * vUpHi[i] * prScale;
 
+    const tSec = i * invSr;
+    const pulseHz = 44.0 + 4.5 * Math.sin(twoPi * 3.7 * tSec + 0.6) + 2.5 * Math.sin(twoPi * 7.1 * tSec + 1.9);
+    pulseAcc += pulseHz * invSr;
     const hiCreakGate = clamp((regUp[i] - 0.35) / 0.25, 0, 1) * clamp((dp - 0.30) / 0.40, 0, 1) * clamp((f - 180.0) / 80.0, 0, 1);
     if (hiCreakGate > 1e-3) {
-      const tSec = i * invSr;
-      const pulseHz = 44.0 + 4.5 * Math.sin(twoPi * 3.7 * tSec + 0.6) + 2.5 * Math.sin(twoPi * 7.1 * tSec + 1.9);
-      pulseAcc += pulseHz * invSr;
       const pf = pulseAcc - Math.floor(pulseAcc);
       const pEnv = 0.20 + 0.80 * Math.pow(0.5 * (1.0 + Math.cos(twoPi * pf)), 2.4);
       const mul = 1.0 - hiCreakGate + hiCreakGate * (pEnv * 1.35);

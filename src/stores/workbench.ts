@@ -1,9 +1,11 @@
 import { renderSpeakerF0 } from '@/components/research/annotation-reference-context';
 import { setBrowserModelToastSink, trackForegroundModelAction } from '@/data/browser-model-activity';
-import { validateProject } from '../../packages/core-ts/src/project-validation';
+import { validateProject } from '@vocalcut/core';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
 import { resolveVtlPose, vtlPoseKey, type PoseRequest, type TongueRootGesture } from '@/data/vtl-pose-client';
 import { stageLayer } from '@/components/studio/nle-timeline';
+import { pruneSessionMedia } from '@/components/studio/studio-media';
+import { phoneTraits } from '@/data/ipa-segments';
 import {
   buildAnnotationSynthesis,
   type AnnotationControlReference,
@@ -115,7 +117,6 @@ import {
   DEFAULT_TRACT_EXTRAS,
   cloneTractExtras,
   resolvePtbIpaPose,
-  type ResolvedPtbIpaPose,
   type TractPoseExtras,
 } from '@/data/ptb-ipa-presets';
 
@@ -151,7 +152,6 @@ export type TimelineTrackScale = 'compact' | 'standard' | 'tall';
 export type AiDrawerDockMode = 'docked' | 'overlay';
 export type NavPlacement = 'left' | 'top';
 export type ToastKind = 'info' | 'success' | 'warning' | 'danger';
-export type ShortcutPresetId = 'default' | 'pr' | 'capcut';
 export type EngineStatus = 'checking' | 'python-vtl' | 'wasm-vtl' | 'prewarm-fallback';
 
 export interface ToastItem {
@@ -599,23 +599,6 @@ function safeWriteJson(key: string, val: unknown): void {
   }
 }
 
-function safeReadSession(key: string): string {
-  try {
-    return sessionStorage.getItem(key) ?? '';
-  } catch {
-    return '';
-  }
-}
-
-function safeWriteSession(key: string, val: string): void {
-  try {
-    if (!val) sessionStorage.removeItem(key);
-    else sessionStorage.setItem(key, val);
-  } catch {
-    // Ignore sessionStorage restrictions
-  }
-}
-
 export interface WorkbenchStore {
   // Project & Core
   project: Ref<VcProject>;
@@ -640,8 +623,6 @@ export interface WorkbenchStore {
 
   // Global Compute Device & Layout Preferences
   computeDevice: Ref<ComputeDevice>;
-  videoCodecMode: Ref<'hw-webcodecs' | 'sw-wasm'>;
-  shortcutPreset: Ref<ShortcutPresetId>;
   layoutDensity: Ref<LayoutDensity>;
   defaultTractViewMode: Ref<'2d' | '3d'>;
   timelineTrackScale: Ref<TimelineTrackScale>;
@@ -711,7 +692,6 @@ export interface WorkbenchStore {
   annotationTractFrames: Ref<AnnotationTractFrame[]>;
   commitAnnotationAudio: (buffer: AudioBuffer, label: string) => void;
   clearAnnotationAudio: () => void;
-  abVersion: Ref<'physical' | 'neural' | 'reference'>;
   isSynthesizing: Ref<boolean>;
 
   // Explore Lab Shared Context (for ExportModal / AiDrawer)
@@ -729,8 +709,6 @@ export interface WorkbenchStore {
   // Command Bus & Undo/Redo
   canUndo: ComputedRef<boolean>;
   canRedo: ComputedRef<boolean>;
-  undoCount: ComputedRef<number>;
-  redoCount: ComputedRef<number>;
   executeCommand: (cmd: WorkbenchCommand, options?: { localEdit?: HistorySnapshot['localEdit'] }) => CommandExecResult;
   checkpointHistory: (label: string, localEdit?: HistorySnapshot['localEdit']) => void;
   getRestorableAssetIds: () => Set<string>;
@@ -745,7 +723,6 @@ export interface WorkbenchStore {
   applyProposal: (commands: WorkbenchCommand[], label?: string) => CommandExecResult;
 
   // Appearance Actions
-  syncAppearance: () => void;
   setThemeMode: (mode: ThemeMode, originEvent?: MouseEvent) => void;
   toggleColorMode: (originEvent?: MouseEvent) => void;
   setPalette: (id: string) => void;
@@ -791,7 +768,6 @@ export interface WorkbenchStore {
     navPlacement: NavPlacement;
     showSplitters: boolean;
   }>) => void;
-  setComputeDevice: (device: ComputeDevice) => void;
 
   // Credentials & Quota
   setAiToolsCredentials: (baseUrl: string, apiKey: string, model?: string, deepSeekAsr?: boolean) => void;
@@ -806,7 +782,6 @@ export interface WorkbenchStore {
     preview?: boolean,
     rootGesture?:TongueRootGesture,
   ) => Promise<Record<string, unknown> | null>;
-  applyIpaPose: (symbol: string, speaker?: string) => Promise<ResolvedPtbIpaPose>;
   synthesizeRange: (opts?: SynthesizeRangeOptions) => Promise<AudioBuffer | null>;
   synthesisInfo: (buffer: AudioBuffer) => SynthesisInfo | undefined;
   registerCombinedAudio: (
@@ -916,8 +891,6 @@ function createWorkbenchStore(): WorkbenchStore {
   // Preferences
   const savedPrefs = safeReadJson<{
     computeDevice?: ComputeDevice;
-    videoCodecMode?: 'hw-webcodecs' | 'sw-wasm';
-    shortcutPreset?: ShortcutPresetId;
     layoutDensity?: LayoutDensity;
     defaultTractViewMode?: '2d' | '3d';
     timelineTrackScale?: TimelineTrackScale;
@@ -933,8 +906,6 @@ function createWorkbenchStore(): WorkbenchStore {
   // Keep ComputeDevice API contract intact while locking active inference device to local CPU.
   const computeDevice = ref<ComputeDevice>('wasm-cpu');
   project.value.settings.compute_device = computeDevice.value;
-  const videoCodecMode = ref<'hw-webcodecs' | 'sw-wasm'>(savedPrefs?.videoCodecMode ?? 'hw-webcodecs');
-  const shortcutPreset = ref<ShortcutPresetId>(savedPrefs?.shortcutPreset ?? 'default');
   const layoutDensity = ref<LayoutDensity>(
     savedPrefs?.layoutDensity === 'compact' || savedPrefs?.layoutDensity === 'spacious'
       ? savedPrefs.layoutDensity
@@ -1124,7 +1095,6 @@ function createWorkbenchStore(): WorkbenchStore {
     const anchor = playingPhonation.value;
     currentGlottisParams.value = heldPhonationAt(anchor ? [anchor] : [], playheadSmp.value);
   });
-  const abVersion = ref<'physical' | 'neural' | 'reference'>('physical');
   const isSynthesizing = ref<boolean>(false);
   let pendingSynthesisCount = 0;
 
@@ -1258,12 +1228,11 @@ function createWorkbenchStore(): WorkbenchStore {
     for (const key of Array.from(snapshotNleBlobPool.keys())) {
       if (!liveBlobRefs.has(key)) snapshotNleBlobPool.delete(key);
     }
+    pruneSessionMedia(getRestorableAssetIds());
   };
 
   const canUndo = computed(() => undoStack.value.length > 0);
   const canRedo = computed(() => redoStack.value.length > 0);
-  const undoCount = computed(() => undoStack.value.length);
-  const redoCount = computed(() => redoStack.value.length);
 
   const captureSnapshot = (label: string): HistorySnapshot => {
     const { projectJson, nleBlobRefs } = serializeProjectForSnapshot(project.value);
@@ -1494,7 +1463,37 @@ function createWorkbenchStore(): WorkbenchStore {
         const clip = targetProject.clips[String(p.clip_id ?? activeClipId.value)];
         const syllId = String(p.syllable_id ?? selectedSyllableId.value);
         if (clip && clip.syllables[syllId] && Array.isArray(p.points)) {
-          clip.syllables[syllId].overrides.pressure = p.points as Array<{ u: number; pressure_pa: number }>;
+          const validPoints: Array<{ u: number; pressure_pa: number }> = [];
+          for (const pt of p.points as Array<{ u?: unknown; pressure_pa?: unknown }>) {
+            const u = Number(pt?.u);
+            const ptPa = Number(pt?.pressure_pa);
+            if (!Number.isFinite(u) || u < 0 || u > 1) {
+              return {
+                ok: false,
+                error: {
+                  code: 'out_of_range',
+                  field: 'points.u',
+                  value: pt?.u,
+                  allowed: { min: 0, max: 1 },
+                  hint: '气压包络时间点 u 须在 [0, 1] 区间内',
+                },
+              };
+            }
+            if (!Number.isFinite(ptPa) || ptPa < PRESSURE_LIMIT_PA.min || ptPa > PRESSURE_LIMIT_PA.max) {
+              return {
+                ok: false,
+                error: {
+                  code: 'out_of_range',
+                  field: 'points.pressure_pa',
+                  value: pt?.pressure_pa,
+                  allowed: { min: PRESSURE_LIMIT_PA.min, max: PRESSURE_LIMIT_PA.max, unit: 'Pa' },
+                  hint: `包络气压 (${ptPa} Pa) 超出合法区间 [0, 1600] Pa`,
+                },
+              };
+            }
+            validPoints.push({ u, pressure_pa: ptPa });
+          }
+          clip.syllables[syllId].overrides.pressure = validPoints;
         }
         return { ok: true, changes };
       }
@@ -1517,8 +1516,22 @@ function createWorkbenchStore(): WorkbenchStore {
         const syllId = String(p.syllable_id ?? selectedSyllableId.value);
         if (clip && clip.syllables[syllId]) {
           const syll = clip.syllables[syllId];
-          const bEndSt = typeof p.b_end_st === 'number' ? p.b_end_st : undefined;
-          const mStPerS = typeof p.m_st_per_s === 'number' ? p.m_st_per_s : undefined;
+          let bEndSt: number | undefined;
+          if (p.b_end_st !== undefined) {
+            const val = Number(p.b_end_st);
+            if (!Number.isFinite(val)) {
+              return { ok: false, error: { code: 'validation_error', field: 'b_end_st', value: p.b_end_st, hint: 'b_end_st 须为有限数值' } };
+            }
+            bEndSt = val;
+          }
+          let mStPerS: number | undefined;
+          if (p.m_st_per_s !== undefined) {
+            const val = Number(p.m_st_per_s);
+            if (!Number.isFinite(val)) {
+              return { ok: false, error: { code: 'validation_error', field: 'm_st_per_s', value: p.m_st_per_s, hint: 'm_st_per_s 须为有限数值' } };
+            }
+            mStPerS = val;
+          }
           if (bEndSt !== undefined || mStPerS !== undefined) {
             let span = syll.targets[0];
             if (!span) {
@@ -1753,50 +1766,35 @@ function createWorkbenchStore(): WorkbenchStore {
           return { ok: true, changes };
         }
 
-        const idx = syll.segments.findIndex((s) => s.id === segId);
-        if (idx < 0) {
+        const seg = syll.segments.find((s) => s.id === segId);
+        if (!seg) {
           return { ok: false, error: { code: 'not_found', hint: `未找到音素 ${segId}` } };
         }
-        const seg = syll.segments[idx];
-        const minLenSmp = msToSamples(seg.stop_timing ? Math.max(11, seg.stop_timing.closure_ms + seg.stop_timing.release_ms) : 15);
-        if (newEndSmp - seg.start_smp < minLenSmp) {
-          return {
-            ok: false,
-            error: {
-              code: 'rigid_floor',
-              field: 'end_smp',
-              value: newEndSmp,
-              hint: `触及刚性时长下限 (${Math.round((minLenSmp / SAMPLE_RATE_HZ) * 1000)} ms)，阻挡过度压缩`,
-            },
-          };
-        }
-        const deltaSmp = newEndSmp - seg.end_smp;
         const prevMs = Math.round(((seg.end_smp - seg.start_smp) / SAMPLE_RATE_HZ) * 1000);
-        seg.end_smp = newEndSmp;
-        for (let i = idx + 1; i < syll.segments.length; i++) {
-          syll.segments[i].start_smp += deltaSmp;
-          syll.segments[i].end_smp += deltaSmp;
-        }
-        syll.end_smp += deltaSmp;
-        const syllIdx = clip.syllable_order.indexOf(syllId);
-        for (let s = syllIdx + 1; s < clip.syllable_order.length; s++) {
-          const downstream = clip.syllables[clip.syllable_order[s]];
-          if (!downstream) continue;
-          downstream.start_smp += deltaSmp;
-          downstream.end_smp += deltaSmp;
-          for (const ds of downstream.segments) {
-            ds.start_smp += deltaSmp;
-            ds.end_smp += deltaSmp;
-          }
-          for (const t of downstream.targets) {
-            t.start_smp += deltaSmp;
-            t.end_smp += deltaSmp;
-          }
-        }
-        const lastSid = clip.syllable_order.at(-1);
-        const lastEnd = lastSid ? clip.syllables[lastSid]?.end_smp ?? clip.end_smp + deltaSmp : clip.end_smp + deltaSmp;
-        clip.end_smp = Math.max(msToSamples(60), lastEnd);
-        const nextMs = Math.round(((seg.end_smp - seg.start_smp) / SAMPLE_RATE_HZ) * 1000);
+        const segStart = rawStartSmp !== undefined ? Math.max(0, rawStartSmp) : seg.start_smp;
+        const segRes = retime(
+          clip,
+          {
+            clip_id: clip.id,
+            syllable_id: syllId,
+            segment_id: segId,
+            ...(rawStartSmp !== undefined ? { new_start_smp: segStart } : {}),
+            new_end_smp: newEndSmp,
+          },
+          targetProject.phonation_anchors,
+          targetProject.f0_pins ?? [],
+        );
+        if (!segRes.ok) return { ok: false, error: segRes.error };
+        const retimedClip = segRes.value.clip;
+        const lastSid = retimedClip.syllable_order.at(-1);
+        const lastEnd = lastSid ? retimedClip.syllables[lastSid]?.end_smp ?? newEndSmp : newEndSmp;
+        targetProject.clips[clip.id] = {
+          ...retimedClip,
+          end_smp: Math.max(msToSamples(60), lastEnd),
+        };
+        targetProject.phonation_anchors = segRes.value.phonation_anchors;
+        targetProject.f0_pins = segRes.value.f0_pins;
+        const nextMs = Math.round(((newEndSmp - segStart) / SAMPLE_RATE_HZ) * 1000);
         changes.push({ field: `音素 [${seg.ipa}] 时长`, before: `${prevMs} ms`, after: `${nextMs} ms` });
         return { ok: true, changes };
       }
@@ -1825,7 +1823,7 @@ function createWorkbenchStore(): WorkbenchStore {
                 : syll.start_smp + Math.round((totalSmp * (idx + 1)) / ipaList.length),
             role: idx === 0 && ipaList.length > 1 ? 'onset' : idx === 1 || ipaList.length === 1 ? 'nucleus' : 'coda',
             elastic: idx === 1 || ipaList.length === 1,
-            voiced: !['x', 't', 'tɕ', 's', 'p', 'k', 'f', 'ɕ'].includes(sym),
+            voiced: phoneTraits(sym).voiced,
             params: [...resolved.params19],
             lip_width: resolved.extras.lip_width,
             larynx_height_cm: resolved.extras.larynx_height,
@@ -1863,7 +1861,20 @@ function createWorkbenchStore(): WorkbenchStore {
       }
 
       case 'project.set_speaker': {
-        const speaker = String(p.speaker) as 'JD2' | 'W02' | 'M01' | 'JD2-2D' | 'W02-2D';
+        const speakerRaw = String(p.speaker);
+        const allowedSpeakers = ['JD2', 'W02', 'M01', 'JD2-2D', 'W02-2D'] as const;
+        if (!allowedSpeakers.includes(speakerRaw as (typeof allowedSpeakers)[number])) {
+          return {
+            ok: false,
+            error: {
+              code: 'validation_error',
+              field: 'speaker',
+              value: p.speaker,
+              hint: `说话人模型须为 ${allowedSpeakers.join(' / ')} 之一`,
+            },
+          };
+        }
+        const speaker = speakerRaw as (typeof allowedSpeakers)[number];
         const voice = targetProject.voices[String(p.voice_id ?? activeVoiceId.value)];
         if (!voice) return { ok: false, error: { code: 'not_found', hint: '未找到活动声部' } };
         const prev = voice.speaker;
@@ -2010,7 +2021,7 @@ function createWorkbenchStore(): WorkbenchStore {
       case 'score.apply':
       case 'clip.edit': {
         if (p.clip && typeof p.clip === 'object') {
-          const nextClip = p.clip as VcProject['clips'][string];
+          const nextClip = JSON.parse(JSON.stringify(p.clip)) as VcProject['clips'][string];
           const previousClip = targetProject.clips[nextClip.id];
           const editing = targetProject.clips[activeClipId.value];
           if (p.switchAnnotation === true && editing && editing.id !== nextClip.id) {
@@ -2026,7 +2037,7 @@ function createWorkbenchStore(): WorkbenchStore {
             targetProject.perturbation = controls?.perturbation;
           }
           targetProject.clips[nextClip.id] = nextClip;
-          const timing = p.retimed as RetimeResult | undefined;
+          const timing = p.retimed ? (JSON.parse(JSON.stringify(p.retimed)) as RetimeResult) : undefined;
           if (timing) {
             targetProject.phonation_anchors = timing.phonation_anchors;
             targetProject.f0_pins = timing.f0_pins;
@@ -2101,6 +2112,9 @@ function createWorkbenchStore(): WorkbenchStore {
     currentTractParams.value = clonedTract;
     currentGlottisParams.value = clonedGlottis;
     if (currentMetrics.value.source !== 'vtl-engine') currentMetrics.value = computeAnalyticalMetrics(clonedTract);
+    if (cmd.type === 'project.replace') {
+      pruneSessionMedia(getRestorableAssetIds());
+    }
 
     return { ok: true, revision: clonedProject.revision, label: cmd.label ?? cmd.type };
   };
@@ -2202,8 +2216,6 @@ function createWorkbenchStore(): WorkbenchStore {
   const persistPrefs = (): void => {
     safeWriteJson(STORAGE_PREFS_KEY, {
       computeDevice: computeDevice.value,
-      videoCodecMode: videoCodecMode.value,
-      shortcutPreset: shortcutPreset.value,
       layoutDensity: layoutDensity.value,
       defaultTractViewMode: defaultTractViewMode.value,
       timelineTrackScale: timelineTrackScale.value,
@@ -2704,12 +2716,6 @@ function createWorkbenchStore(): WorkbenchStore {
     }
   };
 
-  const setComputeDevice = (_device: ComputeDevice): void => {
-    computeDevice.value = 'wasm-cpu';
-    project.value.settings.compute_device = 'wasm-cpu';
-    persistPrefs();
-  };
-
   // Credentials & Quota
   const setAiToolsCredentials = (baseUrl: string, apiKey: string, model?: string, deepSeekAsr?: boolean): void => {
     aiToolsBaseUrl.value = baseUrl.trim();
@@ -2767,31 +2773,36 @@ function createWorkbenchStore(): WorkbenchStore {
       while (pendingPoseFetch) {
         const job: PoseFetch = pendingPoseFetch;
         pendingPoseFetch = null;
-        activePoseFetch=job;
+        activePoseFetch = job;
         let state: Record<string, unknown> | null = null;
-        const json = await resolveVtlPose(job.input);
-        if (json) {
-          state = (json.state as Record<string,unknown>) ?? json;
-          const speaker = job.input.speaker;
-          if (mayPublishPose(speaker) && state !== currentTractState.value) {
-            let metadata = json.metadata && typeof json.metadata === 'object'
-              ? json.metadata as Record<string, unknown>
-              : engineMeta.value;
-            if (metadata?.speaker !== speaker) {
-              const response = await defaultVtlTransport.fetchMetaRaw(speaker);
-              if (response.ok) metadata = (response.value.metadata as Record<string, unknown>) ?? response.value;
-            }
-            if (metadata?.speaker === speaker && mayPublishPose(speaker)) {
-              engineMeta.value = metadata;
-              currentTractState.value = state;
-              currentMetrics.value = metricsFromVtlSnapshot(state === json ? state : { ...json, ...state }, computeAnalyticalMetrics(job.params));
+        try {
+          const json = await resolveVtlPose(job.input);
+          if (json) {
+            state = (json.state as Record<string, unknown>) ?? json;
+            const speaker = job.input.speaker;
+            if (mayPublishPose(speaker) && state !== currentTractState.value) {
+              let metadata = json.metadata && typeof json.metadata === 'object'
+                ? json.metadata as Record<string, unknown>
+                : engineMeta.value;
+              if (metadata?.speaker !== speaker) {
+                const response = await defaultVtlTransport.fetchMetaRaw(speaker);
+                if (response.ok) metadata = (response.value.metadata as Record<string, unknown>) ?? response.value;
+              }
+              if (metadata?.speaker === speaker && mayPublishPose(speaker)) {
+                engineMeta.value = metadata;
+                currentTractState.value = state;
+                currentMetrics.value = metricsFromVtlSnapshot(state === json ? state : { ...json, ...state }, computeAnalyticalMetrics(job.params));
+              }
             }
           }
+        } catch {
+          state = null;
+        } finally {
+          job.settle(state);
         }
-        job.settle(state);
       }
     } finally {
-      activePoseFetch=null;
+      activePoseFetch = null;
     }
   }
 
@@ -2822,16 +2833,6 @@ function createWorkbenchStore(): WorkbenchStore {
     pendingPoseFetch={ input,key,params:merged,promise,settle };
     if(!activePoseFetch)void drainPoseFetches();
     return promise;
-  };
-
-  const applyIpaPose = async (symbol: string, speaker?: string): Promise<ResolvedPtbIpaPose> => {
-    const activeVoice = project.value.voices[activeVoiceId.value];
-    const spk = speaker ?? activeVoice?.speaker ?? 'JD2';
-    const resolved = resolvePtbIpaPose(symbol, spk);
-    currentTractParams.value = { ...resolved.params };
-    currentTractExtras.value = cloneTractExtras(resolved.extras);
-    await requestVtlPose(resolved.params, spk, resolved.extras);
-    return resolved;
   };
 
   const createStreamPlayback = (
@@ -3483,6 +3484,19 @@ function createWorkbenchStore(): WorkbenchStore {
     if (!target || !ctx) return;
 
     stopPlayback();
+    const rawOffsetSec = opts.offsetSeconds ?? 0;
+    const offsetSec = Number.isFinite(rawOffsetSec) ? Math.max(0, rawOffsetSec) : 0;
+    const maxPlayable = Math.max(0, target.duration - offsetSec);
+    const requestedDur = opts.durationSeconds;
+    if (
+      offsetSec >= target.duration ||
+      maxPlayable <= 0 ||
+      (requestedDur !== undefined && (!Number.isFinite(requestedDur) || requestedDur <= 0))
+    ) {
+      opts.onEnded?.();
+      return;
+    }
+    const duration = requestedDur !== undefined ? Math.min(requestedDur, maxPlayable) : maxPlayable;
     const activeSeq = ++playbackSeq;
     if (ctx.state === 'suspended') {
       try {
@@ -3511,7 +3525,6 @@ function createWorkbenchStore(): WorkbenchStore {
     isPlaying.value = true;
     const playheadStart = opts.playheadStartSmp;
     const playbackStartTime = ctx.currentTime;
-    const duration = Math.min(opts.durationSeconds ?? target.duration, target.duration - (opts.offsetSeconds ?? 0));
     if (playheadStart !== undefined) {
       playheadSmp.value = playheadStart;
       const advance = () => {
@@ -3538,10 +3551,10 @@ function createWorkbenchStore(): WorkbenchStore {
         opts.onEnded?.();
       }
     };
-    if (opts.durationSeconds !== undefined) {
-      src.start(0, opts.offsetSeconds ?? 0, opts.durationSeconds);
+    if (requestedDur !== undefined) {
+      src.start(0, offsetSec, duration);
     } else {
-      src.start(0, opts.offsetSeconds ?? 0);
+      src.start(0, offsetSec);
     }
   };
 
@@ -3684,8 +3697,6 @@ function createWorkbenchStore(): WorkbenchStore {
     exportModalWorkspace,
     arrangerExportSource,
     computeDevice,
-    videoCodecMode,
-    shortcutPreset,
     layoutDensity,
     defaultTractViewMode,
     timelineTrackScale,
@@ -3747,7 +3758,6 @@ function createWorkbenchStore(): WorkbenchStore {
     annotationTractFrames,
     commitAnnotationAudio,
     clearAnnotationAudio,
-    abVersion,
     isSynthesizing,
     aiToolsModel,
     aiToolsBaseUrl,
@@ -3757,8 +3767,6 @@ function createWorkbenchStore(): WorkbenchStore {
     toasts,
     canUndo,
     canRedo,
-    undoCount,
-    redoCount,
     executeCommand,
     checkpointHistory,
     getRestorableAssetIds,
@@ -3766,7 +3774,6 @@ function createWorkbenchStore(): WorkbenchStore {
     redo,
     previewProposal,
     applyProposal,
-    syncAppearance,
     setThemeMode,
     toggleColorMode,
     setPalette,
@@ -3803,12 +3810,10 @@ function createWorkbenchStore(): WorkbenchStore {
     resetSingleSplitter,
     resetSplitterGroup,
     setLayoutPrefs,
-    setComputeDevice,
     setAiToolsCredentials,
     setLocalWhisperModel,
     probeEngine,
     requestVtlPose,
-    applyIpaPose,
     synthesizeRange,
     synthesisInfo: buffer => renderedSynthesisInfo.get(buffer),
     registerCombinedAudio: (buffer, info, regOpts) => {
@@ -3857,7 +3862,6 @@ export type {
   GlottisM27Params,
   PhonationAnchor,
   PhonationRegime,
-  ResolvedPtbIpaPose,
   TractDelta,
   TractParamName,
   TractPoseExtras,

@@ -123,8 +123,12 @@ export function validateAgainstSchema(root: JsonSchema, rawSchema: JsonSchema, v
 
 function orderedIdsError(order: string[], records: Record<string, { id: string }>, field: string): string | undefined {
   const unique = new Set(order);
-  if (unique.size !== order.length || order.some(id => !Object.hasOwn(records, id) || records[id].id !== id)) {
-    return field + ' 含重复、缺失或不一致的对象 ID';
+  if (
+    unique.size !== order.length ||
+    Object.keys(records).length !== order.length ||
+    order.some(id => !Object.hasOwn(records, id) || records[id].id !== id)
+  ) {
+    return field + ' 含重复、缺失、冗余或不一致的对象 ID';
   }
 }
 
@@ -143,6 +147,16 @@ export function validateProject(raw: unknown): Result<VcProject> {
   ];
   for (const clip of Object.values(p.clips)) {
     errors.push(orderedIdsError(clip.syllable_order, clip.syllables, clip.id + '.syllable_order'));
+    if (clip.annotation_controls) {
+      errors.push(orderedIdsError(
+        clip.annotation_controls.phonation_anchor_order,
+        clip.annotation_controls.phonation_anchors,
+        clip.id + '.annotation_controls.phonation_anchor_order',
+      ));
+      if (clip.annotation_controls.f0_pins?.some(pin => pin.end_smp <= pin.start_smp)) {
+        errors.push(clip.id + '.annotation_controls.f0_pins 含无效区间 (end_smp <= start_smp)');
+      }
+    }
     if (clip.voice_id && !Object.hasOwn(p.voices, clip.voice_id)) errors.push(clip.id + ' 引用了缺失的音色');
     if (clip.asset_id && !Object.hasOwn(p.assets, clip.asset_id)) errors.push(clip.id + ' 引用了缺失的素材');
     if (clip.end_smp < clip.start_smp) errors.push(clip.id + ' 的终点早于起点');
@@ -150,7 +164,16 @@ export function validateProject(raw: unknown): Result<VcProject> {
       if (syl.end_smp <= syl.start_smp || syl.segments.some(seg => seg.end_smp <= seg.start_smp)) {
         errors.push(syl.id + ' 含无效的音节或音素区间');
       }
+      if (syl.segments.length > 0 && (syl.nucleus_index < 0 || syl.nucleus_index >= syl.segments.length)) {
+        errors.push(syl.id + ' 的 nucleus_index 超出音段范围');
+      }
+      if (syl.targets.some(t => t.end_smp <= t.start_smp)) {
+        errors.push(syl.id + ' 的 targets 含无效区间 (end_smp <= start_smp)');
+      }
     }
+  }
+  if (p.f0_pins?.some(pin => pin.end_smp <= pin.start_smp)) {
+    errors.push('f0_pins 含无效区间 (end_smp <= start_smp)');
   }
   for (const track of Object.values(p.tracks)) {
     if (track.clip_order?.some(id => !Object.hasOwn(p.clips, id)) ||

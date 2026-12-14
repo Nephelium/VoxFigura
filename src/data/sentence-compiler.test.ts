@@ -83,6 +83,19 @@ describe('sentence-compiler sentence splitting & per-language classification', (
       expect(split[0]?.text, bareIpa).toBe(bareIpa);
       expect(split[0]?.language, bareIpa).toBe('rule');
     }
+
+    // extIPA dot/timed pauses outside brackets never split into separate sentences and route to `rule`
+    for (const sample of ['你好 (.) 世界', 'hello (..) world', 'pʰa (...) tʰa', '你好 (1.3 sec) 世界']) {
+      const split = splitTextIntoSentences(sample);
+      expect(split, sample).toHaveLength(1);
+      expect(split[0]?.text, sample).toBe(sample);
+      expect(split[0]?.language, sample).toBe('rule');
+    }
+
+    // IPA prosodic breaks `|`, `‖`, and linking `‿` route plain text to `rule`
+    expect(classifySentenceLanguage('你好 | 世界')).toBe('rule');
+    expect(classifySentenceLanguage('你好 ‖ 世界')).toBe('rule');
+    expect(classifySentenceLanguage('far ‿ away')).toBe('rule');
   });
 
   it('splits internal sentence boundaries inside extractMixedProsodyRuns on long pauses', () => {

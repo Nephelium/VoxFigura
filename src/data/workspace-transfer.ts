@@ -2,7 +2,7 @@ import { ref, shallowRef } from 'vue';
 import type { StageAudioTrack } from '@/components/studio/nle-timeline';
 import type { Instrument } from '@/components/studio/instrument-voices';
 import type { InstrumentRegion } from '@/components/studio/arranger-audio';
-import type { Clip, TextGridDocument } from '@vocalcut/core';
+import type { Clip, F0PinSegment, PhonationAnchor, TextGridDocument } from '@vocalcut/core';
 import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
 import type { LexiconLang, UserLexiconEntry } from './user-lexicon';
 import type { ManagedDictionaryKind } from './dictionary-registry';
@@ -39,6 +39,13 @@ export function sendTextToSynthesis(handoff: PendingSynthesisHandoff): void {
   store.setWorkspace('research');
 }
 
+export interface AuditionTimingHandoff {
+  speed: number;
+  citationSyllableMs: number;
+  citationGapMs: number;
+  flowSyllableMs: number;
+}
+
 export interface DictionaryEntryEditTarget {
   sourceId: string;
   sourceName: string;
@@ -55,6 +62,8 @@ export interface DictionaryEntryEditTarget {
   dialectProfile?: SavedDialect;
   entry?: UserLexiconEntry;
   dialectEntry?: DialectLexiconEntry;
+  auditionTiming?: AuditionTimingHandoff;
+  appliedRateScale?: number;
 }
 
 export const pendingDictionaryEntryHandoff = shallowRef<DictionaryEntryEditTarget | null>(null);
@@ -112,6 +121,8 @@ export interface WorkspaceAudio {
   rawSourceFile?: File;
   reconstructedFile?: File;
   clip?: Clip;
+  f0Pins?: F0PinSegment[];
+  phonationAnchors?: PhonationAnchor[];
   textGrid?: TextGridDocument;
   annotationFocusSmp?: number;
   alignmentText?: string;
@@ -132,7 +143,12 @@ const pending = new Map<AudioDestination, WorkspaceAudio>();
 export const workspaceTransferVersion = ref(0);
 
 export function sendWorkspaceAudio(target: AudioDestination, data: WorkspaceAudio) {
-  pending.set(target, { ...data, clip: data.clip ? JSON.parse(JSON.stringify(data.clip)) : undefined });
+  pending.set(target, {
+    ...data,
+    clip: data.clip ? JSON.parse(JSON.stringify(data.clip)) : undefined,
+    f0Pins: data.f0Pins ? JSON.parse(JSON.stringify(data.f0Pins)) : undefined,
+    phonationAnchors: data.phonationAnchors ? JSON.parse(JSON.stringify(data.phonationAnchors)) : undefined,
+  });
   workspaceTransferVersion.value++;
   const store = useWorkbenchStore();
   if (target === 'studio') {

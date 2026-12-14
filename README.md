@@ -10,21 +10,21 @@
 
 <a href="https://www.phonetictoolbox.com/voxfigura/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E5%AE%98%E7%BD%91_%C2%B7_%E5%A3%B0%E5%BD%A2%E6%BC%94%E7%A4%BA_(%E5%9B%BD%E5%86%85%E9%AB%98%E9%80%9F)-d94326?style=for-the-badge&logo=googlechrome&logoColor=white" height="36" alt="项目官网（国内高速）"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/app/"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C%E5%9C%A8%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0_(%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F)-059669?style=for-the-badge&logo=vercel&logoColor=white" height="36" alt="立即体验在线工作台（国内镜像）"/></a>&nbsp;
-<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.0.2-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E5%8D%95%E6%96%87%E4%BB%B6%E6%A1%8C%E9%9D%A2%E7%89%88-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows 单文件桌面版下载"/></a>&nbsp;
+<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.0-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E5%8D%95%E6%96%87%E4%BB%B6%E6%A1%8C%E9%9D%A2%E7%89%88-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows 单文件桌面版下载"/></a>&nbsp;
 <a href="https://nephelium.github.io/VoxFigura/"><img src="https://img.shields.io/badge/GitHub_Pages_%E5%AE%98%E7%BD%91%E9%95%9C%E5%83%8F-4f46e5?style=for-the-badge&logo=github&logoColor=white" height="36" alt="GitHub Pages 官网镜像"/></a>
 
 <br/><br/>
 
-[![Version](https://img.shields.io/badge/version-v1.0.2-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
+[![Version](https://img.shields.io/badge/version-v1.1.0-2563eb.svg)](https://github.com/Nephelium/VoxFigura)
 [![Project Home](https://img.shields.io/badge/Project%20Site-phonetictoolbox.com%2Fvoxfigura-d94326.svg)](https://www.phonetictoolbox.com/voxfigura/)
 [![Web App Mirror](https://img.shields.io/badge/Live%20Web%20App-CN%20Mirror-10b981.svg)](https://www.phonetictoolbox.com/voxfigura/app/)
 [![GitHub Pages](https://img.shields.io/badge/GitHub%20Pages-Web%20App-6366f1.svg)](https://nephelium.github.io/VoxFigura/app/)
 [![License: GPL v3](https://img.shields.io/badge/License-GPL--3.0--or--later-10b981.svg)](./LICENSE)
 [![Frontend](https://img.shields.io/badge/Frontend-Vue%203%20%2B%20TypeScript%20%2B%20Three.js-42b883.svg)](./package.json)
-[![Inference](https://img.shields.io/badge/Inference-Pure%20ONNX%20Runtime%20CPU%20%2B%20WASM-0284c7.svg)](#voxfigura-core-100-m33-端侧九模纯-onnx-体系)
+[![Inference](https://img.shields.io/badge/Inference-Pure%20ONNX%20Runtime%20CPU%20%2B%20WASM-0284c7.svg)](#voxfigura-core-22-m33-端侧九模纯-onnx-体系)
 [![Desktop](https://img.shields.io/badge/Windows%20x64-Tauri%202%20Portable-1d4ed8.svg)](#方式一windows-x64-单文件免安装桌面版)
 
-[项目官网（国内高速）](https://www.phonetictoolbox.com/voxfigura/) · [在线工作台（国内镜像）](https://www.phonetictoolbox.com/voxfigura/app/) · [GitHub Pages 官网](https://nephelium.github.io/VoxFigura/) · [GitHub Pages 工作台](https://nephelium.github.io/VoxFigura/app/) · [知乎探索与互动说明](#知乎探索实验室与互动使用说明) · [九大科研创作模块](#九大核心模块详解与界面预览) · [M33 九模体系](#voxfigura-core-100-m33-端侧九模纯-onnx-体系) · [工程架构与模块文档](#工程架构与模块文档索引) · [快速开始](#快速开始与部署指南)
+[项目官网（国内高速）](https://www.phonetictoolbox.com/voxfigura/) · [在线工作台（国内镜像）](https://www.phonetictoolbox.com/voxfigura/app/) · [GitHub Pages 官网](https://nephelium.github.io/VoxFigura/) · [GitHub Pages 工作台](https://nephelium.github.io/VoxFigura/app/) · [知乎探索与互动说明](#知乎探索实验室与互动使用说明) · [九大科研创作模块](#九大核心模块详解与界面预览) · [M33 九模体系](#voxfigura-core-22-m33-端侧九模纯-onnx-体系) · [工程架构与模块文档](#工程架构与模块文档索引) · [快速开始](#快速开始与部署指南)
 
 </div>
 
@@ -32,7 +32,7 @@
 
 **VoxFigura** 是一款面向语言学与实验语音学研究、声乐教学及语音科普创作的物理声道驱动一体化工作台。它将原本分散在三维声道仿真器（VocalTractLab 2.4）、Praat TextGrid 标注、神经声码器、方言田野调型分析、声乐简谱编曲与非线性音视频剪辑之间的工作流程整合入同一工程文件（`.vcproj`），围绕 **48,000 Hz 整数采样**与半开区间 `[start_smp, end_smp)` 构建零漂移时间轴。
 
-在 **v1.0.2（Core 1.0.0 M33）** 中，核心物理—神经管线运行于 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉位高度 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**（v1.0.1 新增 **`600–3200 Hz` 宽域高音带限合成**与 **`< 80 Hz` 极低嘎裂说话人音色保持**，常规 `80–600 Hz` 零改动）、**252 音标集严式 IPA 多语种与歌唱对齐/无文本自动标音**、**端侧 9 槽位纯 ONNX Runtime 模型矩阵（7 款自研核心模型 + 2 款第三方开源前置模型 `DPDFNet2` / `SwiftF0`，合计 80.27 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端同源 24 kHz 推理与零后端 GIF/MP4 发音卡编码**以及**全新表面材质 UI 视觉体系**。
+在 **v1.1.0（Core 2.2 M33）** 中，核心物理—神经管线运行于 **M33 33 维声道与声门动力学空间**（含独立舌根 `TRX/TRY`、独立喉位高度 `LH` 与 13 维 G2019 声源动力学）、**24 kHz V5-Hybrid-TD-FIR 混合时域神经声码器**（保留 **`600–3200 Hz` 宽域高音带限合成**与 **`< 80 Hz` 极低嘎裂说话人音色保持**，常规 `80–600 Hz` 零改动）、**252 音标集严式 IPA 多语种与歌唱对齐/无文本自动标音**、**端侧 9 槽位纯 ONNX Runtime 模型矩阵（7 款自研核心模型 + 2 款第三方开源前置模型 `DPDFNet2` / `SwiftF0`，合计 80.28 M 参数 · 159.34 MiB）**、**14 维 M33 发声调音台**、**WebAssembly 浏览器端同源 24 kHz 推理与零后端 GIF/MP4 发音卡编码**以及**全新表面材质 UI 视觉体系**。
 
 ![VoxFigura 工作台首页](./docs/media/screenshots/01-home.webp)
 
@@ -42,12 +42,12 @@
 
 传统实验语音学与声乐物理合成研究往往需要频繁跨软件倒手：在 Praat 中切分 TextGrid 与测共振峰、在独立仿真器里调校构音参数、在外部脚本中运行神经网络推理、再回到剪辑软件拼接声道动画与双行字幕。VoxFigura 通过统一的物理控制空间与前后端解耦架构打通全链路：
 
-| 维度 | 传统分散工作流 | VoxFigura v1.0.2 一体化工作台 |
+| 维度 | 传统分散工作流 | VoxFigura v1.1.0 一体化工作台 |
 | :--- | :--- | :--- |
 | **时间轴与物理量纲** | 多工具各自按毫秒浮点切分，反复重采样易累积偏移 | 全链路锁定 `48,000 Hz` 整数采样与 `[start_smp, end_smp)`，气压统一用 `Pa`（`0–1600 Pa`），越界即拒绝且绝不静默夹紧 |
 | **控制空间与声源** | 物理声道机械或受限于 16 kHz 窄带声码器 | **VTL 2.4（48 kHz 65 截面物理声道）** 与 **Tract2Vox-Lite M33（24 kHz 宽带 64 谐波 Glottis-NSF + 512 维声纹）** 一键实时对听 |
-| **反演、对齐与韵律** | 依赖庞大的 WavLM 底座与外部 MFA 管线 | 端侧 **9 槽位纯 ONNX Runtime 矩阵**（自研 7 模 + 第三方开源 `DPDFNet2` 降噪与 `SwiftF0` 基频提取，共 `80.27 M` 参数 · `159.34 MiB`），零 PyTorch 依赖纯 CPU 离线推理 |
-| **发音与方言体系** | 词典、调型、连读规则与音标构型分散在独立脚本 | 集成 **381 条标准 IPA 表**（另附 extIPA 与 VoQS）、10 套汉语注音、粤语/英语/日语离线声调词典（含日语手标高低核）、赵氏五度 PCHIP 双画布与三类非递归连读变调 |
+| **反演、对齐与韵律** | 依赖庞大的 WavLM 底座与外部 MFA 管线 | 端侧 **9 槽位纯 ONNX Runtime 矩阵**（自研 7 模 + 第三方开源 `DPDFNet2` 降噪与 `SwiftF0` 基频提取，共 `80.28 M` 参数 · `159.34 MiB`），零 PyTorch 依赖纯 CPU 离线推理 |
+| **发音与方言体系** | 词典、调型、连读规则与音标构型分散在独立脚本 | 集成 **381 条标准 IPA 表**（另附 extIPA 与 VoQS）、10 套汉语注音、20 套古汉语拟音（`mc-qieyun-v1`）、多地方言词典（`sinitic-dialects-v1`）、韩语 `ko-mfa-v2`、粤/英/日离线声调词典、赵氏五度 PCHIP 双画布与三类非递归连读变调 |
 | **科研到出版闭环** | 实验图表需手工拼接，动画与字幕难以精确对位 | 跨区数据一键直传，内置**发音卡工坊**（PNG/MP4/GIF）、**非线性剪辑台**（`V0–V3` + `A1–A12` + 双行卡拉 OK 字幕）与**浏览器 WebAssembly 静态网页同源交付** |
 
 ---
@@ -94,7 +94,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 | **01 发音与重建** | **[声道动态重建与三视图解剖](#3-声道动态重建与三视图解剖联动)** | 端侧 50 Hz 33 维 M33 反演与 252 音标集严式 IPA 对齐/无文本自动标音；9 轨全参数巡检；矢状面/喉镜/冠状面三视图；MediaPipe 3D 透视人头与按需离线 SenseVoice-Small 转写 |
 | **02 调控与实验** | **[发声调音台（M33 14 维）](#4-发声调音台m33-14-维声门调制与双人器官迁移)** | 14 项 M33 标定 VoQS 预设、24 kHz 神经时变调制与高级 14 维声门精调弹窗；双人 9 轨器官/韵律/512 维音色 SLERP 混合；12 项发声声学指标对比与 CSV 导出 |
 | **02 调控与实验** | **[声道连续统](#5-声道连续统感知实验刺激矩阵)** | 单轴（2–51 格）与双轴（2–16 × 2–8 格）阻音保护生理连续统；5 组构音锁定；`A+B` 叠影与 `F1–F2` 轨迹；PsychoPy/E-Prime 刺激包 ZIP 一键导出 |
-| **02 调控与实验** | **[发音词典管理与方言工作室](#6-发音词典管理与方言调型工作室)** | 个人 > 内置 > 方言三层优先级；10 套汉语注音、粤语 Rime+Unihan、CMUdict、日语离线声调词典；赵氏五度 PCHIP + Hz 双画布、SwiftF0 采录与三类非递归连读变调 |
+| **02 调控与实验** | **[发音词典管理与方言工作室](#6-发音词典管理与方言调型工作室)** | 个人 > 内置 > 方言三层优先级；10 套汉语注音、20 套古汉语拟音（`mc-qieyun-v1`）、多地方言（`sinitic-dialects-v1`）、韩语（`ko-mfa-v2`）、粤/英/日离线声调词典；赵氏五度 PCHIP + Hz 双画布与三类非递归连读变调 |
 | **03 编曲与导出** | **[声乐编曲台](#7-声乐编曲台五种简谱钢琴卷帘与辅音抢拍)** | JE 谱、Sparks NMN、jianpu-ly、jianpu-player、番茄简谱双向同步；`《...》` 单字包裹；辅音抢拍；Salamander 钢琴与 STK 数字波导伴奏；MIDI/VSQX/SVP 互通 |
 | **03 编曲与导出** | **[非线性剪辑台](#8-非线性剪辑台多层合成运镜节拍卡点与成片)** | `V0–V3`（各最多 8 子轨）与 `A1–A12`（含 `A3` 伴奏）；8 调色 × 6 运镜 × 8 缓动 × 9 转场；本地低频节拍识别卡点；1080p MP4/WebM & SRT/ASS |
 | **03 编曲与导出** | **[发音卡工坊](#9-发音卡工坊嵌套分栏排版与多格式动图视频)** | 16 个跨区模块；递归分栏树与五区拖拽吸附；6 色板 × 8 风格 × 9 字体；支持浏览器端零后端 PNG / GIF / MP4 与桌面代理 FFmpeg 编码 |
@@ -157,7 +157,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 ### 6. 发音词典管理与方言调型工作室
 
-- **三层词典优先级与多语底座**：四栏界面统筹管理「个人词典（最高优先级，与合成和编曲共用）」「内置多语词典（10 套汉语注音、英语 CMUdict、日语假名与 MFA 词典）」与「方言词典」，支持 UTF-8 CSV/TSV 词表列映射导入、JSON 整包（`vocalcut.dialect/1`，含关联 19 维构型套装）交换、多音节胶囊连编及同音节批量替换。
+- **三层词典优先级与多语底座**：四栏界面统筹管理「个人词典（最高优先级，与合成和编曲共用）」「内置多语词典（10 套汉语注音、英语 CMUdict、日语假名与声调分片 `ja-accent-v1`、韩语 `ko-mfa-v2`、20 套古汉语拟音 `mc-qieyun-v1`）」与「方言词典（`sinitic-dialects-v1` 与自建方言）」，支持 UTF-8 CSV/TSV 词表列映射导入、JSON 整包（`vocalcut.dialect/1`，含关联 19 维构型套装）交换、多音节胶囊连编及同音节批量替换。
 - **双画布手绘调型与采录拟合**：上画布采用保单调 **PCHIP** 三点插值编辑赵氏五度调值（1–5 度），下画布按说话人参考调域（石锋 T 值对数标度）自动换算并在宽音域 `> 0 Hz` 上精修基频；支持在「采录」页现场录音或导入音频（网页版由浏览器端 SwiftF0 WASM 本地处理，桌面端走本地引擎），自动提取基频并汇总 5%–95% 参考调域。
 - **确定性非递归连读变调与入声**：按 `lexical`（词项特例）→ `word_pattern`（整词广用式）→ `pair`（邻接双字）单次扫描改写确保永不死循环，附带独立例词沙盒；支持勾选入声无声除阻 `[◌̚]` 自动收短时程并闭合声道截面积。
 
@@ -266,20 +266,20 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 ---
 
-## VoxFigura Core 1.0.0 (M33) 端侧九模纯 ONNX 体系
+## VoxFigura Core 2.2 (M33) 端侧九模纯 ONNX 体系
 
-工作台全链路推理锁定**纯 ONNX Runtime 本地 CPU 运行**（零 PyTorch 运行时依赖），支持卡片热插拔装卸、目录批量装载与外置换模。v1.0.0 默认配置 **9 个纯 ONNX 模型槽位**（合计 **80.27 M 参数 · 159.34 MiB**），由 **7 款自研核心声道/声学模型**（**77.67 M 参数 · 149.20 MiB**）与 **2 款第三方开源前置模型**（降噪模型 `DPDFNet2` 与基频提取模型 `SwiftF0`，非本项目自研）共同组成：
+工作台全链路推理锁定**纯 ONNX Runtime 本地 CPU 运行**（零 PyTorch 运行时依赖），支持卡片热插拔装卸、目录批量装载与外置换模。v1.1.0 默认配置 **9 个纯 ONNX 模型槽位**（合计 **80.28 M 参数 · 159.34 MiB**），由 **7 款自研核心声道/声学模型**（**77.67 M 参数 · 149.20 MiB**）与 **2 款第三方开源前置模型**（降噪模型 `DPDFNet2` 与基频提取模型 `SwiftF0`，非本项目自研）共同组成：
 
 > **第三方开源模型特别说明**：下表中 **`DPDFNet2`**（降噪前置，来源 [ceva-ip/DPDFNet](https://github.com/ceva-ip/DPDFNet)，Apache-2.0）与 **`SwiftF0 0.3.0`**（基频提取前置，来源 [lars76/swift-f0](https://github.com/lars76/swift-f0)，MIT）均为集成的**第三方开源模型，非 VoxFigura 自研**，各自完整许可条款见 [THIRD_PARTY.md](./THIRD_PARTY.md)。
 
-| 槽位 | v1.0.0 (M33) 正式模型 | 归属与架构 | 参数量 | 体积 (ONNX) | 核心职责与实测指标 |
+| 槽位 | Core 2.2 (M33) 正式模型 | 归属与架构 | 参数量 | 体积 (ONNX) | 核心职责与实测指标 |
 | :--- | :--- | :--- | ---: | ---: | :--- |
-| `Vox2Tract-Lite` | **Vox2Tract-Lite XL (M33)** | 自研 · 零 WavLM 端侧蒸馏 33D 反演 | 12.04 M | 23.17 MiB | 16 kHz 语音 → 50 Hz 33 维 M33 轨迹（含独立舌根 `TRX/TRY` 与喉高 `LH`）及 65 管截面积；`dev MAE 0.09238` · `R²(33) 0.7299` · `EMA JA PCC 0.5012` |
-| `Vox2Align-Lite v2` | **Vox2Align-M33 v3_robust (252 IPA)** | 自研 · 10L Conformer 252 严式 IPA 与室内噪声门控 | 19.29 M | 37.10 MiB | 105.72 h 严式 IPA 精训；AISHELL-3 `11.6 ms` (`93.8% <= 40 ms`) · TIMIT `8.22 ms` · +0.8 s `-36 dB` 室内混响/噪声工况 `sp=0.0002` · CPU 3s `34.18 ms` |
-| `Tract2Vox-Lite` | **Tract2Vox-Lite V5-Hybrid-TD-FIR 24k** | 自研 · 24 kHz 100 Hz Vocos + 因果最小相位 FIR 声码器 | 22.75 M | 43.57 MiB | 33 维声道声门轨迹 + 512 维声纹 + 纯时域最小相位 FIR (`fir_len=384`) → 24 kHz 宽带语音；`val Mel24 0.5108` · `WavLM-L24 0.9086` · `Spk 0.8539` |
-| `Vox2Spk-Lite` | **Vox2Spk-v3.1** | 自研 · 跨发声态与降噪双视角 ECAPA-TDNN | 4.59 M | 8.79 MiB | 512 维说话人音色向量，在常态浊声/假声/耳语/嘎裂与 DPDF 降噪前后保持不变性；`EER 3.03%` · `DPDF EER 0.00%` |
-| `IPA2Tract-Lite` | **IPA2Tract-Lite v4 (M33)** | 自研 · 108D 相位 + 3 阶 qTA + Conformer | 11.11 M | 21.35 MiB | 32 维严式特征 IPA + 4 维塞音相位 + 252 音标构型库 + 12 类颤音锚点 → 33 维动态轨迹；`val MAE33 0.06748`（较 qTA 降 `25.11%`）· 闭塞中位 `0.0119 cm²` |
-| `Text2Prosody-Lite` | **Text2Prosody-Lite v3** | 自研 · 8 语种槽位 Conformer 韵律预测 | 6.37 M | 12.31 MiB | 中/英/日（原生东京 HTS 重音 `100%`）/韩/阿/波斯/严式 `[IPA]`（含长音 `is_long`）时长、相对半音 F0 与停顿；日语 `17.84 ms (r=0.8866)` · 中文 `22.31 ms (r=0.7653)` |
+| `Vox2Tract-Lite` | **Vox2Tract-Lite XL (M33)** | 自研 · 零 WavLM 端侧蒸馏 33D 反演 | 12.04 M | 23.17 MiB | 16 kHz 语音 → 50 Hz 33 维 M33 轨迹（含独立舌根 `TRX/TRY` 与喉高 `LH`）及 65 管截面积；全辅音部位 `0.9315` · 塞音 `0.9820` · 软腭 `0.9391` · `dev R² 0.7307` · `EMA JA PCC 0.5112` · `EGG AUC 0.7711` |
+| `Vox2Align-Lite v2` | **Vox2Align-M33 v3_robust (252 IPA)** | 自研 · 10L Conformer 252 严式 IPA 与变体路由 | 19.29 M | 37.10 MiB | 252 音标集严式 IPA 精训；引导 `82.07%` / 自动 `81.91%` · TIMIT MAE `7.99 ms` · 中文 `8.76 ms` · 留出 `-36 dB` 误报 `0.00365` · CPU 3s `33.99 ms` |
+| `Tract2Vox-Lite` | **Tract2Vox-Lite V5-Hybrid-TD-FIR 24k** | 自研 · 24 kHz 100 Hz Vocos + 因果最小相位 FIR 声码器 | 22.75 M | 43.57 MiB | 33 维声道声门轨迹 + 512 维声纹 + 纯时域最小相位 FIR (`fir_len=384`) → 24 kHz 宽带语音；JVS `Mel24 0.5088` · `WavLM-L24 0.9086` · 5 曲闭环 `PESQ 1.819` · E2E CPU `109.97 ms` |
+| `Vox2Spk-Lite` | **Vox2Spk-v3.1** | 自研 · 跨发声态与降噪双视角 ECAPA-TDNN | 4.60 M | 8.79 MiB | 512 维说话人音色向量，在常态浊声/假声/耳语/嘎裂与 DPDF 降噪前后保持不变性；`EER 3.03%` · `DPDF EER 0.00%` |
+| `IPA2Tract-Lite` | **IPA2Tract-Lite v4 (M33)** | 自研 · 108D 相位 + 3 阶 qTA + Conformer | 11.11 M | 21.35 MiB | 32 维严式特征 IPA + 4 维塞音相位 + 252 音标构型库 + 12 类颤音锚点 → 33 维动态轨迹；`val MAE33 0.06918` · 闭塞区间 `0.1913 cm²` · 中古疑母 `[ŋa]` `0.0294 cm²` |
+| `Text2Prosody-Lite` | **Text2Prosody-Lite v3** | 自研 · 8 语种槽位 Conformer 韵律预测 | 6.37 M | 12.31 MiB | 中/英/日/韩/阿/波斯/严式 `[IPA]`（含长音 `is_long`）时长、相对半音 F0 与停顿；日语 `18.63 ms (r=0.8526)` · 中文 `22.30 ms (r=0.7865)` · 韩语 AP `r=0.5643` |
 | `Tract2Area-Proxy` | **Tract2Area-Proxy v2** | 自研 · 百万级构型 20D→6+50 管物理代理 | 1.51 M | 2.91 MiB | 20 维声道映射 6 区最小截面积与 50 管截面积物理守卫；`6 区 R² = 0.99805` · 紧缩区 `MAE 0.00975 cm²`（亚平方毫米精度） |
 | `DPDFNet` | **DPDFNet2 48 kHz HR**（第三方开源） | 第三方开源（[ceva-ip/DPDFNet](https://github.com/ceva-ip/DPDFNet)，Apache-2.0，非自研） | 2.58 M | 10.01 MiB | 实录语料前端 48 kHz 宽带语音降噪与底噪抑制，完整保留高频擦音与爆破瞬态 |
 | `SwiftF0` | **SwiftF0 0.3.0**（第三方开源） | 第三方开源（[lars76/swift-f0](https://github.com/lars76/swift-f0)，MIT，非自研） | 0.03 M | 0.13 MiB | 50 Hz 基频追踪前置，配合 WideF0 LP 残差外延覆盖 `20–1200 Hz` 宽音域 |
@@ -290,7 +290,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 ![本地轻量化九模 ONNX 矩阵](./docs/media/screenshots/10-settings-models.webp)
 
-![M33 Core 1.0.0 神经网络架构与模型规模对照](./docs/media/screenshots/08-model-report.webp)
+![M33 Core 2.2 神经网络架构与模型规模对照](./docs/media/screenshots/08-model-report.webp)
 
 <details>
 <summary><strong>展开查看：M33 33 维物理控制空间与 14 维发声调音契约定义</strong></summary>
@@ -388,10 +388,10 @@ VoxFigura/
 
 ### 子模块独立文档（GitHub Module READMEs）
 - [packages/core-ts/README.md](./packages/core-ts/README.md) — `@vocalcut/core`：48 kHz 整数采样、qTA、抢拍调度、`retime()` 与 RFC 6902 命令总线内核
-- [packages/g2p-ts/README.md](./packages/g2p-ts/README.md) — `@vocalcut/g2p`：10 套汉语注音、CMUdict、日语声调分片 `ja-accent-v1`、粤拼、西班牙语与简谱解析
+- [packages/g2p-ts/README.md](./packages/g2p-ts/README.md) — `@vocalcut/g2p`：10 套汉语注音、20 套古汉语拟音（`mc-qieyun-v1`）、多地方言（`sinitic-dialects-v1`）、CMUdict、韩语 `ko-mfa-v2`、日语声调分片 `ja-accent-v1`、粤拼、西班牙语与简谱解析
 - [packages/vocal-tract-view/README.md](./packages/vocal-tract-view/README.md) — `@vocalcut/vocal-tract-view`：零框架耦合 2D/3D 声道几何视口组件（附 `demo.html` 与 `manifest.json`）
 - [packages/model-adapters/README.md](./packages/model-adapters/README.md) — `@vocalcut/model-adapters`：`VocalEngineTransport` 与 `M27Adapter` 双传输适配及量纲守卫
-- [engine/README.md](./engine/README.md) — Python 3.11 本地 VTL 2.4 + VoxFigura Core 1.0.0（M33 · V5-Hybrid-TD-FIR 24 kHz）九模 ONNX 推理服务
+- [engine/README.md](./engine/README.md) — Python 3.11 本地 VTL 2.4 + VoxFigura Core 2.2（M33 · V5-Hybrid-TD-FIR 24 kHz）九模 ONNX 推理服务
 - [server/README.md](./server/README.md) — Node.js 代理、FFmpeg 音视频编码、便携服务与知乎公网连接器 (`hosted-zhihu.mjs`)
 - [src-tauri/README.md](./src-tauri/README.md) — Tauri 2 (WebView2) Windows x64 单文件自解压桌面启动壳
 - [scripts/README.md](./scripts/README.md) — 多版本构建、隔离审计、网页模型锁校验与便携 EXE 打包验收脚本
@@ -483,7 +483,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
 
 | 部署方案 | 核心定位与引擎 | 可直接使用的能力 | 入口 |
 | :--- | :--- | :--- | :--- |
-| **官网专题与国内在线镜像** | **静态网页端**（浏览器 Pyodide VTL 2.4 WASM + 同源 9 槽位 Core 1.0.0 M33 24 kHz ONNX 模型链）+ `hosted-zhihu.mjs` 公网知乎代理 | 默认直达「知乎探索」三栏对比、无凭据精选语音学问答与刘看山伴读；完整支持前端 24 kHz `Text2Prosody`/`IPA2Tract`/`Tract2Vox` 流式试听（含 `600–3200 Hz` 宽域高音与 `< 80 Hz` 嘎裂音色保持）、33D 实录反演、音标表、连续统、简谱编曲与浏览器原生 PNG / GIF / MP4 发音卡导出 | [官网首页](https://www.phonetictoolbox.com/voxfigura/) · [国内 App](https://www.phonetictoolbox.com/voxfigura/app/) |
+| **官网专题与国内在线镜像** | **静态网页端**（浏览器 Pyodide VTL 2.4 WASM + 同源 9 槽位 Core 2.2 M33 24 kHz ONNX 模型链）+ `hosted-zhihu.mjs` 公网知乎代理 | 默认直达「知乎探索」三栏对比、无凭据精选语音学问答与刘看山伴读；完整支持前端 24 kHz `Text2Prosody`/`IPA2Tract`/`Tract2Vox` 流式试听（含 `600–3200 Hz` 宽域高音与 `< 80 Hz` 嘎裂音色保持）、33D 实录反演、音标表、连续统、简谱编曲与浏览器原生 PNG / GIF / MP4 发音卡导出 | [官网首页](https://www.phonetictoolbox.com/voxfigura/) · [国内 App](https://www.phonetictoolbox.com/voxfigura/app/) |
 | **GitHub Pages 知乎社区版** | **同源静态网页端**（由 `.github/workflows/pages.yml` 自动部署 `VITE_BASE_URL=/VoxFigura/`） | 与国内官网 `/voxfigura/app/` 同源同步；首次访问自动开启多线程 WASM 与本地缓存，免安装零后端开箱体验 | [GitHub Pages](https://nephelium.github.io/VoxFigura/) |
 | **Windows 免安装单文件桌面版** | **完整端侧引擎**（Tauri 2 WebView2 + Node + Python 3.11 + **M33 24 kHz 九模 ONNX** + FFmpeg） | 100% 全功能：24 kHz V5-Hybrid-TD-FIR 神经合成、252 严式对齐 `v3_robust`、14D VoQS 调音台、按需 `SenseVoice-Small` 转写、1080p MP4/GIF/FLAC 导出 | `npm run portable:public` / `portable:hackathon` |
 | **Linux / 自托管源码部署** | Vue 3 前端 + Node 代理 + Python ONNX 引擎 | 适合科研实验室工作站与教学课程集中部署 | [server/README.md](./server/README.md) · [engine/README.md](./engine/README.md) |
@@ -514,7 +514,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
   author  = {Jing, Liwen},
   title   = {VoxFigura: A Physical Vocal-Tract-Driven Workbench for Experimental Phonetics, Articulation Inversion, and Vocal Synthesis},
   year    = {2026},
-  version = {1.0.2},
+  version = {1.1.0},
   url     = {https://github.com/Nephelium/VoxFigura},
   license = {GPL-3.0-or-later}
 }

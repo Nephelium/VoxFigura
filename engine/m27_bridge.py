@@ -37,6 +37,7 @@ from trills import apply_trill_to_m27, resolve_trill_place
 from validation import (
     CONTROL_TOL,
     decode_base64_payload,
+    is_finite_number,
     out_of_range_error,
     validate_glottis_frames,
     validate_m27_pa,
@@ -130,6 +131,38 @@ _M27_TRACT17_MAX = np.array(
 )
 
 
+def _contains_bool(val: Any) -> bool:
+    if isinstance(val, (bool, np.bool_)):
+        return True
+    if isinstance(val, np.ndarray):
+        return val.dtype == np.bool_
+    if isinstance(val, (list, tuple)):
+        return any(_contains_bool(item) for item in val)
+    return False
+
+
+def _parse_neural_trill_spans(payload: Dict[str, Any], count: int, step_hz: int) -> List[Tuple[float, float, str]]:
+    spans_out: List[Tuple[float, float, str]] = []
+    for item in (payload.get("trill_spans") or []):
+        if isinstance(item, (list, tuple)) and len(item) == 3:
+            pl = resolve_trill_place(str(item[2]))
+            if pl and is_finite_number(item[0]) and is_finite_number(item[1]) and float(item[1]) > float(item[0]):
+                spans_out.append((float(item[0]), float(item[1]), pl))
+        elif isinstance(item, dict):
+            pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
+            s_t, e_t = item.get("start_s"), item.get("end_s")
+            if pl and is_finite_number(s_t) and is_finite_number(e_t) and float(e_t) > float(s_t):
+                spans_out.append((float(s_t), float(e_t), pl))
+    if not spans_out and isinstance(payload.get("articulation_spans"), list):
+        for sp in payload["articulation_spans"]:
+            if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
+                pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
+                a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
+                if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
+                    spans_out.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+    return spans_out
+
+
 class M27InputError(ValueError):
     def __init__(self, code: str, hint: str) -> None:
         super().__init__(hint)
@@ -145,8 +178,11 @@ def _alignment_request(payload: Dict[str, Any], default_mode: str) -> Tuple[str,
     if mode not in ("none", "guided", "blind"):
         raise M27InputError("unsupported_mode", "支持原文引导对齐、无文本自动音素识别对齐或仅重建声道")
     lang = payload.get("lang") or "auto"
-    if lang not in ("auto", "zh", "en", "ja", "ko"):
-        raise M27InputError("unsupported_language", "模型支持自动识别、普通话、英语、日语与韩语")
+    if lang not in ("auto", "ipa", "zh", "en", "ja", "ko"):
+        raise M27InputError("unsupported_language", "模型支持自动识别、纯音素（不限语种）、普通话、英语、日语与韩语")
+    if lang == "ipa" and mode != "none":
+        mode = "blind"
+        text = ""
     return text, lang, mode
 
 
@@ -898,23 +934,7 @@ class M27Bridge:
                         if type(lo) is int and type(hi) is int:
                             protected |= (centers >= lo) & (centers < hi)
                 preserve_stop_transients(rows_50, rows[:count], spans, factor, protected)
-            neural_trill_spans: List[Tuple[float, float, str]] = []
-            for item in (payload.get("trill_spans") or []):
-                if isinstance(item, (list, tuple)) and len(item) == 3:
-                    pl = resolve_trill_place(str(item[2]))
-                    if pl and float(item[1]) > float(item[0]):
-                        neural_trill_spans.append((float(item[0]), float(item[1]), pl))
-                elif isinstance(item, dict):
-                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
-                    if pl and float(item.get("end_s", 0)) > float(item.get("start_s", 0)):
-                        neural_trill_spans.append((float(item["start_s"]), float(item["end_s"]), pl))
-            if not neural_trill_spans and isinstance(payload.get("articulation_spans"), list):
-                for sp in payload["articulation_spans"]:
-                    if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
-                        pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
-                        a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
-                        if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
-                            neural_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+            neural_trill_spans = _parse_neural_trill_spans(payload, count, step_hz)
             if neural_trill_spans:
                 rows_50 = apply_trill_to_m27(rows_50, neural_trill_spans, 50.0, modulate_aerodynamics_50hz=True)
             elif factor > 1:
@@ -963,13 +983,14 @@ class M27Bridge:
         try:
             with self._vocoder_lock:
                 models, actual = self._load_tract2vox(str(device))
-                e_spk = (
-                    self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
-                    if custom_spk_b64
-                    else self._preview_timbre(models)
-                )
-                inputs = normalize_m27(controls)[None, :, :]
-                chunk_gen = models.get("chunk_gen")
+            e_spk = (
+                self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
+                if custom_spk_b64
+                else self._preview_timbre(models)
+            )
+            inputs = normalize_m27(controls)[None, :, :]
+            chunk_gen = models.get("chunk_gen")
+            with self._vocoder_lock:
                 if callable(chunk_gen):
                     generated, chunk_stats = chunk_gen(
                         inputs,
@@ -1159,23 +1180,7 @@ class M27Bridge:
                         if type(lo) is int and type(hi) is int:
                             protected |= (centers >= lo) & (centers < hi)
                 preserve_stop_transients(rows_50, rows[:count], spans, factor, protected)
-            neural_trill_spans: List[Tuple[float, float, str]] = []
-            for item in (payload.get("trill_spans") or []):
-                if isinstance(item, (list, tuple)) and len(item) == 3:
-                    pl = resolve_trill_place(str(item[2]))
-                    if pl and float(item[1]) > float(item[0]):
-                        neural_trill_spans.append((float(item[0]), float(item[1]), pl))
-                elif isinstance(item, dict):
-                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
-                    if pl and float(item.get("end_s", 0)) > float(item.get("start_s", 0)):
-                        neural_trill_spans.append((float(item["start_s"]), float(item["end_s"]), pl))
-            if not neural_trill_spans and isinstance(payload.get("articulation_spans"), list):
-                for sp in payload["articulation_spans"]:
-                    if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
-                        pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
-                        a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
-                        if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
-                            neural_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+            neural_trill_spans = _parse_neural_trill_spans(payload, count, step_hz)
             if neural_trill_spans:
                 rows_50 = apply_trill_to_m27(rows_50, neural_trill_spans, 50.0, modulate_aerodynamics_50hz=True)
             elif factor > 1:
@@ -1198,17 +1203,22 @@ class M27Bridge:
         self.ensure_tt3_imports()
         from kf_ipa_synth.m27_contract import normalize_m27
         from chunked_synthesis import iter_tract2vox_chunks_48k_stream
-        from dense_channel import _soft_limit_audio
+        from dense_channel import MIN_NORMALIZE_PEAK, _soft_limit_audio
+
+        audio_gain_mode = payload.get("audio_gain")
+        if audio_gain_mode is not None and audio_gain_mode not in ("peak", "original"):
+            yield validation_error("audio_gain", "audio_gain 须为 'peak' 或 'original'")
+            return
 
         before = time.perf_counter()
         try:
             with self._vocoder_lock:
                 models, actual = self._load_tract2vox(str(device))
-                e_spk = (
-                    self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
-                    if custom_spk_b64
-                    else self._preview_timbre(models)
-                )
+            e_spk = (
+                self._resolve_custom_timbre(models, custom_spk_b64, field="speaker_wav_base64")
+                if custom_spk_b64
+                else self._preview_timbre(models)
+            )
         except M27InputError as exc:
             yield {"ok": False, "error": exc.detail}
             return
@@ -1276,6 +1286,7 @@ class M27Bridge:
             control_rows[:, 18] /= 10.0
             meta_base["m27_control_50hz_pa"] = control_rows.tolist()
 
+        stream_gain: Optional[float] = None
         for evt in stream_iter:
             if evt["type"] == "plan":
                 total_chunks = int(evt["total_chunks"])
@@ -1295,7 +1306,17 @@ class M27Bridge:
                 if n_valid == 0:
                     continue
                 seg = seg[:n_valid] * gate[s_start:s_end]
-                seg = _soft_limit_audio(seg, knee=0.85, ceiling=0.96)
+                if audio_gain_mode != "original":
+                    if stream_gain is None:
+                        pk = float(np.max(np.abs(seg))) if seg.size else 0.0
+                        if pk >= MIN_NORMALIZE_PEAK:
+                            stream_gain = min(14.0, 0.72 / max(pk, 0.03))
+                    if stream_gain is not None:
+                        seg = _soft_limit_audio(seg * stream_gain, knee=0.85, ceiling=0.96)
+                    else:
+                        seg = _soft_limit_audio(seg, knee=0.85, ceiling=0.96)
+                else:
+                    seg = _soft_limit_audio(seg, knee=0.92, ceiling=0.99)
                 pcm16 = np.clip(np.round(seg * 32767.0), -32768, 32767).astype("<i2")
                 if evt.get("cache_hit"):
                     cache_hits += 1
@@ -1376,20 +1397,6 @@ class M27Bridge:
             "duration_s": count / CONTROL_HZ_50,
         }
 
-    def extract_anim_from_pa(self, payload: Dict[str, Any]) -> Dict[str, Any]:
-        arr_pa, err = validate_m27_pa(payload.get("m27_50hz_pa"), field="m27_50hz_pa", min_frames=1, max_frames=3000)
-        if err:
-            return err
-        assert arr_pa is not None
-        fps = payload.get("fps", 25)
-        if type(fps) is not int or not 5 <= fps <= 50:
-            return out_of_range_error("fps", fps, 5, 50, "fps")
-
-        arr_dpa = arr_pa.copy()
-        arr_dpa[:, 18] = arr_pa[:, 18] * 10.0
-        anim = self._extract_anim(arr_dpa, fps=fps)
-        return {"ok": True, "anim": anim}
-
     def align(self, payload: Dict[str, Any]) -> Dict[str, Any]:
         req_dev = payload.get("device", "cpu")
         dev_err = self._validate_requested_device(req_dev)
@@ -1398,8 +1405,8 @@ class M27Bridge:
         try:
             text, lang, mode = _alignment_request(payload, "blind")
             if mode == "none":
-                mode = "guided" if text else "blind"
-            if mode == "guided" and not text:
+                mode = "guided" if (text and lang != "ipa") else "blind"
+            if mode == "guided" and (not text or lang == "ipa"):
                 mode = "blind"
             self.ensure_tt3_imports()
             wav = _decode_input_audio(payload)
@@ -1691,41 +1698,66 @@ class M27Bridge:
         m33_voiced: Optional[np.ndarray] = None
         raw_m33 = payload.get("m33_50hz_phys")
         if raw_m33 is not None:
+            if _contains_bool(raw_m33):
+                return validation_error("m33_50hz_phys", "m33_50hz_phys 不能包含布尔值")
             try:
                 cand_m33 = np.asarray(raw_m33, dtype=np.float32)
             except (TypeError, ValueError):
                 return validation_error("m33_50hz_phys", "m33_50hz_phys 须为 (N, 33) 有限浮点数矩阵")
             if cand_m33.ndim != 2 or cand_m33.shape != (len(arr_pa), 33) or not np.all(np.isfinite(cand_m33)):
                 return validation_error("m33_50hz_phys", f"m33_50hz_phys 形状须为 ({len(arr_pa)}, 33) 且全部为有限值")
-            m33_phys_50hz = cand_m33
+            from m33_onnx_runtime import M33_MAX, M33_MIN, M33_SPECS
+            tol33 = np.float32(CONTROL_TOL)
+            bad_m33 = (cand_m33 < (M33_MIN[None, :] - tol33)) | (cand_m33 > (M33_MAX[None, :] + tol33))
+            if np.any(bad_m33):
+                r_bad, c_bad = np.argwhere(bad_m33)[0]
+                spec_bad = M33_SPECS[int(c_bad)]
+                return out_of_range_error(
+                    f"m33_50hz_phys[{int(r_bad)}][{spec_bad.name}]",
+                    float(cand_m33[r_bad, c_bad]),
+                    float(spec_bad.min_val),
+                    float(spec_bad.max_val),
+                    spec_bad.unit,
+                )
+            m33_phys_50hz = np.clip(cand_m33, M33_MIN, M33_MAX)
         raw_m33_f0 = payload.get("m33_f0_hz")
         if raw_m33_f0 is not None:
+            if not isinstance(raw_m33_f0, list) or _contains_bool(raw_m33_f0):
+                return validation_error("m33_f0_hz", f"m33_f0_hz 须为长度 {len(arr_pa)} 的一维有限数值列表")
             try:
-                cand_f0 = np.asarray(raw_m33_f0, dtype=np.float32).reshape(-1)
+                cand_f0 = np.asarray(raw_m33_f0, dtype=np.float32)
             except (TypeError, ValueError):
                 return validation_error("m33_f0_hz", "m33_f0_hz 须为等长正有限值数组")
-            if not isinstance(raw_m33_f0, list) or len(cand_f0) != len(arr_pa) or not np.all(np.isfinite(cand_f0)):
-                return validation_error("m33_f0_hz", f"m33_f0_hz 须为长度 {len(arr_pa)} 的有限值数组")
+            if cand_f0.ndim != 1 or cand_f0.shape != (len(arr_pa),) or not np.all(np.isfinite(cand_f0)):
+                return validation_error("m33_f0_hz", f"m33_f0_hz 形状须为 ({len(arr_pa)},) 且全部为有限值")
             m33_f0_hz = cand_f0
         raw_m33_v = payload.get("m33_voiced")
         if raw_m33_v is not None:
+            if not isinstance(raw_m33_v, list) or _contains_bool(raw_m33_v):
+                return validation_error("m33_voiced", f"m33_voiced 须为长度 {len(arr_pa)} 的一维有限数值列表")
             try:
-                cand_v = np.asarray(raw_m33_v, dtype=np.float32).reshape(-1)
+                cand_v = np.asarray(raw_m33_v, dtype=np.float32)
             except (TypeError, ValueError):
                 return validation_error("m33_voiced", "m33_voiced 须为等长有限值数组")
-            if not isinstance(raw_m33_v, list) or len(cand_v) != len(arr_pa) or not np.all(np.isfinite(cand_v)):
-                return validation_error("m33_voiced", f"m33_voiced 须为长度 {len(arr_pa)} 的有限值数组")
+            if cand_v.ndim != 1 or cand_v.shape != (len(arr_pa),) or not np.all(np.isfinite(cand_v)):
+                return validation_error("m33_voiced", f"m33_voiced 形状须为 ({len(arr_pa)},) 且全部为有限值")
             bad_mask = (cand_v < -CONTROL_TOL) | (cand_v > 1.0 + CONTROL_TOL)
             if np.any(bad_mask):
                 return out_of_range_error("m33_voiced", float(cand_v[bad_mask][0]), 0.0, 1.0, "ratio")
             m33_voiced = np.clip(cand_v, 0.0, 1.0)
         if m33_f0_hz is not None:
             voiced_mask = (m33_voiced > 0.5) if m33_voiced is not None else np.ones(len(arr_pa), dtype=bool)
-            if np.any(voiced_mask & (m33_f0_hz <= 0.0)):
-                bad_val = float(m33_f0_hz[voiced_mask & (m33_f0_hz <= 0.0)][0])
+            bad_low = (m33_f0_hz < -CONTROL_TOL) | (voiced_mask & (m33_f0_hz <= 0.0))
+            bad_high = m33_f0_hz > 3200.0 + CONTROL_TOL
+            if np.any(bad_low):
+                bad_val = float(m33_f0_hz[bad_low][0])
                 return out_of_range_error("m33_f0_hz", bad_val, 1e-3, 3200.0, "Hz", "浊音帧 m33_f0_hz 须 > 0 Hz")
+            if np.any(bad_high):
+                bad_val = float(m33_f0_hz[bad_high][0])
+                return out_of_range_error("m33_f0_hz", bad_val, 1e-3, 3200.0, "Hz", "m33_f0_hz 不能超过 3200 Hz")
 
-        match_f0 = bool(payload.get("match_speaker_f0", bool(voice_profile)))
+        use_target_speaker = bool(voice_profile or spk_wav is not None)
+        match_f0 = bool(payload.get("match_speaker_f0", use_target_speaker)) and use_target_speaker
 
         out: Dict[str, Any] = {
             "ok": True,

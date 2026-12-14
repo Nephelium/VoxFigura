@@ -2,6 +2,8 @@
 
 import copy
 import json
+import logging
+import os
 from pathlib import Path
 import re
 import threading
@@ -10,9 +12,20 @@ import threading
 LIBRARY = Path(__file__).resolve().parent / "reference_library"
 NEURAL_CACHE = Path(__file__).resolve().parents[1] / ".cache" / "ipa-neural-lite"
 REFERENCE_ROUTE = re.compile(r"/models/ipa-references/([A-Za-z0-9_-]+)/(audio|animation|reconstruction|bundle|bundle-video)$")
+_LOGGER = logging.getLogger(__name__)
 _NEURAL_CACHE_LOCK = threading.Lock()
+_NEURAL_KEY_LOCKS: dict[str, threading.Lock] = {}
 _PLAYBACK_INDEX_LOCK = threading.Lock()
 _PLAYBACK_INDEX_CACHE: tuple[object, list[dict]] | None = None
+
+
+def _get_neural_key_lock(entry_id: str) -> threading.Lock:
+    with _NEURAL_CACHE_LOCK:
+        lk = _NEURAL_KEY_LOCKS.get(entry_id)
+        if lk is None:
+            lk = threading.Lock()
+            _NEURAL_KEY_LOCKS[entry_id] = lk
+        return lk
 
 
 def _path_stamp(path: Path) -> tuple[int, int] | None:
@@ -53,14 +66,6 @@ def index():
 def trill_audio_path(entry_id):
     path = LIBRARY / "trill-demos" / f"{entry_id}.mp3"
     return path if path.is_file() else path.with_suffix(".wav")
-
-
-def trill_recon_path(entry_id):
-    path = LIBRARY / "trill-demos" / f"{entry_id}-recon.mp3"
-    if path.is_file():
-        return path
-    wav = path.with_suffix(".wav")
-    return wav if wav.is_file() else None
 
 
 def _trill_fallback_paths(entry_id):
@@ -182,7 +187,8 @@ def _direct_m33_reconstruction_wav(speaker: Path, bridge) -> bytes | None:
         spk_emb = extract_vox2spk_v3_onnx(wav_16k, device=device)
         wav_24k, sr = synthesize_tract2vox_m33_24k_onnx(m33_norm, f0_hz, voiced, spk_emb, device=device)
         return pcm_float_to_wav_bytes(apply_synthesis_gain(wav_24k, "peak"), sr)
-    except Exception:
+    except Exception as exc:
+        _LOGGER.warning("Direct M33 reconstruction failed for %s, falling back to M27: %s", speaker.name, exc)
         return None
 
 
@@ -203,7 +209,7 @@ def reconstruction_audio(entry, bridge):
     if entry.get("voqs") or not entry["animation"] or not controls.is_file() or not speaker.is_file():
         return None
     cache = NEURAL_CACHE / f"{entry['id']}-peak.wav"
-    with _NEURAL_CACHE_LOCK:
+    with _get_neural_key_lock(str(entry["id"])):
         freshness = max(controls.stat().st_mtime_ns, speaker.stat().st_mtime_ns, _active_vocoder_mtime_ns())
         if not cache.is_file() or cache.stat().st_mtime_ns < freshness:
             audio = _direct_m33_reconstruction_wav(speaker, bridge)
@@ -211,10 +217,13 @@ def reconstruction_audio(entry, bridge):
                 rows = json.loads(controls.read_text(encoding="utf-8"))["m27_50hz_pa"]
                 audio = bridge.neural_reference_audio(rows, speaker)
             cache.parent.mkdir(parents=True, exist_ok=True)
-            tmp = cache.with_suffix(".tmp")
-            tmp.write_bytes(audio)
-            tmp.replace(cache)
-    return cache.read_bytes(), "audio/wav"
+            tmp = cache.with_name(f"{cache.name}.{os.getpid()}.{threading.get_ident()}.tmp")
+            try:
+                tmp.write_bytes(audio)
+                os.replace(tmp, cache)
+            finally:
+                tmp.unlink(missing_ok=True)
+        return cache.read_bytes(), "audio/wav"
 
 
 def load_resource(reference_id, resource, bridge=None, *, audio_gain="peak"):

@@ -329,9 +329,7 @@ export function listAvailablePlaybackSources(store: WorkbenchStore): CardPlaybac
   return [
     {
       id: 'explore',
-      label: !import.meta.env.MODE.startsWith('hackathon')
-        ? '内置发音示例'
-        : isCompare ? '探索 · 双音同步原音对比' : '探索 · 当前单音发声',
+      label: isCompare ? '探索 · 双音同步原音对比' : '探索 · 当前单音发声',
       hasAudio: true,
       naturalDuration_s: exploreNatDur,
       fixedTimeline: exploreUseCaseMedia,

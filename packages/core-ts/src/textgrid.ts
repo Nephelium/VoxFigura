@@ -6,7 +6,9 @@ import { validateProject } from './project-validation';
 
 import {
   DEFAULT_FPS,
+  PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
+  assertInRange,
   assertValidF0Hz,
   fail,
   ok,
@@ -88,7 +90,7 @@ export function parseTextGrid(content: string): Result<TextGridDocument> {
   };
 
   let i = 0;
-  while (i < lines.length && !lines[i].startsWith('xmin') && !/^-?\d+(\.\d+)?$/.test(lines[i])) i++;
+  while (i < lines.length && !lines[i].startsWith('xmin') && !/^[+-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?$/.test(lines[i])) i++;
   if (i + 2 >= lines.length) {
     return fail({ code: 'validation_error', field: 'textgrid', hint: 'TextGrid 缺少时间范围头部' });
   }
@@ -465,17 +467,40 @@ export function parsePitchTier(content: string): Result<{ xmin: number; xmax: nu
   if (lines.length < 5 || !lines[0].includes('ooTextFile')) {
     return fail({ code: 'validation_error', field: 'pitchtier', hint: '不是有效的 Praat PitchTier' });
   }
-  const numAfterEq = (line: string): number => Number((line.includes('=') ? line.split('=')[1] : line).trim());
+  const numAfterEq = (line: string): number => {
+    const idx = line.indexOf('=');
+    return Number((idx >= 0 ? line.slice(idx + 1) : line).trim());
+  };
   let i = 0;
-  while (i < lines.length && !lines[i].startsWith('xmin') && !/^-?\d/.test(lines[i])) i++;
-  const xmin = numAfterEq(lines[i++] ?? '0');
-  const xmax = numAfterEq(lines[i++] ?? '1');
-  const size = numAfterEq(lines[i++] ?? '0');
+  while (i < lines.length && !lines[i].startsWith('xmin') && !/^[+-]?\d/.test(lines[i])) i++;
+  if (i + 2 >= lines.length) {
+    return fail({ code: 'validation_error', field: 'pitchtier', hint: 'PitchTier 缺少时间范围头部' });
+  }
+  const xmin = numAfterEq(lines[i++]);
+  const xmax = numAfterEq(lines[i++]);
+  const size = numAfterEq(lines[i++]);
+  if (!Number.isFinite(xmin) || !Number.isFinite(xmax) || xmax < xmin || !Number.isInteger(size) || size < 0) {
+    return fail({ code: 'validation_error', field: 'pitchtier', hint: 'PitchTier 头部数值无效' });
+  }
   const points: PitchTierPoint[] = [];
-  for (let k = 0; k < size && i + 1 < lines.length; k++) {
-    if (/^points \[\d+\]:/.test(lines[i])) i++;
+  for (let k = 0; k < size; k++) {
+    if (i < lines.length && /^points \[\d+\]:/.test(lines[i])) i++;
+    if (i + 1 >= lines.length) {
+      return fail({
+        code: 'validation_error',
+        field: 'pitchtier.points',
+        hint: `PitchTier 文件被截断：声明 ${size} 个点，仅读取到 ${points.length} 个`,
+      });
+    }
     const time_s = numAfterEq(lines[i++]);
     const f0_hz = numAfterEq(lines[i++]);
+    if (!Number.isFinite(time_s) || !Number.isFinite(f0_hz)) {
+      return fail({
+        code: 'validation_error',
+        field: 'pitchtier.points',
+        hint: `PitchTier 第 ${k + 1} 个点数值无效`,
+      });
+    }
     points.push({ time_s, f0_hz });
   }
   return ok({ xmin, xmax, points });
@@ -613,8 +638,28 @@ export function importPtbVocalJson(raw: unknown): Result<VcProject> {
   let curSmp = 0;
   for (let idx = 0; idx < frames.length; idx++) {
     const f = frames[idx];
-    const durSec = Number(f.duration ?? 0.2);
+    const rawDur = f.duration !== undefined ? f.duration : 0.2;
+    if (typeof rawDur !== 'number' || !Number.isFinite(rawDur) || rawDur <= 0) {
+      return fail({
+        code: 'out_of_range',
+        field: `frames[${idx}].duration`,
+        value: f.duration,
+        allowed: { min: 0, exclusiveMin: true, unit: 's' },
+        hint: '导入帧的 duration 须为正有限数字 (s)',
+      });
+    }
+    const durSec = rawDur;
     const durSmp = Math.max(480, Math.round(durSec * SAMPLE_RATE_HZ));
+    if (f.params !== undefined) {
+      if (!Array.isArray(f.params) || f.params.length !== 19 || f.params.some((v) => typeof v !== 'number' || !Number.isFinite(v))) {
+        return fail({
+          code: 'validation_error',
+          field: `frames[${idx}].params`,
+          value: f.params,
+          hint: '导入帧的 params 必须为 19 维有限数字数组',
+        });
+      }
+    }
     const sid = `sy_${String(idx + 1).padStart(4, '0')}`;
     const name = String(f.name ?? f.preset ?? `seg_${idx + 1}`);
     const text = String(f.text ?? name);
@@ -627,7 +672,7 @@ export function importPtbVocalJson(raw: unknown): Result<VcProject> {
       role: silent ? 'rest' : f.aspiration ? 'aspiration' : 'nucleus',
       elastic: !f.stop_timing && !f.aspiration,
       voiced: !silent && !f.aspiration,
-      params: Array.isArray(f.params) ? (f.params as number[]) : undefined,
+      params: f.params !== undefined ? [...(f.params as number[])] : undefined,
       lip_width: typeof f.lip_width === 'number' ? f.lip_width : 1,
       larynx_height_cm: typeof f.larynx_height === 'number' ? f.larynx_height : 0,
     };
@@ -646,6 +691,10 @@ export function importPtbVocalJson(raw: unknown): Result<VcProject> {
 
     // Map legacy mode names safely (decision 2026-11-20)
     const srcObj = (f.source ?? {}) as Record<string, unknown>;
+    if (srcObj.pressure_pa !== undefined) {
+      const pChk = assertInRange(`frames[${idx}].source.pressure_pa`, srcObj.pressure_pa as number, PRESSURE_LIMIT_PA.min, PRESSURE_LIMIT_PA.max, 'Pa');
+      if (!pChk.ok) return pChk;
+    }
     const rawMode = String(srcObj.mode ?? 'modal');
     const regime: PhonationRegime =
       rawMode === 'breathy' || rawMode === 'pressed' || rawMode === 'creaky' || rawMode === 'falsetto' || rawMode === 'whisper'

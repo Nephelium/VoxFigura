@@ -9,6 +9,7 @@ import type { VocalSourceKind } from './nle-timeline';
 import type { Instrument } from './instrument-voices';
 import type { EventNote, BeatChange, MeterChange, MidiControl } from './midi-score';
 import { deepCloneVoiceDraftFields } from './arranger-notation-sync';
+import type { ConsonantFloorConfig } from '@/data/consonant-timing';
 
 type TrackKind = 'vocal' | 'instrument';
 
@@ -52,8 +53,10 @@ interface StoredVoiceDraft {
   shimmer?: number;
   vibratoCents?: number;
   consonantLead?: boolean;
+  consonantFloor?: ConsonantFloorConfig;
   primaryLang?: LyricsLanguage;
   secondaryLang?: LyricsLanguage | '';
+  dictionaryId?: string;
   renderBreath?: boolean;
   speakerReferenceId?: string;
   appliedDictionaryKey?: string;
@@ -142,7 +145,13 @@ import {
   type F0PinPoint,
   type Syllable,
 } from '@vocalcut/core';
-import { LYRICS_LANGUAGE_OPTIONS, type MappingStandard } from '@vocalcut/g2p';
+import { HISTORICAL_CHINESE_SCHEMES, LYRICS_LANGUAGE_OPTIONS } from '@vocalcut/g2p';
+import {
+  BUILTIN_KOREAN_ID,
+  DEFAULT_HISTORICAL_CHINESE_ID,
+  isDictionarySuperseded,
+  routedLanguageDictionaryId,
+} from '@/data/dictionary-registry';
 import { DEFAULT_TRACT_EXTRAS, useWorkbenchStore, type PlayAudioOptions } from '@/stores/workbench';
 import {
   pendingPianoPitch,
@@ -158,7 +167,6 @@ import {
 } from '@/data/workspace-transfer';
 import SendAudioMenu, { type SendAudioMenuItem } from '@/components/common/SendAudioMenu.vue';
 import { clipFromTextGrid } from '@/data/textgrid-alignment';
-import { savedDialects } from '@/data/dialect-user-library';
 import {
   activeUserEntryCount,
   activeUserLexiconBook,
@@ -166,10 +174,20 @@ import {
   lookupUserLexiconReading,
   saveSyllableToUserLexicon,
   updateDictionaryPrefs,
+  userLexiconBookEntryCount,
   userLexiconReadingTarget,
   userLexiconBooks,
 } from '@/data/user-lexicon';
 import { nasalPoseIpa, parseIpaSuprasegmentals } from '@/data/ipa-segments';
+import {
+  CONSONANT_FLOOR_MODE_OPTIONS,
+  CONSONANT_FLOOR_MS_RANGE,
+  CONSONANT_FLOOR_RATIO_PCT_RANGE,
+  isConsonantFloorMode,
+  normalizeConsonantFloorConfig,
+  validateConsonantFloorMs,
+  validateConsonantFloorRatioPct,
+} from '@/data/consonant-timing';
 import { ipaPoseSetRevision, loadModelDefaultIpaPoses, prepareModelDefaultIpaSynthesis } from '@/data/ipa-pose-sets';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { resolveSyllablePoseSource } from '@/components/research/annotation-audio';
@@ -204,7 +222,6 @@ import {
   isArrangerPhonationAllowed,
   jianpuKeyLabel,
   lyricRowSpans,
-  mandarinStandards,
   midiHz,
   noteInRange,
   noteTranspositionLimits,
@@ -215,10 +232,21 @@ import {
   scoreFromRows,
   scoreRowSpans,
   sourceArrangement,
-  visibleMandarinStandards,
   type ArrangerPhonationMode,
   type ArrangerTimeRange,
 } from './arranger-edit';
+import {
+  DEFAULT_DIALECT_DICTIONARY_ID,
+  arrangerDictionaryFullName,
+  arrangerDictionaryShortLabel,
+  buildArrangerDialectOptions,
+  buildArrangerDictionaryOptions,
+  dictionaryIdForTrackLanguage,
+  isDialectArrangerDictionary,
+  isMandarinArrangerDictionary,
+  resolveArrangerDictionary,
+  resolveRowLexiconContext,
+} from './arranger-dictionaries';
 import {
   convertRowsToEvents,
   dynamicToVelocity,
@@ -236,6 +264,13 @@ import {
   type ArrangerAccompanimentRegion,
 } from './arranger-examples';
 import { compileArrangement, phoneBoundaryLimits, warpReconstructedReference } from './arranger-compile';
+import {
+  applyMissingIpaFix,
+  collectMissingIpaSummary,
+  formatMissingCharsPreview,
+  lookupHomophoneReadingsInDictionary,
+  type HomophoneLookupResult,
+} from './arranger-missing-ipa';
 import {
   arrangementInstrumentCues,
   arrangementInstrumentPieces,
@@ -994,7 +1029,7 @@ const rollMorePopoverRef = ref<HTMLElement | null>(null);
 const rollMoreOpen = ref(false);
 const rollToolbarWidth = ref(1200);
 let rollToolbarObserver: ResizeObserver | undefined;
-const rollCollapseExtras = computed(() => rollToolbarWidth.value < 740);
+const rollCollapseExtras = computed(() => rollToolbarWidth.value < 900);
 const rollCollapseScoreTail = computed(() => rollToolbarWidth.value < 580);
 const dictTriggerRef = ref<HTMLElement | null>(null);
 const dictPopoverRef = ref<HTMLElement | null>(null);
@@ -1031,6 +1066,23 @@ function scrollLeftTableRow(id: string) {
   }
 }
 
+function locateRow(rowId: string, focusIpaInput = false) {
+  if (!rowId) return;
+  activeRowId.value = rowId;
+  activeNoteIndex.value = 0;
+  scrollLeftTableRow(rowId);
+  roll.value?.showRow(rowId);
+  if (focusIpaInput) {
+    void nextTick(() => {
+      const inp = leftTable.value?.querySelector<HTMLInputElement>(
+        `[data-lyric-row="${CSS.escape(rowId)}"] input.ipa-input`,
+      );
+      inp?.focus();
+      inp?.select();
+    });
+  }
+}
+
 function toggleRollMore() {
   rollMoreOpen.value = !rollMoreOpen.value;
 }
@@ -1038,7 +1090,10 @@ function toggleRollMore() {
 function toggleDictMenu() {
   dictMenuOpen.value = !dictMenuOpen.value;
   if (dictMenuOpen.value) {
-    void nextTick(positionDictPopover);
+    void nextTick(() => {
+      positionDictPopover();
+      void nextTick(positionDictPopover);
+    });
   }
 }
 
@@ -1046,8 +1101,8 @@ function positionDictPopover() {
   const trigger = dictTriggerRef.value;
   if (!trigger) return;
   const rect = trigger.getBoundingClientRect();
-  const popW = Math.min(332, window.innerWidth - 24);
-  const popH = 310;
+  const popW = Math.min(348, window.innerWidth - 24);
+  const popH = Math.min(window.innerHeight - 24, dictPopoverRef.value?.getBoundingClientRect().height || 450);
   const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.left));
   const top = rect.bottom + popH + 12 <= window.innerHeight
     ? rect.bottom + 6
@@ -1093,35 +1148,75 @@ function updateMeter(val: string | number) {
   });
 }
 
-const standardOptions = computed(() => [
-  ...visibleMandarinStandards.map((value) => ({ value, label: value === 'Standard Chinese (Beijing)' ? `${value}宽` : value })),
-  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言 · ${pack.name}` })),
+function effectivePartDictionaryId(part?: Pick<VoiceDraft, 'dictionaryId'>): string {
+  return readingStandard(part?.dictionaryId ?? standard.value);
+}
+
+const activeDictionaryId = computed(() => effectivePartDictionaryId(active.value));
+const arrangerDictionaryOptions = computed(() => buildArrangerDictionaryOptions());
+const arrangerDialectOptions = computed(() => buildArrangerDialectOptions());
+const selectedDialectDictionaryId = computed(() => {
+  if (isDialectArrangerDictionary(activeDictionaryId.value)) {
+    return activeDictionaryId.value;
+  }
+  const pref = dictionaryPrefs.value.dialectPackId || '';
+  if (pref && arrangerDialectOptions.value.some((opt) => opt.value === pref)) {
+    return pref;
+  }
+  return arrangerDialectOptions.value[0]?.value ?? DEFAULT_DIALECT_DICTIONARY_ID;
+});
+const dictionaryLabel = computed(() => arrangerDictionaryShortLabel(activeDictionaryId.value));
+const dictionaryFullName = computed(() => arrangerDictionaryFullName(activeDictionaryId.value));
+
+const enDictionarySelectValue = computed(() => {
+  const id = routedLanguageDictionaryId('en');
+  if (id === 'english') return dictionaryPrefs.value.enMode === 'cmudict-only' ? 'english:only' : 'english:personal';
+  return `book:${id}`;
+});
+const enDictionaryOptions = computed(() => [
+  { value: 'english:personal', label: 'CMUdict + 个人词典优先' },
+  { value: 'english:only', label: '仅 CMUdict 标准词典' },
+  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 
-const dictionaryLabel = computed(() => {
-  const dialect = savedDialects.value.find((p) => p.id === standard.value);
-  if (dialect) return dialect.name;
-  if (standard.value.startsWith('Standard Chinese')) {
-    return standard.value.endsWith('严') ? '国标严' : '国标宽';
-  }
-  return standard.value.replace(/^UntPhesoca([宽严])$/u, 'UntPhesoca $1式');
+const jaDictionarySelectValue = computed(() => {
+  const id = routedLanguageDictionaryId('ja');
+  if (id === 'kana') return dictionaryPrefs.value.jaMode === 'standard-only' ? 'kana:only' : 'kana:personal';
+  if (id === 'japanese') return dictionaryPrefs.value.jaMode === 'standard-only' ? 'japanese:only' : 'japanese:personal';
+  return `book:${id}`;
 });
+const jaDictionaryOptions = computed(() => [
+  { value: 'japanese:personal', label: 'MFA 词典 + 个人词典优先' },
+  { value: 'japanese:only', label: '仅 MFA 词典' },
+  { value: 'kana:personal', label: '标准假名 + 个人词典优先' },
+  { value: 'kana:only', label: '仅标准假名' },
+  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
+]);
 
 function buildPartDictionaryKey(
-  part: Pick<VoiceDraft, 'primaryLang' | 'secondaryLang'>,
-  std = standard.value,
+  part: Pick<VoiceDraft, 'primaryLang' | 'secondaryLang' | 'dictionaryId'>,
+  dictId = effectivePartDictionaryId(part),
 ): string {
-  const maxEntryUpdated = Object.values(activeUserLexiconBook.value.entries).reduce(
+  const resolved = resolveArrangerDictionary(dictId);
+  const effectiveBook = resolved.personalBook ?? activeUserLexiconBook.value;
+  const maxEntryUpdated = Object.values(effectiveBook.entries).reduce(
     (max, entry) => Math.max(max, entry.updatedAt ?? 0),
     0,
   );
   return JSON.stringify([
-    std,
+    resolved.id,
     dictionaryPrefs.value.zhUsePersonal,
+    dictionaryPrefs.value.zhDictionaryId,
     dictionaryPrefs.value.enMode,
+    dictionaryPrefs.value.enDictionaryId,
     dictionaryPrefs.value.jaMode,
-    activeUserLexiconBook.value.id,
-    activeUserEntryCount.value,
+    dictionaryPrefs.value.jaDictionaryId,
+    dictionaryPrefs.value.koMode,
+    dictionaryPrefs.value.koDictionaryId,
+    dictionaryPrefs.value.yueDictionaryId,
+    dictionaryPrefs.value.ltcDictionaryId,
+    effectiveBook.id,
+    Object.keys(effectiveBook.entries).length,
     maxEntryUpdated,
     part.primaryLang ?? 'zh',
     part.secondaryLang ?? '',
@@ -1132,9 +1227,9 @@ function applyExampleReadingOverridesIfMatched(
   part: VoiceDraft,
   sourceText: string,
   rows: LyricRow[],
-  std: string,
+  dictId: string,
 ): LyricRow[] {
-  if ((part.primaryLang && part.primaryLang !== 'zh') || savedDialects.value.some((pack) => pack.id === std)) {
+  if ((part.primaryLang && part.primaryLang !== 'zh') || !isMandarinArrangerDictionary(dictId)) {
     return rows;
   }
   const song =
@@ -1143,11 +1238,8 @@ function applyExampleReadingOverridesIfMatched(
   if (!song?.readingOverrides || song.lyrics !== sourceText) {
     return rows;
   }
-  return applyMandarinReadingOverrides(rows, song.readingOverrides, std);
+  return applyMandarinReadingOverrides(rows, song.readingOverrides, dictId);
 }
-
-let pendingPrimaryLangOverride: LyricsLanguage | undefined;
-let pendingSecondaryLangOverride: LyricsLanguage | '' | undefined;
 
 async function refreshVocalPartsForDictionary(
   label: string,
@@ -1156,44 +1248,52 @@ async function refreshVocalPartsForDictionary(
     nextStandard?: string;
     targetParts?: VoiceDraft[];
     languageChanged?: boolean;
+    nextPrimaryLang?: LyricsLanguage;
+    nextSecondaryLang?: LyricsLanguage | '';
     onCommit?: () => void;
   },
 ) {
-  const prevStandard = opts.prevStandard ?? standard.value;
-  const nextStandard = opts.nextStandard ?? standard.value;
+  const prevStandard = opts.prevStandard ?? activeDictionaryId.value;
+  const nextStandard = opts.nextStandard ?? activeDictionaryId.value;
   const candidates = (opts.targetParts ?? parts.value).filter(
     (p) => !p.locked && p.rows.some((r) => !r.instrumental),
   );
   if (!candidates.length) {
     if (opts.onCommit && !active.value.locked) {
-      editArranger(label, opts.onCommit);
+      if (editArranger(label, opts.onCommit) && opts.nextStandard && opts.nextStandard !== prevStandard) {
+        store.pushToast(`已切换词典为「${arrangerDictionaryFullName(opts.nextStandard)}」`, 'info', 1800);
+      }
     } else if (active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
       store.pushToast('当前轨道已锁定，解锁后切换词典或点击「解析歌词」可刷新 IPA', 'info', 2400);
     }
     return;
   }
 
-  const isPrevDialect = savedDialects.value.some((pack) => pack.id === prevStandard);
-  const isNextDialect = savedDialects.value.some((pack) => pack.id === nextStandard);
-  const keepToneWhenMissing = !opts.languageChanged && !isPrevDialect && !isNextDialect;
+  const keepToneWhenMissing =
+    !opts.languageChanged &&
+    isMandarinArrangerDictionary(prevStandard) &&
+    isMandarinArrangerDictionary(nextStandard);
   const request = ++pronunciationRequest;
   busyLyrics.value = true;
 
   try {
-    const updates: Array<{ part: VoiceDraft; merged: LyricRow[]; changedCount: number; dictKey: string }> = [];
+    const updates: Array<{ part: VoiceDraft; merged: LyricRow[]; changedCount: number; unresolvedCount: number; dictKey: string }> = [];
     for (const part of candidates) {
       const oldVocal = part.rows.filter((r) => !r.instrumental);
       const sourceText = part.appliedLyrics.trim() || buildLyricsTextFromRows(oldVocal);
       if (!sourceText.trim()) continue;
-      const targetPrimary = opts.languageChanged && part === active.value
-        ? (pendingPrimaryLangOverride ?? part.primaryLang)
+      const targetPrimary = part === active.value && opts.nextPrimaryLang !== undefined
+        ? opts.nextPrimaryLang
         : part.primaryLang;
-      const targetSecondary = opts.languageChanged && part === active.value
-        ? (pendingSecondaryLangOverride ?? part.secondaryLang)
+      const targetSecondary = part === active.value && opts.nextSecondaryLang !== undefined
+        ? opts.nextSecondaryLang
         : part.secondaryLang;
+      const targetDict = part === active.value && opts.nextStandard
+        ? opts.nextStandard
+        : effectivePartDictionaryId(part);
       const rawReadings = await analyzeLyrics(
         sourceText,
-        nextStandard,
+        targetDict,
         voice.value?.speaker ?? 'JD2',
         false,
         {
@@ -1208,7 +1308,7 @@ async function refreshVocalPartsForDictionary(
         { ...part, primaryLang: targetPrimary },
         sourceText,
         rawReadings,
-        nextStandard,
+        targetDict,
       );
       const merged = rebindLyrics(oldVocal, readings, {
         refreshIpa: true,
@@ -1218,23 +1318,26 @@ async function refreshVocalPartsForDictionary(
         (count, row, idx) => count + (oldVocal[idx]?.ipa !== row.ipa ? 1 : 0),
         0,
       );
+      const unresolvedCount = merged.reduce(
+        (count, row) => count + (!row.instrumental && !row.ipa.trim() ? 1 : 0),
+        0,
+      );
       updates.push({
         part,
         merged,
         changedCount,
+        unresolvedCount,
         dictKey: buildPartDictionaryKey(
-          { primaryLang: targetPrimary, secondaryLang: targetSecondary },
-          nextStandard,
+          { primaryLang: targetPrimary, secondaryLang: targetSecondary, dictionaryId: targetDict },
+          targetDict,
         ),
       });
     }
     if (!alive || request !== pronunciationRequest) return;
 
-    // Temporarily revert standard so editArranger's `before` snapshot records prevStandard for Ctrl+Z
-    standard.value = prevStandard;
     const totalChanged = updates.reduce((sum, u) => sum + u.changedCount, 0);
+    const totalUnresolved = updates.reduce((sum, u) => sum + u.unresolvedCount, 0);
     const committed = editArranger(label, () => {
-      standard.value = nextStandard;
       opts.onCommit?.();
       for (const { part, merged, dictKey } of updates) {
         part.rows = merged;
@@ -1254,37 +1357,87 @@ async function refreshVocalPartsForDictionary(
       stopInstrumentPreview();
       mirrorPrimaryPartToProjectClip();
     });
-    if (!committed) {
-      standard.value = nextStandard;
-    } else if (totalChanged > 0) {
-      store.pushToast(
-        opts.languageChanged
-          ? `已按轨道语种设置更新 ${totalChanged} 个音节 IPA`
-          : `已按「${dictionaryLabel.value}」更新 ${totalChanged} 个音节 IPA`,
-        'success',
-        2000,
-      );
+    if (committed) {
+      const targetName = arrangerDictionaryFullName(opts.nextStandard ?? activeDictionaryId.value);
+      if (totalUnresolved > 0) {
+        store.pushToast(
+          `已按「${targetName}」更新 ${totalChanged} 个音节 IPA，另有 ${totalUnresolved} 个未收录字已标为待补`,
+          'info',
+          3000,
+        );
+      } else if (totalChanged > 0) {
+        store.pushToast(
+          opts.languageChanged
+            ? `已按轨道语种设置更新 ${totalChanged} 个音节 IPA`
+            : `已按「${targetName}」更新 ${totalChanged} 个音节 IPA`,
+          'success',
+          2200,
+        );
+      } else if (opts.nextStandard && opts.nextStandard !== prevStandard) {
+        store.pushToast(`已切换词典为「${targetName}」`, 'info', 1800);
+      }
     }
   } catch (error) {
     if (request === pronunciationRequest) {
       store.pushToast(error instanceof Error ? error.message : '词典重解析失败', 'warning');
     }
   } finally {
-    pendingPrimaryLangOverride = undefined;
-    pendingSecondaryLangOverride = undefined;
     if (request === pronunciationRequest) busyLyrics.value = false;
   }
 }
 
-function onStandardChange(val: string | number) {
-  const next = String(val);
-  if (next === standard.value) return;
-  const prev = standard.value;
-  standard.value = next;
-  if ((mandarinStandards as readonly string[]).includes(next)) {
-    updateDictionaryPrefs({ zhStandard: next as MappingStandard, zhDictionaryId: `mandarin:${next}` });
+function syncDictionaryPrefsForSelection(dictId: string): void {
+  const resolved = resolveArrangerDictionary(dictId);
+  if (resolved.kind === 'mandarin') {
+    updateDictionaryPrefs({ zhStandard: resolved.mandarinStandard, zhDictionaryId: `mandarin:${resolved.mandarinStandard}` });
+  } else if (resolved.kind === 'historical') {
+    updateDictionaryPrefs({ ltcDictionaryId: resolved.id });
+  } else if (resolved.kind === 'sinitic' || resolved.kind === 'dialect' || resolved.kind === 'preset') {
+    updateDictionaryPrefs({ dialectPackId: resolved.id });
+  } else if (resolved.kind === 'cantonese') {
+    updateDictionaryPrefs({ yueDictionaryId: '', dialectPackId: resolved.id });
+  } else if (resolved.kind === 'japanese' || resolved.kind === 'kana') {
+    updateDictionaryPrefs({ jaDictionaryId: resolved.id });
+  } else if (resolved.kind === 'korean') {
+    updateDictionaryPrefs({ koDictionaryId: BUILTIN_KOREAN_ID });
+  } else if (resolved.kind === 'personal' && resolved.personalBook) {
+    updateDictionaryPrefs({
+      activeBookId: resolved.personalBook.id,
+      ...(isDialectArrangerDictionary(resolved.id) ? { dialectPackId: resolved.id } : {}),
+    });
   }
-  void refreshVocalPartsForDictionary('切换发音词典', { prevStandard: prev, nextStandard: next });
+}
+
+function onStandardChange(val: string | number) {
+  const next = readingStandard(String(val));
+  const prev = activeDictionaryId.value;
+  if (next === prev && active.value.dictionaryId === next) return;
+  syncDictionaryPrefsForSelection(next);
+  const resolved = resolveArrangerDictionary(next);
+  const currentPrimary = active.value.primaryLang ?? 'zh';
+  const nextPrimaryLang: LyricsLanguage = resolved.impliedPrimaryLang ?? currentPrimary;
+  const nextSecondaryLang: LyricsLanguage | '' =
+    active.value.secondaryLang === nextPrimaryLang ? '' : (active.value.secondaryLang ?? '');
+  const languageChanged = nextPrimaryLang !== currentPrimary;
+  void refreshVocalPartsForDictionary('切换发音词典', {
+    prevStandard: prev,
+    nextStandard: next,
+    targetParts: [active.value],
+    languageChanged,
+    nextPrimaryLang,
+    nextSecondaryLang,
+    onCommit: () => {
+      for (const p of parts.value) {
+        if (p !== active.value && p.dictionaryId === undefined && p.rows.some((r) => !r.instrumental)) {
+          p.dictionaryId = prev;
+        }
+      }
+      active.value.dictionaryId = next;
+      active.value.primaryLang = nextPrimaryLang;
+      active.value.secondaryLang = nextSecondaryLang;
+      standard.value = next;
+    },
+  });
 }
 
 function onDictionaryPrefChange(patch: Parameters<typeof updateDictionaryPrefs>[0]) {
@@ -1292,9 +1445,76 @@ function onDictionaryPrefChange(patch: Parameters<typeof updateDictionaryPrefs>[
   void refreshVocalPartsForDictionary('更新词典偏好', {});
 }
 
+function onEnDictionaryChange(val: string): void {
+  if (val === 'english:only') {
+    onDictionaryPrefChange({ enDictionaryId: 'english', enMode: 'cmudict-only' });
+  } else if (val === 'english:personal') {
+    onDictionaryPrefChange({ enDictionaryId: 'english', enMode: 'cmudict-personal' });
+  } else if (val.startsWith('book:')) {
+    onDictionaryPrefChange({ enDictionaryId: val.slice(5), enMode: 'cmudict-personal' });
+  }
+}
+
+function onJaDictionaryChange(val: string): void {
+  const prevDict = activeDictionaryId.value;
+  let nextTrackDict: string | undefined;
+  if (val === 'japanese:only') {
+    updateDictionaryPrefs({ jaDictionaryId: 'japanese', jaMode: 'standard-only' });
+    if (prevDict === 'kana') nextTrackDict = 'japanese';
+  } else if (val === 'japanese:personal') {
+    updateDictionaryPrefs({ jaDictionaryId: 'japanese', jaMode: 'standard-personal' });
+    if (prevDict === 'kana') nextTrackDict = 'japanese';
+  } else if (val === 'kana:only') {
+    updateDictionaryPrefs({ jaDictionaryId: 'kana', jaMode: 'standard-only' });
+    if (prevDict === 'japanese') nextTrackDict = 'kana';
+  } else if (val === 'kana:personal') {
+    updateDictionaryPrefs({ jaDictionaryId: 'kana', jaMode: 'standard-personal' });
+    if (prevDict === 'japanese') nextTrackDict = 'kana';
+  } else if (val.startsWith('book:')) {
+    updateDictionaryPrefs({ jaDictionaryId: val.slice(5), jaMode: 'standard-personal' });
+  }
+  if (nextTrackDict) {
+    onStandardChange(nextTrackDict);
+    return;
+  }
+  void refreshVocalPartsForDictionary('更新日语词典偏好', {});
+}
+
+function onLtcDictionaryPrefChange(val: string): void {
+  const nextLtc = val || DEFAULT_HISTORICAL_CHINESE_ID;
+  updateDictionaryPrefs({ ltcDictionaryId: nextLtc });
+  const currentResolved = resolveArrangerDictionary(activeDictionaryId.value);
+  if (active.value.primaryLang === 'ltc' || currentResolved.historicalScheme !== null) {
+    onStandardChange(nextLtc);
+    return;
+  }
+  void refreshVocalPartsForDictionary('更新古汉语拟音偏好', {
+    targetParts: [active.value],
+  });
+}
+
+function onDialectDictionaryPrefChange(val: string): void {
+  const nextDia = val || arrangerDialectOptions.value[0]?.value || DEFAULT_DIALECT_DICTIONARY_ID;
+  updateDictionaryPrefs({ dialectPackId: nextDia });
+  if (isDialectArrangerDictionary(activeDictionaryId.value)) {
+    onStandardChange(nextDia);
+  }
+}
+
+function onActiveBookPrefChange(val: string): void {
+  const currentResolved = resolveArrangerDictionary(activeDictionaryId.value);
+  if (currentResolved.kind === 'personal') {
+    onStandardChange(val);
+    return;
+  }
+  onDictionaryPrefChange({ activeBookId: val });
+}
+
 function isRowSavedInLexicon(row: LyricRow): boolean {
   if (!row.char.trim() || !row.ipa.trim()) return false;
-  const entry = lookupUserLexiconReading({ ...row, word: row.char }, standard.value);
+  const ctx = resolveRowLexiconContext({ language: row.language }, activeDictionaryId.value);
+  const entry = lookupUserLexiconReading({ ...row, word: row.char }, ctx.standard, ctx.bookId, ctx.bypassPrefGate)
+    ?? (ctx.bookId ? lookupUserLexiconReading({ ...row, word: row.char }, undefined, ctx.bookId, ctx.bypassPrefGate) : undefined);
   if (!entry) return false;
   const clean = row.ipa.trim().replace(/^\[|\]$/gu, '');
   return entry.ipaJoined === clean || entry.ipaPhones.join('') === splitIpaToPhonemes(clean).join('');
@@ -1317,11 +1537,13 @@ function saveRowToUserLexicon(row: LyricRow) {
   });
   const index = vocalRows.value.findIndex((r) => r.id === row.id);
   const actual = phonePlan.value?.syllables[phonePlan.value.syllable_order[index]];
-  const existing = lookupUserLexiconReading({ ...row, word: row.char }, standard.value);
+  const ctx = resolveRowLexiconContext({ language: row.language }, activeDictionaryId.value);
+  const existing = lookupUserLexiconReading({ ...row, word: row.char }, ctx.standard, ctx.bookId, ctx.bypassPrefGate);
   const same = existing?.ipaPhones.join('') === phones.join('') ? existing : undefined;
   const parsedSupra = parseIpaSuprasegmentals(row.ipa);
   const saved = saveSyllableToUserLexicon({
-    ...userLexiconReadingTarget({ ...row, word: row.char }, standard.value),
+    ...userLexiconReadingTarget({ ...row, word: row.char }, ctx.standard),
+    bookId: ctx.bookId,
     ipaPhones: phones,
     toneLevels: parsedSupra.effectiveTone ?? row.tone,
     stress: parsedSupra.stress,
@@ -1347,11 +1569,17 @@ function voiceRowsFor(part: VoiceDraft) {
   return part.rows.filter((row) => !row.instrumental && bound.has(row.id));
 }
 
-function compileActiveVoice(id: string, voiceId: string) {
-  return compileVoicePart(id, voiceId, active.value, timing.value);
+function compileActiveVoice(id: string, voiceId: string, opts?: { allowMissingIpaPlaceholder?: boolean }) {
+  return compileVoicePart(id, voiceId, active.value, timing.value, opts);
 }
 
-function compileVoicePart(id: string, voiceId: string, part: VoiceDraft, timeline: ReturnType<typeof timingForPart>) {
+function compileVoicePart(
+  id: string,
+  voiceId: string,
+  part: VoiceDraft,
+  timeline: ReturnType<typeof timingForPart>,
+  opts?: { allowMissingIpaPlaceholder?: boolean },
+) {
   const speaker = store.project.value.voices[voiceId];
   const notes = vocalNotesOf(timeline);
   const rows = voiceRowsFor(part);
@@ -1377,16 +1605,18 @@ function compileVoicePart(id: string, voiceId: string, part: VoiceDraft, timelin
     tonic: tonic.value,
     notation: notation.value,
     language: store.project.value.clips[clipId.value]?.source?.lang,
-    readingStandard: standard.value,
+    readingStandard: effectivePartDictionaryId(part),
     referenceHz: speaker?.f0_ref_hz ?? 165,
     leadEnabled: part.consonantLead !== false,
     leadMs: LEAD_MS,
     biasMs: 0,
+    consonantFloor: part.consonantFloor,
     dampingRate: part.dampingRate ?? PORTAMENTO_RATE.initial,
     pitchPins: restrictArrangerPitchPins(part.pitchPins ?? [], notes),
     vibrato: true,
     vibratoCents: part.vibratoCents,
     renderBreath: part.renderBreath !== false,
+    allowMissingIpaPlaceholder: opts?.allowMissingIpaPlaceholder,
     perturbation: part.flutter !== undefined || part.shimmer !== undefined
       ? { flutter: part.flutter ?? 0, shimmer: part.shimmer ?? 0, seed: 20261125 }
       : undefined,
@@ -1506,7 +1736,7 @@ function mirrorPrimaryPartToProjectClip() {
       score_notation: notation.value,
       score_tonic: tonic.value,
       score_bpm: bpm.value,
-      reading_standard: standard.value,
+      reading_standard: effectivePartDictionaryId(part),
     },
     syllable_order: syllableOrder,
     syllables,
@@ -1810,6 +2040,11 @@ function toggleSpaceTransport() {
 
 function onArrangerKeyDown(event: KeyboardEvent) {
   if (event.key === 'Escape') {
+    if (missingModalOpen.value) {
+      missingModalOpen.value = false;
+      event.preventDefault();
+      return;
+    }
     if (phonationPopupAnchor.value) {
       closePhonationPopup();
       event.preventDefault();
@@ -1863,7 +2098,7 @@ function onArrangerKeyDown(event: KeyboardEvent) {
     return;
   }
   if (store.activeOverlay.value !== 'none' || store.exportModalWorkspace.value || store.referencesModalOpen.value
-    || store.styleLabOpen.value || dictMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value) {
+    || store.styleLabOpen.value || dictMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
     return;
   }
   const focus = event.target;
@@ -2068,24 +2303,29 @@ const activeSecondaryLangOptions = computed(() => [
 function setTrackPrimaryLang(value: string) {
   const next = value as LyricsLanguage;
   if (!LYRICS_LANGUAGE_OPTIONS.some((o) => o.id === next)) return;
-  if (next === (active.value.primaryLang ?? 'zh')) return;
+  const currentPrimary = active.value.primaryLang ?? 'zh';
+  const currentDict = activeDictionaryId.value;
+  const nextDict = dictionaryIdForTrackLanguage(next, currentDict);
+  if (next === currentPrimary && nextDict === currentDict) return;
   const nextSecondary = active.value.secondaryLang === next ? '' : (active.value.secondaryLang ?? '');
-  if (!active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
-    pendingPrimaryLangOverride = next;
-    pendingSecondaryLangOverride = nextSecondary;
-    void refreshVocalPartsForDictionary('切换轨道语言一', {
-      targetParts: [active.value],
-      languageChanged: true,
-      onCommit: () => {
-        active.value.primaryLang = next;
-        if (active.value.secondaryLang === next) active.value.secondaryLang = '';
-      },
-    });
-    return;
-  }
-  editArranger('切换轨道语言一', () => {
-    active.value.primaryLang = next;
-    if (active.value.secondaryLang === next) active.value.secondaryLang = '';
+  void refreshVocalPartsForDictionary('切换轨道语言一', {
+    prevStandard: currentDict,
+    nextStandard: nextDict,
+    targetParts: [active.value],
+    languageChanged: true,
+    nextPrimaryLang: next,
+    nextSecondaryLang: nextSecondary,
+    onCommit: () => {
+      for (const p of parts.value) {
+        if (p !== active.value && p.dictionaryId === undefined && p.rows.some((r) => !r.instrumental)) {
+          p.dictionaryId = currentDict;
+        }
+      }
+      active.value.primaryLang = next;
+      active.value.secondaryLang = nextSecondary;
+      active.value.dictionaryId = nextDict;
+      standard.value = nextDict;
+    },
   });
 }
 
@@ -2093,20 +2333,17 @@ function setTrackSecondaryLang(value: string) {
   const next = (value === '' ? '' : value) as LyricsLanguage | '';
   if (next === (active.value.secondaryLang ?? '')) return;
   if (next && next === (active.value.primaryLang ?? 'zh')) return;
-  if (!active.value.locked && active.value.rows.some((r) => !r.instrumental)) {
-    pendingPrimaryLangOverride = active.value.primaryLang ?? 'zh';
-    pendingSecondaryLangOverride = next;
-    void refreshVocalPartsForDictionary('切换轨道语言二', {
-      targetParts: [active.value],
-      languageChanged: true,
-      onCommit: () => {
-        active.value.secondaryLang = next;
-      },
-    });
-    return;
-  }
-  editArranger('切换轨道语言二', () => {
-    active.value.secondaryLang = next;
+  const currentDict = activeDictionaryId.value;
+  void refreshVocalPartsForDictionary('切换轨道语言二', {
+    prevStandard: currentDict,
+    nextStandard: currentDict,
+    targetParts: [active.value],
+    languageChanged: true,
+    nextPrimaryLang: active.value.primaryLang ?? 'zh',
+    nextSecondaryLang: next,
+    onCommit: () => {
+      active.value.secondaryLang = next;
+    },
   });
 }
 
@@ -2155,9 +2392,10 @@ async function refreshBatchFillPreview() {
   }
   batchFillBusy.value = true;
   try {
+    const batchDictId = dictionaryIdForTrackLanguage(batchFillPrimaryLang.value, activeDictionaryId.value);
     const slots = await parseBatchLyricsSlots(
       batchFillText.value,
-      standard.value,
+      batchDictId,
       voice.value?.speaker ?? 'JD2',
       {
         primaryLang: batchFillPrimaryLang.value,
@@ -2173,7 +2411,7 @@ async function refreshBatchFillPreview() {
   }
 }
 
-watch([batchFillText, batchFillPrimaryLang, batchFillSecondaryLang, batchFillOpen, standard, dictionaryPrefs], () => {
+watch([batchFillText, batchFillPrimaryLang, batchFillSecondaryLang, batchFillOpen, activeDictionaryId, dictionaryPrefs], () => {
   if (batchFillOpen.value) void refreshBatchFillPreview();
 }, { deep: true });
 
@@ -2199,9 +2437,10 @@ function openBatchFill() {
 
 async function confirmBatchFill() {
   if (active.value.locked || !batchFillText.value.trim()) return;
+  const batchDictId = dictionaryIdForTrackLanguage(batchFillPrimaryLang.value, activeDictionaryId.value);
   const slots = await parseBatchLyricsSlots(
     batchFillText.value,
-    standard.value,
+    batchDictId,
     voice.value?.speaker ?? 'JD2',
     {
       primaryLang: batchFillPrimaryLang.value,
@@ -2218,11 +2457,12 @@ async function confirmBatchFill() {
   editArranger('批量填入歌词', () => {
     part.primaryLang = batchFillPrimaryLang.value;
     part.secondaryLang = batchFillSecondaryLang.value === batchFillPrimaryLang.value ? '' : batchFillSecondaryLang.value;
+    part.dictionaryId = batchDictId;
     part.events = applied.events;
     part.rows = applied.rows;
     part.lyrics = applied.lyrics;
     part.appliedLyrics = applied.lyrics;
-    part.appliedDictionaryKey = buildPartDictionaryKey(part, standard.value);
+    part.appliedDictionaryKey = buildPartDictionaryKey(part, batchDictId);
     part.trackKind = 'vocal';
     const fmt = formatEventsAsNotation(part.events, part.rows, tonic.value, bpm.value, notation.value, leadingSmp, part.beatMap);
     part.scoreEditor = fmt.full;
@@ -2300,7 +2540,7 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
     return;
   }
 
-  const readings = await analyzeLyrics(text, standard.value, voice.value?.speaker ?? 'JD2', true, {
+  const readings = await analyzeLyrics(text, effectivePartDictionaryId(part), voice.value?.speaker ?? 'JD2', true, {
     primaryLang: part.primaryLang,
     secondaryLang: part.secondaryLang,
     singing: true,
@@ -2977,7 +3217,9 @@ async function loadExample(exampleId: string = DEFAULT_ARRANGER_EXAMPLE.id) {
     const rawReadings = lyrics.trim()
       ? await analyzeLyrics(lyrics, exampleStandard, voice.value?.speaker ?? 'JD2', false)
       : [];
-    const readings = applyMandarinReadingOverrides(rawReadings, song.readingOverrides, exampleStandard);
+    const readings = isMandarinArrangerDictionary(exampleStandard)
+      ? applyMandarinReadingOverrides(rawReadings, song.readingOverrides, exampleStandard)
+      : rawReadings;
     if (!alive || request !== pronunciationRequest || active.value !== original || standard.value !== exampleStandard) return;
 
     const useExampleSettings = parts.value.every((p) => p.events.length === 0);
@@ -3183,18 +3425,19 @@ async function applyLyrics(): Promise<boolean> {
   }
   const id = ++pronunciationRequest;
   const lyrics = part.lyrics;
-  const dictKey = buildPartDictionaryKey(part, standard.value);
+  const partDictId = effectivePartDictionaryId(part);
+  const dictKey = buildPartDictionaryKey(part, partDictId);
   const refreshIpa = part.appliedDictionaryKey !== dictKey || lyrics === part.appliedLyrics;
   busyLyrics.value = true;
   try {
-    const rawReadings = await analyzeLyrics(lyrics, standard.value, voice.value?.speaker ?? 'JD2', true, {
+    const rawReadings = await analyzeLyrics(lyrics, partDictId, voice.value?.speaker ?? 'JD2', true, {
       primaryLang: part.primaryLang,
       secondaryLang: part.secondaryLang,
       singing: true,
       bpm: bpm.value,
     });
     if (id !== pronunciationRequest || part !== active.value || lyrics !== part.lyrics) return false;
-    const readings = applyExampleReadingOverridesIfMatched(part, lyrics, rawReadings, standard.value);
+    const readings = applyExampleReadingOverridesIfMatched(part, lyrics, rawReadings, partDictId);
     const oldVocal = part.rows.filter((row) => !row.instrumental);
     const merged = rebindLyrics(oldVocal, readings, {
       refreshIpa,
@@ -3333,7 +3576,7 @@ async function applyScore() {
     }
     if (probe.inlineLyrics?.length) {
       const joined = probe.inlineLyrics.join(probe.inlineLyrics.some((w) => /^[A-Za-z]/u.test(w)) ? ' ' : '');
-      const readings = await analyzeLyrics(joined, standard.value, voice.value?.speaker ?? 'JD2', true, {
+      const readings = await analyzeLyrics(joined, effectivePartDictionaryId(currentPart), voice.value?.speaker ?? 'JD2', true, {
         primaryLang: currentPart.primaryLang,
         secondaryLang: currentPart.secondaryLang,
         singing: true,
@@ -3487,7 +3730,7 @@ function closeVoicePopup() {
 
 function openPhonationPopup(rowId: string, anchor: HTMLElement) {
   const row = active.value.rows.find((item) => item.id === rowId);
-  if (!row || row.instrumental || row.breath) return;
+  if (!row || row.instrumental || row.breath || row.clClosure) return;
   voicePopupAnchor.value = undefined;
   if (activeRowId.value !== rowId) {
     selectRow(rowId, 0, false);
@@ -3749,14 +3992,29 @@ const playingLyricSpan = computed(() => lyricSpans.value?.get(playbackRowId.valu
 const playingScoreSpan = computed(() => scoreSpans.value?.get(playbackRowId.value ?? ''));
 
 const rangeNotes = computed(() => timing.value.notes.filter((note) => noteInRange(note, selectedRange.value)));
-const phonePlan = computed(() => (compilationIssue(true) ? undefined : compileActiveVoice(clipId.value, targetVoiceId.value).clip));
+const phonePlan = computed(() =>
+  compilationIssue(true, active.value, timing.value, { allowMissingIpa: true })
+    ? undefined
+    : compileActiveVoice(clipId.value, targetVoiceId.value, { allowMissingIpaPlaceholder: true }).clip,
+);
 const rollPhones = computed<RollPhone[]>(() => {
   const clip = phonePlan.value;
   if (!clip) return [];
-  return clip.syllable_order.flatMap((id, rowIndex) => {
+  return clip.syllable_order.flatMap<RollPhone>((id, rowIndex) => {
     const targetRow = compiledVocalRows.value[rowIndex];
     if (!targetRow) return [];
-    return clip.syllables[id].segments.map((phone, index, segments) => ({
+    const syl = clip.syllables[id];
+    if (!targetRow.breath && !targetRow.ipa.trim()) {
+      return [{
+        rowId: targetRow.id,
+        index: 0,
+        ipa: '待补',
+        missing: true,
+        startSmp: syl.start_smp,
+        endSmp: syl.end_smp,
+      }];
+    }
+    return syl.segments.map((phone, index, segments) => ({
       rowId: targetRow.id,
       index,
       ipa: phone.ipa,
@@ -3772,7 +4030,7 @@ function editPhoneBoundary(rowId: string, index: number, sample: number) {
   const rowIndex = compiledVocalRows.value.findIndex((row) => row.id === rowId);
   const row = compiledVocalRows.value[rowIndex];
   const syllable = clip?.syllables[clip.syllable_order[rowIndex]];
-  if (!row || !syllable?.segments[index] || index <= 0) return;
+  if (!row || !row.ipa.trim() || !syllable?.segments[index] || index <= 0) return;
   const { minSmp, maxSmp } = phoneBoundaryLimits(syllable.segments[index - 1], syllable.segments[index]);
   if (sample < minSmp || sample > maxSmp || sample === syllable.segments[index].start_smp) return;
   const ratio = (sample - syllable.start_smp) / (syllable.end_smp - syllable.start_smp);
@@ -3896,8 +4154,52 @@ function updateVoiceControl<T extends VoiceDraft | LyricRow, K extends keyof T>(
   if (targetObj[key] === value) return;
   editArranger(label, () => {
     targetObj[key] = value;
+    if (key === 'ipa' && typeof value === 'string' && 'unresolved' in targetObj && value.trim()) {
+      (targetObj as LyricRow).unresolved = undefined;
+      invalidatePartVoiceCache(active.value);
+    }
     mirrorPrimaryPartToProjectClip();
   });
+}
+
+const activeConsonantFloor = computed(() => normalizeConsonantFloorConfig(active.value.consonantFloor));
+
+function updateArrangerConsonantFloorMode(rawMode: string | number) {
+  const mode = String(rawMode);
+  if (!isConsonantFloorMode(mode)) return;
+  const cur = activeConsonantFloor.value;
+  if (cur.mode === mode) return;
+  const next: ConsonantFloorConfig = { ...cur, mode };
+  updateVoiceControl(active.value, 'consonantFloor', next, '切换送气音与擦音下限模式');
+}
+
+function updateArrangerConsonantFloorValue(event: Event) {
+  const element = event.target as HTMLInputElement;
+  const cur = activeConsonantFloor.value;
+  const value = element.valueAsNumber;
+  if (cur.mode === 'min_ms') {
+    const chk = validateConsonantFloorMs(value);
+    if (!chk.ok) {
+      element.value = String(cur.minMs);
+      store.pushToast(chk.error.hint, 'warning');
+      return;
+    }
+    const rounded = Math.round(chk.value);
+    if (cur.minMs === rounded) return;
+    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minMs: rounded }, '调整送气音与擦音最小时长');
+    return;
+  }
+  if (cur.mode === 'min_ratio') {
+    const chk = validateConsonantFloorRatioPct(value);
+    if (!chk.ok) {
+      element.value = String(cur.minRatioPct);
+      store.pushToast(chk.error.hint, 'warning');
+      return;
+    }
+    const rounded = Math.round(chk.value);
+    if (cur.minRatioPct === rounded) return;
+    updateVoiceControl(active.value, 'consonantFloor', { ...cur, minRatioPct: rounded }, '调整送气音与擦音最小比例');
+  }
 }
 
 function applyPitchStroke(points: F0PinPoint[]) {
@@ -3977,15 +4279,19 @@ function renderSignature(part = active.value) {
     part.flutter,
     part.shimmer,
     part.consonantLead,
+    part.consonantFloor,
     part.pitchPins,
     tonic.value,
     bpm.value,
-    standard.value,
+    effectivePartDictionaryId(part),
     useRecon,
     part.reconstructedRef?.label ?? '',
     part.reconstructedRef?.m27RowsPa.length ?? 0,
     activeUserLexiconBook.value.id,
-    part.rows.map((r) => lookupUserLexiconReading({ ...r, word: r.char }, standard.value)?.updatedAt),
+    part.rows.map((r) => {
+      const ctx = resolveRowLexiconContext({ language: r.language }, effectivePartDictionaryId(part));
+      return lookupUserLexiconReading({ ...r, word: r.char }, ctx.standard, ctx.bookId, ctx.bypassPrefGate)?.updatedAt;
+    }),
     dictionaryPrefs.value,
     store.project.value.voices[speaker],
     voiceRenderMode.value,
@@ -4039,14 +4345,24 @@ const synthF0Overlay = computed<{ points: SynthF0Point[]; kind: 'actual' | 'prev
   return { points, kind: 'preview' };
 });
 
-function compilationIssue(forVoice: boolean, part = active.value, timeline = timing.value): string | undefined {
+function compilationIssue(
+  forVoice: boolean,
+  part = active.value,
+  timeline = timing.value,
+  opts?: { allowMissingIpa?: boolean },
+): string | undefined {
   if (part.lyrics !== part.appliedLyrics) return '请先点击「解析歌词」';
   if (part === active.value && isScoreDirty.value) return '简谱有未应用的改动，请先点击「应用简谱」';
   if (!part.events.length) return '请先输入简谱、在卷帘画音符或导入 MIDI';
   if (forVoice) {
     const sung = timeline.notes.filter((note) => !note.instrumental);
     if (!sung.length) return '此轨未绑定歌词，请使用乐器试听';
-    if (voiceRowsFor(part).some((row) => !row.ipa.trim())) return '请为已配音符的歌词填写 IPA';
+    if (!opts?.allowMissingIpa) {
+      const missingSummary = collectMissingIpaSummary(voiceRowsFor(part));
+      if (missingSummary.occurrences.length > 0) {
+        return `还有 ${missingSummary.occurrences.length} 处缺少读音（${formatMissingCharsPreview(missingSummary.groups)}），请先补全 IPA`;
+      }
+    }
     if (sung.some((note, i) => i > 0 && (note.startSmp < sung[i - 1].endSmp || note.rowIndex < sung[i - 1].rowIndex))) {
       return '人声音符须按歌词顺序演唱，同时发声的音请保留为器乐或另建轨道';
     }
@@ -4055,6 +4371,209 @@ function compilationIssue(forVoice: boolean, part = active.value, timeline = tim
     }
   }
   return undefined;
+}
+
+const activeBoundRowIds = computed(() =>
+  new Set(active.value.events.map((e) => e.lyricId).filter((id): id is string => Boolean(id))),
+);
+const activeMissingSummary = computed(() => collectMissingIpaSummary(active.value.rows, activeBoundRowIds.value));
+
+const missingModalOpen = ref(false);
+const missingModalSelectedChar = ref('');
+const missingModalSelectedRowId = ref<string | null>(null);
+const missingHomophoneInput = ref('');
+const missingHomophoneLoading = ref(false);
+const missingHomophoneResult = ref<HomophoneLookupResult | null>(null);
+const missingIpaInput = ref('');
+const missingIpaFromHomophone = ref(false);
+const missingApplyAllSameChar = ref(true);
+const missingSaveToLexicon = ref(false);
+let missingHomophoneRequest = 0;
+let missingHomophoneTimer = 0;
+
+const selectedMissingGroup = computed(() => {
+  const groups = activeMissingSummary.value.groups;
+  if (!groups.length) return undefined;
+  return groups.find((g) => g.char === missingModalSelectedChar.value) ?? groups[0];
+});
+
+const selectedMissingRow = computed(() => {
+  const group = selectedMissingGroup.value;
+  if (!group) return undefined;
+  const occ =
+    group.occurrences.find((o) => o.rowId === missingModalSelectedRowId.value)
+    ?? group.occurrences[0];
+  return occ ? active.value.rows.find((r) => r.id === occ.rowId) : undefined;
+});
+
+const missingModalPhonesPreview = computed(() => {
+  const clean = missingIpaInput.value.trim().replace(/^[\[［]|[\]］]$/gu, '').trim();
+  return clean ? splitIpaToPhonemes(clean) : [];
+});
+
+function locateAdjacentMissing(delta: 1 | -1) {
+  const list = activeMissingSummary.value.occurrences;
+  if (!list.length) return;
+  const curIdx = list.findIndex((o) => o.rowId === activeRowId.value);
+  const nextIdx =
+    curIdx < 0
+      ? (delta > 0 ? 0 : list.length - 1)
+      : (curIdx + delta + list.length) % list.length;
+  locateRow(list[nextIdx].rowId);
+}
+
+function selectMissingCharGroup(char: string, preferredRowId?: string) {
+  const group = activeMissingSummary.value.groups.find((g) => g.char === char) ?? activeMissingSummary.value.groups[0];
+  if (!group) {
+    missingModalSelectedChar.value = '';
+    missingModalSelectedRowId.value = null;
+    return;
+  }
+  missingModalSelectedChar.value = group.char;
+  const occ =
+    (preferredRowId ? group.occurrences.find((o) => o.rowId === preferredRowId) : undefined)
+    ?? group.occurrences[0];
+  missingModalSelectedRowId.value = occ?.rowId ?? null;
+  missingHomophoneInput.value = '';
+  missingHomophoneResult.value = null;
+  missingIpaInput.value = '';
+  missingIpaFromHomophone.value = false;
+  if (occ) locateRow(occ.rowId);
+}
+
+function openMissingIpaModal(part: VoiceDraft = active.value, targetRowId?: string) {
+  const switched = part !== active.value;
+  if (switched) selectPart(part);
+  const runOpen = () => {
+    const summary = activeMissingSummary.value;
+    if (!summary.occurrences.length) {
+      store.pushToast('当前轨所有歌词均已有读音 IPA', 'success', 1800);
+      return;
+    }
+    const target =
+      (targetRowId ? summary.occurrences.find((o) => o.rowId === targetRowId) : undefined)
+      ?? summary.boundOccurrences[0]
+      ?? summary.occurrences[0];
+    missingModalOpen.value = true;
+    selectMissingCharGroup(target.char, target.rowId);
+  };
+  if (switched) void nextTick(runOpen);
+  else runOpen();
+}
+
+function promptMissingIpaForPart(part: VoiceDraft): boolean {
+  const summary = collectMissingIpaSummary(voiceRowsFor(part));
+  if (!summary.occurrences.length) return false;
+  const first = summary.occurrences[0];
+  store.pushToast(
+    `「${part.name}」还有 ${summary.occurrences.length} 处缺少读音（${formatMissingCharsPreview(summary.groups)}），请先补全读音后再合成`,
+    'warning',
+    3600,
+  );
+  openMissingIpaModal(part, first.rowId);
+  return true;
+}
+
+async function runHomophoneLookup(rawInput = missingHomophoneInput.value) {
+  const reqId = ++missingHomophoneRequest;
+  const compact = rawInput.replace(/\s+/gu, '').trim();
+  if (!compact) {
+    missingHomophoneLoading.value = false;
+    missingHomophoneResult.value = null;
+    return;
+  }
+  missingHomophoneLoading.value = true;
+  try {
+    const res = await lookupHomophoneReadingsInDictionary(rawInput, activeDictionaryId.value, {
+      speaker: voice.value?.speaker ?? 'JD2',
+      primaryLang: active.value.primaryLang,
+      secondaryLang: active.value.secondaryLang,
+    });
+    if (!alive || reqId !== missingHomophoneRequest) return;
+    missingHomophoneResult.value = res;
+    if (res.ok && res.readings.length && (!missingIpaInput.value.trim() || missingIpaFromHomophone.value)) {
+      missingIpaInput.value = res.readings[0];
+      missingIpaFromHomophone.value = true;
+    }
+  } finally {
+    if (reqId === missingHomophoneRequest) missingHomophoneLoading.value = false;
+  }
+}
+
+watch(missingHomophoneInput, (val) => {
+  window.clearTimeout(missingHomophoneTimer);
+  if (!val.trim()) {
+    missingHomophoneRequest++;
+    missingHomophoneLoading.value = false;
+    missingHomophoneResult.value = null;
+    return;
+  }
+  missingHomophoneTimer = window.setTimeout(() => {
+    void runHomophoneLookup(val);
+  }, 120);
+});
+
+watch(missingIpaInput, (val) => {
+  const currentFirst = missingHomophoneResult.value?.readings[0];
+  if (!val.trim() || (currentFirst && val.trim() !== currentFirst)) {
+    missingIpaFromHomophone.value = false;
+  }
+});
+
+function pickHomophoneReading(ipa: string) {
+  missingIpaInput.value = ipa;
+  missingIpaFromHomophone.value = false;
+}
+
+function confirmMissingIpaFix() {
+  if (active.value.locked) {
+    store.pushToast('当前轨道已锁定，请先解锁后再编辑 IPA', 'warning');
+    return;
+  }
+  const row = selectedMissingRow.value;
+  if (!row) return;
+  const res = applyMissingIpaFix(active.value.rows, row.id, missingIpaInput.value, {
+    applyAllSameChar: missingApplyAllSameChar.value,
+  });
+  if (!res.ok) {
+    store.pushToast(res.error, 'warning');
+    return;
+  }
+  const updatedCount = res.updatedIds.length;
+  editArranger('补全缺字读音', () => {
+    active.value.rows = res.rows;
+    invalidatePartVoiceCache(active.value);
+    mirrorPrimaryPartToProjectClip();
+  });
+  if (missingSaveToLexicon.value) {
+    const savedRow = active.value.rows.find((r) => r.id === row.id);
+    if (savedRow) saveRowToUserLexicon(savedRow);
+  }
+  const remaining = activeMissingSummary.value.groups;
+  if (!remaining.length) {
+    missingModalOpen.value = false;
+    store.pushToast(
+      `已补全「${row.char}」[${res.ipa}]（共 ${updatedCount} 处），当前轨所有缺字读音已补齐`,
+      'success',
+      2800,
+    );
+    locateRow(row.id);
+  } else {
+    store.pushToast(
+      `已补全「${row.char}」[${res.ipa}]（${updatedCount} 处），还剩 ${activeMissingSummary.value.occurrences.length} 处`,
+      'success',
+      2200,
+    );
+    selectMissingCharGroup(remaining[0].char, remaining[0].occurrences[0]?.rowId);
+  }
+}
+
+function jumpToTableForSelectedMissing() {
+  const row = selectedMissingRow.value;
+  missingModalOpen.value = false;
+  if (row) {
+    void nextTick(() => locateRow(row.id, true));
+  }
 }
 
 function buildScoreMidi() {
@@ -4900,6 +5419,9 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
     return;
   }
   for (const track of tracks) {
+    if (track.voice && !compilationIssue(true, track.part, track.timeline, { allowMissingIpa: true })) {
+      if (promptMissingIpaForPart(track.part)) return;
+    }
     const issue = compilationIssue(track.voice, track.part, track.timeline);
     if (issue) {
       store.pushToast(`${track.part.name} · ${issue}`, 'warning');
@@ -5316,7 +5838,11 @@ async function renderVoice(
   }
   if (rendering.value && (!transport || (rendering.value !== 'audition' && rendering.value !== 'syllable'))) return;
   const hasVoice = vocalRows.value.length > 0;
-  const issue = compilationIssue(action !== 'send' || hasVoice);
+  const needsVoiceCheck = action !== 'send' || hasVoice;
+  if (needsVoiceCheck && !compilationIssue(true, active.value, timing.value, { allowMissingIpa: true })) {
+    if (promptMissingIpaForPart(active.value)) return;
+  }
+  const issue = compilationIssue(needsVoiceCheck);
   if (issue) {
     store.pushToast(issue, 'warning');
     return;
@@ -5598,6 +6124,7 @@ onBeforeUnmount(() => {
   pronunciationRequest++;
   stopInstrumentPreview();
   clearTimeout(noteGlowTimeout);
+  window.clearTimeout(missingHomophoneTimer);
   window.removeEventListener('vocalcut:project-imported', restoreImportedProject);
   window.removeEventListener('vocalcut:arranger-compiled', onExternalArrangerCompiled);
   window.removeEventListener('vocalcut:arranger-history', onArrangerHistory);
@@ -5611,8 +6138,8 @@ onBeforeUnmount(() => {
 <template>
   <section ref="arrangerPanel" class="arranger-panel">
     <!-- Top Command Bar: Transport | Synthesis Engine, IPA Pose & Timbre | Output Actions -->
-    <div class="arranger-toolbar" :inert="!parts.length">
-      <div class="toolbar-group toolbar-transport" data-tour="arranger-toolbar">
+    <div class="arranger-toolbar" data-tour="arranger-toolbar" :inert="!parts.length">
+      <div class="toolbar-group toolbar-transport">
         <button
           type="button"
           class="btn sm primary"
@@ -5936,7 +6463,7 @@ onBeforeUnmount(() => {
                 class="btn xs dict-trigger"
                 :class="{ active: dictMenuOpen }"
                 :aria-expanded="dictMenuOpen"
-                title="多语种词典设置与个人发音词典偏好"
+                :title="`当前词典：${dictionaryFullName}（点击切换任意词典与多语种偏好）`"
                 @click="toggleDictMenu"
               >
                 <IconSvg name="book" :size="12" />
@@ -5954,7 +6481,7 @@ onBeforeUnmount(() => {
           </div>
 
           <div class="track-lang-bar" role="group" aria-label="轨道歌词语种设置（最多选 2 种）">
-            <label class="track-lang-item" title="语言一优先用于消歧汉字（普通话/日语/粤语）及拉丁词（英语/日语罗马字/西语/粤拼）">
+            <label class="track-lang-item" title="语言一优先用于消歧汉字（普通话/古汉语拟音/粤语/日语）及拉丁词（英语/日语罗马字/西语/粤拼）">
               <span class="muted">语言一</span>
               <CustomSelect
                 :model-value="active.primaryLang ?? 'zh'"
@@ -5989,7 +6516,7 @@ onBeforeUnmount(() => {
             v-model="active.lyrics"
             :rows="3"
             :span="playingLyricSpan"
-            placeholder="输入歌词（可留空作纯器乐轨）。支持普通话、日语（假名/汉字/罗马字）、英语、粤语、西语及 [IPA]"
+            placeholder="输入歌词（可留空作纯器乐轨）。支持普通话、古汉语拟音、日语、英语、粤语、韩语、西语及 [IPA]"
             @apply="applyLyrics"
           />
           <small v-if="activeExampleCredit" class="muted credit-line">
@@ -6052,6 +6579,37 @@ onBeforeUnmount(() => {
               {{ vocalRows.length ? vocalRows.length + '/' + active.rows.length + ' 音节 · ' : '' }}{{ timing.notes.length }} 音符
             </span>
             <span v-if="isScoreDirty" class="dirty-tag">未应用</span>
+          </div>
+
+          <div
+            v-if="activeMissingSummary.occurrences.length > 0"
+            class="missing-ipa-bar"
+            role="status"
+            aria-label="缺少读音定位条"
+          >
+            <span class="missing-ipa-count">
+              缺读音 <b>{{ activeMissingSummary.occurrences.length }}</b> 处（{{ activeMissingSummary.groups.length }} 字）
+            </span>
+            <div class="missing-ipa-actions">
+              <button
+                type="button"
+                class="btn xs"
+                title="定位到上一处缺少读音的字（同时定位歌词表与钢琴卷帘）"
+                @click="locateAdjacentMissing(-1)"
+              >上一处</button>
+              <button
+                type="button"
+                class="btn xs"
+                title="定位到下一处缺少读音的字（同时定位歌词表与钢琴卷帘）"
+                @click="locateAdjacentMissing(1)"
+              >下一处</button>
+              <button
+                type="button"
+                class="btn xs primary"
+                title="打开缺字补音助手（支持同音字替换或直接输入 IPA）"
+                @click="openMissingIpaModal(active)"
+              >补音助手</button>
+            </div>
           </div>
 
           <!-- Per-Syllable Lyrics / IPA / Cell Score Table -->
@@ -6287,6 +6845,33 @@ onBeforeUnmount(() => {
                   />
                   <span>辅音抢拍</span>
                 </label>
+
+                <div
+                  class="consonant-floor-control"
+                  title="为所有送气音（带 ʰ/ʱ 的塞音、塞擦音等）和擦音设置最小时长（ms）或最小音节比例（%），默认关闭"
+                >
+                  <CustomSelect
+                    :model-value="activeConsonantFloor.mode"
+                    :options="CONSONANT_FLOOR_MODE_OPTIONS"
+                    aria-label="送气音与擦音下限模式"
+                    size="xs"
+                    class="consonant-floor-select"
+                    @update:model-value="updateArrangerConsonantFloorMode"
+                  />
+                  <template v-if="activeConsonantFloor.mode !== 'off'">
+                    <input
+                      :value="activeConsonantFloor.mode === 'min_ms' ? activeConsonantFloor.minMs : activeConsonantFloor.minRatioPct"
+                      type="number"
+                      :min="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
+                      :max="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
+                      :step="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
+                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? '送气音与擦音最小时长（毫秒）' : '送气音与擦音最小比例（百分比）'"
+                      class="inp consonant-floor-inp mono"
+                      @change="updateArrangerConsonantFloorValue"
+                    />
+                    <span class="consonant-floor-unit mono">{{ activeConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
+                  </template>
+                </div>
               </template>
 
               <button
@@ -6306,7 +6891,7 @@ onBeforeUnmount(() => {
             :class="{ active: rollMoreOpen }"
             :aria-expanded="rollMoreOpen"
             aria-haspopup="dialog"
-            title="展开网格吸附、参考轨与辅音抢拍设置"
+            title="展开网格吸附、参考轨、辅音抢拍与送气擦音下限设置"
             @click="toggleRollMore"
           >
             <IconSvg name="sliders" :size="12" />
@@ -6393,6 +6978,33 @@ onBeforeUnmount(() => {
                 />
                 <span>辅音抢拍（阻音提前、元音踩拍）</span>
               </label>
+
+              <div class="roll-more-field">
+                <span>送气音与擦音下限</span>
+                <div class="roll-more-row">
+                  <CustomSelect
+                    :model-value="activeConsonantFloor.mode"
+                    :options="CONSONANT_FLOOR_MODE_OPTIONS"
+                    aria-label="送气音与擦音下限模式"
+                    size="xs"
+                    class="consonant-floor-select"
+                    @update:model-value="updateArrangerConsonantFloorMode"
+                  />
+                  <template v-if="activeConsonantFloor.mode !== 'off'">
+                    <input
+                      :value="activeConsonantFloor.mode === 'min_ms' ? activeConsonantFloor.minMs : activeConsonantFloor.minRatioPct"
+                      type="number"
+                      :min="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
+                      :max="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
+                      :step="activeConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
+                      :aria-label="activeConsonantFloor.mode === 'min_ms' ? '送气音与擦音最小时长（毫秒）' : '送气音与擦音最小比例（百分比）'"
+                      class="inp consonant-floor-inp mono"
+                      @change="updateArrangerConsonantFloorValue"
+                    />
+                    <span class="consonant-floor-unit mono">{{ activeConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
+                  </template>
+                </div>
+              </div>
             </template>
 
             <button
@@ -6580,11 +7192,12 @@ onBeforeUnmount(() => {
             const row = compiledVocalRows[idx];
             return {
               id,
-              rowId: row && !row.breath ? row.id : undefined,
+              rowId: row && !row.breath && !row.clClosure ? row.id : undefined,
               text: phonePlan!.syllables[id].text,
               start: phonePlan!.syllables[id].start_smp,
               end: phonePlan!.syllables[id].end_smp,
               phonationBadge: rowPhonationBadge(row),
+              missing: Boolean(row && !row.breath && !row.clClosure && !row.ipa.trim()),
             };
           })"
           :phones="active.hidden ? [] : rollPhones"
@@ -6598,6 +7211,7 @@ onBeforeUnmount(() => {
           @pitch="editPitch"
           @voice-controls="openVoicePopup"
           @phonation-controls="openPhonationPopup"
+          @missing-ipa="openMissingIpaModal(active, $event)"
           @transpose="transposeRange"
           @duration="resizeNote"
           @draw-pitch="applyPitchStroke"
@@ -6953,8 +7567,17 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <label class="dict-field">
-          <span>汉字 / 方言词典</span>
-          <CustomSelect :model-value="standard" :options="standardOptions" size="sm" @update:model-value="onStandardChange" />
+          <span>当前轨词典（可选任意词典）</span>
+          <CustomSelect
+            :model-value="activeDictionaryId"
+            :options="arrangerDictionaryOptions"
+            :min-menu-width="296"
+            size="sm"
+            searchable
+            search-placeholder="搜索词典、方言或 nulll / PBOC..."
+            aria-label="当前轨词典"
+            @update:model-value="onStandardChange"
+          />
         </label>
         <label class="dict-check">
           <input
@@ -6967,40 +7590,88 @@ onBeforeUnmount(() => {
         <label class="dict-field">
           <span>英语 CMUdict（多音节词自动对位）</span>
           <CustomSelect
-            :model-value="dictionaryPrefs.enMode"
+            :model-value="enDictionarySelectValue"
             class="dict-select"
             size="sm"
             aria-label="英语发音词典"
-            :options="[
-              { value: 'cmudict-personal', label: 'CMUdict + 个人词典优先' },
-              { value: 'cmudict-only', label: '仅 CMUdict 标准词典' },
-            ]"
-            @update:model-value="onDictionaryPrefChange({ enMode: $event as 'cmudict-personal' | 'cmudict-only' })"
+            :options="enDictionaryOptions"
+            @update:model-value="onEnDictionaryChange(String($event))"
           />
         </label>
         <label class="dict-field">
-          <span>日语假名词典</span>
+          <span>日语假名 / MFA 词典</span>
           <CustomSelect
-            :model-value="dictionaryPrefs.jaMode"
+            :model-value="jaDictionarySelectValue"
             class="dict-select"
             size="sm"
-            aria-label="日语假名词典"
-            :options="[
-              { value: 'standard-personal', label: '标准假名 + 个人词典优先' },
-              { value: 'standard-only', label: '仅标准假名词典' },
-            ]"
-            @update:model-value="onDictionaryPrefChange({ jaMode: $event as 'standard-personal' | 'standard-only' })"
+            aria-label="日语发音词典"
+            :options="jaDictionaryOptions"
+            @update:model-value="onJaDictionaryChange(String($event))"
           />
         </label>
         <label class="dict-field">
-          <span>当前个人词典本（{{ activeUserEntryCount }} 词条）</span>
+          <span class="dict-field-head">
+            <span>古汉语拟音（上古至近代）</span>
+            <button
+              v-if="activeDictionaryId !== routedLanguageDictionaryId('ltc')"
+              type="button"
+              class="btn xs"
+              @click="onStandardChange(routedLanguageDictionaryId('ltc'))"
+            >套用到当前轨</button>
+          </span>
+          <CustomSelect
+            :model-value="routedLanguageDictionaryId('ltc')"
+            class="dict-select"
+            size="sm"
+            searchable
+            search-placeholder="搜索上古/中古拟音（如 nulll）..."
+            aria-label="古汉语拟音词典"
+            :options="[
+              ...HISTORICAL_CHINESE_SCHEMES.filter((s) => !isDictionarySuperseded(s.dictId)).map((s) => ({ value: s.dictId, label: s.name, keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}` })),
+              ...userLexiconBooks.map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+            ]"
+            @update:model-value="onLtcDictionaryPrefChange(String($event))"
+          />
+        </label>
+        <label class="dict-field">
+          <span class="dict-field-head">
+            <span>方言词典（内置与自定义方言）</span>
+            <button
+              v-if="activeDictionaryId !== selectedDialectDictionaryId"
+              type="button"
+              class="btn xs"
+              @click="onStandardChange(selectedDialectDictionaryId)"
+            >套用到当前轨</button>
+          </span>
+          <CustomSelect
+            :model-value="selectedDialectDictionaryId"
+            class="dict-select"
+            :min-menu-width="296"
+            size="sm"
+            searchable
+            search-placeholder="搜索方言词典..."
+            aria-label="方言词典"
+            :options="arrangerDialectOptions"
+            @update:model-value="onDialectDictionaryPrefChange(String($event))"
+          />
+        </label>
+        <label class="dict-field">
+          <span class="dict-field-head">
+            <span>当前个人词典本（{{ activeUserEntryCount }} 词条）</span>
+            <button
+              v-if="activeDictionaryId !== activeUserLexiconBook.id"
+              type="button"
+              class="btn xs"
+              @click="onStandardChange(activeUserLexiconBook.id)"
+            >套用到当前轨</button>
+          </span>
           <CustomSelect
             :model-value="activeUserLexiconBook.id"
             class="dict-select"
             size="sm"
             aria-label="当前个人词典本"
-            :options="userLexiconBooks.map((book) => ({ value: book.id, label: `${book.name} (${Object.keys(book.entries).length})` }))"
-            @update:model-value="onDictionaryPrefChange({ activeBookId: String($event) })"
+            :options="userLexiconBooks.map((book) => ({ value: book.id, label: `${book.name} (${userLexiconBookEntryCount(book)})` }))"
+            @update:model-value="onActiveBookPrefChange(String($event))"
           />
         </label>
       </div>
@@ -7263,6 +7934,159 @@ onBeforeUnmount(() => {
             >
               覆盖填入歌词 ({{ Math.min(batchFillPreview.length, Math.max(0, batchFillOrderedEvents.length - batchFillStartIndex)) }})
             </button>
+          </div>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Teleported Missing IPA Lookup & Homophone Fix Assistant Modal -->
+    <Teleport to="body">
+      <div
+        v-if="missingModalOpen"
+        class="export-modal-mask"
+        role="dialog"
+        aria-modal="true"
+        aria-label="缺字补音助手"
+        @click.self="missingModalOpen = false"
+      >
+        <div class="export-modal-card missing-ipa-modal-card">
+          <div class="midi-modal-head">
+            <div>
+              <h3>缺字补音助手</h3>
+              <p class="muted">
+                当前词典：{{ dictionaryFullName }} · 待补 {{ activeMissingSummary.occurrences.length }} 处（{{ activeMissingSummary.groups.length }} 个字）
+              </p>
+            </div>
+            <button type="button" class="btn xs icon-only" aria-label="关闭缺字补音助手" @click="missingModalOpen = false">
+              <IconSvg name="close" :size="13" />
+            </button>
+          </div>
+
+          <div class="missing-char-chips" role="list" aria-label="待补音字符列表">
+            <button
+              v-for="group in activeMissingSummary.groups"
+              :key="group.char"
+              type="button"
+              class="btn xs missing-char-chip"
+              :class="{ active: selectedMissingGroup?.char === group.char }"
+              @click="selectMissingCharGroup(group.char)"
+            >
+              <span>{{ group.char }}</span>
+              <span v-if="group.count > 1" class="mono muted">×{{ group.count }}</span>
+            </button>
+          </div>
+
+          <div v-if="selectedMissingGroup && selectedMissingRow" class="missing-ipa-body">
+            <div class="missing-target-head">
+              <div class="missing-target-title">
+                <strong class="missing-target-char">{{ selectedMissingGroup.char }}</strong>
+                <span class="muted mono">共 {{ selectedMissingGroup.count }} 处 · 已定位第 {{ selectedMissingGroup.occurrences.find((o) => o.rowId === selectedMissingRow?.id)?.ordinal ?? 1 }} 音节</span>
+              </div>
+              <div class="missing-target-actions">
+                <button
+                  type="button"
+                  class="btn xs"
+                  title="在左侧歌词表与上方钢琴卷帘定位该字"
+                  @click="locateRow(selectedMissingRow.id)"
+                >定位</button>
+                <button
+                  type="button"
+                  class="btn xs"
+                  title="关闭助手并直接在左侧歌词表输入 IPA"
+                  @click="jumpToTableForSelectedMissing"
+                >转到表格</button>
+              </div>
+            </div>
+
+            <div v-if="selectedMissingGroup.occurrences.length > 1" class="missing-occ-strip">
+              <button
+                v-for="(occ, idx) in selectedMissingGroup.occurrences.slice(0, 12)"
+                :key="occ.rowId"
+                type="button"
+                class="btn xs"
+                :class="{ active: selectedMissingRow.id === occ.rowId }"
+                @click="missingModalSelectedRowId = occ.rowId; locateRow(occ.rowId)"
+              >第 {{ occ.ordinal }} 音节 (#{{ idx + 1 }})</button>
+            </div>
+
+            <div class="missing-method-grid">
+              <label class="dict-field">
+                <span>方式一：输入同音字从当前词典借音（保留原字「{{ selectedMissingGroup.char }}」）</span>
+                <div class="missing-input-row">
+                  <input
+                    v-model="missingHomophoneInput"
+                    type="text"
+                    class="inp missing-homophone-inp"
+                    aria-label="输入同音字查音"
+                    placeholder="如输入同音常见字（例如：寻）"
+                    @keydown.enter.prevent="void runHomophoneLookup(missingHomophoneInput)"
+                  />
+                  <button
+                    type="button"
+                    class="btn sm"
+                    :disabled="!missingHomophoneInput.trim() || missingHomophoneLoading"
+                    @click="void runHomophoneLookup(missingHomophoneInput)"
+                  >{{ missingHomophoneLoading ? '查询中…' : '查同音字' }}</button>
+                </div>
+              </label>
+
+              <div v-if="missingHomophoneResult" class="missing-homophone-feedback">
+                <div v-if="missingHomophoneResult.ok" class="missing-candidate-chips">
+                  <span class="muted">「{{ missingHomophoneResult.queryChar }}」读音候选：</span>
+                  <button
+                    v-for="cand in missingHomophoneResult.readings"
+                    :key="cand"
+                    type="button"
+                    class="btn xs ipa"
+                    :class="{ active: missingIpaInput.trim() === cand }"
+                    translate="no"
+                    @click="pickHomophoneReading(cand)"
+                  >[{{ cand }}]</button>
+                </div>
+                <p v-else class="missing-homophone-miss">{{ missingHomophoneResult.message }}</p>
+              </div>
+
+              <label class="dict-field">
+                <span>方式二：直接输入或微调国际音标（IPA，可含五度调号）</span>
+                <input
+                  v-model="missingIpaInput"
+                  type="text"
+                  class="inp ipa"
+                  translate="no"
+                  aria-label="直接输入补全 IPA"
+                  placeholder="例如：ɕin˨˧"
+                  @keydown.enter.prevent="confirmMissingIpaFix"
+                />
+              </label>
+
+              <p class="missing-phones-preview muted">
+                <template v-if="missingModalPhonesPreview.length">
+                  音素拆解：<span class="ipa" translate="no">{{ missingModalPhonesPreview.join(' · ') }}</span>
+                </template>
+                <template v-else>输入有效 IPA 后将自动拆解音素（输入同音字有候选时会自动带入首位读音）</template>
+              </p>
+
+              <div class="missing-options-row">
+                <label class="dict-check">
+                  <input v-model="missingApplyAllSameChar" type="checkbox" />
+                  <span>同时应用到本轨全部同名空字（{{ selectedMissingGroup.count }} 处）</span>
+                </label>
+                <label class="dict-check">
+                  <input v-model="missingSaveToLexicon" type="checkbox" />
+                  <span>同时存入个人词典以便后续复用</span>
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <div class="midi-modal-foot">
+            <button type="button" class="btn sm" @click="missingModalOpen = false">稍后处理</button>
+            <button
+              type="button"
+              class="btn sm primary"
+              :disabled="!missingModalPhonesPreview.length || !selectedMissingRow || active.locked"
+              @click="confirmMissingIpaFix"
+            >确认补音{{ missingApplyAllSameChar && (selectedMissingGroup?.count ?? 0) > 1 ? `（应用 ${selectedMissingGroup?.count} 处）` : '' }}</button>
           </div>
         </div>
       </div>
@@ -7678,6 +8502,26 @@ onBeforeUnmount(() => {
   color: var(--warning);
   font-weight: 600;
 }
+.missing-ipa-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding: 4px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 48%, var(--border));
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--warning) 11%, var(--panel));
+  font-size: var(--fs-micro);
+}
+.missing-ipa-count {
+  color: var(--warning);
+}
+.missing-ipa-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
 
 /* Syllable Table: Independent Scrollable Viewport */
 .table-scroll {
@@ -7808,6 +8652,25 @@ onBeforeUnmount(() => {
 }
 .snap-select { width: 62px; flex: none; }
 .ref-part-select { width: 108px; min-width: 74px; flex: 0 1 108px; }
+.consonant-floor-control {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+}
+.consonant-floor-select { width: 112px; flex: none; }
+.consonant-floor-inp {
+  width: 48px;
+  height: var(--control-height-xs);
+  min-height: var(--control-height-xs);
+  padding: 0 5px;
+  font-size: var(--control-font-size-xs);
+}
+.consonant-floor-unit {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  flex: none;
+}
 .damping-slider-wrap {
   width: 136px;
   flex: none;
@@ -8157,7 +9020,9 @@ onBeforeUnmount(() => {
 .dict-popover {
   position: fixed;
   z-index: var(--z-popover);
-  width: min(332px, calc(100vw - 24px));
+  width: min(348px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
   padding: 10px 12px;
   display: grid;
   gap: 8px;
@@ -8181,6 +9046,12 @@ onBeforeUnmount(() => {
   gap: 4px;
   font-size: var(--fs-micro);
   color: var(--muted);
+}
+.dict-field-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
 }
 .dict-select {
   width: 100%;
@@ -8310,5 +9181,93 @@ onBeforeUnmount(() => {
   overflow-y: auto;
   border: 1px solid var(--border);
   border-radius: var(--r-ctrl);
+}
+.missing-ipa-modal-card {
+  width: min(580px, calc(100vw - 32px));
+  display: grid;
+  gap: 10px;
+}
+.missing-char-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  max-height: 92px;
+  overflow-y: auto;
+  padding: 6px;
+  border: 1px solid var(--border);
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--sidebar) 40%, var(--panel));
+}
+.missing-char-chip {
+  gap: 4px;
+}
+.missing-ipa-body {
+  display: grid;
+  gap: 8px;
+}
+.missing-target-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  border: 1px solid color-mix(in srgb, var(--warning) 42%, var(--border));
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+}
+.missing-target-title {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+.missing-target-char {
+  font-size: 1.25rem;
+  color: var(--text);
+}
+.missing-target-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+.missing-occ-strip {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.missing-method-grid {
+  display: grid;
+  gap: 8px;
+}
+.missing-input-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+.missing-homophone-feedback {
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--sidebar) 36%, var(--panel));
+  font-size: var(--control-font-size-sm);
+}
+.missing-candidate-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+.missing-homophone-miss {
+  margin: 0;
+  color: var(--warning);
+}
+.missing-phones-preview {
+  margin: 0;
+  font-size: var(--fs-micro);
+}
+.missing-options-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
 }
 </style>

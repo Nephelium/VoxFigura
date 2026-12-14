@@ -8,12 +8,12 @@ Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialec
 
 | Language / Mode | Capabilities | Backing Assets / Algorithms |
 | --- | --- | --- |
-| **Mandarin Chinese** | 10 transcription standards (incl. UntPhesoca broad/narrow), automatic erhua rules, tone sandhi, parenthetical Pinyin overrides | `state.ts`, `unt.ts`, `unt-rules.json`, `ipa-data.json`, `tones.ts`, `reading-repairs.ts` |
+| **Mandarin Chinese** | 4 IPA mapping standards + Hanyu Pinyin, automatic erhua rules, tone sandhi, parenthetical Pinyin overrides | `state.ts`, `unt.ts`, `unt-rules.json`, `ipa-data.json`, `reading-repairs.ts` |
 | **English** | Word-to-CMUdict Arpabet lookup, syllabic IPA conversion, stressed syllable split, phrase-end & linking checks | `text-readings.ts`, `text-prosody.ts`, `text-sandhi.ts`, `public/vocal-tract/assets/cmudict.dict` |
 | **Japanese** | Kana-to-mora narrow IPA (`ɯᵝ`, `t͡ɕ`, `ŋ`, geminates), Romaji conversion, sharded lexical kanji readings, **Tokyo高低音调 (High/Low pitch accent)** contour synthesis | `kana-readings.ts`, `romaji-readings.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, `ja-mfa-v3/*`, `ja-accent-v1/*` (16 shards, 408,422 entries, 2.34 MB) |
 | **Cantonese** | Simplified/Traditional character choices, longest-match polyphone word disambiguation (5→2 chars), Jyutping-to-narrow-IPA with tone contours & checked finals | `cantonese-dictionary.ts`, `multilang-g2p.ts`, `yue-jyutping-v1/{chars,words}.tsv.gz` (32,694 chars / 31,952 words) |
 | **Spanish** | Orthographic stress assignment, syllabification, lenition & narrow IPA transcription | `multilang-g2p.ts` (`spanishWordToNarrowIpaSyllables`, `reviewSpanishWord`) |
-| **Raw `[IPA]` & Pausing Grammar** | Mixed prose + bracketed/bare `[IPA]` tokenization, VoQS `{F ... F}` scope preservation, pause grammar (`0 ms` continuous space break, `80 ms` `/`, `180 ms` `,` / `\|`, `350 ms` `.` / `·` / `‖`) | `text-tokens.ts` (`mixedSpeechTokens`, `splitIpaSpanTokens`, `IPA_SPACE_PAUSE_MS`, `IPA_SLASH_PAUSE_MS`) |
+| **Raw `[IPA]` & Pausing Grammar** | Mixed prose + bracketed/bare `[IPA]` tokenization, VoQS `{F ... F}` scope preservation, IPA/extIPA pause grammar (`0 ms` `.` syllable break / space / `‿` linking, `80 ms` `(.)`, `180 ms` `\|` / `(..)` / `,`, `350 ms` `‖` / `(...)` / outside `.`, timed pauses `(0.5s)` / `(250ms)` / `(1.3 sec)` up to `5000 ms`) | `text-tokens.ts` (`mixedSpeechTokens`, `splitIpaSpanTokens`, `parseExtIpaPause`, `extractChunkOnlyPause`, `IPA_SPACE_PAUSE_MS`, `IPA_SHORT_PAUSE_MS`, `IPA_MEDIUM_PAUSE_MS`, `IPA_LONG_PAUSE_MS`) |
 | **Jianpu Numbered Score** | Universal keyboard Jianpu bridge re-exported for lyrics + notation sync | `numbered-score.ts` (`readNumberedScore`) |
 
 ---
@@ -22,7 +22,6 @@ Framework-independent grapheme-to-phoneme (G2P), narrow IPA tokenization, dialec
 
 - **Zero UI Coupling**: UI i18n and font helpers are abstracted behind `shims.ts`; dictionaries lazily load compressed `.tsv.gz` shards on demand.
 - **Subpath-Safe Asset URLs**: `cantonese-dictionary.ts`, `japanese-dictionary.ts`, `japanese-accent.ts`, and `text-readings.ts` resolve dictionary paths relative to `import.meta.env.BASE_URL` (supporting both `/` and `/voxfigura/app/` or `/VoxFigura/`), with `node:fs/promises` + `node:zlib` fallback under Node.js.
-- **Custom Lexicon Support**: `custom-tables.ts` (`CustomTableStore`) parses TSV/CSV user dictionaries with priority over built-in lexicons.
 
 ---
 

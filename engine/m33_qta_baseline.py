@@ -245,40 +245,6 @@ def compute_m33_qta_baseline_50hz(
     return np.clip(out200[1::4], -1.0, 1.0).astype(np.float32)
 
 
-def qta_filter_m33_50_to_200(
-    m33_50hz: np.ndarray,
-    *,
-    target_n200: Optional[int] = None,
-    tau_sec: np.ndarray = M33_ANIM_TAU_SEC,
-) -> np.ndarray:
-    """Physiological 3rd-order critically damped qTA upsampling from 50 Hz to 200 Hz (5 ms/step).
-
-    Eliminates piecewise-linear 50 Hz corner acceleration spikes in 2D/3D vocal tract animation
-    while preserving sub-20 ms stop closure/release dynamics via zero-lag anticipation.
-    """
-    arr = np.asarray(m33_50hz, dtype=np.float64)
-    n50, n_dims = arr.shape
-    n200 = int(target_n200) if target_n200 is not None else max(1, n50 * 4)
-    if n50 == 0:
-        return np.zeros((0, n_dims), dtype=np.float32)
-    if n50 == 1 or n200 <= 1:
-        return np.repeat(arr[:1], n200, axis=0).astype(np.float32)
-
-    t50 = (np.arange(n50, dtype=np.float64) + 0.5) * 0.02
-    t200 = (np.arange(n200, dtype=np.float64) + 0.5) * 0.005
-    dt = 0.005
-    out200 = np.empty((n200, n_dims), dtype=np.float64)
-    for d in range(n_dims):
-        tau = float(tau_sec[d]) if d < len(tau_sec) else 0.010
-        if tau <= 1e-4:
-            out200[:, d] = np.interp(t200, t50, arr[:, d])
-            continue
-        # Exact sub-frame zero-phase lead: continuous 3rd-order lag (3*tau) + ZOH half-step (0.5*dt)
-        col_shifted = np.interp(t200 + (3.0 * tau + 0.5 * dt), t50, arr[:, d])
-        out200[:, d] = qta_3rd_order_1d(col_shifted, dt, tau)
-    return out200.astype(np.float32)
-
-
 M27_ANIM_TAU_SEC = np.array(
     [
         *M33_ANIM_TAU_SEC[:17].tolist(),

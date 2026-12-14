@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
 import { parseTextGrid, type TextGridDocument } from '@vocalcut/core';
+import type { M27AlignmentLanguage } from '@vocalcut/model-adapters';
 import { alignRecording } from './recording-alignment';
+import { ALIGNMENT_LANG_OPTIONS, isPurePhoneLang, toTranscriptionLang } from './alignment-options';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { isDeepSeekApiBase } from '@/data/deepseek';
@@ -37,7 +39,8 @@ const emit = defineEmits<{
 }>();
 
 const store = useWorkbenchStore();
-const lang = ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto');
+const lang = ref<M27AlignmentLanguage>('auto');
+const isPurePhoneMode = computed(() => isPurePhoneLang(lang.value));
 const transcribing = ref(false);
 const aligning = ref(false);
 const statusMessage = ref('');
@@ -45,13 +48,7 @@ const statusFailed = ref(false);
 let asrAbort: AbortController | null = null;
 let alignGen = 0;
 
-const langOptions = [
-  { value: 'auto', label: '自动识别语种' },
-  { value: 'zh', label: '普通话' },
-  { value: 'en', label: '英语' },
-  { value: 'ja', label: '日语' },
-  { value: 'ko', label: '韩语' },
-];
+const langOptions = ALIGNMENT_LANG_OPTIONS;
 
 const deepSeekAsrKey = computed(() =>
   store.deepSeekAsrEnabled.value && isDeepSeekApiBase(store.aiToolsBaseUrl.value)
@@ -116,7 +113,7 @@ async function runTranscribe(mode: 'local' | 'cloud' = 'local') {
   statusFailed.value = false;
   statusMessage.value = mode === 'cloud' ? '正在通过 DeepSeek API 识别文本…' : '正在使用本地 SenseVoice-Small 识别文本…';
   try {
-    const result = await requestTranscription(file, lang.value, req.signal, {
+    const result = await requestTranscription(file, toTranscriptionLang(lang.value), req.signal, {
       mode,
       deepSeekKey: key,
       model: store.localWhisperModel.value,
@@ -138,17 +135,18 @@ async function runTranscribe(mode: 'local' | 'cloud' = 'local') {
 }
 
 async function runAlign() {
-  const text = props.modelValue.trim();
+  const purePhone = isPurePhoneMode.value;
+  const text = purePhone ? '' : props.modelValue.trim();
   if (alignDisabled.value || !props.primaryAudio?.file) return;
   const gen = ++alignGen;
   aligning.value = true;
   statusFailed.value = false;
   const computeDevice = props.device === 'cuda' ? 'cuda' : 'wasm-cpu';
-  const mode = text ? 'guided' : 'blind';
+  const mode = purePhone || !text ? 'blind' : 'guided';
 
   try {
     if (props.mode === 'preset') {
-      statusMessage.value = text ? '正在按原文对齐…' : '正在自动识别音素并对齐…';
+      statusMessage.value = purePhone ? '正在执行不限语种纯音素识别…' : text ? '正在按原文对齐…' : '正在自动识别音素并对齐…';
       const alignment = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
@@ -159,13 +157,19 @@ async function runAlign() {
       if (gen !== alignGen) return;
       const grid = parseGuidedAlignment(alignment.textgrid);
       emit('aligned-single', grid);
-      statusMessage.value = text
-        ? `已使用 ${alignment.model} 按原文对齐，音素边界已同步到曲线画布`
-        : `已使用 ${alignment.model} 自动识别音素边界，已同步到曲线画布`;
+      statusMessage.value = purePhone
+        ? `已使用 ${alignment.model} 完成不限语种纯音素识别，边界已同步到曲线画布`
+        : text
+          ? `已使用 ${alignment.model} 按原文对齐，音素边界已同步到曲线画布`
+          : `已使用 ${alignment.model} 自动识别音素边界，已同步到曲线画布`;
     } else {
       const fileB = props.secondaryAudio?.file;
       if (!fileB || !props.secondaryAudio) return;
-      statusMessage.value = text ? '正在按原文对齐说话人 A 与 B…' : '正在自动识别并对齐说话人 A 与 B 音素…';
+      statusMessage.value = purePhone
+        ? '正在执行 A & B 不限语种纯音素识别…'
+        : text
+          ? '正在按原文对齐说话人 A 与 B…'
+          : '正在自动识别并对齐说话人 A 与 B 音素…';
       const alignmentA = await alignRecording(props.primaryAudio.file, {
         filename: props.primaryAudio.name,
         text,
@@ -185,9 +189,11 @@ async function runAlign() {
       const gridA = parseGuidedAlignment(alignmentA.textgrid);
       const gridB = parseGuidedAlignment(alignmentB.textgrid);
       emit('aligned-dual', { a: gridA, b: gridB });
-      statusMessage.value = text
-        ? '已完成 A / B 双轨原文对齐，可直接按精确音素边界混合'
-        : '已完成 A / B 双轨自动音素识别对齐，可直接混合或进入弹窗微调';
+      statusMessage.value = purePhone
+        ? '已完成 A / B 双轨纯音素识别，可直接混合或进入弹窗微调'
+        : text
+          ? '已完成 A / B 双轨原文对齐，可直接按精确音素边界混合'
+          : '已完成 A / B 双轨自动音素识别对齐，可直接混合或进入弹窗微调';
     }
   } catch (err) {
     if (gen === alignGen) {
@@ -247,6 +253,7 @@ onBeforeUnmount(() => {
       <CustomSelect
         v-model="lang"
         size="xs"
+        :min-menu-width="160"
         aria-label="原文对齐语种"
         :options="langOptions"
         :disabled="disabled || aligning"
@@ -257,9 +264,11 @@ onBeforeUnmount(() => {
           {{
             aligning
               ? '对齐中…'
-              : modelValue.trim()
-                ? (mode === 'dual' ? '按原文对齐 A & B' : '按原文对齐')
-                : (mode === 'dual' ? '自动音素识别对齐 A & B' : '自动音素识别对齐')
+              : isPurePhoneMode
+                ? (mode === 'dual' ? '纯音素识别 A & B' : '纯音素识别')
+                : modelValue.trim()
+                  ? (mode === 'dual' ? '按原文对齐 A & B' : '按原文对齐')
+                  : (mode === 'dual' ? '自动音素识别对齐 A & B' : '自动音素识别对齐')
           }}
         </span>
       </button>

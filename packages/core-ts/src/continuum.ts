@@ -8,15 +8,20 @@
 
 import {
   SAMPLE_RATE_HZ,
-  assertInRange,
   fail,
   ok,
+  outOfRange,
   type GlottisM27Params,
   type PhonationRegime,
   type QtaTargetCandidate,
   type Result,
 } from './types';
-import { PHONATION_M27_ANCHORS, interpolateGlottis10D } from './phonation';
+import {
+  PHONATION_M27_ANCHORS,
+  PHONATION_REGIMES,
+  interpolateGlottis10D,
+  isPhonationRegime,
+} from './phonation';
 
 export type LandmarkRole =
   | 'closure_onset'
@@ -224,10 +229,32 @@ function interpolateParamsWithProtection(
  * Generate a full N x M 2D continuum grid with obstruent protection & manifest.
  */
 export function buildContinuum2D(spec: Continuum2DSpec): Result<ContinuumManifest> {
-  const sAChk = assertInRange('steps_a', spec.steps_a, 2, 51, 'steps');
-  if (!sAChk.ok) return sAChk;
-  const sBChk = assertInRange('steps_b', spec.steps_b, 1, 51, 'steps');
-  if (!sBChk.ok) return sBChk;
+  if (typeof spec.steps_a !== 'number' || !Number.isInteger(spec.steps_a) || spec.steps_a < 2 || spec.steps_a > 51) {
+    return outOfRange('steps_a', spec.steps_a, 2, 51, 'steps', 'steps_a 必须为 [2, 51] 范围内的整数');
+  }
+  if (typeof spec.steps_b !== 'number' || !Number.isInteger(spec.steps_b) || spec.steps_b < 1 || spec.steps_b > 51) {
+    return outOfRange('steps_b', spec.steps_b, 1, 51, 'steps', 'steps_b 必须为 [1, 51] 范围内的整数');
+  }
+  if (spec.dim2.kind === 'phonation') {
+    if (!isPhonationRegime(spec.dim2.regime_a)) {
+      return fail({
+        code: 'validation_error',
+        field: 'dim2.regime_a',
+        value: spec.dim2.regime_a,
+        allowed: [...PHONATION_REGIMES],
+        hint: `无效的发声态 regime_a: ${String(spec.dim2.regime_a)}`,
+      });
+    }
+    if (!isPhonationRegime(spec.dim2.regime_b)) {
+      return fail({
+        code: 'validation_error',
+        field: 'dim2.regime_b',
+        value: spec.dim2.regime_b,
+        allowed: [...PHONATION_REGIMES],
+        hint: `无效的发声态 regime_b: ${String(spec.dim2.regime_b)}`,
+      });
+    }
+  }
   if (spec.landmarks_a.length === 0 || spec.landmarks_b.length === 0) {
     return fail({ code: 'validation_error', field: 'landmarks', hint: '连续统两端必须包含标志点' });
   }

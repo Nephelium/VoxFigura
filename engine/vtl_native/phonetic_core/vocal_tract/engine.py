@@ -529,12 +529,13 @@ class Engine:
             tongue_blade_rib=float(self.geom.p4_blade_rib())
             tongue_surface_rib=float(self.geom.p8_surface_rib())
             tongue_side_ribs=[float(self.geom.p6_side_rib(k)) for k in range(3)]
+            tongue_floor_rib=self.geom.p6_floor_rib()
         freq,db,resonances=self._transfer_peaks(mag,full=True)
         nasal_coupled,antiformants=self._transfer_antiformants(
             freq,db,phase,float(nasal_port[1]),float(limited[self.names.index('TS3')]))
         keep=freq<=12000
         valid=(np.abs(upper)<100)&(np.abs(lower)<100)&(upper>=lower)
-        return {'params':p.tolist(),'section_count':self.section_count,'geometry_version':'m10/3','geometry_method':self.geometry_method,'tongue_floor_rib':self.geom.p6_floor_rib(),'tongue_side_ribs':tongue_side_ribs,'tongue_blade_rib':tongue_blade_rib,'tongue_surface_rib':tongue_surface_rib,'tongue_shape':shape,'lip_shape':lip,'uvula_contact_lift':uvula_contact_lift,'larynx_height':larynx_height,'manual_root':self.manual_root,'lip_width':float(lip_width),'limited':limited.tolist(),'meshes':meshes,'contours':contours,'airway_sections':airway_sections,
+        return {'params':p.tolist(),'section_count':self.section_count,'geometry_version':'m10/3','geometry_method':self.geometry_method,'tongue_floor_rib':tongue_floor_rib,'tongue_side_ribs':tongue_side_ribs,'tongue_blade_rib':tongue_blade_rib,'tongue_surface_rib':tongue_surface_rib,'tongue_shape':shape,'lip_shape':lip,'uvula_contact_lift':uvula_contact_lift,'larynx_height':larynx_height,'manual_root':self.manual_root,'lip_width':float(lip_width),'limited':limited.tolist(),'meshes':meshes,'contours':contours,'airway_sections':airway_sections,
             'nasal':{'lengths':nasal_lengths.round(5).tolist(),'areas':nasal_areas.round(5).tolist(),'port_position':float(nasal_port[0]),'port_area':float(nasal_port[1])},
             'centerline':center.round(5).tolist(),'raw_areas':areas.round(6).tolist(),
             'tube_areas':tube_api.round(6).tolist(),'tube_lengths':lengths.round(6).tolist(),

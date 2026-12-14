@@ -108,10 +108,34 @@ export function saveCurrentEntryToDictionary(params: {
   const dictInfo = findManagedDictionary(targetDictId);
   const isDialectTarget = dictInfo?.kind === 'dialect' || dictInfo?.kind === 'preset';
   const lang: LexiconLang = params.language ?? activeTarget?.language ?? detectWordLanguage(word);
-  const prosody = captureEntryProsodyState(project, clip, speaker, poseSetId, lang);
-  if (!prosody || !prosody.syllables.length) {
+  const rawProsody = captureEntryProsodyState(project, clip, speaker, poseSetId, lang);
+  if (!rawProsody || !rawProsody.syllables.length) {
     return { ok: false, error: '当前时间轴没有可保存的音节' };
   }
+  const appliedScale = activeTarget?.appliedRateScale;
+  const shouldUnscale =
+    typeof appliedScale === 'number' &&
+    Number.isFinite(appliedScale) &&
+    appliedScale > 0 &&
+    Math.abs(appliedScale - 1) > 1e-4;
+  const prosody: SavedEntryProsody = shouldUnscale
+    ? (() => {
+        const syllables = rawProsody.syllables.map((s) => ({
+          ...s,
+          durationMs: Math.max(55, Math.round(s.durationMs / appliedScale)),
+          pauseAfterMs: Math.max(0, Math.round((s.pauseAfterMs ?? 0) / appliedScale)),
+        }));
+        const totalDurationMs = Math.max(
+          55,
+          syllables.reduce((acc, s, idx) => acc + s.durationMs + (idx < syllables.length - 1 ? (s.pauseAfterMs ?? 0) : 0), 0),
+        );
+        return {
+          ...rawProsody,
+          totalDurationMs,
+          syllables,
+        };
+      })()
+    : rawProsody;
 
   const sep = !isDialectTarget && lang === 'en' ? '.' : ' ';
   const entryIpa = buildEntryIpaFromClip(clip, sep);
@@ -182,7 +206,7 @@ export function saveCurrentEntryToDictionary(params: {
   const singleSyl = prosody.syllables.length === 1 ? prosody.syllables[0] : undefined;
   const allPhones = singleSyl ? singleSyl.ipaPhones : prosody.syllables.flatMap((s) => s.ipaPhones);
   const preservedStandard =
-    lang === 'zh'
+    (lang === 'zh' || lang === 'ltc')
       ? activeTarget?.entry && activeTarget.sourceId === book.id && activeTarget.word === word
         ? activeTarget.entry.standard
         : params.standard

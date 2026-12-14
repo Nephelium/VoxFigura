@@ -64,7 +64,7 @@ export function voqsReadingChunks(parsed: VoqsParseResult) {
   return parsed.chunks.map(chunk => {
     offset += chunk.text.length;
     const rest = parsed.plainText.slice(offset);
-    const continuesSentence = !/^[\t\p{Zs}'’"”」』》)）]*(?:$|[.!?。！？…‖\r\n])/u.test(rest);
+    const continuesSentence = !/^[\t\p{Zs}'’"”」』》)）]*(?:$|[.!?。！？…‖\r\n]|[(（]\s*(?:\.{3}|…)\s*[)）])/u.test(rest);
     return { ...chunk, continuesSentence };
   });
 }

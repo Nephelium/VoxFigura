@@ -1348,6 +1348,10 @@ export async function encodeBrowserCardMp4(
       frame.close();
       while (encoder.encodeQueueSize > 8) {
         opts.signal?.throwIfAborted();
+        if (encError) throw encError;
+        if (encoder.state === 'closed') {
+          throw new Error('浏览器视频编码器已意外关闭。');
+        }
         await new Promise((resolve) => setTimeout(resolve, 6));
       }
     }

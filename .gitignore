@@ -142,6 +142,8 @@ GEMINI.md
 !/website/media/tour/swan-steps/
 /deliverables/
 /exports/
+/导出素材/
+/.baocut-out/
 /recordings/
 /captures/
 /papers/
@@ -154,6 +156,11 @@ GEMINI.md
 *.pptx
 *.xls
 *.xlsx
+BaxterSagart*.xlsx
+BaxterSagart*.xls
+BaxterSagart*.csv
+BaxterSagart*.tsv
+BaxterSagart*.pdf
 *.pages
 *.keynote
 *.psd

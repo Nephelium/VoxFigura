@@ -169,7 +169,7 @@ class OfflineTranscriberTest(unittest.TestCase):
         self.assert_error("audio_too_long", 400, _read_audio, wav(960001))
         self.assert_error("invalid_audio", 400, _read_audio, b"ffconcat version 1.0\nfile https://example.invalid/audio.mp3\n")
 
-    def test_stereo_uses_only_left_channel(self) -> None:
+    def test_stereo_downmixes_to_mono(self) -> None:
         t = np.arange(16000) / 16000.0
         left = (np.sin(2 * np.pi * 440 * t) * 16000).astype("<i2")
         right = (np.sin(2 * np.pi * 880 * t) * 16000).astype("<i2")
@@ -180,7 +180,8 @@ class OfflineTranscriberTest(unittest.TestCase):
             writer.writeframes(interleaved)
         decoded = _read_audio(stream.getvalue())
         self.assertEqual(decoded.shape, (16000,))
-        np.testing.assert_allclose(decoded, left.astype(np.float32) / 32768.0, atol=1e-4)
+        expected = 0.5 * (left.astype(np.float32) + right.astype(np.float32)) / 32768.0
+        np.testing.assert_allclose(decoded, expected, atol=1e-4)
 
 
 if __name__ == "__main__":

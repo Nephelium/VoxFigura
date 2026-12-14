@@ -24,43 +24,29 @@ OUTPUT = ROOT / "build" / "portable"
 DOWNLOADS = ROOT / "build" / "portable-inputs"
 ENGINE_FILES = """
 asr_features asr_install asr_models audio_transitions chunked_synthesis dense_channel dpdf_audio
-high_pitch_preview ipa_articulation ipa_glottis_movie ipa_library_bundle ipa_materials
+ipa_articulation ipa_glottis_movie ipa_library_bundle ipa_materials
 ipa_recording_edits ipa_reference_library ipa_reference_trajectory keyframe_lite m27_bridge
-m33_onnx_runtime m33_qta_baseline m33_voice_morph
+m33_onnx_runtime m33_qta_baseline m33_voice_morph mcpdict_bridge
 model_registry_runtime onnx_frontends onnx_guided_alignment onnx_inference prosody_bridge prosody_timeline realtime_m27 server
 speech_to_text swift_pitch trills validation voice_morph_bridge voqs_creak voqs_reference vowel_response
 """.split()
-MODEL_FILES = """
-models/manifest.json
-models/Vox2Tract-Lite/vox2tract_lite.onnx
-models/Vox2Align-Lite/vox2align_lite_v2.onnx
-models/Vox2Align-Lite/vox2align_m33_vocab.json
-models/IPA2Tract-Lite/ipa2tract_lite.onnx
-models/IPA2Tract-Lite/canonical_m33_poses_narrow.json
-models/IPA2Tract-Lite/ref_dynamic_m33_bank.json
-models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json
-models/IPA2Tract-Lite/tract2area_proxy.onnx
-models/Tract2Vox-Lite/tract2vox_lite.onnx
-models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json
-models/Vox2Spk-Lite/vox2spk_lite.onnx
-models/Text2Prosody-Lite/text2prosody_lite.onnx
-speakers/jingjing-lecture.spk.json
-speakers/jingjing.spk.json
-""".split()
-MODEL_FILE_OVERRIDES = {
-    "models/Vox2Tract-Lite/vox2tract_lite.onnx": ".cache/custom-models/m33_v1/vox2tract_m33_lite_fp16s.onnx",
-    "models/Vox2Align-Lite/vox2align_lite_v2.onnx": ".cache/custom-models/m33_v1/vox2align_m33_fp16s.onnx",
-    "models/Vox2Align-Lite/vox2align_m33_vocab.json": ".cache/custom-models/m33_v1/vox2align_m33_vocab.json",
-    "models/IPA2Tract-Lite/ipa2tract_lite.onnx": ".cache/custom-models/m33_v1/ipa2tract_m33_fp16s.onnx",
-    "models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": ".cache/custom-models/m33_v1/canonical_m33_poses_narrow.json",
-    "models/IPA2Tract-Lite/ref_dynamic_m33_bank.json": ".cache/custom-models/m33_v1/ref_dynamic_m33_bank.json",
-    "models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json": ".cache/custom-models/batch2_v4/canonical_ipa_poses_narrow.json",
-    "models/IPA2Tract-Lite/tract2area_proxy.onnx": ".cache/custom-models/m33_v1/tract2area_m33_fp16s.onnx",
-    "models/Tract2Vox-Lite/tract2vox_lite.onnx": ".cache/custom-models/m33_v1/tract2vox_m33_24k_fp16s.onnx",
-    "models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json": ".cache/custom-models/m33_v1/tract2vox_m33_24k_nsf_params.json",
-    "models/Vox2Spk-Lite/vox2spk_lite.onnx": ".cache/custom-models/m33_v1/vox2spk_v3_web_fp16s.onnx",
-    "models/Text2Prosody-Lite/text2prosody_lite.onnx": ".cache/custom-models/m33_v1/text2prosody_m33_fp16s.onnx",
-}
+MODEL_FILES = [
+    "models/manifest.json",
+    "models/Vox2Tract-Lite/vox2tract_lite.onnx",
+    "models/Vox2Align-Lite/vox2align_lite_v2.onnx",
+    "models/Vox2Align-Lite/vox2align_m33_vocab.json",
+    "models/IPA2Tract-Lite/ipa2tract_lite.onnx",
+    "models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
+    "models/IPA2Tract-Lite/ref_dynamic_m33_bank.json",
+    "models/IPA2Tract-Lite/tract2area_proxy.onnx",
+    "models/Tract2Vox-Lite/tract2vox_lite.onnx",
+    "models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json",
+    "models/Vox2Spk-Lite/vox2spk_lite.onnx",
+    "models/Text2Prosody-Lite/text2prosody_lite.onnx",
+    "speakers/default-male.spk.json",
+    "speakers/default-female.spk.json",
+    "speakers/jingjing-lecture.spk.json",
+]
 OFFICIAL_ONNX_SLOTS = frozenset({
     "engine/model_bundle/models/Vox2Tract-Lite/vox2tract_lite.onnx",
     "engine/model_bundle/models/Vox2Align-Lite/vox2align_lite_v2.onnx",
@@ -74,6 +60,7 @@ OFFICIAL_ONNX_SLOTS = frozenset({
 })
 ALLOWED_SERVER_FILES = frozenset({
     "server/card-encoding.mjs",
+    "server/explore-fetch.mjs",
     "server/hosted-quota.mjs",
     "server/portable.mjs",
     "server/portable-cache.mjs",
@@ -102,15 +89,15 @@ SDK_MODULES = {
     "ptb/packages/phonetic_core/src/phonetic_core/acoustic": "neural",
 }
 PRIVATE_PATH = re.compile(
-    r"(?:^|/)(?:\.env[^/]*|\.git|node_modules|__pycache__|"
+    r"(?:^|/)(?:\.env[^/]*|\.git|node_modules|__pycache__|ExternalLexicons|"
     r"\.zhihu-author-defaults\.local\.json|local-model-registry\.json|\.cache|"
-    r"direct_url\.json|TIMITDIC\.TXT|"
+    r"direct_url\.json|TIMITDIC\.TXT|BaxterSagart[^/]*\.(?:xlsx|xls|pdf|csv|tsv)|"
     r"faster_whisper(?:-[^/]*)?|ctranslate2(?:-[^/]*)?|av(?:\.libs|-[^/]*)?|"
     r"pyopenjtalk(?:-[^/]*)?|"
     r"huggingface_hub(?:-[^/]*)?|tokenizers(?:-[^/]*)?|"
     r"torch(?:-[^/]*)?|onnxruntime_gpu(?:-[^/]*)?|nvidia(?:-[^/]*)?|"
     r"triton(?:-[^/]*)?|whisper(?:-[^/]*)?)(?:/|$)"
-    r"|\.(?:pt|pth|ckpt|safetensors|bin|onnx_data|key|pfx|pdb|pyc|map)$"
+    r"|\.(?:pt|pth|ckpt|safetensors|bin|onnx_data|key|pfx|pdb|pyc|map|apk|db|sqlite|sqlite3)$"
     r"|(?:^|/)(?:c10|torch_cpu|DirectML|cu(?:da|dnn|blas|fft|rtc)[^/]*|"
     r"nvrtc[^/]*|onnxruntime_providers_(?:cuda|tensorrt))\.dll$",
     re.IGNORECASE,
@@ -333,11 +320,20 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
     ja_accent_manifest = ja_accent_dir / "manifest.json"
     if not ja_accent_manifest.is_file():
         raise RuntimeError(f"Missing Japanese pitch-accent dictionary manifest: {ja_accent_manifest}")
-    ja_manifest_data = json_file(ja_accent_manifest)
-    for fname, meta in ja_manifest_data.get("files", {}).items():
+    ja_accent_manifest_data = json_file(ja_accent_manifest)
+    for fname, meta in ja_accent_manifest_data.get("files", {}).items():
         shard_path = ja_accent_dir / fname
         if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
             raise RuntimeError(f"Missing or corrupted Japanese pitch-accent shard: {shard_path}")
+    ja_mfa_dir = stage / "public" / "vocal-tract" / "assets" / "ja-mfa-v3"
+    ja_mfa_manifest = ja_mfa_dir / "manifest.json"
+    if not ja_mfa_manifest.is_file():
+        raise RuntimeError(f"Missing Japanese MFA dictionary manifest: {ja_mfa_manifest}")
+    ja_mfa_data = json_file(ja_mfa_manifest)
+    for fname, meta in ja_mfa_data.get("files", {}).items():
+        shard_path = ja_mfa_dir / fname
+        if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
+            raise RuntimeError(f"Missing or corrupted Japanese MFA shard: {shard_path}")
     stage_file(stage, "licenses/NAIST-JDIC-COPYING.txt", ROOT / "public/licenses/naist-jdic.txt")
     yue_dir = stage / "public" / "vocal-tract" / "assets" / "yue-jyutping-v1"
     yue_manifest = yue_dir / "manifest.json"
@@ -360,6 +356,46 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
         if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
             raise RuntimeError(f"Missing or corrupted Korean MFA shard: {shard_path}")
     stage_file(stage, "licenses/KOREAN-MFA-CC-BY-4.0.txt", ROOT / "public/licenses/korean-mfa-cc-by-4.0.txt")
+    ltc_dir = stage / "public" / "vocal-tract" / "assets" / "mc-qieyun-v1"
+    ltc_manifest = ltc_dir / "manifest.json"
+    if not ltc_manifest.is_file():
+        raise RuntimeError(f"Missing Middle Chinese Qieyun dictionary manifest: {ltc_manifest}")
+    ltc_manifest_data = json_file(ltc_manifest)
+    for fname, meta in ltc_manifest_data.get("files", {}).items():
+        shard_path = ltc_dir / fname
+        if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
+            raise RuntimeError(f"Missing or corrupted Middle Chinese Qieyun shard: {shard_path}")
+    stage_file(stage, "licenses/NK2028-TSHET-UINH-MIT.txt", ROOT / "public/licenses/nk2028-tshet-uinh-mit.txt")
+    stage_file(stage, "licenses/NK2028-CC0-1.0.txt", ROOT / "public/licenses/nk2028-cc0-1.0.txt")
+    stage_file(stage, "licenses/OPENCC-DATA-APACHE-2.0.txt", ROOT / "public/licenses/opencc-data-apache-2.0.txt")
+    stage_file(stage, "licenses/PBOC-CC-BY-4.0.txt", ROOT / "public/licenses/pboc-cc-by-4.0.txt")
+    stage_file(stage, "licenses/SCHUESSLER-CLDF-CC-BY-4.0.txt", ROOT / "public/licenses/schuessler-cldf-cc-by-4.0.txt")
+    stage_file(stage, "licenses/SHUOWEN-APACHE-2.0.txt", ROOT / "public/licenses/shuowen-apache-2.0.txt")
+    stage_file(stage, "licenses/SAGARTST-CC-BY-4.0.txt", ROOT / "public/licenses/sagartst-cc-by-4.0.txt")
+    dia_dir = stage / "public" / "vocal-tract" / "assets" / "sinitic-dialects-v1"
+    dia_manifest = dia_dir / "manifest.json"
+    if not dia_manifest.is_file():
+        raise RuntimeError(f"Missing Sinitic dialects manifest: {dia_manifest}")
+    dia_manifest_data = json_file(dia_manifest)
+    for fname, meta in dia_manifest_data.get("files", {}).items():
+        shard_path = dia_dir / fname
+        if not shard_path.is_file() or sha256(shard_path) != meta.get("sha256"):
+            raise RuntimeError(f"Missing or corrupted Sinitic dialect shard: {shard_path}")
+        lic_rel = str(meta.get("licenseFile") or "").strip()
+        if lic_rel and not (ROOT / lic_rel).is_file():
+            raise RuntimeError(f"Missing Sinitic dialect license file: {ROOT / lic_rel}")
+    stage_file(stage, "licenses/CHHOETAIGI-ITAIGI-CC0-1.0.txt", ROOT / "public/licenses/chhoetaigi-itaigi-cc0-1.0.txt")
+    stage_file(stage, "licenses/CC-BY-SA-4.0.txt", ROOT / "public/licenses/cc-by-sa-4.0.txt")
+    stage_file(stage, "licenses/NANNING-DIALECT-MANUAL-MIT.txt", ROOT / "public/licenses/nanning-dialect-manual-mit.txt")
+    stage_file(stage, "licenses/BEIDASINITIC-CC-BY-4.0.txt", ROOT / "public/licenses/beidasinitic-cc-by-4.0.txt")
+    stage_file(stage, "licenses/IONKAON-DICTIONARY-CC-BY-4.0.txt", ROOT / "public/licenses/ionkaon-dictionary-cc-by-4.0.txt")
+    stage_file(stage, "licenses/CIKLINBEKIN-MIT.txt", ROOT / "public/licenses/ciklinbekin-mit.txt")
+    stage_file(stage, "licenses/WIKIPRON-APACHE-2.0.txt", ROOT / "public/licenses/wikipron-apache-2.0.txt")
+    stage_file(stage, "licenses/SHUPIN-GPL-3.0.txt", ROOT / "public/licenses/shupin-gpl-3.0.txt")
+    stage_file(stage, "licenses/BEIDAZIHUI-CC-BY-4.0.txt", ROOT / "public/licenses/beidazihui-cc-by-4.0.txt")
+    stage_file(stage, "licenses/LIUSINITIC-CC-BY-4.0.txt", ROOT / "public/licenses/liusinitic-cc-by-4.0.txt")
+    stage_file(stage, "licenses/SINITIC-DIALECTS-ATTRIBUTION.txt", ROOT / "public/licenses/sinitic-dialects-attribution.txt")
+    stage_file(stage, "licenses/PDFJS-APACHE-2.0.txt", ROOT / "public/licenses/pdfjs-apache-2.0.txt")
     for name in server_files(edition):
         stage_file(stage, name)
     if edition == "hackathon":
@@ -372,11 +408,14 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
     stage_tree(stage, "engine/vtl_native", ROOT / "engine/vtl_native",
                lambda path, name: path.suffix in {".py", ".json", ".dll", ".speaker"})
     for name in MODEL_FILES:
-        override = MODEL_FILE_OVERRIDES.get(name)
-        stage_file(stage, f"engine/model_bundle/{name}", (ROOT / override) if override else None)
+        stage_file(stage, f"engine/model_bundle/{name}")
     for directory, models in SDK_MODULES.items():
         for name in models.split():
-            stage_file(stage, f"engine/model_bundle/{directory}/{name}.py")
+            rel_mod = f"engine/model_bundle/{directory}/{name}.py"
+            mod_text = (ROOT / rel_mod).read_text(encoding="utf-8", errors="ignore")
+            if LOCAL_PATH_LEAK_RE.search(mod_text):
+                raise RuntimeError(f"Local absolute path leak detected in SDK module: {rel_mod}")
+            stage_file(stage, rel_mod)
     for name in ("canonical_ipa_poses.json", "jd2_starter_fallback_poses.json"):
         stage_file(stage, f"engine/model_bundle/packages/kf_ipa_synth/assets/{name}")
     for name in ("mandarin_mfa.dict", "mandarin_china_mfa.dict", "mandarin_beijing_ipa.json"):

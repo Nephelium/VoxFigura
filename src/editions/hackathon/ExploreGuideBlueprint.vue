@@ -308,7 +308,7 @@ function isHot(id: string) {
 
           <span class="btn xs bp-compact bp-full-w">
             <IconSvg name="download" :size="9" />
-            定制并导出知乎发音卡 · 1:1
+            定制并导出发音卡 · 1:1
           </span>
         </div>
 

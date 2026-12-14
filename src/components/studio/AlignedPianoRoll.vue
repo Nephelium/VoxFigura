@@ -50,6 +50,7 @@ export interface RollPhone {
   startSmp: number;
   endSmp: number;
   boundary?: { minSmp: number; maxSmp: number };
+  missing?: boolean;
 }
 
 export interface SynthF0Point {
@@ -70,7 +71,7 @@ const props = withDefaults(defineProps<{
   beatMap?: BeatChange[];
   meters?: MeterChange[];
   originSmp?: number;
-  lyricTimes?: { id: string; rowId?: string; text: string; start: number; end: number; phonationBadge?: string }[];
+  lyricTimes?: { id: string; rowId?: string; text: string; start: number; end: number; phonationBadge?: string; missing?: boolean }[];
   pitchReference?: readonly { t_smp: number; f0_hz: number }[];
   referenceOrigin?: number;
   synthF0Points?: readonly SynthF0Point[];
@@ -128,6 +129,7 @@ const emit = defineEmits<{
   drawPitch: [points: F0PinPoint[]];
   erasePitch: [startSmp: number, endSmp: number];
   cursor: [sample: number];
+  missingIpa: [rowId: string];
   range: [startSmp: number, endSmp: number];
   clearRange: [];
   phoneBoundary: [rowId: string, index: number, sample: number];
@@ -1306,10 +1308,12 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             v-for="word in visibleLyricTimes"
             :key="word.id"
             class="phone-span sung-word-span"
-            :class="{ 'is-clickable': Boolean(word.rowId), 'has-phonation': Boolean(word.phonationBadge) }"
+            :class="{ 'is-clickable': Boolean(word.rowId), 'has-phonation': Boolean(word.phonationBadge), 'is-missing': Boolean(word.missing) }"
             :style="{ left: x(word.start) + 'px', width: Math.max(1, x(word.end - word.start)) + 'px' }"
-            :title="word.rowId ? `演唱字界 · ${word.text} · 点击微调发声态` : `演唱字界 · ${word.text}`"
-            @click.stop="word.rowId && emit('phonationControls', word.rowId, $event.currentTarget as HTMLElement)"
+            :title="word.missing
+              ? `「${word.text}」缺少读音 · 点击打开补音助手`
+              : (word.rowId ? `演唱字界 · ${word.text} · 点击微调发声态` : `演唱字界 · ${word.text}`)"
+            @click.stop="word.rowId && (word.missing ? emit('missingIpa', word.rowId) : emit('phonationControls', word.rowId, $event.currentTarget as HTMLElement))"
           >
             <span class="sung-word-text">{{ word.text }}</span>
             <span v-if="word.phonationBadge" class="phonation-badge" translate="no">{{ word.phonationBadge }}</span>
@@ -1320,11 +1324,14 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             v-for="phone in visiblePhones"
             :key="phone.rowId + ':' + phone.index"
             class="phone-span ipa editable-phone"
+            :class="{ 'is-missing': Boolean(phone.missing) }"
             :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
-            :title="locked ? phone.ipa : `${phone.ipa} · 单击微调发声态 · 双击修改音素`"
+            :title="phone.missing
+              ? '缺少读音 · 点击打开补音助手（同音字替换或直接输入 IPA）'
+              : (locked ? phone.ipa : `${phone.ipa} · 单击微调发声态 · 双击修改音素`)"
             translate="no"
-            @click.stop="emit('phonationControls', phone.rowId, $event.currentTarget as HTMLElement)"
-            @dblclick.stop.prevent="beginPhoneEdit(phone)"
+            @click.stop="phone.missing ? emit('missingIpa', phone.rowId) : emit('phonationControls', phone.rowId, $event.currentTarget as HTMLElement)"
+            @dblclick.stop.prevent="phone.missing ? emit('missingIpa', phone.rowId) : beginPhoneEdit(phone)"
           >{{ phone.ipa }}</div>
           <input
             v-if="phoneEdit"
@@ -1732,6 +1739,20 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 .sung-word-span.has-phonation {
   border-color: color-mix(in srgb, var(--violet) 64%, var(--border));
   background: color-mix(in srgb, var(--violet) 16%, var(--panel));
+}
+.sung-word-span.is-missing,
+.phone-span.is-missing {
+  border-color: var(--warning);
+  border-style: dashed;
+  background: color-mix(in srgb, var(--warning) 18%, var(--panel));
+  color: var(--warning);
+  font-weight: 600;
+  cursor: pointer;
+}
+.sung-word-span.is-missing:hover,
+.phone-span.is-missing:hover {
+  border-color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 28%, var(--panel));
 }
 .sung-word-text {
   overflow: hidden;

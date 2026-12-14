@@ -98,7 +98,9 @@ export async function mountVocalTract(host,{metadata,state,view='sagittal',pose=
   let viewer;
   try{viewer=new VocalTractViewer(frame,drag,viewerOpts);}
   catch(err){if(viewerOpts.sagittalOnly||view==='model')throw err;viewer=new VocalTractViewer(frame,drag,{...viewerOpts,sagittalOnly:true});}
-  viewer.metadata=metadata;await viewer.load();
+  viewer.metadata=metadata;
+  try{await viewer.load();}
+  catch(err){viewer.dispose();throw err;}
   viewer.setOptions({teeth:true,...options});viewer.setView(view!=='model');
   if(state)viewer.update(state);
   const step=back=>{if(!pose||!current)return false;const earlier=back?history.undo(current):history.redo(current);if(earlier)show(earlier);return !!earlier;};

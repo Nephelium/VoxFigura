@@ -222,7 +222,18 @@ export function interpolateGlottis10D(
 function resolveAnchorParamsChecked(anc: PhonationAnchor): Result<GlottisM27Params> {
   const blendChk = assertInRange(`anchors.${anc.id}.blend`, anc.blend, 0, 1, 'ratio');
   if (!blendChk.ok) return blendChk;
-  if (anc.glottis) return ok({ ...anc.glottis });
+  if (anc.glottis) {
+    return validateGlottisM27(anc.glottis);
+  }
+  if (!isPhonationRegime(anc.regime)) {
+    return fail({
+      code: 'validation_error',
+      field: `anchors.${anc.id}.regime`,
+      value: anc.regime,
+      allowed: [...PHONATION_REGIMES],
+      hint: `未知的发声态 ${String(anc.regime)}`,
+    });
+  }
   const base = PHONATION_M27_ANCHORS[anc.regime];
   if (anc.blend === 1 || anc.regime === 'modal') return ok({ ...base });
   return interpolateGlottis10D(PHONATION_M27_ANCHORS.modal, base, anc.blend);
@@ -242,7 +253,7 @@ function evaluateSortedPhonationAnchorsAt(
   resolved: readonly GlottisM27Params[] | null,
   t_smp: number,
 ): Result<GlottisM27Params> {
-  if (!Number.isFinite(t_smp) || t_smp < 0) {
+  if (!Number.isInteger(t_smp) || t_smp < 0) {
     return fail({
       code: 'out_of_range',
       field: 't_smp',

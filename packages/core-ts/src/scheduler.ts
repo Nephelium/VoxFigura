@@ -190,15 +190,20 @@ function segmentMinAndPreferredMs(seg: ScheduleSegmentInput): { minMs: number; p
       const minClosure = STOP_RIGID_FLOOR.closure_ms;
       const minRelease = STOP_RIGID_FLOOR.release_ms;
       const minAsp = seg.stop_timing.aspiration_ms > 0 ? 5 : 0;
-      return { minMs: minClosure + minRelease + minAsp, prefMs: durMs };
+      const rigidMin = minClosure + minRelease + minAsp;
+      const effMin = seg.min_ms !== undefined && Number.isFinite(seg.min_ms)
+        ? Math.max(rigidMin, seg.min_ms)
+        : rigidMin;
+      return { minMs: effMin, prefMs: Math.max(effMin, durMs) };
     }
     return { minMs: durMs, prefMs: durMs };
   }
   if (seg.role === 'aspiration') {
-    return { minMs: seg.min_ms ?? 45, prefMs: seg.preferred_ms || 45 };
+    const minMs = seg.min_ms ?? 45;
+    return { minMs, prefMs: Math.max(minMs, seg.preferred_ms || 45) };
   }
   const minMs = seg.min_ms ?? 50;
-  const prefMs = Math.max(minMs, Math.min(180, seg.preferred_ms));
+  const prefMs = Math.max(minMs, Math.min(Math.max(180, minMs), seg.preferred_ms));
   return { minMs, prefMs };
 }
 
@@ -263,15 +268,25 @@ export function scaleStopTimingMs(
   let release_ms: number;
   if (rawC < STOP_RIGID_FLOOR.closure_ms) {
     closure_ms = STOP_RIGID_FLOOR.closure_ms;
-    release_ms = Math.max(STOP_RIGID_FLOOR.release_ms, Math.min(effTarget - closure_ms, rawR));
+    release_ms = Math.max(STOP_RIGID_FLOOR.release_ms, Math.min(50, effTarget - closure_ms, rawR));
   } else if (rawR < STOP_RIGID_FLOOR.release_ms) {
     release_ms = STOP_RIGID_FLOOR.release_ms;
     closure_ms = Math.max(STOP_RIGID_FLOOR.closure_ms, Math.min(effTarget - release_ms, rawC));
   } else {
-    closure_ms = rawC;
-    release_ms = rawR;
+    release_ms = Math.min(50, rawR);
+    closure_ms = Math.max(STOP_RIGID_FLOOR.closure_ms, rawC);
   }
-  const aspiration_ms = Math.max(0, effTarget - closure_ms - release_ms);
+  let aspiration_ms: number;
+  if (st.aspiration_ms <= 0) {
+    aspiration_ms = 0;
+    closure_ms = Math.max(STOP_RIGID_FLOOR.closure_ms, effTarget - release_ms);
+  } else {
+    const rawAsp = Math.max(0, effTarget - closure_ms - release_ms);
+    aspiration_ms = Math.min(1000, rawAsp);
+    if (rawAsp > aspiration_ms) {
+      closure_ms = Math.max(STOP_RIGID_FLOOR.closure_ms, effTarget - release_ms - aspiration_ms);
+    }
+  }
   const vot_ms = Math.max(-closure_ms, Math.min(release_ms + aspiration_ms, st.vot_ms * ratio));
   return ok({ ...st, closure_ms, release_ms, aspiration_ms, vot_ms });
 }
@@ -295,8 +310,24 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
     });
   }
 
-  // Validate explicit note_hz, pressure points, rest beats, and stop rigid floors up front (no silent clamping!)
+  // Validate explicit note_hz, note_beats, pressure points, rest beats, non-empty segments, and stop rigid floors up front (no silent clamping!)
   for (const syl of input.syllables) {
+    if (!Array.isArray(syl.segments) || syl.segments.length === 0) {
+      return fail({
+        code: 'validation_error',
+        field: `syllables.${syl.id}.segments`,
+        hint: `音节 ${syl.text} (${syl.id}) 至少需要一个音段`,
+      });
+    }
+    if (syl.note_beats !== undefined && (typeof syl.note_beats !== 'number' || !Number.isFinite(syl.note_beats) || syl.note_beats <= 0)) {
+      return fail({
+        code: 'out_of_range',
+        field: `syllables.${syl.id}.note_beats`,
+        value: syl.note_beats,
+        allowed: { min: 0, exclusiveMin: true, unit: 'beats' },
+        hint: `音节 ${syl.text} (${syl.id}) 时值 note_beats 须为正有限数`,
+      });
+    }
     if (syl.note_hz !== undefined) {
       const r = assertValidF0Hz(`syllables.${syl.id}.note_hz`, syl.note_hz);
       if (!r.ok) return r;
@@ -331,6 +362,24 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
 
   const stepSmp = input.step_smp ?? 240; // 5 ms @ 48 kHz
   const bpm = input.score?.bpm ?? input.bpm;
+  if (bpm !== undefined && (typeof bpm !== 'number' || !Number.isFinite(bpm) || bpm <= 0)) {
+    return fail({
+      code: 'out_of_range',
+      field: 'bpm',
+      value: bpm,
+      allowed: { min: 0, exclusiveMin: true, unit: 'bpm' },
+      hint: `BPM (${bpm}) 须为正有限数`,
+    });
+  }
+  if (input.leading_reserve_ms !== undefined && (typeof input.leading_reserve_ms !== 'number' || !Number.isFinite(input.leading_reserve_ms) || input.leading_reserve_ms < 0)) {
+    return fail({
+      code: 'out_of_range',
+      field: 'leading_reserve_ms',
+      value: input.leading_reserve_ms,
+      allowed: { min: 0, unit: 'ms' },
+      hint: `leading_reserve_ms (${input.leading_reserve_ms} ms) 须为非负有限数字`,
+    });
+  }
   const hasBeats = Boolean(bpm && input.syllables.some((s) => s.note_beats !== undefined || s.note_hz !== undefined || input.score));
   const leadingReserveMs = input.leading_reserve_ms ?? (hasBeats ? 100 : 0);
   const leadingReserveSmp = msToSamples(leadingReserveMs);
@@ -448,7 +497,8 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
 
     // Handle the initial onset before or on the first beat, according to the syllable policy.
     if (sylMeta[0].syl.lead_policy === 'onset_on_beat') {
-      sylStartSmp[0] = beatSamples[0];
+      const bias0 = sylMeta[0].syl.bias_ms ?? 0;
+      sylStartSmp[0] = Math.max(0, beatSamples[0] + msToSamples(bias0));
       for (const seg of parts[0].onset) segTimingMs.set(seg.id, segmentMinAndPreferredMs(seg).prefMs);
     } else {
       const onset0 = parts[0].onset;
@@ -459,7 +509,7 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
       for (const seg of onset0) {
         const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
         const effPref = sylMeta[0].syl.lead_ms !== null && sylMeta[0].syl.lead_ms !== undefined && onset0.length === 1
-          ? sylMeta[0].syl.lead_ms
+          ? Math.max(minMs, sylMeta[0].syl.lead_ms)
           : prefMs;
         prefSum0 += effPref;
         minSum0 += minMs;
@@ -467,9 +517,10 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
       const avail0Ms = samplesToMs(targetNuc0);
       if (prefSum0 <= avail0Ms + 1e-6) {
         for (const seg of onset0) {
+          const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
           const effPref = sylMeta[0].syl.lead_ms !== null && sylMeta[0].syl.lead_ms !== undefined && onset0.length === 1
-            ? sylMeta[0].syl.lead_ms
-            : segmentMinAndPreferredMs(seg).prefMs;
+            ? Math.max(minMs, sylMeta[0].syl.lead_ms)
+            : prefMs;
           segTimingMs.set(seg.id, effPref);
         }
         sylStartSmp[0] = targetNuc0 - msToSamples(prefSum0);
@@ -532,7 +583,7 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
           sylMeta[i + 1].syl.lead_ms !== null &&
           sylMeta[i + 1].syl.lead_ms !== undefined;
         mins.push(minMs);
-        prefs.push(isSingleNextOnset ? sylMeta[i + 1].syl.lead_ms! : prefMs);
+        prefs.push(isSingleNextOnset ? Math.max(minMs, sylMeta[i + 1].syl.lead_ms!) : prefMs);
       }
       const prefSum = prefs.reduce((a, b) => a + b, 0);
       const minSum = mins.reduce((a, b) => a + b, 0);

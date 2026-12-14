@@ -1,6 +1,6 @@
 import { ref, shallowRef } from 'vue';
 import type { TextGridDocument } from '@vocalcut/core';
-import type { AnatomyVtlnMode, M27TrajectoryAnim } from '@vocalcut/model-adapters';
+import type { AnatomyVtlnMode, M27AlignmentLanguage, M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import type { IpaReference } from '@/data/ipa-reference-library';
 import type { ReconstructionVersion as Version } from '@/data/reconstruction-history';
 import jd2Rest from '@/data/jd2-rest.json';
@@ -69,7 +69,7 @@ export const m27Session = {
   sourceTextGrid: shallowRef<TextGridDocument | null>(null),
   sourceTextGridName: ref(''),
   alignmentText: ref(''),
-  alignmentLang: ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto'),
+  alignmentLang: ref<M27AlignmentLanguage>('auto'),
   alignmentMessage: ref(''),
 
   historyId: ref(''),
@@ -97,7 +97,7 @@ export const m27Session = {
   showLabels: ref(false),
   vibMode: ref<VibrationMode>('strobe'),
   curveMode: ref<CurveMode>('all'),
-  anatomyVtlnMode: ref<AnatomyVtlnMode>('auto'),
+  anatomyVtlnMode: ref<AnatomyVtlnMode>('off'),
   status: ref(''),
 
   spectrogramCache: shallowRef<CachedSpectrogramBitmap>({

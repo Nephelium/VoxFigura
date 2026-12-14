@@ -256,6 +256,7 @@ function retimeStopTiming(st: StopTiming, newDurSmp: number): Result<StopTiming>
 }
 
 function mapTimestamp(tSmp: number, mappings: readonly RetimeMappingEntry[]): number {
+  let prev: RetimeMappingEntry | undefined;
   for (const m of mappings) {
     if (tSmp >= m.old_start_smp && tSmp <= m.old_end_smp) {
       const oldSpan = m.old_end_smp - m.old_start_smp;
@@ -264,14 +265,12 @@ function mapTimestamp(tSmp: number, mappings: readonly RetimeMappingEntry[]): nu
       const u = (tSmp - m.old_start_smp) / oldSpan;
       return Math.round(m.new_start_smp + u * newSpan);
     }
+    if (m.old_end_smp < tSmp && (!prev || m.old_end_smp >= prev.old_end_smp)) {
+      prev = m;
+    }
   }
-  if (mappings.length === 0) return tSmp;
-  const first = mappings[0];
-  if (tSmp < first.old_start_smp) {
-    return tSmp + (first.new_start_smp - first.old_start_smp);
-  }
-  const last = mappings[mappings.length - 1];
-  return tSmp + (last.new_end_smp - last.old_end_smp);
+  if (!prev) return tSmp;
+  return tSmp + (prev.new_end_smp - prev.old_end_smp);
 }
 
 /**
@@ -300,6 +299,15 @@ export function retime(
       field: 'new_end_smp',
       value: request.new_end_smp,
       hint: '所有时间边界必须为 48 kHz 整数采样',
+    });
+  }
+  if (request.new_start_smp !== undefined && request.new_start_smp < 0) {
+    return fail({
+      code: 'out_of_range',
+      field: 'new_start_smp',
+      value: request.new_start_smp,
+      allowed: { min: 0, max: SAMPLE_RATE_HZ * 600, unit: 'smp' },
+      hint: '起始采样 new_start_smp 不能为负数',
     });
   }
 
@@ -510,16 +518,13 @@ export function retime(
         shiftAfterSmp = clonedSyl.end_smp - syl.end_smp;
       }
 
-      // Scale F0 qTA dynamic targets inside retimed syllable: m' = m * D / D'
-      const oldD = Math.max(1e-6, (syl.end_smp - syl.start_smp) / SAMPLE_RATE_HZ);
-      const newD = Math.max(1e-6, (clonedSyl.end_smp - clonedSyl.start_smp) / SAMPLE_RATE_HZ);
-      const slopeRatio = oldD / newD;
-
+      // Scale F0 qTA dynamic targets inside retimed syllable by each span's own duration ratio: m' = m * D_span / D_span'
       for (const tSpan of clonedSyl.targets) {
         const oldSpanStart = tSpan.start_smp;
         const oldSpanEnd = tSpan.end_smp;
         tSpan.start_smp = mapTimestamp(oldSpanStart, mappings);
         tSpan.end_smp = Math.max(tSpan.start_smp + 1, mapTimestamp(oldSpanEnd, mappings));
+        const slopeRatio = (oldSpanEnd - oldSpanStart) / Math.max(1, tSpan.end_smp - tSpan.start_smp);
         for (const src of ['user', 'transfer', 'score', 'default'] as const) {
           const cand = tSpan.candidates[src];
           if (cand) {
@@ -555,9 +560,19 @@ export function retime(
     }
   }
 
+  const firstSylId = sylOrder[0];
+  const firstSylStart = firstSylId ? newSyllables[firstSylId]?.start_smp : undefined;
+  const newClipStart = firstSylStart !== undefined ? Math.min(clip.start_smp, firstSylStart) : clip.start_smp;
+  const lastSylId = sylOrder[sylOrder.length - 1];
+  const lastSylEnd = lastSylId ? newSyllables[lastSylId]?.end_smp : undefined;
+  const newClipEnd = Math.max(
+    newClipStart + 1,
+    lastSylEnd !== undefined ? Math.max(clip.end_smp + shiftAfterSmp, lastSylEnd) : clip.end_smp + shiftAfterSmp,
+  );
   const newClip: Clip = {
     ...clip,
-    end_smp: Math.max(clip.start_smp + 1, clip.end_smp + shiftAfterSmp),
+    start_smp: newClipStart,
+    end_smp: newClipEnd,
     syllables: newSyllables,
   };
 
@@ -566,20 +581,24 @@ export function retime(
   for (const [id, anc] of Object.entries(phonationAnchors)) {
     nextAnchors[id] = {
       ...anc,
-      t_smp: mapTimestamp(anc.t_smp, mappings),
+      t_smp: Math.max(0, mapTimestamp(anc.t_smp, mappings)),
     };
   }
 
   // Retime F0 pin segments along the mapping
-  const nextPins: F0PinSegment[] = f0Pins.map((pin) => ({
-    ...pin,
-    start_smp: mapTimestamp(pin.start_smp, mappings),
-    end_smp: mapTimestamp(pin.end_smp, mappings),
-    points: pin.points.map((pt) => ({
-      ...pt,
-      t_smp: mapTimestamp(pt.t_smp, mappings),
-    })),
-  }));
+  const nextPins: F0PinSegment[] = f0Pins.map((pin) => {
+    const mappedStart = Math.max(0, mapTimestamp(pin.start_smp, mappings));
+    const mappedEnd = Math.max(mappedStart + 1, mapTimestamp(pin.end_smp, mappings));
+    return {
+      ...pin,
+      start_smp: mappedStart,
+      end_smp: mappedEnd,
+      points: pin.points.map((pt) => ({
+        ...pt,
+        t_smp: Math.max(0, mapTimestamp(pt.t_smp, mappings)),
+      })),
+    };
+  });
 
   return ok({
     clip: newClip,

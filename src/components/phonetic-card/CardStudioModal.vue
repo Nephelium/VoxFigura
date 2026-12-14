@@ -18,6 +18,7 @@ import IconSvg from '@/components/common/IconSvg.vue';
 import SplitPane from '@/components/common/SplitPane.vue';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { triggerDownload } from '@/components/modals/download';
+import { publicAssetUrl } from '@/utils/asset-url';
 import {
   createOffscreenVtlRenderer,
   parseMetricsFromSnapshot,
@@ -95,7 +96,7 @@ const hasRealExperimentData = computed(() =>
   hasAnyRealExperimentData(wb, session.cardStudioContextSource.value),
 );
 const isDemoPreviewOnly = computed(() => !hasRealExperimentData.value);
-const { signature, stickers } = cardOptions;
+const { signature } = cardOptions;
 const cardTitle = `${cardOptions.titlePrefix ?? ''}发音卡排版与导出工坊`;
 
 const EXPERIMENT_SHORTCUTS: ReadonlyArray<{ id: 'main' | 'ipa' | 'm27'; label: string; desc: string }> = [
@@ -472,25 +473,8 @@ function matchCurrentWorkspaceModules(): void {
   syncDurationToSource();
 }
 
-// 3. Card Design, Header Default-On Auto-Fill & Mascot Options
+// 3. Card Design & Header Default-On Auto-Fill Options
 const titleOverride = ref('');
-const mascotEnabled = ref(Boolean(stickers?.items.length));
-const mascotStickerId = ref(stickers?.items[0]?.id ?? '');
-const mascotUseAnimated = ref(true);
-
-const gifStickerCount = computed(() => stickers?.items.filter((i) => i.isGif).length ?? 0);
-const allStickerCount = computed(() => stickers?.items.length ?? 0);
-const visibleStickers = computed(() => {
-  const items = stickers?.items ?? [];
-  return isAnimatedFormat.value && mascotUseAnimated.value ? items.filter((item) => item.isGif) : items;
-});
-
-function setMascotMotionMode(animated: boolean): void {
-  mascotUseAnimated.value = animated;
-  if (animated && stickers && !stickers.items.some((item) => item.id === mascotStickerId.value && item.isGif)) {
-    mascotStickerId.value = stickers.items.find((item) => item.isGif)?.id ?? '';
-  }
-}
 
 const design = reactive<CardDesignOptions>({
   colorPreset: 'site',
@@ -519,7 +503,6 @@ const design = reactive<CardDesignOptions>({
   textScale: 1,
   offsetA: { x: 0, y: 0 },
   offsetB: { x: 0, y: 0 },
-  mascotScale: 1,
 });
 
 const fontOptions: SelectOption<CardFontId>[] = CARD_FONT_OPTIONS.map((f) => ({
@@ -1172,6 +1155,8 @@ let activeExportAbort: AbortController | null = null;
 
 let offscreenRenderer: OffscreenVtlRenderer | null = null;
 let offscreenRendererKey = '';
+let offscreenRendererPromise: Promise<OffscreenVtlRenderer | null> | null = null;
+let offscreenRendererSeq = 0;
 const poseCache = new Map<string, Promise<Record<string, unknown> | null>>();
 const previewTrailTrackerA = new LiveVowelTrailTracker();
 const previewTrailTrackerB = new LiveVowelTrailTracker();
@@ -1212,24 +1197,47 @@ async function ensureOffscreenRenderer(
   speaker: string,
   surfaceColor: string,
 ): Promise<OffscreenVtlRenderer | null> {
-  if (!wb.engineMeta.value) return null;
+  if (unmounted || !wb.engineMeta.value) return null;
   const resolvedW = Math.min(1800, Math.max(460, Math.round(widthPx / 64) * 64));
   const siteThemeSig = `${wb.resolvedColorMode.value}|${wb.paletteId.value}|${wb.anatomyAppearance.value}`;
   const nextKey = `${view}|${showFullHead ? 'head' : 'oral'}|${resolvedW}|${speaker}|${siteThemeSig}`;
-  if (offscreenRenderer && offscreenRendererKey === nextKey) return offscreenRenderer;
-  offscreenRenderer?.destroy();
-  offscreenRenderer = await createOffscreenVtlRenderer(wb.engineMeta.value, {
-    width: resolvedW,
-    ...(view === 'model' ? { height: Math.round(resolvedW * 0.86) } : {}),
-    labels: false,
-    focused: !showFullHead,
-    oralFocus: false,
-    head: showFullHead,
-    surfaceColor,
-    view,
-  });
+  if (offscreenRenderer && offscreenRendererKey === nextKey && !offscreenRendererPromise) {
+    return offscreenRenderer;
+  }
+  if (offscreenRendererPromise && offscreenRendererKey === nextKey) {
+    return offscreenRendererPromise;
+  }
+  const seq = ++offscreenRendererSeq;
   offscreenRendererKey = nextKey;
-  return offscreenRenderer;
+  const prev = offscreenRenderer;
+  offscreenRenderer = null;
+  prev?.destroy();
+  const meta = wb.engineMeta.value;
+  const task = (async (): Promise<OffscreenVtlRenderer | null> => {
+    const created = await createOffscreenVtlRenderer(meta, {
+      width: resolvedW,
+      ...(view === 'model' ? { height: Math.round(resolvedW * 0.86) } : {}),
+      labels: false,
+      focused: !showFullHead,
+      oralFocus: false,
+      head: showFullHead,
+      surfaceColor,
+      view,
+    });
+    if (!created) return null;
+    if (unmounted || seq !== offscreenRendererSeq) {
+      created.destroy();
+      return null;
+    }
+    offscreenRenderer = created;
+    return created;
+  })().finally(() => {
+    if (offscreenRendererPromise === task) {
+      offscreenRendererPromise = null;
+    }
+  });
+  offscreenRendererPromise = task;
+  return task;
 }
 
 async function renderCardFrameToCanvas(
@@ -1300,13 +1308,6 @@ async function renderCardFrameToCanvas(
     }
   }
 
-  const mascotImg = stickers && mascotEnabled.value
-    ? await stickers.resolveFrame(
-        mascotStickerId.value,
-        localTime_s,
-        mascotUseAnimated.value && (isAnimatedFormat.value || animated),
-      )
-    : null;
   const metricsA = dyn.metricsOverrideA ?? parseMetricsFromSnapshot(stateA, dyn.paramsA);
   const metricsB = compare ? (dyn.metricsOverrideB ?? parseMetricsFromSnapshot(stateB, dyn.paramsB)) : null;
 
@@ -1423,7 +1424,6 @@ async function renderCardFrameToCanvas(
     snapshotA: (stateA as PtbPoseSnapshot | null) ?? null,
     vtlImageA,
     vtlImageB,
-    mascotImage: mascotImg,
     vowelRefs: getCachedVowelRefs(speaker),
     project: wb.project.value,
     activeClipId: wb.activeClipId.value,
@@ -1708,19 +1708,17 @@ function startGutterDrag(gutter: CardGutter, ev: PointerEvent): void {
   window.addEventListener('pointercancel', onUp);
 }
 
-// Canvas Mode: Layout Drag vs Vocal-Tract Framing Pan vs Mascot Pan (auto-guards against deadlock!)
-type FineLayer = 'none' | 'a' | 'b' | 'mascot';
+// Canvas Mode: Layout Drag vs Vocal-Tract Framing Pan (auto-guards against deadlock!)
+type FineLayer = 'none' | 'a' | 'b';
 const fineLayer = ref<FineLayer>('none');
 
 watch(
-  [hasTractModule, mascotEnabled, () => session.exploreMode.value],
-  ([hasTract, hasMascot, mode]) => {
+  [hasTractModule, () => session.exploreMode.value],
+  ([hasTract, mode]) => {
     if ((fineLayer.value === 'a' || fineLayer.value === 'b') && !hasTract) {
       fineLayer.value = 'none';
     } else if (fineLayer.value === 'b' && mode !== 'compare') {
       fineLayer.value = hasTract ? 'a' : 'none';
-    } else if (fineLayer.value === 'mascot' && !hasMascot) {
-      fineLayer.value = 'none';
     }
   },
 );
@@ -1730,8 +1728,6 @@ function resetFineLayer(): void {
   design.tractZoom = 1;
   design.offsetA = { x: 0, y: 0 };
   design.offsetB = { x: 0, y: 0 };
-  delete design.mascotX;
-  delete design.mascotY;
 }
 
 function resetTractFraming(): void {
@@ -1758,45 +1754,28 @@ function startFinePan(ev: PointerEvent): void {
   const rect = canvas.getBoundingClientRect();
   const sx = ev.clientX;
   const sy = ev.clientY;
-  const initX =
-    fineLayer.value === 'mascot'
-      ? (design.mascotX ?? 0.88)
-      : fineLayer.value === 'b'
-        ? design.offsetB.x
-        : design.offsetA.x;
-  const initY =
-    fineLayer.value === 'mascot'
-      ? (design.mascotY ?? 0.82)
-      : fineLayer.value === 'b'
-        ? design.offsetB.y
-        : design.offsetA.y;
+  const initX = fineLayer.value === 'b' ? design.offsetB.x : design.offsetA.x;
+  const initY = fineLayer.value === 'b' ? design.offsetB.y : design.offsetA.y;
 
   const tractBox =
     fineLayer.value === 'b'
       ? renderedGeometry.value?.tractBoxes?.b
       : renderedGeometry.value?.tractBoxes?.a;
-  const denomW =
-    fineLayer.value === 'mascot' || !tractBox
-      ? Math.max(40, rect.width)
-      : Math.max(40, (tractBox.w / Math.max(1, previewSize.value[0])) * rect.width);
-  const denomH =
-    fineLayer.value === 'mascot' || !tractBox
-      ? Math.max(40, rect.height)
-      : Math.max(40, (tractBox.h / Math.max(1, previewSize.value[1])) * rect.height);
+  const denomW = !tractBox
+    ? Math.max(40, rect.width)
+    : Math.max(40, (tractBox.w / Math.max(1, previewSize.value[0])) * rect.width);
+  const denomH = !tractBox
+    ? Math.max(40, rect.height)
+    : Math.max(40, (tractBox.h / Math.max(1, previewSize.value[1])) * rect.height);
 
   const onMove = (me: PointerEvent) => {
     const dx = (me.clientX - sx) / denomW;
     const dy = (me.clientY - sy) / denomH;
-    if (fineLayer.value === 'mascot') {
-      design.mascotX = Math.max(0.05, Math.min(0.95, initX + dx));
-      design.mascotY = Math.max(0.05, Math.min(0.95, initY + dy));
-    } else {
-      const target = fineLayer.value === 'b' ? 'offsetB' : 'offsetA';
-      design[target] = {
-        x: Math.max(-0.55, Math.min(0.55, initX + dx)),
-        y: Math.max(-0.55, Math.min(0.55, initY + dy)),
-      };
-    }
+    const target = fineLayer.value === 'b' ? 'offsetB' : 'offsetA';
+    design[target] = {
+      x: Math.max(-0.55, Math.min(0.55, initX + dx)),
+      y: Math.max(-0.55, Math.min(0.55, initY + dy)),
+    };
   };
   const onUp = () => {
     window.removeEventListener('pointermove', onMove);
@@ -1912,7 +1891,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
   }
 
   progressText.value = '正在初始化动态卡片编码会话…';
-  const initResp = await fetch(`/api/explore/card-job?format=${fmtLower}&fps=${fps}`, {
+  const initResp = await fetch(publicAssetUrl(`/api/explore/card-job?format=${fmtLower}&fps=${fps}`), {
     method: 'POST',
     signal,
   });
@@ -1921,7 +1900,7 @@ async function generateCardMediaBlob(fmt: session.ExploreCardFormat, signal: Abo
     throw new Error(err.hint || '动态编码需要本地服务运行并可用 FFmpeg，请确认服务已启动后重试。');
   }
   const { id } = (await initResp.json()) as { id: string };
-  const jobBase = `/api/explore/card-job/${encodeURIComponent(id)}`;
+  const jobBase = publicAssetUrl(`/api/explore/card-job/${encodeURIComponent(id)}`);
 
   try {
     let wavBlob: Blob | undefined;
@@ -2262,9 +2241,6 @@ watch(
     layoutTree,
     () => JSON.stringify(design),
     titleOverride,
-    mascotEnabled,
-    mascotStickerId,
-    mascotUseAnimated,
     () => signature?.formatted.value,
     cardDims,
     () => session.exploreCardFormat.value,
@@ -2315,7 +2291,10 @@ onBeforeUnmount(() => {
   revokeEncodedPreview();
   void previewAudioCtx?.close();
   if (paintRafId) cancelAnimationFrame(paintRafId);
+  offscreenRendererSeq++;
+  offscreenRendererPromise = null;
   offscreenRenderer?.destroy();
+  offscreenRenderer = null;
   poseCache.clear();
 });
 </script>
@@ -2428,7 +2407,7 @@ onBeforeUnmount(() => {
                 </button>
               </div>
 
-              <div v-if="hasTractModule || mascotEnabled" class="toolbar-right">
+              <div v-if="hasTractModule" class="toolbar-right">
                 <span class="muted toolbar-mode-label">画布操作</span>
                 <div class="seg mode-seg" role="radiogroup" aria-label="画布鼠标操作模式">
                   <button
@@ -2456,15 +2435,6 @@ onBeforeUnmount(() => {
                     @click="fineLayer = 'b'"
                   >
                     微移声道 B
-                  </button>
-                  <button
-                    v-if="stickers && mascotEnabled"
-                    type="button"
-                    :class="{ active: fineLayer === 'mascot' }"
-                    title="拖拽调整角标贴纸位置"
-                    @click="fineLayer = 'mascot'"
-                  >
-                    {{ stickers.name }}位置
                   </button>
                 </div>
                 <button
@@ -2884,7 +2854,7 @@ onBeforeUnmount(() => {
                     </div>
                   </div>
                   <small v-else-if="isNestedTree" class="muted hint-line">
-                    当前为嵌套分栏，可直接在画布内拖拽分栏边线调节宽高占比，或点上方「均分」恢复规整网格。
+                    当前为嵌套分栏，可直接在画布内拖拽分栏边线调节宽高占比，点上方「均分」将各分栏等比均分，或点「1行」～「5行」恢复规整网格。
                   </small>
                 </fieldset>
 
@@ -2900,7 +2870,7 @@ onBeforeUnmount(() => {
                 </fieldset>
               </template>
 
-              <!-- TAB 2: Palette, Skin, Typography, Title & Signature/Stickers -->
+              <!-- TAB 2: Palette, Skin, Typography, Title & Signature -->
               <template v-else-if="inspectorTab === 'style'">
                 <fieldset>
                   <legend>配色、风格与字体</legend>
@@ -2995,75 +2965,50 @@ onBeforeUnmount(() => {
                 </fieldset>
 
                 <fieldset>
-                  <legend>{{ signature ? signature.heading + (stickers ? '与贴纸' : '') : '导出注脚' }}</legend>
+                  <legend>{{ signature ? signature.heading : '导出注脚' }}</legend>
                   <label v-if="signature" class="inline-chk">
                     <input v-model="signature.enabled.value" type="checkbox" />
-                    <span>启用作者署名（自动记住昵称）</span>
+                    <span>启用作者署名（自动记住平台与昵称）</span>
                   </label>
-                  <label v-if="signature?.enabled.value">
-                    <span>作者昵称（印制格式：{{ signature.prefix }}昵称）</span>
-                    <div class="card-nick-group">
-                      <span class="nick-prefix mono">{{ signature.prefix }}</span>
+                  <template v-if="signature?.enabled.value">
+                    <label>
+                      <span>署名平台</span>
+                      <CustomSelect
+                        size="sm"
+                        aria-label="署名平台"
+                        :model-value="signature.platformPreset.value"
+                        :options="signature.platformOptions"
+                        @update:model-value="(v) => { if (signature) signature.platformPreset.value = String(v); }"
+                      />
+                    </label>
+                    <label v-if="signature.platformPreset.value === signature.customPlatformValue">
+                      <span>自定义平台名称</span>
                       <input
-                        v-model="signature.nickname.value"
+                        v-model="signature.customPlatform.value"
                         type="text"
                         class="inp"
-                        maxlength="48"
-                        placeholder="填写一次自动保存，留空不显示"
+                        maxlength="24"
+                        placeholder="输入平台名，如 即刻、贴吧（留空仅显示 @）"
                       />
-                    </div>
-                  </label>
+                    </label>
+                    <label>
+                      <span>作者昵称（印制格式：{{ signature.prefix.value }}昵称）</span>
+                      <div class="card-nick-group">
+                        <span class="nick-prefix mono" :title="signature.prefix.value">{{ signature.prefix.value }}</span>
+                        <input
+                          v-model="signature.nickname.value"
+                          type="text"
+                          class="inp"
+                          maxlength="48"
+                          placeholder="填写一次自动保存，留空不显示"
+                        />
+                      </div>
+                    </label>
+                  </template>
                   <label class="inline-chk">
                     <input v-model="design.showTechFootnote" type="checkbox" />
                     <span>保留左下角引擎参数注脚</span>
                   </label>
-                  <label v-if="stickers" class="inline-chk">
-                    <input v-model="mascotEnabled" type="checkbox" />
-                    <span>添加{{ stickers.name }}角标贴纸</span>
-                  </label>
-                  <div v-if="stickers && mascotEnabled" class="sticker-picker-box">
-                    <div v-if="isAnimatedFormat" class="seg sticker-mode-seg" role="radiogroup" aria-label="贴纸动静模式">
-                      <button
-                        type="button"
-                        :class="{ active: mascotUseAnimated }"
-                        @click="setMascotMotionMode(true)"
-                      >
-                        动态 GIF ({{ gifStickerCount }})
-                      </button>
-                      <button
-                        type="button"
-                        :class="{ active: !mascotUseAnimated }"
-                        @click="setMascotMotionMode(false)"
-                      >
-                        全部静态帧 ({{ allStickerCount }})
-                      </button>
-                    </div>
-                    <div class="sticker-thumb-grid" role="radiogroup" aria-label="选择贴纸形象">
-                      <button
-                        v-for="st in visibleStickers"
-                        :key="st.id"
-                        type="button"
-                        class="sticker-tile"
-                        :class="{ active: mascotStickerId === st.id }"
-                        :title="st.label"
-                        @click="mascotStickerId = st.id"
-                      >
-                        <img :src="st.url" :alt="st.label" loading="lazy" />
-                        <span>{{ st.label }}</span>
-                      </button>
-                    </div>
-                    <CompactSlider
-                      :label="`${stickers.name}尺寸`"
-                      :model-value="Math.round(design.mascotScale * 100)"
-                      :min="40"
-                      :max="220"
-                      :step="5"
-                      :decimals="0"
-                      unit="%"
-                      :default-value="100"
-                      @update:model-value="(v) => (design.mascotScale = Number((v / 100).toFixed(2)))"
-                    />
-                  </div>
                 </fieldset>
               </template>
 
@@ -4050,8 +3995,12 @@ onBeforeUnmount(() => {
 .nick-prefix {
   padding: 0 7px;
   height: 28px;
-  display: inline-flex;
-  align-items: center;
+  line-height: 28px;
+  display: inline-block;
+  max-width: 120px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   background: color-mix(in srgb, var(--sidebar) 80%, transparent);
   border-right: 1px solid var(--panel-border);
   color: var(--text);
@@ -4066,64 +4015,6 @@ onBeforeUnmount(() => {
   background: transparent !important;
   flex: 1;
   min-width: 0;
-}
-
-.sticker-picker-box {
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  padding-top: 2px;
-}
-
-.sticker-mode-seg {
-  width: 100%;
-  display: grid;
-  grid-template-columns: repeat(2, 1fr);
-}
-
-.sticker-thumb-grid {
-  display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
-}
-
-.sticker-tile {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 5px 4px;
-  border-radius: var(--r-ctrl);
-  border: var(--border-w, 1px) solid var(--ctrl-border, var(--panel-border));
-  background: var(--ctrl-bg);
-  box-shadow: var(--ctrl-shadow);
-  color: var(--muted);
-  cursor: pointer;
-  transition: border-color var(--dur-fast) var(--ease-out-expo), background-color var(--dur-fast) var(--ease-out-expo), color var(--dur-fast) var(--ease-out-expo);
-}
-
-.sticker-tile img {
-  width: 44px;
-  height: 44px;
-  object-fit: contain;
-  border-radius: max(2px, calc(var(--r-ctrl) - 2px));
-  background: color-mix(in srgb, var(--panel) 65%, transparent);
-}
-
-.sticker-tile span {
-  font-size: 0.72rem;
-  line-height: 1.15;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  max-width: 100%;
-}
-
-.sticker-tile.active {
-  border-color: var(--accent);
-  background: var(--selected);
-  color: var(--accent);
-  font-weight: 600;
 }
 
 /* Export Footer */

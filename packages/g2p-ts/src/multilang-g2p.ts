@@ -1,9 +1,11 @@
 /**
- * Multi-language singing & speech G2P support (5 SVP-aligned languages):
+ * Multi-language singing & speech G2P support (SVP-aligned + Historical Chinese + Korean):
  *   - `zh`: Mandarin Chinese (handled via existing `state.ts` 10 standards)
+ *   - `ltc`: Historical Chinese reconstructions (Old / Middle / Early Mandarin)
  *   - `ja`: Japanese (Kana + Kanji via `ja-accent-v1` + Romaji via `romaji-readings.ts`)
  *   - `en`: English (CMUdict + morphological/LTS fallback in `text-readings.ts`)
  *   - `yue`: Hong Kong Cantonese (Jyutping -> Narrow HK IPA + built-in common Hanzi table)
+ *   - `ko`: Korean (Seoul narrow IPA via `korean-g2p.ts` + MFA dictionary)
  *   - `es`: Spanish (Orthographic syllabification + Narrow allophony β̞/ð̞/ɣ̞, r/ɾ, nasal assimilation)
  *
  * All tables and phonological rules are original/linguistically standard (Zee 1999 JIPA;
@@ -11,7 +13,7 @@
  */
 import type { ReadingRow } from './text-readings.ts';
 
-export type LyricsLanguage = 'zh' | 'ja' | 'en' | 'yue' | 'es';
+export type LyricsLanguage = 'zh' | 'ltc' | 'ja' | 'en' | 'yue' | 'ko' | 'es';
 
 export interface LanguageSelection {
   primary: LyricsLanguage;
@@ -28,14 +30,24 @@ export interface LyricsLanguageOption {
 
 export const LYRICS_LANGUAGE_OPTIONS: readonly LyricsLanguageOption[] = [
   { id: 'zh', label: '普通话 (中文)', shortLabel: '普通话', svpLanguage: 'mandarin', svpPhoneset: 'xsampa' },
+  { id: 'ltc', label: '古汉语拟音 (上古至近代)', shortLabel: '古汉语', svpLanguage: 'mandarin', svpPhoneset: 'xsampa' },
+  { id: 'yue', label: '粤语 (汉字/粤拼)', shortLabel: '粤语', svpLanguage: 'cantonese', svpPhoneset: 'xsampa' },
   { id: 'ja', label: '日语 (假名/汉字/罗马字)', shortLabel: '日语', svpLanguage: 'japanese', svpPhoneset: 'romaji' },
   { id: 'en', label: '英语 (English)', shortLabel: '英语', svpLanguage: 'english', svpPhoneset: 'arpabet' },
-  { id: 'yue', label: '粤语 (汉字/粤拼)', shortLabel: '粤语', svpLanguage: 'cantonese', svpPhoneset: 'xsampa' },
+  { id: 'ko', label: '韩语 (한국어)', shortLabel: '韩语', svpLanguage: 'mandarin', svpPhoneset: 'xsampa' },
   { id: 'es', label: '西班牙语 (Español)', shortLabel: '西语', svpLanguage: 'spanish', svpPhoneset: 'xsampa' },
 ];
 
 export function isLyricsLanguage(value: unknown): value is LyricsLanguage {
-  return value === 'zh' || value === 'ja' || value === 'en' || value === 'yue' || value === 'es';
+  return (
+    value === 'zh' ||
+    value === 'ltc' ||
+    value === 'ja' ||
+    value === 'en' ||
+    value === 'yue' ||
+    value === 'ko' ||
+    value === 'es'
+  );
 }
 
 /* -------------------------------------------------------------------------- */

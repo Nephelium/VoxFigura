@@ -91,7 +91,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
     // Verify real magnet shortcut fix (N is magnet, S is solo, M is mute)
     const stageSerialized = JSON.stringify(stageMod);
     expect(stageSerialized).toContain('磁吸');
-    expect(stageSerialized).toContain('半张脸声道');
+    expect(stageSerialized).toContain('矢状面声道');
 
     const mainMod = getGuideModuleById('main')!;
     expect(mainMod.demoSpec?.kind).toBe('main-voqs');
@@ -238,8 +238,8 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(LOCAL_MODEL_SPECS).toHaveLength(LOCAL_MODEL_TOTALS.count);
     expect(LOCAL_MODEL_TOTALS.count).toBe(9);
     const paramSum = LOCAL_MODEL_SPECS.reduce((acc, m) => acc + m.paramsM, 0);
-    expect(paramSum.toFixed(2)).toBe('80.27');
-    expect(LOCAL_MODEL_TOTALS.totalParamsText).toBe('80.27 M');
+    expect(paramSum.toFixed(2)).toBe('80.28');
+    expect(LOCAL_MODEL_TOTALS.totalParamsText).toBe('80.28 M');
 
     const validCategories = new Set([
       '本地物理合成',
@@ -279,7 +279,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(reportMd).toContain('## 7. 自研 7 项 ONNX 槽位');
     expect(reportMd).toContain('Phase 2 Clean');
     expect(reportMd).not.toMatch(/\| DPDFNet \||\| SwiftF0 \||R2-Trill Teacher|M27StyleHiFiGAN24k/);
-    expect(reportMd).not.toMatch(/窄标|压紧发声|Stage\s*[45]|KF2Tract|卵圆波|境界线|铃铛|推理解/);
+    expect(reportMd).not.toMatch(/窄标|压紧发声|Stage\s*[45]|KF2Tract|卵圆波|境界线|铃铛|推理解|心室带|藏语\s*\(Bo\)|模态误报|飞轮|守卫|门禁|门控|外科重启|反回音壁|零紧音|真声去钩|域捷径|浊声黑洞|肉点|释爆|鼻漏|紧缩区|轻度耳语|轻嘎裂|重嘎裂|舌后腭化|非嘶音|翘舌|无声化元音|同位音|构音部位|构音方式|协同构音|亚谐波|穿模|实装|完胜/);
 
     expect(FRONTEND_AND_ROBUSTNESS_SPECS).toHaveLength(3);
     expect(MODEL_TRAINING_RECIPES_DETAIL).toHaveLength(7);
@@ -345,7 +345,11 @@ describe('Modular Guide & Technical Report Integrity', () => {
 
   it('keeps user manuals free of legacy model names, UI emojis, and internal engineering jargon', () => {
     const ipaVoqsText = JSON.stringify(GUIDE_SHARED_APPENDICES.find((s) => s.id === 'guideIpaVoqs'));
-    expect(ipaVoqsText).toContain('110 ms');
+    expect(ipaVoqsText).toContain('(.)');
+    expect(ipaVoqsText).toContain('80 ms');
+    expect(ipaVoqsText).toContain('‖');
+    expect(ipaVoqsText).toContain('1.3 sec');
+    expect(ipaVoqsText).not.toContain('110 ms');
 
     const allGuideSerialized = JSON.stringify({
       GUIDE_OVERVIEW_GOALS,

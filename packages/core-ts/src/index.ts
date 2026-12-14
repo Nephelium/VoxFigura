@@ -14,3 +14,4 @@ export * from './textgrid';
 export * from './tool-registry';
 export * from './continuum';
 export * from './dialect';
+export * from './project-validation';

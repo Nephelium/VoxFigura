@@ -420,7 +420,7 @@ def _extract_lpc_formants_steady(wav_24k: np.ndarray, median_f0_hz: float) -> di
     if sig.size < win_len:
         return None
     win = np.hanning(win_len)
-    order = 12
+    order = 10
     f_max_valid = target_sr * 0.5 - 250.0
     frames_f123 = []
 
@@ -440,7 +440,7 @@ def _extract_lpc_formants_steady(wav_24k: np.ndarray, median_f0_hz: float) -> di
         valid = [
             float(f)
             for f, bw in zip(freqs, bws)
-            if 110.0 <= f <= f_max_valid and 10.0 <= bw <= 650.0
+            if 110.0 <= f <= f_max_valid and 10.0 <= bw <= 500.0
         ]
         valid.sort()
         if len(valid) >= 2:

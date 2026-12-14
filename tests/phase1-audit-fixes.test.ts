@@ -94,8 +94,8 @@ function makeStarterProject(): VcProject {
           sy_0002: {
             id: 'sy_0002',
             text: '朵',
-            ipa: ['t', 'w', 'ɔ'],
-            nucleus_index: 2,
+            ipa: ['t', 'ɔ'],
+            nucleus_index: 1,
             start_smp: 24000,
             end_smp: 48000,
             tone_levels: '214',

@@ -10,9 +10,9 @@ _LANG_TAG_RE = re.compile(r"<\|(zh|en|ja|ko|yue)\|>")
 _MULTISPACE_RE = re.compile(r"\s+")
 _CJK_SPACE_RE = re.compile(r"(?<=[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af])\s+(?=[\u3400-\u9fff\u3040-\u30ff\uac00-\ud7af])")
 
-# Cached Kaldi 80-bin mel filterbank for 16 kHz / n_fft=512
-_MEL_FILTERBANK_CACHE: np.ndarray | None = None
-_HAMMING_WIN_CACHE: np.ndarray | None = None
+# Cached Kaldi mel filterbanks & Hamming windows keyed by parameters
+_MEL_FILTERBANK_CACHE: dict[tuple[int, int, int, float, float], np.ndarray] = {}
+_HAMMING_WIN_CACHE: dict[int, np.ndarray] = {}
 
 
 def _hz_to_mel_kaldi(freq: np.ndarray | float) -> np.ndarray | float:
@@ -26,9 +26,10 @@ def _kaldi_mel_filterbank(
     low_freq: float = 20.0,
     high_freq: float = 8000.0,
 ) -> np.ndarray:
-    global _MEL_FILTERBANK_CACHE
-    if _MEL_FILTERBANK_CACHE is not None:
-        return _MEL_FILTERBANK_CACHE
+    key = (int(sample_rate), int(n_fft), int(num_bins), float(low_freq), float(high_freq))
+    cached = _MEL_FILTERBANK_CACHE.get(key)
+    if cached is not None:
+        return cached
 
     num_fft_bins = n_fft // 2
     fft_bin_width = sample_rate / float(n_fft)
@@ -48,7 +49,7 @@ def _kaldi_mel_filterbank(
         down = (right - mels) / (right - center)
         bins[b] = np.maximum(0.0, np.minimum(up, down)).astype(np.float32)
 
-    _MEL_FILTERBANK_CACHE = bins
+    _MEL_FILTERBANK_CACHE[key] = bins
     return bins
 
 
@@ -74,9 +75,11 @@ def _extract_kaldi_fbank(waveform: np.ndarray, sample_rate: int = 16000) -> np.n
     frames[:, 1:] = frames[:, 1:] - 0.97 * frames[:, :-1]
     frames[:, 0] *= 1.0 - 0.97
 
-    if _HAMMING_WIN_CACHE is None:
-        _HAMMING_WIN_CACHE = np.hamming(frame_length).astype(np.float32)
-    frames *= _HAMMING_WIN_CACHE
+    win = _HAMMING_WIN_CACHE.get(frame_length)
+    if win is None:
+        win = np.hamming(frame_length).astype(np.float32)
+        _HAMMING_WIN_CACHE[frame_length] = win
+    frames *= win
 
     spec = np.fft.rfft(frames, n=n_fft, axis=1)
     power = (spec.real ** 2 + spec.imag ** 2).astype(np.float32)

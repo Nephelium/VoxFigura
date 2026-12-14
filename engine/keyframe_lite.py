@@ -32,6 +32,7 @@ from validation import (
     TRACT19_JD2_MAX,
     TRACT19_JD2_MIN,
     TRACT19_JD2_NAMES,
+    _safe_value_repr,
     is_finite_number,
     out_of_range_error,
     positive_scalar_error,
@@ -47,9 +48,80 @@ from validation import (
 )
 
 _BANK_LOCK = threading.Lock()
+_BUILTIN_M33_BANK_LOCK = threading.Lock()
 _INFER_LOCK = threading.Lock()
 _CACHED_BANK = None
 _CACHED_BANK_KEY = None
+_CACHED_BUILTIN_M33_BANK = None
+_CACHED_BUILTIN_M33_CHECKED = False
+
+
+def _get_builtin_m33_pose_bank() -> Optional[Dict[str, Any]]:
+    """Read-only cached fallback to built-in Core 1.0 narrow pose bank when an active custom bank omits oral nasal seals."""
+    global _CACHED_BUILTIN_M33_BANK, _CACHED_BUILTIN_M33_CHECKED
+    with _BUILTIN_M33_BANK_LOCK:
+        if _CACHED_BUILTIN_M33_CHECKED:
+            return _CACHED_BUILTIN_M33_BANK
+        _CACHED_BUILTIN_M33_CHECKED = True
+        try:
+            from pathlib import Path
+            from m33_onnx_runtime import load_canonical_m33_poses
+
+            cand = Path(__file__).resolve().parent / "model_bundle" / "models" / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json"
+            if cand.is_file():
+                _CACHED_BUILTIN_M33_BANK = load_canonical_m33_poses(cand)
+        except Exception:
+            _CACHED_BUILTIN_M33_BANK = None
+        return _CACHED_BUILTIN_M33_BANK
+
+
+def _onset_nasal_closure_dims_and_zone(features: np.ndarray) -> Optional[Tuple[Tuple[int, ...], int]]:
+    """Return oral-constriction M33 indices and Tract2Area zone for a nasal consonant (never locks VO/VS or rounding)."""
+    if features.shape[0] < 14 or float(features[2]) < 0.5 or float(features[13]) < 0.5:
+        return None
+    if float(features[3]) >= 0.5 or float(features[4]) >= 0.5:
+        return (3, 5), 1  # Bilabial / labiodental nasals: JA, LD
+    if float(features[5]) >= 0.5:
+        return (3, 10, 11, 12, 13), 2  # Coronal / retroflex nasals: JA, TTX, TTY, TBX, TBY
+    if float(features[7]) >= 0.5 or float(features[8]) >= 0.5 or (features.shape[0] > 24 and float(features[24]) >= 0.5):
+        return (3, 8, 9, 12, 13), 3  # Palatal / velar / uvular nasals: JA, TCX, TCY, TBX, TBY
+    return None
+
+
+def _smooth_velic_seal_weights(
+    mask_200: np.ndarray,
+    nasal_mask_200: np.ndarray,
+    silence_mask_200: np.ndarray,
+) -> np.ndarray:
+    """Convert binary oral-stop velic seal mask into smooth [0, 1] weights across nasal transitions."""
+    n = int(len(mask_200))
+    w = mask_200.astype(np.float64).copy()
+    if n == 0 or not np.any(mask_200):
+        return w
+    edges = np.flatnonzero(np.diff(np.r_[False, mask_200, False])).reshape(-1, 2)
+    for a_i, b_i in edges:
+        a = int(a_i)
+        b = int(b_i)
+        span = b - a
+        if span <= 0:
+            continue
+        if a > 0 and np.any(nasal_mask_200[max(0, a - 4) : a]):
+            pre = min(2, a)
+            post = min(2, max(1, span - 1)) if span >= 2 else 1
+            lo = a - pre
+            hi = min(n, a + post)
+            length = hi - lo
+            if length >= 2:
+                u = (np.arange(length, dtype=np.float64) + 1.0) / float(length + 1)
+                ramp = 0.5 * (1.0 - np.cos(np.pi * u))
+                w[a : a + post] = np.minimum(w[a : a + post], ramp[pre:])
+                w[lo:a] = np.maximum(w[lo:a], ramp[:pre])
+        if b < n and span >= 3 and (not mask_200[b]) and (not silence_mask_200[b]) and (not nasal_mask_200[b]):
+            out_n = min(2, n - b)
+            tail_u = np.arange(out_n, 0, -1, dtype=np.float64) / float(out_n + 1)
+            tail_w = 0.5 * (1.0 - np.cos(np.pi * tail_u))
+            w[b : b + out_n] = np.maximum(w[b : b + out_n], tail_w)
+    return np.clip(w, 0.0, 1.0)
 
 # High-F0 unmarked modal glottis guard for IPA2Tract-Lite v4:
 # Speech-heavy training data skews F0 > 330 Hz toward breathy falsetto (high ASP_G / low RA).
@@ -237,10 +309,13 @@ def _lookup_m33_default_tract19(ipa: str, closure: bool) -> Optional[np.ndarray]
 
 
 def invalidate_pose_bank_cache() -> None:
-    global _CACHED_BANK, _CACHED_BANK_KEY
+    global _CACHED_BANK, _CACHED_BANK_KEY, _CACHED_BUILTIN_M33_BANK, _CACHED_BUILTIN_M33_CHECKED
     with _BANK_LOCK:
         _CACHED_BANK = None
         _CACHED_BANK_KEY = None
+    with _BUILTIN_M33_BANK_LOCK:
+        _CACHED_BUILTIN_M33_BANK = None
+        _CACHED_BUILTIN_M33_CHECKED = False
 
 
 def default_poses(payload: Dict[str, Any]) -> Dict[str, Any]:
@@ -402,12 +477,26 @@ def _adapt_legacy_kf26_to_m33_predict(cond: np.ndarray, base_26: np.ndarray, alp
     return np.delete(m27_out_norm, 17, axis=1).astype(np.float32)
 
 
+def _contains_bool(val: Any) -> bool:
+    if isinstance(val, (bool, np.bool_)):
+        return True
+    if isinstance(val, np.ndarray):
+        return val.dtype == np.bool_
+    if isinstance(val, (list, tuple)):
+        return any(_contains_bool(item) for item in val)
+    return False
+
+
 def predict(payload: Dict[str, Any]) -> Dict[str, Any]:
     from model_registry_runtime import LOCAL_MODEL_MANAGER
     from onnx_inference import active_ipa2tract_cond_dim, predict_ipa2tract, predict_tract_area_cm2
 
-    cond = np.array(payload.get("cond_111"), dtype=np.float32)
-    base = np.array(payload.get("x_base_26"), dtype=np.float32)
+    cond_raw = payload.get("cond_111")
+    base_raw = payload.get("x_base_26")
+    if _contains_bool(cond_raw) or _contains_bool(base_raw):
+        raise ValueError("关键帧输入不能包含布尔值")
+    cond = np.array(cond_raw, dtype=np.float32)
+    base = np.array(base_raw, dtype=np.float32)
     alpha_raw = payload.get("alpha", 1.0)
     err = validate_scalar_range("alpha", alpha_raw, 0.0, 1.0, "ratio")
     if err:
@@ -419,7 +508,10 @@ def predict(payload: Dict[str, Any]) -> Dict[str, Any]:
         raise ValueError("关键帧输入须包含 1–3000 个同长度的 111/121 维条件帧及 26 维基线帧")
     groups = {"lips": (4, 5), "jaw": (2, 3), "tongue_tip": (10, 11),
               "tongue_blade": (12, 13), "tongue_body": (8, 9), "velum": (6, 7)}
-    mask = payload.get("organ_mask") or {}
+    raw_mask = payload.get("organ_mask")
+    if raw_mask is not None and not isinstance(raw_mask, dict):
+        raise ValueError("organ_mask 须为字典")
+    mask = raw_mask if raw_mask is not None else {}
     for group, value in mask.items():
         if group not in groups and group != "tongue_root" or value not in ("free_0.0", "auto_coartic", "strong_1.0"):
             raise ValueError("未知的器官约束")
@@ -585,12 +677,40 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         raise AnnotationControlError(err)
     assert tract_arr is not None and f0_arr is not None and pr_arr is not None and glot_arr is not None
 
-    if glot_arr.shape[1] == 7:
-        shimmer_val = payload.get("shimmer", 0.0)
-        err = validate_scalar_range("shimmer", shimmer_val, 0.0, 100.0, "%")
+    raw_flutter = payload.get("flutter")
+    if raw_flutter is not None:
+        err = validate_scalar_range("flutter", raw_flutter, 0.0, 100.0, "%")
         if err:
             raise AnnotationControlError(err)
-        glot_arr = np.column_stack((glot_arr, np.full(size, float(shimmer_val), dtype=np.float64)))
+    req_flutter = float(raw_flutter) if raw_flutter is not None else 0.0
+
+    raw_shimmer = payload.get("shimmer")
+    if raw_shimmer is not None:
+        err = validate_scalar_range("shimmer", raw_shimmer, 0.0, 100.0, "%")
+        if err:
+            raise AnnotationControlError(err)
+    req_shimmer = float(raw_shimmer) if raw_shimmer is not None else 0.0
+
+    if glot_arr.shape[1] == 7:
+        glot_arr = np.column_stack((glot_arr, np.full(size, req_shimmer, dtype=np.float64)))
+
+    manual_root_raw = payload.get("manual_root_frames")
+    if manual_root_raw is not None:
+        if not isinstance(manual_root_raw, list) or len(manual_root_raw) != size or any(type(v) is not bool for v in manual_root_raw):
+            raise AnnotationControlError(validation_error("manual_root_frames", "舌根模式控制帧须为等长布尔值列表"))
+        manual_root_200 = np.asarray(manual_root_raw, dtype=bool)
+    else:
+        manual_root_200 = np.zeros(size, dtype=bool)
+
+    lh_raw = payload.get("larynx_height_frames")
+    if lh_raw is not None:
+        lh_arr_200, err = validate_scalar_series("larynx_height_frames", lh_raw, size, -1.0, 1.0, "cm")
+        if err:
+            raise AnnotationControlError(err)
+        assert lh_arr_200 is not None
+        lh_frames_200 = lh_arr_200.astype(np.float32)
+    else:
+        lh_frames_200 = np.zeros(size, dtype=np.float32)
 
     indices = list(range(14)) + [16, 17, 18]
     raw = np.column_stack((tract_arr[:, indices], f0_arr, pr_arr * 10.0, glot_arr)).astype(np.float32)
@@ -626,8 +746,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     targets: Dict[int, np.ndarray] = {}
     masks: Dict[int, np.ndarray] = {}
     roles: List[str] = []
+    allow_onset_nasal_flags: List[bool] = []
     locks = np.zeros((size, 27), dtype=np.float64)
     silence_mask_200 = np.zeros(size, dtype=bool)
+    nasal_mask_200 = np.zeros(size, dtype=bool)
     previous_sample = 0
     samples_per_frame = 48000 // hz
     sample_count = payload.get("sample_count", size * samples_per_frame)
@@ -877,6 +999,21 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             and _is_oral_stop_requiring_velic_seal(symbol, role, features, matched, span_lang, req_lang, prev_sil_or_start)
         ):
             oral_stop_velic_200[a:b] = True
+        if not silent and a < b and (
+            "\u0303" in symbol or (matched and float(features[13]) >= 0.5)
+        ):
+            nasal_mask_200[a:b] = True
+        allow_onset_nasal = (
+            bool(span.get("syllable_onset"))
+            and role == "normal"
+            and (not silent)
+            and (not pose_locked)
+            and (not is_ref_anchor)
+            and (not has_bell_edit)
+            and matched
+            and float(features[2]) >= 0.5
+            and float(features[13]) >= 0.5
+        )
 
         if span_uses_custom and not silent and not pose_locked and not has_bell_edit and not is_ref_anchor:
             selected = None
@@ -1067,6 +1204,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         masks[id(seg)] = w26_mask
         segments.append(seg)
         roles.append(role)
+        allow_onset_nasal_flags.append(allow_onset_nasal)
         if a == b:
             if role in STOP_PHASES:
                 short_phase_targets[span_idx] = (
@@ -1170,18 +1308,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             voqs_hy_delta_50, err = validate_voqs_hy_delta_50hz(raw_voqs_hy, n_50)
             if err is not None:
                 raise AnnotationControlError(err)
-        manual_root_raw = payload.get("manual_root_frames")
-        manual_root_50 = (
-            np.asarray(manual_root_raw, dtype=bool)[sample]
-            if isinstance(manual_root_raw, list) and len(manual_root_raw) == size
-            else np.zeros(n_50, dtype=bool)
-        )
-        lh_raw = payload.get("larynx_height_frames")
-        lh_frames_50 = (
-            np.asarray(lh_raw, dtype=np.float32)[sample]
-            if isinstance(lh_raw, list) and len(lh_raw) == size
-            else np.zeros(n_50, dtype=np.float32)
-        )
+        manual_root_50 = manual_root_200[sample]
+        lh_frames_50 = lh_frames_200[sample]
         if np.any(manual_root_50):
             raw_m33_phys_50[manual_root_50, 17:19] = tract_arr[sample[manual_root_50], 14:16].astype(np.float32)
         lh_active_50 = np.abs(lh_frames_50) > 1e-3
@@ -1228,13 +1356,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
         deferred_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
         deferred_src_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
+        onset_nasal_pins: List[Tuple[int, int, Tuple[int, ...], int, np.ndarray, np.ndarray]] = []
 
         # Group consecutive stop/affricate micro-phases (closure -> release -> aspiration) of the SAME phoneme
         # so whole-phoneme `pos4` NEVER resets 3x and sub-20ms `release` NEVER overwrites closure frames!
-        phone_groups: List[List[Tuple[Any, str]]] = []
-        for seg, role in zip(segments, roles):
+        phone_groups: List[List[Tuple[Any, str, bool]]] = []
+        for seg, role, allow_onset_nas in zip(segments, roles, allow_onset_nasal_flags):
             if phone_groups:
-                prev_seg, prev_role = phone_groups[-1][-1]
+                prev_seg, prev_role, _ = phone_groups[-1][-1]
                 same_stop_phone = (
                     (not prev_seg.is_sil)
                     and (not seg.is_sil)
@@ -1243,9 +1372,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     and not (prev_role in ("release", "aspiration", "nasal_release", "lateral_release") and role == "closure")
                 )
                 if same_stop_phone:
-                    phone_groups[-1].append((seg, role))
+                    phone_groups[-1].append((seg, role, allow_onset_nas))
                     continue
-            phone_groups.append([(seg, role)])
+            phone_groups.append([(seg, role, allow_onset_nas)])
+
+        qta_closure_50 = (phase4[:, 0] > 0.5).copy()
 
         for g_idx, group in enumerate(phone_groups):
             g_start_sec = group[0][0].start_sec
@@ -1267,12 +1398,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
             if not rep_seg.is_sil:
                 pf32[g_s0:g_s1] = ipa_to_phon_features_32(rep_seg.ipa)
-            g_voiced = any(s.is_voiced for s, _ in group) and (not rep_seg.is_sil)
+            g_voiced = any(s.is_voiced for s, _, _ in group) and (not rep_seg.is_sil)
             seg_voiced_50[g_s0:g_s1] = 1.0 if g_voiced else 0.0
             phase4[g_s0:g_s1, 3] = 1.0 if g_voiced else 0.0
 
             last_cl_end = g_s0
-            for seg, role in group:
+            for seg, role, allow_onset_nas in group:
                 idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
                 if idxs.size > 0:
                     s0, s1 = int(idxs[0]), int(idxs[-1]) + 1
@@ -1365,7 +1496,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         t_src = np.linspace(0.0, 1.0, len(traj_part), dtype=np.float32)
                         t_dst = np.linspace(0.0, 1.0, span, dtype=np.float32) if span > 1 else np.array([0.5], dtype=np.float32)
                         dyn_20 = np.stack([np.interp(t_dst, t_src, traj_part[:, d]) for d in range(20)], axis=-1).astype(np.float32)
-                        bell = _bell_env(span, peak=0.95, edge=0.28)[:, None]
+                        pin_edge = 0.14 if span >= 3 else 0.28
+                        bell = _bell_env(span, peak=0.95, edge=pin_edge)[:, None]
                         pin_2d = bell * org20[None, :]
                         deferred_pins.append((s0, s1, dyn_20, pin_2d))
                         # Also gently anchor aerodynamic/glottal source channels (PR, XB, XT, CA, RA, ASP_G, ASP_TILT)
@@ -1376,14 +1508,44 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                             dyn_src_13[:, 5] = np.minimum(dyn_src_13[:, 5], np.float32(-0.04))  # signed RA <= -0.04
                         src_mask_13 = np.zeros((1, 13), dtype=np.float32)
                         src_mask_13[0, [0, 1, 2, 3, 5, 10, 11]] = 1.0
-                        bell_src = _bell_env(span, peak=0.82, edge=0.28)[:, None] * src_mask_13
+                        bell_src = _bell_env(span, peak=0.82, edge=pin_edge)[:, None] * src_mask_13
                         deferred_src_pins.append((s0, s1, dyn_src_13, bell_src))
                     elif not exact_in_vocab and not seg.is_closure:
                         org20 = compute_m33_organ_mask_20(seg.ipa)
-                        bell = _bell_env(span, peak=0.88, edge=0.25)[:, None]
+                        bell = _bell_env(span, peak=0.88, edge=0.14 if span >= 3 else 0.25)[:, None]
                         pin_2d = bell * org20[None, :]
                         static_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
                         deferred_pins.append((s0, s1, static_20, pin_2d))
+
+                    if allow_onset_nas:
+                        nas_cfg = _onset_nasal_closure_dims_and_zone(pf32[s0])
+                        if nas_cfg is not None:
+                            nas_dims, nas_zone = nas_cfg
+                            closed_pose = pose_n.copy()
+                            if LOCAL_MODEL_MANAGER is None or LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
+                                try:
+                                    area_val = float(predict_area(closed_pose[None, :20])[0, nas_zone])
+                                except Exception:
+                                    area_val = 0.0
+                                if area_val > 0.03:
+                                    builtin_bank = _get_builtin_m33_pose_bank()
+                                    if builtin_bank is not None:
+                                        cand_pose = lookup_canonical_m33_pose_norm(builtin_bank, eff_ipa, is_closure=False)
+                                        try:
+                                            cand_area = float(predict_area(cand_pose[None, :20])[0, nas_zone])
+                                        except Exception:
+                                            cand_area = area_val
+                                        if cand_area < area_val:
+                                            closed_pose = cand_pose.copy()
+                            qta_closure_50[s0:s1] = True
+                            if span > 1:
+                                u_n = (np.arange(span, dtype=np.float32) + np.float32(0.5)) / np.float32(span)
+                                sin_n = np.sin(np.float32(np.pi) * u_n)
+                                sin_peak = max(float(np.max(sin_n)), 1e-4)
+                                bell_n = np.clip(np.float32(0.35) + np.float32(0.65) * (sin_n / np.float32(sin_peak)), 0.0, 1.0)[:, None]
+                            else:
+                                bell_n = np.array([[1.0]], dtype=np.float32)
+                            onset_nasal_pins.append((s0, s1, nas_dims, nas_zone, closed_pose[:20].copy(), bell_n))
 
                     if not seg.is_closure and has_phonation_diacritics(seg.ipa):
                         bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
@@ -1442,30 +1604,35 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 alpha_relax = np.float32(0.20 * (0.5 * (1.0 - np.cos(np.pi * np.linspace(0.0, 2.0, g_span, dtype=np.float32)))))[:, None]
                 raw_base_33[g_s0:g_s1, :20] = (1.0 - alpha_relax) * glide_20 + alpha_relax * raw_base_33[g_s0:g_s1, :20]
 
-        oral_stop_velic_50 = oral_stop_velic_200[sample] & (~bell_vo_override_200[sample]) & (locks[sample, 7] <= 1e-3)
-        if np.any(oral_stop_velic_50):
-            raw_base_33[oral_stop_velic_50, 7] = np.float32(-1.0)
+        qta_closure_50 |= (phase4[:, 0] > 0.5)
+        seal_velic_raw_200 = oral_stop_velic_200 & (~bell_vo_override_200) & (locks[:, 7] <= 1e-3) & (~reference_covered_200)
+        if reference_inpaint and keep_ref_200 is not None:
+            seal_velic_raw_200 &= keep_ref_200 < 0.99
+        velic_w_200 = _smooth_velic_seal_weights(seal_velic_raw_200, nasal_mask_200, silence_mask_200)
+        velic_w_50 = velic_w_200[sample].astype(np.float32)
+        if np.any(velic_w_50 > 1e-4):
+            raw_base_33[:, 7] = raw_base_33[:, 7] + velic_w_50 * (np.float32(-1.0) - raw_base_33[:, 7])
 
         # v4 (`cond_108`) uses exact Xu Yi 3rd-order critically damped asynchronous qTA (high ballistic closure stiffness);
         # legacy v3 (`cond_104`) retains its 3-frame box filter for exact checkpoint parity.
         if ipa_cond_dim == 108:
-            x_base_33 = compute_m33_qta_baseline_50hz(raw_base_33, is_closure_50hz=(phase4[:, 0] > 0.5))
+            x_base_33 = compute_m33_qta_baseline_50hz(raw_base_33, is_closure_50hz=qta_closure_50)
         elif n_50 >= 3:
             x_base_33 = raw_base_33.copy()
             x_base_33[1:-1] = 0.25 * raw_base_33[:-2] + 0.50 * raw_base_33[1:-1] + 0.25 * raw_base_33[2:]
         else:
             x_base_33 = raw_base_33.copy()
 
-        # Apply deferred DAC organ-selective tract pins after baseline smoothing so pinned centers stay razor-sharp
+        # Apply deferred DAC / onset-nasal organ-selective tract pins via smooth weight blending
         for s0, s1, target_20, pin_2d in deferred_pins:
-            active_org = pin_2d > 0.05
-            x_base_33[s0:s1, :20] = np.where(active_org, target_20, x_base_33[s0:s1, :20])
-            pin_m33[s0:s1, :20] = np.maximum(pin_m33[s0:s1, :20], pin_2d)
+            w_p = np.clip(pin_2d, 0.0, 1.0).astype(np.float32)
+            x_base_33[s0:s1, :20] = (np.float32(1.0) - w_p) * x_base_33[s0:s1, :20] + w_p * target_20
+            pin_m33[s0:s1, :20] = np.maximum(pin_m33[s0:s1, :20], w_p)
 
         # Keep non-nasal oral stops/affricates velic-sealed before IPA2Tract-Lite inference (Japanese intervocalic /g/ excluded)
-        if np.any(oral_stop_velic_50):
-            x_base_33[oral_stop_velic_50, 7] = np.float32(-1.0)
-            pin_m33[oral_stop_velic_50, 7] = np.maximum(pin_m33[oral_stop_velic_50, 7], np.float32(0.95))
+        if np.any(velic_w_50 > 1e-4):
+            x_base_33[:, 7] = x_base_33[:, 7] + velic_w_50 * (np.float32(-1.0) - x_base_33[:, 7])
+            pin_m33[:, 7] = np.maximum(pin_m33[:, 7], velic_w_50 * np.float32(0.95))
 
         # Apply segment-level phonation diacritic source pins on spans without outer user VoQS locks
         vo_lk_50 = locks[sample, 19:].max(axis=1)
@@ -1474,8 +1641,9 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         for s0, s1, src_13, pin_13 in deferred_src_pins:
             free_voqs = (vo_lk_50[s0:s1] <= 1e-3)[:, None]
             if np.any(free_voqs):
-                x_base_33[s0:s1, 20:33] = np.where(free_voqs, src_13, x_base_33[s0:s1, 20:33])
-                pin_m33[s0:s1, 20:33] = np.where(free_voqs, np.maximum(pin_m33[s0:s1, 20:33], pin_13), pin_m33[s0:s1, 20:33])
+                w_s = np.where(free_voqs, np.clip(pin_13, 0.0, 1.0), np.float32(0.0)).astype(np.float32)
+                x_base_33[s0:s1, 20:33] = (np.float32(1.0) - w_s) * x_base_33[s0:s1, 20:33] + w_s * src_13
+                pin_m33[s0:s1, 20:33] = np.maximum(pin_m33[s0:s1, 20:33], w_s)
 
         # Pin user/VoQS phonation & pressure locks cleanly onto M33 native source dims (20..32)
         pr_lk_50 = locks[sample, 18]
@@ -1553,6 +1721,20 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 articulation_spans=payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None,
                 step_hz=int(hz),
             )
+        for s0, s1, nas_dims, nas_zone, closed_20_n, bell_n in onset_nasal_pins:
+            try:
+                pred_zone_area = predict_area(output_33_norm[s0:s1, :20])[:, nas_zone]
+            except Exception:
+                continue
+            dims_list = list(nas_dims)
+            unlocked_nas = ~np.any(tract_lk_50[s0:s1, dims_list] > 1e-3, axis=1)
+            open_mask = (pred_zone_area > 0.03) & (~anchor_50[s0:s1]) & unlocked_nas
+            if np.any(open_mask):
+                w_n = np.zeros((s1 - s0, 20), dtype=np.float32)
+                w_n[np.ix_(open_mask, dims_list)] = bell_n[open_mask]
+                output_33_norm[s0:s1, :20] = (
+                    (np.float32(1.0) - w_n) * output_33_norm[s0:s1, :20] + w_n * closed_20_n[None, :]
+                )
         m33_gen_phys = denormalize_m33(output_33_norm)
         generated = m33_phys_to_m27_dpa(m33_gen_phys, raw[sample, 17]).astype(np.float64)
     else:
@@ -1605,9 +1787,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     seal_velic_200 = oral_stop_velic_200 & (~bell_vo_override_200) & (locks[:, 7] <= 1e-3) & (~reference_covered_200)
     if reference_inpaint and keep_ref_200 is not None:
         seal_velic_200 &= keep_ref_200 < 0.99
-    seal_velic_50 = seal_velic_200[sample]
-    if np.any(seal_velic_50):
-        generated[seal_velic_50, 7] = np.minimum(generated[seal_velic_50, 7], -0.09)
+    if ipa_cond_dim in (104, 108):
+        seal_w_200 = _smooth_velic_seal_weights(seal_velic_200, nasal_mask_200, silence_mask_200)
+    else:
+        seal_w_200 = seal_velic_200.astype(np.float64)
+    seal_w_50 = seal_w_200[sample]
+    if np.any(seal_w_50 > 1e-4):
+        generated[:, 7] = generated[:, 7] + seal_w_50 * (np.minimum(generated[:, 7], -0.09) - generated[:, 7])
 
     leading_sil_sec = 0.0
     for seg in segments:
@@ -1621,8 +1807,6 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     zero_pr_50 = silence_mask_200[sample] | (raw[sample, 18] == 0)
     rows_50[zero_pr_50, 18] = 0.0
 
-    req_flutter = float(payload.get("flutter", 0.0) or 0.0)
-    req_shimmer = float(payload.get("shimmer", 0.0) or 0.0)
     if req_flutter > 0.0:
         rows_50[~zero_pr_50, 25] = np.maximum(rows_50[~zero_pr_50, 25], raw[sample, 25][~zero_pr_50])
     if req_shimmer > 0.0:
@@ -1763,10 +1947,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     if bell_overlays:
         from kf_ipa_synth.m27_contract import M27_MAX, M27_MIN
 
-        if payload.get("synth_mode", "physical") == "physical":
-            delta_full_200 = np.zeros_like(rows_200)
-        else:
-            delta_full_200 = np.zeros_like(rows_200)
+        delta_full_200 = np.zeros_like(rows_200)
         for a, b, u0, parsed_edit, span_idx in bell_overlays:
             bell = raised_cosine_bell(b - a, u0)
             peak_abs = a + int(np.argmax(bell))
@@ -1784,26 +1965,28 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 peak_ui = peak_native / 10.0 if m_col == 18 else peak_native
                 if m_col == 17:
                     if not math.isfinite(peak_ui) or peak_ui <= 0.0:
+                        safe_peak = round(peak_ui, 5) if math.isfinite(peak_ui) else _safe_value_repr(peak_ui)
                         raise AnnotationControlError(
                             positive_scalar_error(
                                 f"articulation_spans[{span_idx}].pose_delta[F0]",
-                                round(peak_ui, 5) if math.isfinite(peak_ui) else peak_ui,
+                                safe_peak,
                                 "Hz",
-                                f"微调峰值帧 F0 ({peak_ui}) 须为正有限值 (> 0 Hz)",
+                                f"微调峰值帧 F0 ({safe_peak}) 须为正有限值 (> 0 Hz)",
                             )
                         )
                 else:
                     lo_ui = float(M27_MIN_PA[m_col])
                     hi_ui = float(M27_MAX_PA[m_col])
-                    if peak_ui < lo_ui - CONTROL_TOL or peak_ui > hi_ui + CONTROL_TOL:
+                    if not math.isfinite(peak_ui) or peak_ui < lo_ui - CONTROL_TOL or peak_ui > hi_ui + CONTROL_TOL:
+                        safe_peak = round(peak_ui, 5) if math.isfinite(peak_ui) else _safe_value_repr(peak_ui)
                         raise AnnotationControlError(
                             out_of_range_error(
                                 f"articulation_spans[{span_idx}].pose_delta[{M27_PARAM_NAMES[m_col]}]",
-                                round(peak_ui, 5),
+                                safe_peak,
                                 lo_ui,
                                 hi_ui,
                                 M27_UNITS[m_col],
-                                f"微调峰值帧 {M27_PARAM_NAMES[m_col]} ({peak_ui:.4f}) 超出合法范围 [{lo_ui}, {hi_ui}]",
+                                f"微调峰值帧 {M27_PARAM_NAMES[m_col]} ({safe_peak}) 超出合法范围 [{lo_ui}, {hi_ui}]",
                             )
                         )
             delta_full_200[a:b] += bell[:, None] * delta27[None, :]
@@ -1864,10 +2047,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_200[zero_pr_200, 18] = 0.0
         rows_50[zero_pr_50, 18] = 0.0
 
-    if np.any(seal_velic_200):
-        rows_200[seal_velic_200, 7] = np.minimum(rows_200[seal_velic_200, 7], -0.09)
-    if np.any(seal_velic_50):
-        rows_50[seal_velic_50, 7] = np.minimum(rows_50[seal_velic_50, 7], -0.09)
+    if np.any(seal_w_200 > 1e-4):
+        rows_200[:, 7] = rows_200[:, 7] + seal_w_200 * (np.minimum(rows_200[:, 7], -0.09) - rows_200[:, 7])
+    if np.any(seal_w_50 > 1e-4):
+        rows_50[:, 7] = rows_50[:, 7] + seal_w_50 * (np.minimum(rows_50[:, 7], -0.09) - rows_50[:, 7])
 
     result = tract_arr.copy()
     result[:, indices] = rows_200[:, :17]
@@ -1963,8 +2146,9 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             voiced_50_final[m33_unv_clean_50] = 0.0
             if ipa_cond_dim == 108:
                 m33_final[m33_unv_clean_50, 25] = np.minimum(m33_final[m33_unv_clean_50, 25], np.float32(-0.04))
-        if np.any(seal_velic_50):
-            m33_final[seal_velic_50, 7] = np.minimum(m33_final[seal_velic_50, 7], np.float32(-0.09))
+        if np.any(seal_w_50 > 1e-4):
+            sw50 = seal_w_50.astype(np.float32)
+            m33_final[:, 7] = m33_final[:, 7] + sw50 * (np.minimum(m33_final[:, 7], np.float32(-0.09)) - m33_final[:, 7])
         m33_final = np.clip(m33_final, M33_MIN, M33_MAX).astype(np.float32)
         voiced_50_final[zero_pr_50] = 0.0
         if np.any(breathy_tail_50):

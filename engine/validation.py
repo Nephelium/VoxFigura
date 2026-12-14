@@ -151,20 +151,6 @@ def positive_scalar_error(
     }
 
 
-def validate_positive_scalar(
-    field: str,
-    value: Any,
-    unit: str = "Hz",
-    hint: Optional[str] = None,
-) -> Optional[Dict[str, Any]]:
-    if not is_finite_number(value):
-        return positive_scalar_error(field, _safe_value_repr(value), unit, hint)
-    num = float(value)
-    if num <= 0.0:
-        return positive_scalar_error(field, num, unit, hint)
-    return None
-
-
 def validate_positive_series(
     field: str,
     values: Any,
@@ -327,11 +313,18 @@ def validate_m27_pa(
     mins = M27_MIN_PA.copy()
     maxs = M27_MAX_PA.copy()
     bounded_f0 = (f0_min is not None) or (f0_max is not None)
-    eff_f0_min = float(f0_min) if f0_min is not None else 0.0
-    eff_f0_max = float(f0_max) if f0_max is not None else float("inf")
-    if bounded_f0:
-        mins[17] = eff_f0_min
-        maxs[17] = eff_f0_max
+    lo_f0 = float(f0_min) if f0_min is not None else None
+    hi_f0 = float(f0_max) if f0_max is not None else None
+    f0_allowed: Dict[str, Any]
+    if lo_f0 is not None and hi_f0 is not None:
+        f0_allowed = {"min": lo_f0, "max": hi_f0, "unit": M27_UNITS[17]}
+        f0_range_desc = f"[{lo_f0}, {hi_f0}] {M27_UNITS[17]}"
+    elif lo_f0 is not None:
+        f0_allowed = {"min": lo_f0, "unit": M27_UNITS[17]}
+        f0_range_desc = f"[>= {lo_f0}] {M27_UNITS[17]}"
+    else:
+        f0_allowed = {"min": 0.0, "exclusiveMin": True, "max": hi_f0, "unit": M27_UNITS[17]}
+        f0_range_desc = f"(0, {hi_f0}] {M27_UNITS[17]}"
 
     for r_idx, row in enumerate(rows):
         if not isinstance(row, (list, tuple, np.ndarray)) or len(row) != 27:
@@ -339,22 +332,49 @@ def validate_m27_pa(
         for c_idx, val in enumerate(row):
             unit = M27_UNITS[c_idx]
             name = M27_PARAM_NAMES[c_idx]
-            if c_idx == 17 and not bounded_f0:
+            if c_idx == 17:
+                if not bounded_f0:
+                    if not is_finite_number(val):
+                        return None, positive_scalar_error(
+                            f"{field}[{r_idx}][{c_idx}]",
+                            _safe_value_repr(val),
+                            unit,
+                            f"第 {r_idx} 帧 {name} 含有非有限数值或无效类型",
+                        )
+                    num = float(val)
+                    if num <= 0.0:
+                        return None, positive_scalar_error(
+                            f"{field}[{r_idx}][{c_idx}]",
+                            num,
+                            unit,
+                            f"第 {r_idx} 帧 {name} ({num} {unit}) 须为有限正数 (> 0 {unit})",
+                        )
+                    continue
                 if not is_finite_number(val):
-                    return None, positive_scalar_error(
-                        f"{field}[{r_idx}][{c_idx}]",
-                        _safe_value_repr(val),
-                        unit,
-                        f"第 {r_idx} 帧 {name} 含有非有限数值或无效类型",
-                    )
+                    return None, {
+                        "ok": False,
+                        "error": {
+                            "code": "out_of_range",
+                            "field": f"{field}[{r_idx}][{c_idx}]",
+                            "value": _safe_value_repr(val),
+                            "allowed": dict(f0_allowed),
+                            "hint": f"第 {r_idx} 帧 {name} 含有非有限数值或无效类型",
+                        },
+                    }
                 num = float(val)
-                if num <= 0.0:
-                    return None, positive_scalar_error(
-                        f"{field}[{r_idx}][{c_idx}]",
-                        num,
-                        unit,
-                        f"第 {r_idx} 帧 {name} ({num} {unit}) 须为有限正数 (> 0 {unit})",
-                    )
+                too_low = (num <= 0.0) if lo_f0 is None else (num < lo_f0 - tol)
+                too_high = (hi_f0 is not None) and (num > hi_f0 + tol)
+                if too_low or too_high:
+                    return None, {
+                        "ok": False,
+                        "error": {
+                            "code": "out_of_range",
+                            "field": f"{field}[{r_idx}][{c_idx}]",
+                            "value": num,
+                            "allowed": dict(f0_allowed),
+                            "hint": f"第 {r_idx} 帧 {name} ({num} {unit}) 超出合法范围 {f0_range_desc}",
+                        },
+                    }
                 continue
             lo, hi = float(mins[c_idx]), float(maxs[c_idx])
             if not is_finite_number(val):
@@ -371,10 +391,12 @@ def validate_m27_pa(
                     f"第 {r_idx} 帧 {name} ({num} {unit}) 超出合法范围 [{lo}, {hi}] {unit}",
                 )
     arr = np.asarray(rows, dtype=np.float64)
-    if bounded_f0:
-        return np.clip(arr, mins, maxs), None
     f0_col = arr[:, 17].copy()
     clipped = np.clip(arr, mins, maxs)
+    if lo_f0 is not None:
+        f0_col = np.maximum(f0_col, lo_f0)
+    if hi_f0 is not None:
+        f0_col = np.minimum(f0_col, hi_f0)
     clipped[:, 17] = f0_col
     return clipped, None
 

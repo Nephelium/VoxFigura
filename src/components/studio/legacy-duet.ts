@@ -285,69 +285,76 @@ export async function importLegacyDuet(file: File): Promise<{ project: VcProject
   const cache: DuetScene = { stage, voices: project.voice_order, motion: new Map(), name: file.name };
   let cursor = offset+12+manifestLength;
   const end = offset+length;
-  for (const spec of manifest.assets) {
-    assert(typeof spec.id === 'string' && typeof spec.name === 'string' && !assetMap.has(spec.id) &&
-      spec.sampleRate === SAMPLE_RATE_HZ && integer(spec.channelCount,1,2) &&
-      integer(spec.length,1,Math.floor((end-cursor)/(spec.channelCount*4))), 'Stella 音频清单无效');
-    const id = project.id + '_' + spec.id;
-    const audio = new AudioBuffer({ sampleRate: SAMPLE_RATE_HZ, length: spec.length, numberOfChannels: spec.channelCount });
-    for (let channel = 0; channel < spec.channelCount; channel++) {
-      const data = new Float32Array(await file.slice(cursor,cursor+spec.length*4).arrayBuffer());
-      assert(data.length === spec.length && data.every(Number.isFinite), 'Stella 音频采样无效');
-      audio.copyToChannel(data,channel);
-      cursor += spec.length*4;
+  try {
+    for (const spec of manifest.assets) {
+      assert(typeof spec.id === 'string' && typeof spec.name === 'string' && !assetMap.has(spec.id) &&
+        spec.sampleRate === SAMPLE_RATE_HZ && integer(spec.channelCount,1,2) &&
+        integer(spec.length,1,Math.floor((end-cursor)/(spec.channelCount*4))), 'Stella 音频清单无效');
+      const id = project.id + '_' + spec.id;
+      const audio = new AudioBuffer({ sampleRate: SAMPLE_RATE_HZ, length: spec.length, numberOfChannels: spec.channelCount });
+      for (let channel = 0; channel < spec.channelCount; channel++) {
+        const data = new Float32Array(await file.slice(cursor,cursor+spec.length*4).arrayBuffer());
+        assert(data.length === spec.length && data.every(Number.isFinite), 'Stella 音频采样无效');
+        audio.copyToChannel(data,channel);
+        cursor += spec.length*4;
+      }
+      assetMap.set(spec.id,spec);
+      media.set(id,{ audio, url: URL.createObjectURL(encodeWavFromAudioBuffer(audio)) });
+      project.assets[id] = { id, kind: 'audio', path: spec.name, duration_smp: spec.length, sha256: id, role: 'ptb_duet_audio' };
+      project.asset_order.push(id);
     }
-    assetMap.set(spec.id,spec);
-    media.set(id,{ audio, url: URL.createObjectURL(encodeWavFromAudioBuffer(audio)) });
-    project.assets[id] = { id, kind: 'audio', path: spec.name, duration_smp: spec.length, sha256: id, role: 'ptb_duet_audio' };
-    project.asset_order.push(id);
-  }
-  assert(cursor === end, 'Stella 工程音频长度不符');
-  const timeline: NleClip[] = [];
-  const linkedPhrases = new Map<string,string>();
-  for (const track of base.tracks) for (const item of track.clips) {
-    const asset = assetMap.get(item.assetId);
-    assert(asset && typeof item.id === 'string' && integer(item.start,0,Number.MAX_SAFE_INTEGER-item.length) &&
-      integer(item.offset,0,asset.length-1) && integer(item.length,1,asset.length-item.offset), 'Stella 剪辑区间无效');
-    const duetVoice = voiceTracks.indexOf(track);
-    const assetId = project.id + '_' + asset.id;
-    const clip: Omit<NleClip,'track'> = { id: item.id, label: asset.name, assetId, startSmp: item.start, endSmp: item.start+item.length,
-      sourceStartSmp: item.offset, sourceLength: asset.length, gain: track.gain ?? 1, muted: track.muted === true };
-    const audioTrack: StageTargetId = duetVoice < 0 ? 'a3' : duetVoice === 0 ? 'a1' : 'a2';
-    if (duetVoice < 0) { timeline.push({ ...clip, track: audioTrack }); continue; }
-    clip.duetVoice = duetVoice;
-    const key = track.id + '_' + asset.id;
-    const previous = linkedPhrases.get(key);
-    const phraseId = previous ?? 'duet_phrase_' + item.id;
-    clip.phraseId = phraseId;
-    if (!previous) {
-      const words = wordsFrom(asset), timeMap = mapTimes(words,asset.motion?.dense);
-      const syllables = alignedSyllables(asset,words,timeMap,phraseId);
-      const phrase: Clip = { id: phraseId, kind: 'phrase', voice_id: track.id, asset_id: assetId,
-        start_smp: 0, end_smp: asset.length, variants: ['original'], active_variant: 'original',
-        syllable_order: syllables.map(syllable => syllable.id), syllables: Object.fromEntries(syllables.map(syllable => [syllable.id,syllable])),
-        source: { lyrics: syllables.map(syllable=>syllable.text).join(''), score: scoreFor(asset,syllables), lang: 'mixed' } };
-      project.clips[phraseId] = await resolveKanaPhones(phrase, asset.motion?.speaker ?? 'JD2');
-      project.clip_order.push(phraseId);
-      linkedPhrases.set(key,phraseId);
-      if (asset.motion?.geometry?.length) cache.motion.set(assetId,{ geometry: asset.motion.geometry, timeMap });
+    assert(cursor === end, 'Stella 工程音频长度不符');
+    const timeline: NleClip[] = [];
+    const linkedPhrases = new Map<string,string>();
+    for (const track of base.tracks) for (const item of track.clips) {
+      const asset = assetMap.get(item.assetId);
+      assert(asset && typeof item.id === 'string' && integer(item.start,0,Number.MAX_SAFE_INTEGER-item.length) &&
+        integer(item.offset,0,asset.length-1) && integer(item.length,1,asset.length-item.offset), 'Stella 剪辑区间无效');
+      const duetVoice = voiceTracks.indexOf(track);
+      const assetId = project.id + '_' + asset.id;
+      const clip: Omit<NleClip,'track'> = { id: item.id, label: asset.name, assetId, startSmp: item.start, endSmp: item.start+item.length,
+        sourceStartSmp: item.offset, sourceLength: asset.length, gain: track.gain ?? 1, muted: track.muted === true };
+      const audioTrack: StageTargetId = duetVoice < 0 ? 'a3' : duetVoice === 0 ? 'a1' : 'a2';
+      if (duetVoice < 0) { timeline.push({ ...clip, track: audioTrack }); continue; }
+      clip.duetVoice = duetVoice;
+      const key = track.id + '_' + asset.id;
+      const previous = linkedPhrases.get(key);
+      const phraseId = previous ?? 'duet_phrase_' + item.id;
+      clip.phraseId = phraseId;
+      if (!previous) {
+        const words = wordsFrom(asset), timeMap = mapTimes(words,asset.motion?.dense);
+        const syllables = alignedSyllables(asset,words,timeMap,phraseId);
+        const phrase: Clip = { id: phraseId, kind: 'phrase', voice_id: track.id, asset_id: assetId,
+          start_smp: 0, end_smp: asset.length, variants: ['original'], active_variant: 'original',
+          syllable_order: syllables.map(syllable => syllable.id), syllables: Object.fromEntries(syllables.map(syllable => [syllable.id,syllable])),
+          source: { lyrics: syllables.map(syllable=>syllable.text).join(''), score: scoreFor(asset,syllables), lang: 'mixed' } };
+        project.clips[phraseId] = await resolveKanaPhones(phrase, asset.motion?.speaker ?? 'JD2');
+        project.clip_order.push(phraseId);
+        linkedPhrases.set(key,phraseId);
+        if (asset.motion?.geometry?.length) cache.motion.set(assetId,{ geometry: asset.motion.geometry, timeMap });
+      }
+      const { gain: _g, muted: _m, ...visualMeta } = clip;
+      timeline.push(
+        { ...clip, track: audioTrack },
+        { ...visualMeta, id: 'v1_' + item.id, track: 'v1', linkedAudioId: item.id },
+        { ...visualMeta, id: 'v3_' + item.id, track: 'v3', linkedAudioId: item.id },
+      );
     }
-    const { gain: _g, muted: _m, ...visualMeta } = clip;
-    timeline.push(
-      { ...clip, track: audioTrack },
-      { ...visualMeta, id: 'v1_' + item.id, track: 'v1', linkedAudioId: item.id },
-      { ...visualMeta, id: 'v3_' + item.id, track: 'v3', linkedAudioId: item.id },
-    );
+    assert(project.clip_order.length > 0 && timeline.length > 0, 'Stella 工程没有可编辑声部');
+    project.tracks.trk_tg.clip_order = project.clip_order;
+    const endSmp = Math.max(...timeline.map(clip=>clip.endSmp));
+    timeline.push({ id: 'duet_background', track: 'v0', label: 'Stella 背景', startSmp: 0, endSmp, sourceStartSmp: 0 });
+    for (const layer of stage.layers ?? []) if (!['lyrics','syllable0','syllable1'].includes(layer.id)) {
+      timeline.push({ id: 'duet_layer_' + layer.id, track: 'v2', label: layer.name, startSmp: 0, endSmp, sourceStartSmp: 0, duetLayer: layer.id });
+    }
+    stageLayer(project,'v0')!.keys = { nle_meta: timelineKeys(timeline) };
+    for (const [id, value] of media) sessionMedia.set(id,value);
+    duetScenes.set(project.id,cache);
+    return { project,timeline };
+  } catch (err) {
+    for (const value of media.values()) {
+      if (value.url.startsWith('blob:')) URL.revokeObjectURL(value.url);
+    }
+    throw err;
   }
-  assert(project.clip_order.length > 0 && timeline.length > 0, 'Stella 工程没有可编辑声部');
-  project.tracks.trk_tg.clip_order = project.clip_order;
-  const endSmp = Math.max(...timeline.map(clip=>clip.endSmp));
-  timeline.push({ id: 'duet_background', track: 'v0', label: 'Stella 背景', startSmp: 0, endSmp, sourceStartSmp: 0 });
-  for (const layer of stage.layers ?? []) if (!['lyrics','syllable0','syllable1'].includes(layer.id)) {
-    timeline.push({ id: 'duet_layer_' + layer.id, track: 'v2', label: layer.name, startSmp: 0, endSmp, sourceStartSmp: 0, duetLayer: layer.id });
-  }
-  stageLayer(project,'v0')!.keys = { nle_meta: timelineKeys(timeline) };
-  for (const [id, value] of media) sessionMedia.set(id,value);
-  duetScenes.set(project.id,cache);
-  return { project,timeline };
 }

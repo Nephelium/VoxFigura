@@ -161,7 +161,7 @@ def _read_audio(content: bytes) -> np.ndarray:
                 data = sf_file.read(frames=max_src_frames + 1, dtype="float32", always_2d=True)
                 if len(data) == 0:
                     raise TranscriptionError("audio_too_short", "wav_base64", "录音至少需要 80 毫秒")
-                mono = data[:, 0]
+                mono = data.mean(axis=1) if data.shape[1] > 1 else data[:, 0]
                 if sr == SAMPLE_RATE_16K:
                     if len(mono) > MAX_AUDIO_SAMPLES:
                         raise TranscriptionError("audio_too_long", "wav_base64", "单次识别最多 60 秒录音，请分段处理")
@@ -316,6 +316,8 @@ class OfflineTranscriber:
         directory = _model_dir(selected_model)
         _check_runtime(directory)
         audio = _read_audio(raw_bytes)
+        if not np.all(np.isfinite(audio)):
+            audio = np.nan_to_num(audio, nan=0.0, posinf=0.0, neginf=0.0)
         if float(np.max(np.abs(audio))) < 1e-5:
             raise TranscriptionError("no_speech", "wav_base64", "录音几乎静音，未检测到可识别语音")
 

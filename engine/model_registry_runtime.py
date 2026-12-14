@@ -576,7 +576,7 @@ class LocalModelManager:
         self._external_label: Dict[str, Optional[str]] = {s.name: None for s in MODEL_SLOTS}
         self._sessions: Dict[Tuple[str, str], ort.InferenceSession] = {}
         self._parallel_sessions: Dict[Tuple[str, str], List[ort.InferenceSession]] = {}
-        self._active_provider: Dict[str, str] = {}
+        self._active_provider: Dict[Tuple[str, str], str] = {}
         self._load_ms: Dict[str, Optional[float]] = {s.name: None for s in MODEL_SLOTS}
         self._load_persisted_state()
         for slot in MODEL_SLOTS:
@@ -659,7 +659,8 @@ class LocalModelManager:
         pkeys = [k for k in self._parallel_sessions if k[0] == name]
         for k in pkeys:
             self._parallel_sessions.pop(k, None)
-        self._active_provider.pop(name, None)
+        for pk in [k for k in self._active_provider if k[0] == name]:
+            self._active_provider.pop(pk, None)
         self._load_ms[name] = None
         if keys or pkeys:
             gc.collect()
@@ -693,20 +694,20 @@ class LocalModelManager:
             cache_key = (slot.name, dev)
             existing = self._parallel_sessions.get(cache_key)
             if existing is not None and len(existing) >= n:
-                prov = self._active_provider.get(slot.name, "CPUExecutionProvider")
+                prov = self._active_provider.get(cache_key, "CPUExecutionProvider")
                 return list(existing[:n]), ("cuda" if "CUDA" in prov else "cpu")
             path = self.active_path(slot.name)
             if not path.is_file():
                 raise FileNotFoundError(f"缺少模型文件：{slot.name} ({path.name})")
             worker_threads = min(slot.threads, PARALLEL_WORKER_THREADS)
             sessions: List[ort.InferenceSession] = list(existing or [])
-            prov = self._active_provider.get(slot.name, "CPUExecutionProvider")
+            prov = self._active_provider.get(cache_key, "CPUExecutionProvider")
             while len(sessions) < n:
                 s, prov = _create_ort_session(path, threads=worker_threads, device=dev)
                 validate_onnx_session_contract(s, slot)
                 sessions.append(s)
             self._parallel_sessions[cache_key] = sessions
-            self._active_provider[slot.name] = prov
+            self._active_provider[cache_key] = prov
             return list(sessions[:n]), ("cuda" if "CUDA" in prov else "cpu")
 
     def require_session(self, name: str, *, device: str = "cpu") -> Tuple[ort.InferenceSession, str]:
@@ -719,7 +720,7 @@ class LocalModelManager:
             cache_key = (slot.name, dev)
             sess = self._sessions.get(cache_key)
             if sess is not None:
-                prov = self._active_provider.get(slot.name, "CPUExecutionProvider")
+                prov = self._active_provider.get(cache_key, "CPUExecutionProvider")
                 return sess, ("cuda" if "CUDA" in prov else "cpu")
             path = self.active_path(slot.name)
             if not path.is_file():
@@ -728,7 +729,7 @@ class LocalModelManager:
             sess, prov = _create_ort_session(path, threads=slot.threads, device=dev)
             validate_onnx_session_contract(sess, slot)
             self._sessions[cache_key] = sess
-            self._active_provider[slot.name] = prov
+            self._active_provider[cache_key] = prov
             self._load_ms[slot.name] = round((time.perf_counter() - t0) * 1000.0, 1)
             return sess, ("cuda" if "CUDA" in prov else "cpu")
 
@@ -809,8 +810,9 @@ class LocalModelManager:
             self._external_path[slot.name] = path.resolve()
             self._external_label[slot.name] = (label or path.name).strip()
             self._enabled[slot.name] = True
-            self._sessions[(slot.name, "cuda" if "CUDA" in prov else "cpu")] = sess
-            self._active_provider[slot.name] = prov
+            eff_dev = "cuda" if "CUDA" in prov else "cpu"
+            self._sessions[(slot.name, eff_dev)] = sess
+            self._active_provider[(slot.name, eff_dev)] = prov
             self._load_ms[slot.name] = load_ms
             self._save_persisted_state()
             return self.slot_status(slot.name)
@@ -864,8 +866,9 @@ class LocalModelManager:
             self._external_path[slot.name] = final_path.resolve()
             self._external_label[slot.name] = clean
             self._enabled[slot.name] = True
-            self._sessions[(slot.name, "cuda" if "CUDA" in prov else "cpu")] = sess
-            self._active_provider[slot.name] = prov
+            eff_dev = "cuda" if "CUDA" in prov else "cpu"
+            self._sessions[(slot.name, eff_dev)] = sess
+            self._active_provider[(slot.name, eff_dev)] = prov
             self._load_ms[slot.name] = load_ms
             self._save_persisted_state()
             return self.slot_status(slot.name)
@@ -943,13 +946,20 @@ class LocalModelManager:
         if not root.is_dir():
             raise FileNotFoundError(f"文件夹不存在：{root}")
         candidates: List[Path] = []
-        for item in sorted(root.iterdir()):
-            if item.is_file() and item.suffix.lower() == ".onnx":
-                candidates.append(item)
-            elif item.is_dir():
-                for child in sorted(item.iterdir()):
-                    if child.is_file() and child.suffix.lower() == ".onnx":
-                        candidates.append(child)
+        try:
+            top_items = sorted(root.iterdir())
+        except PermissionError as exc:
+            raise PermissionError(f"无权访问目录 {root}：{exc}") from exc
+        for item in top_items:
+            try:
+                if item.is_file() and item.suffix.lower() == ".onnx":
+                    candidates.append(item)
+                elif item.is_dir():
+                    for child in sorted(item.iterdir()):
+                        if child.is_file() and child.suffix.lower() == ".onnx":
+                            candidates.append(child)
+            except PermissionError:
+                continue
         if not candidates:
             raise ValueError(f"目录 {root} 下未找到任何 .onnx 模型文件")
 
@@ -1015,7 +1025,7 @@ class LocalModelManager:
                 "role": slot.role,
                 "description": slot.role,
                 "load_ms": self._load_ms.get(slot.name),
-                "provider": self._active_provider.get(slot.name),
+                "provider": self._active_provider.get((slot.name, "cuda")) or self._active_provider.get((slot.name, "cpu")),
                 "threads": slot.threads,
                 "contract_summary": slot.contract_summary,
                 "optional_fallback_hint": slot.optional_fallback_hint,

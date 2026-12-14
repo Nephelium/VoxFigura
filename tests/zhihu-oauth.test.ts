@@ -465,8 +465,9 @@ describe('Zhihu Hackathon OAuth routes', () => {
 
     const login = await rawHttp(port, { path: '/api/zhihu/oauth/login' });
     const pendingCookie = extractCookiePair(login.headers['set-cookie'], 'voxfigura_zhihu_oauth_pending');
+    const state = new URL(String(login.headers.location)).searchParams.get('state') || '';
     const cb = await rawHttp(port, {
-      path: '/api/zhihu/oauth/callback?authorization_code=code_50',
+      path: `/api/zhihu/oauth/callback?authorization_code=code_50&state=${encodeURIComponent(state)}`,
       headers: { Cookie: pendingCookie },
     });
     const authCookie = extractCookiePair(cb.headers['set-cookie'], 'voxfigura_zhihu_sid');

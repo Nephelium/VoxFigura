@@ -466,7 +466,9 @@ export function evalF0(input: EvalF0Input): Result<EvalF0Output> {
   const context = input.context ?? 'speech';
   const longPauseResetMs = input.long_pause_reset_ms ?? 150;
   const vib: VibratoConfig = { ...DEFAULT_VIBRATO, ...input.vibrato };
-  const vibratoRegions = (input.vibratoRegions ?? []).map(region => ({ ...region, config: { ...vib, ...region.config } }));
+  const vibratoRegions = [...(input.vibratoRegions ?? [])]
+    .sort((a, b) => a.start_smp - b.start_smp)
+    .map(region => ({ ...region, config: { ...vib, ...region.config } }));
   let vibratoCursor = 0;
 
   const resolvedSpans = resolveAllTargets(input.spans, fMidSt, context, input.singing_portamento);
@@ -634,7 +636,7 @@ export function evalF0(input: EvalF0Input): Result<EvalF0Output> {
       } else {
         qVal = spanInitStates.get(sp.span_id)?.y ?? fMidSt;
       }
-    } else if (resolvedSpans.length > 0 && tSmp > resolvedSpans[resolvedSpans.length - 1].end_smp) {
+    } else if (resolvedSpans.length > 0 && tSmp >= resolvedSpans[resolvedSpans.length - 1].end_smp) {
       qVal = state.y;
     }
 
@@ -686,8 +688,7 @@ export function evalF0(input: EvalF0Input): Result<EvalF0Output> {
       if (spanDurMs >= vibrato.min_hold_ms) {
         const localMs = samplesToMs(tSmp - vibratoSpan.start_smp);
         const attackMs = vibrato.delay_ms;
-        const releaseMs = spanDurMs - vibrato.fade_out_ms;
-        if (localMs > attackMs && localMs < releaseMs) {
+        if (localMs > attackMs && localMs < spanDurMs) {
           const inFactor = Math.min(1, (localMs - attackMs) / Math.max(1, vibrato.fade_in_ms));
           const outFactor = Math.min(1, (spanDurMs - localMs) / Math.max(1, vibrato.fade_out_ms));
           const env = Math.min(inFactor, outFactor);

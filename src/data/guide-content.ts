@@ -175,8 +175,17 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       ['定位播放头至选中块 / 删除选中音素或选区', 'Home · Delete / Backspace'],
       ['复制、剪切、粘贴、原地复制与全选音素', 'Ctrl + C / X / V / D / A'],
       ['替换选中音素 / 仅复制音标符号', '单击 · Ctrl + 单击'],
-      ['选中或双击编辑音节、音标与静音段', '单击选中 · 双击编辑'],
+      ['选中或双击编辑音节、音标与静音段', '单击选中 · 双击 / F2 编辑'],
       ['框选局部试听或同步剪切范围', '鼠标拖拽选区'],
+    ],
+  },
+  {
+    title: '发音探索',
+    category: '发音探索',
+    rows: [
+      ['播放或暂停当前选中的音标或对照朗读', 'P / Space'],
+      ['在正文中设定对比音 A / 对比音 B', '左键点音标 · 右键设 B'],
+      ['关闭当前抽屉或浮层', 'Esc'],
     ],
   },
   {
@@ -214,7 +223,6 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     title: '发音词典管理',
     category: '发音词典',
     rows: [
-      ['在词条列表搜索框直接筛选', 'Enter'],
       ['在双画布上拖三点改五度或手绘 Hz 曲线', '鼠标拖拽'],
       ['点击横向音节胶囊连改多音节', '单击胶囊'],
       ['单音节输入框拆分成多音节', '空格 / .'],
@@ -228,11 +236,12 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
       ['播放或暂停合奏与当前轨试听', 'Space'],
       ['只听当前选中的单字音节', 'Shift + Space'],
       ['把简谱框改动立刻同步到卷帘', 'Ctrl + Enter'],
-      ['在空白网格快速加一个音符', '双击空白网格'],
+      ['在空白网格快速加音 / 双击音块改词', '双击空白 · 双击音块'],
       ['选中音符升 / 降半音', '↑ / ↓'],
-      ['调整音符长短', '拖音块左 / 右缘'],
+      ['调整音符长短 / 无吸附自由微调位置', '拖左右缘 · Alt + 拖动'],
       ['给待定音歌词定音或试听音高', '点击左侧琴键'],
-      ['横向 / 纵向缩放钢琴卷帘', 'Ctrl + 滚轮 · Alt + 滚轮'],
+      ['横向平移 / 横向缩放 / 纵向缩放钢琴卷帘', 'Shift + 滚轮 · Ctrl + 滚轮 · Alt + 滚轮'],
+      ['确认轨名或补音 / 取消选区或关闭浮窗', 'Enter · Esc'],
       ['删除选中音符或选段 / 重命名轨道', 'Delete · F2'],
     ],
   },
@@ -242,15 +251,15 @@ export const SHORTCUT_GROUPS: readonly ShortcutGroup[] = [
     rows: [
       ['播放或暂停剪辑时间轴', 'Space'],
       ['快退 5 帧 / 停止 / 开始播放', 'J / K / L'],
-      ['微移 1 帧 / 快移 5 帧', '← / → · Shift + ← / →'],
+      ['方向键微移 1 帧 / 快移 5 帧', '← / → · Shift + ← / →'],
       ['跳到时间轴起点 / 终点', 'Home / End'],
-      ['开关时间轴磁吸吸附', 'N'],
+      ['开关时间轴磁吸吸附 / 拖动时临时绕过吸附', 'N · Alt + 拖动'],
       ['在播放头位置切分选中片段', 'B'],
       ['当前音轨静音 / 独奏', 'M · S'],
       ['时间轴放大 / 缩小 / 横向平移 / 看全宽度', 'Ctrl + 滚轮 · = / - · Shift + 滚轮 · \\'],
       ['复制 / 粘贴 / 向后生成副本', 'Ctrl + C / V / D'],
       ['删除当前选中的片段或素材', 'Delete / Backspace'],
-      ['弹出片段快捷菜单 / 画布约束水平垂直拖拽', '右键片段 · Shift + 拖动'],
+      ['弹出片段快捷菜单 / 约束水平垂直拖拽 / 取消选区', '右键片段 · Shift + 拖动 · Esc'],
     ],
   },
   {
@@ -313,8 +322,8 @@ const OVERVIEW_GOAL_META: Partial<
     example: '普通话「算」→ 英语「swan」10 步连续过渡',
   },
   dialect: {
-    goal: '整理个人词典、画方言声调曲线、定制连读变调规则',
-    example: '手绘上声变调或粤语九声，合成直接套用',
+    goal: '管齐个人多音字、20 套古汉语与 20 套内置方言、本机挂载《汉字音典》及自建调型变调',
+    example: '挂载 MCPDict 查听一键固定，或写【nulll】/【成都话】/手绘粤语九声',
   },
   card: {
     goal: '把声道剖面、语谱图和音频排成高清发音卡发图或动图',
@@ -327,7 +336,7 @@ const OVERVIEW_GOAL_META: Partial<
   },
   stage: {
     goal: '给声道动画配乐、加 3D 完整头模、双行字幕与鼓点卡点出片',
-    example: '9 套影棚调色 + 节拍卡点 + 1080p MP4',
+    example: '10 套影棚调色 + 节拍卡点 + 1080p MP4',
   },
 };
 
@@ -356,9 +365,9 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
     showVoqsCards: true,
     cards: [
       {
-        head: '空格与标点控制停顿长短',
+        head: 'IPA 超音段与 extIPA 停顿符号',
         tag: '停顿语法',
-        body: '在 [IPA] 里，词内紧贴句点 .（如 [ˈnɔ.məl]）和连读弧 ‿ 是 0 ms 连读；音节间的普通空格插入 110 ms 轻顿并保持口型连贯过渡；逗号 , 或 | 停顿 180 ms；词尾或独立句点 .、中圆点 · 与 ‖ 停顿 350 ms 收句。连续标调串也会自动按 0 ms 切开音节。',
+        body: '在 [IPA] 里，音节间隔 .（如 [ɹi.ækt]、[ˈnɔ.məl]）与空格是 0 ms 音节界，连读弧 ‿ 会强制 0 ms 连读并压制词间停顿；需要显式静音停顿时使用 extIPA 符号与 IPA 组块符：(.) 停顿 80 ms 短停顿，| 或 (..) 或逗号停顿 180 ms，‖ 或 (...) 或括号外句号停顿 350 ms，还可用 (0.5s)、(250ms)、(1.3 sec) 指定定时停顿（上限 5 s）。连续标调串也会自动按 0 ms 切开音节。',
       },
       {
         head: '声调怎么写系统都能认',
@@ -384,16 +393,16 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
         tryText: '今天天气真好。What a bright day! 今日はいい天気ですね。',
       },
       {
-        title: '普通话四声加 110 ms 轻顿',
-        code: '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩]',
-        explain: '用五度调号直接标出四声，音节间空格自动带出 110 ms 连贯轻顿。',
-        tryText: '[ma˥˥ ma˧˥ ma˨˩˦ ma˥˩]',
+        title: '普通话四声加 extIPA 短停顿',
+        code: '[ma˥˥ (.) ma˧˥ (.) ma˨˩˦ (.) ma˥˩]',
+        explain: '用五度调号标出四声，extIPA 短停顿 (.) 会在音节间留出 80 ms 轻顿而不重设句调。',
+        tryText: '[ma˥˥ (.) ma˧˥ (.) ma˨˩˦ (.) ma˥˩]',
       },
       {
         title: '常态浊声、假声与耳语同句切换',
-        code: '[ˈnɔ.məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹi W}]',
-        explain: '词内紧贴句点 0 ms 连读，词尾句点 350 ms 收句停顿，一句听出三种嗓音。',
-        tryText: '[ˈnɔ.məl ˈvɔɪs. {F fɔlˈsɛtoʊ F}. {W ˈwɪspəɹi W}]',
+        code: '[ˈnɔ.məl ˈvɔɪs ‖ {F fɔlˈsɛtoʊ F} ‖ {W ˈwɪspəɹi W}]',
+        explain: '音节间隔 . 为 0 ms 协同过渡，大组块符 ‖ 停顿 350 ms 切分语调界，一句听出三种嗓音。',
+        tryText: '[ˈnɔ.məl ˈvɔɪs ‖ {F fɔlˈsɛtoʊ F} ‖ {W ˈwɪspəɹi W}]',
       },
       {
         title: '中英混排加气声与高喉假声嵌套',
@@ -402,9 +411,9 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
         tryText: '平时这样说，{2V̤ 轻轻叹口气说 2V̤}，再试试{L̝ 3F "bright high voice" 3F L̝}。',
       },
       {
-        title: '用中文方括号切整段语种语调',
+        title: '用中文方括号切整段语种或方言古音',
         code: '【英语】[ˈnɔ.məl ˈvɔɪs] 【日语】[sa.ku.ɾa]',
-        explain: '【中文】【英语】【日语】【粤语】等标签本身不发音，专门用来切换后续音标的语调模型。',
+        explain: '【中文】【英语】【日语】【粤语】【nulll】【成都话】及已固定音典标签本身不发音，专门用来切换后续词典与声调规则。',
         tryText: '【英语】[ˈnɔ.məl ˈvɔɪs] 【日语】[sa.ku.ɾa]',
       },
       {
@@ -490,10 +499,10 @@ export const GUIDE_SHARED_APPENDICES: readonly GuideAppendixSection[] = [
         rows: [
           ['合成人声、语调与 Praat 标注', '语音合成 → 顶栏「导出」', 'WAV / MP3 · .TextGrid · .PitchTier · 声道参数 CSV · .vcproj'],
           ['国际音标参考音频与整库数据包', '国际音标表 Plus → 单条或全库导出', 'WAV · .TextGrid · 声道轨迹 JSON · ZIP 打包'],
-          ['真人重建对齐标注与口型', '声道动态重建 → 赋给国际音标… / 导出 TextGrid', '校正后 .TextGrid · 写入个人音标方案 · 直传其他工作区'],
+          ['真人重建对齐标注与口型', '声道动态重建 → 赋给国际音标… / 发送至语音合成导出', '写入个人音标方案 · 直传语音合成后导出 .TextGrid'],
           ['调音后的发声成品与声学指标', '发声调音台 → 右栏底部导出区', '无损 WAV · 12 项发声声学表 CSV · 同步 .TextGrid'],
           ['语音感知实验渐进刺激包', '声道连续统 → 导出按钮', '全套刺激 ZIP（WAV + 声学表 CSV）· 拼接 WAV · 声道动画 WebM'],
-          ['个人发音词典与方言变调包', '发音词典管理 → 导出词典', '方言 / 个人词典 JSON（含自定义构型）· 支持 CSV/TSV 导入'],
+          ['个人发音词典与方言变调包', '发音词典管理 → 导出词典', '方言 / 个人词典 JSON（含自定义构型）· 支持 CSV/TSV/XLSX/Rime/CLDF 导入与本机挂载 MCPDict'],
           ['高清发音图卡或带声动图', '任意页右上「发音卡」→ 导出', '高清 PNG · 复制到剪贴板 · GIF 动图 · MP4 带声卡片'],
           ['多轨乐谱、歌声工程与分轨干声', '声乐编曲 → 顶栏「导出」', '多轨 .mid · .vsqx · .svp · 合奏/分轨 WAV/MP3 · .TextGrid'],
           ['1080p 成片、总混音与双行字幕', '多轨剪辑 → 顶栏「导出」', '1080p MP4 / WebM · WAV/FLAC/MP3/M4A 混音 · SRT / ASS 字幕'],

@@ -53,65 +53,102 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
   <div class="bp-shell" :data-blueprint="blueprintKey">
     <!-- ======================== 1. 发音词典管理 (dialect) ======================== -->
     <div v-if="blueprintKey === 'dialect'" class="bp-dialect-grid">
-      <!-- 第 1 栏：字典库 -->
-      <div
-        class="bp-panel bp-hot"
-        :class="{ 'is-active': isHot('library') }"
-        role="button"
-        tabindex="0"
-        @click="selectHotspot('library')"
-        @keydown.enter.prevent="selectHotspot('library')"
-        @keydown.space.prevent="selectHotspot('library')"
-      >
-        <span class="bp-badge">1</span>
-        <div class="bp-row-between bp-head-row">
-          <span class="bp-title">
-            <IconSvg name="dialect" :size="11" />
-            字典库
-          </span>
-          <span class="btn xs bp-compact">
-            <IconSvg name="upload" :size="9" />
-            导入
-          </span>
-        </div>
-
-        <div class="bp-pair-grid">
-          <span class="btn xs bp-compact">
-            <IconSvg name="plus" :size="9" />
-            个人字典
-          </span>
-          <span class="btn xs bp-compact">
-            <IconSvg name="plus" :size="9" />
-            方言字典
-          </span>
-        </div>
-
-        <div class="bp-group">
-          <div class="bp-group-label">个人字典</div>
-          <div class="bp-list-item is-selected">
-            <span class="bp-item-title">个人字典</span>
-            <span class="bp-tag is-accent">在用</span>
-          </div>
-        </div>
-
-        <div class="bp-group">
-          <div class="bp-group-label">内置字典</div>
-          <div class="bp-list-item">
-            <span class="bp-item-title">普通话 / 英语 / 日语</span>
-            <span class="bp-tag">内置</span>
-          </div>
-        </div>
-
-        <div class="bp-group">
-          <div class="bp-group-label">方言字典</div>
+      <!-- 第 1 栏：外部汉字音典 + 词典库 -->
+      <div class="bp-col-stack">
+        <div
+          class="bp-panel bp-hot bp-tight-panel"
+          :class="{ 'is-active': isHot('mcpdict') }"
+          role="button"
+          tabindex="0"
+          @click="selectHotspot('mcpdict')"
+          @keydown.enter.prevent="selectHotspot('mcpdict')"
+          @keydown.space.prevent="selectHotspot('mcpdict')"
+        >
+          <span class="bp-badge">1</span>
+          <div class="bp-group-label">外部多方言库</div>
           <div class="bp-list-item is-accent-outline">
-            <span class="bp-item-title">广州粤语</span>
-            <span class="bp-tag is-teal">内置</span>
+            <span class="bp-item-title">汉字音典 (MCPDict)</span>
+            <span class="bp-tag is-teal">本地挂载</span>
+          </div>
+          <div class="bp-rule-sub muted">官方下载 APK → 扫描 / 拖入 → 3,000+ 点查听固定</div>
+        </div>
+
+        <div
+          class="bp-panel bp-hot bp-flex-fill"
+          :class="{ 'is-active': isHot('library') }"
+          role="button"
+          tabindex="0"
+          @click="selectHotspot('library')"
+          @keydown.enter.prevent="selectHotspot('library')"
+          @keydown.space.prevent="selectHotspot('library')"
+        >
+          <span class="bp-badge">2</span>
+          <div class="bp-row-between bp-head-row">
+            <span class="bp-title">
+              <IconSvg name="dialect" :size="11" />
+              词典库
+            </span>
+            <span class="btn xs bp-compact">
+              <IconSvg name="upload" :size="9" />
+              导入
+            </span>
+          </div>
+
+          <div class="bp-pair-grid">
+            <span class="btn xs bp-compact">
+              <IconSvg name="plus" :size="9" />
+              个人词典
+            </span>
+            <span class="btn xs bp-compact">
+              <IconSvg name="plus" :size="9" />
+              方言词典
+            </span>
+            <span class="btn xs bp-compact">
+              <IconSvg name="plus" :size="9" />
+              上古规则
+            </span>
+          </div>
+
+          <div class="bp-mock-inp">
+            <IconSvg name="search" :size="10" class="muted" />
+            <span class="bp-inp-val">筛选词典 / 方案…</span>
+          </div>
+
+          <div class="bp-group">
+            <div class="bp-group-label">常用 / 已固定</div>
+            <div class="bp-list-item is-accent-outline">
+              <span class="bp-item-title">杭州话</span>
+              <span class="bp-tag is-teal">已固定</span>
+            </div>
+          </div>
+
+          <div class="bp-group">
+            <div class="bp-group-label">个人词典</div>
+            <div class="bp-list-item is-selected">
+              <span class="bp-item-title">我的自定义词典</span>
+              <span class="bp-tag is-accent">在用</span>
+            </div>
+          </div>
+
+          <div class="bp-group">
+            <div class="bp-group-label">内置词典</div>
+            <div class="bp-list-item">
+              <span class="bp-item-title">9 多语 · 20 古汉语 · 20 方言</span>
+              <span class="bp-tag">内置</span>
+            </div>
+          </div>
+
+          <div class="bp-group">
+            <div class="bp-group-label">自建方言</div>
+            <div class="bp-list-item">
+              <span class="bp-item-title">广州粤语</span>
+              <span class="bp-tag is-teal">示例</span>
+            </div>
           </div>
         </div>
       </div>
 
-      <!-- 第 2 栏：词条列表 -->
+      <!-- 第 2 栏：词条列表 / 音典查字对比 -->
       <div
         class="bp-panel bp-hot"
         :class="{ 'is-active': isHot('entries') }"
@@ -121,11 +158,11 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         @keydown.enter.prevent="selectHotspot('entries')"
         @keydown.space.prevent="selectHotspot('entries')"
       >
-        <span class="bp-badge">2</span>
+        <span class="bp-badge">3</span>
         <div class="bp-row-between bp-head-row">
           <span class="bp-title">
             <IconSvg name="book" :size="11" />
-            词条
+            词条 / 音典查字
           </span>
           <span class="btn xs primary bp-compact">
             <IconSvg name="plus" :size="9" />
@@ -135,14 +172,14 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
         <div class="bp-mock-inp">
           <IconSvg name="search" :size="10" class="muted" />
-          <span class="bp-inp-val">一杯白水</span>
+          <span class="bp-inp-val">一杯白水 / 查单字</span>
         </div>
 
         <div class="bp-entry-list">
           <div class="bp-entry-row is-selected">
             <div class="bp-row-between">
               <span class="bp-entry-word">一杯白水</span>
-              <span class="bp-tag is-accent">粤语</span>
+              <span class="bp-tag is-accent">单音 · 语流</span>
             </div>
             <div class="bp-entry-ipa ipa">[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]</div>
           </div>
@@ -157,10 +194,10 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
           <div class="bp-entry-row">
             <div class="bp-row-between">
-              <span class="bp-entry-word">你好</span>
-              <span class="bp-tag">连读</span>
+              <span class="bp-entry-word">成都话 · 水</span>
+              <span class="bp-tag">音典固定</span>
             </div>
-            <div class="bp-entry-ipa ipa">ni²¹⁴ xaʊ²¹⁴</div>
+            <div class="bp-entry-ipa ipa">suei⁵³</div>
           </div>
         </div>
 
@@ -182,7 +219,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.enter.prevent="selectHotspot('editor-tabs')"
           @keydown.space.prevent="selectHotspot('editor-tabs')"
         >
-          <span class="bp-badge">3</span>
+          <span class="bp-badge">4</span>
           <div class="seg bp-seg-full">
             <button
               type="button"
@@ -212,8 +249,8 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.enter.prevent="selectHotspot('entry-edit')"
           @keydown.space.prevent="selectHotspot('entry-edit')"
         >
-          <span class="bp-badge">4</span>
-          <div class="bp-sub-label">实时整词转写</div>
+          <span class="bp-badge">5</span>
+          <div class="bp-sub-label">音典详情固定 / 整词转写</div>
           <div class="bp-ipa-banner ipa">[jɐt̚⁵ pui⁵⁵ paːk̚² sɵy³⁵]</div>
 
           <div class="bp-sub-label">音节切分与调类槽</div>
@@ -263,7 +300,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.enter.prevent="selectHotspot('sandhi')"
           @keydown.space.prevent="selectHotspot('sandhi')"
         >
-          <span class="bp-badge">5</span>
+          <span class="bp-badge">6</span>
           <div class="bp-sub-label">已启用连读变调规则</div>
           <div class="bp-rule-card is-enabled">
             <div class="bp-rule-line">
@@ -289,7 +326,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
         </div>
       </div>
 
-      <!-- 第 4 栏：调型工具 / 调型双画布 / 采录提示 -->
+      <!-- 第 4 栏：词典工具 / 调型双画布 / 采录提示 -->
       <div class="bp-col-stack">
         <div
           class="bp-panel bp-hot bp-tight-panel"
@@ -300,7 +337,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.enter.prevent="selectHotspot('tool-tabs')"
           @keydown.space.prevent="selectHotspot('tool-tabs')"
         >
-          <span class="bp-badge">6</span>
+          <span class="bp-badge">7</span>
           <div class="bp-row-between bp-gap-xs">
             <div class="seg bp-seg-mini">
               <button
@@ -329,9 +366,9 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           </div>
 
           <div class="bp-chip-row bp-mt-xs">
-            <span class="bp-chip">阴平 55</span>
-            <span class="bp-chip">阴上 35</span>
-            <span class="bp-chip is-highlight">阴入 5（-p̚/-t̚/-k̚）</span>
+            <span class="bp-chip">语速 1.0×</span>
+            <span class="bp-chip is-highlight">【杭州】</span>
+            <span class="bp-chip">阴入 5（-p̚/-t̚/-k̚）</span>
           </div>
         </div>
 
@@ -344,7 +381,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
           @keydown.enter.prevent="selectHotspot('tone-canvas')"
           @keydown.space.prevent="selectHotspot('tone-canvas')"
         >
-          <span class="bp-badge">7</span>
+          <span class="bp-badge">8</span>
           <div class="bp-row-between bp-wrap-tight">
             <div class="bp-row-inline">
               <span class="btn xs bp-compact">
@@ -670,7 +707,8 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
 
             <div class="bp-sub-label bp-mt-xs">画幅预设</div>
             <div class="bp-chip-row">
-              <span class="bp-chip is-highlight">1:1 方卡</span>
+              <span class="bp-chip is-highlight">自动默认</span>
+              <span class="bp-chip">1:1 方卡</span>
               <span class="bp-chip">16:9 横卡</span>
               <span class="bp-chip">3:4 竖卡</span>
             </div>

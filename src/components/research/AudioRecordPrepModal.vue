@@ -7,7 +7,10 @@ import {
   type ComputeDevice,
   type TextGridDocument,
 } from '@vocalcut/core';
+import type { M27AlignmentLanguage } from '@vocalcut/model-adapters';
 import { alignRecording } from './recording-alignment';
+import { ALIGNMENT_LANG_OPTIONS, isPurePhoneLang, toTranscriptionLang } from './alignment-options';
+import { createModalBackdropGuard } from './modal-backdrop-guard';
 import CustomSelect from '@/components/common/CustomSelect.vue';
 import IconSvg from '@/components/common/IconSvg.vue';
 import { isDeepSeekApiBase } from '@/data/deepseek';
@@ -24,6 +27,8 @@ import {
   exciseAudioBlobRange,
   exciseTextGridRange,
   extractIntervalTiers,
+  findPreferredPhoneTierIndex,
+  isPhoneTierName,
   mergeIntervalWithNextInTier,
   moveBoundaryInTier,
   sliceAudioBlobKeepRange,
@@ -54,7 +59,7 @@ export interface AudioRecordPrepResult {
   denoised: boolean;
   label: string;
   text: string;
-  lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+  lang: M27AlignmentLanguage;
   grid: TextGridDocument | null;
   audioChanged: boolean;
 }
@@ -76,7 +81,7 @@ const props = withDefaults(
     initialOriginalFile?: File | null;
     initialLabel?: string;
     initialText?: string;
-    initialLang?: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+    initialLang?: M27AlignmentLanguage;
     initialGrid?: TextGridDocument | null;
     device: ComputeDevice;
     showLabelField?: boolean;
@@ -107,13 +112,7 @@ const emit = defineEmits<{
 
 const store = useWorkbenchStore();
 const specCache = new MixerSpectrogramCache();
-const langOptions = [
-  { value: 'auto', label: '自动识别语种' },
-  { value: 'zh', label: '普通话' },
-  { value: 'en', label: '英语' },
-  { value: 'ja', label: '日语' },
-  { value: 'ko', label: '韩语' },
-] as const;
+const langOptions = ALIGNMENT_LANG_OPTIONS;
 
 const currentFile = shallowRef<File | null>(null);
 const originalFile = shallowRef<File | null>(null);
@@ -132,7 +131,7 @@ let specSeq = 0;
 let specRangeTimer = 0;
 const labelText = ref('');
 const transcriptText = ref('');
-const alignLang = ref<'auto' | 'zh' | 'en' | 'ja' | 'ko'>('auto');
+const alignLang = ref<M27AlignmentLanguage>('auto');
 const currentGrid = shallowRef<TextGridDocument | null>(null);
 const undoStack = shallowRef<EditSnapshot[]>([]);
 const activeTierIndex = ref(0);
@@ -140,6 +139,8 @@ const selectedIntervalIdx = ref<number | null>(null);
 const tierTrackEl = ref<HTMLElement | null>(null);
 const gridFileInput = ref<HTMLInputElement | null>(null);
 let draggingBoundaryIdx: number | null = null;
+let draggingBoundaryEl: HTMLElement | null = null;
+let draggingBoundaryPointerId: number | null = null;
 const dragBoundaryReadout = ref('');
 const transcribing = ref(false);
 const transcribingMode = ref<'local' | 'cloud' | null>(null);
@@ -199,9 +200,12 @@ const hasSelection = computed(
 );
 
 const busy = computed(() => Boolean(busyAction.value || transcribing.value || acquiringMic.value || recording.value));
+const isPurePhoneMode = computed(() => isPurePhoneLang(alignLang.value));
+const backdropGuard = createModalBackdropGuard(() => busy.value || dragMode !== 'none' || draggingBoundaryIdx !== null);
 
 const currentTiers = computed(() => extractIntervalTiers(currentGrid.value));
 const currentTier = computed(() => currentTiers.value[activeTierIndex.value] ?? currentTiers.value[0] ?? null);
+const isPhoneTier = computed(() => isPhoneTierName(currentTier.value?.name ?? ''));
 const currentIntervals = computed(() => currentTier.value?.intervals ?? []);
 const selectedInterval = computed(() => {
   const idx = selectedIntervalIdx.value;
@@ -209,8 +213,12 @@ const selectedInterval = computed(() => {
   return currentIntervals.value[idx] ?? null;
 });
 
-watch(currentTiers, (tiers) => {
-  if (activeTierIndex.value >= tiers.length) activeTierIndex.value = 0;
+watch(currentTiers, (tiers, prev) => {
+  if (!tiers.length) {
+    activeTierIndex.value = 0;
+  } else if (!prev?.length || activeTierIndex.value >= tiers.length) {
+    activeTierIndex.value = findPreferredPhoneTierIndex(tiers);
+  }
 });
 
 const phoneIntervals = computed(() => {
@@ -806,17 +814,20 @@ async function runTranscribeCurrent(mode: 'local' | 'cloud' = 'local'): Promise<
   transcribingMode.value = mode;
   setStatus(mode === 'cloud' ? '正在通过 DeepSeek API 识别当前音频文本…' : '正在使用本地 SenseVoice-Small 识别当前音频文本…');
   try {
-    const result = await requestTranscription(file, alignLang.value, req.signal, {
+    const result = await requestTranscription(file, toTranscriptionLang(alignLang.value), req.signal, {
       mode,
       deepSeekKey: key,
       model: store.localWhisperModel.value,
     });
     if (asrAbort !== req) return;
     transcriptText.value = result.text;
+    const suffix = isPurePhoneMode.value
+      ? '（当前为纯音素识别模式；如需按原文对齐请切换为自动识别语种或具体语种）'
+      : '，可校对后点击「按原文对齐」';
     setStatus(
       mode === 'cloud'
-        ? 'DeepSeek API 已转写文本，可校对后点击「按原文对齐」'
-        : 'SenseVoice-Small 已转写文本，可校对后点击「按原文对齐」',
+        ? `DeepSeek API 已转写文本${suffix}`
+        : `SenseVoice-Small 已转写文本${suffix}`,
     );
   } catch (err) {
     if (asrAbort === req) {
@@ -839,19 +850,26 @@ function openDeepSeekConfig(): void {
 
 async function runAutoAlign(): Promise<void> {
   const file = currentFile.value;
-  const text = transcriptText.value.trim();
+  const purePhone = isPurePhoneMode.value;
+  const text = purePhone ? '' : transcriptText.value.trim();
   if (!file || busy.value) return;
   stopPlayback();
   alignAbort?.abort();
   alignAbort = new AbortController();
   busyAction.value = 'align';
-  setStatus(text ? '正在按原文对齐音素边界…' : '正在自动识别音素并生成对齐边界…');
+  setStatus(
+    purePhone
+      ? '正在执行不限语种纯音素识别…'
+      : text
+        ? '正在按原文对齐音素边界…'
+        : '正在自动识别音素并生成对齐边界…',
+  );
   try {
     const alignment = await alignRecording(file, {
       filename: file.name,
       text,
       lang: alignLang.value,
-      alignment_mode: text ? 'guided' : 'blind',
+      alignment_mode: purePhone || !text ? 'blind' : 'guided',
       compute_device: props.device,
       signal: alignAbort.signal,
     });
@@ -859,14 +877,16 @@ async function runAutoAlign(): Promise<void> {
     const parsed = parseTextGrid(alignment.textgrid);
     if (!parsed.ok) throw new Error('未能解析对齐返回的 TextGrid。');
     currentGrid.value = cleanTextGridWordLabels(parsed.value);
-    activeTierIndex.value = 0;
+    activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
     const phones = phoneIntervals.value.filter((iv) => iv.text && !/^(sil|sp|spn|<sil>)$/i.test(iv.text));
     const source = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model;
     setStatus(
-      text
-        ? `已用 ${source} 按原文对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`
-        : `已用 ${source} 自动识别并对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`,
+      purePhone
+        ? `已用 ${source} 完成不限语种纯音素识别，共 ${phones.length} 个音素区间，可直接拖动边界微调。`
+        : text
+          ? `已用 ${source} 按原文对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`
+          : `已用 ${source} 自动识别并对齐 ${phones.length} 个音素区间，可直接拖动边界微调。`,
     );
   } catch (err) {
     if (err instanceof DOMException && err.name === 'AbortError') return;
@@ -898,7 +918,7 @@ async function importGridFile(ev: Event): Promise<void> {
   try {
     const grid = await readTextGridFile(file);
     currentGrid.value = grid;
-    activeTierIndex.value = 0;
+    activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     selectedIntervalIdx.value = null;
     setStatus(`已导入 TextGrid：${file.name}`);
   } catch (err) {
@@ -950,6 +970,8 @@ function startBoundaryDrag(boundaryIdx: number, ev: PointerEvent): void {
   ev.stopPropagation();
   draggingBoundaryIdx = boundaryIdx;
   const el = ev.currentTarget as HTMLElement;
+  draggingBoundaryEl = el;
+  draggingBoundaryPointerId = ev.pointerId;
   el.setPointerCapture?.(ev.pointerId);
   window.addEventListener('pointermove', onBoundaryPointerMove);
   window.addEventListener('pointerup', onBoundaryPointerUp);
@@ -968,6 +990,15 @@ function onBoundaryPointerMove(ev: PointerEvent): void {
 }
 
 function onBoundaryPointerUp(): void {
+  if (
+    draggingBoundaryEl &&
+    draggingBoundaryPointerId !== null &&
+    draggingBoundaryEl.hasPointerCapture?.(draggingBoundaryPointerId)
+  ) {
+    draggingBoundaryEl.releasePointerCapture(draggingBoundaryPointerId);
+  }
+  draggingBoundaryEl = null;
+  draggingBoundaryPointerId = null;
   draggingBoundaryIdx = null;
   dragBoundaryReadout.value = '';
   window.removeEventListener('pointermove', onBoundaryPointerMove);
@@ -1068,6 +1099,7 @@ function handleConfirm(): void {
 }
 
 function handleClose(): void {
+  backdropGuard.reset();
   alignAbort?.abort();
   asrAbort?.abort();
   onBoundaryPointerUp();
@@ -1162,15 +1194,16 @@ watch(
       return;
     }
     undoStack.value = [];
+    backdropGuard.reset();
     selStart.value = null;
     selEnd.value = null;
-    activeTierIndex.value = 0;
     selectedIntervalIdx.value = null;
     audioChanged.value = false;
     labelText.value = props.initialLabel || props.initialFile?.name || '';
     transcriptText.value = props.initialText || '';
     alignLang.value = props.initialLang || 'auto';
     currentGrid.value = props.initialGrid ? cloneTextGrid(props.initialGrid) : null;
+    activeTierIndex.value = findPreferredPhoneTierIndex(currentTiers.value);
     currentFile.value = props.initialFile;
     originalFile.value = props.initialOriginalFile || props.initialFile;
     isDenoised.value = Boolean(props.initialOriginalFile && props.initialFile && props.initialOriginalFile !== props.initialFile);
@@ -1205,7 +1238,18 @@ onBeforeUnmount(() => {
 </script>
 
 <template>
-  <div v-if="open" class="export-modal-mask" role="dialog" aria-modal="true" :aria-label="title" @click.self="handleClose">
+  <div
+    v-if="open"
+    class="export-modal-mask"
+    role="dialog"
+    aria-modal="true"
+    :aria-label="title"
+    @pointerdown.capture="backdropGuard.onPointerDown"
+    @pointermove.capture="backdropGuard.onPointerMove"
+    @pointerup.capture="backdropGuard.onPointerUp"
+    @pointercancel.capture="backdropGuard.reset"
+    @click.self="backdropGuard.onMaskClick(handleClose)"
+  >
     <section class="panel export-modal-card arp-card">
       <header class="p-head arp-head">
         <div class="arp-head-left">
@@ -1326,6 +1370,7 @@ onBeforeUnmount(() => {
               @pointermove="onWavePointerMove"
               @pointerup="onWavePointerUp"
               @pointercancel="onWavePointerUp"
+              @lostpointercapture="onWavePointerUp"
               @wheel.prevent="onWaveWheel"
               @dblclick="clearSelection"
             />
@@ -1398,7 +1443,7 @@ onBeforeUnmount(() => {
                   :title="`${iv.text || '(静音/空)'} · ${iv.xmin.toFixed(3)}–${iv.xmax.toFixed(3)} s`"
                   @click="selectInterval(idx)"
                 >
-                  <span class="arp-iv-txt">{{ iv.text || '·' }}</span>
+                  <span class="arp-iv-txt" :class="{ ipa: isPhoneTier }" :translate="isPhoneTier ? 'no' : undefined">{{ iv.text || '·' }}</span>
                 </button>
                 <div
                   v-if="idx > 0 && iv.xmin > viewport.startSec && iv.xmin < viewport.endSec"
@@ -1421,6 +1466,8 @@ onBeforeUnmount(() => {
               <input
                 type="text"
                 class="inp arp-iv-inp"
+                :class="{ ipa: isPhoneTier }"
+                :translate="isPhoneTier ? 'no' : undefined"
                 :value="selectedInterval.text"
                 placeholder="输入文字或音素标签…"
                 aria-label="当前标注段标签"
@@ -1491,7 +1538,7 @@ onBeforeUnmount(() => {
               v-model="transcriptText"
               type="text"
               class="inp arp-text-inp"
-              :placeholder="recommendSingleSyllable ? '填写单音节或词句（留空也可直接自动音素识别对齐）…' : '手写文本或点击「本地自动转文字」（留空也可直接点击右侧自动音素识别对齐）…'"
+              :placeholder="isPurePhoneMode ? '纯音素识别模式：无需填写原文，直接点击右侧「纯音素识别」（不限语种）…' : recommendSingleSyllable ? '填写单音节或词句（留空也可直接自动音素识别对齐）…' : '手写文本或点击「本地自动转文字」（留空也可直接点击右侧自动音素识别对齐）…'"
               :disabled="busy"
               @keydown.enter.prevent="runAutoAlign"
             />
@@ -1499,6 +1546,7 @@ onBeforeUnmount(() => {
               v-model="alignLang"
               size="sm"
               class="arp-lang-sel"
+              :min-menu-width="160"
               aria-label="对齐语种"
               :disabled="busy"
               :options="langOptions"
@@ -1507,10 +1555,10 @@ onBeforeUnmount(() => {
               type="button"
               class="btn sm"
               :disabled="!currentFile || busy"
-              :title="transcriptText.trim() ? '按当前原文执行引导音素对齐' : '无原文时直接运行模型自动音素识别对齐'"
+              :title="isPurePhoneMode ? '不限定具体语种，直接识别并切分 252 音标集严式音素' : transcriptText.trim() ? '按当前原文执行引导音素对齐' : '无原文时直接运行模型自动音素识别对齐'"
               @click="runAutoAlign"
             >
-              <span>{{ busyAction === 'align' ? '对齐中…' : transcriptText.trim() ? '按原文对齐' : '自动音素识别对齐' }}</span>
+              <span>{{ busyAction === 'align' ? '对齐中…' : isPurePhoneMode ? '纯音素识别' : transcriptText.trim() ? '按原文对齐' : '自动音素识别对齐' }}</span>
             </button>
           </div>
         </div>
@@ -1840,7 +1888,7 @@ onBeforeUnmount(() => {
 }
 
 .arp-lang-sel {
-  width: 122px;
+  width: 156px;
   flex: none;
 }
 

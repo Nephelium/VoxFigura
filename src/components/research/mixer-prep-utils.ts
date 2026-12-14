@@ -26,12 +26,22 @@ export function cloneTextGrid(grid: TextGridDocument): TextGridDocument {
   return JSON.parse(JSON.stringify(grid)) as TextGridDocument;
 }
 
+export function isPhoneTierName(name: string): boolean {
+  return /phone|phoneme|segment|\bseg\b|ipa|音素|音标/i.test(name);
+}
+
+export function findPreferredPhoneTierIndex(tiers: readonly MixerAnnotationTierView[]): number {
+  if (!tiers.length) return 0;
+  const phoneIdx = tiers.findIndex((t) => isPhoneTierName(t.name));
+  return phoneIdx >= 0 ? phoneIdx : 0;
+}
+
 export function extractIntervalTiers(grid: TextGridDocument | null | undefined): MixerAnnotationTierView[] {
   if (!grid) return [];
   const out: MixerAnnotationTierView[] = [];
   grid.tiers.forEach((tier, index) => {
     if (tier.kind !== 'IntervalTier' || !tier.intervals.length) return;
-    const isPhone = /phone|phoneme|segment|\bseg\b|ipa|音素|音标/i.test(tier.name);
+    const isPhone = isPhoneTierName(tier.name);
     const isWord = /syl|word|char|text|音节|词|字/i.test(tier.name);
     const label = isWord ? '音节 / 词层' : isPhone ? '音素层' : tier.name || `标注层 ${index + 1}`;
     out.push({

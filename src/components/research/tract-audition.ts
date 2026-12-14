@@ -251,40 +251,6 @@ function decodePcmFloat32Le(b64: string): Float32Array<ArrayBuffer> {
   return out;
 }
 
-export async function synthesizeTractAuditionAudio(
-  payload: Record<string, unknown>,
-  audioCtx: AudioContext,
-  signal?: AbortSignal,
-): Promise<{ ok: true; buffer: AudioBuffer } | { ok: false; hint: string }> {
-  const timeoutSignal = AbortSignal.timeout(30_000);
-  const mergedSignal = signal ? AbortSignal.any([signal, timeoutSignal]) : timeoutSignal;
-  if (__APP_STATIC_WEB__ && payload.synth_mode === 'neural') {
-    const { synthesizeBrowserDense } = await import('@/data/browser-synthesis');
-    const { buffer } = await synthesizeBrowserDense(payload, audioCtx, mergedSignal);
-    return { ok: true, buffer };
-  }
-  const res = await defaultVtlTransport.requestSynthesizeRaw(payload, { signal: mergedSignal });
-  if (!res.ok) {
-    return { ok: false, hint: res.error.hint || '声道构型试听合成失败' };
-  }
-
-  let wavBuffer: ArrayBuffer | null = null;
-  if (res.value.kind === 'audio') {
-    wavBuffer = res.value.buffer;
-  } else {
-    const json = res.value.data as { wav_base64?: string; hint?: string; error?: { hint?: string } };
-    if (typeof json.wav_base64 === 'string' && json.wav_base64.length > 0) {
-      const bytes = decodeBase64ToBytes(json.wav_base64);
-      wavBuffer = bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength) as ArrayBuffer;
-    } else {
-      return { ok: false, hint: json.error?.hint ?? json.hint ?? '本地引擎未返回可播放的音频' };
-    }
-  }
-
-  const decoded = await audioCtx.decodeAudioData(wavBuffer.slice(0));
-  return { ok: true, buffer: decoded };
-}
-
 export function createLiveTractPlayer(opts: LiveTractPlayerOptions): LiveTractPlayer {
   let active = false;
   let audioCtx: AudioContext | null = null;

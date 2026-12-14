@@ -1,5 +1,5 @@
 import type { TextGridDocument } from '@vocalcut/core';
-import type { M27TrajectoryAnim } from '@vocalcut/model-adapters';
+import type { M27AlignmentLanguage, M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import type { IpaReference } from './ipa-reference-library';
 
 export type ReconstructionVersion = 'source' | 'neural' | 'physical';
@@ -20,7 +20,7 @@ export interface ReconstructionHistoryEntry {
   textGrid: TextGridDocument | null;
   textGridName: string;
   alignmentText?: string;
-  alignmentLang?: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+  alignmentLang?: M27AlignmentLanguage;
   rows: number[][];
   m33Rows?: number[][];
   m33F0?: number[];

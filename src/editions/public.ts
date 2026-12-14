@@ -1,20 +1,24 @@
-import type { Component } from 'vue';
 import { defineResilientAsyncComponent } from '@/utils/async-component';
 import type { MethodReference } from '@/data/references';
-import type { CardOptions } from '@/components/phonetic-card/card-options';
-import type { GuideModuleDoc } from '@/data/guide-types';
-import type { TourDefinition } from '@/data/onboarding-tours';
+import { EXPLORE_GUIDE_MODULE } from '@/data/guide-explore';
+import { EXPLORE_TOUR_DEFINITION } from '@/data/tour-explore';
 import type { WorkspaceId } from '@/stores/workbench';
 
 export const initialWorkspace: WorkspaceId = 'home';
-export const exploreLabel: string = '';
-export const ExploreWorkspace: Component | null = null;
-export const editionGuideModule: GuideModuleDoc | null = null;
-export const EditionExploreBlueprint: Component | null = null;
-export const editionTourDefinition: TourDefinition | null = null;
-export const editionDisplayLabel = '开源标准版（科研与通用创作 · 含卡片署名）';
+export const exploreLabel: string = '发音探索';
+export const ExploreWorkspace = defineResilientAsyncComponent(() => import('@/views/PhoneticExploreView.vue'), {
+  label: '发音探索',
+  resumeWorkspace: 'explore',
+});
+export const editionGuideModule = EXPLORE_GUIDE_MODULE;
+export const EditionExploreBlueprint = defineResilientAsyncComponent(
+  () => import('@/components/guide/blueprints/ExploreBlueprint.vue'),
+  { label: '发音探索页结构图' },
+);
+export const editionTourDefinition = EXPLORE_TOUR_DEFINITION;
+export const editionDisplayLabel = '开源标准版（科研、发音探索与通用创作）';
 export const webNoticeSubtitle: string = '网页版';
-export const editionIsolationNote = '同一套前端与内核代码通过构建时别名 @vocalcut/edition 输出两个管理版本：开源标准版（默认进入首页，面向通用科研创作并保留本地作者卡片署名）以及独立构建挂载的专题探索版本（含探索首屏与互动伴读展示）。';
+export const editionIsolationNote = '同一套前端与声学内核代码输出开源标准版与专题构建入口：开源标准版默认进入首页，完整集成多格式「发音探索」阅读试听（PDF / Word / Excel / 维基）、科研合成与发音卡工坊。';
 export const editionCorpusBoundary = '第三方公开语料严格遵循原协议，不随仓再分发原始音频与非授权模型权重，详见 DISCLOSURE.md。';
 export const EditionCardModal = defineResilientAsyncComponent(() => import('@/components/phonetic-card/CardStudioModal.vue'), {
   label: '发音卡工坊',
@@ -28,5 +32,3 @@ export const EditionCardHeaderAction = defineResilientAsyncComponent(() => impor
 export { brandedCard as cardOptions } from './hackathon/branded-card';
 export const editionReferences: MethodReference[] = [];
 export const hostedAiFallbackPaths: { status: string; chat: string } | null = null;
-
-export const exploreMark = '';

@@ -1,5 +1,5 @@
 import {registeredHeadContour} from './stage-reference.mjs';
-import {msg,tr,join,bindText,appendText,bindAttribute,textNode,setHTML,onLocaleChange,parameterLabel,uiError} from './i18n.mjs';
+import {msg,join,bindText,setHTML,uiError} from './i18n.mjs';
 import {dark,themeColor} from './theme.js';
 import * as THREE from 'three';
 import {OrbitControls} from './vendor/OrbitControls.js';
@@ -154,7 +154,7 @@ export class VocalTractViewer{
   constructor(viewport,onDrag,{onStart=()=>{},onEnd=()=>{},onSelect=()=>{},sagittalOnly=false,editable=true}={}){
     Object.assign(this,{el:viewport,onDrag,onStart,onEnd,onSelect,sagittalOnly,editable,sagittal:true,focused:true,labels:true,showHead:true,showNose:true,showTeeth:false,fullModel:false,mode:'organs',selected:'tongue',zoom:1,pan:[0,0],state:null,suffix:viewers++?'-'+viewers:''});
     this.svg=el('svg',{class:'sagittal-canvas','aria-label':msg("modules.vocal-tract-frame.text.midsagittal_section_269")});viewport.append(this.svg);
-    installModelPinch(this.svg,{
+    this.dispose2DPinch=installModelPinch(this.svg,{
       begin:center=>{this.finish2D();this.pinchStart={zoom:this.zoom,anchor:this.svgPoint(center)};},
       move:center=>{const d=this.pinchStart;if(!d)return;this.zoom=Math.max(.65,Math.min(2.8,d.zoom*center.scale));this.draw2D();const after=this.svgPoint(center);this.pan=[this.pan[0]+d.anchor[0]-after[0],this.pan[1]+d.anchor[1]-after[1]];this.draw2D();},
       end:()=>{this.pinchStart=null;}
@@ -244,7 +244,7 @@ export class VocalTractViewer{
     this.floorAnchor=new THREE.Mesh(new THREE.BoxGeometry(.10,.10,.10),new THREE.MeshBasicMaterial({color:0x327d6d,depthTest:false}));this.floorAnchor.renderOrder=12;this.scene.add(this.floorAnchor);
     this.floorLabel=document.createElement('span');bindText(this.floorLabel,()=>msg("modules.vocal-tract-frame.text.floor_attachment_270"));this.controlLabels.append(this.floorLabel);
     this.valve=new THREE.Mesh(new THREE.CircleGeometry(1,40),new THREE.MeshStandardMaterial({color:0xc1868b,side:THREE.DoubleSide,roughness:.7}));this.valve.rotation.x=Math.PI/2;this.valve.userData.organ='velum';this.scene.add(this.valve);
-    installModelPinch(this.renderer.domElement,{
+    this.dispose3DPinch=installModelPinch(this.renderer.domElement,{
       begin:()=>{this.finish3D();this.orbit.enabled=false;this.pinch3D={target:this.orbit.target.clone(),offset:this.camera.position.clone().sub(this.orbit.target)};},
       move:point=>{const d=this.pinch3D;if(!d)return;this.camera.position.copy(d.offset).setLength(Math.max(this.orbit.minDistance,Math.min(this.orbit.maxDistance,d.offset.length()/Math.max(.01,point.scale)))).add(d.target);this.orbit.update();this.needsRender=true;},
       // OrbitControls may own the first pointer. Let its end event clear that
@@ -916,5 +916,5 @@ export class VocalTractViewer{
     if(dialog&&!dialog.contains(this.el))return;
     this.orbit.update();if(this.needsRender)this.renderNow();
   }
-  dispose(){cancelAnimationFrame(this.animationFrame);this.observer.disconnect();this.orbit?.dispose();this.handleSkins?.idle?.dispose();this.handleSkins?.held?.dispose();this.handleSkins=null;this.scene?.traverse(o=>{o.geometry?.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material]))m?.dispose();});this.renderer?.dispose();this.el.remove();}
+  dispose(){cancelAnimationFrame(this.animationFrame);this.dispose2DPinch?.();this.dispose2DPinch=null;this.dispose3DPinch?.();this.dispose3DPinch=null;this.observer.disconnect();this.orbit?.dispose();this.handleSkins?.idle?.dispose();this.handleSkins?.held?.dispose();this.handleSkins=null;this.scene?.traverse(o=>{o.geometry?.dispose();for(const m of (Array.isArray(o.material)?o.material:[o.material]))m?.dispose();});this.renderer?.forceContextLoss?.();this.renderer?.dispose();this.el.remove();}
 }

@@ -112,7 +112,7 @@ export function createHostedServer() {
             const refHost = new URL(rawRef).hostname.toLowerCase();
             trustedCrossSiteLoginReferer =
               allowedOrigins.has(refOrigin) ||
-              refHost.endsWith('.github.io') ||
+              refOrigin === 'https://nephelium.github.io' ||
               refHost === 'localhost' ||
               refHost === '127.0.0.1';
           } catch {

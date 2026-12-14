@@ -668,6 +668,7 @@ function detectNoteLanguageHint(n: SingingNote): LyricsLanguage | null {
   const t = n.lyric.trim();
   if (!t || /^(br|cl|sil|pau|sp|[+\-/])$/iu.test(t)) return null;
   if (/[\u3040-\u30ff]/u.test(t)) return 'ja';
+  if (/[\uac00-\ud7a3]/u.test(t)) return 'ko';
   if (CANTONESE_HINT_RE.test(t)) return 'yue';
   if (/[\u4e00-\u9fff]/u.test(t)) return 'zh';
   if (SPANISH_HINT_RE.test(t)) return 'es';
@@ -676,14 +677,14 @@ function detectNoteLanguageHint(n: SingingNote): LyricsLanguage | null {
 }
 
 function detectTrackLanguage(track: SingingTrack): LyricsLanguage {
-  const counts: Record<LyricsLanguage, number> = { zh: 0, ja: 0, en: 0, yue: 0, es: 0 };
+  const counts: Record<LyricsLanguage, number> = { zh: 0, ltc: 0, ja: 0, en: 0, yue: 0, ko: 0, es: 0 };
   for (const n of track.notes) {
     const hint = detectNoteLanguageHint(n);
     if (hint) counts[hint] += 1;
   }
   let best: LyricsLanguage = 'zh';
   let bestScore = -1;
-  for (const lang of ['zh', 'ja', 'en', 'yue', 'es'] as const) {
+  for (const lang of ['zh', 'ltc', 'ja', 'en', 'yue', 'ko', 'es'] as const) {
     if (counts[lang] > bestScore) {
       bestScore = counts[lang];
       best = lang;
@@ -716,7 +717,7 @@ export async function inspectSingingProject(file: File): Promise<SingingProjectS
   if (!parsed.tracks.some((t) => t.notes.length)) throw new Error('歌声工程中没有音符');
 
   const firstBpm = parsed.tempos.slice().sort((a, b) => a.beat - b.beat)[0]?.bpm ?? 120;
-  const langTotals: Record<LyricsLanguage, number> = { zh: 0, ja: 0, en: 0, yue: 0, es: 0 };
+  const langTotals: Record<LyricsLanguage, number> = { zh: 0, ltc: 0, ja: 0, en: 0, yue: 0, ko: 0, es: 0 };
   const tracks: SingingProjectTrackInfo[] = parsed.tracks.map((track, index) => {
     const detectedLang = detectTrackLanguage(track);
     if (track.notes.length > 0) langTotals[detectedLang] += track.notes.length;
@@ -738,7 +739,7 @@ export async function inspectSingingProject(file: File): Promise<SingingProjectS
     };
   });
 
-  const ranked = (['zh', 'ja', 'en', 'yue', 'es'] as const)
+  const ranked = (['zh', 'ltc', 'ja', 'en', 'yue', 'ko', 'es'] as const)
     .filter((l) => langTotals[l] > 0)
     .sort((a, b) => langTotals[b] - langTotals[a]);
   const suggestedPrimaryLang: LyricsLanguage = ranked[0] ?? 'zh';

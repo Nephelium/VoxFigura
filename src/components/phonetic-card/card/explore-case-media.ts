@@ -19,6 +19,7 @@ const SWAN_SLICE = {
 const PREWARM_WAV_BY_CASE: Readonly<Record<string, string>> = {
   swan: publicAssetUrl('prewarm/suan_mandarin.mp3'),
   creaky: publicAssetUrl('prewarm/creaky_vs_breathy.mp3'),
+  phonation: publicAssetUrl('prewarm/creaky_vs_breathy.mp3'),
   khoomei: publicAssetUrl('prewarm/overtone_khoomei.mp3'),
   cantonese: publicAssetUrl('prewarm/cantonese_checked.mp3'),
   voqs: publicAssetUrl('prewarm/voqs_quality.mp3'),
@@ -141,7 +142,7 @@ export function referenceFrameToTractMetrics(frame: ReferenceFrame): TractMetric
 
 export function exploreCaseNaturalDurationSec(caseId: string, compare: boolean): number {
   if (caseId === 'swan') return compare ? 0.85 : 0.66;
-  if (caseId === 'creaky') return cardOptions.recordings ? (compare ? 2.1 : 1.0) : 1.5;
+  if (caseId === 'creaky' || caseId === 'phonation') return cardOptions.recordings ? (compare ? 2.1 : 1.0) : 1.5;
   const pair = samplePair(caseId);
   const clip = resolvedClips.get(pair.a);
   const lastT = clip?.geometry_frames.at(-1)?.t_s;
@@ -261,7 +262,7 @@ export async function resolveExploreCaseAudioBuffer(
     return mono;
   }
 
-  if (caseId === 'creaky' && recordings) {
+  if ((caseId === 'creaky' || caseId === 'phonation') && recordings) {
     const [bufA, bufB] = await Promise.all([
       fetchAndDecodeAudioUrl(recordings.modal),
       compare ? fetchAndDecodeAudioUrl(recordings.breathy) : Promise.resolve(null),

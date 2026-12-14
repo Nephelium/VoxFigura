@@ -1077,7 +1077,7 @@ export function useExploreAudio(deps: ExploreAudioDeps) {
         voiceRenderLabels.neural,
       );
     }
-    if (showRecordings.value) {
+    if (showRecordings.value || (activeCase.value.id === 'swan' && side === 'B' && !contrastIpa.value)) {
       // Keep single-mode recording canvas synchronized with the auditioned side.
       overlayListenSide.value = side;
       return await auditionRecordings([side], { restart: true });

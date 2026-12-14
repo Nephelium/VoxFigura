@@ -1,6 +1,7 @@
 import {
   SAMPLE_RATE_HZ,
   hzToSt,
+  msToSamples,
   stToHz,
   type ArticulatorGroup,
   type LandmarkRole,
@@ -9,8 +10,9 @@ import {
 } from '@vocalcut/core';
 
 /** Unicode spelling is preserved on the annotation. Normalization is only for lookup. */
-const suffix = /[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒]/u;
-const boundary = /[\s.,;·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-9]/u;
+const IPA_MODIFIER_CLASS = '\\p{M}ʰʱʷꟹᵝʲˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒ᶿᵡᵠᵞᵟᵊᶣᶹ';
+const suffix = new RegExp(`[${IPA_MODIFIER_CLASS}]`, 'u');
+const boundary = /[\s.,;·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹⁻0-9]/u;
 const ties = new Set(['͡', '͜']);
 const DOTTED_CIRCLE = '\u25cc';
 const referenceAffricates = [
@@ -34,7 +36,7 @@ const trialReferenceConsonants = new Set([
  */
 export function stripDottedCirclePlaceholders(raw: string): string {
   return raw.replace(
-    /(?<=[^\s.·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()\u25cc])\u25cc(?=[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒])/gu,
+    new RegExp(`(?<=[^\\s.·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\\[\\]()\\u207B\\u25cc])\\u25cc(?=[${IPA_MODIFIER_CLASS}])`, 'gu'),
     '',
   );
 }
@@ -230,8 +232,15 @@ export function splitDiphthongParts(raw: string): string[] {
 }
 
 export function normalizedPhone(raw: string): string {
+  const preNormalized = raw
+    .replaceAll(DOTTED_CIRCLE, '')
+    .normalize('NFD')
+    .replaceAll('ç', 'ç')
+    .replace(/z[\u0329\u030d]/gu, 'ɿ')
+    .replace(/ʐ[\u0329\u030d]/gu, 'ʅ')
+    .replace(/([mnŋ])\u030d/gu, '$1\u0329');
   return Array.from(
-    raw.replaceAll(DOTTED_CIRCLE, '').normalize('NFD').replaceAll('ç', 'ç'),
+    preNormalized,
     (glyph) => equivalents[glyph] ?? glyph,
   ).join('');
 }
@@ -239,7 +248,7 @@ export function normalizedPhone(raw: string): string {
 const vowels = 'aeiouyɑɒɔəɛɤɪʊʌæɐøœɨʉɯɶɞɘɵɜɚɝɩʏɿʅʮʯᴀᴇ';
 const stops = new Set(Array.from('pbtdʈɖȶȡcɟkɡgqɢʡʔɓɗʄɠʛ'));
 const voiceless = new Set(Array.from('ptʈȶckqʡʔɸfθsʃʂɕçxχħʜhɬʍɧ'));
-const nasals = 'mɱnɳɲŋɴ';
+const nasals = 'mɱnɳȵɲŋɴ';
 const sonorants = new Set(Array.from(nasals + 'lɭʎʟɹɻjɰwʋrʀʙ'));
 const fricatives = 'ɸβfvθðszʃʒʂʐɕʑçʝxɣχʁħʕʜʢhɦɬɮʍɧ';
 
@@ -247,7 +256,7 @@ export type PhoneReleaseMode = 'oral' | 'unreleased' | 'nasal' | 'lateral';
 
 export function phoneTraits(raw: string) {
   const text = normalizedPhone(raw);
-  const base = text.replace(/[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒\u25cc]/gu, '');
+  const base = text.replace(new RegExp(`[${IPA_MODIFIER_CLASS}\\u25cc]`, 'gu'), '');
   const first = Array.from(base)[0] ?? '';
   let lengthScale = 1.0;
   if (raw.includes('ː')) lengthScale *= 1.65;
@@ -316,7 +325,7 @@ export function phoneTraits(raw: string) {
 }
 
 const labialBases = new Set(Array.from('pbmɓɸβfvʋwʍʙ'));
-const coronalBases = new Set(Array.from('tdʈɖȶȡɗnɳθðszʃʒʂʐɕʑlɭɬɮɹɻr'));
+const coronalBases = new Set(Array.from('tdʈɖȶȡɗnɳȵθðszʃʒʂʐɕʑlɭɬɮɹɻr'));
 const dorsalBases = new Set(Array.from('cɟʄɲçʝjʎ'));
 const velarBases = new Set(Array.from('kɡgqɢɠʛŋɴxɣχʁɰʟʀ'));
 const glottalBases = new Set(Array.from('ʡʔħʕʜʢhɦ'));
@@ -454,7 +463,7 @@ export function resolveVoicingCounterpart(raw: string): string {
   const hasVoiced = text.includes('\u032c');
   if (hasVoiceless === hasVoiced) return raw;
 
-  const baseChars = Array.from(text.replace(/[\p{M}ʰʱʷꟹᵝʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒͜͡ˈˌ\u25cc]/gu, ''));
+  const baseChars = Array.from(text.replace(new RegExp(`[${IPA_MODIFIER_CLASS}͜͡ˈˌ\\u25cc]`, 'gu'), ''));
   if (!baseChars.length) return raw;
 
   if (hasVoiced) {
@@ -498,22 +507,31 @@ export function stripIpaToneDiacritics(raw: string): string {
   return [...raw.normalize('NFD')].filter(mark => !Object.hasOwn(toneSigns, mark)).join('');
 }
 
-function parseChaoOrSuperscriptDigits(seq: string): { citation: string; sandhi: string } {
+function parseChaoOrSuperscriptDigits(seq: string): {
+  citation: string;
+  sandhi: string;
+  neutralOnly: boolean;
+} {
   let citation = '';
   let sandhi = '';
+  let neutralCount = 0;
+  let nonNeutralCitCount = 0;
   for (const ch of seq) {
     const cIdx = '˩˨˧˦˥'.indexOf(ch);
     if (cIdx >= 0) {
       citation += String(cIdx + 1);
+      nonNeutralCitCount++;
       continue;
     }
     const supIdx = '¹²³⁴⁵'.indexOf(ch);
     if (supIdx >= 0) {
       citation += String(supIdx + 1);
+      nonNeutralCitCount++;
       continue;
     }
     if (ch === '⁰') {
       citation += '3';
+      neutralCount++;
       continue;
     }
     const leftIdx = '꜖꜕꜔꜓꜒'.indexOf(ch);
@@ -521,7 +539,11 @@ function parseChaoOrSuperscriptDigits(seq: string): { citation: string; sandhi: 
       sandhi += String(leftIdx + 1);
     }
   }
-  return { citation, sandhi };
+  return {
+    citation,
+    sandhi,
+    neutralOnly: neutralCount > 0 && nonNeutralCitCount === 0 && sandhi.length === 0,
+  };
 }
 
 export interface ParsedIpaSuprasegmentals {
@@ -537,6 +559,10 @@ export interface ParsedIpaSuprasegmentals {
   sandhiTone?: string;
   /** Effective tone digits driving pitch synthesis (`sandhiTone || citationTone`) */
   effectiveTone?: string;
+  /** True when the effective tone is explicitly marked solely as neutral tone `⁰` (distinct from `˧`/`³`) */
+  neutralTone: boolean;
+  /** True when the citation tone is explicitly marked solely as neutral tone `⁰` */
+  citationNeutral: boolean;
   /** Checked entering-tone syllable ending in -p, -t, -k, -ʔ or unreleased `̚` */
   checked: boolean;
   /** Recommended duration multiplier from stress + checked syllable structure */
@@ -563,30 +589,55 @@ export function parseIpaSuprasegmentals(
     else if (ch === 'ꜜ') stepOffsetSt -= 1.5;
   }
 
-  // Extract trailing tone cluster including optional parenthesized sandhi, e.g. `˧˧(˦˥˦꜓꜓)`, `˥꜔`, `˩˧꜕꜖`, `⁴⁵`
+  // Extract trailing tone cluster including optional `⁻` sandhi and parenthesized sandhi,
+  // e.g. `˧˧(˦˥˦꜓꜓)`, `⁴¹⁻⁴⁴`, `˥꜔`, `˩˧꜕꜖`, `⁴⁵`
   const tonePattern = options?.allowAsciiDigits
-    ? /([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+)?(?:\(([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+)\))?$/u
-    : /([˩˨˧˨˩˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)?(?:\(([˩˨˧˨˩˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)\))?$/u;
+    ? /([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+)?(?:⁻([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+))?(?:\(([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+)\))?$/u
+    : /([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)?(?:⁻([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+))?(?:\(([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)\))?$/u;
 
   let citationTone: string | undefined;
   let sandhiTone: string | undefined;
+  let citationNeutral = false;
+  let sandhiNeutral = false;
 
   const cleanForTone = trimmed.replace(/‿$/u, '');
   const m = tonePattern.exec(cleanForTone);
-  if (m && (m[1] || m[2])) {
+  if (m && (m[1] || m[2] || m[3])) {
     const outsideRaw = m[1] ?? '';
-    const insideRaw = m[2] ?? '';
+    const dashSandhiRaw = m[2] ?? '';
+    const insideRaw = m[3] ?? '';
     const normalizeAscii = (s: string) =>
       options?.allowAsciiDigits
         ? [...s].map((c) => ('12345'.includes(c) ? '˩˨˧˦˥'[Number(c) - 1] : c)).join('')
         : s;
 
     const outParsed = parseChaoOrSuperscriptDigits(normalizeAscii(outsideRaw));
+    const dashParsed = parseChaoOrSuperscriptDigits(normalizeAscii(dashSandhiRaw));
     const inParsed = parseChaoOrSuperscriptDigits(normalizeAscii(insideRaw));
 
     citationTone = outParsed.citation || inParsed.citation || undefined;
-    // Left-stem sandhi bars win first; otherwise parenthesized contour acts as sandhi surface pitch
-    sandhiTone = inParsed.sandhi || outParsed.sandhi || inParsed.citation || undefined;
+    citationNeutral = outParsed.citation
+      ? outParsed.neutralOnly
+      : inParsed.citation
+        ? inParsed.neutralOnly
+        : false;
+    // Parenthesized / left-stem sandhi bars and `⁻` suffix denote surface sandhi pitch
+    sandhiTone =
+      inParsed.sandhi ||
+      outParsed.sandhi ||
+      dashParsed.sandhi ||
+      dashParsed.citation ||
+      inParsed.citation ||
+      undefined;
+    if (sandhiTone) {
+      if (inParsed.sandhi || outParsed.sandhi || dashParsed.sandhi) {
+        sandhiNeutral = false;
+      } else if (dashParsed.citation) {
+        sandhiNeutral = dashParsed.neutralOnly;
+      } else if (inParsed.citation) {
+        sandhiNeutral = inParsed.neutralOnly;
+      }
+    }
   } else {
     // Check combining tone diacritics (á, à, ǎ, â, etc.)
     const marks = Array.from(cleanForTone.normalize('NFD')).filter((mark) => mark in toneSigns);
@@ -596,13 +647,14 @@ export function parseIpaSuprasegmentals(
   }
 
   const effectiveTone = sandhiTone ?? citationTone;
+  const neutralTone = sandhiTone ? sandhiNeutral : citationNeutral;
   const phones = splitPhoneNotation(trimmed);
   const lastPhone = phones.at(-1) ?? '';
   const lastTraits = lastPhone ? phoneTraits(lastPhone) : null;
   const checked = Boolean(
     lastTraits &&
       ((lastTraits.stop && lastTraits.unreleased) ||
-        (phones.length >= 2 && !lastTraits.vowel && ['p', 't', 'k', 'ʔ'].includes(lastTraits.base))),
+        (phones.length >= 2 && !lastTraits.vowel && ['p', 't', 'k', 'q', 'ʔ'].includes(lastTraits.base))),
   );
 
   let durationScale = 1.0;
@@ -628,6 +680,8 @@ export function parseIpaSuprasegmentals(
     citationTone,
     sandhiTone,
     effectiveTone,
+    neutralTone,
+    citationNeutral,
     checked,
     durationScale,
     pressureDeltaPa,
@@ -644,17 +698,27 @@ export function writtenToneLevels(raw: string, allowAsciiDigits = false): string
 }
 
 /** Convert Chao 1..5 tone level into semitone offset relative to `fRefHz`. */
-export function chaoLevelToSemitone(level: number, _fRefHz = 165, extraOffsetSt = 0): number {
+export function chaoLevelToSemitone(
+  level: number,
+  _fRefHz = 165,
+  extraOffsetSt = 0,
+  pitchRangeSt?: number,
+): number {
   const clampedLevel = Math.max(1, Math.min(5, level));
-  // 5-level log-F0 scale: 1 -> -5.0 st, 2 -> -2.5 st, 3 -> 0.0 st, 4 -> +2.5 st, 5 -> +5.0 st
-  return (clampedLevel - 3) * 2.5 + extraOffsetSt;
+  const stepSt =
+    typeof pitchRangeSt === 'number' && Number.isFinite(pitchRangeSt) && pitchRangeSt > 0
+      ? pitchRangeSt / 4
+      : 1.8;
+  // Uniform 5-level log-F0 scale (default 1.8 st/step, 7.2 st total span centered at -0.6 st):
+  // 1 -> -4.2 st, 2 -> -2.4 st, 3 -> -0.6 st, 4 -> +1.2 st, 5 -> +3.0 st
+  return -0.6 + (clampedLevel - 3) * stepSt + extraOffsetSt;
 }
 
 /**
  * Build Prom-on et al. (2009) 3rd-order qTA target spans for a syllable from its tone levels,
- * primary/secondary stress, and upstep/downstep offset.
- *  - 1 or 2 levels (e.g. `5`, `55`, `45`, `31`, `23`, `11`): single qTA span with linear target slope
- *  - 3+ levels (e.g. `214`, `454`): two sequential qTA spans capturing the convex/concave turning point
+ * primary/secondary stress, upstep/downstep, phrase declination, and segment voicing anchors.
+ *  - 1 or 2 levels (e.g. `5`, `55`, `45`, `31`, `23`, `11`): single voiced qTA span with linear target slope
+ *  - 3+ levels (e.g. `214`, `454`): two sequential voiced qTA spans capturing the turning point at 0.45
  */
 export function buildSyllableQtaTargets(
   sylId: string,
@@ -664,32 +728,102 @@ export function buildSyllableQtaTargets(
     effectiveTone?: string;
     stress?: 0 | 1 | 2;
     stepOffsetSt?: number;
+    declinationSt?: number;
     fRefHz?: number;
     voiced?: boolean;
     checked?: boolean;
+    neutralTone?: boolean;
+    voicedStartSmp?: number;
+    pitchRangeSt?: number;
   } = {},
 ): QtaTargetSpan[] {
   const fRefHz = options.fRefHz ?? 165;
   const stressBoostSt = options.stress === 1 ? 3.0 : options.stress === 2 ? 1.2 : 0;
-  const baseShiftSt = stressBoostSt + (options.stepOffsetSt ?? 0);
-  const durSec = Math.max(0.04, (endSmp - startSmp) / SAMPLE_RATE_HZ);
+  const baseShiftSt = stressBoostSt + (options.stepOffsetSt ?? 0) + (options.declinationSt ?? 0);
   const voiced = options.voiced !== false;
   const checked = Boolean(options.checked);
+  const pitchRangeSt = options.pitchRangeSt;
 
   const digits = (options.effectiveTone ?? '')
     .split('')
     .map((d) => Number(d))
     .filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
 
+  const minVoicedFloorSmp = msToSamples(45);
+  const minPreSpanSmp = msToSamples(5);
+  let toneStartSmp = startSmp;
+  if (
+    voiced &&
+    options.voicedStartSmp !== undefined &&
+    options.voicedStartSmp > startSmp + minPreSpanSmp &&
+    options.voicedStartSmp < endSmp
+  ) {
+    const candidateStart =
+      endSmp - options.voicedStartSmp >= minVoicedFloorSmp
+        ? options.voicedStartSmp
+        : Math.max(startSmp, endSmp - minVoicedFloorSmp);
+    if (candidateStart > startSmp + minPreSpanSmp) {
+      toneStartSmp = candidateStart;
+    }
+  }
+
+  const contourStartSmp = toneStartSmp;
+  const contourDurSec = Math.max(0.04, (endSmp - contourStartSmp) / SAMPLE_RATE_HZ);
+
+  const prefixSpans = (initialTargetSt: number): QtaTargetSpan[] => {
+    const spans: QtaTargetSpan[] = [];
+    if (toneStartSmp > startSmp) {
+      spans.push({
+        id: `${sylId}_unvoiced_pre`,
+        span_id: `${sylId}_pre`,
+        start_smp: startSmp,
+        end_smp: toneStartSmp,
+        voiced: false,
+        candidates: {
+          default: {
+            m_st_per_s: 0,
+            b_end_st: Number(initialTargetSt.toFixed(2)),
+            lambda_per_s: 52,
+            source: 'default',
+          },
+        },
+      });
+    }
+    return spans;
+  };
+
+  if (options.neutralTone) {
+    const bEnd = chaoLevelToSemitone(2.6, fRefHz, baseShiftSt, pitchRangeSt);
+    return [
+      ...prefixSpans(bEnd),
+      {
+        id: `${sylId}_t0`,
+        span_id: sylId,
+        start_smp: contourStartSmp,
+        end_smp: endSmp,
+        voiced,
+        candidates: {
+          default: {
+            m_st_per_s: 0,
+            b_end_st: Number(bEnd.toFixed(2)),
+            lambda_per_s: 26,
+            source: 'default',
+          },
+        },
+      },
+    ];
+  }
+
   if (digits.length === 0) {
     // Intonational stress/neutral pitch target (e.g. English stressed vs unstressed syllable)
     const bEnd = (options.stress === 0 ? -1.0 : 0) + baseShiftSt;
     const mSlope = options.stress === 1 ? -4.5 : 0;
     return [
+      ...prefixSpans(bEnd),
       {
         id: `${sylId}_t0`,
         span_id: sylId,
-        start_smp: startSmp,
+        start_smp: contourStartSmp,
         end_smp: endSmp,
         voiced,
         candidates: {
@@ -705,12 +839,13 @@ export function buildSyllableQtaTargets(
   }
 
   if (digits.length === 1 || (digits.length === 2 && digits[0] === digits[1])) {
-    const bEnd = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt);
+    const bEnd = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt, pitchRangeSt);
     return [
+      ...prefixSpans(bEnd),
       {
         id: `${sylId}_t0`,
         span_id: sylId,
-        start_smp: startSmp,
+        start_smp: contourStartSmp,
         end_smp: endSmp,
         voiced,
         candidates: {
@@ -726,23 +861,24 @@ export function buildSyllableQtaTargets(
   }
 
   if (digits.length === 2) {
-    const stStart = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt);
-    const stEnd = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt);
-    const slope = Math.max(-95, Math.min(95, (stEnd - stStart) / durSec));
-    const startHz = stToHz(stEnd - slope * durSec, fRefHz);
+    const stStart = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt, pitchRangeSt);
+    const stEnd = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt, pitchRangeSt);
+    const slope = Math.max(-95, Math.min(95, (stEnd - stStart) / contourDurSec));
+    const startHz = stToHz(stEnd - slope * contourDurSec, fRefHz);
     const safeSlope = Number.isFinite(startHz) && startHz > 0 ? slope : 0;
     return [
+      ...prefixSpans(stStart),
       {
         id: `${sylId}_t0`,
         span_id: sylId,
-        start_smp: startSmp,
+        start_smp: contourStartSmp,
         end_smp: endSmp,
         voiced,
         candidates: {
           default: {
             m_st_per_s: Number(safeSlope.toFixed(2)),
             b_end_st: Number(stEnd.toFixed(2)),
-            lambda_per_s: checked ? 50 : 42,
+            lambda_per_s: checked ? 50 : 46,
             source: 'default',
           },
         },
@@ -750,22 +886,23 @@ export function buildSyllableQtaTargets(
     ];
   }
 
-  // Complex 3+ digit contour (e.g. 214, 454): split into 2 qTA spans at midpoint
-  const midSmp = startSmp + Math.round((endSmp - startSmp) * 0.52);
-  const dur1 = Math.max(0.025, (midSmp - startSmp) / SAMPLE_RATE_HZ);
+  // Complex 3+ digit contour (e.g. 214, 454): split into 2 qTA spans at 0.45 of the voiced contour
+  const midSmp = contourStartSmp + Math.round((endSmp - contourStartSmp) * 0.45);
+  const dur1 = Math.max(0.025, (midSmp - contourStartSmp) / SAMPLE_RATE_HZ);
   const dur2 = Math.max(0.025, (endSmp - midSmp) / SAMPLE_RATE_HZ);
-  const st0 = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt);
-  const st1 = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt);
-  const st2 = chaoLevelToSemitone(digits[digits.length - 1], fRefHz, baseShiftSt);
+  const st0 = chaoLevelToSemitone(digits[0], fRefHz, baseShiftSt, pitchRangeSt);
+  const st1 = chaoLevelToSemitone(digits[1], fRefHz, baseShiftSt, pitchRangeSt);
+  const st2 = chaoLevelToSemitone(digits[digits.length - 1], fRefHz, baseShiftSt, pitchRangeSt);
   const m1 = Math.max(-95, Math.min(95, (st1 - st0) / dur1));
   const m2 = Math.max(-95, Math.min(95, (st2 - st1) / dur2));
 
   return [
+    ...prefixSpans(st0),
     {
       id: `${sylId}_t0`,
       span_id: `${sylId}_a`,
-      start_smp: startSmp,
-      end_smp: Math.max(startSmp + 1, midSmp),
+      start_smp: contourStartSmp,
+      end_smp: Math.max(contourStartSmp + 1, midSmp),
       voiced,
       candidates: {
         default: {
@@ -779,7 +916,7 @@ export function buildSyllableQtaTargets(
     {
       id: `${sylId}_t1`,
       span_id: `${sylId}_b`,
-      start_smp: Math.max(startSmp + 1, midSmp),
+      start_smp: Math.max(contourStartSmp + 1, midSmp),
       end_smp: Math.max(midSmp + 2, endSmp),
       voiced,
       candidates: {

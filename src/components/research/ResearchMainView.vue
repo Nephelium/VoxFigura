@@ -55,15 +55,25 @@ import {
   type TractParamName,
 } from '@vocalcut/core';
 import {
-  IPA_LONG_PAUSE_MS,
+  EXTIPA_TIMED_PAUSE_MAX_MS,
+  HISTORICAL_CHINESE_SCHEMES,
   IPA_SPACE_PAUSE_MS,
+  SINITIC_DIALECT_SCHEMES,
   analyzeJapaneseAccent,
+  extractChunkOnlyPause,
   extractLastLanguageBracketTag,
+  foldZhTradToSimp,
+  getCachedHistoricalChineseDictionary,
+  getCachedSiniticDialectDictionary,
   japaneseKanjiReadingsFor,
   koreanReadingsFor,
   loadCantoneseDictionary,
   loadCmu,
-  reviewText, japaneseReadingsFor, type BracketLanguageTag, type CantoneseLexicon, type KanaLexicon, type KoreanLexicon,
+  loadHistoricalChineseDictionary,
+  loadSiniticDialectDictionary,
+  reviewText, japaneseReadingsFor, type BracketLanguageTag, type CantoneseLexicon,
+  type HistoricalChineseLexicon, type HistoricalChineseSchemeId, type KanaLexicon, type KoreanLexicon,
+  type SiniticDialectId, type SiniticDialectLexicon,
   mappingStandards,
   type Lexicon,
   type MappingStandard,
@@ -169,14 +179,39 @@ import { formatUserLexiconIpa } from '@/data/user-lexicon';
 import { copyTextToClipboard } from '@/components/common/clipboard';
 import { unmarkedIpaPitchMode } from './control-pitch';
 import {
+  computePhraseDeclinationSt,
   connectedRuleDurationScale,
+  DEFAULT_SPEECH_RATE_MULTIPLIER,
+  formatSpeechRateLabel,
   isSegmentVoicedAt,
+  normalizeSpeechRateMultiplier,
   rescaleClipForSpeechRate,
-  speechDurationScale,
+  resolveSyllableToneAnchors,
+  SPEECH_RATE_MULTIPLIERS,
   speechPhoneDurations,
+  speechRateToDurationScale,
   speechStopTiming,
-  type SpeechRate,
 } from '@/data/speech-timing';
+import {
+  CONSONANT_FLOOR_MODE_OPTIONS,
+  CONSONANT_FLOOR_MS_RANGE,
+  CONSONANT_FLOOR_RATIO_PCT_RANGE,
+  DEFAULT_CONSONANT_FLOOR,
+  DEFAULT_EQUAL_SYLLABLE_DURATION,
+  EQUAL_SYLLABLE_BASE_MS_RANGE,
+  applySpeechTimingPolicy,
+  captureSpeechTimingSkeleton,
+  computeClipTimingStamp,
+  isConsonantFloorActive,
+  isConsonantFloorMode,
+  skeletonMatchesClip,
+  validateConsonantFloorMs,
+  validateConsonantFloorRatioPct,
+  validateEqualSyllableBaseMs,
+  type ConsonantFloorConfig,
+  type EqualSyllableDurationConfig,
+  type SpeechTimingSkeleton,
+} from '@/data/consonant-timing';
 import { buildPhonationAnchorsFromVoqsSyllables, parseVoqsScopedText, voqsReadingChunks, type ActiveVoqsState } from '@/data/voqs-parser';
 import {
   activeUserEntryCount,
@@ -184,12 +219,17 @@ import {
   buildPersonalG2pMap,
   createUserLexiconBook,
   dictionaryPrefs,
+  ensureUserLexiconBookLoaded,
   exportUserLexiconJson,
   importUserLexiconJson,
+  isUserLexiconBookLoaded,
   lookupUserLexiconEntry,
   lookupUserLexiconReading,
+  setUserLexiconStorageErrorHandler,
   updateDictionaryPrefs,
+  userLexiconBookEntryCount,
   userLexiconBooks,
+  userLexiconRevision,
 } from '@/data/user-lexicon';
 import { fetchIpaReferences, ipaReferenceUrl } from '@/data/ipa-reference-library';
 import { coreDialect, planDialect, savedDialects, tokenizeDialect, toneDigits } from '@/data/dialect-user-library';
@@ -197,24 +237,31 @@ import { DIALECT_PACKS } from '@/data/dialect-packs';
 import {
   BUILTIN_FULL_CANTONESE_ID,
   BUILTIN_KOREAN_ID,
+  DEFAULT_HISTORICAL_CHINESE_ID,
   directiveToBracketLanguageTag,
   findManagedDictionary,
   getDictionaryCustomAliases,
+  historicalSchemeFromDictionaryId,
+  isDictionarySuperseded,
   listActiveCallTagChips,
+  listPriorityCallTagChips,
   mandarinStandardFromDictionaryId,
   registerImportedDictionaryAliases,
   resolveDialectProfileById,
   routedLanguageDictionaryId,
   routedLanguageDictionaryName,
+  siniticDialectFromDictionaryId,
   splitTextByDictionaryDirectives,
   type ResolvedBracketDirective,
 } from '@/data/dictionary-registry';
+import { ensureCustomOcRuleLexicon, getCachedCustomOcRuleLexicon } from '@/data/custom-oc-rules';
 import { hasSavedProsodyState, scaleContourForReferenceF0 } from '@/data/lexicon-prosody';
 import { builtInDialectProfile, mandarinDictionaryOptions } from '@/data/pronunciation-dictionaries';
 import { speechLexiconSelection, trackIpaNotation } from './speech-lexicon';
 import {
   buildDictionaryEntryCompiledData,
   buildEntryIpaFromClip,
+  buildF0PinSegments,
   buildFragmentFromSavedProsody,
   clipLangForDictionarySource,
   compileDialectTextFragment,
@@ -327,58 +374,133 @@ const reconstructLangOptions: ReadonlyArray<SelectOption<'auto' | 'zh' | 'en'>> 
   { value: 'zh', label: '普通话 (中文)' },
   { value: 'en', label: '英语 (English)' },
 ];
-const dialectPackOptions = computed<SelectOption<string>[]>(() => [
-  { value: '', label: '不启用全局方言（按各语种与【标签】混排）' },
-  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言 · ${pack.name}` })),
-  { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` },
-]);
+const isMcpHistoricalBook = (book: (typeof userLexiconBooks.value)[number]) =>
+  book.baseDictionaryId === 'external:mcpdict' &&
+  (Boolean(book.sourceMeta?.isHistorical) ||
+    /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(
+      `${book.sourceMeta?.partition ?? ''} ${book.sourceMeta?.langName ?? ''}`,
+    ));
+const isDialectScopedBook = (book: (typeof userLexiconBooks.value)[number]) =>
+  book.baseDictionaryId === 'external:sinitic' ||
+  (book.baseDictionaryId === 'external:mcpdict' && !isMcpHistoricalBook(book));
+const isHistoricalScopedBook = (book: (typeof userLexiconBooks.value)[number]) =>
+  book.baseDictionaryId === 'external:ltc' ||
+  book.baseDictionaryId === 'custom-oc-rules' ||
+  Boolean(book.customOcRules) ||
+  isMcpHistoricalBook(book);
+const isForeignOrMandarinBook = (
+  book: (typeof userLexiconBooks.value)[number],
+  lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue',
+): boolean => {
+  if (isDialectScopedBook(book) || isHistoricalScopedBook(book)) return false;
+  const baseId = book.baseDictionaryId ?? '';
+  if (!baseId) return true;
+  if (lang === 'zh') return baseId.startsWith('mandarin:');
+  if (lang === 'en') return baseId === 'english';
+  if (lang === 'ja') return baseId === 'japanese' || baseId === 'kana';
+  if (lang === 'ko') return baseId === BUILTIN_KOREAN_ID;
+  return baseId === BUILTIN_FULL_CANTONESE_ID;
+};
+
+const dialectPackOptions = computed<SelectOption<string>[]>(() => {
+  const mcpDialectBooks = userLexiconBooks.value.filter(isDialectScopedBook);
+  const hideYueDemo = isDictionarySuperseded('yue');
+  return [
+    { value: '', label: '不启用全局方言（按各语种与【标签】混排）', group: '默认模式' },
+    ...mcpDialectBooks.map((book): SelectOption<string> => ({
+      value: book.id,
+      label: `${book.name} (${userLexiconBookEntryCount(book)})`,
+      group: book.sourceMeta?.provider === 'mcpdict' ? '汉字音典 / 导入方言' : '导入方言词典',
+      keywords: `${book.sourceMeta?.region ?? ''} ${book.sourceMeta?.partition ?? ''} ${(book.callAliases ?? []).join(' ')}`,
+    })),
+    ...SINITIC_DIALECT_SCHEMES.filter((s) => !s.catalogOnly && !isDictionarySuperseded(s.dictId)).map((s): SelectOption<string> => ({
+      value: s.dictId,
+      label: s.name,
+      group: '内置方言词典',
+      keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}`,
+    })),
+    ...savedDialects.value.map((pack): SelectOption<string> => ({
+      value: pack.id,
+      label: `方言 · ${pack.name}`,
+      group: '自定义方言包',
+    })),
+    ...(hideYueDemo ? [] : [{
+      value: 'yue',
+      label: `内置方言 · ${DIALECT_PACKS.yue.name}`,
+      group: '自定义方言包',
+    } satisfies SelectOption<string>]),
+  ];
+});
 const zhDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...mandarinDictionaryOptions.map((opt) => ({ value: `mandarin:${opt.value}`, label: opt.label })),
-  ...userLexiconBooks.value.map((book) => ({ value: book.id, label: `个人字典 · ${book.name}` })),
-  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言字典 · ${pack.name}` })),
-  { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` },
+  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'zh')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言词典 · ${pack.name}` })),
+  ...(isDictionarySuperseded('yue') ? [] : [{ value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` }]),
 ]);
 const enDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: 'english:personal', label: '英语 · CMUdict + 个人词典优先（支持多音节切分）' },
   { value: 'english:only', label: '仅使用内置英语 · CMUdict' },
-  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人字典优先 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'en')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 const jaDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: 'japanese:personal', label: '日语 · MFA 词典 + 个人词典优先' },
   { value: 'japanese:only', label: '仅使用内置日语 · MFA 词典' },
   { value: 'kana:personal', label: '日语 · 标准假名 + 个人词典优先' },
   { value: 'kana:only', label: '仅使用内置日语 · 标准假名' },
-  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人字典优先 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'ja')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 const koDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: `${BUILTIN_KOREAN_ID}:personal`, label: '韩语 · MFA 严式词典 + 个人词典优先' },
   { value: `${BUILTIN_KOREAN_ID}:only`, label: '仅使用内置韩语 · MFA 严式词典' },
-  ...userLexiconBooks.value.map((book) => ({ value: `book:${book.id}`, label: `个人字典优先 · ${book.name}` })),
+  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'ko')).map((book) => ({ value: `book:${book.id}`, label: `个人词典优先 · ${book.name}` })),
 ]);
 const yueDictionaryOptions = computed<SelectOption<string>[]>(() => [
   { value: BUILTIN_FULL_CANTONESE_ID, label: '粤语 · 完整粤拼词典' },
-  { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` },
-  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言字典 · ${pack.name}` })),
-  ...userLexiconBooks.value.map((book) => ({ value: book.id, label: `个人字典 · ${book.name}` })),
+  ...(isDictionarySuperseded('yue') ? [] : [{ value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}` }]),
+  ...savedDialects.value.map((pack) => ({ value: pack.id, label: `方言词典 · ${pack.name}` })),
+  ...userLexiconBooks.value.filter((b) => isForeignOrMandarinBook(b, 'yue')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
+]);
+const ltcDictionaryOptions = computed<SelectOption<string>[]>(() => [
+  ...HISTORICAL_CHINESE_SCHEMES.filter((s) => !isDictionarySuperseded(s.dictId)).map((s) => ({
+    value: s.dictId,
+    label: s.name,
+    keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}`,
+  })),
+  ...userLexiconBooks.value
+    .filter((b) => isHistoricalScopedBook(b) || !b.baseDictionaryId)
+    .map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
 ]);
 const saveTargetDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...userLexiconBooks.value.map((book) => ({
     value: book.id,
-    label: `个人字典 · ${book.name} (${Object.keys(book.entries).length})`,
+    label: `个人词典 · ${book.name} (${userLexiconBookEntryCount(book)})`,
   })),
   ...savedDialects.value.map((pack) => ({
     value: pack.id,
-    label: `方言字典 · ${pack.name} (${pack.lexicon.length})`,
+    label: `方言词典 · ${pack.name} (${pack.lexicon.length})`,
   })),
   { value: 'yue', label: `内置方言 · ${DIALECT_PACKS.yue.name}（保存时建副本）` },
 ]);
 const userLexiconBookOptions = computed<SelectOption<string>[]>(() =>
   userLexiconBooks.value.map((book) => ({
     value: book.id,
-    label: `${book.name} (${Object.keys(book.entries).length})`,
+    label: `${book.name} (${userLexiconBookEntryCount(book)})`,
   })),
 );
 const activeCallTagChips = computed(() => listActiveCallTagChips());
+const priorityCallTagChips = computed(() => listPriorityCallTagChips());
+const showAllCallTags = ref(false);
+const callTagFilter = ref('');
+const visibleCallTagChips = computed(() => {
+  const base = showAllCallTags.value ? activeCallTagChips.value : priorityCallTagChips.value;
+  const q = foldZhTradToSimp(callTagFilter.value.trim()).toLowerCase();
+  if (!q) return base;
+  return activeCallTagChips.value.filter(
+    (chip) =>
+      foldZhTradToSimp(chip.tag).toLowerCase().includes(q)
+      || foldZhTradToSimp(chip.targetName).toLowerCase().includes(q),
+  );
+});
 
 // Top G2P & Multi-Language Dictionary Controls (T-45)
 const g2pText = ref(store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? '');
@@ -399,6 +521,26 @@ if (mandarinStandards.some((item) => item === g2pStandard.value)) {
 }
 const mandarinStandardOptions = mandarinDictionaryOptions;
 const selectedDictionary = computed(() => resolveDialectProfileById(g2pStandard.value));
+const selectedGlobalSiniticDictId = computed(() => {
+  if (selectedDictionary.value) return '';
+  const id = dictionaryPrefs.value.dialectPackId || '';
+  if (!id) return '';
+  const managed = findManagedDictionary(id);
+  if (managed?.kind === 'sinitic') return id;
+  if (managed?.kind === 'personal' && managed.book && isDialectScopedBook(managed.book)) return id;
+  return '';
+});
+const globalDialectDirective = computed<ResolvedBracketDirective | null>(() => {
+  const id = selectedGlobalSiniticDictId.value;
+  if (!id) return null;
+  const managed = findManagedDictionary(id);
+  return {
+    rawTag: '',
+    label: managed?.name ?? id,
+    kind: 'dictionary',
+    dictionaryId: id,
+  };
+});
 const activeDictButtonLabel = computed(() => '词典管理');
 const activeDictButtonTitle = computed(() => {
   const parts = [
@@ -407,8 +549,10 @@ const activeDictButtonTitle = computed(() => {
     `日语：${routedLanguageDictionaryName('ja')}`,
     `韩语：${routedLanguageDictionaryName('ko')}`,
     `粤语：${routedLanguageDictionaryName('yue')}`,
+    `古汉语：${routedLanguageDictionaryName('ltc')}`,
   ];
   if (selectedDictionary.value) parts.unshift(`全局方言：${selectedDictionary.value.name}`);
+  else if (selectedGlobalSiniticDictId.value) parts.unshift(`全局方言：${findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? selectedGlobalSiniticDictId.value}`);
   return `词典管理（${parts.join(' · ')}）`;
 });
 
@@ -432,6 +576,7 @@ const koDictionarySelectValue = computed(() => {
   return `book:${id}`;
 });
 const yueDictionarySelectValue = computed(() => routedLanguageDictionaryId('yue'));
+const ltcDictionarySelectValue = computed(() => routedLanguageDictionaryId('ltc'));
 
 function selectZhDictionary(val: string): void {
   const std = mandarinStandardFromDictionaryId(val);
@@ -481,9 +626,56 @@ function selectYueDictionary(val: string): void {
   updateDictionaryPrefs({ yueDictionaryId: val === BUILTIN_FULL_CANTONESE_ID ? '' : val });
   runG2pReview();
 }
+function isExternalLtcManaged(managed: ReturnType<typeof findManagedDictionary>): boolean {
+  return Boolean(managed?.kind === 'personal' && managed.book && isHistoricalScopedBook(managed.book));
+}
+function isExternalSiniticManaged(managed: ReturnType<typeof findManagedDictionary>): boolean {
+  return Boolean(managed?.kind === 'personal' && managed.book && isDialectScopedBook(managed.book));
+}
+function customOcRuleBookOf(managed: ReturnType<typeof findManagedDictionary>) {
+  return managed?.kind === 'personal' && managed.book?.customOcRules ? managed.book : undefined;
+}
+let ltcSelectSequence = 0;
+let reviewSequence = 0;
+let viewUnmounted = false;
+
+function selectLtcDictionary(val: string): void {
+  const nextId = val || DEFAULT_HISTORICAL_CHINESE_ID;
+  const seq = ++ltcSelectSequence;
+  updateDictionaryPrefs({ ltcDictionaryId: nextId });
+  const managed = findManagedDictionary(nextId);
+  const customBook = customOcRuleBookOf(managed);
+  if (customBook?.customOcRules) {
+    void ensureCustomOcRuleLexicon(customBook.id, customBook.customOcRules)
+      .catch(() => undefined)
+      .finally(() => {
+        if (!viewUnmounted && seq === ltcSelectSequence && dictionaryPrefs.value.ltcDictionaryId === nextId) {
+          runG2pReview();
+        }
+      });
+    return;
+  }
+  if (isExternalLtcManaged(managed)) {
+    runG2pReview();
+    return;
+  }
+  const scheme = historicalSchemeFromDictionaryId(nextId) ?? historicalSchemeFromDictionaryId(managed?.book?.baseDictionaryId) ?? 'unt';
+  void ensureLtcLexicon(scheme)
+    .catch(() => undefined)
+    .finally(() => {
+      if (!viewUnmounted && seq === ltcSelectSequence && dictionaryPrefs.value.ltcDictionaryId === nextId) {
+        runG2pReview();
+      }
+    });
+}
 function selectDialectPack(packId: string): void {
-  g2pStandard.value = packId || dictionaryPrefs.value.zhStandard;
+  const legacyProfile = packId ? resolveDialectProfileById(packId) : undefined;
+  g2pStandard.value = legacyProfile ? packId : dictionaryPrefs.value.zhStandard;
   updateDictionaryPrefs({ dialectPackId: packId });
+  if (packId && !legacyProfile && findManagedDictionary(packId)?.kind === 'personal' && !isUserLexiconBookLoaded(packId)) {
+    void ensureUserLexiconBookLoaded(packId).then(() => runG2pReview());
+    return;
+  }
   runG2pReview();
 }
 function insertDirectiveTag(tag: string): void {
@@ -504,9 +696,24 @@ function insertDirectiveTag(tag: string): void {
 }
 const dialectTokens = computed(() => selectedDictionary.value ? tokenizeDialect(g2pText.value.trim(), selectedDictionary.value.lexicon) : []);
 const dialectChoices = ref<Record<string, number>>({});
-watch([g2pText, g2pStandard], () => { dialectChoices.value = {}; });
+watch([g2pText, g2pStandard], () => {
+  dialectChoices.value = {};
+  runG2pReview();
+});
 const cmuLexicon = ref<Lexicon>(new Map());
 const yueLexiconRef = ref<CantoneseLexicon | undefined>(undefined);
+const missingHistoricalReview = computed<HistoricalMissingItem[]>(() =>
+  reviewRows.value
+    .filter((row) => row.missingInLexicon && !row.ipa)
+    .map((row) => ({ word: row.word, schemeId: row.missingSchemeId })),
+);
+
+const missingHistoricalReviewNotice = computed(() =>
+  missingHistoricalReview.value.length > 0
+    ? formatHistoricalMissingNotice(missingHistoricalReview.value)
+    : '',
+);
+
 const reviewRows = ref<ReadingRow[]>([]);
 
 const activeVoice = computed(() => store.project.value.voices[store.activeVoiceId.value]);
@@ -679,6 +886,42 @@ const activeClip = computed(() => store.project.value.clips[store.activeClipId.v
 const projectInput = ref<HTMLInputElement | null>(null);
 const trackTranscription = computed(() => trackIpaNotation(activeClip.value));
 
+type HistoricalMissingItem = { word: string; schemeId?: HistoricalChineseSchemeId | SiniticDialectId };
+
+function formatHistoricalMissingNotice(
+  items: readonly HistoricalMissingItem[],
+  compiledSyllableCount?: number,
+): string {
+  const byScheme = new Map<HistoricalChineseSchemeId | SiniticDialectId | 'generic', string[]>();
+  for (const item of items) {
+    const ch = item.word.trim();
+    if (!ch) continue;
+    const key = item.schemeId ?? 'generic';
+    const list = byScheme.get(key) ?? [];
+    if (!list.includes(ch)) list.push(ch);
+    byScheme.set(key, list);
+  }
+  const segments: string[] = [];
+  let hasSchuessler = false;
+  for (const [sid, chars] of byScheme.entries()) {
+    if (sid === 'schuessler-oc' || sid === 'schuessler-lhan' || sid === 'sagart2019-oc') hasSchuessler = true;
+    const label = sid === 'generic'
+      ? '当前词典方案'
+      : (HISTORICAL_CHINESE_SCHEMES.find((s) => s.id === sid)?.name ??
+        SINITIC_DIALECT_SCHEMES.find((s) => s.id === sid)?.name ??
+        sid);
+    segments.push(`${label}未收录「${chars.join('、')}」`);
+  }
+  const detail = segments.join('；') || '当前词典方案存在未收录字';
+  const hint = hasSchuessler
+    ? '可改用【nulll】/【上古】PBOC、【王力上古】、【李方桂】、以 [IPA] 替换或写入个人词典'
+    : '可以 [IPA] 替换、写入个人词典或切换其他方案';
+  if (compiledSyllableCount !== undefined && compiledSyllableCount > 0) {
+    return `已编译 ${compiledSyllableCount} 个音节：${detail}（已跳过且不回退普通话；${hint}）`;
+  }
+  return `${detail}，已按严格口径跳过且不回退普通话，${hint}`;
+}
+
 const copyingDraft = ref(false);
 const hasDraft = computed(() => !!g2pText.value.trim() && g2pText.value.trim() !== activeClip.value?.source?.lyrics?.trim());
 
@@ -689,6 +932,7 @@ async function copyDraftNotation() {
   const standard = g2pStandard.value;
   try {
     let groups: string[];
+    const missingDraftItems: HistoricalMissingItem[] = [];
     const dictionary = selectedDictionary.value;
     if (dictionary) {
       groups = planDialect(dictionary, dialectTokens.value, dialectChoices.value).map(row => {
@@ -698,28 +942,94 @@ async function copyDraftNotation() {
     } else {
       const parsed = parseVoqsScopedText(text);
       const zh = dictionaryPrefs.value.zhStandard;
-      const personalByLang = buildLanguageRoutedPersonalMaps(zh);
+      const defaultLtcDictId = routedLanguageDictionaryId('ltc');
+      const split = splitTextByDictionaryDirectives(parsed.plainText, globalDialectDirective.value);
       const cmu = cmuLexicon.value.size ? cmuLexicon.value : await loadCmu();
       const kana = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(parsed.plainText) ? await japaneseReadingsFor(parsed.plainText) : undefined;
       const koLex = /[\uac00-\ud7a3]/u.test(parsed.plainText) ? await koreanReadingsFor(parsed.plainText) : undefined;
       groups = [];
-      for (const chunk of voqsReadingChunks(parsed)) {
-        const isJapanese = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(chunk.text) && /\p{Script=Han}/u.test(chunk.text);
-        const kanji = isJapanese ? await japaneseKanjiReadingsFor(chunk.text) : undefined;
-        const rows = reviewText(chunk.text, zh, cmu, new Map(), kana, {
-          continuesSentence: chunk.continuesSentence,
-          primaryLang: kanji?.size ? 'ja' : undefined,
-          jaKanji: kanji,
-          koLexicon: koLex,
-          personalByLang,
-        });
-        for (const row of rows.filter(item => item.word.trim())) {
-          const entry = lookupUserLexiconReading(row, zh);
-          const ipa = entry?.ipaJoined || row.ipa;
-          if (!ipa || ipa.includes('?')) throw new Error('缺少「' + row.word + '」的读音，可用 [IPA] 指定');
-          groups.push(ipa);
-          if (row.pause >= 180) groups.push(row.pause >= 350 ? '‖' : '|');
+      for (const seg of split.segments) {
+        if (!seg.text.trim()) continue;
+        const dir = seg.directive;
+        const targetDictId = dir?.dictionaryId;
+        const segBracketLang = directiveToBracketLanguageTag(dir);
+        const managedDict = findManagedDictionary(targetDictId);
+        const segMandarinStd = mandarinStandardFromDictionaryId(targetDictId)
+          ?? mandarinStandardFromDictionaryId(managedDict?.book?.baseDictionaryId)
+          ?? zh;
+        const defaultLtcManaged = findManagedDictionary(defaultLtcDictId);
+        const targetCustomBook =
+          customOcRuleBookOf(managedDict) ??
+          ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && !targetDictId
+            ? customOcRuleBookOf(defaultLtcManaged)
+            : undefined);
+        const isExternalLtcBook =
+          isExternalLtcManaged(managedDict) ||
+          ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && !targetDictId && isExternalLtcManaged(defaultLtcManaged));
+        const targetLtcScheme =
+          targetCustomBook || isExternalLtcBook
+            ? null
+            : (historicalSchemeFromDictionaryId(targetDictId) ??
+              historicalSchemeFromDictionaryId(managedDict?.book?.baseDictionaryId) ??
+              (dir?.routedLang === 'ltc' || segBracketLang === 'ltc'
+                ? (historicalSchemeFromDictionaryId(defaultLtcDictId) ?? 'unt')
+                : null));
+        const segLtcLex = targetCustomBook?.customOcRules
+          ? await ensureCustomOcRuleLexicon(targetCustomBook.id, targetCustomBook.customOcRules)
+          : (targetLtcScheme ? await ensureLtcLexicon(targetLtcScheme) : undefined);
+        const segActiveLtcStd = targetLtcScheme ? `builtin:ltc-${targetLtcScheme}` : (targetCustomBook?.id ?? defaultLtcDictId);
+        const targetSiniticId = isExternalSiniticManaged(managedDict)
+          ? null
+          : (siniticDialectFromDictionaryId(targetDictId) ?? siniticDialectFromDictionaryId(managedDict?.book?.baseDictionaryId));
+        const segSiniticLex = targetSiniticId ? await ensureSiniticLexicon(targetSiniticId) : undefined;
+        const segActiveSiniticStd = targetSiniticId ? `builtin:dia-${targetSiniticId}` : undefined;
+        const needsYue =
+          targetDictId === BUILTIN_FULL_CANTONESE_ID || dir?.routedLang === 'yue' || segBracketLang === 'yue';
+        const segYueLex = needsYue ? await ensureYueLexicon() : undefined;
+        const segPersonalBookId = managedDict?.kind === 'personal' ? managedDict.id : undefined;
+        if (segPersonalBookId && !isUserLexiconBookLoaded(segPersonalBookId)) {
+          await ensureUserLexiconBookLoaded(segPersonalBookId);
         }
+        const personalByLang = buildLanguageRoutedPersonalMaps(
+          segMandarinStd,
+          segPersonalBookId,
+          managedDict?.kind === 'personal' ? undefined : dir?.routedLang,
+          segActiveLtcStd,
+          segActiveSiniticStd,
+        );
+        const segParsed = parseVoqsScopedText(seg.text);
+        for (const chunk of voqsReadingChunks(segParsed)) {
+          const isJapanese = /[ぁ-ゖァ-ヶーｦ-ﾟ]/u.test(chunk.text) && /\p{Script=Han}/u.test(chunk.text);
+          const kanji = isJapanese ? await japaneseKanjiReadingsFor(chunk.text) : undefined;
+          const rows = reviewText(chunk.text, segMandarinStd, cmu, new Map(), kana, {
+            continuesSentence: chunk.continuesSentence,
+            primaryLang: kanji?.size ? 'ja' : undefined,
+            initialLanguageTag: segBracketLang,
+            jaKanji: kanji,
+            yueLexicon: segYueLex,
+            ltcLexicon: segLtcLex,
+            siniticLexicon: segSiniticLex,
+            koLexicon: koLex,
+            personalByLang,
+          });
+          for (const row of rows.filter(item => item.word.trim())) {
+            const lookupStd = row.language === 'ltc'
+              ? segActiveLtcStd
+              : (row.language === 'ipa' && segActiveSiniticStd ? segActiveSiniticStd : segMandarinStd);
+            const entry = lookupUserLexiconReading(row, lookupStd, segPersonalBookId, Boolean(segPersonalBookId));
+            const ipa = entry?.ipaJoined || row.ipa;
+            if (!ipa && row.missingInLexicon) {
+              missingDraftItems.push({ word: row.word, schemeId: row.missingSchemeId });
+              continue;
+            }
+            if (!ipa || ipa.includes('?')) throw new Error('缺少「' + row.word + '」的读音，可用 [IPA] 指定');
+            groups.push(ipa);
+            if (row.pause >= 180) groups.push(row.pause >= 350 ? '‖' : '|');
+          }
+        }
+      }
+      if (missingDraftItems.length > 0) {
+        throw new Error(formatHistoricalMissingNotice(missingDraftItems));
       }
     }
     if (text !== g2pText.value.trim() || standard !== g2pStandard.value) return;
@@ -741,72 +1051,362 @@ async function copyTrackTranscription() {
 function saveSynthesisProject() {
   downloadTextFile(store.project.value.name + '.vcproj', store.exportProjectJson());
 }
-const speechRate = ref<SpeechRate>(activeClip.value?.source?.speech_rate ?? 'medium');
+const speechRate = ref<number>(normalizeSpeechRateMultiplier(activeClip.value?.source?.speech_rate));
 let suppressSpeechRateWatch = false;
-const speechRateOptions = [
-  { value: 'slow', label: '语速 · 慢速' },
-  { value: 'medium', label: '语速 · 中速' },
-  { value: 'fast', label: '语速 · 快速' },
-];
-const speechRateLabelMap: Record<SpeechRate, string> = {
-  slow: '语速 · 慢速',
-  medium: '语速 · 中速',
-  fast: '语速 · 快速',
-};
+const speechRateOptions = SPEECH_RATE_MULTIPLIERS.map((rate) => ({
+  value: rate,
+  label: formatSpeechRateLabel(rate),
+  badge: Math.abs(rate - DEFAULT_SPEECH_RATE_MULTIPLIER) < 1e-6 ? '标准' : undefined,
+}));
 
-watch(speechRate, (next, prev) => {
-  if (suppressSpeechRateWatch || !prev || next === prev) return;
-  const clip = activeClip.value;
-  if (!clip || !clip.syllable_order.length || loadedAnnotationRecording.value) {
-    store.pushToast(`已切换为${speechRateLabelMap[next]}，将在下次编译入轨时生效`, 'info', 2200);
-    return;
+const speechConsonantFloor = ref<ConsonantFloorConfig>({ ...DEFAULT_CONSONANT_FLOOR });
+const equalSyllableDuration = ref<EqualSyllableDurationConfig>({ ...DEFAULT_EQUAL_SYLLABLE_DURATION });
+const effectiveEqualSyllableTargetMs = computed(() =>
+  Math.max(55, Math.round(equalSyllableDuration.value.baseMs * speechRateToDurationScale(speechRate.value))),
+);
+let speechTimingBaseSkeleton: SpeechTimingSkeleton | null = null;
+let lastSpeechTimingStamp = '';
+
+interface SpeechTimingControlState {
+  rate: number;
+  floor: ConsonantFloorConfig;
+  equal: EqualSyllableDurationConfig;
+}
+
+function snapshotSpeechTimingState(): SpeechTimingControlState {
+  return {
+    rate: speechRate.value,
+    floor: { ...speechConsonantFloor.value },
+    equal: { ...equalSyllableDuration.value },
+  };
+}
+
+function restoreSpeechTimingState(state: SpeechTimingControlState): void {
+  suppressSpeechRateWatch = true;
+  speechRate.value = state.rate;
+  speechConsonantFloor.value = { ...state.floor };
+  equalSyllableDuration.value = { ...state.equal };
+  void nextTick(() => {
+    suppressSpeechRateWatch = false;
+  });
+}
+
+function applyActiveTimingPolicyToCompiled(
+  clip: Clip,
+  f0Pins: Array<{ id: string; points: F0PinPoint[] }>,
+  voqsAnchors: PhonationAnchor[],
+  rate: number,
+): {
+  clip: Clip;
+  f0Pins: Array<{ id: string; points: F0PinPoint[] }>;
+  voqsAnchors: PhonationAnchor[];
+  skeleton: SpeechTimingSkeleton;
+  appliedStamp: string;
+  effectiveEqualSyllableMs?: number;
+} {
+  const dedupedAnchors = dedupePhonationResetAnchors(voqsAnchors);
+  const skeleton = captureSpeechTimingSkeleton(clip, rate);
+  const floorCfg = speechConsonantFloor.value;
+  const equalCfg = equalSyllableDuration.value;
+  if (!isConsonantFloorActive(floorCfg) && !equalCfg.enabled) {
+    return {
+      clip,
+      f0Pins,
+      voqsAnchors: dedupedAnchors,
+      skeleton,
+      appliedStamp: computeClipTimingStamp(clip),
+    };
   }
-  const factor = speechDurationScale[next] / speechDurationScale[prev];
-  const rescaled = rescaleClipForSpeechRate(
+
+  const anchorMap: Record<string, PhonationAnchor> = {};
+  dedupedAnchors.forEach((anc, idx) => {
+    anchorMap[`anc_${idx}`] = anc;
+  });
+  const pinSegments = buildF0PinSegments(f0Pins);
+  const applied = applySpeechTimingPolicy(
     clip,
     {
-      phonation_anchors: store.project.value.phonation_anchors,
-      f0_pins: store.project.value.f0_pins ?? [],
+      phonation_anchors: anchorMap,
+      f0_pins: pinSegments,
     },
-    factor,
+    {
+      consonantFloor: floorCfg,
+      equalDuration: equalCfg,
+      rateScale: speechRateToDurationScale(rate),
+    },
   );
+  const nextPins = applied.retimed.f0_pins.map((seg) => ({
+    id: seg.id,
+    points: seg.points,
+  }));
+  const nextAnchors = dedupedAnchors.map((anc, idx) => applied.retimed.phonation_anchors[`anc_${idx}`] ?? anc);
+  return {
+    clip: applied.clip,
+    f0Pins: nextPins,
+    voqsAnchors: nextAnchors,
+    skeleton,
+    appliedStamp: computeClipTimingStamp(applied.clip),
+    effectiveEqualSyllableMs: applied.effectiveEqualSyllableMs,
+  };
+}
+
+function applyLiveSpeechTimingChange(
+  nextState: SpeechTimingControlState,
+  prevState: SpeechTimingControlState,
+  commandLabel: string,
+  formatToast: (applied: { clip: Clip; effectiveEqualSyllableMs?: number }) => string,
+  deferredToast: string,
+): boolean {
+  const clip = activeClip.value;
+  if (!clip || !clip.syllable_order.length || loadedAnnotationRecording.value) {
+    restoreSpeechTimingState(nextState);
+    store.pushToast(deferredToast, 'info', 2400);
+    return false;
+  }
+
+  const prevStamp = computeClipTimingStamp(clip);
+  const hadValidSkeleton = Boolean(
+    speechTimingBaseSkeleton &&
+      skeletonMatchesClip(speechTimingBaseSkeleton, clip) &&
+      lastSpeechTimingStamp === prevStamp,
+  );
+  if (!hadValidSkeleton) {
+    speechTimingBaseSkeleton = captureSpeechTimingSkeleton(clip, prevState.rate);
+  }
+  const activeSkeleton = speechTimingBaseSkeleton!;
+  const rateFactor = speechRateToDurationScale(nextState.rate) / speechRateToDurationScale(prevState.rate);
+  const skeletonFactor = speechRateToDurationScale(nextState.rate) / speechRateToDurationScale(activeSkeleton.baseRate);
+
+  const usePolicy =
+    isConsonantFloorActive(nextState.floor) ||
+    nextState.equal.enabled ||
+    isConsonantFloorActive(prevState.floor) ||
+    prevState.equal.enabled ||
+    hadValidSkeleton;
+
+  const rescaled = usePolicy
+    ? applySpeechTimingPolicy(
+        clip,
+        {
+          phonation_anchors: store.project.value.phonation_anchors,
+          f0_pins: store.project.value.f0_pins ?? [],
+        },
+        {
+          consonantFloor: nextState.floor,
+          equalDuration: nextState.equal,
+          rateScale: speechRateToDurationScale(nextState.rate),
+          skeleton: activeSkeleton,
+          durationFactor: skeletonFactor,
+        },
+      )
+    : rescaleClipForSpeechRate(
+        clip,
+        {
+          phonation_anchors: store.project.value.phonation_anchors,
+          f0_pins: store.project.value.f0_pins ?? [],
+        },
+        rateFactor,
+      );
+
+  const nextStamp = computeClipTimingStamp(rescaled.clip);
+  const rateChanged = Math.abs(nextState.rate - prevState.rate) > 1e-6;
+
   const res = store.executeCommand(
     {
       type: 'clip.edit',
-      label: `调整${speechRateLabelMap[next]}`,
+      label: commandLabel,
       payload: {
-        clip: { ...rescaled.clip, source: { ...rescaled.clip.source, speech_rate: next } },
+        clip: { ...rescaled.clip, source: { ...rescaled.clip.source, speech_rate: nextState.rate } },
         retimed: rescaled.retimed,
       },
     },
     {
       localEdit: {
         undo: () => {
-          suppressSpeechRateWatch = true;
-          speechRate.value = prev;
-          void nextTick(() => {
-            suppressSpeechRateWatch = false;
-          });
+          restoreSpeechTimingState(prevState);
+          lastSpeechTimingStamp = prevStamp;
+          if (rateChanged && activeDictionaryEntryTarget.value?.appliedRateScale) {
+            activeDictionaryEntryTarget.value = {
+              ...activeDictionaryEntryTarget.value,
+              appliedRateScale: activeDictionaryEntryTarget.value.appliedRateScale / rateFactor,
+            };
+          }
         },
         redo: () => {
-          suppressSpeechRateWatch = true;
-          speechRate.value = next;
-          void nextTick(() => {
-            suppressSpeechRateWatch = false;
-          });
+          restoreSpeechTimingState(nextState);
+          lastSpeechTimingStamp = nextStamp;
+          if (rateChanged && activeDictionaryEntryTarget.value?.appliedRateScale) {
+            activeDictionaryEntryTarget.value = {
+              ...activeDictionaryEntryTarget.value,
+              appliedRateScale: activeDictionaryEntryTarget.value.appliedRateScale * rateFactor,
+            };
+          }
         },
       },
     },
   );
+  const effectiveEqualMs =
+    'effectiveEqualSyllableMs' in rescaled && typeof rescaled.effectiveEqualSyllableMs === 'number'
+      ? rescaled.effectiveEqualSyllableMs
+      : undefined;
   if (res.ok) {
+    restoreSpeechTimingState(nextState);
+    lastSpeechTimingStamp = nextStamp;
+    if (rateChanged && activeDictionaryEntryTarget.value?.appliedRateScale) {
+      activeDictionaryEntryTarget.value = {
+        ...activeDictionaryEntryTarget.value,
+        appliedRateScale: activeDictionaryEntryTarget.value.appliedRateScale * rateFactor,
+      };
+    }
     store.clearAnnotationAudio();
     store.playheadSmp.value = Math.min(store.playheadSmp.value, Math.max(0, rescaled.clip.end_smp - 1));
     store.pushToast(
-      `已切换为${speechRateLabelMap[next]}（时长 ${(rescaled.clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+      formatToast({
+        clip: rescaled.clip,
+        effectiveEqualSyllableMs: effectiveEqualMs,
+      }),
       'success',
-      2200,
+      2400,
+    );
+    return true;
+  }
+  restoreSpeechTimingState(prevState);
+  return false;
+}
+
+function updateSpeechConsonantFloorMode(rawMode: string | number): void {
+  const mode = String(rawMode);
+  if (!isConsonantFloorMode(mode) || speechConsonantFloor.value.mode === mode) return;
+  const prevState = snapshotSpeechTimingState();
+  const nextFloor: ConsonantFloorConfig = { ...prevState.floor, mode };
+  const nextState: SpeechTimingControlState = { ...prevState, floor: nextFloor };
+  const desc =
+    mode === 'off'
+      ? '已关闭送气音与擦音下限'
+      : mode === 'min_ms'
+        ? `送气音与擦音最小时长 ${nextFloor.minMs} ms`
+        : `送气音与擦音最小比例 ${nextFloor.minRatioPct}%`;
+  applyLiveSpeechTimingChange(
+    nextState,
+    prevState,
+    '切换送气音与擦音下限模式',
+    ({ clip }) => `${desc}（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+    `${desc}，将在下次编译入轨时生效`,
+  );
+}
+
+function updateSpeechConsonantFloorValue(event: Event): void {
+  const element = event.target as HTMLInputElement;
+  const prevState = snapshotSpeechTimingState();
+  const value = element.valueAsNumber;
+  if (prevState.floor.mode === 'min_ms') {
+    const chk = validateConsonantFloorMs(value);
+    if (!chk.ok) {
+      element.value = String(prevState.floor.minMs);
+      store.pushToast(chk.error.hint, 'warning');
+      return;
+    }
+    const rounded = Math.round(chk.value);
+    if (rounded === prevState.floor.minMs) return;
+    const nextState: SpeechTimingControlState = { ...prevState, floor: { ...prevState.floor, minMs: rounded } };
+    applyLiveSpeechTimingChange(
+      nextState,
+      prevState,
+      '调整送气音与擦音最小时长',
+      ({ clip }) => `送气音与擦音最小时长 ${rounded} ms（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+      `已设送气音与擦音最小时长 ${rounded} ms，将在下次编译入轨时生效`,
+    );
+    return;
+  }
+  if (prevState.floor.mode === 'min_ratio') {
+    const chk = validateConsonantFloorRatioPct(value);
+    if (!chk.ok) {
+      element.value = String(prevState.floor.minRatioPct);
+      store.pushToast(chk.error.hint, 'warning');
+      return;
+    }
+    const rounded = Math.round(chk.value);
+    if (rounded === prevState.floor.minRatioPct) return;
+    const nextState: SpeechTimingControlState = { ...prevState, floor: { ...prevState.floor, minRatioPct: rounded } };
+    applyLiveSpeechTimingChange(
+      nextState,
+      prevState,
+      '调整送气音与擦音最小比例',
+      ({ clip }) => `送气音与擦音最小比例 ${rounded}%（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+      `已设送气音与擦音最小比例 ${rounded}%，将在下次编译入轨时生效`,
     );
   }
+}
+
+function toggleEqualSyllableDuration(): void {
+  const prevState = snapshotSpeechTimingState();
+  const nextEnabled = !prevState.equal.enabled;
+  const nextState: SpeechTimingControlState = {
+    ...prevState,
+    equal: { ...prevState.equal, enabled: nextEnabled },
+  };
+  applyLiveSpeechTimingChange(
+    nextState,
+    prevState,
+    nextEnabled ? '开启等时长模式' : '关闭等时长模式',
+    ({ clip, effectiveEqualSyllableMs }) =>
+      nextEnabled
+        ? `已开启等时长（每字 ${effectiveEqualSyllableMs ?? effectiveEqualSyllableTargetMs.value} ms · 总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`
+        : `已关闭等时长，恢复自然时长（总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+    nextEnabled
+      ? `已开启等时长（基准 ${prevState.equal.baseMs} ms），将在下次编译入轨时生效`
+      : '已关闭等时长，将在下次编译入轨时生效',
+  );
+}
+
+function updateEqualSyllableBaseMs(event: Event): void {
+  const element = event.target as HTMLInputElement;
+  const prevState = snapshotSpeechTimingState();
+  const chk = validateEqualSyllableBaseMs(element.valueAsNumber);
+  if (!chk.ok) {
+    element.value = String(prevState.equal.baseMs);
+    store.pushToast(chk.error.hint, 'warning');
+    return;
+  }
+  const rounded = Math.round(chk.value);
+  if (rounded === prevState.equal.baseMs) return;
+  const nextState: SpeechTimingControlState = {
+    ...prevState,
+    equal: { ...prevState.equal, baseMs: rounded },
+  };
+  applyLiveSpeechTimingChange(
+    nextState,
+    prevState,
+    '调整等时长基准字长',
+    ({ clip, effectiveEqualSyllableMs }) =>
+      `等时长基准 ${rounded} ms（当前每字 ${effectiveEqualSyllableMs ?? Math.round(rounded * speechRateToDurationScale(prevState.rate))} ms · 总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+    `已设等时长基准 ${rounded} ms，将在下次编译入轨时生效`,
+  );
+}
+
+watch(speechRate, (next, prev) => {
+  if (suppressSpeechRateWatch || prev === undefined || next === prev) return;
+  const rateLabel = formatSpeechRateLabel(next);
+  const prevState: SpeechTimingControlState = {
+    rate: prev,
+    floor: { ...speechConsonantFloor.value },
+    equal: { ...equalSyllableDuration.value },
+  };
+  const nextState: SpeechTimingControlState = {
+    rate: next,
+    floor: { ...speechConsonantFloor.value },
+    equal: { ...equalSyllableDuration.value },
+  };
+  applyLiveSpeechTimingChange(
+    nextState,
+    prevState,
+    `调整${rateLabel}`,
+    ({ clip, effectiveEqualSyllableMs }) =>
+      effectiveEqualSyllableMs !== undefined
+        ? `已切换为${rateLabel}（等时长 ${effectiveEqualSyllableMs} ms/字 · 总时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`
+        : `已切换为${rateLabel}（时长 ${(clip.end_smp / SAMPLE_RATE_HZ).toFixed(2)} s）`,
+    `已切换为${rateLabel}，将在下次编译入轨时生效`,
+  );
 });
 interface AnnotationRender {
   key: string;
@@ -1090,9 +1690,11 @@ async function ensureKoLexicon(plain: string): Promise<KoreanLexicon | undefined
 function buildLanguageRoutedPersonalMaps(
   activeZhStd: MappingStandard,
   overrideBookId?: string,
-  overrideLang?: 'zh' | 'en' | 'ja' | 'ko' | 'yue',
-): Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon> {
-  const resolvedBookIdFor = (lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue'): { bookId?: string; bypass: boolean } => {
+  overrideLang?: 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc',
+  activeLtcStd: string = routedLanguageDictionaryId('ltc'),
+  activeSiniticStd?: string,
+): Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa', Lexicon> {
+  const resolvedBookIdFor = (lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc'): { bookId?: string; bypass: boolean } => {
     if (overrideBookId && (!overrideLang || overrideLang === lang)) {
       return { bookId: overrideBookId, bypass: true };
     }
@@ -1103,16 +1705,22 @@ function buildLanguageRoutedPersonalMaps(
     }
     return { bookId: undefined, bypass: false };
   };
-  const buildBucket = (lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue'): Lexicon => {
+  const buildBucket = (lang: 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc'): Lexicon => {
     const { bookId, bypass } = resolvedBookIdFor(lang);
-    return buildPersonalG2pMap(activeZhStd, bookId, bypass, new Set([lang]));
+    const std = lang === 'ltc' ? activeLtcStd : activeZhStd;
+    return buildPersonalG2pMap(std, bookId, bypass, new Set([lang]));
   };
+  const ipaMap = (overrideBookId || activeSiniticStd)
+    ? buildPersonalG2pMap(activeSiniticStd ?? activeZhStd, overrideBookId, true, new Set(['ipa']))
+    : new Map<string, string[]>();
   return {
     zh: buildBucket('zh'),
     en: buildBucket('en'),
     ja: buildBucket('ja'),
     ko: buildBucket('ko'),
     yue: buildBucket('yue'),
+    ltc: buildBucket('ltc'),
+    ipa: ipaMap,
   };
 }
 
@@ -1122,7 +1730,7 @@ function lookupWholeWordEntryForReading(
   bypassGate = false,
 ): ReturnType<typeof lookupUserLexiconEntry> {
   if (!row.sourceWord || row.syllableIndex === undefined) return undefined;
-  const lang = row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'ko' || row.language === 'yue'
+  const lang = row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'ko' || row.language === 'yue' || row.language === 'ltc'
     ? row.language
     : undefined;
   if (!lang) return undefined;
@@ -1133,12 +1741,143 @@ function lookupWholeWordEntryForReading(
 }
 
 function runG2pReview(): void {
+  if (viewUnmounted) return;
+  const seq = ++reviewSequence;
   if (selectedDictionary.value) { reviewRows.value = []; return; }
   const activeZhStd = (mandarinStandards.some((s) => s === g2pStandard.value) ? g2pStandard.value : dictionaryPrefs.value.zhStandard) as MappingStandard;
-  const personalByLang = buildLanguageRoutedPersonalMaps(activeZhStd);
   try {
     const { plainText } = parseVoqsScopedText(g2pText.value);
+    const split = splitTextByDictionaryDirectives(plainText, globalDialectDirective.value);
+    const hasCustomDir = split.segments.some((seg) => seg.directive && seg.directive.kind !== 'language-route');
+    if (split.hasDirective && hasCustomDir) {
+      const merged: ReadingRow[] = [];
+      for (const seg of split.segments) {
+        if (!seg.text.trim()) continue;
+        const dir = seg.directive;
+        const segBracketLang = directiveToBracketLanguageTag(dir);
+        const managedDict = findManagedDictionary(dir?.dictionaryId);
+        if (managedDict?.kind === 'personal' && !isUserLexiconBookLoaded(managedDict.id)) {
+          void ensureUserLexiconBookLoaded(managedDict.id).then((ok) => {
+            if (!viewUnmounted && seq === reviewSequence && ok) runG2pReview();
+          });
+        }
+        const segZhStd = mandarinStandardFromDictionaryId(dir?.dictionaryId)
+          ?? mandarinStandardFromDictionaryId(managedDict?.book?.baseDictionaryId)
+          ?? activeZhStd;
+        const defaultLtcId = routedLanguageDictionaryId('ltc');
+        const defaultLtcManaged = findManagedDictionary(defaultLtcId);
+        const segCustomBook =
+          customOcRuleBookOf(managedDict) ??
+          ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && !dir?.dictionaryId
+            ? customOcRuleBookOf(defaultLtcManaged)
+            : undefined);
+        const isExternalLtcBook =
+          isExternalLtcManaged(managedDict) ||
+          ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && !dir?.dictionaryId && isExternalLtcManaged(defaultLtcManaged));
+        const ltcScheme =
+          segCustomBook || isExternalLtcBook
+            ? null
+            : (historicalSchemeFromDictionaryId(dir?.dictionaryId) ??
+              historicalSchemeFromDictionaryId(managedDict?.book?.baseDictionaryId) ??
+              (dir?.routedLang === 'ltc' || segBracketLang === 'ltc'
+                ? (historicalSchemeFromDictionaryId(defaultLtcId) ?? 'unt')
+                : null));
+        const ltcLex = segCustomBook?.customOcRules
+          ? getCachedCustomOcRuleLexicon(segCustomBook.id, segCustomBook.customOcRules)
+          : (ltcScheme ? getCachedHistoricalChineseDictionary(ltcScheme) : undefined);
+        if (segCustomBook?.customOcRules && !ltcLex) {
+          void ensureCustomOcRuleLexicon(segCustomBook.id, segCustomBook.customOcRules).then((lex) => {
+            if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+          });
+        } else if (ltcScheme && !ltcLex) {
+          void ensureLtcLexicon(ltcScheme).then((lex) => {
+            if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+          });
+        }
+        const segLtcStd = ltcScheme ? `builtin:ltc-${ltcScheme}` : (segCustomBook?.id ?? defaultLtcId);
+        const siniticId = isExternalSiniticManaged(managedDict)
+          ? null
+          : (siniticDialectFromDictionaryId(dir?.dictionaryId) ?? siniticDialectFromDictionaryId(managedDict?.book?.baseDictionaryId));
+        const siniticMeta = siniticId ? SINITIC_DIALECT_SCHEMES.find((s) => s.id === siniticId) : undefined;
+        const siniticLex = siniticId && !siniticMeta?.catalogOnly ? getCachedSiniticDialectDictionary(siniticId) : undefined;
+        if (siniticId && !siniticMeta?.catalogOnly && !siniticLex) {
+          void ensureSiniticLexicon(siniticId).then((lex) => {
+            if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+          });
+        }
+        const defaultYueId = routedLanguageDictionaryId('yue');
+        const targetYueDictId =
+          dir?.dictionaryId ||
+          (dir?.routedLang === 'yue' || segBracketLang === 'yue' ? defaultYueId : undefined);
+        const needsYue =
+          targetYueDictId === BUILTIN_FULL_CANTONESE_ID ||
+          dir?.routedLang === 'yue' ||
+          segBracketLang === 'yue';
+        if (needsYue && !yueLexiconRef.value) {
+          void ensureYueLexicon().then((lex) => {
+            if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+          });
+        }
+        const segSiniticStd = siniticId ? `builtin:dia-${siniticId}` : undefined;
+        const segBookId = managedDict?.kind === 'personal' ? managedDict.id : undefined;
+        const personalByLang = buildLanguageRoutedPersonalMaps(segZhStd, segBookId, dir?.routedLang, segLtcStd, segSiniticStd);
+        const rows = reviewText(seg.text, segZhStd, cmuLexicon.value, new Map(), kanaText === plainText ? kanaWords : undefined, {
+          initialLanguageTag: segBracketLang,
+          ltcLexicon: ltcLex,
+          siniticLexicon: siniticLex,
+          yueLexicon: yueLexiconRef.value,
+          koLexicon: koText === plainText ? koWords : undefined,
+          personalByLang,
+        });
+        merged.push(...rows);
+      }
+      reviewRows.value = merged;
+      return;
+    }
+    const defaultLtcId = routedLanguageDictionaryId('ltc');
+    const defaultManagedLtc = findManagedDictionary(defaultLtcId);
+    const defaultCustomBook = customOcRuleBookOf(defaultManagedLtc);
+    const defaultIsExternalLtc = isExternalLtcManaged(defaultManagedLtc);
+    const defaultLtcScheme = defaultCustomBook || defaultIsExternalLtc
+      ? null
+      : (historicalSchemeFromDictionaryId(defaultLtcId) ??
+        historicalSchemeFromDictionaryId(defaultManagedLtc?.book?.baseDictionaryId) ??
+        'unt');
+    const defaultLtcLex = defaultCustomBook?.customOcRules
+      ? getCachedCustomOcRuleLexicon(defaultCustomBook.id, defaultCustomBook.customOcRules)
+      : (defaultLtcScheme ? getCachedHistoricalChineseDictionary(defaultLtcScheme) : undefined);
+    if (defaultCustomBook?.customOcRules && !defaultLtcLex && /【/u.test(plainText)) {
+      void ensureCustomOcRuleLexicon(defaultCustomBook.id, defaultCustomBook.customOcRules).then((lex) => {
+        if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+      });
+    } else if (defaultLtcScheme && !defaultLtcLex && /【/u.test(plainText)) {
+      void ensureLtcLexicon(defaultLtcScheme).then((lex) => {
+        if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+      });
+    }
+    if (/【/u.test(plainText) && routedLanguageDictionaryId('yue') === BUILTIN_FULL_CANTONESE_ID && !yueLexiconRef.value) {
+      void ensureYueLexicon().then((lex) => {
+        if (!viewUnmounted && seq === reviewSequence && lex) runG2pReview();
+      });
+    }
+    const personalByLang = buildLanguageRoutedPersonalMaps(
+      activeZhStd,
+      undefined,
+      undefined,
+      defaultLtcScheme ? `builtin:ltc-${defaultLtcScheme}` : defaultLtcId,
+    );
+    for (const lang of ['zh', 'en', 'ja', 'ko', 'yue', 'ltc'] as const) {
+      const routedId = routedLanguageDictionaryId(lang);
+      const routedManaged = findManagedDictionary(routedId);
+      if (routedManaged?.kind === 'personal' && !isUserLexiconBookLoaded(routedManaged.id)) {
+        void ensureUserLexiconBookLoaded(routedManaged.id).then((ok) => {
+          if (!viewUnmounted && seq === reviewSequence && ok) runG2pReview();
+        });
+      }
+    }
     reviewRows.value = reviewText(plainText, activeZhStd, cmuLexicon.value, new Map(), kanaText === plainText ? kanaWords : undefined, {
+      ltcLexicon: defaultLtcLex,
+      yueLexicon: yueLexiconRef.value,
       koLexicon: koText === plainText ? koWords : undefined,
       personalByLang,
     });
@@ -1146,7 +1885,7 @@ function runG2pReview(): void {
 }
 
 watch(
-  [dictionaryPrefs, userLexiconBooks],
+  dictionaryPrefs,
   () => {
     if (!selectedDictionary.value && g2pStandard.value !== dictionaryPrefs.value.zhStandard) {
       g2pStandard.value = dictionaryPrefs.value.zhStandard;
@@ -1154,6 +1893,13 @@ watch(
     runG2pReview();
   },
   { deep: true },
+);
+
+watch(
+  [userLexiconBooks, userLexiconRevision],
+  () => {
+    runG2pReview();
+  },
 );
 
 const compilingText = ref(false);
@@ -1215,6 +1961,7 @@ interface CompiledSentenceData {
   badge: string;
   appliedMixedProsodyRuns: number;
   skippedVoqsSymbols: string[];
+  missingLexiconItems: HistoricalMissingItem[];
 }
 
 function prefixCompiledSentence(data: CompiledSentenceData, prefix: string): CompiledSentenceData {
@@ -1384,6 +2131,7 @@ function fragmentToCompiledSentenceData(fragment: CompiledClipFragment): Compile
     ...fragment,
     appliedMixedProsodyRuns: 0,
     skippedVoqsSymbols: [],
+    missingLexiconItems: [],
   };
 }
 
@@ -1395,11 +2143,19 @@ function mergeCompiledParts(parts: readonly CompiledSentenceData[], gapSmp = 0):
   const mergedF0Pins: Array<{ id: string; points: F0PinPoint[] }> = [];
   const mergedVoqsAnchors: PhonationAnchor[] = [];
   const skippedVoqs = new Set<string>();
+  const missingItems: HistoricalMissingItem[] = [];
   let cursor = 0;
   let totalMixedRuns = 0;
   const badges: string[] = [];
 
-  parts.forEach((part, idx) => {
+  for (const part of parts) {
+    missingItems.push(...part.missingLexiconItems);
+    part.skippedVoqsSymbols.forEach((s) => skippedVoqs.add(s));
+    totalMixedRuns += part.appliedMixedProsodyRuns;
+  }
+
+  const nonEmptyParts = parts.filter((part) => part.syllableOrder.length > 0);
+  nonEmptyParts.forEach((part, idx) => {
     const prefixed = prefixCompiledSentence(part, `p${idx + 1}_`);
     const shifted = shiftCompiledSentence(prefixed, cursor);
     for (const sid of shifted.syllableOrder) {
@@ -1408,13 +2164,13 @@ function mergeCompiledParts(parts: readonly CompiledSentenceData[], gapSmp = 0):
     }
     mergedF0Pins.push(...shifted.f0Pins);
     mergedVoqsAnchors.push(...shifted.voqsAnchors);
-    totalMixedRuns += shifted.appliedMixedProsodyRuns;
-    shifted.skippedVoqsSymbols.forEach((s) => skippedVoqs.add(s));
     if (part.badge) badges.push(part.badge);
     const lastSid = shifted.syllableOrder[shifted.syllableOrder.length - 1];
     const endSmp = lastSid ? Math.max(shifted.totalSmp, shifted.syllables[lastSid].end_smp) : shifted.totalSmp;
-    cursor = endSmp + (idx + 1 < parts.length ? gapSmp : 0);
+    cursor = endSmp + (idx + 1 < nonEmptyParts.length ? gapSmp : 0);
   });
+
+  if (mergedOrder.length === 0 && missingItems.length === 0) return null;
 
   return {
     syllableOrder: mergedOrder,
@@ -1425,6 +2181,7 @@ function mergeCompiledParts(parts: readonly CompiledSentenceData[], gapSmp = 0):
     badge: badges.length === 1 ? badges[0] : '',
     appliedMixedProsodyRuns: totalMixedRuns,
     skippedVoqsSymbols: [...skippedVoqs],
+    missingLexiconItems: missingItems,
   };
 }
 
@@ -1434,6 +2191,30 @@ async function ensureYueLexicon(): Promise<CantoneseLexicon | undefined> {
     yueLexiconRef.value = await loadCantoneseDictionary();
     return yueLexiconRef.value;
   } catch {
+    return undefined;
+  }
+}
+
+async function ensureLtcLexicon(schemeId: HistoricalChineseSchemeId): Promise<HistoricalChineseLexicon | undefined> {
+  const cached = getCachedHistoricalChineseDictionary(schemeId);
+  if (cached) return cached;
+  try {
+    return await loadHistoricalChineseDictionary(schemeId);
+  } catch (err) {
+    console.warn('[VoxFigura] 加载中古汉语词典失败:', schemeId, err);
+    return undefined;
+  }
+}
+
+async function ensureSiniticLexicon(dialectId: SiniticDialectId): Promise<SiniticDialectLexicon | undefined> {
+  const meta = SINITIC_DIALECT_SCHEMES.find((s) => s.id === dialectId);
+  if (meta?.catalogOnly) return undefined;
+  const cached = getCachedSiniticDialectDictionary(dialectId);
+  if (cached) return cached;
+  try {
+    return await loadSiniticDialectDictionary(dialectId);
+  } catch (err) {
+    console.warn('[VoxFigura] 加载方言词典失败:', dialectId, err);
     return undefined;
   }
 }
@@ -1456,6 +2237,8 @@ async function compileDirectiveAwareSentence(
   const defaultKoPersonalBookId = findManagedDictionary(defaultKoDictId)?.kind === 'personal' ? defaultKoDictId : undefined;
   const defaultYueDictId = routedLanguageDictionaryId('yue');
   const defaultYuePersonalBookId = findManagedDictionary(defaultYueDictId)?.kind === 'personal' ? defaultYueDictId : undefined;
+  const defaultLtcDictId = routedLanguageDictionaryId('ltc');
+  const defaultLtcPersonalBookId = findManagedDictionary(defaultLtcDictId)?.kind === 'personal' ? defaultLtcDictId : undefined;
 
   for (const seg of split.segments) {
     if (!seg.text.trim()) continue;
@@ -1507,8 +2290,14 @@ async function compileDirectiveAwareSentence(
                 ? defaultKoPersonalBookId
                 : dir?.routedLang === 'yue'
                   ? defaultYuePersonalBookId
-                  : undefined;
+                  : dir?.routedLang === 'ltc'
+                    ? defaultLtcPersonalBookId
+                    : undefined;
     const segBypassPrefGate = Boolean(segPersonalBookId);
+    if (segPersonalBookId && !isUserLexiconBookLoaded(segPersonalBookId)) {
+      await ensureUserLexiconBookLoaded(segPersonalBookId);
+      if (!opts.stillCurrent()) return { compiled: null, trailingDirective: split.trailingDirective };
+    }
     const segBracketLang = directiveToBracketLanguageTag(dir);
     const segPlainText = parseVoqsScopedText(seg.text).plainText;
     const canRouteSegmentToJapaneseAccent =
@@ -1553,6 +2342,7 @@ async function compileDirectiveAwareSentence(
           badge: jaPersonalSubCount > 0 ? `${jaBadge}（局部音标替换 ${jaPersonalSubCount} 处）` : jaBadge,
           appliedMixedProsodyRuns: jaProsody.prosodySource === 'rule' ? 0 : 1,
           skippedVoqsSymbols: [],
+          missingLexiconItems: [],
         });
         continue;
       } catch {
@@ -1565,6 +2355,32 @@ async function compileDirectiveAwareSentence(
       dir?.routedLang === 'yue' ||
       segBracketLang === 'yue';
     const segYueLex = needsCantoneseLex ? await ensureYueLexicon() : undefined;
+    const defaultLtcManaged = findManagedDictionary(defaultLtcDictId);
+    const targetCustomBook =
+      customOcRuleBookOf(managedDict) ??
+      ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && !targetDictId
+        ? customOcRuleBookOf(defaultLtcManaged)
+        : undefined);
+    const isExternalLtcBook =
+      isExternalLtcManaged(managedDict) ||
+      ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && !targetDictId && isExternalLtcManaged(defaultLtcManaged));
+    const targetLtcScheme =
+      targetCustomBook || isExternalLtcBook
+        ? null
+        : (historicalSchemeFromDictionaryId(targetDictId) ??
+          historicalSchemeFromDictionaryId(managedDict?.book?.baseDictionaryId) ??
+          (dir?.routedLang === 'ltc' || segBracketLang === 'ltc'
+            ? (historicalSchemeFromDictionaryId(defaultLtcDictId) ?? 'unt')
+            : null));
+    const segLtcLex = targetCustomBook?.customOcRules
+      ? await ensureCustomOcRuleLexicon(targetCustomBook.id, targetCustomBook.customOcRules)
+      : (targetLtcScheme ? await ensureLtcLexicon(targetLtcScheme) : undefined);
+    const segActiveLtcStd = targetLtcScheme ? `builtin:ltc-${targetLtcScheme}` : (targetCustomBook?.id ?? defaultLtcDictId);
+    const targetSiniticId = isExternalSiniticManaged(managedDict)
+      ? null
+      : (siniticDialectFromDictionaryId(targetDictId) ?? siniticDialectFromDictionaryId(managedDict?.book?.baseDictionaryId));
+    const segSiniticLex = targetSiniticId ? await ensureSiniticLexicon(targetSiniticId) : undefined;
+    const segActiveSiniticStd = targetSiniticId ? `builtin:dia-${targetSiniticId}` : undefined;
     const segKoLex = /[\uac00-\ud7a3]/u.test(segPlainText)
       ? (opts.koLexicon ?? (await ensureKoLexicon(segPlainText)))
       : undefined;
@@ -1578,11 +2394,15 @@ async function compileDirectiveAwareSentence(
       segMandarinStd,
       segPersonalBookId,
       managedDict?.kind === 'personal' ? undefined : dir?.routedLang,
+      segActiveLtcStd,
+      segActiveSiniticStd,
     );
 
     const compiledSeg = await compileRuleSentence(seg.text, {
       ...opts,
       activeZhStd: segMandarinStd,
+      activeLtcStd: segActiveLtcStd,
+      activeSiniticStd: segActiveSiniticStd,
       personalByLang: segPersonalByLang,
       activeKana: useJaMfa ? opts.activeKana : undefined,
       koLexicon: segKoLex,
@@ -1590,12 +2410,15 @@ async function compileDirectiveAwareSentence(
       preferredPersonalBookId: segPersonalBookId,
       bypassPersonalPrefGate: segBypassPrefGate,
       yueLexicon: segYueLex,
+      ltcLexicon: segLtcLex,
+      siniticLexicon: segSiniticLex,
       languagePersonalBooks: {
         zh: defaultZhPersonalBookId,
         en: defaultEnPersonalBookId,
         ja: defaultJaPersonalBookId,
         ko: defaultKoPersonalBookId,
         yue: defaultYuePersonalBookId,
+        ltc: defaultLtcPersonalBookId,
       },
     });
     if (!opts.stillCurrent()) return { compiled: null, trailingDirective: split.trailingDirective };
@@ -1676,6 +2499,13 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
       mandarinStandardFromDictionaryId(routedLanguageDictionaryId('zh')) ??
       (mandarinStandards.some((s) => s === standard) ? standard : dictionaryPrefs.value.zhStandard)
     ) as MappingStandard;
+    for (const lang of ['zh', 'en', 'ja', 'ko', 'yue', 'ltc'] as const) {
+      const routedManaged = findManagedDictionary(routedLanguageDictionaryId(lang));
+      if (routedManaged?.kind === 'personal' && !isUserLexiconBookLoaded(routedManaged.id)) {
+        await ensureUserLexiconBookLoaded(routedManaged.id);
+        if (!stillCurrent()) return;
+      }
+    }
     const personalByLang = buildLanguageRoutedPersonalMaps(activeZhStd);
     const plainAll = parseVoqsScopedText(text).plainText;
     const jaUsesMfa = routedLanguageDictionaryId('ja') !== 'kana';
@@ -1693,7 +2523,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     }
     runG2pReview();
 
-    const rateScale = speechDurationScale[rate];
+    const rateScale = speechRateToDurationScale(rate);
     const fRef = store.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
     const compiledEntries: Array<{
       compiled: CompiledSentenceData;
@@ -1702,6 +2532,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
       substitutedCount: number;
     }> = [];
     const skippedVoqsAll = new Set<string>();
+    const missingLexiconAll: HistoricalMissingItem[] = [];
     const warningsList: string[] = [];
     let prosodyFallbackNotified = false;
     let totalSubstitutedCount = 0;
@@ -1712,7 +2543,11 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
           kind: 'dictionary',
           dictionaryId: selectedDictionary.value.id,
         }
-      : null;
+      : globalDialectDirective.value;
+    if (carriedDirective?.dictionaryId && findManagedDictionary(carriedDirective.dictionaryId)?.kind === 'personal') {
+      await ensureUserLexiconBookLoaded(carriedDirective.dictionaryId);
+      if (!stillCurrent()) return;
+    }
 
     for (let sIdx = 0; sIdx < sentences.length; sIdx++) {
       const sentence = sentences[sIdx];
@@ -1754,6 +2589,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
               : `Text2Prosody-Lite · ${prosody.syllableOrder.length} 个音节`,
             appliedMixedProsodyRuns: 1,
             skippedVoqsSymbols: [],
+            missingLexiconItems: [],
           };
         } catch (error) {
           if (!stillCurrent()) return;
@@ -1808,6 +2644,7 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
             badge: jaSubCount > 0 ? `${jaBadge}（局部音标替换 ${jaSubCount} 处）` : jaBadge,
             appliedMixedProsodyRuns: jaProsody.prosodySource === 'rule' ? 0 : 1,
             skippedVoqsSymbols: [],
+            missingLexiconItems: [],
           };
           if (jaProsody.warnings.length > 0) warningsList.push(jaProsody.warnings[0]);
         } catch (error) {
@@ -1841,6 +2678,10 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
       }
 
       compiled.skippedVoqsSymbols.forEach((sym) => skippedVoqsAll.add(sym));
+      if (compiled.missingLexiconItems.length > 0) {
+        missingLexiconAll.push(...compiled.missingLexiconItems);
+      }
+      if (compiled.syllableOrder.length === 0) continue;
       if (sentences.length > 1) {
         compiled = prefixCompiledSentence(compiled, `s${sIdx + 1}_`);
       }
@@ -1892,7 +2733,11 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     });
 
     if (mergedOrder.length === 0) {
-      store.pushToast('请输入需要编译的中/英/日/韩、[IPA] 或 {VoQS} 文本', 'warning');
+      if (missingLexiconAll.length > 0) {
+        store.pushToast(formatHistoricalMissingNotice(missingLexiconAll), 'warning', 5200);
+      } else {
+        store.pushToast('请输入需要编译的中/英/日/韩、[IPA] 或 {VoQS} 文本', 'warning');
+      }
       return;
     }
 
@@ -1928,14 +2773,19 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
 
     if (!await applyModelIpaPoses(clip, stillCurrent)) return;
 
+    const timed = applyActiveTimingPolicyToCompiled(clip, mergedF0Pins, mergedVoqsAnchors, rate);
+    const finalClip = timed.clip;
+    const finalF0Pins = timed.f0Pins;
+    const finalVoqsAnchors = timed.voqsAnchors;
+
     const commands: WorkbenchCommand[] = [
-      { type: 'clip.edit', payload: { clip, resetAnnotation: true } },
-      ...mergedF0Pins.map((pin) => ({
+      { type: 'clip.edit', payload: { clip: finalClip, resetAnnotation: true } },
+      ...finalF0Pins.map((pin) => ({
         type: 'f0.draw' as const,
         payload: { id: pin.id, points: pin.points },
       })),
-      ...(mergedVoqsAnchors.length > 0
-        ? [{ type: 'phonation.set_anchors' as const, payload: { anchors: dedupePhonationResetAnchors(mergedVoqsAnchors) } }]
+      ...(finalVoqsAnchors.length > 0
+        ? [{ type: 'phonation.set_anchors' as const, payload: { anchors: finalVoqsAnchors } }]
         : []),
     ];
 
@@ -1946,21 +2796,26 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
         : `编译入轨 (${mergedOrder.length} 音节 · ${standard})`,
     );
     if (res.ok) {
+      speechTimingBaseSkeleton = timed.skeleton;
+      lastSpeechTimingStamp = timed.appliedStamp;
       let summaryToast: string;
       if (compiledEntries.length === 1) {
         if (compiledEntries[0].compiled.badge) {
           summaryToast = compiledEntries[0].compiled.badge;
         } else {
           const prosodyBadge = totalMixedRuns > 0 ? ' · Text2Prosody-Lite 混排韵律' : '';
-          const voqsBadge = mergedVoqsAnchors.length > 0 ? ` · ${mergedVoqsAnchors.length} 个 VoQS 锚点` : '';
+          const voqsBadge = finalVoqsAnchors.length > 0 ? ` · ${finalVoqsAnchors.length} 个 VoQS 锚点` : '';
           summaryToast = `已将 ${mergedOrder.length} 个音节编译入多轨时间轴${prosodyBadge}${voqsBadge}`;
         }
       } else {
         const langSummary = uniqueLangs.map((l) => SENTENCE_LANG_LABELS[l]).join('/');
-        const voqsBadge = mergedVoqsAnchors.length > 0 ? ` · ${mergedVoqsAnchors.length} 个 VoQS 锚点` : '';
+        const voqsBadge = finalVoqsAnchors.length > 0 ? ` · ${finalVoqsAnchors.length} 个 VoQS 锚点` : '';
         summaryToast = `已按句号拆分为 ${compiledEntries.length} 句（${langSummary}），共 ${mergedOrder.length} 个音节编入时间轴${voqsBadge}`;
       }
-      const hasYueTag = /【(?:粤语|广东话|广府话|白话|yue|cantonese)】/iu.test(text) || routedLanguageDictionaryId('yue') === selectedDictionary.value?.id;
+      if (timed.effectiveEqualSyllableMs !== undefined) {
+        summaryToast += ` · 等时长 ${timed.effectiveEqualSyllableMs} ms/字`;
+      }
+      const hasYueTag = /【(?:粤语|广东话|广府话|白话|yue|cantonese)】/iu.test(foldZhTradToSimp(text)) || routedLanguageDictionaryId('yue') === selectedDictionary.value?.id;
       const prosodySummary: CompileProsodySummary = !effectiveTextProsodyEnabled.value
         ? {
             tone: 'warn',
@@ -1990,8 +2845,14 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
                   ? '粤语不在 Text2Prosody-Lite 训练集内，当前严格按粤拼声调、连读变调与入声闭塞规则合成。'
                   : '直写标调 [IPA]、自定义方言或词条固定韵律：严格按所写声调、调型与规则时长合成。',
               };
-      completeTextCompile(clip, summaryToast, { prosodySummary, userInitiated });
-      if (warningsList.length > 0) {
+      completeTextCompile(finalClip, summaryToast, {
+        prosodySummary,
+        userInitiated,
+        suppressToast: missingLexiconAll.length > 0,
+      });
+      if (missingLexiconAll.length > 0) {
+        store.pushToast(formatHistoricalMissingNotice(missingLexiconAll, mergedOrder.length), 'warning', 5200);
+      } else if (warningsList.length > 0) {
         store.pushToast(warningsList[0], 'warning', 3600);
       }
     } else {
@@ -2088,7 +2949,9 @@ function applyDictionaryTranscription(syllables: Syllable[], sourceText?: string
     const userEntry =
       lookupUserLexiconReading(reading, activeZhStd, langBookId, Boolean(langBookId)) ??
       (langBookId ? lookupUserLexiconReading(reading, activeZhStd) : undefined);
-    let phones = userEntry?.ipaPhones?.length ? [...userEntry.ipaPhones] : splitIpaToPhonemes(reading.ipa);
+    let phones = userEntry?.ipaPhones?.length && reading.ipa === userEntry.ipaJoined
+      ? [...userEntry.ipaPhones]
+      : splitIpaToPhonemes(reading.ipa);
     if (usedUnsplitEn && reading.language === 'en' && !userEntry?.ipaPhones?.length) {
       const splitForWord = reviewText(reading.word, activeZhStd, cmuLexicon.value, new Map(), undefined, { personalByLang });
       if (splitForWord.length > 1) {
@@ -2204,7 +3067,7 @@ async function compileDialectToTrack(stillCurrent: () => boolean, userInitiated 
   try {
     const fRef = store.project.value.voices[store.activeVoiceId.value]?.f0_ref_hz ?? 165;
     const voice = store.activeVoiceId.value;
-    const rateScale = speechDurationScale[speechRate.value];
+    const rateScale = speechRateToDurationScale(speechRate.value);
     const fragment = compileDialectTextFragment(dictionary, g2pText.value.trim(), {
       choices: dialectChoices.value,
       speaker: speakerModel.value,
@@ -2226,19 +3089,24 @@ async function compileDialectToTrack(stillCurrent: () => boolean, userInitiated 
       syllable_order: fragment.syllableOrder,
       syllables: fragment.syllables,
     };
+    if (!await applyModelIpaPoses(clip, stillCurrent)) return;
+    const timed = applyActiveTimingPolicyToCompiled(clip, fragment.f0Pins, fragment.voqsAnchors, speechRate.value);
+    const finalClip = timed.clip;
     const commands: WorkbenchCommand[] = [
-      { type: 'clip.edit', payload: { clip, resetAnnotation: true } },
-      ...fragment.f0Pins.map((pin) => ({
+      { type: 'clip.edit', payload: { clip: finalClip, resetAnnotation: true } },
+      ...timed.f0Pins.map((pin) => ({
         type: 'f0.draw' as const,
         payload: { id: pin.id, points: pin.points },
       })),
-      ...(fragment.voqsAnchors.length > 0
-        ? [{ type: 'phonation.set_anchors' as const, payload: { anchors: fragment.voqsAnchors } }]
+      ...(timed.voqsAnchors.length > 0
+        ? [{ type: 'phonation.set_anchors' as const, payload: { anchors: timed.voqsAnchors } }]
         : []),
     ];
-    if (!await applyModelIpaPoses(clip, stillCurrent)) return;
     if (store.applyProposal(commands, `编译方言 ${dictionary.name}`).ok) {
-      completeTextCompile(clip, `${dictionary.name} · ${fragment.syllableOrder.length} 个音节`, {
+      speechTimingBaseSkeleton = timed.skeleton;
+      lastSpeechTimingStamp = timed.appliedStamp;
+      const equalSuffix = timed.effectiveEqualSyllableMs !== undefined ? ` · 等时长 ${timed.effectiveEqualSyllableMs} ms/字` : '';
+      completeTextCompile(finalClip, `${dictionary.name} · ${fragment.syllableOrder.length} 个音节${equalSuffix}`, {
         userInitiated,
         prosodySummary: {
           tone: 'rule',
@@ -2263,7 +3131,7 @@ const lastCompileProsody = ref<CompileProsodySummary | null>(null);
 function completeTextCompile(
   clip: Clip,
   message: string,
-  options?: { preserveEntryTarget?: boolean; prosodySummary?: CompileProsodySummary | null; userInitiated?: boolean },
+  options?: { preserveEntryTarget?: boolean; prosodySummary?: CompileProsodySummary | null; userInitiated?: boolean; suppressToast?: boolean },
 ): void {
   const first = clip.syllable_order[0];
   if (!first) return;
@@ -2293,12 +3161,16 @@ function completeTextCompile(
     store.currentTractParams.value = { ...fallback.params };
     store.currentTractExtras.value = cloneTractExtras(fallback.extras);
   }
-  store.pushToast(message, 'success', 2600);
+  if (!options?.suppressToast) {
+    store.pushToast(message, 'success', 2600);
+  }
 }
 
 interface CompileRuleSentenceOptions {
   activeZhStd: MappingStandard;
-  personalByLang: Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon>;
+  activeLtcStd?: string;
+  activeSiniticStd?: string;
+  personalByLang: Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa', Lexicon>;
   activeKana?: KanaLexicon;
   koLexicon?: KoreanLexicon;
   speaker: string;
@@ -2312,7 +3184,9 @@ interface CompileRuleSentenceOptions {
   preferredPersonalBookId?: string;
   bypassPersonalPrefGate?: boolean;
   yueLexicon?: CantoneseLexicon;
-  languagePersonalBooks?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', string>>;
+  ltcLexicon?: HistoricalChineseLexicon;
+  siniticLexicon?: SiniticDialectLexicon;
+  languagePersonalBooks?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc', string>>;
 }
 
 async function compileRuleSentence(
@@ -2375,6 +3249,8 @@ async function compileRuleSentence(
           primaryLang: hasBracketJa || chunkJaKanji?.size ? 'ja' : undefined,
           jaKanji: chunkJaKanji,
           yueLexicon: opts.yueLexicon,
+          ltcLexicon: opts.ltcLexicon,
+          siniticLexicon: opts.siniticLexicon,
           koLexicon: opts.koLexicon,
           initialLanguageTag: activeBracketLang,
           personalByLang: opts.personalByLang,
@@ -2389,13 +3265,14 @@ async function compileRuleSentence(
       r.word.trim().length > 0 ? [{ row: r, jaTone: jaToneByIndex?.[rIdx] }] : [],
     );
     if (valid.length === 0) {
-      if (/[,，、：:;；.·!?。！？…|‖]/u.test(chunk.text) && scopedRows.length > 0) {
+      const chunkPause = extractChunkOnlyPause(chunk.text);
+      if (chunkPause && scopedRows.length > 0) {
         const prev = scopedRows[scopedRows.length - 1].row;
         if (!prev.linkedToNext) {
-          const pMs = /[.·!?。！？…‖]/u.test(chunk.text) ? IPA_LONG_PAUSE_MS : 180;
-          prev.pause = Math.max(prev.pause, pMs);
-          prev.phraseEnd = true;
-          if (/[?？]/u.test(chunk.text)) prev.endsWithQuestion = true;
+          prev.pause = Math.max(prev.pause, chunkPause.durationMs);
+          if (chunkPause.phraseEnd) prev.phraseEnd = true;
+          if (chunkPause.timed) prev.explicitTimedPause = true;
+          if (chunkPause.isQuestion) prev.endsWithQuestion = true;
         }
       }
       continue;
@@ -2403,7 +3280,8 @@ async function compileRuleSentence(
     const prevRow = scopedRows.at(-1)?.row;
     if (prevRow && !prevRow.linkedToNext && valid[0].row.leadingPause) {
       prevRow.pause = Math.max(prevRow.pause, valid[0].row.leadingPause);
-      prevRow.phraseEnd = true;
+      if (valid[0].row.leadingPausePhraseEnd) prevRow.phraseEnd = true;
+      if (valid[0].row.leadingPauseTimed) prevRow.explicitTimedPause = true;
     }
     for (const item of valid) {
       scopedRows.push({ row: item.row, voqsState: chunk.state, jaTone: item.jaTone });
@@ -2435,21 +3313,34 @@ async function compileRuleSentence(
     phonemes: string[];
     gapMs: number;
   }> = [];
+  const missingLexiconItems: HistoricalMissingItem[] = [];
   for (const { row, voqsState, jaTone } of scopedRows) {
     const langBookId =
       opts.preferredPersonalBookId ??
-      (row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'yue'
+      (row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'yue' || row.language === 'ltc'
         ? opts.languagePersonalBooks?.[row.language]
         : undefined);
     const bypassGate = Boolean(opts.bypassPersonalPrefGate || langBookId);
+    const lookupStd = row.language === 'ltc'
+      ? (opts.activeLtcStd ?? routedLanguageDictionaryId('ltc'))
+      : (row.language === 'ipa' && opts.activeSiniticStd ? opts.activeSiniticStd : opts.activeZhStd);
     const userEntry =
-      lookupUserLexiconReading(row, opts.activeZhStd, langBookId, bypassGate) ??
-      (langBookId ? lookupUserLexiconReading(row, opts.activeZhStd) : undefined);
+      lookupUserLexiconReading(row, lookupStd, langBookId, bypassGate) ??
+      (langBookId && !opts.preferredPersonalBookId ? lookupUserLexiconReading(row, lookupStd) : undefined);
     const rawIpa = userEntry?.ipaJoined || row.ipa || '';
+    if (!rawIpa && row.missingInLexicon) {
+      missingLexiconItems.push({ word: row.word, schemeId: row.missingSchemeId });
+      continue;
+    }
     const isUnstressedEn = row.language === 'en' && !/[ˈˌ]/u.test(rawIpa);
     const supraseg = parseIpaSuprasegmentals(rawIpa, { isUnstressedEnglish: isUnstressedEn });
-    const phonemes = userEntry?.ipaPhones?.length ? [...userEntry.ipaPhones] : splitIpaToPhonemes(rawIpa);
-    const gapMs = row.linkedToNext || supraseg.linkedAfter ? 0 : Math.min(350, row.pause);
+    const phonemes = userEntry?.ipaPhones?.length && rawIpa === userEntry.ipaJoined
+      ? [...userEntry.ipaPhones]
+      : splitIpaToPhonemes(rawIpa);
+    const gapMs =
+      row.linkedToNext || supraseg.linkedAfter
+        ? 0
+        : Math.min(row.explicitTimedPause ? EXTIPA_TIMED_PAUSE_MAX_MS : 350, row.pause);
     if (phonemes.length === 0) {
       // Never synthesize stray punctuation/stress marks as phantom `[ə]`; fold any trailing pause onto previous syllable.
       const prev = speechRows.at(-1);
@@ -2457,6 +3348,7 @@ async function compileRuleSentence(
         prev.gapMs = Math.max(prev.gapMs, gapMs);
         prev.row.pause = Math.max(prev.row.pause, row.pause);
         if (row.phraseEnd) prev.row.phraseEnd = true;
+        if (row.explicitTimedPause) prev.row.explicitTimedPause = true;
         if (row.endsWithQuestion) prev.row.endsWithQuestion = true;
       }
       continue;
@@ -2464,6 +3356,19 @@ async function compileRuleSentence(
     speechRows.push({ idx: speechRows.length, row, jaTone, voqsState, userEntry, supraseg, phonemes, gapMs });
   }
   if (speechRows.length === 0) {
+    if (missingLexiconItems.length > 0) {
+      return {
+        syllableOrder: [],
+        syllables: {},
+        totalSmp: 0,
+        f0Pins: [],
+        voqsAnchors: [],
+        badge: '',
+        appliedMixedProsodyRuns: 0,
+        skippedVoqsSymbols: voqsParsed.skippedSymbols,
+        missingLexiconItems,
+      };
+    }
     return null;
   }
 
@@ -2556,8 +3461,12 @@ async function compileRuleSentence(
     lang === 'zh' || lang === 'en' || lang === 'ja' || lang === 'ko' || lang === 'ipa' ? lang : (lang ? 'ipa' : undefined);
   const naturalDurationWeightsMs = speechRows.map(({ row, supraseg, phonemes }, idx) => {
     const yueOver = yueSandhiOverrides.get(idx);
-    const yueCheckedMul = row.language === 'yue' && (yueOver?.checked || supraseg.checked) ? 0.55 : 1;
-    const rawDurScale = supraseg.checked ? (supraseg.durationScale / 0.65) * yueCheckedMul : supraseg.durationScale;
+    const checkedMul =
+      (row.language === 'yue' || row.language === 'ltc' || row.language === 'ipa' || row.prosodyLangHint === 'ipa') &&
+      (yueOver?.checked || supraseg.checked)
+        ? 0.58
+        : 1;
+    const rawDurScale = supraseg.checked ? (supraseg.durationScale / 0.65) * checkedMul : supraseg.durationScale;
     const effectiveScale = connectedRuleDurationScale(phonemes, rawDurScale, speechLangOf(row.language));
     return estimateSyllableNaturalDurationMs(
       phonemes,
@@ -2600,7 +3509,7 @@ async function compileRuleSentence(
       if (contiguousGroup) {
         const langBookId =
           opts.preferredPersonalBookId ??
-          (row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'ko' || row.language === 'yue'
+          (row.language === 'zh' || row.language === 'en' || row.language === 'ja' || row.language === 'ko' || row.language === 'yue' || row.language === 'ltc'
             ? opts.languagePersonalBooks?.[row.language]
             : undefined);
         const bypassGate = Boolean(opts.bypassPersonalPrefGate || langBookId);
@@ -2629,7 +3538,7 @@ async function compileRuleSentence(
             userEntry?.f0Contour?.length ||
             userEntry?.entryProsody?.syllables.length,
         );
-        const isUntrainedLang = row.language === 'yue' || row.language === 'es';
+        const isUntrainedLang = row.language === 'yue' || row.language === 'ltc' || row.language === 'es';
         const isDirectIpaWithTone =
           row.language === 'ipa' &&
           (supraseg.effectiveTone !== undefined ||
@@ -2753,6 +3662,33 @@ async function compileRuleSentence(
     }
   }
 
+  const prosodyCoveredRows = new Set<number>();
+  for (const { run } of mixedProsodyByRun) {
+    for (let i = run.startIndex; i < run.endIndex; i++) prosodyCoveredRows.add(i);
+  }
+  const declinationsSt = computePhraseDeclinationSt(
+    speechRows.map(({ row, supraseg, userEntry, gapMs }, i) => {
+      const predictedGapMs = predictedPauseMsByRow.get(i) ?? 0;
+      const effGapMs =
+        row.linkedToNext || supraseg.linkedAfter
+          ? 0
+          : row.explicitTimedPause
+            ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
+            : Math.min(380, Math.max(gapMs * opts.rateScale, predictedGapMs));
+      const hasAnyTone = Boolean(
+        supraseg.effectiveTone ||
+          userEntry?.toneLevels ||
+          supraseg.neutralTone ||
+          supraseg.stress > 0,
+      );
+      return {
+        gapAfterMs: effGapMs,
+        phraseEnd: row.phraseEnd,
+        pinnedByProsody: prosodyCoveredRows.has(i) || Boolean(userEntry?.f0Contour?.length) || !hasAnyTone,
+      };
+    }),
+  );
+
   const savedEntryF0Pins: Array<{ id: string; points: F0PinPoint[] }> = [];
   const savedEntryAnchors: PhonationAnchor[] = [];
   const rowFirstSyllableIndex = new Map<number, number>();
@@ -2814,8 +3750,10 @@ async function compileRuleSentence(
         }
       }
       const tailItem = speechRows[idx + consumedSpanRows - 1];
-      const scaledRuleGapMs = tailItem.gapMs * opts.rateScale;
-      curSmp = shift + sub.totalSmp + msToSamples(tailItem.row.linkedToNext ? 0 : Math.min(380, scaledRuleGapMs));
+      const effectiveSpanGapMs = tailItem.row.explicitTimedPause
+        ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, tailItem.gapMs)
+        : Math.min(380, tailItem.gapMs * opts.rateScale);
+      curSmp = shift + sub.totalSmp + msToSamples(tailItem.row.linkedToNext ? 0 : effectiveSpanGapMs);
       if (tailItem.row.phraseEnd) cumulativeStepOffsetSt = 0;
       idx += consumedSpanRows - 1;
       continue;
@@ -2870,13 +3808,17 @@ async function compileRuleSentence(
     const nucIdx = Math.max(0, segments.findIndex((s) => s.role === 'nucleus'));
     const effectiveTone = yueOverride?.levels ?? supraseg.effectiveTone ?? userEntry?.toneLevels;
     const hasVoicedSeg = segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1));
+    const toneAnchors = resolveSyllableToneAnchors(segments, startSmp, endSmp);
     const targets = buildSyllableQtaTargets(sid, startSmp, endSmp, {
       effectiveTone,
       stress: supraseg.stress,
       stepOffsetSt: cumulativeStepOffsetSt,
+      declinationSt: declinationsSt[idx] ?? 0,
       fRefHz: opts.fRef,
       voiced: hasVoicedSeg,
       checked: isCheckedSyllable,
+      neutralTone: supraseg.neutralTone && !yueOverride?.levels,
+      voicedStartSmp: toneAnchors.voicedStartSmp,
     });
 
     const clampPa = (v: number) => Math.max(PRESSURE_LIMIT_PA.min, Math.min(PRESSURE_LIMIT_PA.max, Math.round(v)));
@@ -2970,9 +3912,12 @@ async function compileRuleSentence(
     });
 
     const predictedGapMs = predictedPauseMsByRow.get(idx) ?? 0;
-    const scaledRuleGapMs = gapMs * opts.rateScale;
     const effectiveScaledGapMs =
-      row.linkedToNext || supraseg.linkedAfter ? 0 : Math.min(380, Math.max(scaledRuleGapMs, predictedGapMs));
+      row.linkedToNext || supraseg.linkedAfter
+        ? 0
+        : row.explicitTimedPause
+          ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
+          : Math.min(380, Math.max(gapMs * opts.rateScale, predictedGapMs));
     curSmp = endSmp + msToSamples(effectiveScaledGapMs);
     if (row.phraseEnd) cumulativeStepOffsetSt = 0;
   }
@@ -3020,6 +3965,7 @@ async function compileRuleSentence(
     badge: fullNeuralBadge,
     appliedMixedProsodyRuns,
     skippedVoqsSymbols: voqsParsed.skippedSymbols,
+    missingLexiconItems,
   };
 }
 
@@ -3383,8 +4329,10 @@ async function loadFilesOntoTimeline(files: File[], corpusIds: string[] = []): P
       playheadScrubActive.value = false;
       annotationPlaybackSource.value = 'synthesis';
       g2pText.value = store.project.value.clips[store.activeClipId.value]?.source?.lyrics ?? '';
+      speechTimingBaseSkeleton = null;
+      lastSpeechTimingStamp = '';
       suppressSpeechRateWatch = true;
-      speechRate.value = activeClip.value?.source?.speech_rate ?? 'medium';
+      speechRate.value = normalizeSpeechRateMultiplier(activeClip.value?.source?.speech_rate);
       void nextTick(() => { suppressSpeechRateWatch = false; });
       corpusDrawerOpen.value = false;
       corpusDragging.value = false;
@@ -4437,14 +5385,18 @@ function returnToDictionaryManager(): void {
 function handleExportPersonalLexicon(): void {
   const activeBook = activeUserLexiconBook.value;
   const customAliases = getDictionaryCustomAliases(activeBook.id);
-  const exported = JSON.parse(exportUserLexiconJson(activeBook.id)) as { book?: { callAliases?: string[] } };
-  if (exported.book) {
-    if (customAliases.length) exported.book.callAliases = customAliases;
-    else delete exported.book.callAliases;
+  try {
+    const exported = JSON.parse(exportUserLexiconJson(activeBook.id)) as { book?: { callAliases?: string[] } };
+    if (exported.book) {
+      if (customAliases.length) exported.book.callAliases = customAliases;
+      else delete exported.book.callAliases;
+    }
+    const safeName = activeBook.name.replace(/[\\/:*?"<>|]/g, '_') || 'user-lexicon';
+    downloadTextFile(`${safeName}.json`, JSON.stringify(exported, null, 2));
+    store.pushToast(`已导出个人词典「${activeBook.name}」`, 'success', 2200);
+  } catch (err) {
+    store.pushToast(err instanceof Error ? err.message : '导出个人词典失败', 'warning');
   }
-  const safeName = activeBook.name.replace(/[\\/:*?"<>|]/g, '_') || 'user-lexicon';
-  downloadTextFile(`${safeName}.json`, JSON.stringify(exported, null, 2));
-  store.pushToast(`已导出个人词典「${activeBook.name}」`, 'success', 2200);
 }
 
 async function handleImportPersonalLexicon(e: Event): Promise<void> {
@@ -6064,7 +7016,22 @@ async function receiveAnnotationAudio(): Promise<void> {
         payload: { clip: next, resetAnnotation: !incoming.stageOrigin, switchAnnotation: !!incoming.stageOrigin },
       },
     ];
-    if (!incoming.stageOrigin && incoming.m27RowsPa && incoming.m27RowsPa.length >= 2) {
+    const incomingPins = incoming.f0Pins?.length
+      ? incoming.f0Pins
+      : incoming.clip?.annotation_controls?.f0_pins;
+    if (incomingPins?.length) {
+      for (const pin of incomingPins) {
+        if (pin.points.length >= 2) {
+          cmds.push({
+            type: 'f0.draw',
+            payload: {
+              id: pin.id || `explore-${next.id}`,
+              points: pin.points.map((pt) => ({ t_smp: Math.round(pt.t_smp), f0_hz: pt.f0_hz })),
+            },
+          });
+        }
+      }
+    } else if (!incoming.stageOrigin && incoming.m27RowsPa && incoming.m27RowsPa.length >= 2) {
       const maxSmp = Math.max(msToSamples(60), next.end_smp);
       const validF0Pts = extractValidM27F0Points(incoming.m27RowsPa, maxSmp);
       if (validF0Pts.length >= 2) {
@@ -6076,6 +7043,15 @@ async function receiveAnnotationAudio(): Promise<void> {
           },
         });
       }
+    }
+    const incomingAnchors = incoming.phonationAnchors?.length
+      ? incoming.phonationAnchors
+      : Object.values(incoming.clip?.annotation_controls?.phonation_anchors ?? {});
+    if (incomingAnchors.length > 0) {
+      cmds.push({
+        type: 'phonation.set_anchors',
+        payload: { anchors: incomingAnchors },
+      });
     }
     const result = store.executeCommand(
       cmds.length === 1
@@ -6277,7 +7253,17 @@ async function consumePendingDictionaryEntry(): Promise<void> {
   const voiceId = store.activeVoiceId.value;
   const speaker = speakerModel.value;
   const fRef = store.project.value.voices[voiceId]?.f0_ref_hz ?? 165;
-  const rateScale = speechDurationScale[speechRate.value];
+  const hasHandoffTiming = Boolean(target.auditionTiming);
+  if (hasHandoffTiming) {
+    suppressSpeechRateWatch = true;
+    speechRate.value = DEFAULT_SPEECH_RATE_MULTIPLIER;
+    void nextTick(() => {
+      suppressSpeechRateWatch = false;
+    });
+  }
+  const rateScale = target.auditionTiming
+    ? 1 / Math.max(0.4, target.auditionTiming.speed)
+    : speechRateToDurationScale(speechRate.value);
   const sequence = ++compileSequence;
   const stillCurrent = () => sequence === compileSequence && !mainTourUnmounted;
   compilingText.value = true;
@@ -6304,6 +7290,7 @@ async function consumePendingDictionaryEntry(): Promise<void> {
       fRef,
       rateScale,
       poseSetId: selectedIpaPoseSetId.value,
+      timing: target.auditionTiming,
     });
     if (!stillCurrent()) return;
 
@@ -6317,7 +7304,7 @@ async function consumePendingDictionaryEntry(): Promise<void> {
       active_variant: 'synth',
       source: {
         lyrics: target.word,
-        speech_rate: speechRate.value,
+        speech_rate: hasHandoffTiming ? DEFAULT_SPEECH_RATE_MULTIPLIER : speechRate.value,
         lang: clipLangForDictionarySource(target.sourceKind, target.entry?.language),
         transcription: target.sourceId,
       },
@@ -6348,6 +7335,14 @@ async function consumePendingDictionaryEntry(): Promise<void> {
     annotationPlaybackSource.value = 'synthesis';
     const res = store.applyProposal(commands, `载入词条「${target.word}」(${target.sourceName})`);
     if (res.ok) {
+      speechTimingBaseSkeleton = null;
+      lastSpeechTimingStamp = '';
+      if (activeDictionaryEntryTarget.value) {
+        activeDictionaryEntryTarget.value = {
+          ...activeDictionaryEntryTarget.value,
+          appliedRateScale: rateScale,
+        };
+      }
       completeTextCompile(
         clip,
         `已载入「${target.sourceName}」词条「${target.word}」，编辑后可直接存回词条`,
@@ -6381,13 +7376,17 @@ onMounted(() => {
   void receiveAnnotationAudio();
   void consumePendingSynthesisText();
   void consumePendingDictionaryEntry();
+  setUserLexiconStorageErrorHandler((msg) => {
+    if (!viewUnmounted) store.pushToast(msg, 'warning', 4000);
+  });
   void loadCmu()
     .then((lex) => {
+      if (viewUnmounted) return;
       cmuLexicon.value = lex;
       runG2pReview();
     })
     .catch(() => {
-      runG2pReview();
+      if (!viewUnmounted) runG2pReview();
     });
   void preloadPtbIpaPresets(speakerModel.value);
   void loadDefaultIpaPoses();
@@ -6417,6 +7416,10 @@ watchEffect(() => {
 });
 
 onBeforeUnmount(() => {
+  viewUnmounted = true;
+  reviewSequence++;
+  ltcSelectSequence++;
+  setUserLexiconStorageErrorHandler(null);
   mainTourUnmounted = true;
   document.removeEventListener('pointerdown', onGlobalPopoverDown, true);
   window.removeEventListener('keydown', onSynthesisPageKeyDown);
@@ -6985,7 +7988,7 @@ onBeforeUnmount(() => {
           <!-- Column 3: 2x2 PTB Scientific Physics & Acoustic Vowel Space Quad (All 4 Expanded by Default) -->
           <div class="panel rm-trio-panel" data-tour="main-trio">
             <div class="p-head">
-              <span>声学分析 <small class="rm-source">{{ liveSnapshot ? importedTractParams ? followingSynthesis ? '合成构型' : '反演构型' : store.currentTractState.value ? '实时构型' : 'W02 参考样本' : '等待构型' }}</small></span>
+              <span>声学分析 <small class="rm-source">{{ liveSnapshot ? importedTractParams ? followingSynthesis ? '合成构型' : '反演构型' : store.currentTractState.value ? '实时构型' : '参考样本' : '等待构型' }}</small></span>
               <div class="rm-head-acts">
                 <span class="mono metric-chip">
                   {{ spectrumReadout.peaks.slice(0, 3).map((hz, i) => spectrumReadout.prefix + (i + 1) + ' ' + Math.round(hz)).join(' · ') || '暂无峰值' }}{{ spectrumReadout.peaks.length ? ' Hz' : '' }}
@@ -7296,8 +8299,8 @@ onBeforeUnmount(() => {
               type="text"
               class="inp rm-g2p-inp notranslate"
               translate="no"
-              placeholder="输入文本、用【汉语】【英语】【日语】【粤语】切词典，或写 [IPA]（空格连读 / 轻顿）与 {VoQS}"
-              title="支持【汉语】【英语】【日语】【粤语】及自定义词典；[IPA] 内空格 0 ms 连读、/ 80 ms 轻顿、,/| 180 ms、./‖ 350 ms；{VoQS ...} 切换发声态"
+              placeholder="输入文本、用【汉语】【英语】【日语】【韩语】【粤语】【古汉语】或方言名切词典，或写 [IPA] 与 {VoQS}"
+              title="支持【汉语】【英语】【日语】【韩语】【粤语】【古汉语】、20 套古音/方言及自定义词典；[IPA] 内 . 与空格为 0 ms 音节界、‿ 强制连读、(.) 80 ms 短停顿、|/(..) 180 ms、‖/(...) 350 ms、(0.5s) 定时停顿；{VoQS ...} 切换发声态"
               @keydown.enter="onUserCompileG2pToTrack"
             />
           </div>
@@ -7321,7 +8324,7 @@ onBeforeUnmount(() => {
             type="button"
             class="btn xs rm-dict-trigger"
             data-tour="main-dict-btn"
-            :class="{ active: dictMenuOpen || Boolean(selectedDictionary) }"
+            :class="{ active: dictMenuOpen || Boolean(selectedDictionary) || Boolean(selectedGlobalSiniticDictId) }"
             aria-haspopup="dialog"
             :aria-expanded="dictMenuOpen"
             :title="activeDictButtonTitle"
@@ -7332,8 +8335,72 @@ onBeforeUnmount(() => {
             <IconSvg name="chevron-down" :size="10" />
           </button>
 
-          <CustomSelect v-model="speechRate" :options="speechRateOptions" size="xs"
-            aria-label="合成语速" title="切换语速后立即缩放当前合成轨时长，并在编译入轨时作用于神经韵律与规则合成" />
+          <CustomSelect
+            :model-value="speechRate"
+            :options="speechRateOptions"
+            size="xs"
+            aria-label="合成语速"
+            title="选择语速倍数（0.2×–3.0×，步进 0.1×），切换后立即缩放当前合成轨时长，并在编译入轨时作用于神经韵律与规则合成"
+            @update:model-value="(val) => { const n = Number(val); if (Number.isFinite(n)) speechRate = n; }"
+          />
+
+          <div
+            class="rm-timing-control"
+            title="为所有送气音（带 ʰ/ʱ 的塞音、塞擦音等）和擦音设置最小时长（ms）或最小音节比例（%），默认关闭"
+          >
+            <CustomSelect
+              :model-value="speechConsonantFloor.mode"
+              :options="CONSONANT_FLOOR_MODE_OPTIONS"
+              size="xs"
+              class="rm-consonant-floor-sel"
+              aria-label="送气音与擦音下限模式"
+              @update:model-value="updateSpeechConsonantFloorMode"
+            />
+            <template v-if="speechConsonantFloor.mode !== 'off'">
+              <input
+                :value="speechConsonantFloor.mode === 'min_ms' ? speechConsonantFloor.minMs : speechConsonantFloor.minRatioPct"
+                type="number"
+                :min="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.min : CONSONANT_FLOOR_RATIO_PCT_RANGE.min"
+                :max="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.max : CONSONANT_FLOOR_RATIO_PCT_RANGE.max"
+                :step="speechConsonantFloor.mode === 'min_ms' ? CONSONANT_FLOOR_MS_RANGE.step : CONSONANT_FLOOR_RATIO_PCT_RANGE.step"
+                :aria-label="speechConsonantFloor.mode === 'min_ms' ? '送气音与擦音最小时长（毫秒）' : '送气音与擦音最小比例（百分比）'"
+                class="inp rm-timing-inp mono"
+                @change="updateSpeechConsonantFloorValue"
+              />
+              <span class="rm-timing-unit mono">{{ speechConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
+            </template>
+          </div>
+
+          <div
+            class="rm-timing-control"
+            :title="equalSyllableDuration.enabled
+              ? `等时长已开启：基准 ${equalSyllableDuration.baseMs} ms（当前 ${speechRate.toFixed(1)}× 语速下约每字 ${effectiveEqualSyllableTargetMs} ms），保留原停顿`
+              : '强制让所有字/音节时长相同（默认关闭；按基准字长随语速缩放，保留原停顿）'"
+          >
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: equalSyllableDuration.enabled }"
+              :aria-pressed="equalSyllableDuration.enabled"
+              @click="toggleEqualSyllableDuration"
+            >
+              <IconSvg name="clock" :size="11" />
+              <span>等时长</span>
+            </button>
+            <template v-if="equalSyllableDuration.enabled">
+              <input
+                :value="equalSyllableDuration.baseMs"
+                type="number"
+                :min="EQUAL_SYLLABLE_BASE_MS_RANGE.min"
+                :max="EQUAL_SYLLABLE_BASE_MS_RANGE.max"
+                :step="EQUAL_SYLLABLE_BASE_MS_RANGE.step"
+                aria-label="等时长基准字长（1.0× 语速毫秒）"
+                class="inp rm-timing-inp mono"
+                @change="updateEqualSyllableBaseMs"
+              />
+              <span class="rm-timing-unit mono">ms</span>
+            </template>
+          </div>
           <button v-if="hasKanaPlaceholders" type="button" class="btn xs" @click="convertLegacyKana">假名转 IPA</button>
           <button type="button" class="btn xs primary" :disabled="compilingText" @click="onUserCompileG2pToTrack">
             <IconSvg name="send" :size="11" />
@@ -7368,7 +8435,7 @@ onBeforeUnmount(() => {
               存当前音节
             </button>
             <button type="button" class="btn xs" @click="returnToDictionaryManager">
-              返回字典
+              返回词典
             </button>
             <button
               type="button"
@@ -7421,6 +8488,10 @@ onBeforeUnmount(() => {
             </label>
             <span v-else-if="!token.readings.length" class="muted">未收录 {{ token.text }}</span>
           </template>
+        </div>
+        <div v-else-if="!selectedDictionary && missingHistoricalReview.length > 0" class="rm-dialect-review rm-missing-review" role="status">
+          <IconSvg name="info" :size="13" />
+          <span>{{ missingHistoricalReviewNotice }}</span>
         </div>
 
         <div class="rm-lower-timeline">
@@ -7611,14 +8682,32 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-sec">
           <div class="rm-dict-sec-title">
-            <span>6. 全局方言模式（可选）</span>
-            <span class="rm-dict-prosody-tag">调型 / 变调规则</span>
+            <span>6. 古汉语词典（上古至近代）</span>
+            <span class="rm-dict-prosody-tag">声调规则 / 二十套拟音</span>
           </div>
           <CustomSelect
             size="xs"
-            :model-value="selectedDictionary ? selectedDictionary.id : ''"
+            searchable
+            search-placeholder="搜索上古/中古拟音（如 nulll）..."
+            :model-value="ltcDictionarySelectValue"
+            :options="ltcDictionaryOptions"
+            aria-label="古汉语词典"
+            @update:model-value="(v) => selectLtcDictionary(String(v))"
+          />
+        </div>
+
+        <div class="rm-dict-sec">
+          <div class="rm-dict-sec-title">
+            <span>7. 全局方言词典（可选）</span>
+            <span class="rm-dict-prosody-tag">已固定 / 内置 / 自定义</span>
+          </div>
+          <CustomSelect
+            size="xs"
+            searchable
+            search-placeholder="搜索方言点或别名..."
+            :model-value="selectedDictionary ? selectedDictionary.id : selectedGlobalSiniticDictId"
             :options="dialectPackOptions"
-            aria-label="全局方言模式"
+            aria-label="全局方言词典"
             @update:model-value="(v) => selectDialectPack(String(v))"
           />
         </div>
@@ -7668,24 +8757,40 @@ onBeforeUnmount(() => {
         <div class="rm-dict-sec rm-dict-call-box">
           <div class="rm-dict-sec-title">
             <span>输入栏显式调用方式</span>
-            <button
-              type="button"
-              class="btn xs"
-              @click="dictMenuOpen = false; openPronunciationDictionaryManager()"
-            >
-              自定义调用文字
-            </button>
+            <div class="rm-dict-head-actions">
+              <button
+                type="button"
+                class="btn xs"
+                @click="showAllCallTags = !showAllCallTags"
+              >
+                {{ showAllCallTags ? '仅看常用标签' : `展开全部 (${activeCallTagChips.length})` }}
+              </button>
+              <button
+                type="button"
+                class="btn xs"
+                @click="dictMenuOpen = false; openPronunciationDictionaryManager()"
+              >
+                自定义
+              </button>
+            </div>
           </div>
           <p class="rm-dict-call-desc">
-            用中文方括号包裹语言或词典名称即可在输入栏显式切换词典（含对应音素与声调规则），点击下方标签可直接插入输入栏，方括号内文字可在「发音词典管理」中修改：
+            用中文方括号包裹语言或词典名称即可在输入栏显式切换词典（繁简体不区分，含对应音素与声调规则），点击下方标签可直接插入输入栏：
           </p>
+          <input
+            v-if="showAllCallTags || activeCallTagChips.length > 18"
+            v-model="callTagFilter"
+            type="text"
+            class="inp rm-dict-tag-filter"
+            placeholder="过滤标签或词典名（如 nulll、上海）…"
+            aria-label="过滤调用标签"
+          />
           <div class="rm-dict-tag-chips">
             <button
-              v-for="chip in activeCallTagChips"
+              v-for="chip in visibleCallTagChips"
               :key="chip.tag"
               type="button"
               class="btn xs rm-dict-tag-chip"
-              :class="{ active: chip.kind === 'dictionary' }"
               :title="`点击插入 ${chip.tag} · 调用：${chip.targetName}`"
               @click="insertDirectiveTag(chip.tag)"
             >
@@ -7696,7 +8801,7 @@ onBeforeUnmount(() => {
 
         <div class="rm-dict-note">
           <IconSvg name="info" :size="12" />
-          <span>直写 <code>[...]</code> 与 <code>{VoQS ...}</code> 不受词典改写；空格 <code>0 ms</code> 连读、<code>/</code> <code>80 ms</code> 轻顿、<code>,/|</code> <code>180 ms</code>、<code>./‖</code> <code>350 ms</code>。训练语种纯文本及局部改音保留神经韵律，粤语与方言严格按词典声调与连读变调规则编译。</span>
+          <span>直写 <code>[...]</code> 与 <code>{VoQS ...}</code> 不受词典改写；<code>.</code> 与空格为 <code>0 ms</code> 音节界，<code>‿</code> 强制连读，extIPA <code>(.)</code> <code>80 ms</code>、<code>|</code> / <code>(..)</code> <code>180 ms</code>、<code>‖</code> / <code>(...)</code> <code>350 ms</code>，<code>(0.5s)</code> / <code>(250ms)</code> 定时停顿。训练语种纯文本及局部改音保留神经韵律，粤语与方言严格按词典声调与连读变调规则编译。</span>
         </div>
       </div>
 
@@ -7786,24 +8891,34 @@ onBeforeUnmount(() => {
                 <td>按音素与五度声调直接合成</td>
               </tr>
               <tr>
-                <td><code>空格</code> / <code>.</code> / <code>‿</code></td>
-                <td><code>[pʰa tʰa]</code> · <code>[ˈnɔ.məl]</code></td>
-                <td><code>0 ms</code> 连续协同过渡，不中断</td>
+                <td><code>.</code> / <code>空格</code></td>
+                <td><code>[ɹi.ækt]</code> · <code>[pʰa tʰa]</code></td>
+                <td><code>0 ms</code> 音节切分（IPA 音节间隔），连续协同过渡</td>
               </tr>
               <tr>
-                <td><code>/</code></td>
-                <td><code>[pʰa / tʰa]</code></td>
-                <td><code>80 ms</code> 音节间轻停顿</td>
+                <td><code>‿</code></td>
+                <td><code>[fɑːr‿əˈweɪ]</code></td>
+                <td>强制 <code>0 ms</code> 连读（IPA 连接），压制词间停顿</td>
               </tr>
               <tr>
-                <td><code>,</code> 或 <code>|</code></td>
-                <td><code>[pʰa, tʰa]</code> · <code>[a | b]</code></td>
-                <td><code>180 ms</code> 短语次要边界停顿</td>
+                <td><code>(.)</code></td>
+                <td><code>[pʰa (.) tʰa]</code></td>
+                <td><code>80 ms</code> extIPA 短停顿，不重设语调</td>
               </tr>
               <tr>
-                <td>句尾 <code>.</code> / <code>·</code> / <code>‖</code></td>
-                <td><code>[pʰa tʰa.]</code> · <code>[... ‖]</code></td>
-                <td><code>350 ms</code> 长停顿（主要语调界）</td>
+                <td><code>|</code> / <code>(..)</code> / <code>,</code></td>
+                <td><code>[a | b]</code> · <code>[pʰa (..) tʰa]</code></td>
+                <td><code>180 ms</code> 小（音步）组块 / extIPA 中等停顿</td>
+              </tr>
+              <tr>
+                <td><code>‖</code> / <code>(...)</code> / 括外句号</td>
+                <td><code>[a ‖ b]</code> · <code>[pʰa (...) tʰa]</code></td>
+                <td><code>350 ms</code> 大（语调）组块 / extIPA 长停顿</td>
+              </tr>
+              <tr>
+                <td><code>(0.5s)</code> / <code>(250ms)</code></td>
+                <td><code>[pʰa (1.3 sec) tʰa]</code></td>
+                <td>extIPA 定时停顿（精确毫秒，上限 <code>5 s</code>）</td>
               </tr>
               <tr>
                 <td><code>{VoQS ...}</code></td>
@@ -8268,6 +9383,13 @@ onBeforeUnmount(() => {
   font-size: 0.916667rem;
 }
 
+.rm-missing-review {
+  color: var(--warning);
+  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+  border: 1px solid color-mix(in srgb, var(--warning) 32%, var(--border));
+  border-radius: var(--r-ctrl);
+}
+
 .rm-dialect-token {
   display: inline-flex;
   align-items: center;
@@ -8297,6 +9419,32 @@ onBeforeUnmount(() => {
 .rm-g2p-inp {
   width: 100%;
   height: 24px;
+}
+
+.rm-timing-control {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+}
+
+.rm-consonant-floor-sel {
+  width: 112px;
+  flex: none;
+}
+
+.rm-timing-inp {
+  width: 50px;
+  height: var(--control-height-xs);
+  min-height: var(--control-height-xs);
+  padding: 0 5px;
+  font-size: var(--control-font-size-xs);
+}
+
+.rm-timing-unit {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  flex: none;
 }
 
 .rm-synth-sel {
@@ -9170,6 +10318,13 @@ onBeforeUnmount(() => {
 }
 
 .rm-dict-tag-chip {
+  padding: 2px 7px;
+  font-size: 0.833333rem;
+}
+
+.rm-dict-tag-filter {
+  width: 100%;
+  min-height: 24px;
   padding: 2px 7px;
   font-size: 0.833333rem;
 }

@@ -1,3 +1,4 @@
+import { stripExtIpaPauses } from '@vocalcut/g2p';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
 import { parseVoqsScopedText } from '@/data/voqs-parser';
 import { findMathSpans, makeMathElement, preserveZhihuEquations } from './explore-math';
@@ -102,7 +103,7 @@ export function readZhihuHits(payload: ZhihuResult, origin: ZhihuContentOrigin =
 export type SourceSound = { start: number; text: string; ipa: string; inferred?: boolean };
 export type ModelSound = { quote: string; ipa: string };
 
-const ipaBody = /^[\p{Script=Latin}\p{M}ɐ-ʯʰ-˿꜒-ꜟʘǀǁǂǃβθχᶿᵡ¹²³⁴⁵⁶⁷⁸⁹⁰0-9.·‿↗↘↑↓,|‖()\-–⁻→ \t]+$/u;
+const ipaBody = /^[\p{Script=Latin}\p{M}ɐ-ʯʰ-˿꜒-ꜟʘǀǁǂǃβθχᶿᵡ¹²³⁴⁵⁶⁷⁸⁹⁰0-9.·‿↗↘↑↓,|‖()（）\-–⁻→ \t]+$/u;
 const markedIpa = /\[([^\[\]\r\n]{1,240})\]|(?<![\w/:])\/\/([^/\r\n]{1,240})\/\/(?![\w/])|(?<![\w/:])\/([^/\r\n]{1,240})\/(?![\w/])/gu;
 // Standard IPA uses no Unicode uppercase letters (small capitals like ᴀ/ɪ/ɴ are category Ll);
 // rejecting uppercase letters & leading digits filters out GB/T 7714 tags ([J]/[D]/[M]/[A]/[C]),
@@ -145,7 +146,7 @@ export function validIpa(ipa: string): boolean {
     }
   }
   if (!plain || !ipaBody.test(plain) || nonIpaAutoToken.test(plain)) return false;
-  const normalized = normalizeSourceIpa(plain);
+  const normalized = normalizeSourceIpa(stripExtIpaPauses(plain));
   if (!normalized) return false;
   const phones = splitIpaToPhonemes(normalized);
   return phones.length > 0 && phones.length <= 80 &&

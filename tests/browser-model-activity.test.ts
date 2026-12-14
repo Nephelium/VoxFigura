@@ -117,6 +117,26 @@ describe('browser model preload telemetry and mirror sync', () => {
       expect(mirrorDuringBackupFetch).toBe('github');
       expect(browserModelPreloadState.value.mirrorId).toBe('github');
       expect(fetchMock).toHaveBeenCalled();
+
+      // 4. SHA-256 mismatch on pinned mirror must NOT stay pinned and falls back cleanly to verified backup.
+      const goodPayload = new Uint8Array(300_000).fill(0x5a);
+      const badPayload = new Uint8Array(300_000).fill(0x00);
+      const digest = await crypto.subtle.digest('SHA-256', goodPayload);
+      const goodSha256 = Array.from(new Uint8Array(digest), (b) => b.toString(16).padStart(2, '0')).join('');
+      fetchMock.mockImplementation(async (input) => {
+        const url = String(input);
+        if (url.includes('nephelium.github.io')) {
+          return new Response(badPayload, { status: 200, headers: { 'content-length': String(badPayload.byteLength) } });
+        }
+        return new Response(goodPayload, { status: 200, headers: { 'content-length': String(goodPayload.byteLength) } });
+      });
+      const verifiedBytes = await raceDualMirrors('sha-check', {
+        path: 'browser-models/sha-check.onnx',
+        bytes: goodPayload.byteLength,
+        sha256: goodSha256,
+      });
+      expect(verifiedBytes[0]).toBe(0x5a);
+      expect(browserModelPreloadState.value.mirrorId).toBe('domestic');
     } finally {
       (globalThis as { self?: unknown }).self = origSelf;
       (globalThis as { window?: unknown }).window = origWindow;

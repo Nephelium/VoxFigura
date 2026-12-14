@@ -22,7 +22,6 @@
   "assets": {
     "head": "./assets/head.json",
     "nasal": "./assets/nasal.json",
-    "nasalSection": "./assets/nasal-section.mjs",
     "defaultPresets": "./default-presets.json",
     "presentationMetadata": "./presentation-metadata.json",
     "locales": ["en", "ja", "zh-CN"]

@@ -61,7 +61,13 @@ async function detectLimits(session: Awaited<ReturnType<typeof browserSession>>)
 
 async function predict(request: Request) {
   const sessionTask = browserSession('Text2Prosody-Lite');
-  const phoneticTask = (ready ??= initialize()).then(async (py) => {
+  if (!ready) {
+    ready = initialize().catch((error) => {
+      ready = undefined;
+      throw error;
+    });
+  }
+  const phoneticTask = ready.then(async (py) => {
     if (!request.jaMoras?.length && !request.ipaSyllables?.length) {
       await prepareBrowserPhoneticLexicons(py, request.text, request.lang);
     }
@@ -71,20 +77,25 @@ async function predict(request: Request) {
   const limits = await (detectedVocabLimits ??= detectLimits(session));
   py.globals.set('request_json', JSON.stringify({ ...request, ...limits }));
   py.runPython('steps, inputs = prepare(request_json)');
+  const feeds: Record<string, Tensor> = {};
+  let output: Record<string, Tensor> | undefined;
   try {
     const { names, tensors } = JSON.parse(py.runPython('inputs')) as { names: string[]; tensors: Record<string, Feature> };
-    const feeds: Record<string, Tensor> = {};
     for (const [key, item] of Object.entries(tensors)) {
       feeds[key] = item.kind === 'int64'
         ? new Tensor('int64', BigInt64Array.from(item.values, BigInt), item.shape)
         : new Tensor('float32', Float32Array.from(item.values), item.shape);
     }
-    const output = await session.run(feeds, names);
+    output = await session.run(feeds, names);
     py.globals.set('result_json', JSON.stringify(names.map(key => ({
-      shape: output[key].dims, values: Array.from(output[key].data as Float32Array),
+      shape: output![key].dims, values: Array.from(output![key].data as Float32Array),
     }))));
     return JSON.parse(py.runPython('decode(steps, result_json)'));
   } finally {
+    for (const tensor of Object.values(feeds)) tensor.dispose();
+    if (output) {
+      for (const tensor of Object.values(output)) tensor.dispose();
+    }
     py.runPython('steps.close()\ndel steps, inputs');
   }
 }

@@ -1,7 +1,9 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
   SAMPLE_RATE_HZ,
+  evalF0,
   msToSamples,
+  stToHz,
   type Clip,
   type F0PinSegment,
   type PhonationAnchor,
@@ -23,6 +25,9 @@ import {
 } from '@/data/dictionary-registry';
 import { deleteDialect, saveDialect, savedDialects } from '@/data/dialect-user-library';
 import { builtInDialectProfile, loadDictionaryCatalog, sameDictionaryIpa } from '@/data/pronunciation-dictionaries';
+import { buildSyllableQtaTargets, chaoLevelToSemitone, parseIpaSuprasegmentals } from '@/data/ipa-segments';
+import { computePhraseDeclinationSt } from '@/data/speech-timing';
+import { DEFAULT_FEMALE_SPEAKER_F0_HZ } from '@/data/synthesis-speaker';
 import { classifySentenceLanguage } from '@/data/sentence-compiler';
 import {
   activeUserLexiconBook,
@@ -37,11 +42,15 @@ import { sanitizePhonationPoints } from '@/data/lexicon-prosody';
 import { exportDialectDictionary, parseDialectDictionary } from '@/components/research/dialect-dictionary-io';
 import {
   DICTIONARY_DEFAULT_SYLLABLE_MS,
+  DICTIONARY_FLOW_SYLLABLE_MS,
   SINGLE_SYLLABLE_GAP_MS,
+  assertValidAuditionTiming,
   buildDictionaryEntryCompiledData,
   clipLangForDictionarySource,
   compileDialectTextFragment,
   dedupePhonationResetAnchors,
+  sanitizeAuditionTiming,
+  splitCompilationIpaUnits,
 } from '@/components/research/dictionary-synthesis';
 import { reviewText } from '@vocalcut/g2p';
 import { hasSavedProsodyState } from '@/data/lexicon-prosody';
@@ -533,7 +542,7 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     expect(hasSavedProsodyState({ segmentPoses: [{ ipa: 'a', params19: new Array(19).fill(0) }] })).toBe(false);
   });
 
-  it('uses equal default syllable duration in dictionary audition while honoring saved prosody snapshots', async () => {
+  it('distinguishes syllable citation vs connected flow rhythm & tones while honoring saved prosody snapshots', async () => {
     const yue = builtInDialectProfile('yue');
     const row = {
       id: '0',
@@ -543,25 +552,52 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     };
     const expectedSmp = msToSamples(DICTIONARY_DEFAULT_SYLLABLE_MS);
     expect(DICTIONARY_DEFAULT_SYLLABLE_MS).toBe(380);
+    expect(DICTIONARY_FLOW_SYLLABLE_MS).toBe(250);
 
-    for (const mode of ['syllable', 'flow'] as const) {
-      const compiled = await buildDictionaryEntryCompiledData({
-        sourceKind: 'preset',
-        row,
-        mode,
-        dialectProfile: yue,
-        speaker: 'JD2',
-        fRef: 165,
-        rateScale: 1,
-        poseSetId: 'recorded',
-        useTextProsody: false,
-      });
-      const durs = compiled.syllableOrder.map((id) => {
-        const s = compiled.syllables[id];
-        return s.end_smp - s.start_smp;
-      });
-      expect(durs).toEqual([expectedSmp, expectedSmp, expectedSmp, expectedSmp]);
-    }
+    const sylCompiled = await buildDictionaryEntryCompiledData({
+      sourceKind: 'preset',
+      row,
+      mode: 'syllable',
+      dialectProfile: yue,
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    const sylDurs = sylCompiled.syllableOrder.map((id) => {
+      const s = sylCompiled.syllables[id];
+      return s.end_smp - s.start_smp;
+    });
+    // Checked syllables (一, 白) are shorter than open syllables (杯, 水) at 380 ms
+    expect(sylDurs[1]).toBe(expectedSmp);
+    expect(sylDurs[3]).toBe(expectedSmp);
+    expect(sylDurs[0]).toBeLessThan(sylDurs[1]);
+    expect(sylDurs[2]).toBeLessThan(sylDurs[3]);
+    expect(sylCompiled.syllables[sylCompiled.syllableOrder[1]].start_smp - sylCompiled.syllables[sylCompiled.syllableOrder[0]].end_smp)
+      .toBe(msToSamples(SINGLE_SYLLABLE_GAP_MS));
+
+    const flowCompiled = await buildDictionaryEntryCompiledData({
+      sourceKind: 'preset',
+      row,
+      mode: 'flow',
+      dialectProfile: yue,
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    const flowDurs = flowCompiled.syllableOrder.map((id) => {
+      const s = flowCompiled.syllables[id];
+      return s.end_smp - s.start_smp;
+    });
+    expect(flowCompiled.syllables[flowCompiled.syllableOrder[1]].start_smp - flowCompiled.syllables[flowCompiled.syllableOrder[0]].end_smp)
+      .toBe(0);
+    expect(flowDurs[1]).toBe(msToSamples(DICTIONARY_FLOW_SYLLABLE_MS));
+    expect(flowDurs[3]).toBeGreaterThan(flowDurs[1]); // final open syllable lengthening
+    expect(flowDurs[0]).toBeLessThan(flowDurs[1]); // checked shorter than open
+    expect(flowCompiled.totalSmp).toBeLessThan(sylCompiled.totalSmp);
 
     const savedRow = {
       id: 'saved_1',
@@ -631,6 +667,138 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     expect(clipLangForDictionarySource('cantonese')).toBe('ipa');
   });
 
+  it('compiles Beida 18-dialect entries into proper syllables, distinguishes citation vs sandhi & neutral tone, and prevents double-scaling on save', async () => {
+    const beida = await loadDictionaryCatalog({ kind: 'sinitic', dialectId: 'beida-18' });
+    const dny = beida.read('北京 · 大年三十')!;
+    expect(dny.ipa).toBe('ta˥˩ njan˧˥ san˥˥ ʂʅ˞˧˥');
+    const hefei = beida.read('合肥 · 年三十')!;
+    expect(hefei.ipa).toContain('niĩ˥˥');
+
+    const wanshang = beida.read('北京 · 三十晚上')!;
+    expect(wanshang.ipa).toBe('san˥˥ ʂʅ˞˧˥ wan˨˩˦(˨˩) ʂaŋ⁰');
+
+    // `⁰` marks neutralTone: true while `˧` keeps neutralTone: false
+    expect(parseIpaSuprasegmentals('ʂaŋ⁰').neutralTone).toBe(true);
+    expect(parseIpaSuprasegmentals('ʂaŋ˧').neutralTone).toBe(false);
+
+    const wSyl = await buildDictionaryEntryCompiledData({
+      sourceKind: 'sinitic',
+      row: wanshang,
+      mode: 'syllable',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    const wFlow = await buildDictionaryEntryCompiledData({
+      sourceKind: 'sinitic',
+      row: wanshang,
+      mode: 'flow',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    expect(wSyl.syllableOrder).toHaveLength(4);
+    expect(wFlow.syllableOrder).toHaveLength(4);
+    // Syllable mode uses citation tone `214` for `晚`; flow mode uses sandhi tone `21`
+    expect(wSyl.syllables[wSyl.syllableOrder[2]].tone_levels).toBe('214');
+    expect(wFlow.syllables[wFlow.syllableOrder[2]].tone_levels).toBe('21');
+    // Neutral tone `上` (ʂaŋ⁰) is shortened in both modes; flow mode is clearly faster overall
+    const flowDur2 = wFlow.syllables[wFlow.syllableOrder[2]].end_smp - wFlow.syllables[wFlow.syllableOrder[2]].start_smp;
+    const flowDur3 = wFlow.syllables[wFlow.syllableOrder[3]].end_smp - wFlow.syllables[wFlow.syllableOrder[3]].start_smp;
+    expect(flowDur3).toBeLessThan(flowDur2);
+    expect(wFlow.totalSmp).toBeLessThan(wSyl.totalSmp * 0.65);
+
+    // Defensive unspaced splitter keeps sandhi parens intact while separating concatenated syllables
+    expect(splitCompilationIpaUnits('pɤ˥˧(˦˦)mɔʔ˥')).toEqual(['pɤ˥˧(˦˦)', 'mɔʔ˥']);
+
+    // Audition timing validation & extreme fast checked syllable stop-floor protection
+    expect(() =>
+      assertValidAuditionTiming({
+        speed: 3.0,
+        citationSyllableMs: 380,
+        citationGapMs: 260,
+        flowSyllableMs: 250,
+      }),
+    ).toThrow(/out|范围/u);
+    expect(sanitizeAuditionTiming({ speed: -5, flowSyllableMs: 200 })).toEqual({
+      speed: 1,
+      citationSyllableMs: 380,
+      citationGapMs: 260,
+      flowSyllableMs: 200,
+    });
+
+    const extremeChecked = await buildDictionaryEntryCompiledData({
+      sourceKind: 'sinitic',
+      row: { id: 'chk', word: '北', ipa: 'pək̚⁵' },
+      mode: 'flow',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 0.5, // 2.0x speed
+      poseSetId: 'recorded',
+      useTextProsody: false,
+      timing: { flowSyllableMs: 130 },
+    });
+    const chkSyl = extremeChecked.syllables[extremeChecked.syllableOrder[0]];
+    for (const seg of chkSyl.segments) {
+      if (seg.stop_timing) {
+        expect(seg.stop_timing.closure_ms).toBeGreaterThanOrEqual(10);
+        expect(seg.stop_timing.release_ms).toBeGreaterThanOrEqual(1);
+      }
+    }
+
+    // Saving back from Synthesis view strips handoff rateScale (e.g. 0.75x -> rateScale 1.3333) so re-audition won't double-scale
+    const proj = createInitialProject();
+    const { project: sampleProj, clip: sampleClip } = buildSampleEditedProject();
+    void proj;
+    const bookId = createUserLexiconBook('倍率归一化验收')!;
+    const appliedScale = 1 / 0.75;
+    const scaledSyl1Dur = Math.round(220 * appliedScale);
+    const scaledSyl2Dur = Math.round(320 * appliedScale);
+    const scaledGap = Math.round(60 * appliedScale);
+    const seg1 = buildSegmentsForSyllable('s1', ['j', 'ɐ', 't̚'], 0, msToSamples(scaledSyl1Dur));
+    const seg2Start = msToSamples(scaledSyl1Dur + scaledGap);
+    const seg2 = buildSegmentsForSyllable('s2', ['p', 'u', 'i'], seg2Start, seg2Start + msToSamples(scaledSyl2Dur));
+    const handoffClip: Clip = {
+      ...sampleClip,
+      end_smp: seg2Start + msToSamples(scaledSyl2Dur),
+      syllable_order: ['s1', 's2'],
+      syllables: {
+        s1: { ...sampleClip.syllables.syl_1, id: 's1', start_smp: 0, end_smp: msToSamples(scaledSyl1Dur), segments: seg1 },
+        s2: { ...sampleClip.syllables.syl_2, id: 's2', start_smp: seg2Start, end_smp: seg2Start + msToSamples(scaledSyl2Dur), segments: seg2 },
+      },
+    };
+    const unscaledProj: VcProject = { ...sampleProj, clips: { [handoffClip.id]: handoffClip }, clip_order: [handoffClip.id] };
+    try {
+      const saveRes = saveCurrentEntryToDictionary({
+        project: unscaledProj,
+        clip: handoffClip,
+        speaker: 'JD2',
+        poseSetId: 'recorded',
+        targetDictId: bookId,
+        word: '一杯',
+        language: 'yue',
+        activeTarget: {
+          sourceId: bookId,
+          sourceName: '倍率归一化验收',
+          sourceKind: 'personal',
+          rowId: '0',
+          word: '一杯',
+          ipa: 'jɐt̚⁵ pui⁵⁵',
+          appliedRateScale: appliedScale,
+        },
+      });
+      expect(saveRes.ok).toBe(true);
+      expect(saveRes.savedEntry?.entryProsody?.syllables[0].durationMs).toBeCloseTo(220, -1);
+      expect(saveRes.savedEntry?.entryProsody?.syllables[1].durationMs).toBeCloseTo(320, -1);
+    } finally {
+      deleteUserLexiconBook(bookId);
+    }
+  });
+
   it('exposes the full built-in Cantonese Jyutping dictionary in manager and keeps multi-syllable English words dotless & cohesive in audition', async () => {
     const ids = allManagedDictionaries.value.map((d) => d.id);
     expect(ids).toContain(BUILTIN_FULL_CANTONESE_ID);
@@ -689,5 +857,152 @@ describe('dictionary manager, bracket directives & synthesis state persistence',
     const jaTotalMs = Math.round((jaFlowCompiled.totalSmp / SAMPLE_RATE_HZ) * 1000);
     expect(jaTotalMs).toBeGreaterThanOrEqual(750);
     expect(jaTotalMs).toBeLessThanOrEqual(1100);
+  });
+
+  it('calibrates Chao 1..5 tone scale, phrase declination, and onset/neutral qTA alignment', async () => {
+    // 1. Uniform 1.8 st/step Chao scale keeping default female level 5 safely below 300 Hz (< 330 Hz modal guard)
+    expect([1, 2, 3, 4, 5].map((lvl) => Number(chaoLevelToSemitone(lvl).toFixed(2)))).toEqual([
+      -4.2, -2.4, -0.6, 1.2, 3.0,
+    ]);
+    const femaleLevel5Hz = stToHz(chaoLevelToSemitone(5), DEFAULT_FEMALE_SPEAKER_F0_HZ);
+    expect(femaleLevel5Hz).toBeLessThan(300);
+
+    // 2. Neutral tone uses weak stiffness (lambda = 26) toward level 2.6 rather than bouncing to mid level 3
+    const neutralTargets = buildSyllableQtaTargets('syl_n', 0, msToSamples(160), {
+      neutralTone: true,
+      fRefHz: 165,
+    });
+    expect(neutralTargets).toHaveLength(1);
+    expect(neutralTargets[0].candidates.default?.lambda_per_s).toBe(26);
+    expect(neutralTargets[0].candidates.default?.b_end_st).toBeCloseTo(chaoLevelToSemitone(2.6), 2);
+
+    // 3. Phrase declination normalizes long phrases (<= 1.2 st), resets at >=160 ms / phraseEnd, skips pinned runs
+    const longDecl = computePhraseDeclinationSt(Array.from({ length: 8 }, () => ({ gapAfterMs: 0 })));
+    expect(longDecl[0]).toBe(0);
+    expect(Math.min(...longDecl)).toBeCloseTo(-1.2, 2);
+    for (let i = 1; i < longDecl.length; i++) {
+      expect(longDecl[i]).toBeLessThan(longDecl[i - 1]);
+    }
+    const pauseDecl = computePhraseDeclinationSt([
+      { gapAfterMs: 0 },
+      { gapAfterMs: 160 },
+      { gapAfterMs: 0, phraseEnd: true },
+      { gapAfterMs: 0 },
+      { gapAfterMs: 0, pinnedByProsody: true },
+    ]);
+    expect(pauseDecl[0]).toBe(0);
+    expect(pauseDecl[1]).toBeLessThan(0);
+    expect(pauseDecl[2]).toBe(0);
+    expect(pauseDecl[3]).toBe(0);
+    expect(pauseDecl[4]).toBe(0);
+
+    // 4. Sinitic beida-18 `福州 · 三十曫晡`: citation uses 52 with 0 declination; flow uses sandhi 44 + downstep
+    const beidaCatalog = await loadDictionaryCatalog({ kind: 'sinitic', dialectId: 'beida-18' });
+    const fuzhouKey = beidaCatalog.keys.find((k) => k.includes('福州') && k.includes('三十曫晡'));
+    const fuzhouRow = fuzhouKey ? beidaCatalog.read(fuzhouKey) : undefined;
+    expect(fuzhouRow).toBeTruthy();
+
+    const fuzhouCitation = await buildDictionaryEntryCompiledData({
+      sourceKind: 'sinitic',
+      row: fuzhouRow!,
+      mode: 'syllable',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    const fzCitSyl3 = fuzhouCitation.syllables[fuzhouCitation.syllableOrder[2]];
+    expect(fzCitSyl3.tone_levels).toBe('52');
+    expect(fzCitSyl3.targets).toHaveLength(1);
+    expect(fzCitSyl3.targets[0].candidates.default?.m_st_per_s).toBeLessThan(0);
+    const fzCitSyl1 = fuzhouCitation.syllables[fuzhouCitation.syllableOrder[0]];
+    const fzCitSyl4 = fuzhouCitation.syllables[fuzhouCitation.syllableOrder[3]];
+    expect(fzCitSyl1.targets.at(-1)?.candidates.default?.b_end_st).toBeCloseTo(chaoLevelToSemitone(4), 2);
+    expect(fzCitSyl4.targets.at(-1)?.candidates.default?.b_end_st).toBeCloseTo(chaoLevelToSemitone(4), 2);
+
+    const fuzhouFlow = await buildDictionaryEntryCompiledData({
+      sourceKind: 'sinitic',
+      row: fuzhouRow!,
+      mode: 'flow',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    const flowTargets = fuzhouFlow.syllableOrder.map((id) => fuzhouFlow.syllables[id].targets.at(-1)?.candidates.default?.b_end_st ?? 0);
+    expect(fuzhouFlow.syllables[fuzhouFlow.syllableOrder[2]].tone_levels).toBe('44');
+    expect(flowTargets[0]).toBeCloseTo(1.2, 2);
+    expect(flowTargets[1]).toBeLessThan(flowTargets[0]);
+    expect(flowTargets[2]).toBeLessThan(flowTargets[1]);
+    expect(flowTargets[3]).toBeLessThan(flowTargets[2]);
+    expect(flowTargets[0] - flowTargets[3]).toBeLessThanOrEqual(1.201);
+
+    // 5. `广州 · 年三十晚` voiceless [ʃ] pre-span, sonorant onset alignment, zero-onset single-span, clean evalF0
+    const gzCompiled = await buildDictionaryEntryCompiledData({
+      sourceKind: 'sinitic',
+      row: { id: 'gz_ny', word: '广州 · 年三十晚', ipa: 'nin˨˨ ʃa˥˧ a˨˨ man˨˧' },
+      mode: 'flow',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+      useTextProsody: false,
+    });
+    expect(gzCompiled.syllableOrder).toHaveLength(4);
+    const gzSyl1 = gzCompiled.syllables[gzCompiled.syllableOrder[0]]; // nin˨˨ (sonorant onset)
+    const gzSyl2 = gzCompiled.syllables[gzCompiled.syllableOrder[1]]; // ʃa˥˧ (voiceless onset)
+    const gzSyl3 = gzCompiled.syllables[gzCompiled.syllableOrder[2]]; // a˨˨ (pure vowel)
+    const gzSyl4 = gzCompiled.syllables[gzCompiled.syllableOrder[3]]; // man˨˧ (sonorant onset)
+    expect(gzSyl1.targets).toHaveLength(1);
+    expect(gzSyl2.targets).toHaveLength(2);
+    expect(gzSyl2.targets[0].voiced).toBe(false);
+    expect(gzSyl2.targets[1].voiced).toBe(true);
+    expect(gzSyl3.targets).toHaveLength(1);
+    expect(gzSyl4.targets).toHaveLength(1);
+
+    const allSpans = gzCompiled.syllableOrder.flatMap((id) => gzCompiled.syllables[id].targets);
+    const evalRes = evalF0({
+      total_smp: gzCompiled.totalSmp,
+      step_smp: 240,
+      f_ref_hz: 248.6,
+      context: 'speech',
+      speech_onset_from_target: true,
+      spans: allSpans,
+      pins: [],
+    });
+    expect(evalRes.ok).toBe(true);
+    if (evalRes.ok) {
+      expect(evalRes.value.speed_warnings ?? []).toHaveLength(0);
+      const vowelSpan = gzSyl2.targets[1];
+      const vowelIdxs = evalRes.value.times_smp
+        .map((t, i) => (t >= vowelSpan.start_smp && t < vowelSpan.end_smp ? i : -1))
+        .filter((i) => i >= 0);
+      expect(vowelIdxs.length).toBeGreaterThanOrEqual(2);
+      const startVowelHz = evalRes.value.f0_hz[vowelIdxs[0]];
+      const endVowelHz = evalRes.value.f0_hz[vowelIdxs.at(-1)!];
+      expect(startVowelHz).toBeGreaterThan(stToHz(1.5, 248.6));
+      expect(startVowelHz).toBeGreaterThan(endVowelHz);
+      expect(Math.max(...evalRes.value.f0_hz)).toBeLessThan(310);
+    }
+
+    // 6. Custom dialect fragment relies on qTA targets rather than linear 2-point f0Pins override
+    const profile = {
+      ...builtInDialectProfile('yue'),
+      lexicon: [{ text: '测试', ipa: '[si⁵⁵ si⁵⁵]', note: '' }],
+    };
+    const diaCompiled = compileDialectTextFragment(profile, '测试', {
+      mode: 'flow',
+      speaker: 'JD2',
+      fRef: 165,
+      rateScale: 1,
+      poseSetId: 'recorded',
+    });
+    expect(diaCompiled.syllableOrder).toHaveLength(2);
+    expect(diaCompiled.f0Pins).toHaveLength(0);
+    expect(diaCompiled.syllables[diaCompiled.syllableOrder[1]].targets[0].candidates.default?.b_end_st).toBeLessThan(
+      chaoLevelToSemitone(5),
+    );
   });
 });

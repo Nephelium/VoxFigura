@@ -14,9 +14,12 @@ import {
   pauseMark,
   longPause,
   IPA_SPACE_PAUSE_MS,
-  IPA_SLASH_PAUSE_MS,
+  IPA_SHORT_PAUSE_MS,
+  IPA_MEDIUM_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
+  EXTIPA_TIMED_PAUSE_MAX_MS,
   IPA_SPACE_PAUSE_TOKEN,
+  parseExtIpaPause,
   parseLanguageBracketTag,
   type BracketLanguageTag,
   type ProsodyLangHint,
@@ -29,11 +32,21 @@ export {
   parseLanguageBracketTag,
   extractLastLanguageBracketTag,
   IPA_SPACE_PAUSE_MS,
-  IPA_SLASH_PAUSE_MS,
+  IPA_SHORT_PAUSE_MS,
+  IPA_MEDIUM_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
+  EXTIPA_TIMED_PAUSE_MAX_MS,
   IPA_SPACE_PAUSE_TOKEN,
+  EXTIPA_PAUSE_SOURCE,
+  parseExtIpaPause,
+  hasExtIpaPause,
+  matchExtIpaPauseAt,
+  stripExtIpaPauses,
+  extractChunkOnlyPause,
   type BracketLanguageTag,
   type ProsodyLangHint,
+  type ParsedExtIpaPause,
+  type ResolvedPauseDirective,
 } from './text-tokens.ts';
 import {reviewKana,type KanaLexicon} from './kana-readings.ts';
 import {normalizeJapaneseWord} from './japanese-dictionary.ts';
@@ -46,6 +59,16 @@ import {
   type LyricsLanguage,
 } from './multilang-g2p.ts';
 import { lookupCantoneseHanRun, type CantoneseLexicon } from './cantonese-dictionary.ts';
+import {
+  lookupHistoricalChineseHanRun,
+  type HistoricalChineseLexicon,
+  type HistoricalChineseSchemeId,
+} from './historical-chinese-dictionary.ts';
+import {
+  lookupSiniticDialectHanRun,
+  type SiniticDialectId,
+  type SiniticDialectLexicon,
+} from './sinitic-dialect-dictionary.ts';
 import { isHangulRun, reviewKoreanWord, type KoreanLexicon } from './korean-g2p.ts';
 import type {JapaneseKanjiSegment} from './japanese-accent.ts';
 import {tr} from './shims.ts';
@@ -53,11 +76,17 @@ import {tr} from './shims.ts';
 export type Lexicon=Map<string,string[]>;
 export interface ReadingRow {
   word:string;ipa:string;choices:string[];pause:number;leadingPause?:number;
-  language?:'zh'|'en'|'ja'|'ko'|'yue'|'es'|'ipa';phraseEnd?:boolean;
+  leadingPausePhraseEnd?:boolean;
+  leadingPauseTimed?:boolean;
+  explicitTimedPause?:boolean;
+  language?:'zh'|'en'|'ja'|'ko'|'yue'|'ltc'|'es'|'ipa';phraseEnd?:boolean;
   /** Explicit prosody language hint set by a preceding `【中文】`/`【英语】`/etc. bracket directive. */
   prosodyLangHint?: ProsodyLangHint;
   /** True when the phrase following this row ends with `?` or `？`. */
   endsWithQuestion?: boolean;
+  /** True when an active historical Chinese or Sinitic dialect lexicon does not contain this Hanzi (strictly never silently fallen back to Mandarin). */
+  missingInLexicon?: boolean;
+  missingSchemeId?: HistoricalChineseSchemeId | SiniticDialectId;
   sourceWord?:string;
   syllableIndex?:number;
   syllableCount?:number;
@@ -84,10 +113,14 @@ export interface ReviewTextOptions {
   jaKanji?: ReadonlyMap<string, readonly JapaneseKanjiSegment[]>;
   /** Offline Cantonese Jyutping character & polyphone lexicon from `loadCantoneseDictionary()`. */
   yueLexicon?: CantoneseLexicon;
+  /** Offline Middle Chinese (Qieyun / Guangyun) lexicon from `loadHistoricalChineseDictionary()`. */
+  ltcLexicon?: HistoricalChineseLexicon;
+  /** Offline Sinitic dialect lexicon from `loadSiniticDialectDictionary()`. */
+  siniticLexicon?: SiniticDialectLexicon;
   /** Offline Seoul M33 Korean pronunciation lexicon from `koreanReadingsFor()`. */
   koLexicon?: KoreanLexicon;
-  /** Optional per-language personal lexicon buckets to isolate zh/en/ja/ko/yue overrides cleanly. */
-  personalByLang?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue', Lexicon>>;
+  /** Optional per-language personal lexicon buckets to isolate zh/en/ja/ko/yue/ltc/ipa overrides cleanly. */
+  personalByLang?: Partial<Record<'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa', Lexicon>>;
 }
 
 const key=(word:string)=>word.normalize('NFC').toLowerCase().replace(/’/gu,"'").trim().replace(/\s+/gu,' ');
@@ -122,6 +155,8 @@ function englishWordEndsSentence(words: readonly string[], index: number, contin
   if (mark === undefined) return !continues;
   if (mark === '.' && englishAbbreviationEnd.test(words[index])
       && (/^[\p{L}\p{N}]/u.test(words[next + 1] ?? '') || (next + 1 === words.length && continues))) return false;
+  const extPause = parseExtIpaPause(mark);
+  if (extPause && extPause.durationMs >= IPA_LONG_PAUSE_MS) return true;
   return pauseMark.test(mark) && /[.!?。！？…‖\r\n]/u.test(mark);
 }
 
@@ -450,33 +485,52 @@ export function reviewText(
   const activeProsodyHint = (): ProsodyLangHint | undefined => {
     if (!activeLangTag || activeLangTag === 'auto') return undefined;
     if (activeLangTag === 'yue') return 'zh';
-    if (activeLangTag === 'es') return 'ipa';
+    if (activeLangTag === 'es' || activeLangTag === 'ltc') return 'ipa';
     return activeLangTag;
   };
   const effectivePrimaryLang = (): LyricsLanguage | undefined => {
-    if (activeLangTag === 'zh' || activeLangTag === 'en' || activeLangTag === 'ja' || activeLangTag === 'yue' || activeLangTag === 'es') {
+    if (
+      activeLangTag === 'zh' ||
+      activeLangTag === 'en' ||
+      activeLangTag === 'ja' ||
+      activeLangTag === 'ko' ||
+      activeLangTag === 'yue' ||
+      activeLangTag === 'es' ||
+      activeLangTag === 'ltc'
+    ) {
       return activeLangTag;
     }
     return basePrimaryLang;
   };
   const prefersJaHanzi = () => {
     const p = effectivePrimaryLang();
-    return p === 'ja' || (secondaryLang === 'ja' && p !== 'zh' && p !== 'yue');
+    return p === 'ja' || (secondaryLang === 'ja' && p !== 'zh' && p !== 'yue' && p !== 'ltc');
+  };
+  const prefersLtcHanzi = () => {
+    const p = effectivePrimaryLang();
+    return p === 'ltc' || (secondaryLang === 'ltc' && p !== 'zh' && p !== 'yue' && p !== 'ja');
   };
   const prefersYueHanzi = () => {
     const p = effectivePrimaryLang();
-    return p === 'yue' || (secondaryLang === 'yue' && p !== 'zh');
+    return p === 'yue' || (secondaryLang === 'yue' && p !== 'zh' && p !== 'ltc');
   };
+  const siniticHanActive = () =>
+    (!activeLangTag || activeLangTag === 'ipa') &&
+    Boolean(options?.siniticLexicon && !options.siniticLexicon.catalogOnly);
+  const prefersSiniticIpaHanzi = () =>
+    siniticHanActive() || activeLangTag === 'ipa';
   const activeLatinPriority = (): LyricsLanguage[] => {
     const p = effectivePrimaryLang();
     const list: LyricsLanguage[] = [];
-    if (p && p !== 'zh') list.push(p);
-    if (secondaryLang && secondaryLang !== 'zh' && !list.includes(secondaryLang)) list.push(secondaryLang);
+    if (p && p !== 'zh' && p !== 'ltc' && p !== 'ko') list.push(p);
+    if (secondaryLang && secondaryLang !== 'zh' && secondaryLang !== 'ltc' && secondaryLang !== 'ko' && !list.includes(secondaryLang)) list.push(secondaryLang);
     return list;
   };
 
   const rows:ReadingRow[]=[];
   let leadingPause=0;
+  let leadingPausePhraseEnd = false;
+  let leadingPauseTimed = false;
   function row(word:string,choices:string[],language?:ReadingRow['language'],extra?:Partial<ReadingRow>){
     const clean=[...new Set(choices.filter(v=>v&&v!=='?'))];
     rows.push({word,choices:clean,ipa:clean[0]??'',pause:0,language,...extra});
@@ -511,7 +565,7 @@ export function reviewText(
     return clean.at(-1);
   }
 
-  type PersonalBucketKey = 'zh' | 'en' | 'ja' | 'ko' | 'yue';
+  type PersonalBucketKey = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'ipa';
   type PhraseEntry = { parts: string[]; choices: string[] };
   const normPersonalPart = (part: string, isJa: boolean): string => {
     if (isJa) {
@@ -532,7 +586,7 @@ export function reviewText(
         rawParts = tokens(word);
       }
       const parts = rawParts.map((p) => normPersonalPart(p, isJa)).filter(Boolean);
-      if (!parts.length || parts.some((p) => pauseMark.test(p))) continue;
+      if (!parts.length || parts.some((p) => pauseMark.test(p) || parseExtIpaPause(p) !== null)) continue;
       const list = idx.get(parts[0]) ?? [];
       list.push({ parts, choices });
       idx.set(parts[0], list);
@@ -548,6 +602,8 @@ export function reviewText(
         ja: buildPhraseIndex(options?.personalByLang?.ja, true),
         ko: buildPhraseIndex(options?.personalByLang?.ko, false),
         yue: buildPhraseIndex(options?.personalByLang?.yue, false),
+        ltc: buildPhraseIndex(options?.personalByLang?.ltc, false),
+        ipa: buildPhraseIndex(options?.personalByLang?.ipa, false),
       }
     : {};
   const fallbackPhraseIndex = hasPersonalByLang ? new Map<string, PhraseEntry[]>() : buildPhraseIndex(personal, true);
@@ -581,7 +637,10 @@ export function reviewText(
     if (word === IPA_SPACE_PAUSE_TOKEN) {
       const previous = rows.at(-1);
       if (previous && !previous.linkedToNext) {
-        previous.pause = Math.max(previous.pause, IPA_SPACE_PAUSE_MS);
+        if (IPA_SPACE_PAUSE_MS > previous.pause) {
+          previous.pause = IPA_SPACE_PAUSE_MS;
+          delete previous.explicitTimedPause;
+        }
       }
       continue;
     }
@@ -604,7 +663,14 @@ export function reviewText(
     }
     const normalized = key(word);
     // Personal lexicon overrides take precedence over built-in dictionaries (isolated by language bucket when provided).
-    if (!pauseMark.test(word) && word !== '/' && word !== '／' && !/^\d+$/u.test(word)) {
+    if (
+      !pauseMark.test(word) &&
+      parseExtIpaPause(word) === null &&
+      word !== '‿' &&
+      word !== '/' &&
+      word !== '／' &&
+      !/^\d+$/u.test(word)
+    ) {
       let personalEntry: PhraseEntry | undefined;
       let matchedBucketLang: PersonalBucketKey | undefined;
       if (hasPersonalByLang) {
@@ -618,9 +684,15 @@ export function reviewText(
           personalEntry = findPersonalInIndex(phraseIndexByLang.ko, i, false);
           if (personalEntry) matchedBucketLang = 'ko';
         } else if (/^\p{Script=Han}$/u.test(word) || word === '々') {
-          if (prefersJaHanzi()) {
+          if (prefersSiniticIpaHanzi()) {
+            personalEntry = findPersonalInIndex(phraseIndexByLang.ipa, i, false);
+            if (personalEntry) matchedBucketLang = 'ipa';
+          } else if (prefersJaHanzi()) {
             personalEntry = findPersonalInIndex(phraseIndexByLang.ja, i, true);
             if (personalEntry) matchedBucketLang = 'ja';
+          } else if (prefersLtcHanzi()) {
+            personalEntry = findPersonalInIndex(phraseIndexByLang.ltc, i, false);
+            if (personalEntry) matchedBucketLang = 'ltc';
           } else if (prefersYueHanzi()) {
             personalEntry = findPersonalInIndex(phraseIndexByLang.yue, i, false);
             if (personalEntry) matchedBucketLang = 'yue';
@@ -655,11 +727,12 @@ export function reviewText(
               : allJa
                 ? 'ja'
                 : allHan
-                  ? (activeLangTag === 'yue' ? 'yue' : activeLangTag === 'ja' ? 'ja' : 'zh')
+                  ? (activeLangTag === 'ltc' ? 'ltc' : activeLangTag === 'yue' ? 'yue' : activeLangTag === 'ja' ? 'ja' : 'zh')
                   : undefined);
         const joinedWord = matched.join(allHan || allJa ? '' : ' ');
         const primaryIpa = personalEntry.choices[0] ?? '';
-        const personalHint: ProsodyLangHint | undefined = language === 'ko' ? 'ko' : activeProsodyHint();
+        const personalHint: ProsodyLangHint | undefined =
+          language === 'ko' ? 'ko' : language === 'ipa' ? 'ipa' : activeProsodyHint();
         if (language === 'en' && splitEn && primaryIpa.includes('.')) {
           const sylParts = primaryIpa.split('.').filter(Boolean);
           const labels = splitEnglishWordDisplay(joinedWord, sylParts.length);
@@ -667,7 +740,7 @@ export function reviewText(
             row(labels[sIdx] ?? joinedWord, [sIpa], 'en', { sourceWord: joinedWord, syllableIndex: sIdx, syllableCount: sylParts.length });
           });
         } else if (
-          (language === 'zh' || language === 'ja' || language === 'ko' || language === 'yue') &&
+          (language === 'zh' || language === 'ja' || language === 'ko' || language === 'yue' || language === 'ltc' || language === 'ipa') &&
           [...joinedWord].length > 1 &&
           /\s+/u.test(primaryIpa.trim())
         ) {
@@ -694,9 +767,15 @@ export function reviewText(
       }
     }
     // Contiguous Japanese Kanji+Kana run resolved offline via `ja-accent-v1` when Japanese is selected.
-    if (prefersJaHanzi() && jaKanji?.size && (/^\p{Script=Han}$/u.test(word) || word === '々' || isKanaRun(word))) {
+    if (prefersJaHanzi() && !siniticHanActive() && jaKanji?.size && (/^\p{Script=Han}$/u.test(word) || word === '々' || isKanaRun(word))) {
       let j = i;
-      while (j < words.length && (/^\p{Script=Han}$/u.test(words[j]) || words[j] === '々' || isKanaRun(words[j]))) j++;
+      while (j < words.length && (/^\p{Script=Han}$/u.test(words[j]) || words[j] === '々' || isKanaRun(words[j]))) {
+        const stopAtPersonal = hasPersonalByLang
+          ? findPersonalInIndex(phraseIndexByLang.ja, j, true)
+          : findPersonalInIndex(fallbackPhraseIndex, j, true);
+        if (j > i && stopAtPersonal) break;
+        j++;
+      }
       const joined = words.slice(i, j).join('');
       const segments = jaKanji.get(joined);
       if (segments?.length) {
@@ -742,15 +821,55 @@ export function reviewText(
         continue;
       }
     }
+    if (word === '‿') {
+      const previous = rows.at(-1);
+      if (previous) {
+        previous.linkedToNext = true;
+        previous.pause = 0;
+      }
+      continue;
+    }
+    const extPause = parseExtIpaPause(word);
+    if (extPause) {
+      const previous = rows.at(-1);
+      if (previous && !previous.linkedToNext) {
+        if (extPause.durationMs > previous.pause) {
+          previous.pause = extPause.durationMs;
+          if (extPause.timed) previous.explicitTimedPause = true;
+          else delete previous.explicitTimedPause;
+        } else if (extPause.durationMs === previous.pause && extPause.timed) {
+          previous.explicitTimedPause = true;
+        }
+        if (extPause.phraseEnd) previous.phraseEnd = true;
+      } else if (!previous) {
+        if (extPause.durationMs > leadingPause) {
+          leadingPause = extPause.durationMs;
+          leadingPauseTimed = extPause.timed;
+        } else if (extPause.durationMs === leadingPause && extPause.timed) {
+          leadingPauseTimed = true;
+        }
+        if (extPause.phraseEnd) leadingPausePhraseEnd = true;
+      }
+      continue;
+    }
     if(pauseMark.test(word)){
       const previous=rows.at(-1);
-      const duration=longPause.test(word)?IPA_LONG_PAUSE_MS:180;
+      const duration=longPause.test(word)?IPA_LONG_PAUSE_MS:IPA_MEDIUM_PAUSE_MS;
       if(previous && !previous.linkedToNext){
-        previous.pause=Math.max(previous.pause,duration);
+        if (duration > previous.pause) {
+          previous.pause = duration;
+          delete previous.explicitTimedPause;
+        }
         previous.phraseEnd=true;
         if (/[?？]/u.test(word)) previous.endsWithQuestion = true;
       }
-      else if(!previous) leadingPause=Math.max(leadingPause,duration);
+      else if(!previous) {
+        if (duration > leadingPause) {
+          leadingPause = duration;
+          leadingPauseTimed = false;
+        }
+        leadingPausePhraseEnd = true;
+      }
       continue;
     }
     // Plain ASCII numbers 0-9 are read aloud as digits (never treated as tone numbers)
@@ -773,13 +892,6 @@ export function reviewText(
       continue;
     }
 
-    if (word === '/' || word === '／') {
-      const previous = rows.at(-1);
-      if (previous && !previous.linkedToNext) {
-        previous.pause = Math.max(previous.pause, IPA_SLASH_PAUSE_MS);
-      }
-      continue;
-    }
     if (/^[\p{P}\p{S}ˈˌːˑ‿ꜛꜜ↑↓↗↘]+$/u.test(word)) continue;
     const hanExplicitMatch = /^(\p{Script=Han})\(([^()]{1,10})\)$/u.exec(word);
     if (hanExplicitMatch) {
@@ -800,10 +912,86 @@ export function reviewText(
       continue;
     }
     if(/^\p{Script=Han}$/u.test(word)){
+      if (siniticHanActive()) {
+        const siniticLex = options!.siniticLexicon!;
+        let j = i;
+        while (j < words.length && /^\p{Script=Han}$/u.test(words[j])) {
+          const stopAtPersonal = hasPersonalByLang
+            ? findPersonalInIndex(phraseIndexByLang.ipa, j, false)
+            : findPersonalInIndex(fallbackPhraseIndex, j, false);
+          if (j > i && stopAtPersonal) break;
+          j++;
+        }
+        const hanChars = words.slice(i, j);
+        const diaPerChar = lookupSiniticDialectHanRun(hanChars.join(''), siniticLex);
+        for (let k = 0; k < hanChars.length; k++) {
+          const ch = hanChars[k];
+          const choices = diaPerChar[k] ?? [];
+          if (choices.length) {
+            row(ch, [...choices], 'ipa', { prosodyLangHint: 'ipa' });
+          } else {
+            row(ch, [], 'ipa', {
+              prosodyLangHint: 'ipa',
+              missingInLexicon: true,
+              missingSchemeId: siniticLex.id,
+            });
+          }
+        }
+        i = j - 1;
+        continue;
+      }
+      if (activeLangTag === 'ipa' && !options?.siniticLexicon && hasPersonalByLang && (phraseIndexByLang.ipa?.size ?? 0) > 0) {
+        row(word, [], 'ipa', {
+          prosodyLangHint: 'ipa',
+          missingInLexicon: true,
+        });
+        continue;
+      }
+      if (prefersLtcHanzi() && options?.ltcLexicon) {
+        // Stop at any explicit per-character personal override or Mandarin parenthesized override in the run
+        let j = i;
+        while (j < words.length && /^\p{Script=Han}$/u.test(words[j])) {
+          const stopAtPersonal = hasPersonalByLang
+            ? findPersonalInIndex(phraseIndexByLang.ltc, j, false)
+            : findPersonalInIndex(fallbackPhraseIndex, j, false);
+          if (j > i && stopAtPersonal) break;
+          j++;
+        }
+        const hanChars = words.slice(i, j);
+        const ltcPerChar = lookupHistoricalChineseHanRun(hanChars.join(''), options.ltcLexicon);
+        for (let k = 0; k < hanChars.length; k++) {
+          const ch = hanChars[k];
+          const choices = ltcPerChar[k] ?? [];
+          if (choices.length) {
+            row(ch, [...choices], 'ltc', { prosodyLangHint: 'ipa' });
+          } else {
+            row(ch, [], 'ltc', {
+              prosodyLangHint: 'ipa',
+              missingInLexicon: true,
+              missingSchemeId: options.ltcLexicon.schemeId,
+            });
+          }
+        }
+        i = j - 1;
+        continue;
+      }
+      if (prefersLtcHanzi() && !options?.ltcLexicon && hasPersonalByLang && (phraseIndexByLang.ltc?.size ?? 0) > 0) {
+        row(word, [], 'ltc', {
+          prosodyLangHint: 'ipa',
+          missingInLexicon: true,
+        });
+        continue;
+      }
       if (prefersYueHanzi()) {
         if (options?.yueLexicon) {
           let j = i;
-          while (j < words.length && /^\p{Script=Han}$/u.test(words[j])) j++;
+          while (j < words.length && /^\p{Script=Han}$/u.test(words[j])) {
+            const stopAtPersonal = hasPersonalByLang
+              ? findPersonalInIndex(phraseIndexByLang.yue, j, false)
+              : findPersonalInIndex(fallbackPhraseIndex, j, false);
+            if (j > i && stopAtPersonal) break;
+            j++;
+          }
           const hanChars = words.slice(i, j);
           const jpPerChar = lookupCantoneseHanRun(hanChars.join(''), options.yueLexicon);
           for (let k = 0; k < hanChars.length; k++) {
@@ -903,6 +1091,10 @@ export function reviewText(
     }
     row(word, [], undefined);
   }
-  if(leadingPause&&rows.length)rows[0].leadingPause=leadingPause;
+  if (leadingPause && rows.length) {
+    rows[0].leadingPause = leadingPause;
+    if (leadingPausePhraseEnd) rows[0].leadingPausePhraseEnd = true;
+    if (leadingPauseTimed) rows[0].leadingPauseTimed = true;
+  }
   return rows;
 }

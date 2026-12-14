@@ -2,12 +2,12 @@
   "IPA2Tract-Lite": {
     "extension": "onnx",
     "bytes": 22390448,
-    "sha256": "5f2b40a206b2fa6e2238551d007b17c8f7451fbc719625b5e9e7d3771eec0a92"
+    "sha256": "f0f663ae9272b51cb12429336408b5e157a6565774448934469ddde81f5f6130"
   },
   "Text2Prosody-Lite": {
     "extension": "onnx",
     "bytes": 12906548,
-    "sha256": "34c6a2375fe1cab9a20211877702ec784c78350538fb8a448e0acbed4be52f70"
+    "sha256": "eb45ed4ffd2366718446eb12bde07dda3a5acf9bbbd50a7710ce8d282630ffe3"
   },
   "Tract2Area-Proxy": {
     "extension": "onnx",
@@ -17,7 +17,7 @@
   "Tract2Vox-Lite": {
     "extension": "onnx",
     "bytes": 45685092,
-    "sha256": "15a732a6380bd73756b4bf039a2a985fcff0d130a671675f20398ebc0f8f578a"
+    "sha256": "1e45414aaa0257c67750fb653ffc89959eb7fcb528d9430f73d9bc17713cb934"
   },
   "Vox2Spk-Lite": {
     "extension": "onnx",
@@ -26,13 +26,13 @@
   },
   "Vox2Tract-Lite": {
     "extension": "onnx",
-    "bytes": 24298258,
-    "sha256": "10fa8911f6ec6800cf6aba3d16475d18d60043ac0ecf1bd38650ef1295174480"
+    "bytes": 24297978,
+    "sha256": "95a40a809b9f7264ae5c2a370281798d270f669f7c13810846b4cbcd83dc6790"
   },
   "Vox2Align-Lite": {
     "extension": "onnx",
     "bytes": 38899614,
-    "sha256": "b6f20c936bb6ce7f9288265d8c2498afd5ca6fbf5b3b64756525b729fbfdc8b5"
+    "sha256": "7bf1eafcb7c8d25610caf5bd3da51fe3103d4f50decb7531f25465305aa5c9b0"
   },
   "DPDFNet": {
     "extension": "onnx",
@@ -41,8 +41,8 @@
   },
   "canonical-m33-poses-narrow": {
     "extension": "json",
-    "bytes": 204447,
-    "sha256": "35875acee69ca5d292e099e07e49dae528150f3db454fc8ac2ad59230e1e2494"
+    "bytes": 221560,
+    "sha256": "eefc5d47b50d74d569249376404271245cfc3098121890eb3b0022ce5741015a"
   },
   "ref-dynamic-m33-bank": {
     "extension": "vfpack",
@@ -51,18 +51,18 @@
   },
   "vox2align-m33-vocab": {
     "extension": "json",
-    "bytes": 106681,
-    "sha256": "ba25b2c6f5b631a291fb089b0df1e6e9553b555621f5bca96cf0ec529ceea50d"
+    "bytes": 219111,
+    "sha256": "c93a78c26f0af5aeca2593b6514b3663d9070e3e423e992fb53601bd55962ddd"
   },
   "tract2vox-m33-nsf-params": {
     "extension": "json",
-    "bytes": 550,
-    "sha256": "bd2ec79b0c91dc64439e32c847ccf6057f944bca799fa5c35fce0afeb3b269b8"
+    "bytes": 549,
+    "sha256": "d7daadfbb0e932833bba64d74d00f49fb44e72fc22a47c71a5b87dffa0ccfc99"
   },
   "default-ipa-poses": {
     "extension": "vfpack",
-    "bytes": 30004,
-    "sha256": "9b0ca80bac6736685223f2cf2e9d5a0c6d81ea0639b47531feafbee27e89864e"
+    "bytes": 29707,
+    "sha256": "2eb2a583b4829d02c743b26db3f869f826ecb3e6d3b51735143fe5ff5c3f2762"
   },
   "phonetic-lexicon-mandarin": {
     "extension": "vfpack",

@@ -13,6 +13,7 @@ import re
 from hmac import compare_digest
 import shutil
 import socket
+import sqlite3
 import sys
 from threading import Thread
 import traceback
@@ -45,6 +46,7 @@ from onnx_inference import clear_prosody_vocab_cache  # noqa: E402
 from prosody_bridge import ProsodyBridge  # noqa: E402
 from realtime_m27 import RealtimeM27Service  # noqa: E402
 import ipa_reference_library  # noqa: E402
+from mcpdict_bridge import MCPDICT_BRIDGE  # noqa: E402
 from voice_morph_bridge import VoiceMorphBridge  # noqa: E402
 
 DENSE_MANAGER = DenseEngineManager()
@@ -285,9 +287,74 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
 
+        if path == "/lexicons/mcpdict/status":
+            self._send_json(200, MCPDICT_BRIDGE.status())
+            return
+
+        if path == "/lexicons/mcpdict/scan-downloads":
+            qs = parse_qs(parsed.query)
+            filename_hint = (qs.get("filename", [""])[0] or "").strip()
+            try:
+                self._send_json(200, MCPDICT_BRIDGE.scan_downloads(filename_hint=filename_hint))
+            except Exception as exc:
+                self._send_json(500, {"ok": False, "hint": f"扫描下载目录失败：{exc}"})
+            return
+
+        if path == "/lexicons/mcpdict/catalog":
+            qs = parse_qs(parsed.query)
+            raw_lk = (qs.get("lang_keys", [""])[0] or "").strip()
+            lang_keys = [k.strip() for k in raw_lk.split(",") if k.strip()] if "lang_keys" in qs else None
+            try:
+                res = MCPDICT_BRIDGE.get_catalog(
+                    group_by=(qs.get("group_by", ["province"])[0] or "province"),
+                    region=(qs.get("region", [""])[0] or ""),
+                    partition=(qs.get("partition", [""])[0] or ""),
+                    query=(qs.get("query", [""])[0] or ""),
+                    ipa_only=(qs.get("ipa_only", ["1"])[0] != "0"),
+                    history_only=(qs.get("history_only", ["0"])[0] == "1"),
+                    hide_builtin_dups=(qs.get("hide_builtin_dups", ["0"])[0] == "1"),
+                    lang_keys=lang_keys,
+                    limit=int(qs.get("limit", ["120"])[0] or "120"),
+                    offset=int(qs.get("offset", ["0"])[0] or "0"),
+                )
+                self._send_json(200, res)
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "hint": str(exc)})
+            except (sqlite3.Error, OSError) as exc:
+                self._send_json(500, {"ok": False, "hint": f"音典目录读取失败：{exc}"})
+            return
+
+        if path == "/lexicons/mcpdict/lookup":
+            qs = parse_qs(parsed.query)
+            raw_lk = (qs.get("lang_keys", [""])[0] or "").strip()
+            lang_keys = [k.strip() for k in raw_lk.split(",") if k.strip()] if "lang_keys" in qs else None
+            try:
+                res = MCPDICT_BRIDGE.lookup_char(
+                    qs.get("char", [""])[0] or "",
+                    region=(qs.get("region", [""])[0] or ""),
+                    partition=(qs.get("partition", [""])[0] or ""),
+                    query=(qs.get("query", [""])[0] or ""),
+                    ipa_only=(qs.get("ipa_only", ["1"])[0] != "0"),
+                    history_only=(qs.get("history_only", ["0"])[0] == "1"),
+                    hide_builtin_dups=(qs.get("hide_builtin_dups", ["0"])[0] == "1"),
+                    lang_keys=lang_keys,
+                    limit=int(qs.get("limit", ["100"])[0] or "100"),
+                    offset=int(qs.get("offset", ["0"])[0] or "0"),
+                )
+                self._send_json(200, res)
+            except FileNotFoundError as exc:
+                self._send_json(409, {"ok": False, "hint": str(exc)})
+            except ValueError as exc:
+                self._send_json(400, {"ok": False, "hint": str(exc)})
+            except (sqlite3.Error, OSError) as exc:
+                self._send_json(500, {"ok": False, "hint": f"音典查询失败：{exc}"})
+            return
+
         if path == "/models/voice-morph":
             try:
                 self._send_json(200, VOICE_MORPH_BRIDGE.metadata())
+            except EngineBusyError as exc:
+                self._send_json(503, exc.result)
             except (ValueError, FileNotFoundError, ImportError, RuntimeError) as error:
                 self._send_json(503, {"ok": False, "hint": str(error)})
             return
@@ -353,6 +420,8 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 try:
                     data = measures(ipa_reference_library.index(), ipa_reference_library.LIBRARY, speaker)
                     self._send_json(200, ipa_reference_library.playback_measurements(data))
+                except EngineBusyError as exc:
+                    self._send_json(503, exc.result)
                 except ValueError as error:
                     self._send_json(400, {"ok": False, "hint": str(error)})
                 except (OSError, RuntimeError) as error:
@@ -408,6 +477,8 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     return
                 try:
                     data = ipa_reference_library.load_resource(*ipa_resource.groups(), M27_BRIDGE, audio_gain=audio_gain)
+                except EngineBusyError as exc:
+                    self._send_json(503, exc.result)
                 except (OSError, RuntimeError, ValueError) as error:
                     self._send_json(503, {"ok": False, "hint": f"本机 Tract2Vox-Lite 未完成重合成：{error}"})
                     return
@@ -444,13 +515,10 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             try:
                 meta = DENSE_MANAGER.metadata(speaker)
                 self._send_json(200, meta)
+            except EngineBusyError as exc:
+                self._send_json(503, exc.result)
             except ValueError as exc:
                 self._send_json(400, {"ok": False, "error": {"code": "validation_error", "hint": str(exc)}})
-            return
-
-        if path == "/models/kf2tract":
-            ready = LOCAL_MODEL_MANAGER.is_enabled("IPA2Tract-Lite") and LOCAL_MODEL_MANAGER.active_path("IPA2Tract-Lite").is_file()
-            self._send_json(200, {"weights_ready": ready, "model": "IPA2Tract-Lite"})
             return
 
         self._send_json(404, {"ok": False, "error": {"code": "not_found", "hint": f"Unknown GET path: {path}"}})
@@ -500,6 +568,11 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                 self._send_json(400, {"hint": "DPDFNet 未能处理音频：" + str(exc)})
             return
 
+        raw_ct = (self.headers.get("Content-Type") or "").split(";", 1)[0].strip().lower()
+        if raw_ct and raw_ct != "application/json":
+            self._send_json(415, {"ok": False, "error": {"code": "unsupported_media_type", "hint": "Content-Type 须为 application/json"}})
+            return
+
         try:
             payload = self._read_json()
         except PayloadTooLargeError as exc:
@@ -515,6 +588,37 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             return
 
         try:
+            if path == "/lexicons/mcpdict/mount":
+                try:
+                    raw_path = str(payload.get("path") or "") if isinstance(payload, dict) else ""
+                    status_code, result = MCPDICT_BRIDGE.mount(raw_path)
+                    self._send_json(status_code, result)
+                except FileNotFoundError as exc:
+                    self._send_json(404, {"ok": False, "hint": str(exc)})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "hint": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "hint": f"挂载汉字音典失败：{exc}"})
+                return
+
+            if path == "/lexicons/mcpdict/unmount":
+                delete_cache = bool(payload.get("deleteCache")) if isinstance(payload, dict) else False
+                self._send_json(200, MCPDICT_BRIDGE.unmount(delete_cache=delete_cache))
+                return
+
+            if path == "/lexicons/mcpdict/export-dialect":
+                try:
+                    lang_key = str(payload.get("langKey") or "") if isinstance(payload, dict) else ""
+                    res = MCPDICT_BRIDGE.export_dialect(lang_key)
+                    self._send_json(200, res)
+                except FileNotFoundError as exc:
+                    self._send_json(409, {"ok": False, "hint": str(exc)})
+                except ValueError as exc:
+                    self._send_json(400, {"ok": False, "hint": str(exc)})
+                except Exception as exc:
+                    self._send_json(500, {"ok": False, "hint": f"导出汉字音典方言失败：{exc}"})
+                return
+
             if path == "/models/local/load":
                 try:
                     dev = str(payload.get("device") or "cpu")
@@ -606,12 +710,10 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"hint": "请选择要操作的 SenseVoice-Small 本地语音转写模型"})
                     return
                 if action == "remove":
-                    job = ASR_INSTALL.status()
-                    if job.get("state") == "installing":
+                    allowed, _removed = ASR_INSTALL.remove_if_idle(name, OFFLINE_TRANSCRIBER.unload)
+                    if not allowed:
                         self._send_json(409, {"hint": "模型正在下载中，请稍候再移除"})
                         return
-                    OFFLINE_TRANSCRIBER.unload()
-                    remove_model(name)
                     self._send_json(200, asr_install_status(name))
                     return
                 offline = asr_install_status(name)
@@ -700,17 +802,6 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     self._send_json(503, {"ok": False, "hint": "IPA2Tract-Lite 默认构型库不可用"})
                 return
 
-            if path == "/models/kf2tract":
-                from keyframe_lite import predict
-                try:
-                    self._send_json(200, predict(payload))
-                except AnnotationControlError as error:
-                    self._send_json(400, error.result)
-                except ModelUnloadedError as exc:
-                    self._send_json(503, {"ok": False, "hint": exc.hint, "error": {"code": exc.code, "model": exc.model_name, "hint": exc.hint}})
-                except (TypeError, ValueError) as exc:
-                    self._send_json(400, {"ok": False, "error": {"code": "validation_error", "hint": str(exc)}})
-                return
             if path == "/models/voice-transfer":
                 try:
                     self._send_json(200, VOICE_MORPH_BRIDGE.render(payload))
@@ -756,16 +847,6 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
                     self._send_json(400, {"ok": False, "error": {"code": "validation_error", "hint": str(exc)}})
                 except (FileNotFoundError, ImportError, RuntimeError) as exc:
                     self._send_json(503, {"ok": False, "error": {"code": "model_unavailable", "hint": str(exc)}})
-                return
-
-            if path == "/vtl/high-pitch-preview":
-                try:
-                    from high_pitch_preview import render_high_pitch_preview
-                    res = render_high_pitch_preview(payload, DENSE_MANAGER)
-                except (FileNotFoundError, ImportError):
-                    self._send_json(503, {"ok": False, "error": {"code": "model_unavailable", "hint": "高音试听需要本机 VTL 2.4 与 JD2 资源"}})
-                    return
-                self._send_json(_status_for_result(res, default_ok=False), res)
                 return
 
             if path == "/vtl/pose":
@@ -913,11 +994,6 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
 
             if path == "/vtl/batch-contours":
                 res = DENSE_MANAGER.batch_contours(payload)
-                self._send_json(_status_for_result(res), res)
-                return
-
-            if path == "/m27/extract-anim":
-                res = M27_BRIDGE.extract_anim_from_pa(payload)
                 self._send_json(_status_for_result(res), res)
                 return
 

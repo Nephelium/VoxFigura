@@ -562,6 +562,7 @@ onBeforeUnmount(() => {
             v-if="grid"
             type="button"
             class="btn-dl-grid"
+            aria-label="导出 TextGrid"
             title="导出当前校正后的 Praat TextGrid"
             @click="downloadGrid"
           >

@@ -1,4 +1,5 @@
 import http from 'node:http';
+import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { Readable } from 'node:stream';
@@ -6,11 +7,13 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { studioEncoding } from './studio-encoding.mjs';
 import { handlePortableCacheRequest, isJsonContentType } from './portable-cache.mjs';
+import { fetchPublicExplorePage, pinnedFetch, verifyPublicHostDns } from './explore-fetch.mjs';
 import {
   consumeHostedTurnToken,
   issueHostedTurnToken,
   peekHostedQuota,
   readHostedLlmConfig,
+  reserveHostedInflight,
   reserveHostedQuota,
   resolveClientIp,
 } from './hosted-quota.mjs';
@@ -21,11 +24,19 @@ const ENGINE_BASE_URL = (process.env.TENSORTRACT_API_URL || 'http://127.0.0.1:87
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_MOUNT_BINARY_BYTES = 256 * 1024 * 1024;
 const MAX_AI_CHAT_BYTES = 20 * 1024 * 1024;
+const MAX_AI_UPSTREAM_BYTES = 4 * 1024 * 1024;
+const MAX_BYOK_INFLIGHT_PER_IP = 4;
+const MAX_EXPLORE_FETCH_INFLIGHT_PER_IP = 4;
+const MAX_EXPLORE_FETCH_INFLIGHT_GLOBAL = 16;
+let exploreFetchInflightGlobal = 0;
 const MAX_DEEPSEEK_AUDIO_BYTES = 8 * 1024 * 1024;
 const DEEPSEEK_ASR_ENDPOINT = 'https://api.deepseek.com/v1/tools/asr';
 const ENGINE_TIMEOUT_MS = 120_000;
 const ENGINE_ROUTE_TIMEOUTS_MS = Object.freeze({
   '/api/m27/reconstruct': 185_000,
+  '/api/lexicons/mcpdict/mount': 60_000,
+  '/api/lexicons/mcpdict/lookup': 60_000,
+  '/api/lexicons/mcpdict/export-dialect': 120_000,
 });
 const UPDATE_TIMEOUT_MS = 8_000;
 const ANNOUNCEMENTS_TIMEOUT_MS = 5_000;
@@ -122,9 +133,9 @@ function isAllowedDevOrigin(originStr, listenPort) {
 function isJsonWriteRoute(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   if (pathname.startsWith('/api/portable/cache/')) return true;
-  if (pathname === '/api/ai/chat') return true;
+  if (pathname === '/api/ai/chat' || pathname === '/api/explore/fetch-url') return true;
   if (pathname === '/api/zhihu/random' || pathname === '/api/zhihu/zhida' || pathname === '/api/zhihu/oauth/logout') return true;
-  if (/^\/api\/(vtl|m27|models)\//.test(pathname)) {
+  if (/^\/api\/(vtl|m27|models|lexicons)\//.test(pathname)) {
     return !BINARY_ENGINE_ROUTES.has(pathname);
   }
   return false;
@@ -344,6 +355,33 @@ async function readUpstreamPreviewText(upstream, maxBytes = 16 * 1024) {
   return Buffer.concat(chunks, total).toString('utf8');
 }
 
+async function readUpstreamJsonWithLimit(upstream, maxBytes = MAX_AI_UPSTREAM_BYTES) {
+  const declared = Number(upstream.headers.get('content-length') || 0);
+  if (Number.isFinite(declared) && declared > maxBytes) {
+    await upstream.body?.cancel?.().catch(() => {});
+    throw new Error('AI_UPSTREAM_TOO_LARGE');
+  }
+  if (!upstream.body) {
+    const buf = Buffer.from(await upstream.arrayBuffer());
+    if (buf.byteLength > maxBytes) {
+      throw new Error('AI_UPSTREAM_TOO_LARGE');
+    }
+    return JSON.parse(buf.toString('utf8'));
+  }
+  const chunks = [];
+  let total = 0;
+  for await (const chunk of upstream.body) {
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    total += buf.length;
+    if (total > maxBytes) {
+      await upstream.body.cancel().catch(() => {});
+      throw new Error('AI_UPSTREAM_TOO_LARGE');
+    }
+    chunks.push(buf);
+  }
+  return JSON.parse(Buffer.concat(chunks, total).toString('utf8'));
+}
+
 function extractUpstreamErrorSummary(rawText) {
   if (!rawText) return '';
   try {
@@ -462,7 +500,8 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
     endpoint = new URL(baseUrl);
     const local = ['localhost', '127.0.0.1', '[::1]'].includes(endpoint.hostname);
     if (!usingHostedDefault && !allowLocalEndpoint) {
-      if (endpoint.protocol !== 'https:' || !isPublicHttpsByokHost(endpoint.hostname) ||
+      if (endpoint.protocol !== 'https:' || (endpoint.port && endpoint.port !== '443') ||
+          !isPublicHttpsByokHost(endpoint.hostname) ||
           endpoint.username || endpoint.password || endpoint.search || endpoint.hash) throw new Error();
     } else if (!(endpoint.protocol === 'https:' || local && endpoint.protocol === 'http:') ||
         endpoint.username || endpoint.password || endpoint.search || endpoint.hash) {
@@ -483,15 +522,29 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
     if (boundErr) return sendJson(res, 400, { hint: boundErr });
   }
 
-  const clientIp = usingHostedDefault ? resolveClientIp(req, { trustProxy }) : '';
+  const clientIp = resolveClientIp(req, { trustProxy });
   let reservation = null;
+  let byokInflight = null;
+  let verifiedByokDns = null;
   let continuedToken = null;
+  let usedTurnToken = false;
   if (usingHostedDefault && hostedCfg) {
     const rawTurnToken = req.headers['x-hosted-turn-token'];
+    const inflightGuard = rawTurnToken ? reserveHostedInflight('ai', clientIp) : null;
+    if (inflightGuard && !inflightGuard.allowed) {
+      return sendJson(res, 429, {
+        ok: false,
+        code: 'HOSTED_AI_BUSY',
+        hint: '当前已有对话正在处理，请等待本轮完成后再发送。',
+      });
+    }
     const turnMatch = rawTurnToken ? consumeHostedTurnToken(rawTurnToken, clientIp) : null;
-    if (turnMatch) {
+    usedTurnToken = Boolean(turnMatch);
+    if (usedTurnToken) {
       continuedToken = turnMatch.token;
+      reservation = inflightGuard;
     } else {
+      inflightGuard?.release();
       reservation = reserveHostedQuota('ai', clientIp, hostedCfg.dailyLimit);
       if (!reservation.allowed) {
         if (reservation.busy) {
@@ -517,6 +570,27 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
         });
       }
     }
+  } else if (!usingHostedDefault) {
+    byokInflight = reserveHostedInflight('ai_byok', clientIp, Date.now(), MAX_BYOK_INFLIGHT_PER_IP);
+    if (!byokInflight.allowed) {
+      return sendJson(res, 429, {
+        ok: false,
+        code: 'BYOK_AI_BUSY',
+        hint: '当前并发对话请求过多，请等待上一条完成后再试。',
+      });
+    }
+    if (!allowLocalEndpoint) {
+      try {
+        verifiedByokDns = await verifyPublicHostDns(endpoint.hostname);
+      } catch (err) {
+        byokInflight.release();
+        const msg = err instanceof Error ? err.message : '';
+        if (msg.includes('内网') || msg.includes('保留') || msg.includes('受限') || msg.includes('拦截')) {
+          return sendJson(res, 400, { hint: '在线托管代理仅支持公网 HTTPS 模型接口地址' });
+        }
+        return sendJson(res, 502, { hint: '模型服务域名解析失败，请检查地址后重试' });
+      }
+    }
   }
 
   const hasImageInput = payload.messages.some(
@@ -526,12 +600,15 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
   res.on('close', () => cancel.abort());
   const timeout = setTimeout(() => cancel.abort(), 90000);
   try {
-    const upstream = await fetch(endpoint, {
+    const fetchInit = {
       method: 'POST', redirect: 'error', signal: cancel.signal,
       headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + apiKey },
       body: JSON.stringify({ model, messages: payload.messages,
         ...(Array.isArray(payload.tools) && payload.tools.length ? { tools: payload.tools } : {}), stream: false }),
-    });
+    };
+    const upstream = !usingHostedDefault && !allowLocalEndpoint
+      ? await pinnedFetch(endpoint.href, fetchInit, verifiedByokDns)
+      : await fetch(endpoint, fetchInit);
     if (!upstream.ok) {
       reservation?.release();
       const rawErrText = await readUpstreamPreviewText(upstream);
@@ -546,14 +623,14 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
         : `模型服务返回 HTTP ${upstream.status}，请检查模型、权限与额度`;
       return sendJson(res, upstream.status, { hint });
     }
-    const data = await upstream.json();
+    const data = await readUpstreamJsonWithLimit(upstream, MAX_AI_UPSTREAM_BYTES);
     if (usingHostedDefault && hostedCfg) {
-      const quota = reservation
-        ? reservation.commit()
-        : peekHostedQuota('ai', clientIp, hostedCfg.dailyLimit);
+      const quota = usedTurnToken
+        ? (reservation?.release(), peekHostedQuota('ai', clientIp, hostedCfg.dailyLimit))
+        : (reservation ? reservation.commit() : peekHostedQuota('ai', clientIp, hostedCfg.dailyLimit));
       const needsToolFollowup = responseHasToolFollowup(data);
       const nextTurnToken = needsToolFollowup
-        ? (continuedToken || issueHostedTurnToken(clientIp))
+        ? (usedTurnToken ? continuedToken : issueHostedTurnToken(clientIp))
         : undefined;
       return sendJson(res, 200, {
         ...data,
@@ -575,6 +652,7 @@ export async function handleAiChat(req, res, { trustProxy = false, allowLocalEnd
     if (!res.destroyed) return sendJson(res, 502, { hint: '模型服务未返回有效响应，请检查地址和网络后重试' });
   } finally {
     reservation?.release();
+    byokInflight?.release();
     clearTimeout(timeout);
   }
 }
@@ -638,6 +716,75 @@ async function handleDeepSeekAsr(req, res) {
     if (timeout.aborted) return fail(504, deepSeekAsrErrorHints[504]);
     return fail(502, 'DeepSeek 语音识别服务未返回有效响应，请检查网络后重试');
   }
+}
+
+let activePickMcpFileChild = null;
+
+async function handlePickMcpDictFile(req, res) {
+  if (process.platform !== 'win32') {
+    return sendJson(res, 200, { ok: false, unsupported: true, hint: '当前平台请手动输入本机 MCPDict.APK 或 mcpdict.db 绝对路径' });
+  }
+  if (activePickMcpFileChild) {
+    return sendJson(res, 409, { ok: false, hint: '文件选择器已打开，请先完成或取消当前窗口' });
+  }
+  try {
+    await readBody(req, 8 * 1024);
+  } catch {
+    // ignore empty body
+  }
+  const psScript = [
+    '[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false)',
+    'Add-Type -AssemblyName System.Windows.Forms',
+    '$owner = New-Object System.Windows.Forms.Form',
+    '$owner.TopMost = $true',
+    '$owner.ShowInTaskbar = $false',
+    '$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedToolWindow',
+    '$owner.Opacity = 0',
+    '$owner.Size = New-Object System.Drawing.Size(1, 1)',
+    '$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen',
+    '$dlg = New-Object System.Windows.Forms.OpenFileDialog',
+    "$dlg.Title = '选择本地汉字音典 APK 或 mcpdict.db 数据库'",
+    "$dlg.Filter = '汉字音典 APK 或 SQLite 数据库 (*.apk;*.db;*.sqlite;*.sqlite3)|*.apk;*.db;*.sqlite;*.sqlite3|所有文件 (*.*)|*.*'",
+    '$dlg.CheckFileExists = $true',
+    'try { $res = $dlg.ShowDialog($owner); if ($res -eq [System.Windows.Forms.DialogResult]::OK) { [Console]::Out.Write($dlg.FileName) } } finally { $owner.Dispose() }',
+  ].join('; ');
+  const psExe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
+  return new Promise((resolveDone) => {
+    let settled = false;
+    const child = execFile(
+      psExe,
+      ['-NoProfile', '-STA', '-Command', psScript],
+      { windowsHide: true, timeout: 120_000 },
+      (err, stdout) => {
+        if (activePickMcpFileChild === child) activePickMcpFileChild = null;
+        if (settled) return;
+        settled = true;
+        if (res.destroyed || res.headersSent) {
+          resolveDone();
+          return;
+        }
+        if (err) {
+          sendJson(res, 500, { ok: false, hint: '打开本机文件选择器失败，请手动填写绝对路径' });
+          resolveDone();
+          return;
+        }
+        const chosen = String(stdout || '').replace(/^\uFEFF/, '').trim();
+        if (!chosen) {
+          sendJson(res, 200, { ok: true, cancelled: true, path: '' });
+        } else {
+          sendJson(res, 200, { ok: true, cancelled: false, path: chosen });
+        }
+        resolveDone();
+      },
+    );
+    activePickMcpFileChild = child;
+    res.once('close', () => {
+      if (!settled && activePickMcpFileChild === child) {
+        try { child.kill(); } catch { /* ignore */ }
+        activePickMcpFileChild = null;
+      }
+    });
+  });
 }
 
 async function handleEngineProxy(req, res, urlObj) {
@@ -1072,8 +1219,46 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
       if (path.startsWith('/api/studio/')) return await studioEncoding(req, res, url);
       if (req.method === 'GET' && path === '/api/ai/status') return await handleAiStatus(req, res);
       if (req.method === 'POST' && path === '/api/ai/chat') return await handleAiChat(req, res);
+      if (req.method === 'POST' && path === '/api/explore/fetch-url') {
+        let body;
+        try {
+          body = await readBody(req, 32 * 1024);
+        } catch (err) {
+          if (err instanceof BodyTooLargeError) {
+            res.setHeader('Connection', 'close');
+            return sendJson(res, 413, { ok: false, blocked: false, message: '请求体过大（超过 32 KiB 上限）' });
+          }
+          throw err;
+        }
+        let parsed = null;
+        try {
+          parsed = JSON.parse(body.toString('utf8'));
+        } catch {
+          return sendJson(res, 400, { ok: false, blocked: false, message: '请求 JSON 格式无效' });
+        }
+        const clientIp = resolveClientIp(req);
+        if (exploreFetchInflightGlobal >= MAX_EXPLORE_FETCH_INFLIGHT_GLOBAL) {
+          return sendJson(res, 429, { ok: false, blocked: false, message: '网页抓取并发请求过多，请稍后再试' });
+        }
+        const inflight = reserveHostedInflight('explore_fetch', clientIp, Date.now(), MAX_EXPLORE_FETCH_INFLIGHT_PER_IP);
+        if (!inflight.allowed) {
+          return sendJson(res, 429, { ok: false, blocked: false, message: '当前网页抓取请求过多，请稍后再试' });
+        }
+        exploreFetchInflightGlobal += 1;
+        const cancel = new AbortController();
+        res.once('close', () => cancel.abort());
+        try {
+          const result = await fetchPublicExplorePage(parsed?.url, { signal: cancel.signal });
+          if (res.destroyed || cancel.signal.aborted) return;
+          return sendJson(res, result.ok ? 200 : (result.status || 400), result);
+        } finally {
+          exploreFetchInflightGlobal = Math.max(0, exploreFetchInflightGlobal - 1);
+          inflight.release();
+        }
+      }
       if (req.method === 'POST' && path === '/api/ai/deepseek-asr') return await handleDeepSeekAsr(req, res);
-      if (/^\/api\/(vtl|m27|models)\//.test(path)) return await handleEngineProxy(req, res, url);
+      if (req.method === 'POST' && path === '/api/lexicons/mcpdict/pick-file') return await handlePickMcpDictFile(req, res);
+      if (/^\/api\/(vtl|m27|models|lexicons)\//.test(path)) return await handleEngineProxy(req, res, url);
       if (extension && await extension(req, res, url) !== false) return;
       return sendJson(res, 404, { ok: false, hint: '未找到该接口' });
     } catch {

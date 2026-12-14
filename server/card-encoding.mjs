@@ -11,15 +11,13 @@ import { sendJson } from './proxy.mjs';
 const PNG_SIGNATURE = Buffer.from('89504e470d0a1a0a', 'hex');
 const MAX_REQUEST_BYTES = 64 * 1024 * 1024;
 const MAX_OUTPUT_BYTES = 120 * 1024 * 1024;
-const MAX_SINGLE_REQ_FRAMES = 240;
 const MAX_JOB_FRAMES = 450; // Up to 15s @ 30fps
-let activeEncoders = 0;
+const MAX_CARD_JOB_LIFETIME_MS = 15 * 60 * 1000;
 const cardJobs = new Map();
 const CARD_JOB_PATH = '/api/explore/card-job';
 
 export function handleCardRequest(req, res, url) {
   const path = url.pathname;
-  if (req.method === 'POST' && path === '/api/explore/card-encode') return handleCardEncoding(req, res, url);
   if (path === CARD_JOB_PATH || path.startsWith(CARD_JOB_PATH + '/')) return handleCardJobRequest(req, res, url);
   return false;
 }
@@ -93,142 +91,6 @@ function runFfmpegToFile(args, signal) {
   });
 }
 
-function encodeFramesSingleShot(input, format, fps, signal) {
-  const args = [
-    '-hide_banner',
-    '-loglevel',
-    'error',
-    '-f',
-    'image2pipe',
-    '-c:v',
-    'png',
-    '-framerate',
-    String(fps),
-    '-i',
-    'pipe:0',
-    '-an',
-  ];
-  args.push(
-    ...(format === 'mp4'
-      ? [
-          '-vf',
-          'scale=in_range=full:out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709:range=tv',
-          '-c:v',
-          'libx264',
-          '-threads',
-          '4',
-          '-crf',
-          '19',
-          '-preset',
-          'fast',
-          '-pix_fmt',
-          'yuv420p',
-          '-color_range',
-          'tv',
-          '-colorspace',
-          'bt709',
-          '-color_primaries',
-          'bt709',
-          '-color_trc',
-          'bt709',
-          '-movflags',
-          '+frag_keyframe+empty_moov+default_base_moof',
-          '-f',
-          'mp4',
-        ]
-      : [
-          '-filter_complex_threads',
-          '1',
-          '-filter_complex',
-          'split[x][y];[x]palettegen=stats_mode=diff[p];[y][p]paletteuse=dither=bayer',
-          '-loop',
-          '0',
-          '-f',
-          'gif',
-        ]),
-  );
-  return new Promise((resolve, reject) => {
-    const child = spawn(process.env.VOCALCUT_FFMPEG || 'ffmpeg', [...args, 'pipe:1'], {
-      windowsHide: true,
-      stdio: ['pipe', 'pipe', 'ignore'],
-      signal,
-    });
-    const output = [];
-    let size = 0;
-    child.stdin.on('error', () => {});
-    child.stdout.on('data', (chunk) => {
-      size += chunk.length;
-      if (size > MAX_OUTPUT_BYTES) child.kill();
-      else output.push(chunk);
-    });
-    child.on('error', reject);
-    child.on('close', (code) => {
-      if (code === 0 && size && size <= MAX_OUTPUT_BYTES) resolve(Buffer.concat(output));
-      else reject(new Error('ffmpeg encoding failed'));
-    });
-    child.stdin.end(input);
-  });
-}
-
-export async function handleCardEncoding(req, res, url) {
-  const format = url.searchParams.get('format');
-  const fps = parseSafeFps(url.searchParams.get('fps'), format);
-  if (!['mp4', 'gif'].includes(format) || req.headers['content-type'] !== 'application/octet-stream') {
-    req.resume();
-    return sendJson(res, 400, { hint: '请选择 MP4 或 GIF 并提交 PNG 帧序列。' });
-  }
-  if (Number(req.headers['content-length']) > MAX_REQUEST_BYTES) {
-    res.setHeader('Connection', 'close');
-    req.resume();
-    return sendJson(res, 413, { hint: '发音卡帧序列超过 64 MB，请使用分批导出或降低尺寸。' });
-  }
-  if (activeEncoders >= 2) {
-    req.resume();
-    return sendJson(res, 429, { hint: '编码器繁忙，请待正在导出的卡片完成。' });
-  }
-  activeEncoders++;
-  const cancellation = new AbortController();
-  const timer = setTimeout(() => cancellation.abort(), 120000);
-  res.on('close', () => cancellation.abort());
-  try {
-    const chunks = [];
-    let bytes = 0;
-    for await (const chunk of req.iterator({ destroyOnReturn: false })) {
-      bytes += chunk.length;
-      if (bytes > MAX_REQUEST_BYTES) {
-        res.setHeader('Connection', 'close');
-        req.resume();
-        return sendJson(res, 413, { hint: '发音卡帧序列超过 64 MB，请降低导出尺寸。' });
-      }
-      chunks.push(chunk);
-    }
-    const input = Buffer.concat(chunks);
-    const inspected = inspectPngConcat(input, format, MAX_SINGLE_REQ_FRAMES);
-    if (!inspected || inspected.count < 2) {
-      return sendJson(res, 400, { hint: 'PNG 帧序列无效，且 MP4 宽高均须为偶数。' });
-    }
-    const output = await encodeFramesSingleShot(input, format, fps, cancellation.signal);
-    res.writeHead(200, {
-      'Content-Type': format === 'mp4' ? 'video/mp4' : 'image/gif',
-      'Content-Length': output.length,
-      'Cache-Control': 'no-store',
-    });
-    return res.end(output);
-  } catch (error) {
-    if (!res.destroyed) {
-      return sendJson(res, 503, {
-        hint:
-          error?.code === 'ENOENT'
-            ? '本地编码器需要 FFmpeg。可将 FFmpeg 加入 PATH 或设置 VOCALCUT_FFMPEG。'
-            : '动态发音卡编码未完成，请检查 FFmpeg 或降低画布分辨率后重试。',
-      });
-    }
-  } finally {
-    clearTimeout(timer);
-    activeEncoders--;
-  }
-}
-
 async function disposeCardJob(id, job) {
   if (cardJobs.get(id) !== job) return;
   cardJobs.delete(id);
@@ -246,19 +108,30 @@ async function disposeCardJob(id, job) {
   if (job.ffmpegPromise) {
     await job.ffmpegPromise.catch(() => {});
   }
-  await rm(job.dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 120 });
+  await rm(job.dir, { recursive: true, force: true, maxRetries: 4, retryDelay: 120 }).catch(() => {});
 }
 
 function renewCardJob(id, job) {
   clearTimeout(job.timer);
+  const elapsed = Date.now() - job.createdAt;
+  if (elapsed >= MAX_CARD_JOB_LIFETIME_MS) {
+    void disposeCardJob(id, job).catch(() => {});
+    return;
+  }
+  const delay = Math.min(120000, MAX_CARD_JOB_LIFETIME_MS - elapsed);
   job.timer = setTimeout(() => {
-    if (job.busy) {
+    if (job.busy && cardJobs.get(id) === job && (Date.now() - job.createdAt) < MAX_CARD_JOB_LIFETIME_MS) {
       renewCardJob(id, job);
       return;
     }
     void disposeCardJob(id, job).catch(() => {});
-  }, 120000);
+  }, delay);
   job.timer.unref?.();
+}
+
+export async function cleanupActiveCardJobs() {
+  const entries = Array.from(cardJobs.entries());
+  await Promise.allSettled(entries.map(([id, job]) => disposeCardJob(id, job)));
 }
 
 const MAX_JOB_TOTAL_BYTES = 256 * 1024 * 1024;
@@ -334,6 +207,7 @@ export async function handleCardJobRequest(req, res, url) {
       totalBytes: 0,
       width: 0,
       height: 0,
+      createdAt: Date.now(),
       busy: false,
       timer: undefined,
       abortController: null,

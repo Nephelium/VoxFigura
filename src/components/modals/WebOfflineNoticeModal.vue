@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { APP_BRAND_NAME, APP_REPO_URL } from '@/data/app-branding';
 import { resolveAlternateWebMirror } from '@/data/web-mirrors';
 import { webNoticeSubtitle } from '@vocalcut/edition';
@@ -63,6 +63,18 @@ function dismiss(): void {
     // ignore storage errors
   }
 }
+
+function handleRequestClose(): void {
+  if (open.value) dismiss();
+}
+
+onMounted(() => {
+  window.addEventListener('vocalcut:request-close-web-notice', handleRequestClose);
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('vocalcut:request-close-web-notice', handleRequestClose);
+});
 </script>
 
 <template>
@@ -74,6 +86,7 @@ function dismiss(): void {
       aria-modal="true"
       aria-label="模型预加载与网页版说明"
       @click.self="dismiss"
+      @keydown.esc.stop.prevent="dismiss"
     >
       <div class="export-modal-card web-offline-card">
         <div class="p-head">

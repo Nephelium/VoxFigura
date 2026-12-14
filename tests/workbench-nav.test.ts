@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { initialWorkspace } from '@vocalcut/edition';
 import {
   WORKBENCH_NAV_ITEMS,
   buildWorkbenchNavItems,
@@ -9,13 +10,15 @@ import { resolveAlternateWebMirror, GITHUB_PAGES_APP_URL, SERVER_WEB_APP_URL } f
 import { resolveStartupWorkspace, useWorkbenchStore } from '../src/stores/workbench';
 
 describe('unified workbench navigation', () => {
-  it('places arranger above clip immediately below dialect with updated labels and clip icon', () => {
+  it('places unified explore right below home while keeping initialWorkspace at home', () => {
     const ids = WORKBENCH_NAV_ITEMS.map((item) => item.id);
     const labels = WORKBENCH_NAV_ITEMS.map((item) => item.label);
     const clipItem = WORKBENCH_NAV_ITEMS.find((item) => item.id === 'stage');
-    expect(ids).toEqual(['home', 'main', 'ipa', 'm27', 'mixer', 'continuum', 'dialect', 'arranger', 'stage']);
+    expect(initialWorkspace).toBe('home');
+    expect(ids).toEqual(['home', 'explore', 'main', 'ipa', 'm27', 'mixer', 'continuum', 'dialect', 'arranger', 'stage']);
     expect(labels).toEqual([
       '首页',
+      '发音探索',
       '语音合成',
       '国际音标表 Plus',
       '声道动态重建',

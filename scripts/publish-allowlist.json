@@ -115,7 +115,11 @@
     ".tmp",
     ".bak",
     ".swp",
-    ".csv"
+    ".csv",
+    ".apk",
+    ".db",
+    ".sqlite",
+    ".sqlite3"
   ],
   "extensionAllowlistExact": [
     "docs/media/continuum-neural-demo.mp4",
@@ -147,6 +151,22 @@
     },
     {
       "prefix": "public/vocal-tract/assets/ko-mfa-v2/",
+      "suffix": ".tsv.gz"
+    },
+    {
+      "prefix": "public/vocal-tract/assets/mc-qieyun-v1/",
+      "suffix": ".tsv.gz"
+    },
+    {
+      "prefix": "public/vocal-tract/assets/mc-qieyun-v1/schemes/",
+      "suffix": ".tsv.gz"
+    },
+    {
+      "prefix": "public/vocal-tract/assets/mc-qieyun-v1/char-schemes/",
+      "suffix": ".tsv.gz"
+    },
+    {
+      "prefix": "public/vocal-tract/assets/sinitic-dialects-v1/",
       "suffix": ".tsv.gz"
     }
   ],

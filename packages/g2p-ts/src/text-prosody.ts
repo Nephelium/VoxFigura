@@ -21,6 +21,7 @@ function decodeToneBarSequence(seq: string): number[] {
   for (const c of seq) {
     const chao = '˩˨˧˦˥'.indexOf(c);
     if (chao >= 0) { levels.push(chao + 1); continue; }
+    if (c === '⁰') { levels.push(3); continue; }
     const sup = '¹²³⁴⁵'.indexOf(c);
     if (sup >= 0) { levels.push(sup + 1); }
   }

@@ -330,7 +330,7 @@ onMounted(() => {
         <div class="bm-total-meta">
           <IconSvg name="cpu" :size="15" />
           <strong>浏览器 ONNX 模型包汇总（默认启用 {{ LOCAL_MODEL_TOTALS.count }} 个模型）</strong>
-          <span class="muted">VoxFigura 1.0.0 · M33 全套 9 项纯 ONNX Runtime 浏览器离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行依赖</span>
+          <span class="muted">VoxFigura Core 2.2 · M33 全套 9 项纯 ONNX Runtime 浏览器离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行依赖</span>
         </div>
         <span class="mono bm-total-readout">
           {{ LOCAL_MODEL_TOTALS.totalParamsText }} 参数 · {{ LOCAL_MODEL_TOTALS.totalSizeText }}

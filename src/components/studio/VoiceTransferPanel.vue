@@ -7,6 +7,7 @@ import { VOQS_GROUPS, voqsProfile } from '@/data/voqs-library';
 import { M27CurveEditor, type MorphKnot } from '@/vendor/m27-voice-morph/curve-editor.js';
 import { withImportedTractFrames } from '@/components/research/annotation-edit';
 import { parseWavDataDurationSmp } from '@/data/workspace-transfer';
+import { publicAssetUrl } from '@/utils/asset-url';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import { outputPoses, transferAnchors, transferOutputClip, transferRange, voiceTransferOperand, type TransferChoice, type VoiceTransferResult } from './voice-transfer';
 
@@ -222,7 +223,7 @@ async function render() {
     if (__APP_STATIC_WEB__) {
       throw new Error('剪辑面板属性迁移请使用桌面版，或在「发声调音台」中完成浏览器端发声与音色混合');
     }
-    const response = await fetch('/api/models/voice-transfer', {
+    const response = await fetch(publicAssetUrl('/api/models/voice-transfer'), {
       method: 'POST',
       signal: AbortSignal.any([cancel.signal, AbortSignal.timeout(180000)]),
       headers: { 'Content-Type': 'application/json' },

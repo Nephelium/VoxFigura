@@ -136,26 +136,34 @@ describe('Explore annotations', () => {
     ]);
   });
 
-  it('unifies Zhihu Explore IPA delimiter & pause behavior with Speech Synthesis (. = 0 ms, space = 0 ms, / = 80 ms, ,/| = 180 ms, ·/‖ = 350 ms)', () => {
+  it('unifies Zhihu Explore IPA delimiter & pause behavior with Speech Synthesis (. = 0 ms, space = 0 ms, (.) = 80 ms, ,/|/(..) = 180 ms, ‖/(...) = 350 ms)', () => {
     expect(validIpa('pʰa, tʰa')).toBe(true);
     expect(validIpa('pʰa.ɕi')).toBe(true);
     expect(validIpa('pʰa tʰa')).toBe(true);
 
-    // Tight dot = 0 ms continuous syllable break (no hard disconnect)
+    // Tight dot and middle dot = 0 ms continuous syllable break (no hard disconnect)
     const tightDot = buildSourcePronunciation('pʰa.ɕi', 'JD2', 'voice', 165);
     expect(tightDot.syllable_order).toHaveLength(2);
     expect(tightDot.syllables.source_2.start_smp - tightDot.syllables.source_1.end_smp).toBe(0);
+
+    const midDot = buildSourcePronunciation('pʰa · tʰa', 'JD2', 'voice', 165);
+    expect(midDot.syllable_order).toHaveLength(2);
+    expect(midDot.syllables.source_2.start_smp - midDot.syllables.source_1.end_smp).toBe(0);
 
     // Space = 0 ms continuous transition (no awkward mid-phrase hiccup)
     const spaced = buildSourcePronunciation('pʰa tʰa', 'JD2', 'voice', 165);
     expect(spaced.syllable_order).toHaveLength(2);
     expect(spaced.syllables.source_2.start_smp - spaced.syllables.source_1.end_smp).toBe(0);
 
-    // Comma / minor break = 180 ms; middle dot / major break = 350 ms
+    // extIPA short pause (.) = 80 ms
+    const shortPause = buildSourcePronunciation('pʰa (.) tʰa', 'JD2', 'voice', 165);
+    expect(shortPause.syllables.source_2.start_smp - shortPause.syllables.source_1.end_smp).toBe(Math.round(80 * 48));
+
+    // Comma / minor break = 180 ms; IPA major break `‖` / extIPA `(...)` = 350 ms
     const comma = buildSourcePronunciation('pʰa, tʰa', 'JD2', 'voice', 165);
     expect(comma.syllables.source_2.start_smp - comma.syllables.source_1.end_smp).toBe(Math.round(180 * 48));
 
-    const major = buildSourcePronunciation('pʰa · tʰa', 'JD2', 'voice', 165);
+    const major = buildSourcePronunciation('pʰa ‖ tʰa', 'JD2', 'voice', 165);
     expect(major.syllables.source_2.start_smp - major.syllables.source_1.end_smp).toBe(Math.round(350 * 48));
 
     // Contiguous tone-marked narrow IPA splits automatically at 0 ms

@@ -27,20 +27,31 @@ x.astype('<f4').tofile('/tmp/features.f32')
   const bytes = py.FS.readFile('/tmp/features.f32');
   const x = new Float32Array(bytes.buffer, bytes.byteOffset, bytes.byteLength / 4);
   const inputInt = (v: number) => new Tensor('int32', Int32Array.of(v), [1]);
-  const result = await session.run({
-    x: new Tensor('float32', x, [1, ...dims]), x_length: inputInt(dims[0]),
+  const feeds = {
+    x: new Tensor('float32', x, [1, ...dims]),
+    x_length: inputInt(dims[0]),
     language: inputInt(Number(metadata.get('lang_' + lang) ?? 0)),
     text_norm: inputInt(Number(metadata.get('with_itn') ?? 14)),
-  });
-  const logits = result[session.outputNames[0]];
-  const values = logits.data as Float32Array;
-  const [, frames, vocab] = logits.dims;
-  const ids = new Int32Array(frames);
-  for (let t = 0; t < frames; t++) {
-    const offset = t * vocab;
-    let best = 0;
-    for (let k = 1; k < vocab; k++) if (values[offset + k] > values[offset + best]) best = k;
-    ids[t] = best;
+  };
+  let result: Record<string, Tensor> | undefined;
+  let ids: Int32Array;
+  try {
+    result = await session.run(feeds);
+    const logits = result[session.outputNames[0]];
+    const values = logits.data as Float32Array;
+    const [, frames, vocab] = logits.dims;
+    ids = new Int32Array(frames);
+    for (let t = 0; t < frames; t++) {
+      const offset = t * vocab;
+      let best = 0;
+      for (let k = 1; k < vocab; k++) if (values[offset + k] > values[offset + best]) best = k;
+      ids[t] = best;
+    }
+  } finally {
+    for (const tensor of Object.values(feeds)) tensor.dispose();
+    if (result) {
+      for (const tensor of Object.values(result)) tensor.dispose();
+    }
   }
   py.FS.writeFile('/tmp/ids.i32', new Uint8Array(ids.buffer));
   const [text, detected] = JSON.parse(py.runPython(`

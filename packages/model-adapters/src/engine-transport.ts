@@ -73,7 +73,7 @@ export interface VtlPoseRequest {
   params: number[]; // 19-dim tract params
   lip_width?: number;
   larynx_height?: number;
-  tongue_shape?: [number, number];
+  tongue_shape?: [number, number, number, number] | number[];
   lip_shape?: [number, number, number, number];
   manual_root?: boolean;
   section_count?: 33 | 65 | 129 | 257;
@@ -208,7 +208,7 @@ export class VocalEngineTransport {
   constructor(config?: TransportConfig) {
     const base =
       ((typeof import.meta !== 'undefined' ? (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL : undefined) || '/').replace(/\/?$/, '/');
-    this.apiBaseUrl = config?.apiBaseUrl ?? '/api/vtl';
+    this.apiBaseUrl = config?.apiBaseUrl ?? `${base}api/vtl`;
     this.prewarmBaseUrl = config?.prewarmBaseUrl ?? `${base}prewarm`;
     this.speaker = config?.defaultSpeaker ?? 'JD2';
     this.computeDevice = config?.computeDevice ?? 'wasm-cpu';
@@ -250,20 +250,24 @@ export class VocalEngineTransport {
 
     // Probe local Python VTL 2.4 service (/api/vtl/meta)
     try {
-      const res = await this.fetchFn(`${this.apiBaseUrl}/meta?speaker=${encodeURIComponent(this.speaker)}`);
+      const res = await this.fetchFn(`${this.apiBaseUrl}/meta?speaker=${encodeURIComponent(this.speaker)}`, {
+        signal: AbortSignal.timeout(4000),
+      });
       if (res.ok) {
-        const meta = (await res.json()) as Record<string, unknown>;
-        this.cachedMeta.set(this.speaker, meta);
-        this.detectedBackend = 'python-vtl';
-        return {
-          backend: 'python-vtl',
-          ready: true,
-          speaker: this.speaker,
-          version: typeof meta.version === 'string' ? meta.version : 'VTL 2.4',
-          compute_device: this.computeDevice,
-          offline: false,
-          message: '本地 Python VTL 2.4 引擎服务已连接',
-        };
+        const meta = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (meta) {
+          this.cachedMeta.set(this.speaker, meta);
+          this.detectedBackend = 'python-vtl';
+          return {
+            backend: 'python-vtl',
+            ready: true,
+            speaker: this.speaker,
+            version: typeof meta.version === 'string' ? meta.version : 'VTL 2.4',
+            compute_device: this.computeDevice,
+            offline: false,
+            message: '本地 Python VTL 2.4 引擎服务已连接',
+          };
+        }
       }
     } catch {
       // Service offline
@@ -300,11 +304,16 @@ export class VocalEngineTransport {
     const status = await this.probeBackend();
     if (status.backend === 'python-vtl') {
       try {
-        const res = await this.fetchFn(`${this.apiBaseUrl}/meta?speaker=${encodeURIComponent(spk)}`);
+        const res = await this.fetchFn(`${this.apiBaseUrl}/meta?speaker=${encodeURIComponent(spk)}`, {
+          signal: AbortSignal.timeout(4000),
+        });
         if (!res.ok) {
           return fail({ code: 'not_found', field: 'vtl.meta', hint: `VTL meta 请求失败: HTTP ${res.status}` });
         }
-        const meta = (await res.json()) as Record<string, unknown>;
+        const meta = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (!meta) {
+          return fail({ code: 'not_found', field: 'vtl.meta', hint: 'VTL meta 返回非 JSON 响应' });
+        }
         this.cachedMeta.set(spk, meta);
         return ok(meta);
       } catch (err) {
@@ -318,11 +327,15 @@ export class VocalEngineTransport {
 
     // Prewarm fallback metadata
     try {
-      const res = await this.fetchFn(`${this.prewarmBaseUrl}/meta_${spk}.json`);
+      const res = await this.fetchFn(`${this.prewarmBaseUrl}/meta_${spk}.json`, {
+        signal: AbortSignal.timeout(8000),
+      });
       if (res.ok) {
-        const meta = (await res.json()) as Record<string, unknown>;
-        this.cachedMeta.set(spk, meta);
-        return ok(meta);
+        const meta = (await res.json().catch(() => null)) as Record<string, unknown> | null;
+        if (meta) {
+          this.cachedMeta.set(spk, meta);
+          return ok(meta);
+        }
       }
     } catch {
       // ignore
@@ -347,12 +360,12 @@ export class VocalEngineTransport {
           signal: AbortSignal.timeout(8000),
           body: JSON.stringify({ speaker: req.speaker ?? this.speaker, ...req }),
         });
-        const data = (await res.json()) as VtlPoseSnapshot & {
+        const data = (await res.json().catch(() => null)) as (VtlPoseSnapshot & {
           ok?: boolean;
           error?: Partial<CoreErrorDetail>;
-        };
-        if (!res.ok || data.ok === false) {
-          return fail(normalizeTransportError(data.error, 'pose', `HTTP ${res.status}`));
+        }) | null;
+        if (!res.ok || !data || data.ok === false) {
+          return fail(normalizeTransportError(data?.error, 'pose', `HTTP ${res.status}`));
         }
         return ok(data);
       } catch (err) {
@@ -398,12 +411,12 @@ export class VocalEngineTransport {
           signal: AbortSignal.timeout(90_000),
           body: JSON.stringify({ speaker: req.speaker ?? this.speaker, ...req }),
         });
-        const data = (await res.json()) as DenseSynthesisResponse & {
+        const data = (await res.json().catch(() => null)) as (DenseSynthesisResponse & {
           ok?: boolean;
           error?: Partial<CoreErrorDetail>;
-        };
-        if (!res.ok || data.ok === false) {
-          return fail(normalizeTransportError(data.error, 'synthesize', `HTTP ${res.status}`));
+        }) | null;
+        if (!res.ok || !data || data.ok === false) {
+          return fail(normalizeTransportError(data?.error, 'synthesize', `HTTP ${res.status}`));
         }
         return ok({
           ...data,
@@ -417,24 +430,27 @@ export class VocalEngineTransport {
 
     if (status.backend === 'wasm-worker') {
       const res = await this.callWasmWorker<DenseSynthesisResponse>('synthesize', req);
-      if (res.ok) {
-        return ok({ ...res.value, backend: 'wasm-worker', source_badge: '物理管段通道 (VTL 2.4)' });
-      }
+      if (!res.ok) return res;
+      return ok({ ...res.value, backend: 'wasm-worker', source_badge: '物理管段通道 (VTL 2.4)' });
     }
 
     // Prewarm fallback
     if (req.prewarm_case_id) {
       try {
-        const res = await this.fetchFn(`${this.prewarmBaseUrl}/${encodeURIComponent(req.prewarm_case_id)}.json`);
+        const res = await this.fetchFn(`${this.prewarmBaseUrl}/${encodeURIComponent(req.prewarm_case_id)}.json`, {
+          signal: AbortSignal.timeout(15_000),
+        });
         if (res.ok) {
-          const data = (await res.json()) as DenseSynthesisResponse;
-          const extension = data.wav_url?.endsWith('.mp3') ? 'mp3' : 'wav';
-          return ok({
-            ...data,
-            backend: 'prewarm-fallback',
-            wav_url: `${this.prewarmBaseUrl}/${encodeURIComponent(req.prewarm_case_id)}.${extension}`,
-            source_badge: '预渲染物理缓存 (VTL 2.4)',
-          });
+          const data = (await res.json().catch(() => null)) as DenseSynthesisResponse | null;
+          if (data) {
+            const extension = data.wav_url?.endsWith('.mp3') ? 'mp3' : 'wav';
+            return ok({
+              ...data,
+              backend: 'prewarm-fallback',
+              wav_url: `${this.prewarmBaseUrl}/${encodeURIComponent(req.prewarm_case_id)}.${extension}`,
+              source_badge: '预渲染物理缓存 (VTL 2.4)',
+            });
+          }
         }
       } catch {
         // ignore
@@ -485,7 +501,7 @@ export class VocalEngineTransport {
       if (!res.ok || !ct.includes('application/json')) {
         return fail({ code: 'not_found', field: 'vtl.meta', hint: `VTL meta 请求失败: HTTP ${res.status}` });
       }
-      const meta = (await res.json()) as Record<string, unknown>;
+      const meta = (await res.json().catch(() => null)) as Record<string, unknown> | null;
       if (!meta || meta.ok === false) {
         return fail(normalizeTransportError(meta?.error as Partial<CoreErrorDetail> | undefined, 'vtl.meta', 'VTL meta 返回异常'));
       }
@@ -594,7 +610,7 @@ export class VocalEngineTransport {
       const res = await this.fetchFn(`${this.apiBaseUrl}/synthesize`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: buildTransportSignal(options?.signal, options?.timeoutMs),
+        signal: buildTransportSignal(options?.signal, options?.timeoutMs ?? 120_000),
         body: JSON.stringify(body),
       });
       const ct = (res.headers.get('content-type') ?? '').toLowerCase();
@@ -615,12 +631,12 @@ export class VocalEngineTransport {
 
   async requestSynthesizeStream(
     body: Record<string, unknown>,
-    options?: { signal?: AbortSignal },
+    options?: { signal?: AbortSignal; timeoutMs?: number },
   ): Promise<Response> {
     return this.fetchFn(`${this.apiBaseUrl}/synthesize-stream`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      signal: options?.signal,
+      signal: buildTransportSignal(options?.signal, options?.timeoutMs ?? 120_000),
       body: JSON.stringify(body),
     });
   }
@@ -648,7 +664,11 @@ export class VocalEngineTransport {
   }
 
   dispose(): void {
-    // Browser VTL client manages its own worker lifecycle.
+    this.cachedMeta.clear();
+    this.detectedBackend = null;
+    if (__APP_STATIC_WEB__) {
+      void import('./browser-vtl-client').then((mod) => mod.terminateBrowserVtl()).catch(() => {});
+    }
   }
 }
 

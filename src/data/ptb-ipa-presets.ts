@@ -73,12 +73,16 @@ const PRELOAD_JD2_SCHWA_19: readonly number[] = [
 ];
 
 export const PRIMARY_VOWELS = new Set([
-  'a', 'ɑ', 'ɒ', 'æ', 'ɐ', 'ᴀ', 'e', 'ɛ', 'ə', 'ɜ', 'ɤ',
+  'a', 'ɑ', 'ɒ', 'æ', 'ɐ', 'ᴀ', 'e', 'ᴇ', 'ɛ', 'ə', 'ɜ', 'ɤ',
   'i', 'ɪ', 'ɨ', 'o', 'ɔ', 'ø', 'œ', 'u', 'ʊ', 'ʉ', 'ɯ', 'y', 'ʏ', 'ʌ',
 ]);
 
 const MODIFIER_BASE_ALIASES: Record<string, string> = {
   g: 'ɡ',
+  ȶ: 'c',
+  ȡ: 'ɟ',
+  ȵ: 'ɲ',
+  ᴇ: 'e',
   tʂ: 'ʈʂ',
   ʈʂ: 'tʂ',
   dʐ: 'ɖʐ',
@@ -112,7 +116,7 @@ function classifyFallbackPlace(base: string, isVowel: boolean): FallbackPlace {
   if (/^(?:[qɢɴχʁʀʛ]|qχ|ɢʁ)$/u.test(base)) return 'uvular';
   if (/^(?:[pbmʙɸβɓʘ]|pɸ|bβ)$/u.test(base)) return 'bilabial';
   if (/^(?:[fvɱⱱʋ]|pf|bv|p̪f|b̪v)$/u.test(base)) return 'labiodental';
-  if (/^(?:[ɕʑȶȡ]|tɕ|dʑ|ȶɕ|ȡʑ)$/u.test(base)) return 'alveolopalatal';
+  if (/^(?:[ɕʑȶȡȵ]|tɕ|dʑ|ȶɕ|ȡʑ)$/u.test(base)) return 'alveolopalatal';
   if (/^(?:[cɟɲçʝjʎʄǂɥ]|cç|ɟʝ)$/u.test(base)) return 'palatal';
   if (/^(?:[ʈɖɳʂʐɻɭɽᶑ]|tʂ|dʐ|ʈʂ|ɖʐ)$/u.test(base)) return 'retroflex';
   if (/^(?:[kɡŋxɣɰʟɠwʍɧ]|kx|ɡɣ)$/u.test(base)) return 'velar';
@@ -308,6 +312,30 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[13] = Math.max(vec[13] + 0.80, 0.80);
         touch(8, 9, 12, 13);
       }
+    } else if (mark === 'ᶤ') {
+      // High-central/front medial offglide (historical Chinese Div-III/IV medial)
+      if (isVowel) {
+        vec[8] += 0.25 * (0.85 - vec[8]);
+        vec[12] += 0.22 * (3.00 - vec[12]);
+        touch(8, 12);
+      } else {
+        vec[8] = Math.max(vec[8] + 0.32, 0.75);
+        vec[9] = Math.max(vec[9] + 0.40, -1.25);
+        vec[12] = Math.max(vec[12] + 0.25, 2.75);
+        vec[13] = Math.max(vec[13] + 0.30, 0.35);
+        touch(8, 9, 12, 13);
+      }
+    } else if (mark === 'ᵚ') {
+      // High-back unrounded offglide / light velarization
+      if (isVowel) {
+        vec[8] += 0.25 * (-0.38 - vec[8]);
+        vec[9] = Math.min(-1.12, Math.max(vec[9], -1.55));
+        touch(8, 9);
+      } else {
+        vec[8] = Math.min(vec[8] - 0.36, 0.20);
+        vec[9] = Math.max(vec[9] + 0.24, -1.18);
+        touch(8, 9);
+      }
     } else if (mark === 'ˠ' || mark === '\u0334') {
       // Velarized (ˠ) or velarized/pharyngealized (̴)
       if (isLabial) {
@@ -331,8 +359,8 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[0] -= 0.16;
         touch(0);
       }
-    } else if (mark === 'ˤ') {
-      // Pharyngealized (ˤ)
+    } else if (mark === 'ˤ' || mark === 'ˁ') {
+      // Pharyngealized (ˤ / ˁ)
       if (isLabial) {
         vec[0] = Math.min(vec[0] - 0.42, 0.05);
         vec[1] += 0.18;
@@ -355,6 +383,12 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[9] = Math.min(vec[9] - 0.25, -1.45);
         touch(0, 8, 9);
       }
+    } else if (mark === 'ʶ') {
+      // Uvularized / gentle tongue-root retraction
+      vec[0] = Math.max(0.18, vec[0] - 0.18);
+      vec[8] = Math.max(-0.72, vec[8] - 0.32);
+      vec[9] -= 0.08;
+      touch(0, 8, 9);
     } else if (mark === '˞') {
       // Rhotacized (˞)
       if (place === 'coronal' || place === 'retroflex' || place === 'alveolopalatal') {
@@ -466,16 +500,12 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
       }
     } else if (mark === '\u0318') {
       // ATR (̘)
-      if (!isGlottalStop) {
-        vec[0] += 0.28; vec[1] -= 0.20; vec[8] += 0.25; vec[9] += 0.18;
-        touch(0, 1, 8, 9);
-      }
+      vec[0] += 0.28; vec[1] -= 0.20; vec[8] += 0.25; vec[9] += 0.18;
+      touch(0, 1, 8, 9);
     } else if (mark === '\u0319') {
       // RTR (̙)
-      if (!isGlottalStop) {
-        vec[0] -= 0.28; vec[1] += 0.20; vec[8] -= 0.25; vec[9] -= 0.18;
-        touch(0, 1, 8, 9);
-      }
+      vec[0] -= 0.28; vec[1] += 0.20; vec[8] -= 0.25; vec[9] -= 0.18;
+      touch(0, 1, 8, 9);
     } else if (mark === '\u032a') {
       // Dental (̪)
       if (isBilabial) {
@@ -770,6 +800,21 @@ function lookupDirect(index: Map<string, RawPtbEntry>, sym: string): RawPtbEntry
     if (hit) return hit;
   }
 
+  // Historical / Sinological base aliases (stabilized against fallback [ə])
+  const ptbAliasMap: Record<string, string> = {
+    'ȶ': 'c',
+    'ȡ': 'ɟ',
+    'ȵ': 'ɲ',
+    'ȶɕ': 't\u0361ɕ',
+    'ȡʑ': 'd\u0361ʑ',
+    'w̥': 'ʍ',
+  };
+  const ptbAlias = ptbAliasMap[noTie];
+  if (ptbAlias) {
+    const hit = index.get(ptbAlias) ?? index.get(stripTieBars(ptbAlias));
+    if (hit) return hit;
+  }
+
   return null;
 }
 
@@ -847,7 +892,8 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
   }
 
   // Canonical equivalents share lookups while the displayed transcription retains its spelling.
-  const canonical = normalizedPhone(stripped);
+  const effectiveStripped = stripped.replaceAll('ᴇ', 'e\u031e');
+  const canonical = normalizedPhone(effectiveStripped);
   const base = phoneTraits(canonical).base;
   const known = lookupDirect(index, canonical.normalize('NFC'));
   let baseEntry = known ?? lookupDirect(index, base);
@@ -861,7 +907,7 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
     const source: PtbSourceHints | undefined = baseEntry.source ? { ...baseEntry.source } : undefined;
     const vec =
       !known && (spk === 'JD2' || spk === 'JD2-2D')
-        ? applyJd2DiacriticModifiers(stripped, baseVec)
+        ? applyJd2DiacriticModifiers(effectiveStripped, baseVec)
         : baseVec;
     const hasVoicing = canonical.includes('̥') !== canonical.includes('̬');
     return {

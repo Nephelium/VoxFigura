@@ -7,7 +7,8 @@ import {
   TOUR_DEFINITIONS,
   type TourPageId,
 } from '../src/data/onboarding-tours';
-import { EXPLORE_TOUR_DEFINITION } from '../src/editions/hackathon/tour-explore';
+import { EXPLORE_TOUR_DEFINITION as HACKATHON_EXPLORE_TOUR } from '../src/editions/hackathon/tour-explore';
+import { EXPLORE_TOUR_DEFINITION as PUBLIC_EXPLORE_TOUR } from '../src/data/tour-explore';
 import { isLikelyAudioBuffer } from '../src/data/onboarding-samples';
 import { resetOnboardingStoreForTests, useOnboardingStore } from '../src/stores/onboarding';
 import { cardDemoNoticeOpen, cardStudioOpen } from '../src/components/phonetic-card/session';
@@ -37,7 +38,7 @@ describe('onboarding spotlight tour definitions', () => {
   it('covers all 11 workspaces & card studio with valid steps and clean naming', () => {
     const allDefs = {
       ...BASE_TOUR_DEFINITIONS,
-      explore: EXPLORE_TOUR_DEFINITION,
+      explore: PUBLIC_EXPLORE_TOUR,
     };
     const allIds = Object.keys(allDefs) as TourPageId[];
     expect(allIds).toHaveLength(11);
@@ -57,25 +58,31 @@ describe('onboarding spotlight tour definitions', () => {
         expect(step.body).not.toMatch(uiEmojiPattern);
       }
     }
+    expect(JSON.stringify(PUBLIC_EXPLORE_TOUR)).not.toMatch(/知乎|刘看山|kanshan|zhida|\bzhihu\b/i);
   });
 
-  it('separates public/friends home vs hackathon explore lists and isolates edition text', () => {
-    const publicIds = getAvailableTourList(false).map((t) => t.pageId);
-    expect(publicIds).toContain('home');
-    expect(publicIds).toContain('card');
-    expect(publicIds).not.toContain('explore');
-    expect(publicIds).toHaveLength(10);
-    expect(TOUR_DEFINITIONS.explore).toBeUndefined();
+  it('supports unified explore in TOUR_DEFINITIONS while filtering properly by hasExplore flag', () => {
+    const withoutExplore = getAvailableTourList(false).map((t) => t.pageId);
+    expect(withoutExplore).toContain('home');
+    expect(withoutExplore).toContain('card');
+    expect(withoutExplore).not.toContain('explore');
+    expect(withoutExplore).toHaveLength(10);
+
+    const withExplore = getAvailableTourList(true).map((t) => t.pageId);
+    expect(withExplore).toContain('explore');
+    expect(withExplore).toHaveLength(11);
+    expect(TOUR_DEFINITIONS.explore?.pageId).toBe('explore');
   });
 
   it('starts home with style picker, omits it from explore, and keeps concise, valid tour steps', () => {
     expect(BASE_TOUR_DEFINITIONS.home.steps[0]?.widget).toBe('appearance-picker');
-    expect(EXPLORE_TOUR_DEFINITION.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
-    expect(EXPLORE_TOUR_DEFINITION.steps[0]?.id).toBe('explore-cases');
-    const exploreIds = EXPLORE_TOUR_DEFINITION.steps.map((s) => s.id);
+    expect(PUBLIC_EXPLORE_TOUR.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
+    expect(HACKATHON_EXPLORE_TOUR.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
+    expect(HACKATHON_EXPLORE_TOUR.steps[0]?.id).toBe('explore-cases');
+    const exploreIds = HACKATHON_EXPLORE_TOUR.steps.map((s) => s.id);
     expect(exploreIds).toContain('explore-article-pager');
     expect(exploreIds.indexOf('explore-cases')).toBeLessThan(exploreIds.indexOf('explore-article-pager'));
-    const explorePagerStep = EXPLORE_TOUR_DEFINITION.steps.find((s) => s.id === 'explore-article-pager');
+    const explorePagerStep = HACKATHON_EXPLORE_TOUR.steps.find((s) => s.id === 'explore-article-pager');
     expect(explorePagerStep?.allowPageInteraction).toBe(true);
     expect(explorePagerStep?.action?.id).toBe('explore-next-article');
     const explorePanelSrc = readFileSync(
@@ -205,7 +212,7 @@ describe('onboarding spotlight tour definitions', () => {
     expect(cardTourText).not.toMatch(/知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b/i);
 
     // Every spotlight bubble stays concise and jargon-free
-    const allDefs = { ...BASE_TOUR_DEFINITIONS, explore: EXPLORE_TOUR_DEFINITION };
+    const allDefs = { ...BASE_TOUR_DEFINITIONS, explore: PUBLIC_EXPLORE_TOUR };
     for (const def of Object.values(allDefs)) {
       for (const step of def.steps) {
         expect(step.body.length).toBeLessThanOrEqual(95);

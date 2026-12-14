@@ -30,6 +30,22 @@ const BLOCKED_SEGMENTS = new Set([
   'vtl_native',
   'weights',
   'checkpoints',
+  'reference_library',
+  'model_bundle',
+  'vendor',
+  'submission',
+  'plans',
+  'review',
+  'reviews',
+  'devlog',
+  '试听',
+]);
+
+const BLOCKED_FILENAMES = new Set([
+  'handoff.md',
+  'progress.md',
+  'open_questions.md',
+  'ipa-reference-audit.md',
 ]);
 
 const ALLOWED_TEXT_EXTS = new Set([
@@ -46,30 +62,45 @@ const ALLOWED_TEXT_EXTS = new Set([
 ]);
 
 const MAX_FILE_BYTES = 512 * 1024;
+const MAX_TOTAL_SCAN_BYTES = 16 * 1024 * 1024;
+const SEARCH_TIME_BUDGET_MS = 1500;
 let cachedFileList = null;
 let cachedAt = 0;
 
-function normalizeRelPath(rawPath) {
-  if (typeof rawPath !== 'string') return null;
+function isBlockedSegment(seg) {
+  return !seg || seg === '.' || seg === '..' || seg.startsWith('.') || BLOCKED_SEGMENTS.has(seg) || BLOCKED_SEGMENTS.has(seg.toLowerCase());
+}
+
+export function isPathAllowed(rawPath) {
+  if (typeof rawPath !== 'string') return false;
   const trimmed = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
-  if (!trimmed || trimmed.length > 260 || /[\u0000-\u001f\u007f]/u.test(trimmed)) return null;
+  if (!trimmed || trimmed.length > 260 || /[\u0000-\u001f\u007f]/u.test(trimmed)) return false;
   const parts = trimmed.split('/');
-  if (parts.some((p) => !p || p === '.' || p === '..' || p.startsWith('.') || BLOCKED_SEGMENTS.has(p))) {
-    return null;
-  }
+  if (parts.some((p) => isBlockedSegment(p))) return false;
   if (parts.length === 1) {
-    if (!ALLOWED_TOP_FILES.has(parts[0])) return null;
+    if (!ALLOWED_TOP_FILES.has(parts[0])) return false;
   } else {
-    if (!ALLOWED_TOP_DIRS.has(parts[0])) return null;
+    if (!ALLOWED_TOP_DIRS.has(parts[0])) return false;
   }
-  const ext = extname(parts.at(-1) || '').toLowerCase();
-  if (!ALLOWED_TEXT_EXTS.has(ext)) return null;
+  const fileNameLower = (parts.at(-1) || '').toLowerCase();
+  if (BLOCKED_FILENAMES.has(fileNameLower) || fileNameLower.endsWith('.spk.json')) {
+    return false;
+  }
+  const ext = extname(fileNameLower);
+  if (!ALLOWED_TEXT_EXTS.has(ext)) return false;
+  return true;
+}
+
+function normalizeRelPath(rawPath) {
+  if (!isPathAllowed(rawPath)) return null;
+  const trimmed = rawPath.trim().replace(/\\/g, '/').replace(/^\/+/, '');
+  const parts = trimmed.split('/');
 
   const abs = resolve(WORKSPACE_ROOT, ...parts);
   const relCheck = relative(WORKSPACE_ROOT, abs);
   if (!relCheck || relCheck.startsWith('..') || isAbsolute(relCheck)) return null;
   const checkSegs = relCheck.split(sep);
-  if (checkSegs.some((s) => s.startsWith('.') || BLOCKED_SEGMENTS.has(s))) return null;
+  if (checkSegs.some((s) => isBlockedSegment(s))) return null;
   return { rel: parts.join('/'), abs };
 }
 
@@ -96,7 +127,7 @@ async function listAllowlistedFiles() {
     try {
       if (!(await isWithinWorkspaceReal(check.abs))) continue;
       const st = await stat(check.abs);
-      if (st.isFile() && st.size <= MAX_FILE_BYTES) out.push(check);
+      if (st.isFile() && st.size <= MAX_FILE_BYTES) out.push({ ...check, size: st.size });
     } catch {
       // ignore missing optional top-level doc
     }
@@ -112,18 +143,16 @@ async function listAllowlistedFiles() {
     }
     for (const entry of entries) {
       const name = entry.name;
-      if (!name || name.startsWith('.') || BLOCKED_SEGMENTS.has(name)) continue;
+      if (isBlockedSegment(name) || entry.isSymbolicLink()) continue;
       const nextRel = `${relPrefix}/${name}`;
       if (entry.isDirectory()) {
         await walkDir(nextRel);
       } else if (entry.isFile()) {
-        const ext = extname(name).toLowerCase();
-        if (!ALLOWED_TEXT_EXTS.has(ext)) continue;
         const norm = normalizeRelPath(nextRel);
         if (!norm) continue;
         try {
           const st = await stat(norm.abs);
-          if (st.isFile() && st.size <= MAX_FILE_BYTES) out.push(norm);
+          if (st.isFile() && st.size <= MAX_FILE_BYTES) out.push({ ...norm, size: st.size });
         } catch {
           // ignore transient stat error
         }
@@ -157,8 +186,16 @@ export async function handleRepoSearch(req, res, urlObj) {
 
   const files = await listAllowlistedFiles();
   const scored = [];
+  const startedAt = Date.now();
+  const maxResults = limit;
+  let scannedBytes = 0;
 
   for (const file of files) {
+    if (scored.length >= maxResults) break;
+    if (Date.now() - startedAt >= SEARCH_TIME_BUDGET_MS) break;
+    if (file.size > MAX_FILE_BYTES) continue;
+    if (scannedBytes + file.size > MAX_TOTAL_SCAN_BYTES) break;
+
     const pathLower = file.rel.toLowerCase();
     let pathBonus = 0;
     if (pathLower.includes(fullLower)) pathBonus += 18;
@@ -172,6 +209,10 @@ export async function handleRepoSearch(req, res, urlObj) {
     } catch {
       continue;
     }
+    const byteLen = Buffer.byteLength(text, 'utf8');
+    scannedBytes += byteLen;
+    if (byteLen > MAX_FILE_BYTES) continue;
+
     const lower = text.toLowerCase();
     const matchedTokens = tokens.filter((tok) => lower.includes(tok) || pathLower.includes(tok));
     if (matchedTokens.length === 0) continue;

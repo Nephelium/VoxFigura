@@ -19,7 +19,8 @@ import {
   extractBrowserSpeakerEmbedding,
 } from './browser-audio-analysis';
 import {
-  applyCreakIrregularityToM33,
+  F0_SYNTH_MAX,
+  F0_WIDE_MIN,
   m27PaToM33Phys,
   M33_MAX,
   M33_MIN,
@@ -27,6 +28,7 @@ import {
   m33PhysToM27PaRow,
   SOURCE14_M33_INDICES,
 } from './browser-m33';
+import { BROWSER_M33_BUILTIN_PRESET_EXTRAS } from './browser-m33-phonation-morph';
 import { browserModelCatalog } from './browser-models';
 import { synthesizeBrowserDense } from './browser-synthesis';
 import { MIN_NORMALIZE_PEAK, PEAK_AUDIO_TARGET } from './voice-renderer';
@@ -287,14 +289,23 @@ async function ensureClipSpeakerEmbedding(clip: CachedClip, signal?: AbortSignal
       clip.spkEmb = null;
       return null;
     }
-  } catch {
-    // Allow mocked unit tests where browserModelCatalog has no network/manifest to fall back to speaker_wav_base64.
-    clip.spkEmb = null;
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw err;
+    }
+    // Transient manifest fetch error: return null for this attempt without poisoning clip.spkEmb cache
     return null;
   }
-  const emb = await extractBrowserSpeakerEmbedding(clip.pcm16k, signal);
-  clip.spkEmb = emb;
-  return emb;
+  try {
+    const emb = await extractBrowserSpeakerEmbedding(clip.pcm16k, signal);
+    clip.spkEmb = emb;
+    return emb;
+  } catch (err) {
+    if (signal?.aborted || (err instanceof DOMException && err.name === 'AbortError')) {
+      throw err;
+    }
+    return null;
+  }
 }
 
 function slerpSpeakerEmbedding(a: Float32Array, b: Float32Array, weight: number): Float32Array {
@@ -786,16 +797,18 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
     const larynxHyDelta = !customSrc14
       ? (presetId === 'raised_larynx' ? 0.25 : presetId === 'lowered_larynx' ? -0.25 : 0)
       : 0;
-    const creakIrreg = Number(body.creak_irregularity ?? 0.30);
+    const presetExtra = BROWSER_M33_BUILTIN_PRESET_EXTRAS[presetId];
+    const supportsCreakIrreg = Boolean(presetExtra?.supports_creak_irregularity);
+    const defaultIrreg = presetExtra?.default_creak_irregularity ?? 0.30;
+    const rawIrreg = Number(body.creak_irregularity ?? defaultIrreg);
+    const creakIrreg = Math.max(0.0, Math.min(1.0, Number.isFinite(rawIrreg) ? rawIrreg : defaultIrreg));
 
     const modalPr = 1072.0;
     const targetPr = targetSrc14[0];
     const prModRatio = customSrc14 ? 0.85 : 0.65;
-    let morphedM33 = clip.m33Rows.map((r) => r.slice());
-    let morphedF0 = Float32Array.from(clip.m33F0);
+    const morphedM33 = clip.m33Rows.map((r) => r.slice());
+    const morphedF0 = Float32Array.from(clip.m33F0);
     const morphedVoiced = clip.m33Voiced.slice();
-    const creakMask = new Array<boolean>(clip.m33Rows.length).fill(false);
-    let hasCreak = false;
 
     for (let i = 0; i < morphedM33.length; i++) {
       const r = clip.m33Rows[i];
@@ -830,18 +843,48 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       }
       const f0W = gate ? rawW[i] * clip.voicedGate[i] : rawW[i];
       if (f0Coupling && Math.abs(targetSt) > 1e-3 && f0W > 1e-4 && clip.m33F0[i] > 1.0) {
-        morphedF0[i] = Math.max(20, Math.min(1200, clip.m33F0[i] * 2 ** ((targetSt * f0W) / 12)));
-      }
-      if (!customSrc14 && creakIrreg > 1e-4 && w > 0.08 && next[27] > 0.08 && next[20] > 30) {
-        creakMask[i] = true;
-        hasCreak = true;
+        morphedF0[i] = Math.max(F0_WIDE_MIN, Math.min(F0_SYNTH_MAX, clip.m33F0[i] * 2 ** ((targetSt * f0W) / 12)));
       }
     }
 
-    if (hasCreak) {
-      const modded = applyCreakIrregularityToM33(morphedM33, morphedF0, morphedVoiced, creakMask, 50.0);
-      morphedM33 = modded.m33Phys;
-      morphedF0 = modded.f0Hz;
+    // Continuous creak irregularity control matching engine/m33_voice_morph.py:1025-1061
+    if (!customSrc14 && supportsCreakIrreg && morphedM33.length > 0) {
+      const irregScale = creakIrreg <= 0.30 ? creakIrreg / 0.30 : 1.0 + ((creakIrreg - 0.30) / 0.70) * 0.65;
+      const dpTarget = Math.max(0.0, Math.min(1.0, targetSrc14[7] * (0.45 + 0.55 * irregScale)));
+      const flTarget = Math.max(0.0, Math.min(100.0, targetSrc14[6] * (0.35 + 0.65 * irregScale)));
+      const shimTarget = Math.max(0.0, Math.min(100.0, Math.max(targetSrc14[12], creakIrreg * 35.0)));
+      for (let i = 0; i < morphedM33.length; i++) {
+        const rIn = clip.m33Rows[i];
+        const rOut = morphedM33[i];
+        const w = effectiveW[i];
+        rOut[27] = Math.max(M33_MIN[27], Math.min(M33_MAX[27], (1.0 - w) * rIn[27] + w * dpTarget));
+        rOut[26] = Math.max(M33_MIN[26], Math.min(M33_MAX[26], (1.0 - w) * rIn[26] + w * flTarget));
+        rOut[32] = Math.max(M33_MIN[32], Math.min(M33_MAX[32], (1.0 - w) * rIn[32] + w * shimTarget));
+      }
+      const f0JitterRatio = presetExtra?.f0_jitter_ratio ?? 0.0;
+      const prPulseRatio = presetExtra?.pr_pulse_ratio ?? 0.0;
+      if ((f0JitterRatio > 1e-4 || prPulseRatio > 1e-4) && creakIrreg > 1e-4) {
+        for (let i = 0; i < morphedM33.length; i++) {
+          const tSec = i / 50.0;
+          const jGate = gate ? rawW[i] * Math.min(clip.voicedGate[i] / 0.75, 1.0) : rawW[i];
+          if (f0JitterRatio > 1e-4 && morphedF0[i] > 1.0) {
+            const f0Wave =
+              0.50 * Math.sin(2.0 * Math.PI * 17.3 * tSec + 0.4) +
+              0.32 * Math.sin(2.0 * Math.PI * 11.1 * tSec + 1.9) +
+              0.18 * Math.sin(2.0 * Math.PI * 5.7 * tSec + 3.1);
+            const f0Next = morphedF0[i] * Math.exp(jGate * (f0JitterRatio * irregScale) * f0Wave);
+            morphedF0[i] = Math.max(F0_WIDE_MIN, Math.min(F0_SYNTH_MAX, f0Next));
+          }
+          if (prPulseRatio > 1e-4) {
+            const prWave =
+              0.55 * Math.sin(2.0 * Math.PI * 13.7 * tSec + 1.1) +
+              0.30 * Math.sin(2.0 * Math.PI * 8.3 * tSec + 2.5) +
+              0.15 * Math.sin(2.0 * Math.PI * 4.9 * tSec + 0.2);
+            const prMod = Math.max(0.35, Math.min(1.35, 1.0 + jGate * (prPulseRatio * irregScale) * prWave));
+            morphedM33[i][20] = Math.max(0.0, Math.min(1600.0, morphedM33[i][20] * prMod));
+          }
+        }
+      }
     }
 
     const embA = await ensureClipSpeakerEmbedding(clip, signal);

@@ -473,7 +473,7 @@ function greedyMapIpa(
 
 function detectTrackLang(track: SingingExportTrack): SingingLang {
   if (track.primaryLang) return track.primaryLang;
-  const counts: Record<SingingLang, number> = { zh: 0, en: 0, ja: 0, yue: 0, es: 0 };
+  const counts: Record<SingingLang, number> = { zh: 0, ltc: 0, en: 0, ja: 0, yue: 0, ko: 0, es: 0 };
   for (const n of track.notes) {
     if (n.instrumental || n.continuation || n.breath || n.clClosure) continue;
     const alpha = (n.sourceAlphabet ?? '').toLowerCase();
@@ -481,10 +481,13 @@ function detectTrackLang(track: SingingExportTrack): SingingLang {
     else if (alpha === 'vocaloid-1' || /english|arpabet/.test(alpha)) counts.en += 2;
     else if (alpha === 'vocaloid-3' || /spanish/.test(alpha)) counts.es += 2;
     else if (/cantonese|yue/.test(alpha)) counts.yue += 2;
+    else if (/korean/.test(alpha)) counts.ko += 2;
     else if (alpha === 'vocaloid-4' || /mandarin|chinese|zh|cmn|xsampa/.test(alpha)) counts.zh += 2;
 
     const lang = (n.language ?? '').toLowerCase();
     if (lang === 'yue') counts.yue += 3;
+    else if (lang === 'ltc') counts.ltc += 3;
+    else if (lang === 'ko') counts.ko += 3;
     else if (lang === 'es') counts.es += 3;
     else if (lang.startsWith('ja')) counts.ja += 2;
     else if (lang.startsWith('en')) counts.en += 2;
@@ -492,6 +495,7 @@ function detectTrackLang(track: SingingExportTrack): SingingLang {
 
     const text = n.lyric.trim();
     if (/[\u3040-\u30ff]/u.test(text)) counts.ja += 3;
+    else if (/[\uac00-\ud7a3]/u.test(text)) counts.ko += 3;
     else if (/[嘅咗喺唔佢啲咁冇嚟睇畀嘢仲㗎]/u.test(text)) counts.yue += 4;
     else if (/[\u4e00-\u9fff]/u.test(text)) counts.zh += 3;
     else if (/[ñáéíóúü]/iu.test(text)) counts.es += 3;
@@ -499,7 +503,7 @@ function detectTrackLang(track: SingingExportTrack): SingingLang {
   }
   let best: SingingLang = 'zh';
   let bestScore = -1;
-  for (const l of ['zh', 'ja', 'en', 'yue', 'es'] as const) {
+  for (const l of ['zh', 'ltc', 'ja', 'en', 'yue', 'ko', 'es'] as const) {
     if (counts[l] > bestScore) {
       bestScore = counts[l];
       best = l;
@@ -531,7 +535,7 @@ function resolveSvpPhones(note: SingingExportNote, lang: SingingLang): string {
   if (note.continuation || note.instrumental) return '';
   if (note.breath || /^br$/iu.test(note.lyric.trim())) return 'br';
   if (note.clClosure || /^cl$/iu.test(note.lyric.trim())) return 'cl';
-  if (lang === 'zh') {
+  if (lang === 'zh' || lang === 'ltc' || lang === 'ko') {
     const converted = greedyMapIpa(note.ipa ?? '', IPA_TO_SVP_ZH_XSAMPA, /^[abdefhijklmnoprstuwxz]$/u);
     if (converted) return converted;
     if (note.sourcePhones?.trim() && /svp-mandarin|xsampa|mandarin/i.test(note.sourceAlphabet ?? '')) {

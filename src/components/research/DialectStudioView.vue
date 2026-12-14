@@ -507,7 +507,7 @@ function pitchAt(points: ReadonlyArray<{u:number; hz:number}>, u:number): number
 
 function onToneSvgPointerDown(e: PointerEvent, mode: 'chao' | 'f0'): void {
   if (!props.editable) {
-    store.pushToast('内置方言为只读示例，请先复制字典后编辑调型', 'info');
+    store.pushToast('内置方言为只读示例，请先复制词典后编辑调型', 'info');
     return;
   }
   const tone = activeTone.value;
@@ -702,7 +702,7 @@ function previewExtractedCurve(pts: Array<{ u: number; hz: number }>, clean: boo
 }
 function applyFittedChaoToActiveTone(): void {
   if (!props.editable) {
-    store.pushToast('内置方言为只读示例，请先复制字典后写入调类', 'info');
+    store.pushToast('内置方言为只读示例，请先复制词典后写入调类', 'info');
     return;
   }
   const tone = activeTone.value;
@@ -768,7 +768,7 @@ function runSandhiSimulation(): void {
     return categories.find(c => c.label === rawToken || c.id === rawToken || c.levels === rawToken || (digits && c.levels === digits));
   };
   const missing = tokens.filter(t => !resolveCategory(t));
-  if(missing.length){sandboxNotice.value='当前字典没有调类 '+missing.join('、');sandboxTrace.value=[];return;}
+  if(missing.length){sandboxNotice.value='当前词典没有调类 '+missing.join('、');sandboxTrace.value=[];return;}
   const example = [...sandboxWord.value.trim()];
   const testSylls = tokens.map((token, idx) => ({
     text: example[idx] ?? token,
@@ -837,7 +837,7 @@ watch([editableTones, editableSandhi, linkedSet, speakerPitchMinHz, speakerPitch
     const { poseSetId, pitchRangeHz, tones, sandhi } = getDraft();
     const original = readDialectDraft(dialectKey.value);
     localStorage.setItem(dialectDraftKey(dialectKey.value), JSON.stringify({ ...original, poseSetId, pitchRangeHz, tones, sandhi }));
-  } catch { store.pushToast('本地空间不足，请先导出字典', 'warning'); }
+  } catch { store.pushToast('本地空间不足，请先导出词典', 'warning'); }
 }, { deep: true });
 watch(speakerPitchRange, () => {
   if (!activeTone.value?.f0?.length && !isPreviewingRecordingF0.value) {
@@ -950,7 +950,7 @@ watchEffect(() => {
                 type="button"
                 class="btn xs dia-tone-delete"
                 :disabled="editableTones.length <= 1"
-                :title="editableTones.length <= 1 ? '字典至少保留一个调类' : '删除当前调类'"
+                :title="editableTones.length <= 1 ? '词典至少保留一个调类' : '删除当前调类'"
                 @click="beginDeleteTone"
               >
                 删除调类
@@ -1180,7 +1180,7 @@ watchEffect(() => {
               <input v-model="rule.note" type="text" class="inp dia-cell-inp" :readonly="!editable" />
             </label>
           </article>
-          <p v-if="!editableSandhi.length" class="muted dia-rule-empty">当前字典没有自定义变调规则。</p>
+          <p v-if="!editableSandhi.length" class="muted dia-rule-empty">当前词典没有自定义变调规则。</p>
           <div class="sandbox-box">
             <div class="sandbox-input">
               <label class="sandbox-field">
@@ -1227,7 +1227,7 @@ watchEffect(() => {
         <CustomSelect
           v-model="linkedSet"
           :disabled="!editable"
-          aria-label="字典关联的音标构型套装"
+          aria-label="词典关联的音标构型套装"
           size="sm"
           :options="ipaPoseSets.map(item => ({ value: item.id, label: item.name }))"
         />
@@ -1344,7 +1344,12 @@ watchEffect(() => {
 
         <div class="editorial-card">
           <strong>方言与神经韵律的分工</strong>
-          <p>粤语与自建方言不在 <code>Text2Prosody-Lite</code> 训练集内，编译时不会套用普通话或英语神经语调，严格按五度调型、自定基频曲线、连读变调和入声无声除阻规则合成。</p>
+          <p>粤语、内置/音典固定方言与自建方言不在 <code>Text2Prosody-Lite</code> 训练集内，编译时不会套用普通话或英语神经语调，严格按五度调型、自定基频曲线、连读变调和入声无声除阻规则合成。</p>
+        </div>
+
+        <div class="editorial-card">
+          <strong>【…】快捷调用与《汉字音典》配合</strong>
+          <p>自建方言保存后可在上方「输入栏调用方式」绑定专属【方言名】标签，在语音合成或编曲页一键调用；若已从左栏本地挂载的《汉字音典》固定个人学习单字表，也可以点「复制词典」后在这里补充五度调型、连读变调与采录调域。</p>
         </div>
       </div>
     </div>

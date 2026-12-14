@@ -1,23 +1,30 @@
 import { describe, expect, it } from 'vitest';
 import {
+  HISTORICAL_CHINESE_SCHEMES,
   analyzeJapaneseAccent,
   arpaToIpaSyllables,
   convertText,
   createDraft,
+  extractChunkOnlyPause,
+  foldZhTradToSimp,
   japaneseKanjiReadingsFor,
   japaneseReadingsFor,
   jyutpingToNarrowIpa,
   loadCantoneseDictionary,
   loadCmu,
+  loadHistoricalChineseDictionary,
+  lookupHistoricalCharDetails,
   mappingStandards,
   narrowJapaneseMoraIpa,
   parseCmu,
+  parseLanguageBracketTag,
   readNumberedScore,
   reviewKana,
   reviewRomaji,
   reviewText,
   romajiToHiragana,
   spanishWordToNarrowIpaSyllables,
+  type HistoricalChineseSchemeId,
 } from './index.ts';
 
 describe('@vocalcut/g2p pure runtime', () => {
@@ -189,7 +196,7 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(reviewText('back!', 'Standard Chinese (Beijing)', cmu, new Map([['back', ['bæk̚']]]))[0].ipa).toBe('bæk̚');
   });
 
-  it('splits tone-marked IPA syllables automatically, maps IPA whitespace & tight dot to 0 ms, / to 80 ms, , / | to 180 ms, and . / · / ‖ to 350 ms', () => {
+  it('splits tone-marked IPA syllables automatically, treats IPA . and space/‿ as 0 ms, extIPA (.) as 80 ms, |/(..)/, as 180 ms, ‖/(...)/outside-. as 350 ms, and supports timed pauses', () => {
     const read = (text: string) => reviewText(text, 'Standard Chinese (Beijing)', new Map(), new Map());
 
     // Space inside [...] keeps 0 ms continuous coarticulation (phraseEnd=false, no sentence split)
@@ -209,12 +216,36 @@ describe('@vocalcut/g2p pure runtime', () => {
         { ipa: 'xaʊ˨˩', pause: 0, phraseEnd: false },
       ]);
     }
-    // Explicit `/` keeps an 80 ms short pause without resetting sentence prosody
-    const slashed = read('[ˈnɔməl] / [ˈvɔɪs]');
-    expect(slashed.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) }))).toEqual([
-      { ipa: 'ˈnɔməl', pause: 80, phraseEnd: false },
-      { ipa: 'ˈvɔɪs', pause: 0, phraseEnd: false },
+
+    // Phonemic `/` is NOT a pause marker (0 ms both inside and outside IPA brackets)
+    for (const sample of ['[ˈnɔməl / ˈvɔɪs]', '[ˈnɔməl] / [ˈvɔɪs]']) {
+      expect(read(sample).map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) })), sample).toEqual([
+        { ipa: 'ˈnɔməl', pause: 0, phraseEnd: false },
+        { ipa: 'ˈvɔɪs', pause: 0, phraseEnd: false },
+      ]);
+    }
+
+    // IPA syllable break `.` and middle dot `·` inside [...] stay 0 ms everywhere (tight, spaced, trailing)
+    for (const sample of ['[ˈnɔ.məl]', '[ɹi.ækt]', '[ɹi . ækt]', '[ˈnɔməl. ˈvɔɪs]', '[ˈnɔməl·ˈvɔɪs]']) {
+      const rows = read(sample);
+      expect(rows.every((r) => r.pause === 0 && !r.phraseEnd), sample).toBe(true);
+      expect(rows).toHaveLength(2);
+    }
+
+    // extIPA short pause `(.)` -> 80 ms without resetting sentence prosody
+    for (const sample of ['[ˈnɔməl (.) ˈvɔɪs]', '[ˈnɔməl(.)ˈvɔɪs]', '[ˈnɔməl] (.) [ˈvɔɪs]']) {
+      expect(read(sample).map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) })), sample).toEqual([
+        { ipa: 'ˈnɔməl', pause: 80, phraseEnd: false },
+        { ipa: 'ˈvɔɪs', pause: 0, phraseEnd: false },
+      ]);
+    }
+    expect(read('你好(.)世界').map((r) => ({ word: r.word, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) }))).toEqual([
+      { word: '你', pause: 0, phraseEnd: false },
+      { word: '好', pause: 80, phraseEnd: false },
+      { word: '世', pause: 0, phraseEnd: false },
+      { word: '界', pause: 0, phraseEnd: false },
     ]);
+
     // Contiguous tone-marked narrow IPA splits cleanly into 4 toned syllables with 0 ms gaps
     expect(read('[kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩]').map((r) => ({ ipa: r.ipa, pause: r.pause }))).toEqual([
       { ipa: 'kʰɛ˥', pause: 0 },
@@ -226,9 +257,18 @@ describe('@vocalcut/g2p pure runtime', () => {
     // Superscript tones and parenthesized sandhi contours also split cleanly without breaking inside a contour
     expect(read('[jɜu¹¹jɜt⁴⁵]').map((r) => r.ipa)).toEqual(['jɜu¹¹', 'jɜt⁴⁵']);
     expect(read('[a˧˧(˦˥˦꜓꜓)b˥]').map((r) => r.ipa)).toEqual(['a˧˧(˦˥˦꜓꜓)', 'b˥']);
+    expect(read('[a˧˧(˦˥˦꜓꜓)(.)b˥]').map((r) => ({ ipa: r.ipa, pause: r.pause }))).toEqual([
+      { ipa: 'a˧˧(˦˥˦꜓꜓)', pause: 80 },
+      { ipa: 'b˥', pause: 0 },
+    ]);
 
-    // Trailing `.`, standalone `.`, middle dot `·`, and major break `‖` -> 350 ms long pause + phraseEnd
-    for (const sample of ['[ˈnɔməl. ˈvɔɪs]', '[ˈnɔməl . ˈvɔɪs]', '[ˈnɔməl · ˈvɔɪs]', '[ˈnɔməl·ˈvɔɪs]', '[ˈnɔməl ‖ ˈvɔɪs]']) {
+    // IPA major group `‖`, extIPA long pause `(...)` / `(…)`, and outside-bracket `.` -> 350 ms + phraseEnd
+    for (const sample of [
+      '[ˈnɔməl]. [ˈvɔɪs]',
+      '[ˈnɔməl ‖ ˈvɔɪs]',
+      '[ˈnɔməl (...) ˈvɔɪs]',
+      '[ˈnɔməl(…)ˈvɔɪs]',
+    ]) {
       const rows = read(sample);
       expect(rows.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) })), sample).toEqual([
         { ipa: 'ˈnɔməl', pause: 350, phraseEnd: true },
@@ -236,23 +276,42 @@ describe('@vocalcut/g2p pure runtime', () => {
       ]);
     }
 
-    // Comma and minor prosodic break `|` -> 180 ms phrase pause
-    for (const sample of ['[ˈnɔməl, ˈvɔɪs]', '[ˈnɔməl | ˈvɔɪs]']) {
+    // Comma, IPA minor group `|`, and extIPA medium pause `(..)` -> 180 ms phrase pause
+    for (const sample of ['[ˈnɔməl, ˈvɔɪs]', '[ˈnɔməl | ˈvɔɪs]', '[ˈnɔməl (..) ˈvɔɪs]', '[ˈnɔməl(..)ˈvɔɪs]']) {
       expect(read(sample)[0], sample).toMatchObject({ pause: 180, phraseEnd: true });
     }
 
-    // Word-internal tight `.` remains a 0 ms syllable break; `‿` remains 0 ms linked liaison
-    const tightDot = read('[ˈnɔ.məl]');
-    expect(tightDot.map((r) => ({ ipa: r.ipa, pause: r.pause, phraseEnd: Boolean(r.phraseEnd) }))).toEqual([
-      { ipa: 'ˈnɔ', pause: 0, phraseEnd: false },
-      { ipa: 'məl', pause: 0, phraseEnd: false },
+    // extIPA timed pauses: exact milliseconds, clamped at 5000 ms, without colliding with 不(2)/桜(0)
+    expect(read('[pʰa (1.3 sec) tʰa]')[0]).toMatchObject({ pause: 1300, explicitTimedPause: true, phraseEnd: true });
+    expect(read('[pʰa (0.5s) tʰa]')[0]).toMatchObject({ pause: 500, explicitTimedPause: true, phraseEnd: true });
+    expect(read('[pʰa (250ms) tʰa]')[0]).toMatchObject({ pause: 250, explicitTimedPause: true, phraseEnd: true });
+    expect(read('[pʰa (80ms) tʰa]')[0]).toMatchObject({ pause: 80, explicitTimedPause: true });
+    expect(Boolean(read('[pʰa (80ms) tʰa]')[0]?.phraseEnd)).toBe(false);
+    expect(read('[pʰa (0.6) tʰa]')[0]).toMatchObject({ pause: 600, explicitTimedPause: true, phraseEnd: true });
+    expect(read('[pʰa (9s) tʰa]')[0]).toMatchObject({ pause: 5000, explicitTimedPause: true, phraseEnd: true });
+    expect(read('你好(0.5s)世界')[1]).toMatchObject({ word: '好', pause: 500, explicitTimedPause: true, phraseEnd: true });
+    expect(read('这道题不(2)对').map((r) => ({ word: r.word, pause: r.pause }))).toEqual([
+      { word: '这', pause: 0 },
+      { word: '道', pause: 0 },
+      { word: '题', pause: 0 },
+      { word: '不', pause: 0 },
+      { word: '对', pause: 0 },
     ]);
 
-    const linked = read('[ˈnɔməl‿ˈvɔɪs]');
-    expect(linked.map((r) => ({ ipa: r.ipa, pause: r.pause, linkedToNext: Boolean(r.linkedToNext) }))).toEqual([
-      { ipa: 'ˈnɔməl', pause: 0, linkedToNext: true },
-      { ipa: 'ˈvɔɪs', pause: 0, linkedToNext: false },
-    ]);
+    // Linking arc `‿` remains 0 ms linked liaison whether tight, spaced, or outside brackets
+    for (const sample of ['[ˈnɔməl‿ˈvɔɪs]', '[ˈnɔməl ‿ ˈvɔɪs]', '[ˈnɔməl] ‿ [ˈvɔɪs]']) {
+      const linked = read(sample);
+      expect(linked.map((r) => ({ ipa: r.ipa, pause: r.pause, linkedToNext: Boolean(r.linkedToNext) })), sample).toEqual([
+        { ipa: 'ˈnɔməl', pause: 0, linkedToNext: true },
+        { ipa: 'ˈvɔɪs', pause: 0, linkedToNext: false },
+      ]);
+    }
+
+    expect(extractChunkOnlyPause('[ (.) ]')).toEqual({ durationMs: 80, phraseEnd: false, timed: false, isQuestion: false });
+    expect(extractChunkOnlyPause('[ (1.3 sec) ]')).toEqual({ durationMs: 1300, phraseEnd: true, timed: true, isQuestion: false });
+    expect(extractChunkOnlyPause('[ . ]')).toBeNull();
+    expect(extractChunkOnlyPause('.')).toEqual({ durationMs: 350, phraseEnd: true, timed: false, isQuestion: false });
+    expect(extractChunkOnlyPause('‖')).toEqual({ durationMs: 350, phraseEnd: true, timed: false, isQuestion: false });
 
     // Orphan diacritic after space attaches cleanly without adding a pause
     expect(read('[a ◌̹]')).toMatchObject([{ ipa: 'a̹', pause: 0 }]);
@@ -359,5 +418,330 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(broad).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'ɹ̺˥˩', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
     const narrow = reviewText('知吃诗日字词四', 'Standard Chinese (Beijing)严', new Map(), new Map()).map((r) => r.ipa);
     expect(narrow).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'ɹ̺ɹ̠̩˥˩', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
+  });
+
+  it('loads all 20 historical Chinese schemes (Old Chinese -> Later Han -> Qieyun -> Post-Qieyun) cleanly', async () => {
+    const schemeIds: HistoricalChineseSchemeId[] = [
+      'pboc',
+      'sagart2019-oc',
+      'schuessler-oc',
+      'wangli-oc',
+      'lifangkuei-oc',
+      'zhengzhang-oc',
+      'schuessler-lhan',
+      'unt',
+      'msoeg',
+      'polyhedron',
+      'zhengzhang',
+      'panwuyun',
+      'wangli',
+      'karlgren',
+      'high-tang',
+      'mid-tang',
+      'n-song',
+      'mongol',
+      'zhongyuan',
+      'onp',
+    ];
+    expect(HISTORICAL_CHINESE_SCHEMES).toHaveLength(20);
+    expect(HISTORICAL_CHINESE_SCHEMES.map((s) => s.id)).toEqual(schemeIds);
+
+    const lexicons = await Promise.all(schemeIds.map((id) => loadHistoricalChineseDictionary(id)));
+    const byId = Object.fromEntries(lexicons.map((l) => [l.schemeId, l])) as Record<
+      HistoricalChineseSchemeId,
+      (typeof lexicons)[number]
+    >;
+
+    const qieyunIds: HistoricalChineseSchemeId[] = [
+      'unt', 'msoeg', 'polyhedron', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren',
+      'high-tang', 'mid-tang', 'n-song', 'mongol', 'zhongyuan', 'onp',
+    ];
+    for (const sid of qieyunIds) {
+      const lex = byId[sid];
+      expect(lex.positions.size, `${sid} positions`).toBeGreaterThanOrEqual(3800);
+      expect(lex.chars.size, `${sid} chars`).toBeGreaterThan(20000);
+      expect(lex.words.size, `${sid} words`).toBeGreaterThan(1000);
+      for (const ch of ['天', '地', '人', '风', '風', '月', '白', '日', '间', '閒', '云', '雲', '为', '爲', '发', '發', '一', '不']) {
+        const details = lookupHistoricalCharDetails(ch, lex);
+        expect(details.length, `${lex.schemeId} char ${ch}`).toBeGreaterThan(0);
+      }
+      for (const reading of lex.readings.values()) {
+        expect(reading.ipa).not.toContain('g');
+        expect(reading.ipa).not.toContain('\n');
+      }
+    }
+
+    // Qieyun + Tang/Song entering coda unreleased checks
+    for (const sid of ['unt', 'msoeg', 'polyhedron', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren', 'high-tang', 'mid-tang', 'n-song'] as const) {
+      const enteringDay = lookupHistoricalCharDetails('日', byId[sid])[0]?.ipa ?? '';
+      expect(enteringDay, `${sid} entering 日`).toMatch(/[ptkq]̚[˥˦˧˨˩]+$/u);
+    }
+
+    // Tone system checks: unt/msoeg/polyhedron/zhengzhang/wangli/karlgren use 8-tone yin-yang split,
+    // panwuyun preserves 4 tones (平˧ 上˧˥ 去˥˩ 入˧) with U+A70A normalized to ˧
+    const pan = byId.panwuyun;
+    expect(lookupHistoricalCharDetails('天', pan)[0]?.ipa.endsWith('˧')).toBe(true);
+    expect(lookupHistoricalCharDetails('上', pan)[0]?.ipa.endsWith('˧˥')).toBe(true);
+    expect(lookupHistoricalCharDetails('地', pan)[0]?.ipa.endsWith('˥˩')).toBe(true);
+    expect(lookupHistoricalCharDetails('日', pan)[0]?.ipa.endsWith('˧')).toBe(true);
+    expect(lookupHistoricalCharDetails('日', pan)[0]?.ipa).not.toContain('\uA70A');
+
+    for (const sid of ['unt', 'msoeg', 'polyhedron', 'zhengzhang', 'wangli', 'karlgren'] as const) {
+      const lex = byId[sid];
+      // 透母清平 '天' -> ˦, 並母濁入 '白' -> ˨, 定母濁去 '地' -> ˨˩
+      expect(lookupHistoricalCharDetails('天', lex)[0]?.ipa.endsWith('˦'), `${sid} 天`).toBe(true);
+      expect(lookupHistoricalCharDetails('白', lex)[0]?.ipa.endsWith('˨'), `${sid} 白`).toBe(true);
+      expect(lookupHistoricalCharDetails('地', lex)[0]?.ipa.endsWith('˨˩'), `${sid} 地`).toBe(true);
+    }
+
+    // msoeg preserves raw 上ʔ/去h in extraNote while synthesis IPA strips ʔ/h and uses Chao 8 tones
+    const msoegRising = lookupHistoricalCharDetails('上', byId.msoeg)[0];
+    expect(msoegRising?.ipa).toBe('dʑɯɑɴ˨˥');
+    expect(msoegRising?.extraNote).toBe('原生：dʑɯɑɴʔ');
+
+    // polyhedron uses tutorial practical IPA (b/d/ɡ without ʱ, no -ɯ-/-ɣ- Div II glides) + Kox-yonh in extraNote
+    const polyWhite = lookupHistoricalCharDetails('白', byId.polyhedron)[0];
+    expect(polyWhite?.ipa).toBe('bak̚˨');
+    expect(polyWhite?.extraNote).toBe('古韻羅馬字：brak');
+
+    // Post-Qieyun checks: mongol (untoned + 'Phags-pa note), zhongyuan (4-tone Chao bars + 又讀), onp (Chao tones, bare ʔ, 注音)
+    for (const reading of byId.mongol.readings.values()) {
+      expect(reading.ipa).not.toMatch(/[˥˦˧˨˩]/u);
+    }
+    expect(lookupHistoricalCharDetails('天', byId.mongol)[0]?.extraNote.startsWith('八思巴字：')).toBe(true);
+
+    const zhongyuanNotes = [...byId.zhongyuan.readings.values()].map((r) => r.extraNote);
+    expect(zhongyuanNotes.some((n) => n.startsWith('又讀：'))).toBe(true);
+    expect(lookupHistoricalCharDetails('天', byId.zhongyuan)[0]?.ipa).toMatch(/˧$/u);
+    expect(lookupHistoricalCharDetails('火', byId.zhongyuan)[0]?.ipa).toMatch(/˨˩˦$/u);
+
+    for (const reading of byId.onp.readings.values()) {
+      expect(reading.ipa).toMatch(/[˥˦˧˨˩]/u);
+      expect(reading.ipa).not.toContain('ʔ̚');
+    }
+    const onpSun = lookupHistoricalCharDetails('日', byId.onp)[0];
+    expect(onpSun?.ipa).toContain('ʔ');
+    expect(onpSun?.extraNote.startsWith('注音：')).toBe(true);
+
+    // Char-table Old Chinese & Later Han schemes (CC BY 4.0)
+    const pboc = byId.pboc;
+    expect(pboc.chars.size).toBeGreaterThan(12000);
+    expect(lookupHistoricalCharDetails('關', pboc).map((d) => d.ipa)).toContain('kˤron');
+    expect(lookupHistoricalCharDetails('关', pboc).map((d) => d.ipa)).toContain('kˤron');
+    expect(lookupHistoricalCharDetails('雎', pboc).map((d) => d.ipa)).toContain('tsʰa');
+    expect(lookupHistoricalCharDetails('火', pboc).map((d) => d.ipa)).toContain('w̥ˤajʔ');
+    const pbocLu = lookupHistoricalCharDetails('慮', pboc)[0];
+    expect(pbocLu?.ipa.startsWith('C.')).toBe(false);
+    expect(pbocLu?.extraNote).toContain('原生：C.ra');
+    for (const r of pboc.readings.values()) {
+      expect(r.ipa).not.toContain('g');
+    }
+
+    const sagart = byId['sagart2019-oc'];
+    expect(sagart.chars.size).toBeGreaterThanOrEqual(350);
+    expect(lookupHistoricalCharDetails('上', sagart).map((d) => d.ipa)).toContain('daŋʔs');
+
+    const wangliOc = byId['wangli-oc'];
+    expect(wangliOc.chars.size).toBeGreaterThan(20000);
+    expect(lookupHistoricalCharDetails('上', wangliOc).map((d) => d.ipa)).toContain('ʑiaŋ˧˥');
+    expect(lookupHistoricalCharDetails('以', wangliOc).map((d) => d.ipa)).toContain('ʎə˧˥');
+    expect(lookupHistoricalCharDetails('来', wangliOc).map((d) => d.ipa)).toContain('lə˧');
+    expect(lookupHistoricalCharDetails('逢', wangliOc).map((d) => d.ipa)).toContain('bioŋ˧');
+    expect(lookupHistoricalCharDetails('丰', wangliOc).map((d) => d.ipa)).toContain('pʰiuŋ˧');
+    expect(lookupHistoricalCharDetails('隰', wangliOc).map((d) => d.ipa)).toContain('ziəp̚˧');
+    expect(lookupHistoricalCharDetails('苌', wangliOc).map((d) => d.ipa)).toContain('diaŋ˧');
+    expect(lookupHistoricalCharDetails('楚', wangliOc).map((d) => d.ipa)).toContain('tʃʰia˧˥');
+    expect(lookupHistoricalCharDetails('月', wangliOc).map((d) => d.ipa)).toContain('ŋiwat̚˧');
+    expect(lookupHistoricalCharDetails('雪', wangliOc).map((d) => d.ipa)).toContain('siwat̚˧');
+    expect(lookupHistoricalCharDetails('端', wangliOc).map((d) => d.ipa)).toContain('twan˧');
+    expect(lookupHistoricalCharDetails('丹', wangliOc).map((d) => d.ipa)).toContain('tan˧');
+
+    const lfk = byId['lifangkuei-oc'];
+    expect(lfk.chars.size).toBeGreaterThan(20000);
+    expect(lookupHistoricalCharDetails('上', lfk).map((d) => d.ipa)).toContain('djaŋʔ');
+    expect(lookupHistoricalCharDetails('以', lfk).map((d) => d.ipa)).toContain('rjəɡʔ');
+    expect(lookupHistoricalCharDetails('来', lfk).map((d) => d.ipa)).toContain('ləɡ');
+    expect(lookupHistoricalCharDetails('逢', lfk).map((d) => d.ipa)).toContain('bjuŋ');
+    expect(lookupHistoricalCharDetails('丰', lfk).map((d) => d.ipa)).toContain('pʰjəŋʷ');
+    expect(lookupHistoricalCharDetails('隰', lfk).map((d) => d.ipa)).toContain('zjəp̚');
+    expect(lookupHistoricalCharDetails('苌', lfk).map((d) => d.ipa)).toContain('drjaŋ');
+    expect(lookupHistoricalCharDetails('楚', lfk).map((d) => d.ipa)).toContain('tsʰrjaɡʔ');
+    expect(lookupHistoricalCharDetails('瑛', lfk).map((d) => d.ipa)).toContain('ʔjaŋ');
+    expect(lookupHistoricalCharDetails('月', lfk).map((d) => d.ipa)).toContain('ŋʷjat̚');
+    expect(lookupHistoricalCharDetails('雪', lfk).map((d) => d.ipa)).toContain('sjuat̚');
+    expect(lookupHistoricalCharDetails('端', lfk).map((d) => d.ipa)).toContain('tuan');
+    expect(lookupHistoricalCharDetails('丹', lfk).map((d) => d.ipa)).toContain('tan');
+    expect(lookupHistoricalCharDetails('亂', lfk).map((d) => d.ipa)).toContain('luanh');
+    expect(lookupHistoricalCharDetails('爛', lfk).map((d) => d.ipa)).toContain('lanh');
+    expect(lookupHistoricalCharDetails('出', lfk).map((d) => d.ipa)).toContain('tʰjuət̚');
+
+    const zzOc = byId['zhengzhang-oc'];
+    expect(zzOc.chars.size).toBeGreaterThan(20000);
+    expect(zzOc.readings.size).toBeGreaterThan(25000);
+    expect(lookupHistoricalCharDetails('木', zzOc).map((d) => d.ipa)).toContain('moːk̚');
+    expect(lookupHistoricalCharDetails('六', zzOc).map((d) => d.ipa)).toContain('ruk̚');
+    expect(lookupHistoricalCharDetails('平', zzOc).map((d) => d.ipa)).toContain('breŋ');
+    expect(lookupHistoricalCharDetails('身', zzOc).map((d) => d.ipa)).toContain('l̥jin');
+    expect(lookupHistoricalCharDetails('大', zzOc).map((d) => d.ipa)).toContain('daːt̚s');
+    expect(lookupHistoricalCharDetails('祭', zzOc).map((d) => d.ipa)).toContain('tsat̚s');
+
+    const ocm = byId['schuessler-oc'];
+    expect(ocm.chars.size).toBeGreaterThan(3800);
+    const ocmShang = lookupHistoricalCharDetails('上', ocm).map((d) => d.ipa);
+    expect(ocmShang).toContain('daŋʔ');
+    expect(ocmShang).toContain('daŋh');
+    expect(ocmShang.some((ipa) => ipa.includes('ŋ̊'))).toBe(false);
+    expect(lookupHistoricalCharDetails('水', ocm).map((d) => d.ipa)).toContain('l̥uiʔ');
+    const ocmFire = lookupHistoricalCharDetails('火', ocm);
+    expect(ocmFire.map((d) => d.ipa)).toContain('m̥əiʔ');
+    expect(ocmFire.find((d) => d.ipa === 'm̥əiʔ')?.extraNote).toContain('(A類)');
+    const ocmChe = lookupHistoricalCharDetails('車', ocm).map((d) => d.ipa);
+    expect(ocmChe).toContain('kl̥a');
+    expect(ocmChe).not.toContain('kʰla');
+    const ocmChang = lookupHistoricalCharDetails('唱', ocm);
+    expect(ocmChang.map((d) => d.ipa)).toContain('kl̥aŋh');
+    expect(ocmChang[0]?.extraNote).toContain('*k-hlaŋh');
+    expect(ocmChang[0]?.extraNote).not.toContain('→');
+    expect(lookupHistoricalCharDetails('白', ocm).map((d) => d.ipa)).toContain('brak̚');
+
+    const lhan = byId['schuessler-lhan'];
+    expect(lhan.chars.size).toBeGreaterThan(3900);
+    expect(lookupHistoricalCharDetails('天', lhan).map((d) => d.ipa)).toContain('tʰen˧');
+    const lhanShang = lookupHistoricalCharDetails('上', lhan).map((d) => d.ipa);
+    expect(lhanShang).toContain('dʑɑŋ˧˥');
+    expect(lhanShang).toContain('dʑɑŋ˥˩');
+
+    // Compound word disambiguation: 行 (walk 平) vs 德行 (conduct 去) vs 一目十行 (row 唐平)
+    const untWalk = reviewText('行', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      primaryLang: 'ltc',
+      ltcLexicon: byId.unt,
+    })[0]?.ipa;
+    const untConduct = reviewText('德行', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      primaryLang: 'ltc',
+      ltcLexicon: byId.unt,
+    })[1]?.ipa;
+    const untRow = reviewText('一目十行', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      primaryLang: 'ltc',
+      ltcLexicon: byId.unt,
+    })[3]?.ipa;
+    expect(untWalk).toBe('ʁaˤŋ˨');
+    expect(untConduct).toBe('ʁaˤŋ˨˩');
+    expect(untRow).toBe('ʁɑŋ˨');
+
+    // Mandarin tone sandhi must NOT touch ltc rows (e.g. two rising/entering syllables 不上 remain intact)
+    const poemRows = reviewText('【中古】白日依山尽', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      ltcLexicon: byId.unt,
+    });
+    expect(poemRows.every((r) => r.language === 'ltc' && r.prosodyLangHint === 'ipa')).toBe(true);
+
+    // Strict missing-character marking: uncovered characters in Schuessler OCM never silently fall back to Modern Mandarin
+    const missingOcmRows = reviewText('【许思莱上古】隰有苌楚', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      ltcLexicon: byId['schuessler-oc'],
+    });
+    expect(missingOcmRows.map((r) => r.ipa)).toEqual(['sləp̚', 'wəʔ', '', 'tsʰraʔ']);
+    expect(missingOcmRows.every((r) => r.language === 'ltc' && r.prosodyLangHint === 'ipa')).toBe(true);
+    expect(missingOcmRows[2]?.missingInLexicon).toBe(true);
+    expect(missingOcmRows[2]?.missingSchemeId).toBe('schuessler-oc');
+    expect(missingOcmRows[0]?.missingInLexicon).toBeUndefined();
+
+    // Personal historical override resolves missing character cleanly without setting missingInLexicon
+    const overriddenOcmRows = reviewText('【许思莱上古】隰有苌楚', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      ltcLexicon: byId['schuessler-oc'],
+      personalByLang: { ltc: new Map([['苌', ['draŋ']]]) },
+    });
+    expect(overriddenOcmRows.map((r) => r.ipa)).toEqual(['sləp̚', 'wəʔ', 'draŋ', 'tsʰraʔ']);
+    expect(overriddenOcmRows.some((r) => r.missingInLexicon)).toBe(false);
+
+    // PBOC covers all 4 characters of 隰有苌楚 with zero missing
+    const pbocPoemRows = reviewText('【上古】隰有苌楚', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      ltcLexicon: byId.pboc,
+    });
+    expect(pbocPoemRows.map((r) => r.ipa)).toEqual(['sləp̚', 'wəʔ', 'draŋ', 'tsʰraʔ']);
+    expect(pbocPoemRows.some((r) => r.missingInLexicon)).toBe(false);
+
+    // Sagart 2019 (281 core Swadesh list) strictly marks uncovered characters as missing without Mandarin fallback
+    const sagartMissingRows = reviewText('【沙加尔】隰上', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      ltcLexicon: byId['sagart2019-oc'],
+    });
+    expect(sagartMissingRows[0]?.missingInLexicon).toBe(true);
+    expect(sagartMissingRows[0]?.missingSchemeId).toBe('sagart2019-oc');
+    expect(sagartMissingRows[0]?.ipa).toBe('');
+    expect(sagartMissingRows[1]?.missingInLexicon).toBeUndefined();
+    expect(sagartMissingRows[1]?.ipa).toBe('daŋʔs');
+
+    // Standalone external `ltc` personal book (options.ltcLexicon undefined) resolves covered chars and marks uncovered chars missing
+    const externalLtcRows = reviewText('甲乙', 'UntPhesoca宽', new Map(), new Map(), undefined, {
+      initialLanguageTag: 'ltc',
+      personalByLang: { ltc: new Map([['甲', ['kˤap̚']]]) },
+    });
+    expect(externalLtcRows.map((r) => r.ipa)).toEqual(['kˤap̚', '']);
+    expect(externalLtcRows[0]?.language).toBe('ltc');
+    expect(externalLtcRows[0]?.missingInLexicon).toBeUndefined();
+    expect(externalLtcRows[1]?.language).toBe('ltc');
+    expect(externalLtcRows[1]?.missingInLexicon).toBe(true);
+    expect(externalLtcRows[1]?.prosodyLangHint).toBe('ipa');
+  });
+
+  it('handles both browser-decompressed plain TSV and raw gzipped .tsv.gz fetch responses in loadHistoricalChineseDictionary', async () => {
+    const { gzipSync } = await import('node:zlib');
+    const tables: Record<string, string> = {
+      'positions.tsv.gz': 'pos_id\tdesc\tfanqie\tinitial\tfinal\tdivision\tkaihe\tchongniu\ttone\tqingzhuo\n1\t並二庚入\t傍陌切\t並\t庚\t二\t開\t\t入\t全濁\n',
+      'chars.tsv.gz': 'char\ttrad_origin\tpos_ids\n白\t白\t1\n',
+      'words.tsv.gz': 'word\tpos_ids\n',
+      'schemes/unt.tsv.gz': 'pos_id\tipa\textra_note\n1\tb̙aˤk̚˨\t\n',
+      'char-schemes/pboc.tsv.gz': 'char\ttrad_origin\tipa\tdesc\textra_note\n关\t關\tkˤron\t上古 · PBOC\t\n',
+    };
+    const origWindow = (globalThis as { window?: unknown }).window;
+    const origFetch = globalThis.fetch;
+    try {
+      (globalThis as { window?: unknown }).window = {};
+      for (const mode of ['plain', 'gzip'] as const) {
+        const baseUrl = `https://example.invalid/mock-mc-${mode}-${Date.now()}/`;
+        globalThis.fetch = (async (input: RequestInfo | URL) => {
+          const url = String(input);
+          const rel = url.slice(baseUrl.length);
+          const tsv = tables[rel];
+          if (tsv === undefined) return new Response('Not found', { status: 404 });
+          const body = mode === 'gzip' ? new Uint8Array(gzipSync(Buffer.from(tsv, 'utf8'))) : tsv;
+          return new Response(body, { status: 200 });
+        }) as typeof fetch;
+
+        const lex = await loadHistoricalChineseDictionary('unt', baseUrl);
+        expect(lookupHistoricalCharDetails('白', lex)[0]?.ipa, `browser unt ${mode} response`).toBe('b̙aˤk̚˨');
+
+        const pbocLex = await loadHistoricalChineseDictionary('pboc', baseUrl);
+        expect(lookupHistoricalCharDetails('关', pbocLex)[0]?.ipa, `browser pboc ${mode} response`).toBe('kˤron');
+      }
+    } finally {
+      if (origWindow === undefined) {
+        delete (globalThis as { window?: unknown }).window;
+      } else {
+        (globalThis as { window?: unknown }).window = origWindow;
+      }
+      globalThis.fetch = origFetch;
+    }
+  });
+
+  it('folds Traditional/variant Chinese to Simplified cleanly and parses Trad/Simp bracket tags identically', () => {
+    expect(foldZhTradToSimp('鄭張上古 老國音 佳木斯話 廣州白話 蘇州閒話 臺灣閩南語')).toBe(
+      '郑张上古 老国音 佳木斯话 广州白话 苏州闲话 台湾闽南语',
+    );
+    expect(foldZhTradToSimp('爲什麼裡裏')).toBe('为什么里里');
+    // Simplified fixed points remain invariant and idempotent
+    expect(foldZhTradToSimp('么着干台里后广发')).toBe('么着干台里后广发');
+    expect(foldZhTradToSimp(foldZhTradToSimp('鄭張尚芳擬音（嚴式）'))).toBe('郑张尚芳拟音（严式）');
+
+    expect(parseLanguageBracketTag('【漢語】')).toBe('zh');
+    expect(parseLanguageBracketTag('【粵語】')).toBe('yue');
+    expect(parseLanguageBracketTag('【廣東話】')).toBe('yue');
+    expect(parseLanguageBracketTag('【英語】')).toBe('en');
+    expect(parseLanguageBracketTag('【日語】')).toBe('ja');
+    expect(parseLanguageBracketTag('【韓語】')).toBe('ko');
+    expect(parseLanguageBracketTag('【切韻】')).toBe('ltc');
+    expect(parseLanguageBracketTag('【廣韻】')).toBe('ltc');
+    expect(parseLanguageBracketTag('【鄭張上古】')).toBe('ltc');
+    expect(parseLanguageBracketTag('【老國音】')).toBe('ltc');
+    expect(parseLanguageBracketTag('【國際音標】')).toBe('ipa');
+    expect(parseLanguageBracketTag('【自動】')).toBe('auto');
   });
 });

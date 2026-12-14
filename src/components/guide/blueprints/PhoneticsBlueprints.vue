@@ -122,7 +122,7 @@ const mixerPresets = [
 
 const mixerDualTracks = [
   { name: '声门发声态', desc: '开商 · 气声 · 紧声', on: true },
-  { name: '音高与气压', desc: 'F0 轮廓 · 声门下压', on: false },
+  { name: '音高与声门下压', desc: 'F0 轮廓 · 声门下压', on: false },
   { name: '整套声道', desc: '20 维构音轨迹', on: false },
   { name: '说话人音色', desc: '声纹嵌入插值', on: true },
 ];
@@ -367,10 +367,7 @@ const continuumOrganTable = [
             @keydown.space.prevent="selectHotspot('tract-live')"
           >
             <span class="bp-badge">5</span>
-            <div class="seg bp-seg">
-              <span class="bp-seg-item is-on">浊</span>
-              <span class="bp-seg-item">清</span>
-            </div>
+            <span class="btn xs">浊 / 清</span>
             <span class="btn xs active"><IconSvg name="volume" :size="9" />持续发声</span>
             <span class="btn xs primary">赋给音标</span>
           </div>
@@ -478,8 +475,7 @@ const continuumOrganTable = [
           <span class="btn xs primary"><IconSvg name="play" :size="9" />播放</span>
           <span class="bp-fake-inp mono">你好 {F "世界" F}</span>
           <span class="bp-sel"><IconSvg name="book" :size="9" />词典<IconSvg name="chevron-down" :size="8" /></span>
-          <span class="bp-sel">自动切换<IconSvg name="chevron-down" :size="8" /></span>
-          <span class="bp-sel">中速<IconSvg name="chevron-down" :size="8" /></span>
+          <span class="bp-sel">1.0×<IconSvg name="chevron-down" :size="8" /></span>
           <span class="btn xs primary">编译入轨</span>
         </div>
 
@@ -494,34 +490,38 @@ const continuumOrganTable = [
         >
           <span class="bp-badge">8</span>
           <div class="bp-tl-grid">
-            <!-- 音节层 -->
-            <div class="bp-tl-lbl">音节</div>
-            <div class="bp-tl-lane bp-tl-4">
-              <span class="bp-tl-cell">你</span>
-              <span class="bp-tl-cell is-hi">好</span>
-              <span class="bp-tl-cell">世</span>
-              <span class="bp-tl-cell">界</span>
+            <!-- 1. 音节/音素层 -->
+            <div class="bp-tl-lbl">音节/音素</div>
+            <div class="bp-tl-lane bp-tl-stack">
+              <div class="bp-tl-lane bp-tl-4">
+                <span class="bp-tl-cell">你</span>
+                <span class="bp-tl-cell is-hi">好</span>
+                <span class="bp-tl-cell">世</span>
+                <span class="bp-tl-cell">界</span>
+              </div>
+              <div class="bp-tl-lane bp-tl-8 ipa">
+                <span class="bp-tl-cell">n</span>
+                <span class="bp-tl-cell">i</span>
+                <span class="bp-tl-cell is-hi">x</span>
+                <span class="bp-tl-cell is-hi">aʊ</span>
+                <span class="bp-tl-cell">ʂ</span>
+                <span class="bp-tl-cell">ʅ</span>
+                <span class="bp-tl-cell">tɕ</span>
+                <span class="bp-tl-cell">jɛ</span>
+              </div>
             </div>
-            <!-- 音素层 -->
-            <div class="bp-tl-lbl">音素</div>
-            <div class="bp-tl-lane bp-tl-8 ipa">
-              <span class="bp-tl-cell">n</span>
-              <span class="bp-tl-cell">i</span>
-              <span class="bp-tl-cell is-hi">x</span>
-              <span class="bp-tl-cell is-hi">aʊ</span>
-              <span class="bp-tl-cell">ʂ</span>
-              <span class="bp-tl-cell">ʅ</span>
-              <span class="bp-tl-cell">tɕ</span>
-              <span class="bp-tl-cell">jɛ</span>
+            <!-- 2. 构型关键帧层 -->
+            <div class="bp-tl-lbl">构型关键帧</div>
+            <div class="bp-tl-lane bp-tl-svg bp-tl-kf">
+              <svg class="bp-svg" viewBox="0 0 360 22" preserveAspectRatio="none" aria-hidden="true">
+                <line x1="0" y1="11" x2="360" y2="11" stroke="var(--border)" stroke-width="1" />
+                <polygon points="88,4 94,11 88,18 82,11" fill="var(--accent)" />
+                <polygon points="184,4 190,11 184,18 178,11" fill="var(--panel)" stroke="var(--accent)" stroke-width="1.4" />
+                <polygon points="282,4 288,11 282,18 276,11" fill="var(--panel)" stroke="var(--teal)" stroke-width="1.4" />
+              </svg>
             </div>
-            <!-- 发声层 -->
-            <div class="bp-tl-lbl">发声</div>
-            <div class="bp-tl-lane bp-tl-voqs">
-              <span class="bp-voqs-span">常态浊声</span>
-              <span class="bp-voqs-pill">{F 假声}</span>
-            </div>
-            <!-- F0 曲线层 -->
-            <div class="bp-tl-lbl">F0</div>
+            <!-- 3. F0 基频层 -->
+            <div class="bp-tl-lbl">F0 基频</div>
             <div class="bp-tl-lane bp-tl-svg">
               <svg class="bp-svg" viewBox="0 0 360 32" preserveAspectRatio="none" aria-hidden="true">
                 <path
@@ -542,16 +542,24 @@ const continuumOrganTable = [
                 <circle cx="268" cy="6" r="2.8" fill="var(--panel)" stroke="var(--warning)" stroke-width="1.5" />
               </svg>
             </div>
-            <!-- 波形层 -->
-            <div class="bp-tl-lbl">波形</div>
+            <!-- 4. 发声态层 -->
+            <div class="bp-tl-lbl">发声态</div>
+            <div class="bp-tl-lane bp-tl-voqs">
+              <span class="bp-voqs-span">常态浊声</span>
+              <span class="bp-voqs-pill">{F 假声}</span>
+            </div>
+            <!-- 5. 声门下压层 -->
+            <div class="bp-tl-lbl">声门下压</div>
             <div class="bp-tl-lane bp-tl-svg">
               <svg class="bp-svg" viewBox="0 0 360 26" preserveAspectRatio="none" aria-hidden="true">
                 <path
-                  d="M 0 13 L 10 13 L 16 7 L 22 19 L 28 5 L 34 21 L 42 8 L 50 18 L 60 11 L 70 14 L 84 6 L 94 20 L 104 4 L 114 22 L 126 7 L 138 19 L 152 10 L 166 15 L 182 12 L 194 6 L 204 20 L 216 5 L 228 21 L 240 8 L 252 18 L 266 6 L 278 20 L 292 7 L 306 19 L 320 9 L 336 16 L 348 12 L 360 13"
+                  d="M 4 21 C 28 10, 82 9, 140 10 C 198 11, 268 12, 326 15 C 342 17, 352 20, 358 22"
                   fill="none"
                   stroke="var(--teal)"
-                  stroke-width="1.4"
+                  stroke-width="1.6"
                 />
+                <circle cx="140" cy="10" r="2.6" fill="var(--panel)" stroke="var(--teal)" stroke-width="1.4" />
+                <circle cx="268" cy="12" r="2.6" fill="var(--panel)" stroke="var(--teal)" stroke-width="1.4" />
               </svg>
             </div>
             <!-- 红色播放头线 -->
@@ -741,8 +749,7 @@ const continuumOrganTable = [
                 </div>
               </div>
               <div class="bp-inline">
-                <span class="btn xs"><IconSvg name="play" :size="8" />原录音</span>
-                <span class="btn xs active"><IconSvg name="play" :size="8" />重建音</span>
+                <span class="btn xs active"><IconSvg name="play" :size="8" />原录音</span>
                 <span class="bp-muted-txt">帧同步游标 0.24 s</span>
               </div>
             </div>
@@ -776,7 +783,7 @@ const continuumOrganTable = [
                 <span class="bp-seg-item">动态构型</span>
               </div>
               <div class="bp-row-between">
-                <span class="bp-muted-txt">严式构音流形 · 20 维</span>
+                <span class="bp-muted-txt">声道 20 维 · 严式构音流形</span>
                 <span class="btn xs"><IconSvg name="sliders" :size="9" />目标帧微调</span>
               </div>
               <div class="bp-sci-box bp-ipa-tract-box">
@@ -1010,8 +1017,8 @@ const continuumOrganTable = [
               <div class="p-head bp-phead">
                 <div class="seg bp-seg">
                   <span class="bp-seg-item is-on">全部 33 维</span>
-                  <span class="bp-seg-item">声道</span>
-                  <span class="bp-seg-item">声门</span>
+                  <span class="bp-seg-item">声道 20 维</span>
+                  <span class="bp-seg-item">声门 13 维</span>
                 </div>
                 <span class="tree-tag bp-tag-xs">1×</span>
               </div>
@@ -1053,7 +1060,7 @@ const continuumOrganTable = [
                     <path d="M 4 36 C 50 42, 92 26, 148 34 C 198 41, 248 26, 296 35" fill="none" stroke="var(--teal)" stroke-width="1.6" />
                     <!-- 基频 -->
                     <path d="M 4 58 C 48 48, 108 50, 158 56 C 204 61, 246 46, 296 52" fill="none" stroke="var(--violet)" stroke-width="1.6" />
-                    <!-- 肺压 -->
+                    <!-- 声门下压 -->
                     <path d="M 4 76 C 36 66, 98 67, 152 68 C 210 69, 256 66, 296 77" fill="none" stroke="var(--warning)" stroke-width="1.6" />
                   </svg>
                 </div>
@@ -1596,7 +1603,8 @@ const continuumOrganTable = [
                 <span class="bp-check-row"><span class="bp-check" />唇部</span>
                 <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>舌背</span>
                 <span class="bp-check-row"><span class="bp-check" />舌尖</span>
-                <span class="bp-check-row"><span class="bp-check" />软腭</span>
+                <span class="bp-check-row"><span class="bp-check" />软腭鼻化</span>
+                <span class="bp-check-row"><span class="bp-check" />下颌开口</span>
               </div>
               <span class="bp-check-row"><span class="bp-check is-on"><IconSvg name="check" :size="8" /></span>端点等时长对齐</span>
             </div>
@@ -2415,9 +2423,17 @@ const continuumOrganTable = [
 .bp-tl-grid {
   position: relative;
   display: grid;
-  grid-template-columns: 34px minmax(0, 1fr);
+  grid-template-columns: 48px minmax(0, 1fr);
   gap: 3px 6px;
   align-items: center;
+}
+
+.bp-tl-stack {
+  gap: 2px;
+}
+
+.bp-tl-kf {
+  height: 20px;
 }
 
 .bp-tl-lbl {

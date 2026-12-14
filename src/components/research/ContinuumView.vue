@@ -297,7 +297,7 @@ interface EndpointPrepDraft {
   originalFile: File;
   label: string;
   text: string;
-  lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+  lang: import('@vocalcut/model-adapters').M27AlignmentLanguage;
   grid: import('@vocalcut/core').TextGridDocument | null;
   fromExisting: boolean;
 }
@@ -2165,14 +2165,25 @@ async function handleContinuumTourAction(e: Event): Promise<void> {
   detail?.done?.(true);
 }
 
+function toggleContinuumPlayback(): void {
+  if (playingSequence.value || activePlaybackKey.value) {
+    playback.stop();
+    return;
+  }
+  const cur = selectedCell.value;
+  if (!cur || !matrixCells.value.length || controlsBusy.value) return;
+  auditionCell(cur);
+}
+
 function handleKeydown(event: KeyboardEvent): void {
+  if (event.defaultPrevented) return;
   const target = event.target as HTMLElement | null;
   if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) return;
   const cur = selectedCell.value;
   if (!cur || !matrixCells.value.length) return;
   if (event.code === 'Space') {
     event.preventDefault();
-    if (!controlsBusy.value) auditionCell(cur);
+    toggleContinuumPlayback();
     return;
   }
   let nextA = cur.stepA;
@@ -2201,6 +2212,7 @@ onMounted(() => {
     }
   });
   window.addEventListener('vocalcut:tour-action', handleContinuumTourAction);
+  window.addEventListener('vocalcut:continuum-play', toggleContinuumPlayback);
   window.addEventListener('keydown', handleKeydown);
 });
 
@@ -2208,6 +2220,7 @@ onBeforeUnmount(() => {
   mounted = false;
   stopEndpointMic();
   window.removeEventListener('vocalcut:tour-action', handleContinuumTourAction);
+  window.removeEventListener('vocalcut:continuum-play', toggleContinuumPlayback);
   window.removeEventListener('keydown', handleKeydown);
   continuumTourAbort?.abort();
   continuumTourAbort = null;

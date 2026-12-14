@@ -1,6 +1,7 @@
 import {
   PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
+  hzToSt,
   isValidF0Hz,
   msToSamples,
   samplesToMs,
@@ -12,8 +13,16 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import {
+  EXTIPA_PAUSE_SOURCE,
+  EXTIPA_TIMED_PAUSE_MAX_MS,
   IPA_LONG_PAUSE_MS,
+  IPA_MEDIUM_PAUSE_MS,
   IPA_SPACE_PAUSE_MS,
+  IPA_SPACE_PAUSE_TOKEN,
+  extractChunkOnlyPause,
+  longPause,
+  parseExtIpaPause,
+  pauseMark,
   splitIpaSpanTokens,
 } from '@vocalcut/g2p';
 import { planDialect, tokenizeDialect, toneDigits, type DialectLexiconEntry, type SavedDialect } from '@/data/dialect-user-library';
@@ -43,7 +52,13 @@ import {
 import { bareIpa, dictionaryIpaUnits, type DictionaryRow } from '@/data/pronunciation-dictionaries';
 import { extractMixedProsodyRuns, mapProsodyRunDurationsMs, mapProsodyRunPhoneDurationsMs, mapProsodyRunPitchToTimeline, predictSpeechProsody, textProsodyEnabled } from '@/data/prosody-model';
 import { DEFAULT_TRACT_EXTRAS } from '@/data/ptb-ipa-presets';
-import { connectedRuleDurationScale, isSegmentVoicedAt, speechPhoneDurations } from '@/data/speech-timing';
+import {
+  computePhraseDeclinationSt,
+  connectedRuleDurationScale,
+  isSegmentVoicedAt,
+  resolveSyllableToneAnchors,
+  speechPhoneDurations,
+} from '@/data/speech-timing';
 import {
   formatUserLexiconIpa,
   lookupUserLexiconEntry,
@@ -74,6 +89,139 @@ export type AuditionMode = 'syllable' | 'flow';
 
 export const SINGLE_SYLLABLE_GAP_MS = 260;
 export const DICTIONARY_DEFAULT_SYLLABLE_MS = 380;
+export const DICTIONARY_FLOW_SYLLABLE_MS = 250;
+
+export interface AuditionTimingConfig {
+  speed: number;
+  citationSyllableMs: number;
+  citationGapMs: number;
+  flowSyllableMs: number;
+}
+
+export const AUDITION_TIMING_BOUNDS = {
+  speed: { min: 0.4, max: 2.0, unit: '×' },
+  citationSyllableMs: { min: 200, max: 700, unit: 'ms' },
+  citationGapMs: { min: 80, max: 600, unit: 'ms' },
+  flowSyllableMs: { min: 130, max: 450, unit: 'ms' },
+} as const;
+
+export const DEFAULT_AUDITION_TIMING: AuditionTimingConfig = {
+  speed: 1,
+  citationSyllableMs: DICTIONARY_DEFAULT_SYLLABLE_MS,
+  citationGapMs: SINGLE_SYLLABLE_GAP_MS,
+  flowSyllableMs: DICTIONARY_FLOW_SYLLABLE_MS,
+};
+
+function isInRange(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value >= min && value <= max;
+}
+
+export function sanitizeAuditionTiming(raw: unknown): AuditionTimingConfig {
+  if (!raw || typeof raw !== 'object') return { ...DEFAULT_AUDITION_TIMING };
+  const obj = raw as Record<string, unknown>;
+  return {
+    speed: isInRange(obj.speed, AUDITION_TIMING_BOUNDS.speed.min, AUDITION_TIMING_BOUNDS.speed.max)
+      ? Number(obj.speed.toFixed(2))
+      : DEFAULT_AUDITION_TIMING.speed,
+    citationSyllableMs: isInRange(
+      obj.citationSyllableMs,
+      AUDITION_TIMING_BOUNDS.citationSyllableMs.min,
+      AUDITION_TIMING_BOUNDS.citationSyllableMs.max,
+    )
+      ? Math.round(obj.citationSyllableMs)
+      : DEFAULT_AUDITION_TIMING.citationSyllableMs,
+    citationGapMs: isInRange(
+      obj.citationGapMs,
+      AUDITION_TIMING_BOUNDS.citationGapMs.min,
+      AUDITION_TIMING_BOUNDS.citationGapMs.max,
+    )
+      ? Math.round(obj.citationGapMs)
+      : DEFAULT_AUDITION_TIMING.citationGapMs,
+    flowSyllableMs: isInRange(
+      obj.flowSyllableMs,
+      AUDITION_TIMING_BOUNDS.flowSyllableMs.min,
+      AUDITION_TIMING_BOUNDS.flowSyllableMs.max,
+    )
+      ? Math.round(obj.flowSyllableMs)
+      : DEFAULT_AUDITION_TIMING.flowSyllableMs,
+  };
+}
+
+export function assertValidAuditionTiming(timing: AuditionTimingConfig): void {
+  for (const key of ['speed', 'citationSyllableMs', 'citationGapMs', 'flowSyllableMs'] as const) {
+    const val = timing[key];
+    const bounds = AUDITION_TIMING_BOUNDS[key];
+    if (!isInRange(val, bounds.min, bounds.max)) {
+      throw new Error(`试听参数 ${key}=${val} 超出允许范围 (${bounds.min}–${bounds.max} ${bounds.unit})`);
+    }
+  }
+}
+
+const COMPACT_SYL_TONE_RE =
+  /[^˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁻()]+?(?:[˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+(?:⁻[˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)?(?:\([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+\))?‿?|\([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+\)‿?)/gu;
+
+/**
+ * Defensive syllable boundary splitter used exclusively during dictionary compilation
+ * (leaving editor unit indexing in `dictionaryIpaUnits` untouched). Splits unspaced multi-tone
+ * transcriptions while keeping full sandhi parentheses `(...)` attached to the preceding syllable.
+ */
+export function splitCompilationIpaUnits(rawIpa: string): string[] {
+  const units = dictionaryIpaUnits(rawIpa);
+  if (units.length !== 1) return units;
+  const single = units[0];
+  COMPACT_SYL_TONE_RE.lastIndex = 0;
+  const parts: string[] = [];
+  let lastIndex = 0;
+  let match: RegExpExecArray | null;
+  while ((match = COMPACT_SYL_TONE_RE.exec(single)) !== null) {
+    parts.push(match[0]);
+    lastIndex = COMPACT_SYL_TONE_RE.lastIndex;
+  }
+  if (lastIndex < single.length && lastIndex > 0) {
+    const tail = single.slice(lastIndex).trim();
+    if (tail) parts.push(tail);
+  }
+  if (parts.length >= 2 && parts.every((p) => splitIpaToPhonemes(p).length > 0)) {
+    return parts;
+  }
+  return units;
+}
+
+export function stopSafeSyllableFloorMs(phones: readonly string[]): number {
+  return phones.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 14 : 15), 0);
+}
+
+export function computeDictionarySyllableDurationMs(params: {
+  phones: readonly string[];
+  mode: AuditionMode;
+  checked: boolean;
+  neutralTone: boolean;
+  isFinal: boolean;
+  rateScale: number;
+  timing?: Partial<AuditionTimingConfig>;
+}): number {
+  const { phones, mode, checked, neutralTone, isFinal, rateScale, timing } = params;
+  const minFloorMs = Math.max(55, stopSafeSyllableFloorMs(phones));
+  const base =
+    mode === 'syllable'
+      ? (timing?.citationSyllableMs ?? DICTIONARY_DEFAULT_SYLLABLE_MS)
+      : (timing?.flowSyllableMs ?? DICTIONARY_FLOW_SYLLABLE_MS);
+  const factor =
+    mode === 'syllable'
+      ? checked
+        ? 0.68
+        : neutralTone
+          ? 0.72
+          : 1.0
+      : checked
+        ? 0.65
+        : neutralTone
+          ? 0.62
+          : isFinal
+            ? 1.12
+            : 1.0;
+  return Math.max(minFloorMs, Math.round(base * factor * rateScale));
+}
 
 export function clipLangForDictionarySource(
   sourceKind: ManagedDictionaryKind,
@@ -495,14 +643,24 @@ export function buildFragmentFromSavedProsody(
     rateScale: number;
     poseSetId: string;
     idPrefix?: string;
+    citationGapMs?: number;
   },
 ): CompiledClipFragment {
-  const { mode, speaker, fRef, rateScale, poseSetId, idPrefix = 'saved' } = options;
+  const { mode, speaker, fRef, rateScale, poseSetId, idPrefix = 'saved', citationGapMs } = options;
   const syllableOrder: string[] = [];
   const syllables: Record<string, Syllable> = {};
   const f0Pins: Array<{ id: string; points: F0PinPoint[] }> = [];
   const voqsAnchors: PhonationAnchor[] = [];
   let cursor = 0;
+  const savedDeclinations =
+    mode === 'flow' && !prosody.f0Contour?.length
+      ? computePhraseDeclinationSt(
+          prosody.syllables.map((s, sIdx) => ({
+            gapAfterMs: sIdx === prosody.syllables.length - 1 ? 0 : (s.pauseAfterMs ?? 0) * rateScale,
+            pinnedByProsody: Boolean(s.f0Contour?.length || !s.toneLevels),
+          })),
+        )
+      : prosody.syllables.map(() => 0);
 
   prosody.syllables.forEach((item, idx) => {
     const sylId = mode === 'syllable' ? `s${idx + 1}_${idPrefix}_syl_${idx + 1}` : `${idPrefix}_syl_${idx + 1}`;
@@ -531,6 +689,7 @@ export function buildFragmentFromSavedProsody(
       .map((seg, segIdx) => (item.segmentPoses?.[segIdx]?.authored === true ? { seg_index: segIdx, seg_id: seg.id, delta: {} } : null))
       .filter((pose): pose is { seg_index: number; seg_id: string; delta: Record<string, never> } => Boolean(pose));
 
+    const toneAnchors = resolveSyllableToneAnchors(segments, startSmp, endSmp);
     syllableOrder.push(sylId);
     syllables[sylId] = {
       id: sylId,
@@ -545,8 +704,10 @@ export function buildFragmentFromSavedProsody(
       targets: buildSyllableQtaTargets(sylId, startSmp, endSmp, {
         effectiveTone: item.toneLevels,
         stress: item.stress,
+        declinationSt: savedDeclinations[idx] ?? 0,
         fRefHz: fRef,
         voiced: segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1)),
+        voicedStartSmp: toneAnchors.voicedStartSmp,
       }),
       overrides: {
         poses: authoredPoses,
@@ -575,7 +736,7 @@ export function buildFragmentFromSavedProsody(
     const gapMs = isLast
       ? 0
       : mode === 'syllable'
-        ? SINGLE_SYLLABLE_GAP_MS * rateScale
+        ? (citationGapMs ?? SINGLE_SYLLABLE_GAP_MS) * rateScale
         : Math.max(0, item.pauseAfterMs ?? 0) * rateScale;
     cursor = endSmp + msToSamples(gapMs);
   });
@@ -609,6 +770,7 @@ function buildDialectSyllableCitation(
   word: string,
   ipa: string,
   toneSpec?: string,
+  mode: AuditionMode = 'syllable',
 ): Array<{
   word: string;
   ipa: string;
@@ -616,14 +778,19 @@ function buildDialectSyllableCitation(
   durScale: number;
   f0?: Array<{ u: number; hz: number }>;
   checked: boolean;
+  neutralTone: boolean;
 }> {
-  const units = dictionaryIpaUnits(ipa);
+  const units = splitCompilationIpaUnits(ipa);
   if (!units.length) return [];
   const chars = [...word.trim()];
   const declared = toneSpec?.split(/[,，+\s]+/u).filter(Boolean) ?? [];
   return units.map((unit, idx) => {
-    const marked = toneDigits(unit).match(/[0-5]{1,3}$/u)?.[0] ?? writtenToneLevels(unit);
-    const toneToken = declared[idx] || marked || '';
+    const supraseg = parseIpaSuprasegmentals(unit, { allowAsciiDigits: true });
+    const parsedTone =
+      mode === 'syllable'
+        ? (supraseg.citationTone ?? supraseg.effectiveTone)
+        : (supraseg.sandhiTone ?? supraseg.citationTone ?? supraseg.effectiveTone);
+    const toneToken = declared[idx] || parsedTone || toneDigits(unit).match(/[0-5]{1,3}$/u)?.[0] || '';
     const matchedTone = profile.tones.find(
       (t, tIdx) =>
         t.id === toneToken ||
@@ -632,7 +799,8 @@ function buildDialectSyllableCitation(
         (toneToken && t.chao === toneToken),
     );
     const levels = matchedTone?.chao || (/^[0-5]{1,3}$/u.test(toneToken) ? toneToken : '');
-    const checked = Boolean(matchedTone?.checked || /[ptkʔ]̚/u.test(unit));
+    const checked = Boolean(matchedTone?.checked || supraseg.checked);
+    const neutralTone = !declared[idx] && (mode === 'syllable' ? supraseg.citationNeutral : supraseg.neutralTone);
     return {
       word: chars.length === units.length ? chars[idx] : word,
       ipa: unit,
@@ -640,6 +808,7 @@ function buildDialectSyllableCitation(
       durScale: checked ? 0.55 : 1,
       f0: matchedTone?.f0,
       checked,
+      neutralTone,
     };
   });
 }
@@ -653,7 +822,9 @@ function appendDialectRowsToFragment(
     durScale: number;
     f0?: Array<{ u: number; hz: number }>;
     checked: boolean;
+    neutralTone?: boolean;
     pause: number;
+    explicitTimedPause?: boolean;
     entry?: DialectLexiconEntry;
     entrySyllableIndex?: number;
     entrySyllableCount?: number;
@@ -668,6 +839,8 @@ function appendDialectRowsToFragment(
     idPrefix: string;
     usePersonalOverlay: boolean;
     uniformSyllableMs?: number;
+    useDictionaryRhythm?: boolean;
+    timing?: Partial<AuditionTimingConfig>;
   },
 ): CompiledClipFragment {
   const { mode, speaker, fRef, rateScale, poseSetId, idPrefix, usePersonalOverlay } = options;
@@ -697,14 +870,35 @@ function appendDialectRowsToFragment(
     return phones.length ? phones : ['ə'];
   });
 
-  const hzForLevel = (level: number) => {
-    const range = profile.pitchRangeHz;
-    const norm = Math.max(0, Math.min(1, (level - 1) / 4));
-    if (range && range.length === 2 && isValidF0Hz(range[0]) && isValidF0Hz(range[1]) && range[1] > range[0]) {
-      return Math.exp(Math.log(range[0]) + norm * (Math.log(range[1]) - Math.log(range[0])));
-    }
-    return level ? 115 + norm * 185 : fRef;
-  };
+  const customRange = profile.pitchRangeHz;
+  const pitchRangeSt =
+    customRange &&
+    customRange.length === 2 &&
+    isValidF0Hz(customRange[0]) &&
+    isValidF0Hz(customRange[1]) &&
+    customRange[1] > customRange[0]
+      ? hzToSt(customRange[1], customRange[0])
+      : undefined;
+  const declinationsSt =
+    mode === 'flow'
+      ? computePhraseDeclinationSt(
+          rows.map((r, rIdx) => {
+            const hasExplicitF0 = Boolean(r.f0?.length || userEntries[rIdx]?.f0Contour?.length);
+            const toneStr = userEntries[rIdx]?.toneLevels ?? r.levels ?? '';
+            const hasToneDigits = /[1-5]/.test(toneStr);
+            const isLast = rIdx === rows.length - 1;
+            const gapAfterMs = isLast
+              ? 0
+              : r.explicitTimedPause
+                ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, r.pause)
+                : r.pause * rateScale;
+            return {
+              gapAfterMs,
+              pinnedByProsody: hasExplicitF0 || (!hasToneDigits && !r.neutralTone),
+            };
+          }),
+        )
+      : rows.map(() => 0);
 
   let idx = 0;
   while (idx < rows.length) {
@@ -728,6 +922,7 @@ function appendDialectRowsToFragment(
         rateScale,
         poseSetId: profile.poseSetId ?? poseSetId,
         idPrefix: `${idPrefix}_e${idx + 1}`,
+        citationGapMs: options.timing?.citationGapMs,
       });
       const shift = cursor;
       for (const sid of sub.syllableOrder) {
@@ -767,15 +962,20 @@ function appendDialectRowsToFragment(
         }
       }
       const lastRow = rows[idx + entryProsody.syllables.length - 1];
+      const citationGapMs = options.timing?.citationGapMs ?? SINGLE_SYLLABLE_GAP_MS;
       const trailingPauseMs =
         idx + entryProsody.syllables.length < rows.length
           ? mode === 'syllable'
-            ? SINGLE_SYLLABLE_GAP_MS
+            ? citationGapMs
             : lastRow.pause
           : mode === 'syllable'
             ? 0
             : lastRow.pause;
-      cursor = shift + sub.totalSmp + msToSamples(trailingPauseMs * rateScale);
+      const effectiveTrailingMs =
+        (mode === 'flow' || idx + entryProsody.syllables.length >= rows.length) && lastRow.explicitTimedPause
+          ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, trailingPauseMs)
+          : trailingPauseMs * rateScale;
+      cursor = shift + sub.totalSmp + msToSamples(effectiveTrailingMs);
       idx += entryProsody.syllables.length;
       continue;
     }
@@ -788,11 +988,23 @@ function appendDialectRowsToFragment(
       mode === 'flow' && rows[idx - 1]?.pause === 0 ? phoneRows[idx - 1].at(-1) : undefined,
       mode === 'flow' && row.pause === 0 ? phoneRows[idx + 1]?.[0] : undefined,
     );
+    const minFloorMs = Math.max(55, stopSafeSyllableFloorMs(ipa));
+    const neutralTone = Boolean(row.neutralTone ?? parseIpaSuprasegmentals(row.ipa, { allowAsciiDigits: true }).neutralTone);
     const durMs = userEntry?.preferredDurationMs
-      ? Math.max(55, Math.round(userEntry.preferredDurationMs * rateScale))
-      : options.uniformSyllableMs && options.uniformSyllableMs > 0
-        ? Math.max(55, Math.round(options.uniformSyllableMs * rateScale))
-        : estimateSyllableNaturalDurationMs(ipa, row.durScale, rateScale, phoneDurations);
+      ? Math.max(minFloorMs, Math.round(userEntry.preferredDurationMs * rateScale))
+      : options.useDictionaryRhythm
+        ? computeDictionarySyllableDurationMs({
+            phones: ipa,
+            mode,
+            checked: row.checked,
+            neutralTone,
+            isFinal: idx === rows.length - 1,
+            rateScale,
+            timing: options.timing,
+          })
+        : options.uniformSyllableMs && options.uniformSyllableMs > 0
+          ? Math.max(minFloorMs, Math.round(options.uniformSyllableMs * rateScale))
+          : estimateSyllableNaturalDurationMs(ipa, row.durScale, rateScale, phoneDurations);
     const durSmp = msToSamples(durMs);
     const startSmp = cursor;
     const endSmp = startSmp + durSmp;
@@ -825,26 +1037,14 @@ function appendDialectRowsToFragment(
         f0_hz: pt.hz,
       }));
       if (pts.length >= 2) f0Pins.push({ id: `${sylId}_f0`, points: pts });
-    } else {
-      const digits = [...toneLevels].map(Number).filter((n) => n >= 1 && n <= 5);
-      const tonePoints =
-        toneLevels === row.levels && row.f0?.length
-          ? row.f0
-          : digits.length >= 2
-            ? digits.map((level, i) => ({ u: i / (digits.length - 1), hz: hzForLevel(level) }))
-            : digits.length === 1
-              ? [
-                  { u: 0, hz: hzForLevel(digits[0]) },
-                  { u: 1, hz: hzForLevel(digits[0]) },
-                ]
-              : [];
-      if (tonePoints.some((p) => !isValidF0Hz(p.hz) || p.u < 0 || p.u > 1)) {
+    } else if (toneLevels === row.levels && row.f0?.length) {
+      if (row.f0.some((p) => !isValidF0Hz(p.hz) || p.u < 0 || p.u > 1)) {
         throw new Error(`「${row.word}」的调类曲线包含无效基频`);
       }
-      if (tonePoints.length >= 2) {
+      if (row.f0.length >= 2) {
         f0Pins.push({
           id: `${sylId}_f0`,
-          points: tonePoints.map((pt) => ({
+          points: row.f0.map((pt) => ({
             f0_hz: pt.hz,
             t_smp: startSmp + Math.round(pt.u * Math.max(1, durSmp - 1)),
           })),
@@ -869,6 +1069,7 @@ function appendDialectRowsToFragment(
       .map((seg, segIdx) => (userEntry?.segmentPoses?.[segIdx]?.authored === true ? { seg_index: segIdx, seg_id: seg.id, delta: {} } : null))
       .filter((pose): pose is { seg_index: number; seg_id: string; delta: Record<string, never> } => Boolean(pose));
 
+    const toneAnchors = resolveSyllableToneAnchors(segments, startSmp, endSmp);
     syllableOrder.push(sylId);
     syllables[sylId] = {
       id: sylId,
@@ -882,8 +1083,13 @@ function appendDialectRowsToFragment(
       segments,
       targets: buildSyllableQtaTargets(sylId, startSmp, endSmp, {
         effectiveTone: toneLevels || undefined,
+        declinationSt: declinationsSt[idx] ?? 0,
         fRefHz: fRef,
         voiced: segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1)),
+        checked: Boolean(row.checked),
+        neutralTone: Boolean(row.neutralTone),
+        voicedStartSmp: toneAnchors.voicedStartSmp,
+        pitchRangeSt,
       }),
       overrides: {
         poses: authoredPoses,
@@ -900,8 +1106,13 @@ function appendDialectRowsToFragment(
     });
 
     const isLast = idx === rows.length - 1;
-    const gapMs = isLast ? (mode === 'syllable' ? 0 : row.pause) : mode === 'syllable' ? SINGLE_SYLLABLE_GAP_MS : row.pause;
-    cursor = endSmp + msToSamples(gapMs * rateScale);
+    const citationGapMs = options.timing?.citationGapMs ?? SINGLE_SYLLABLE_GAP_MS;
+    const gapMs = isLast ? (mode === 'syllable' ? 0 : row.pause) : mode === 'syllable' ? citationGapMs : row.pause;
+    const effectiveGapMs =
+      (mode === 'flow' || isLast) && row.explicitTimedPause
+        ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
+        : gapMs * rateScale;
+    cursor = endSmp + msToSamples(effectiveGapMs);
     idx++;
   }
 
@@ -952,6 +1163,7 @@ export function compileDialectTextFragment(
     f0?: Array<{ u: number; hz: number }>;
     checked: boolean;
     pause: number;
+    explicitTimedPause?: boolean;
     entry?: DialectLexiconEntry;
     entrySyllableIndex?: number;
     entrySyllableCount?: number;
@@ -975,13 +1187,26 @@ export function compileDialectTextFragment(
         const inner = trimmed.slice(1, -1).trim();
         const tokens = splitIpaSpanTokens(inner, { preserveSpacePause: true });
         for (const tok of tokens) {
-          if (tok === '\u2420') {
+          if (tok === IPA_SPACE_PAUSE_TOKEN) {
             if (allRows.length) allRows[allRows.length - 1].pause = Math.max(allRows[allRows.length - 1].pause, IPA_SPACE_PAUSE_MS);
             continue;
           }
-          if (/^[,，、：:;；.·!?。！？…|‖]+$/u.test(tok)) {
+          if (tok === '‿') {
+            if (allRows.length) allRows[allRows.length - 1].pause = 0;
+            continue;
+          }
+          const extPause = parseExtIpaPause(tok);
+          if (extPause) {
             if (allRows.length) {
-              const p = /[.·!?。！？…‖]/u.test(tok) ? IPA_LONG_PAUSE_MS : 180;
+              const prev = allRows[allRows.length - 1];
+              prev.pause = Math.max(prev.pause, extPause.durationMs);
+              if (extPause.timed) prev.explicitTimedPause = true;
+            }
+            continue;
+          }
+          if (pauseMark.test(tok)) {
+            if (allRows.length) {
+              const p = longPause.test(tok) ? IPA_LONG_PAUSE_MS : IPA_MEDIUM_PAUSE_MS;
               allRows[allRows.length - 1].pause = Math.max(allRows[allRows.length - 1].pause, p);
             }
             continue;
@@ -989,7 +1214,7 @@ export function compileDialectTextFragment(
           if (tok.startsWith('[') && tok.endsWith(']')) {
             const sylIpa = tok.slice(1, -1).replace(/‿$/u, '').trim();
             if (!sylIpa) continue;
-            const cited = buildDialectSyllableCitation(profile, `[${sylIpa}]`, sylIpa);
+            const cited = buildDialectSyllableCitation(profile, `[${sylIpa}]`, sylIpa, undefined, mode);
             for (const c of cited) {
               allRows.push({ ...c, pause: 0, voqsState: voqsChunk.state });
             }
@@ -1000,9 +1225,11 @@ export function compileDialectTextFragment(
 
       const tokens = tokenizeDialect(trimmed, profile.lexicon);
       if (!tokens.length) {
-        if (/[,，、：:;；.·!?。！？…|‖]/u.test(trimmed) && allRows.length > 0) {
-          const p = /[.·!?。！？…‖]/u.test(trimmed) ? IPA_LONG_PAUSE_MS : 180;
-          allRows[allRows.length - 1].pause = Math.max(allRows[allRows.length - 1].pause, p);
+        const chunkPause = extractChunkOnlyPause(trimmed);
+        if (chunkPause && allRows.length > 0) {
+          const prev = allRows[allRows.length - 1];
+          prev.pause = Math.max(prev.pause, chunkPause.durationMs);
+          if (chunkPause.timed) prev.explicitTimedPause = true;
         }
         continue;
       }
@@ -1022,11 +1249,19 @@ export function compileDialectTextFragment(
           voqsState: voqsChunk.state,
         });
       }
-      // Preserve punctuation pause immediately after the last dialect token inside this chunk.
-      const trailingPunct = /([,，、：:;；.·!?。！？…|‖]+)\s*$/u.exec(trimmed);
+      // Preserve punctuation / extIPA pause immediately after the last dialect token inside this chunk.
+      const trailingRe = new RegExp(
+        `((?:[,，、：:;；.!?。！？…|‖]|${EXTIPA_PAUSE_SOURCE})(?:[,，、：:;；.!?。！？…|‖\\s]|${EXTIPA_PAUSE_SOURCE})*)\\s*$`,
+        'u',
+      );
+      const trailingPunct = trailingRe.exec(trimmed);
       if (trailingPunct && allRows.length > 0) {
-        const p = /[.·!?。！？…‖]/u.test(trailingPunct[1]) ? IPA_LONG_PAUSE_MS : 180;
-        allRows[allRows.length - 1].pause = Math.max(allRows[allRows.length - 1].pause, p);
+        const trailingPause = extractChunkOnlyPause(trailingPunct[1]);
+        if (trailingPause) {
+          const prev = allRows[allRows.length - 1];
+          prev.pause = Math.max(prev.pause, trailingPause.durationMs);
+          if (trailingPause.timed) prev.explicitTimedPause = true;
+        }
       }
     }
   }
@@ -1070,8 +1305,9 @@ export async function buildDictionaryEntryCompiledData(params: {
   rateScale: number;
   poseSetId: string;
   useTextProsody?: boolean;
+  timing?: Partial<AuditionTimingConfig>;
 }): Promise<CompiledClipFragment> {
-  const { sourceKind, row, mode, dialectProfile, speaker, fRef, rateScale, poseSetId } = params;
+  const { sourceKind, row, mode, dialectProfile, speaker, fRef, rateScale, poseSetId, timing } = params;
   const savedProsody = row.dialectEntry?.prosody ?? row.entry?.entryProsody;
 
   // 1. If the entry carries a saved multi-syllable/entry prosody snapshot, honor it directly.
@@ -1083,15 +1319,17 @@ export async function buildDictionaryEntryCompiledData(params: {
       rateScale,
       poseSetId: dialectProfile?.poseSetId ?? poseSetId,
       idPrefix: 'entry',
+      citationGapMs: timing?.citationGapMs,
     });
   }
 
   // 2. Dialect dictionary entry (built-in preset or user dialect).
   if (dialectProfile) {
+    const citationGapMs = timing?.citationGapMs ?? SINGLE_SYLLABLE_GAP_MS;
     if (mode === 'syllable') {
-      const cited = buildDialectSyllableCitation(dialectProfile, row.word, row.ipa, row.tone).map((item) => ({
+      const cited = buildDialectSyllableCitation(dialectProfile, row.word, row.ipa, row.tone, 'syllable').map((item) => ({
         ...item,
-        pause: SINGLE_SYLLABLE_GAP_MS,
+        pause: citationGapMs,
       }));
       if (!cited.length) throw new Error('词条 IPA 为空，无法试听');
       return appendDialectRowsToFragment(dialectProfile, cited, {
@@ -1102,7 +1340,8 @@ export async function buildDictionaryEntryCompiledData(params: {
         poseSetId: dialectProfile.poseSetId ?? poseSetId,
         idPrefix: 'dia_syl',
         usePersonalOverlay: false,
-        uniformSyllableMs: DICTIONARY_DEFAULT_SYLLABLE_MS,
+        useDictionaryRhythm: true,
+        timing,
       });
     }
 
@@ -1131,6 +1370,7 @@ export async function buildDictionaryEntryCompiledData(params: {
               durScale: item.durScale,
               f0: item.f0,
               checked: item.checked,
+              neutralTone: parseIpaSuprasegmentals(item.ipa, { allowAsciiDigits: true }).neutralTone,
               pause: item.pause,
             })),
             {
@@ -1141,7 +1381,8 @@ export async function buildDictionaryEntryCompiledData(params: {
               poseSetId: dialectProfile.poseSetId ?? poseSetId,
               idPrefix: 'dia_flow',
               usePersonalOverlay: false,
-              uniformSyllableMs: DICTIONARY_DEFAULT_SYLLABLE_MS,
+              useDictionaryRhythm: true,
+              timing,
             },
           );
         }
@@ -1149,7 +1390,7 @@ export async function buildDictionaryEntryCompiledData(params: {
     } catch {
       // Fallback to direct syllable-level dialect rendering if word char count != IPA syllable count.
     }
-    const cited = buildDialectSyllableCitation(dialectProfile, row.word, row.ipa, row.tone).map((item) => ({
+    const cited = buildDialectSyllableCitation(dialectProfile, row.word, row.ipa, row.tone, 'flow').map((item) => ({
       ...item,
       pause: 0,
     }));
@@ -1162,7 +1403,8 @@ export async function buildDictionaryEntryCompiledData(params: {
       poseSetId: dialectProfile.poseSetId ?? poseSetId,
       idPrefix: 'dia_flow',
       usePersonalOverlay: false,
-      uniformSyllableMs: DICTIONARY_DEFAULT_SYLLABLE_MS,
+      useDictionaryRhythm: true,
+      timing,
     });
   }
 
@@ -1170,7 +1412,11 @@ export async function buildDictionaryEntryCompiledData(params: {
   const entry = row.entry;
   const lang = guessProsodyLangForSource(sourceKind, entry?.language);
   const rawIpaForUnits = lang === 'en' ? bareIpa(row.ipa).replace(/\./gu, '') : row.ipa;
-  const units = dictionaryIpaUnits(rawIpaForUnits);
+  const rawSpaceUnits = dictionaryIpaUnits(rawIpaForUnits);
+  const units =
+    lang === 'en' || (rawSpaceUnits.length === 1 && Boolean(entry?.ipaPhones?.length))
+      ? rawSpaceUnits
+      : splitCompilationIpaUnits(rawIpaForUnits);
   if (!units.length) throw new Error('词条 IPA 为空，无法试听');
   const chars = [...row.word.trim()];
 
@@ -1186,12 +1432,18 @@ export async function buildDictionaryEntryCompiledData(params: {
         : units.length === 1
           ? row.word
           : `[${unit}]`;
+    const effectiveTone =
+      mode === 'syllable'
+        ? (supraseg.citationTone ?? supraseg.effectiveTone ?? (units.length === 1 ? entry?.toneLevels : undefined))
+        : (supraseg.sandhiTone ?? supraseg.citationTone ?? supraseg.effectiveTone ?? (units.length === 1 ? entry?.toneLevels : undefined));
+    const neutralTone = mode === 'syllable' ? supraseg.citationNeutral : supraseg.neutralTone;
     return {
       unit,
       label,
       supraseg,
       phones: safePhones,
-      effectiveTone: supraseg.effectiveTone ?? (units.length === 1 ? entry?.toneLevels : undefined),
+      effectiveTone,
+      neutralTone,
     };
   });
 
@@ -1214,7 +1466,13 @@ export async function buildDictionaryEntryCompiledData(params: {
   let prosodyPrediction: Awaited<ReturnType<typeof predictSpeechProsody>> | undefined;
   let prosodyRunMeta: { startIndex: number; endIndex: number; timingOnly?: boolean } | undefined;
 
-  const isUntrainedDictEntry = sourceKind === 'cantonese' || entry?.language === 'yue';
+  const isUntrainedDictEntry =
+    sourceKind === 'cantonese' ||
+    sourceKind === 'historical' ||
+    sourceKind === 'sinitic' ||
+    entry?.language === 'yue' ||
+    entry?.language === 'ltc' ||
+    entry?.language === 'ipa';
   const canUseProsody =
     mode === 'flow' &&
     !isUntrainedDictEntry &&
@@ -1272,8 +1530,19 @@ export async function buildDictionaryEntryCompiledData(params: {
   const voqsAnchors: PhonationAnchor[] = [];
   let cursor = 0;
 
-  const uniformDurMs = Math.max(55, Math.round(DICTIONARY_DEFAULT_SYLLABLE_MS * rateScale));
   const jaFlowMoraMs = Math.max(65, Math.round(145 * rateScale));
+  const declinationsSt =
+    mode === 'flow' && !prosodyPrediction
+      ? computePhraseDeclinationSt(
+          parsedUnits.map((item) => ({
+            gapAfterMs: 0,
+            pinnedByProsody: Boolean(
+              (units.length === 1 && entry?.f0Contour?.length) ||
+                (!item.effectiveTone && !item.neutralTone && item.supraseg.stress === 0),
+            ),
+          })),
+        )
+      : parsedUnits.map(() => 0);
 
   parsedUnits.forEach((item, idx) => {
     const sylId = mode === 'syllable' ? `s${idx + 1}_dict_syl_${idx + 1}` : `dict_syl_${idx + 1}`;
@@ -1291,13 +1560,23 @@ export async function buildDictionaryEntryCompiledData(params: {
     const clampedJaFlowMs = isFinalNonLongJaMora
       ? Math.min(rawJaFlowMs, Math.round(195 * rateScale))
       : rawJaFlowMs;
+    const minFloorMs = Math.max(55, stopSafeSyllableFloorMs(item.phones));
+    const rbtDurMs = computeDictionarySyllableDurationMs({
+      phones: item.phones,
+      mode,
+      checked: item.supraseg.checked,
+      neutralTone: item.neutralTone,
+      isFinal: idx === parsedUnits.length - 1,
+      rateScale,
+      timing,
+    });
     const durMs = singleEntry?.preferredDurationMs
-      ? Math.max(55, Math.round(singleEntry.preferredDurationMs * rateScale))
+      ? Math.max(minFloorMs, Math.round(singleEntry.preferredDurationMs * rateScale))
       : isCohesiveEnglishWord || isKoreanFlowSyllable
-        ? Math.max(55, Math.round(predictedDurMs.get(idx) ?? naturalWeightsMs[idx]))
+        ? Math.max(minFloorMs, Math.round(predictedDurMs.get(idx) ?? naturalWeightsMs[idx]))
         : isJapaneseFlowMora
-          ? Math.max(55, Math.round(clampedJaFlowMs))
-          : uniformDurMs;
+          ? Math.max(minFloorMs, Math.round(clampedJaFlowMs))
+          : rbtDurMs;
     const durSmp = msToSamples(durMs);
     const startSmp = cursor;
     const endSmp = startSmp + durSmp;
@@ -1328,6 +1607,7 @@ export async function buildDictionaryEntryCompiledData(params: {
       .map((seg, segIdx) => (singleEntry?.segmentPoses?.[segIdx]?.authored === true ? { seg_index: segIdx, seg_id: seg.id, delta: {} } : null))
       .filter((pose): pose is { seg_index: number; seg_id: string; delta: Record<string, never> } => Boolean(pose));
 
+    const toneAnchors = resolveSyllableToneAnchors(segments, startSmp, endSmp);
     syllableOrder.push(sylId);
     syllables[sylId] = {
       id: sylId,
@@ -1342,9 +1622,12 @@ export async function buildDictionaryEntryCompiledData(params: {
       targets: buildSyllableQtaTargets(sylId, startSmp, endSmp, {
         effectiveTone: item.effectiveTone,
         stress: item.supraseg.stress,
+        declinationSt: declinationsSt[idx] ?? 0,
         fRefHz: fRef,
         voiced: segments.some((s) => isSegmentVoicedAt(s, s.end_smp - 1)),
         checked: item.supraseg.checked,
+        neutralTone: item.neutralTone,
+        voicedStartSmp: toneAnchors.voicedStartSmp,
       }),
       overrides: {
         poses: authoredPoses,
@@ -1368,7 +1651,8 @@ export async function buildDictionaryEntryCompiledData(params: {
     }
 
     const isLast = idx === parsedUnits.length - 1;
-    const gapMs = isLast ? 0 : mode === 'syllable' ? SINGLE_SYLLABLE_GAP_MS : 0;
+    const citationGapMs = timing?.citationGapMs ?? SINGLE_SYLLABLE_GAP_MS;
+    const gapMs = isLast ? 0 : mode === 'syllable' ? citationGapMs : 0;
     cursor = endSmp + msToSamples(gapMs * rateScale);
   });
 
@@ -1443,10 +1727,19 @@ export async function auditionDictionaryEntry(
     row: DictionaryRow;
     mode: AuditionMode;
     dialectProfile?: SavedDialect;
+    rateScale?: number;
+    timing?: AuditionTimingConfig;
     signal?: AbortSignal;
     isCurrent: () => boolean;
   },
 ): Promise<boolean> {
+  if (params.timing) {
+    assertValidAuditionTiming(params.timing);
+  }
+  const safeRateScale =
+    params.rateScale !== undefined && Number.isFinite(params.rateScale) && params.rateScale > 0
+      ? params.rateScale
+      : 1;
   const voice = store.project.value.voices[store.activeVoiceId.value];
   const speaker = voice?.speaker ?? 'JD2';
   const fRef = voice?.f0_ref_hz ?? 165;
@@ -1457,8 +1750,9 @@ export async function auditionDictionaryEntry(
     dialectProfile: params.dialectProfile,
     speaker,
     fRef,
-    rateScale: 1,
+    rateScale: safeRateScale,
     poseSetId: selectedIpaPoseSetId.value,
+    timing: params.timing,
   });
   if (!params.isCurrent() || params.signal?.aborted) return false;
 

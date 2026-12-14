@@ -87,6 +87,14 @@ function getAsrCacheDir() {
   return resolve(localAppData, 'VoxFigura', 'ASR');
 }
 
+function getLexiconCacheDir() {
+  const explicit = (process.env.VOCALCUT_LEXICON_CACHE_DIR || '').trim();
+  if (explicit && isAbsolute(explicit)) return resolve(explicit);
+  const localAppData = process.env.LOCALAPPDATA || '';
+  if (!localAppData) return '';
+  return resolve(localAppData, 'VoxFigura', 'ExternalLexicons', 'mcpdict');
+}
+
 function getConfigPath() {
   if (process.env.VOCALCUT_LAUNCHER_CONFIG) {
     return resolve(process.env.VOCALCUT_LAUNCHER_CONFIG);
@@ -390,6 +398,28 @@ async function collectAsrCacheInfo() {
   };
 }
 
+async function collectLexiconCacheInfo() {
+  const lexPath = getLexiconCacheDir();
+  if (!lexPath) {
+    return { path: '', exists: false, sizeBytes: 0 };
+  }
+  let info;
+  try {
+    info = await lstat(lexPath);
+  } catch {
+    return { path: lexPath, exists: false, sizeBytes: 0 };
+  }
+  if (info.isSymbolicLink() || !info.isDirectory()) {
+    return { path: lexPath, exists: false, sizeBytes: 0 };
+  }
+  const sizeBytes = await calcSize(lexPath);
+  return {
+    path: lexPath,
+    exists: true,
+    sizeBytes,
+  };
+}
+
 export async function probeCacheRootCandidate(rawDirPath) {
   const trimmed = String(rawDirPath ?? '').trim();
   if (!trimmed || CONTROL_CHAR_RE.test(trimmed) || !isAbsolute(trimmed)) {
@@ -487,7 +517,7 @@ export async function scanHistoricalCacheRoots({
         const subItems = await readdir(vfBase, { withFileTypes: true });
         for (const item of subItems) {
           if (item.isSymbolicLink() || !item.isDirectory()) continue;
-          if (item.name.toLowerCase() === 'asr') continue;
+          if (item.name.toLowerCase() === 'asr' || item.name.toLowerCase() === 'externallexicons') continue;
           pushCandidate(join(vfBase, item.name));
         }
       } catch {
@@ -667,6 +697,7 @@ export async function collectCacheStatus() {
   const cleanableBytes = cleanableEntries.reduce((sum, e) => sum + e.sizeBytes, 0);
   const activeRootSummary = roots.find((r) => r.isActive);
   const asrCache = await collectAsrCacheInfo();
+  const lexiconCache = await collectLexiconCacheInfo();
 
   return {
     ok: true,
@@ -689,6 +720,7 @@ export async function collectCacheStatus() {
     roots,
     entries,
     asrCache,
+    lexiconCache,
   };
 }
 
@@ -826,8 +858,11 @@ async function tryPruneEmptyHistoricalRoot(rootDir, { activeRoot, defaultRoot, c
   return false;
 }
 
+let activePickDialogChild = null;
+
 export function buildPickFolderScript() {
   return [
+    '[Console]::OutputEncoding = [System.Text.Encoding]::UTF8',
     'Add-Type -AssemblyName System.Windows.Forms',
     '$dlg = New-Object System.Windows.Forms.FolderBrowserDialog',
     "$dlg.Description = '选择 VoxFigura 运行缓存文件夹（建议选择非系统盘目录）'",
@@ -839,11 +874,41 @@ export function buildPickFolderScript() {
   ].join('; ');
 }
 
-function pickFolderDialog(initialDir) {
+function pickFolderDialog(initialDir, { signal } = {}) {
+  if (activePickDialogChild) {
+    return Promise.reject(
+      Object.assign(new Error('文件夹选择器已打开，请先完成或取消当前窗口'), { status: 409 }),
+    );
+  }
+  if (signal?.aborted) {
+    return Promise.reject(Object.assign(new Error('请求已取消'), { name: 'AbortError' }));
+  }
   return new Promise((resolveDialog, rejectDialog) => {
     const psScript = buildPickFolderScript();
     const psExe = join(process.env.SystemRoot || 'C:\\Windows', 'System32', 'WindowsPowerShell', 'v1.0', 'powershell.exe');
-    execFile(
+    let settled = false;
+    let child = null;
+
+    const cleanup = () => {
+      if (activePickDialogChild === child) {
+        activePickDialogChild = null;
+      }
+      signal?.removeEventListener('abort', onAbort);
+    };
+
+    const onAbort = () => {
+      if (settled) return;
+      settled = true;
+      try {
+        child?.kill();
+      } catch {
+        // ignore
+      }
+      cleanup();
+      rejectDialog(Object.assign(new Error('请求已取消'), { name: 'AbortError' }));
+    };
+
+    child = execFile(
       psExe,
       ['-NoProfile', '-STA', '-Command', psScript],
       {
@@ -852,6 +917,9 @@ function pickFolderDialog(initialDir) {
         env: { ...process.env, VF_INIT_DIR: initialDir || '' },
       },
       (err, stdout) => {
+        if (settled) return;
+        settled = true;
+        cleanup();
         if (err) {
           rejectDialog(err);
           return;
@@ -860,6 +928,8 @@ function pickFolderDialog(initialDir) {
         resolveDialog(chosen || null);
       },
     );
+    activePickDialogChild = child;
+    signal?.addEventListener('abort', onAbort, { once: true });
   });
 }
 
@@ -1067,13 +1137,26 @@ export async function handlePortableCacheRequest(req, res, url) {
       sendJson(res, 400, { ok: false, hint: '当前仅支持在 Windows 桌面环境打开文件夹选择器' });
       return true;
     }
+    const cancel = new AbortController();
+    const onClose = () => {
+      if (!res.writableEnded) cancel.abort();
+    };
+    res.on('close', onClose);
     try {
       const cfg = await readLauncherConfig();
       const initial = (typeof cfg.cacheRoot === 'string' && cfg.cacheRoot.trim()) || getActiveCacheRoot();
-      const chosen = await pickFolderDialog(initial);
-      sendJson(res, 200, { ok: true, cancelled: !chosen, path: chosen || '' });
+      const chosen = await pickFolderDialog(initial, { signal: cancel.signal });
+      if (!res.destroyed && !cancel.signal.aborted) {
+        sendJson(res, 200, { ok: true, cancelled: !chosen, path: chosen || '' });
+      }
     } catch (error) {
-      sendJson(res, 500, { ok: false, hint: `打开文件夹选择器失败：${error.message}` });
+      if (!res.destroyed && !cancel.signal.aborted) {
+        const status = error.status === 409 ? 409 : 500;
+        const hint = error.status === 409 ? error.message : `打开文件夹选择器失败：${error.message}`;
+        sendJson(res, status, { ok: false, hint });
+      }
+    } finally {
+      res.off('close', onClose);
     }
     return true;
   }
@@ -1287,6 +1370,7 @@ export async function handlePortableCacheRequest(req, res, url) {
       const allowed = [
         ...status.roots.map((r) => r.path),
         ...(status.asrCache?.path ? [status.asrCache.path] : []),
+        ...(status.lexiconCache?.path ? [status.lexiconCache.path] : []),
       ];
       const matched = allowed.find((p) => samePath(p, requested));
       if (!matched) {

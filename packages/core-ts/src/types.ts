@@ -374,8 +374,10 @@ export interface Syllable {
 
 export type ClipKind = 'phrase' | 'audio' | 'video' | 'subtitle';
 
+export type SpeechRateValue = 'slow' | 'medium' | 'fast' | number;
+
 export interface ClipSourceMeta {
-  speech_rate?: 'slow' | 'medium' | 'fast';
+  speech_rate?: SpeechRateValue;
   lyrics?: string;
   score?: string;
   score_tonic?: import('./score-notation').SongTonic;

@@ -39,7 +39,12 @@ function getSession(): Promise<InferenceSession> {
       wasm: new URL(wasmUrl, self.location.href).href,
       mjs: new URL(wasmModuleUrl, self.location.href).href,
     };
-    sessionPromise = browserModelBytes('SwiftF0').then(bytes => InferenceSession.create(bytes, { executionProviders: ['wasm'] }));
+    sessionPromise = browserModelBytes('SwiftF0')
+      .then(bytes => InferenceSession.create(bytes, { executionProviders: ['wasm'] }))
+      .catch((error) => {
+        sessionPromise = undefined;
+        throw error;
+      });
   }
   return sessionPromise;
 }
@@ -60,21 +65,36 @@ async function nativePitch(samples: Float32Array, minHz: number, maxHz: number):
   const fmin = new Tensor('float32', [minHz], []);
   const fmax = new Tensor('float32', [maxHz], []);
 
-  for (let first = 0; first < count; first += CHUNK_FRAMES) {
-    const last = Math.min(count, first + CHUNK_FRAMES);
-    const left = Math.max(0, first - 11);
-    const end = last < count ? (last + 10) * MODEL_HOP_SAMPLES : samples.length;
-    const part = samples.subarray(left * MODEL_HOP_SAMPLES, end);
-    const audio = new Tensor('float32', part, [1, part.length]);
-    const { pitch, confidence } = await session.run({ audio, fmin, fmax }, ['pitch', 'confidence']);
-    const frequencies = pitch.data as Float64Array;
-    const scores = confidence.data as Float32Array;
-    for (let i = first; i < last; i++) {
-      const frequency = frequencies[i - left];
-      if (scores[i - left] >= 0.5 && frequency >= minHz && frequency <= maxHz && isAudibleHop(samples, i)) {
-        hz[i] = frequency;
+  try {
+    for (let first = 0; first < count; first += CHUNK_FRAMES) {
+      const last = Math.min(count, first + CHUNK_FRAMES);
+      const left = Math.max(0, first - 11);
+      const end = last < count ? (last + 10) * MODEL_HOP_SAMPLES : samples.length;
+      const part = samples.subarray(left * MODEL_HOP_SAMPLES, end);
+      const audio = new Tensor('float32', part, [1, part.length]);
+      let pitch: Tensor | undefined;
+      let confidence: Tensor | undefined;
+      try {
+        const outputs = await session.run({ audio, fmin, fmax }, ['pitch', 'confidence']);
+        pitch = outputs.pitch;
+        confidence = outputs.confidence;
+        const frequencies = pitch.data as Float64Array;
+        const scores = confidence.data as Float32Array;
+        for (let i = first; i < last; i++) {
+          const frequency = frequencies[i - left];
+          if (scores[i - left] >= 0.5 && frequency >= minHz && frequency <= maxHz && isAudibleHop(samples, i)) {
+            hz[i] = frequency;
+          }
+        }
+      } finally {
+        audio.dispose();
+        pitch?.dispose();
+        confidence?.dispose();
       }
     }
+  } finally {
+    fmin.dispose();
+    fmax.dispose();
   }
   return hz;
 }

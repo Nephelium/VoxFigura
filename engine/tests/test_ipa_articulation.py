@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -407,6 +408,152 @@ class IpaArticulationTest(unittest.TestCase):
         if active_ipa2tract_cond_dim() in (104, 108):
             m33_l = default_poses({"phones": [{"ipa": "l\u0325", "closure": False}]})["poses"][0]
             self.assertEqual(len(m33_l), 19)
+
+    def test_syllable_onset_velar_nasal_closes_while_coda_stays_free(self):
+        from m33_onnx_runtime import normalize_m33
+        from onnx_inference import LOCAL_MODEL_MANAGER, active_ipa2tract_cond_dim, predict_tract_area_cm2
+
+        if active_ipa2tract_cond_dim() not in (104, 108) or not LOCAL_MODEL_MANAGER.is_enabled("IPA2Tract-Lite"):
+            self.skipTest("M33 IPA2Tract-Lite not active")
+
+        neutral = default_poses({"phones": [{"ipa": "a", "closure": False}]})["poses"][0]
+        segs = [
+            ("m", 16, True, True),
+            ("i", 20, True, False),
+            ("ɛ", 20, True, False),
+            ("ŋ", 20, True, False),   # syllable 1 coda
+            ("ŋ", 18, True, True),    # syllable 2 onset
+            ("w", 16, True, False),
+            ("i", 20, True, False),
+            ("ɐ", 24, True, False),
+        ]
+        spans = []
+        cur = 0
+        for ipa, dur, voiced, is_onset in segs:
+            span = {
+                "start_frame": cur,
+                "end_frame": cur + dur,
+                "ipa": ipa,
+                "phase": "normal",
+                "voiced": voiced,
+            }
+            if is_onset:
+                span["syllable_onset"] = True
+            spans.append(span)
+            cur += dur
+
+        payload = {
+            "step_hz": 200,
+            "speaker": "JD2",
+            "synth_mode": "neural",
+            "f0_hz": [135.0] * cur,
+            "pressure_pa": [620.0] * cur,
+            "tract_frames": [neutral] * cur,
+            "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0.0, 0.4, 0.0, 0.0]] * cur,
+            "articulation_spans": spans,
+        }
+        updated, _, _ = apply_annotation_trajectory(payload)
+        m33_phys = np.asarray(updated["_m33_50hz_phys"], dtype=np.float32)
+        tract_200 = np.asarray(updated["tract_frames"], dtype=np.float32)
+        areas_50 = predict_tract_area_cm2(normalize_m33(m33_phys)[..., :20])
+
+        coda_span = spans[3]
+        onset_span = spans[4]
+        c0, c1 = coda_span["start_frame"] // 4, coda_span["end_frame"] // 4
+        o0, o1 = onset_span["start_frame"] // 4, onset_span["end_frame"] // 4
+
+        onset_dor_min = float(np.min(areas_50[o0:o1, 3]))
+        coda_dor_min = float(np.min(areas_50[c0:c1, 3]))
+        onset_vo_max = float(np.max(tract_200[onset_span["start_frame"]:onset_span["end_frame"], 7]))
+
+        self.assertLess(onset_dor_min, 0.03)
+        self.assertLess(coda_dor_min, 0.03)
+        self.assertGreater(onset_vo_max, 0.0)
+
+        # Verify gated onset-nasal canonical pin: if a predictor leaves onset frames open (> 0.03 cm2)
+        # while leaving one frame already tightly sealed (< 0.01 cm2), only the open frames are pulled closed.
+        import chunked_synthesis
+        from m33_onnx_runtime import load_canonical_m33_poses, lookup_canonical_m33_pose_norm
+
+        bank = load_canonical_m33_poses(LOCAL_MODEL_MANAGER.active_path("IPA2Tract-Lite"))
+        open_vowel = lookup_canonical_m33_pose_norm(bank, "a", is_closure=False)
+        sealed_baseline = normalize_m33(m33_phys).copy()
+        sealed_frame = sealed_baseline[o0].copy()
+        sealed_area_o0 = float(areas_50[o0, 3])
+        self.assertLess(sealed_area_o0, 0.015)
+
+        def _fake_predict(cond_in, x_base_in, pin_in, **kwargs):
+            out = sealed_baseline.copy()
+            out[o0] = sealed_frame
+            out[o0 + 1 : o1, :20] = open_vowel[:20]
+            return out
+
+        with patch.object(chunked_synthesis, "predict_ipa2tract_m33_chunked", side_effect=_fake_predict):
+            patched_out, _, _ = apply_annotation_trajectory(payload)
+
+        patched_norm = normalize_m33(np.asarray(patched_out["_m33_50hz_phys"], dtype=np.float32))
+        patched_areas = predict_tract_area_cm2(patched_norm[..., :20])
+        self.assertAlmostEqual(float(patched_areas[o0, 3]), sealed_area_o0, places=5)
+        self.assertLess(float(np.min(patched_areas[o0 + 1 : o1, 3])), 0.03)
+
+    def test_nasal_to_stop_and_uvular_transitions_smooth_vo_cliff(self):
+        from onnx_inference import LOCAL_MODEL_MANAGER, active_ipa2tract_cond_dim
+
+        if active_ipa2tract_cond_dim() not in (104, 108) or not LOCAL_MODEL_MANAGER.is_enabled("IPA2Tract-Lite"):
+            self.skipTest("M33 IPA2Tract-Lite not active")
+
+        neutral = default_poses({"phones": [{"ipa": "a", "closure": False}]})["poses"][0]
+        segs = [
+            ("a", 20, True, False),
+            ("n", 20, True, False),
+            ("q", 16, False, True),
+            ("ɔː", 24, True, False),
+            ("ŋ", 20, True, False),
+            ("dʐ", 18, True, True),
+            ("χ", 16, False, True),
+            ("ə", 24, True, False),
+        ]
+        spans = []
+        cur = 0
+        for ipa, dur, voiced, is_onset in segs:
+            span = {
+                "start_frame": cur,
+                "end_frame": cur + dur,
+                "ipa": ipa,
+                "phase": "normal",
+                "voiced": voiced,
+            }
+            if is_onset:
+                span["syllable_onset"] = True
+            spans.append(span)
+            cur += dur
+
+        payload = {
+            "step_hz": 200,
+            "speaker": "JD2",
+            "synth_mode": "neural",
+            "f0_hz": [135.0] * cur,
+            "pressure_pa": [620.0] * cur,
+            "tract_frames": [neutral] * cur,
+            "glottis_frames": [[0.04, 0.04, 0.04, 1.2, 0.0, 0.4, 0.0, 0.0]] * cur,
+            "articulation_spans": spans,
+        }
+        updated, _, _ = apply_annotation_trajectory(payload)
+        tract_200 = np.asarray(updated["tract_frames"], dtype=np.float32)
+        vo_200 = tract_200[:, 7]
+
+        # n -> q and ŋ -> dʐ velic transitions must not show a 1-frame step cliff
+        n_q_mid = (spans[1]["start_frame"] + spans[1]["end_frame"]) // 2
+        q_mid = (spans[2]["start_frame"] + spans[2]["end_frame"]) // 2
+        ng_mid = (spans[4]["start_frame"] + spans[4]["end_frame"]) // 2
+        dz_mid = (spans[5]["start_frame"] + spans[5]["end_frame"]) // 2
+
+        self.assertLessEqual(float(np.max(np.abs(np.diff(vo_200[n_q_mid : q_mid + 1])))), 0.10)
+        self.assertLessEqual(float(np.max(np.abs(np.diff(vo_200[ng_mid : dz_mid + 1])))), 0.10)
+        # Oral stop interior remains sealed against nasal coupling
+        self.assertLessEqual(float(vo_200[dz_mid]), -0.09)
+        self.assertTrue(np.all(np.isfinite(tract_200)))
+
 
 
 

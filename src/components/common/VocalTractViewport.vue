@@ -121,6 +121,7 @@ const props = withDefaults(
     dockHud?: boolean;
     camera?: { zoom: number; pan: [number, number] } | null;
     visualVariant?: 'solid' | 'overlay-primary' | 'overlay-ghost';
+    sagittalOnly?: boolean;
   }>(),
   {
     focusOral: true,
@@ -142,6 +143,7 @@ const props = withDefaults(
     dockHud: false,
     camera: null,
     visualVariant: 'solid',
+    sagittalOnly: false,
   },
 );
 
@@ -359,7 +361,8 @@ async function tryMountRealEmbed(): Promise<void> {
     const mounted = await mod.mountVocalTract(host, {
       metadata: meta,
       state: st,
-      view: isPlanarSpeaker.value ? 'sagittal' : localViewMode.value,
+      view: props.sagittalOnly || isPlanarSpeaker.value ? 'sagittal' : localViewMode.value,
+      sagittalOnly: props.sagittalOnly,
       options: getEmbedOptions(),
       linkLips: props.linkLips,
       captureUndo: false,
@@ -570,6 +573,24 @@ watch(() => props.metadata, metadata => {
 });
 
 watch(
+  () => props.sagittalOnly,
+  (nextSagittal) => {
+    if (nextSagittal && localViewMode.value === 'model') {
+      localViewMode.value = 'sagittal';
+    }
+    if (embedHandle) {
+      embedHandle.destroy();
+      embedHandle = null;
+      embedReady.value = false;
+    }
+    embedFailed.value = false;
+    if (effectiveMetadata.value && effectiveState.value && !disposed) {
+      void nextTick(() => tryMountRealEmbed());
+    }
+  },
+);
+
+watch(
   [effectiveMetadata, effectiveState, () => props.pauseUpdates],
   ([metadata], [previous]) => {
     if (metadata?.speaker !== previous?.speaker) embedFailed.value = false;
@@ -709,9 +730,9 @@ defineExpose({
         </button>
         <button
           type="button"
-          :disabled="!embedReady || isPlanarSpeaker"
-          :title="isPlanarSpeaker ? '当前说话人仅含 2D 矢状轮廓，不支持 3D 空间视图' : '3D 视图需要实时 VTL 几何'"
-          :class="{ active: embedReady && !isPlanarSpeaker && localViewMode === 'model' }"
+          :disabled="!embedReady || isPlanarSpeaker || sagittalOnly"
+          :title="isPlanarSpeaker || sagittalOnly ? '当前处于纯 2D 矢状视图模式' : '3D 视图需要实时 VTL 几何'"
+          :class="{ active: embedReady && !isPlanarSpeaker && !sagittalOnly && localViewMode === 'model' }"
           @click="switchView('model')"
         >
           3D 空间

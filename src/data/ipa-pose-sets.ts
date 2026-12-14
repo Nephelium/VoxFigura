@@ -224,7 +224,7 @@ function candidatePoseKeys(symbol: string): string[] {
   const exact = ipaPoseKey(symbol);
   if (!exact) return [];
   const noLen = exact.replace(/[ːˑ̚ⁿˡ̩̯]/gu, '');
-  const noSecondary = noLen.replace(/[\p{M}ʷꟹᵝʲˠˤ˞ʼ]/gu, '');
+  const noSecondary = noLen.replace(/[\p{M}ʷꟹᵝʲˠˤʶˀˁᵚᶤ˞ʼ]/gu, '');
   const bare = noSecondary.replace(/[ʰʱ]/gu, '');
   const rawList = [exact, noLen, noSecondary, bare];
   const expanded: string[] = [];

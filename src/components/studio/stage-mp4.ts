@@ -4,6 +4,7 @@ import { drawScene, MOVIE_HEIGHT, MOVIE_WIDTH, prepareScene, visualLimit } from 
 import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { measureAudioBufferPeak } from '@/data/voice-renderer';
+import { publicAssetUrl } from '@/utils/asset-url';
 
 export interface StageExportRange {
   startSmp: number;
@@ -103,9 +104,9 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
   const canvas=document.createElement('canvas');
   canvas.width=MOVIE_WIDTH; canvas.height=MOVIE_HEIGHT;
   const frames=Math.max(1, Math.ceil(spanSmp*fps/SAMPLE_RATE_HZ));
-  const { id, encoderLabel } = await (await checked('/api/studio/movie?fps=' + fps, signal)).json();
+  const { id, encoderLabel } = await (await checked(publicAssetUrl('/api/studio/movie?fps=' + fps), signal)).json();
   if (typeof encoderLabel === 'string') onEncoder(encoderLabel);
-  const base='/api/studio/movie/'+encodeURIComponent(id);
+  const base = publicAssetUrl('/api/studio/movie/' + encodeURIComponent(id));
   const BATCH_SIZE = 12;
   let pendingUpload: Promise<number> | null = null;
   try {

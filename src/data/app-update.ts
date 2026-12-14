@@ -23,7 +23,7 @@ export interface UpdateManifest {
   schema: string;
   schema_version?: number;
   updated_at?: string;
-  channels: Partial<Record<'public' | 'friends' | 'hackathon', UpdateChannelInfo>>;
+  channels: Partial<Record<'public' | 'hackathon', UpdateChannelInfo>>;
 }
 
 export interface ParsedSemver {
@@ -204,7 +204,7 @@ interface GithubReleasePayload {
 
 function pickGithubAssetUrl(
   assets: GithubReleasePayload['assets'],
-  edition: 'public' | 'friends' | 'hackathon',
+  edition: 'public' | 'hackathon',
 ): string {
   if (!Array.isArray(assets) || assets.length === 0) return '';
   const valid = assets.filter((item) => {
@@ -216,10 +216,6 @@ function pickGithubAssetUrl(
   const findBy = (pred: (lower: string) => boolean) =>
     sanitizeExternalHttpUrl(valid.find((a) => pred(String(a.name).toLowerCase()))?.browser_download_url);
 
-  if (edition === 'friends') {
-    return findBy((n) => n.includes('friends') || n.includes('群友'))
-      || findBy((n) => !n.includes('hackathon') && !n.includes('参赛') && !n.includes('社区'));
-  }
   if (edition === 'hackathon') {
     return findBy((n) => n.includes('hackathon') || n.includes('知乎社区') || n.includes('社区') || n.includes('参赛'))
       || findBy((n) => n.includes('public') || n.includes('公开'))
@@ -240,7 +236,7 @@ function convertGithubReleaseToManifest(release: GithubReleasePayload): UpdateMa
     ? notesMarkdown.split(/\r?\n/).map((line) => line.replace(/^[-*•#\s]+/, '').trim()).filter(Boolean).slice(0, 8)
     : undefined;
   const pageUrl = sanitizeExternalHttpUrl(release.html_url) || buildGithubTagOrReleasesUrl(version);
-  const mkChannel = (edition: 'public' | 'friends' | 'hackathon'): UpdateChannelInfo => {
+  const mkChannel = (edition: 'public' | 'hackathon'): UpdateChannelInfo => {
     const assetUrl = pickGithubAssetUrl(release.assets, edition);
     return {
       version,
@@ -259,7 +255,6 @@ function convertGithubReleaseToManifest(release: GithubReleasePayload): UpdateMa
     updated_at: release.published_at,
     channels: {
       public: mkChannel('public'),
-      friends: mkChannel('friends'),
       hackathon: mkChannel('hackathon'),
     },
   };

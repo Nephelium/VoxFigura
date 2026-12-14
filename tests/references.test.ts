@@ -6,14 +6,14 @@ const LEGACY_MODULE_PATTERN = /^(?:M\d{2}|P\d{2}(?:-.+)?|shared-runtime)$/;
 const LEGACY_CODE_IN_ID_OR_NOTE = /\b(?:M\d{2}|P\d{2})\b/;
 
 describe('method references module classification and importance sorting', () => {
-  it('preserves all 122 base entries and 2 hackathon edition entries with no duplicates', () => {
+  it('preserves all 152 base entries and 1 hackathon edition entry with no duplicates', () => {
     const baseIds = METHOD_REFERENCES.map((r) => r.id);
-    expect(METHOD_REFERENCES.length).toBe(122);
-    expect(new Set(baseIds).size).toBe(122);
+    expect(METHOD_REFERENCES.length).toBe(152);
+    expect(new Set(baseIds).size).toBe(152);
 
     const hackIds = hackathonEditionReferences.map((r) => r.id);
-    expect(hackathonEditionReferences.length).toBe(2);
-    expect(new Set([...baseIds, ...hackIds]).size).toBe(124);
+    expect(hackathonEditionReferences.length).toBe(1);
+    expect(new Set([...baseIds, ...hackIds]).size).toBe(153);
   });
 
   it('maps every entry to VoxFigura modules with no legacy Mxx/Pxx tags or IDs', () => {

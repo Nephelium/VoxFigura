@@ -17,8 +17,8 @@
   "jit_cap": 0.09,
   "asp_tilt_in_harm": true,
   "v6_m27_hifigan_td_fir": false,
-  "exc_mag_gate": 0.3335829973220825,
+  "exc_mag_gate": 0.3317047953605652,
   "arch": "ConformerHybridHNM24k",
-  "step": 16000,
+  "step": 3000,
   "n_params": 22754871
 }

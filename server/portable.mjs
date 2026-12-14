@@ -6,6 +6,8 @@ import { extname, join, relative, resolve, sep } from 'node:path';
 import { createInterface } from 'node:readline';
 import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
+import { cleanupActiveCardJobs } from './card-encoding.mjs';
+import { cleanupActiveMovieJobs } from './studio-encoding.mjs';
 
 const root = fileURLToPath(new URL('../', import.meta.url));
 const publicRoot = join(root, 'public');
@@ -98,12 +100,15 @@ async function main() {
     /^(SystemRoot|WINDIR|SYSTEMDRIVE|TEMP|TMP|USERPROFILE|LOCALAPPDATA|APPDATA|PROCESSOR_.*|NUMBER_OF_PROCESSORS|HTTPS?_PROXY|NO_PROXY)$/i.test(name)));
   const asrCacheBase = process.env.VOCALCUT_ASR_CACHE_DIR
     || (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'VoxFigura', 'ASR') : join(root, '.cache', 'asr'));
+  const lexiconCacheBase = process.env.VOCALCUT_LEXICON_CACHE_DIR
+    || (process.env.LOCALAPPDATA ? join(process.env.LOCALAPPDATA, 'VoxFigura', 'ExternalLexicons', 'mcpdict') : join(root, '.cache', 'external-lexicons', 'mcpdict'));
   Object.assign(engineEnv, {
     Path: join(root, 'runtime', 'media'),
     ENGINE_HOST: host,
     ENGINE_PORT: '0',
     VOCALCUT_CPU_ONLY: '1',
     VOCALCUT_ASR_CACHE_DIR: asrCacheBase,
+    VOCALCUT_LEXICON_CACHE_DIR: lexiconCacheBase,
     VOCALCUT_ENGINE_TOKEN: engineToken,
     VOCALCUT_ENGINE_PARENT_PIPE: '1',
     VOCALCUT_FFMPEG: ffmpeg,
@@ -121,6 +126,8 @@ async function main() {
     if (stopping) return;
     stopping = true;
     if (watchParent) process.stdin.pause();
+    void cleanupActiveMovieJobs().catch(() => {});
+    void cleanupActiveCardJobs().catch(() => {});
     proxy?.closeAllConnections();
     proxy?.close();
     engine.stdin.end();

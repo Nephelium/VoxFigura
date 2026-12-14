@@ -4,16 +4,16 @@ import { blobToBase64 } from './research-utils';
 type AlignOptions = Omit<M27AlignRequest, 'wav_base64'> & { signal?: AbortSignal };
 
 export async function alignRecording(file: Blob, options: AlignOptions): Promise<M27Alignment> {
-  const cleanText = (options.text ?? '').trim();
-  const mode = options.alignment_mode ?? (cleanText ? 'guided' : 'blind');
+  const rawLang = options.lang ?? 'auto';
+  const purePhone = rawLang === 'ipa';
+  const cleanText = purePhone ? '' : (options.text ?? '').trim();
+  const mode: 'guided' | 'blind' = purePhone ? 'blind' : (options.alignment_mode ?? (cleanText ? 'guided' : 'blind'));
   if (__APP_STATIC_WEB__) {
-    if (!cleanText) throw new Error('纯网页版需填写参考文本后再执行原文对齐');
     const timeout = AbortSignal.timeout(180_000);
     const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
     const { decodeBrowserAnalysisAudio, analyzeBrowserTract50Hz } = await import('@/data/browser-audio-analysis');
     const samples = await decodeBrowserAnalysisAudio(file);
-    const rawLang = options.lang ?? 'auto';
-    const guide = { text: cleanText, lang: rawLang };
+    const guide = { text: cleanText, lang: rawLang, mode };
     const result = await analyzeBrowserTract50Hz(samples, true, signal, guide);
     if (!result.alignment) throw new Error(result.alignmentError?.hint || '对齐结果缺少有效的音素边界');
     return result.alignment;
@@ -23,6 +23,7 @@ export async function alignRecording(file: Blob, options: AlignOptions): Promise
   const result = await defaultM27Adapter.align({
     ...options,
     text: cleanText,
+    lang: rawLang,
     alignment_mode: mode,
     wav_base64,
   });

@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue';
+import { publicAssetUrl } from '@/utils/asset-url';
 import IconSvg from '@/components/common/IconSvg.vue';
 import CustomSelect, { type SelectOption } from '@/components/common/CustomSelect.vue';
 import { splitIpaToPhonemes } from '@/components/research/research-utils';
@@ -674,7 +675,7 @@ onBeforeUnmount(() => {
   <div class="editor-shell">
     <header class="editor-topbar panel">
       <div class="topbar-brand">
-        <img src="/app-icon.png" alt="VoxFigura" class="brand-icon" />
+        <img :src="publicAssetUrl('/app-icon.png')" alt="VoxFigura" class="brand-icon" />
         <div class="brand-copy">
           <strong>内置严式 IPA 示例编辑器</strong>
           <span class="mono muted">{{ filePath }}</span>

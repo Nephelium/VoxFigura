@@ -73,7 +73,7 @@ function readJsonBody(req: IncomingMessage): Promise<unknown> {
 function buildEditorHtml(base: string): string {
   const prefix = base.endsWith('/') ? base : `${base}/`;
   return `<!DOCTYPE html>
-<html lang="zh-CN" data-theme="light" data-style="neumorphism" data-bg="aurora">
+<html lang="zh-CN" data-theme="light" data-style="neumorphism" data-bg="radar">
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />

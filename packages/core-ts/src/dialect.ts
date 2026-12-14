@@ -85,12 +85,13 @@ export interface SandhiSyllableOutput {
 }
 
 export function validateDialectPack(pack: DialectTonePack): Result<DialectTonePack> {
+  const LEVEL_RE = /^[0-5]{1,3}$/;
   if (!pack.id || !Array.isArray(pack.categories) || pack.categories.length === 0) {
     return fail({ code: 'validation_error', field: 'categories', hint: '方言包必须包含非空调类表' });
   }
   const catIds = new Set<string>();
   for (const cat of pack.categories) {
-    if (!cat.id || !/^[0-5]{1,3}$/.test(cat.levels)) {
+    if (!cat.id || !LEVEL_RE.test(cat.levels)) {
       return fail({
         code: 'out_of_range',
         field: `categories.${cat.id}.levels`,
@@ -98,7 +99,19 @@ export function validateDialectPack(pack: DialectTonePack): Result<DialectTonePa
         hint: `调类 ${cat.id} 五度值 "${cat.levels}" 格式非法（仅允许 0–5 数字，1–3 位）`,
       });
     }
-    if (cat.dur_scale <= 0 || cat.dur_scale > 3) {
+    if (cat.variants) {
+      for (const v of cat.variants) {
+        if (!LEVEL_RE.test(v.levels)) {
+          return fail({
+            code: 'out_of_range',
+            field: `categories.${cat.id}.variants.levels`,
+            value: v.levels,
+            hint: `调类 ${cat.id} 变体五度值 "${v.levels}" 格式非法（仅允许 0–5 数字，1–3 位）`,
+          });
+        }
+      }
+    }
+    if (typeof cat.dur_scale !== 'number' || !Number.isFinite(cat.dur_scale) || cat.dur_scale <= 0 || cat.dur_scale > 3) {
       return fail({
         code: 'out_of_range',
         field: `categories.${cat.id}.dur_scale`,
@@ -107,20 +120,41 @@ export function validateDialectPack(pack: DialectTonePack): Result<DialectTonePa
         hint: 'dur_scale 必须在 (0, 3] 范围内',
       });
     }
-    if (cat.phonation && !isPhonationRegime(cat.phonation.preset)) {
-      return fail({
-        code: 'validation_error',
-        field: `categories.${cat.id}.phonation.preset`,
-        value: cat.phonation.preset,
-        hint: `未知声门发声类型 ${cat.phonation.preset}`,
-      });
+    if (cat.phonation) {
+      if (!isPhonationRegime(cat.phonation.preset)) {
+        return fail({
+          code: 'validation_error',
+          field: `categories.${cat.id}.phonation.preset`,
+          value: cat.phonation.preset,
+          hint: `未知声门发声类型 ${cat.phonation.preset}`,
+        });
+      }
+      if (typeof cat.phonation.blend !== 'number' || !Number.isFinite(cat.phonation.blend) || cat.phonation.blend < 0 || cat.phonation.blend > 1) {
+        return fail({
+          code: 'out_of_range',
+          field: `categories.${cat.id}.phonation.blend`,
+          value: cat.phonation.blend,
+          allowed: { min: 0, max: 1, unit: 'ratio' },
+          hint: `调类 ${cat.id} 发声态混合比 blend (${cat.phonation.blend}) 须在 [0, 1] 范围内`,
+        });
+      }
     }
     catIds.add(cat.id);
   }
 
   for (const rule of pack.sandhi) {
-    if (rule.type === 'word_pattern' && !catIds.has(rule.head) && rule.head !== '*') {
-      return fail({ code: 'not_found', field: 'sandhi.head', value: rule.head, hint: `变调规则引用了不存在的调类 ${rule.head}` });
+    if (rule.type === 'lexical') {
+      if (!LEVEL_RE.test(rule.out)) {
+        return fail({ code: 'out_of_range', field: 'sandhi.out', value: rule.out, hint: `变调输出五度值 "${rule.out}" 格式非法` });
+      }
+    }
+    if (rule.type === 'word_pattern') {
+      if (!catIds.has(rule.head) && rule.head !== '*') {
+        return fail({ code: 'not_found', field: 'sandhi.head', value: rule.head, hint: `变调规则引用了不存在的调类 ${rule.head}` });
+      }
+      if (!Array.isArray(rule.out) || rule.out.length !== rule.length || rule.out.some((lvl) => !LEVEL_RE.test(lvl))) {
+        return fail({ code: 'out_of_range', field: 'sandhi.out', value: rule.out, hint: '整词变调输出五度值格式或长度非法' });
+      }
     }
     if (rule.type === 'pair') {
       if (rule.left !== '*' && !catIds.has(rule.left)) {
@@ -128,6 +162,12 @@ export function validateDialectPack(pack: DialectTonePack): Result<DialectTonePa
       }
       if (rule.right !== '*' && !catIds.has(rule.right)) {
         return fail({ code: 'not_found', field: 'sandhi.right', value: rule.right, hint: `变调规则引用了不存在的调类 ${rule.right}` });
+      }
+      if (rule.left_out !== undefined && !LEVEL_RE.test(rule.left_out)) {
+        return fail({ code: 'out_of_range', field: 'sandhi.left_out', value: rule.left_out, hint: `变调输出五度值 "${rule.left_out}" 格式非法` });
+      }
+      if (rule.right_out !== undefined && !LEVEL_RE.test(rule.right_out)) {
+        return fail({ code: 'out_of_range', field: 'sandhi.right_out', value: rule.right_out, hint: `变调输出五度值 "${rule.right_out}" 格式非法` });
       }
     }
   }
@@ -215,7 +255,7 @@ export function applyDialectSandhi(
     if (dom) {
       while (end < syllables.length && syllables[end].domain_id === dom) end++;
     } else {
-      end = syllables.length;
+      while (end < syllables.length && !syllables[end].domain_id) end++;
     }
     const wordLen = end - cursor;
     const headTone = syllables[cursor].tone_id;
@@ -230,7 +270,7 @@ export function applyDialectSandhi(
         }
       }
     }
-    cursor = dom ? end : cursor + 1;
+    cursor = end;
   }
 
   // Pass 3: pair rules (left-to-right non-recursive scan, each syllable rewritten at most once)

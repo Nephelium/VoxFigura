@@ -1,23 +1,137 @@
 import {tr} from './shims.ts';
 import {parseMandarinParenAnnotation} from './state.ts';
+import {foldZhTradToSimp} from './zh-fold.ts';
 
-export const pauseMark=/^[,，、：:;；.·!?。！？…|‖\r\n]+$/u;
-export const longPause=/[.·!?。！？…‖\n]/u;
+export const pauseMark = /^[,，、：:;；.!?。！？…|‖\r\n]+$/u;
+export const longPause = /[.!?。！？…‖\n]/u;
 /** Period following a common English abbreviation with more speech ahead. */
 export const englishAbbreviationEnd = /(?:^|[\s(（"“'‘])(?:mr|mrs|ms|dr|prof|sr|jr|st|vs|etc|fig|no|vol|eq|inc|ltd|co|dept|capt|sgt|lt|pt|ft|qt|oct|sept)$/iu;
 export const IPA_SPACE_PAUSE_MS = 0;
-export const IPA_SLASH_PAUSE_MS = 80;
+export const IPA_SHORT_PAUSE_MS = 80;
+export const IPA_MEDIUM_PAUSE_MS = 180;
 export const IPA_LONG_PAUSE_MS = 350;
+export const EXTIPA_TIMED_PAUSE_MAX_MS = 5000;
 /** Internal token emitted between space-separated IPA syllables when `preserveSpacePause` is enabled. */
 export const IPA_SPACE_PAUSE_TOKEN = '\u2420';
 export const startsIpa=(word:string)=>word.startsWith('[')||word.startsWith('［');
 
+/**
+ * extIPA pause notation (ICPLA 2025):
+ *  - `(.)` short pause (`80 ms`, no `phraseEnd`)
+ *  - `(..)` medium pause (`180 ms`, `phraseEnd: true`)
+ *  - `(...)` / `(…)` long pause (`350 ms`, `phraseEnd: true`)
+ *  - Timed pauses requiring either an explicit unit (`ms`/`msec`/`s`/`sec`) or a decimal point
+ *    (e.g. `(0.5s)`, `(250ms)`, `(1.3 sec)`, `(0.8)`), avoiding collision with bare integer
+ *    Mandarin/Japanese tone/accent annotations like `不(2)` or `桜(0)`.
+ */
+export const EXTIPA_PAUSE_SOURCE =
+  '[(（]\\s*(?:\\.{1,3}|…|\\d+(?:\\.\\d+)?\\s*(?:[mM][sS](?:[eE][cC])?|[sS](?:[eE][cC])?)|\\d+\\.\\d+)\\s*[)）]';
+
+const EXTIPA_DOT_PAUSE_RE = /^[(（]\s*(\.{1,3}|…)\s*[)）]$/u;
+const EXTIPA_UNIT_PAUSE_RE = /^[(（]\s*(\d+(?:\.\d+)?)\s*(ms|msec|s|sec)\s*[)）]$/iu;
+const EXTIPA_DECIMAL_PAUSE_RE = /^[(（]\s*(\d+\.\d+)\s*[)）]$/u;
+const EXTIPA_ANY_RE = new RegExp(EXTIPA_PAUSE_SOURCE, 'u');
+const EXTIPA_GLOBAL_RE = new RegExp(EXTIPA_PAUSE_SOURCE, 'gu');
+const EXTIPA_ANCHORED_RE = new RegExp(EXTIPA_PAUSE_SOURCE, 'yu');
+
+export interface ParsedExtIpaPause {
+  kind: 'short' | 'medium' | 'long' | 'timed';
+  durationMs: number;
+  phraseEnd: boolean;
+  timed: boolean;
+}
+
+export interface ResolvedPauseDirective {
+  durationMs: number;
+  phraseEnd: boolean;
+  timed: boolean;
+  isQuestion: boolean;
+}
+
+export function parseExtIpaPause(token: string): ParsedExtIpaPause | null {
+  const trimmed = token.trim();
+  if (!trimmed) return null;
+  const dotMatch = EXTIPA_DOT_PAUSE_RE.exec(trimmed);
+  if (dotMatch) {
+    const dots = dotMatch[1];
+    if (dots === '.') {
+      return { kind: 'short', durationMs: IPA_SHORT_PAUSE_MS, phraseEnd: false, timed: false };
+    }
+    if (dots === '..') {
+      return { kind: 'medium', durationMs: IPA_MEDIUM_PAUSE_MS, phraseEnd: true, timed: false };
+    }
+    return { kind: 'long', durationMs: IPA_LONG_PAUSE_MS, phraseEnd: true, timed: false };
+  }
+  const unitMatch = EXTIPA_UNIT_PAUSE_RE.exec(trimmed);
+  if (unitMatch) {
+    const val = Number(unitMatch[1]);
+    const unit = unitMatch[2].toLowerCase();
+    const rawMs = unit.startsWith('ms') ? Math.round(val) : Math.round(val * 1000);
+    const durationMs = Math.max(0, Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, rawMs));
+    return {
+      kind: 'timed',
+      durationMs,
+      phraseEnd: durationMs >= IPA_MEDIUM_PAUSE_MS,
+      timed: true,
+    };
+  }
+  const decMatch = EXTIPA_DECIMAL_PAUSE_RE.exec(trimmed);
+  if (decMatch) {
+    const rawMs = Math.round(Number(decMatch[1]) * 1000);
+    const durationMs = Math.max(0, Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, rawMs));
+    return {
+      kind: 'timed',
+      durationMs,
+      phraseEnd: durationMs >= IPA_MEDIUM_PAUSE_MS,
+      timed: true,
+    };
+  }
+  return null;
+}
+
+export function hasExtIpaPause(text: string): boolean {
+  return EXTIPA_ANY_RE.test(text);
+}
+
+export function matchExtIpaPauseAt(text: string, index: number): string | null {
+  EXTIPA_ANCHORED_RE.lastIndex = index;
+  const m = EXTIPA_ANCHORED_RE.exec(text);
+  return m ? m[0] : null;
+}
+
+export function stripExtIpaPauses(text: string): string {
+  return text.replace(EXTIPA_GLOBAL_RE, ' ');
+}
+
 export type ProsodyLangHint = 'zh' | 'en' | 'ja' | 'ko' | 'ar' | 'fa' | 'ipa';
-export type BracketLanguageTag = ProsodyLangHint | 'yue' | 'es' | 'auto';
+export type BracketLanguageTag = ProsodyLangHint | 'yue' | 'ltc' | 'es' | 'auto';
 
 const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
   '中文': 'zh', '普通话': 'zh', '汉语': 'zh', '国语': 'zh', '华语': 'zh', '官话': 'zh',
   'zh': 'zh', 'zh-cn': 'zh', 'cmn': 'zh', 'mandarin': 'zh', 'chinese': 'zh',
+  '中古': 'ltc', '中古汉语': 'ltc', '切韵': 'ltc', '广韵': 'ltc', '拟音': 'ltc',
+  'ltc': 'ltc', 'mc': 'ltc', 'qieyun': 'ltc', 'guangyun': 'ltc',
+  'pboc': 'ltc', 'nulll': 'ltc', 'nulll上古': 'ltc', 'nulll拟音': 'ltc', '上古': 'ltc', '上古汉语': 'ltc', '上古pboc': 'ltc',
+  '沙加尔': 'ltc', '沙加尔上古': 'ltc', 'sagart': 'ltc',
+  '王力上古': 'ltc',
+  '李方桂': 'ltc', '李方桂上古': 'ltc',
+  '郑张上古': 'ltc',
+  '白一平': 'ltc', 'bs2014': 'ltc',
+  'ocm': 'ltc', '许思莱上古': 'ltc', '最小上古音': 'ltc',
+  '东汉': 'ltc', '东汉音': 'ltc', '后汉音': 'ltc', 'lhan': 'ltc',
+  'unt切韵': 'ltc', 'unt拟音': 'ltc',
+  'msoeg': 'ltc', 'msoeg拟音': 'ltc',
+  '古韵': 'ltc', '古韵拟音': 'ltc', 'polyhedron': 'ltc',
+  '郑张': 'ltc', '郑张中古': 'ltc', 'zhengzhang': 'ltc',
+  '潘悟云': 'ltc', 'panwuyun': 'ltc',
+  '王力': 'ltc', '王力中古': 'ltc', 'wangli': 'ltc',
+  '高本汉': 'ltc', 'karlgren': 'ltc',
+  '盛唐': 'ltc', '平水韵': 'ltc', '盛唐拟音': 'ltc',
+  '中唐': 'ltc', '韵图': 'ltc', '中唐拟音': 'ltc',
+  '北宋': 'ltc', '声音唱和图': 'ltc', '北宋拟音': 'ltc',
+  '蒙古字韵': 'ltc', '八思巴字': 'ltc',
+  '中原音韵': 'ltc',
+  '老国音': 'ltc', '民国国音': 'ltc',
   '英语': 'en', '英文': 'en', '美语': 'en', '英式英语': 'en', '美式英语': 'en',
   'en': 'en', 'en-us': 'en', 'en-gb': 'en', 'english': 'en',
   '日语': 'ja', '日文': 'ja', '日本语': 'ja',
@@ -44,7 +158,7 @@ const BRACKET_LANG_ALIASES: Record<string, BracketLanguageTag> = {
 export function parseLanguageBracketTag(token: string): BracketLanguageTag | null {
   const m = /^【([^【】]{1,24})】$/u.exec((token || '').trim());
   if (!m) return null;
-  const key = m[1].trim().toLowerCase().replace(/\s+/gu, '');
+  const key = foldZhTradToSimp(m[1].normalize('NFC').trim()).toLowerCase().replace(/\s+/gu, '');
   return BRACKET_LANG_ALIASES[key] ?? null;
 }
 
@@ -80,7 +194,7 @@ function splitByToneContours(syl: string): string[] {
  *    combining diacritics on phonetic bases, tie bars, stress/length/step marks.
  */
 const BARE_IPA_MARKER_RE =
-  /[ɐ-ʯᴀ-ᶿ⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖ˈˌːˑʰʱʷʲˠˤ˞̚ʼⁿˡ˔˕˖˗˓˒˘͜͡‿ꜛꜜθðβɸχʁħʕʡʢʘǀǃǂǁɓɗʄɠʛɱɳɲɴɬɮʋɹɻɰɭʎʟɾɽʀʙɚɝɪʏʊɛœøɯɤʌɑɒɔəɨʉɶɘɵɜɞɿʅ]|[\u0300-\u036F\u1DC0-\u1DFF]/u;
+  /[ɐ-ʯᴀ-ᶿ⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖ˈˌːˑʰʱʷʲˠˤʶˀˁᵚᶤ˞̚ʼⁿˡ˔˕˖˗˓˒˘͜͡‿ꜛꜜθðβɸχʁħʕʡʢʘǀǃǂǁɓɗʄɠʛɱɳȵɲɴȶȡɬɮʋɹɻɰɭʎʟɾɽʀʙɚɝɪʏʊɛœøɯɤʌɑɒɔəɨʉɶɘɵɜɞɿʅ]|[\u0300-\u036F\u1DC0-\u1DFF]/u;
 
 const PAREN_TONE_BAR_RE = /\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\)/u;
 
@@ -103,12 +217,13 @@ export function extractLastLanguageBracketTag(text: string): BracketLanguageTag 
 
 /**
  * Split the interior of `[...]` (or a bare IPA run) into per-syllable `[...]` tokens and pause marks:
- *  - Whitespace separates syllables (`[jɜu¹¹ jɜt⁴⁵]` -> `['[jɜu¹¹]', '[jɜt⁴⁵]']`). When
- *    `preserveSpacePause` is true (used by `reviewText`), inter-syllable whitespace emits
- *    `IPA_SPACE_PAUSE_TOKEN` (`0 ms` continuous coarticulation without `phraseEnd`, matching Mandarin/English).
- *  - Explicit `/` emits `IPA_SLASH_PAUSE_MS` (`80 ms`); `,` / `|` emits `180 ms`; `.` / `·` / `‖` emits `350 ms`.
- *  - Word-internal tight `.` (e.g. `ˈfəʊ.nɪ.tɪks`) splits adjacent syllables with zero pause.
- *  - Linking arc `‿` attaches to the preceding syllable so zero-gap linking is preserved.
+ *  - IPA syllable break `.` (e.g. `ˈfəʊ.nɪ.tɪks`, `ɹi.ækt`, `ˈnɔməl.`) and whitespace inside `[...]`
+ *    split adjacent syllables with `0 ms` continuous coarticulation (`IPA_SPACE_PAUSE_MS = 0`).
+ *  - IPA linking arc `‿` attaches to the preceding syllable so zero-gap linking (`linkedToNext`) is preserved.
+ *  - extIPA `(.)` emits `80 ms` short pause (`phraseEnd: false`).
+ *  - IPA minor group `|` / extIPA `(..)` / `,` / `;` emit `180 ms` (`phraseEnd: true`).
+ *  - IPA major group `‖` / extIPA `(...)` emit `350 ms` (`phraseEnd: true`).
+ *  - extIPA timed pauses (`(0.5s)`, `(250ms)`, `(1.3 sec)`) emit exact millisecond pauses (up to `5000 ms`).
  */
 export function splitIpaSpanTokens(
   rawInner: string,
@@ -122,25 +237,42 @@ export function splitIpaSpanTokens(
     .replace(/(?<=[^\s,，、：:;；·!?。！？….\u25cc])\u25cc(?=[\p{M}ʰʱʷʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒])/gu, '');
   if (!trimmed) return out;
 
-  // Match parenthesized sandhi contours like `(˦˥˦꜓꜓)` attached to a syllable, pause punctuation
-  // (including IPA prosodic breaks `|` and `‖`), whitespace runs, or non-space phonetic runs
-  const pieces =
-    trimmed.match(
-      /(?:[^\s,，、：:;；·!?。！？…|‖]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?)|[,，、：:;；·!?。！？…|‖]+|\s+/gu,
-    ) ?? [];
+  const ipaPiecesRe = new RegExp(
+    `(?:${EXTIPA_PAUSE_SOURCE})|(?:[^\\s,，、：:;；!?。！？…|‖(（]+(?:\\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\\))?)+|[,，、：:;；!?。！？…|‖]+|\\s+|[()（）]`,
+    'gu',
+  );
+  // Match extIPA pauses first (preserving internal spaces like `(1.3 sec)`), then phonetic runs with
+  // optional parenthesized sandhi contours like `(˦˥˦꜓꜓)`, pause punctuation (`|` and `‖`), or whitespace.
+  const pieces = trimmed.match(ipaPiecesRe) ?? [];
 
   let pendingSpace = false;
   let pendingPrefix = '';
 
-  for (let piece of pieces) {
+  const attachLiaisonToPrev = () => {
+    const prev = out.at(-1);
+    if (prev && startsIpa(prev) && !prev.endsWith('‿]') && !prev.endsWith('‿］')) {
+      out[out.length - 1] = `[${prev.slice(1, -1)}‿]`;
+    }
+    pendingSpace = false;
+  };
+
+  for (const piece of pieces) {
     if (/^\s+$/u.test(piece)) {
       if (preserveSpacePause) pendingSpace = true;
       continue;
     }
-    if (pauseMark.test(piece)) {
+    if (/^[.·]+$/u.test(piece)) {
+      // Standalone `.` / `·` inside `[...]` is strictly an IPA syllable break (0 ms), never a 350 ms pause.
+      continue;
+    }
+    if (parseExtIpaPause(piece) !== null || pauseMark.test(piece)) {
       pendingSpace = false;
       pendingPrefix = '';
       out.push(piece);
+      continue;
+    }
+    if (piece === '‿') {
+      attachLiaisonToPrev();
       continue;
     }
     if (LEADING_IPA_SUPRA_RE.test(piece)) {
@@ -160,20 +292,10 @@ export function splitIpaSpanTokens(
       pendingSpace = false;
       continue;
     }
-    // Trailing sentence period(s), e.g. `lei³¹.` or standalone `.`
-    let trailingSentenceDot = '';
-    const trailMatch = /^(.*?)(\.+)$/u.exec(piece);
-    if (trailMatch && trailMatch[1]) {
-      piece = trailMatch[1];
-      trailingSentenceDot = trailMatch[2];
-    } else if (/^\.+$/u.test(piece)) {
-      pendingSpace = false;
-      pendingPrefix = '';
-      out.push('.');
-      continue;
-    }
 
-    if (pendingSpace) {
+    if (piece.startsWith('‿')) {
+      attachLiaisonToPrev();
+    } else if (pendingSpace) {
       const prev = out.at(-1);
       if (prev && startsIpa(prev) && !prev.endsWith('‿]') && !prev.endsWith('‿］')) {
         out.push(IPA_SPACE_PAUSE_TOKEN);
@@ -193,9 +315,9 @@ export function splitIpaSpanTokens(
     }
 
     for (const wordChunk of mergedLiaison) {
-      // Split on explicit syllable dot `.` inside IPA word (e.g. `nɔ˞.məl`, zero pause),
+      // Split on explicit IPA syllable break `.` or middle dot `·` inside `[...]` (0 ms),
       // then split adjacent tone-marked syllables (e.g. `kʰɛ˥ɕin˥tɕjəʊ˦˩xaʊ˨˩`, zero pause).
-      const dotSyllables = wordChunk.split('.').map((s) => s.trim()).filter(Boolean);
+      const dotSyllables = wordChunk.split(/[.·]+/u).map((s) => s.trim()).filter(Boolean);
       for (const dotSyl of dotSyllables) {
         if (LEADING_IPA_SUPRA_RE.test(dotSyl)) {
           pendingPrefix += dotSyl;
@@ -223,12 +345,49 @@ export function splitIpaSpanTokens(
         }
       }
     }
-
-    if (trailingSentenceDot) {
-      out.push(trailingSentenceDot);
-    }
   }
   return out;
+}
+
+/**
+ * Inspect a whitespace/punctuation-only chunk (such as between VoQS braces) and extract
+ * any pause directive (`pauseMark` or extIPA pause) without emitting phantom syllables.
+ */
+export function extractChunkOnlyPause(chunkText: string): ResolvedPauseDirective | null {
+  const trimmed = chunkText.trim();
+  if (!trimmed) return null;
+  let toks: string[];
+  try {
+    toks =
+      (trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('［') && trimmed.endsWith('］'))
+        ? splitIpaSpanTokens(trimmed.slice(1, -1))
+        : speechTokens(trimmed);
+  } catch {
+    toks = [trimmed];
+  }
+  let durationMs = 0;
+  let phraseEnd = false;
+  let timed = false;
+  let isQuestion = false;
+  let matched = false;
+  for (const tok of toks) {
+    const ext = parseExtIpaPause(tok);
+    if (ext) {
+      matched = true;
+      durationMs = Math.max(durationMs, ext.durationMs);
+      if (ext.phraseEnd) phraseEnd = true;
+      if (ext.timed) timed = true;
+      continue;
+    }
+    if (pauseMark.test(tok)) {
+      matched = true;
+      const pMs = longPause.test(tok) ? IPA_LONG_PAUSE_MS : IPA_MEDIUM_PAUSE_MS;
+      durationMs = Math.max(durationMs, pMs);
+      phraseEnd = true;
+      if (/[?？]/u.test(tok)) isQuestion = true;
+    }
+  }
+  return matched ? { durationMs, phraseEnd, timed, isQuestion } : null;
 }
 
 /**
@@ -244,8 +403,10 @@ export function tokens(
   options?: { preserveSpacePause?: boolean },
 ): string[] {
   const preserveSpacePause = Boolean(options?.preserveSpacePause);
-  const rawRe =
-    /【[^【】]{1,24}】|\p{Script=Han}(?:\([^()]{1,10}\)|（[^（）]{1,10}）)?|\d+|[^\s\p{Script=Han},，、：:;；!?。！？…|‖\[\]［］【】()（）/／\\"“”‘’《》「」『』〈〉]+(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\))?|\r?\n|[^\s]/gu;
+  const rawRe = new RegExp(
+    `【[^【】]{1,24}】|\\p{Script=Han}(?:\\([^()]{1,10}\\)|（[^（）]{1,10}）)?|(?:${EXTIPA_PAUSE_SOURCE})|\\d+|[^\\s\\p{Script=Han},，、：:;；!?。！？…|‖\\[\\]［］【】()（）/／\\\\"“”‘’《》「」『』〈〉]+(?:\\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\\))?|\\r?\\n|[^\\s]`,
+    'gu',
+  );
   const rawMatches: Array<{ run: string; hadSpaceBefore: boolean }> = [];
   let prevEnd = 0;
   for (const m of text.matchAll(rawRe)) {
@@ -257,6 +418,7 @@ export function tokens(
   }
 
   // Expand Han+paren runs that are NOT valid Mandarin pinyin/tone annotations back into normal tokens
+  // while preserving intact extIPA pause markers such as `好(.)世` or `好(0.5s)世`.
   const normalizedRuns: Array<{ run: string; hadSpaceBefore: boolean }> = [];
   for (const { run, hadSpaceBefore } of rawMatches) {
     const hanParen = /^(\p{Script=Han})(?:\(([^()]{1,10})\)|（([^（）]{1,10})）)$/u.exec(run);
@@ -267,8 +429,12 @@ export function tokens(
       } else {
         normalizedRuns.push({ run: hanParen[1], hadSpaceBefore });
         const rest = run.slice(hanParen[1].length);
-        const sub = rest.match(/\p{Script=Han}|\d+|[\uac00-\ud7a3]+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu) ?? [];
-        for (const s of sub) normalizedRuns.push({ run: s, hadSpaceBefore: false });
+        if (parseExtIpaPause(rest) !== null) {
+          normalizedRuns.push({ run: rest, hadSpaceBefore: false });
+        } else {
+          const sub = rest.match(/\p{Script=Han}|\d+|[\uac00-\ud7a3]+|[\p{Script=Latin}\p{M}]+(?:['’][\p{Script=Latin}\p{M}]+)*|[^\s]/gu) ?? [];
+          for (const s of sub) normalizedRuns.push({ run: s, hadSpaceBefore: false });
+        }
       }
     } else {
       normalizedRuns.push({ run, hadSpaceBefore });
@@ -280,7 +446,12 @@ export function tokens(
   const wordLike = normalizedRuns
     .map((entry) => entry.run)
     .filter(
-      (r) => r.length > 1 && !pauseMark.test(r) && !/^\d+$/u.test(r) && !/^\p{Script=Han}\([^()]+\)$/u.test(r),
+      (r) =>
+        r.length > 1 &&
+        !pauseMark.test(r) &&
+        parseExtIpaPause(r) === null &&
+        !/^\d+$/u.test(r) &&
+        !/^\p{Script=Han}\([^()]+\)$/u.test(r),
     );
   const ipaRatio =
     wordLike.length > 0
@@ -305,7 +476,8 @@ export function tokens(
       /^\p{Script=Han}\([^()]+\)$/u.test(run) ||
       /^[\uac00-\ud7a3]+$/u.test(run) ||
       /^\d+$/u.test(run) ||
-      pauseMark.test(run)
+      pauseMark.test(run) ||
+      parseExtIpaPause(run) !== null
     ) {
       out.push(run);
       continue;

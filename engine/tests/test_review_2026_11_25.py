@@ -153,19 +153,11 @@ class Review20261125Tests(unittest.TestCase):
         self.assertEqual([s["tone_id"] for s in syls], [5, 5])
         self.assertEqual([p["ipa"] for p in phs], ["t", "ə", "m", "ə"])
 
-    def test_s9_s10_tract2area_spec_and_export_cli_flags(self) -> None:
+    def test_s9_tract2area_spec(self) -> None:
         status = LOCAL_MODEL_MANAGER.list_status()
         area = next(item for item in status["models"] if item["name"] == "Tract2Area-Proxy")
         self.assertIn("6 维", area["role"])
         self.assertNotIn("65 截面", area["role"])
-
-        proc = subprocess.run(
-            [sys.executable, "-B", str(REPO_ROOT / "scripts" / "export_onnx_models.py"), "--help"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        self.assertIn("--mode {benchmark,finalize}", proc.stdout)
 
 
 if __name__ == "__main__":

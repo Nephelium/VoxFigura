@@ -11,8 +11,10 @@ import {
   SAMPLE_RATE_HZ,
   assertInRange,
   assertValidF0Hz,
+  checkRange,
   fail,
   ok,
+  outOfRange,
   type Clip,
   type CoreErrorDetail,
   type F0PinPoint,
@@ -102,7 +104,7 @@ function unescapePointer(seg: string): string {
 }
 
 function parsePointer(path: string): string[] {
-  if (path === '' || path === '/') return [];
+  if (path === '') return [];
   if (!path.startsWith('/')) throw new Error(`Invalid JSON Pointer: ${path}`);
   return path.slice(1).split('/').map(unescapePointer);
 }
@@ -113,6 +115,27 @@ function assertSafePatchKey(key: string): void {
   if (FORBIDDEN_PATCH_KEYS.has(key)) {
     throw new Error(`Forbidden JSON Patch key: ${key}`);
   }
+}
+
+function assertSafeId(field: string, id: unknown): Result<string> {
+  if (typeof id !== 'string' || !id.trim() || FORBIDDEN_PATCH_KEYS.has(id)) {
+    return fail({ code: 'validation_error', field, value: id, hint: `非法的对象标识符 ${String(id)}` });
+  }
+  return ok(id);
+}
+
+function assertNumberInRange(
+  field: string,
+  value: unknown,
+  min: number,
+  max: number,
+  unit: string,
+  hint?: string,
+): Result<number> {
+  if (typeof value !== 'number') {
+    return outOfRange(field, value as number, min, max, unit, hint);
+  }
+  return assertInRange(field, value, min, max, unit, hint);
 }
 
 function parseArrayIndex(raw: string, length: number, allowEnd: boolean = false): number {
@@ -198,8 +221,8 @@ export function diffJsonPatch(
     Array.isArray(before) !== Array.isArray(after)
   ) {
     return {
-      patch: [{ op: 'replace', path: basePath || '/', value: cloneJson(after) }],
-      inverse: [{ op: 'replace', path: basePath || '/', value: cloneJson(before) }],
+      patch: [{ op: 'replace', path: basePath, value: cloneJson(after) }],
+      inverse: [{ op: 'replace', path: basePath, value: cloneJson(before) }],
     };
   }
 
@@ -434,28 +457,28 @@ export function applySemanticCommand(
 
     case 'artic.set_stop_timing': {
       const sylId = String(args.syllable ?? args.syllable_id ?? '');
-      const segIdx = Number(args.seg ?? args.seg_index ?? 0);
+      const rawSeg = args.seg ?? args.seg_index ?? 0;
+      const segIdx = typeof rawSeg === 'number' && Number.isInteger(rawSeg) ? rawSeg : -1;
       const owner = findSyllableOwner(next, sylId);
       if (!owner) {
         return fail({ code: 'not_found', field: 'syllable', value: sylId, hint: `未找到音节 ${sylId}` });
       }
       const seg = owner.syllable.segments[segIdx];
       if (!seg) {
-        return fail({ code: 'not_found', field: 'seg', value: segIdx, hint: `未找到音段 ${segIdx}` });
+        return fail({ code: 'not_found', field: 'seg', value: rawSeg, hint: `未找到音段 ${String(rawSeg)}` });
       }
-      const closure = Number(args.closure_ms ?? seg.stop_timing?.closure_ms ?? 50);
-      const release = Number(args.release_ms ?? seg.stop_timing?.release_ms ?? 8);
-      const aspiration = Number(args.aspiration_ms ?? seg.stop_timing?.aspiration_ms ?? 0);
-      const vot = Number(args.vot_ms ?? seg.stop_timing?.vot_ms ?? release + aspiration);
-
-      const cChk = assertInRange('closure_ms', closure, STOP_RIGID_FLOOR.closure_ms, 2999, 'ms');
+      const cChk = assertNumberInRange('closure_ms', args.closure_ms ?? seg.stop_timing?.closure_ms ?? 50, STOP_RIGID_FLOOR.closure_ms, 2999, 'ms');
       if (!cChk.ok) return cChk;
-      const rChk = assertInRange('release_ms', release, STOP_RIGID_FLOOR.release_ms, 50, 'ms');
+      const rChk = assertNumberInRange('release_ms', args.release_ms ?? seg.stop_timing?.release_ms ?? 8, STOP_RIGID_FLOOR.release_ms, 50, 'ms');
       if (!rChk.ok) return rChk;
-      const aChk = assertInRange('aspiration_ms', aspiration, 0, 1000, 'ms');
+      const aChk = assertNumberInRange('aspiration_ms', args.aspiration_ms ?? seg.stop_timing?.aspiration_ms ?? 0, 0, 1000, 'ms');
       if (!aChk.ok) return aChk;
-      const vChk = assertInRange('vot_ms', vot, -closure, release + aspiration, 'ms');
+      const closure = cChk.value;
+      const release = rChk.value;
+      const aspiration = aChk.value;
+      const vChk = assertNumberInRange('vot_ms', args.vot_ms ?? seg.stop_timing?.vot_ms ?? (release + aspiration), -closure, release + aspiration, 'ms');
       if (!vChk.ok) return vChk;
+      const vot = vChk.value;
 
       seg.stop_timing = {
         closure_ms: closure,
@@ -481,10 +504,22 @@ export function applySemanticCommand(
       if (!Array.isArray(targets) || targets.length === 0) {
         return fail({ code: 'validation_error', field: 'targets', hint: 'targets 数组不能为空' });
       }
+      const dirtyAudio: DirtyRanges['audio'] = [];
+      let minF = Number.MAX_SAFE_INTEGER;
+      let maxF = 0;
       for (const item of targets) {
         const owner = findSyllableOwner(next, item.syllable_id);
         if (!owner) {
           return fail({ code: 'not_found', field: 'syllable_id', value: item.syllable_id, hint: `未找到音节 ${item.syllable_id}` });
+        }
+        if (item.m_st_per_s !== undefined && (typeof item.m_st_per_s !== 'number' || !Number.isFinite(item.m_st_per_s))) {
+          return fail({
+            code: 'out_of_range',
+            field: 'm_st_per_s',
+            value: item.m_st_per_s,
+            allowed: { min: -Number.MAX_VALUE, max: Number.MAX_VALUE, unit: 'st/s' },
+            hint: '斜率 m_st_per_s 须为有限数字',
+          });
         }
         const voice = next.voices[owner.clip.voice_id ?? next.voice_order[0]];
         const fRef = voice?.f0_ref_hz ?? 125;
@@ -494,16 +529,33 @@ export function applySemanticCommand(
           if (!hzChk.ok) return hzChk;
           bEndSt = 12 * Math.log2(item.note_hz / fRef);
         } else {
+          if (typeof bEndSt !== 'number' || !Number.isFinite(bEndSt)) {
+            return fail({ code: 'out_of_range', field: 'b_end_st', value: bEndSt, hint: 'b_end_st 须为有限数字' });
+          }
           const effHz = fRef * Math.pow(2, bEndSt / 12);
           const hzChk = assertValidF0Hz('b_end_st', effHz);
           if (!hzChk.ok) return hzChk;
         }
-        const lam = item.lambda_per_s ?? 60;
-        const lamChk = assertInRange('lambda_per_s', lam, 1, 120, '1/s');
+        const lamChk = assertNumberInRange('lambda_per_s', item.lambda_per_s ?? 60, 1, 120, '1/s');
         if (!lamChk.ok) return lamChk;
+        const lam = lamChk.value;
 
         const src = item.source ?? 'user';
         const spanIdx = item.span_index ?? 0;
+        if (
+          typeof spanIdx !== 'number' ||
+          !Number.isInteger(spanIdx) ||
+          spanIdx < 0 ||
+          spanIdx > owner.syllable.targets.length
+        ) {
+          return fail({
+            code: 'out_of_range',
+            field: 'span_index',
+            value: item.span_index,
+            allowed: { min: 0, max: owner.syllable.targets.length, unit: 'index' },
+            hint: `span_index (${String(spanIdx)}) 须为连续的非负整数 [0, ${owner.syllable.targets.length}]`,
+          });
+        }
         if (!owner.syllable.targets[spanIdx]) {
           owner.syllable.targets[spanIdx] = {
             id: `qta_${owner.syllable.id}_${spanIdx}`,
@@ -522,8 +574,17 @@ export function applySemanticCommand(
           rule: 'command_bus',
         };
         owner.syllable.targets[spanIdx].candidates[src] = cand;
-        dirty = dirtyFromSpan(owner.clip.id, owner.syllable.start_smp, owner.syllable.end_smp, fps);
+        const spanDirty = dirtyFromSpan(owner.clip.id, owner.syllable.start_smp, owner.syllable.end_smp, fps);
+        dirtyAudio.push(...spanDirty.audio);
+        if (spanDirty.video[1] >= spanDirty.video[0]) {
+          minF = Math.min(minF, spanDirty.video[0]);
+          maxF = Math.max(maxF, spanDirty.video[1]);
+        }
       }
+      dirty = {
+        audio: dirtyAudio,
+        video: minF <= maxF ? [minF, maxF] : [0, 0],
+      };
       break;
     }
 
@@ -547,21 +608,30 @@ export function applySemanticCommand(
           const r = assertValidF0Hz('points.f0_hz', pt.f0_hz);
           if (!r.ok) return r;
         }
-        const transMs = Number(args.transition_ms ?? 30);
-        const exitMs = Number(args.exit_fit_ms ?? 35);
-        const transChk = assertInRange('transition_ms', transMs, 0, 5000, 'ms');
+        const transChk = assertNumberInRange('transition_ms', args.transition_ms ?? 30, 0, 5000, 'ms');
         if (!transChk.ok) return transChk;
-        const exitChk = assertInRange('exit_fit_ms', exitMs, 0, 5000, 'ms');
+        const exitChk = assertNumberInRange('exit_fit_ms', args.exit_fit_ms ?? 35, 0, 5000, 'ms');
         if (!exitChk.ok) return exitChk;
-        next.f0_pins = next.f0_pins ?? [];
         const sorted = [...points].sort((a, b) => a.t_smp - b.t_smp);
+        const pinStartSmp = sorted[0].t_smp;
+        const pinEndSmp = sorted[sorted.length - 1].t_smp;
+        if (pinEndSmp <= pinStartSmp) {
+          return fail({
+            code: 'out_of_range',
+            field: 'points',
+            value: pinEndSmp,
+            allowed: { min: pinStartSmp + 1, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
+            hint: '钉住曲线终点采样必须大于起点采样 (start_smp < end_smp)',
+          });
+        }
+        next.f0_pins = next.f0_pins ?? [];
         next.f0_pins.push({
           id: String(args.id ?? `pin_${next.revision + 1}`),
-          start_smp: sorted[0].t_smp,
-          end_smp: sorted[sorted.length - 1].t_smp,
+          start_smp: pinStartSmp,
+          end_smp: pinEndSmp,
           points: sorted,
-          transition_ms: transMs,
-          exit_fit_ms: exitMs,
+          transition_ms: transChk.value,
+          exit_fit_ms: exitChk.value,
           snap_entry: Boolean(args.snap_entry),
         });
       } else {
@@ -580,14 +650,13 @@ export function applySemanticCommand(
           const rs = assertInRange('points.st', pt.st, -24, 24, 'st');
           if (!rs.ok) return rs;
         }
-        const featherMs = Number(args.feather_ms ?? 30);
-        const fChk = assertInRange('feather_ms', featherMs, 0, 5000, 'ms');
+        const fChk = assertNumberInRange('feather_ms', args.feather_ms ?? 30, 0, 5000, 'ms');
         if (!fChk.ok) return fChk;
         owner.syllable.overrides.f0_resid.push({
           id: String(args.id ?? `res_${next.revision + 1}`),
           span_id: owner.syllable.id,
           points: cloneJson(points),
-          feather_ms: featherMs,
+          feather_ms: fChk.value,
         });
         dirty = dirtyFromSpan(owner.clip.id, owner.syllable.start_smp, owner.syllable.end_smp, fps);
       }
@@ -607,12 +676,19 @@ export function applySemanticCommand(
         ...(rawCfg.min_hold_ms !== undefined ? { min_hold_ms: rawCfg.min_hold_ms } : {}),
       };
       if (cfg.rate_hz !== undefined) {
-        const r = assertInRange('rate_hz', cfg.rate_hz, 1, 15, 'Hz');
+        const r = assertNumberInRange('rate_hz', cfg.rate_hz, 1, 15, 'Hz');
         if (!r.ok) return r;
       }
       if (cfg.depth_cents !== undefined) {
-        const r = assertInRange('depth_cents', cfg.depth_cents, 0, 200, 'cents');
+        const r = assertNumberInRange('depth_cents', cfg.depth_cents, 0, 200, 'cents');
         if (!r.ok) return r;
+      }
+      for (const timingField of ['delay_ms', 'fade_in_ms', 'fade_out_ms', 'min_hold_ms'] as const) {
+        const val = cfg[timingField];
+        if (val !== undefined) {
+          const r = checkRange(val, { min: 0, unit: 'ms' }, timingField);
+          if (!r.ok) return r;
+        }
       }
       if (sylId) {
         const owner = findSyllableOwner(next, sylId);
@@ -636,9 +712,6 @@ export function applySemanticCommand(
     case 'voice.set_glottis': {
       const sylId = String(args.syllable_id ?? args.syllable ?? '');
       const preset = String(args.preset ?? 'modal');
-      const blend = Number(args.blend ?? 1.0);
-      const u0 = Number(args.u0 ?? 0.0);
-      const u1 = Number(args.u1 ?? 1.0);
       if (!isPhonationRegime(preset)) {
         return fail({
           code: 'validation_error',
@@ -648,12 +721,24 @@ export function applySemanticCommand(
           hint: `无效的发声类型预设 ${preset}`,
         });
       }
-      const bChk = assertInRange('blend', blend, 0, 1, 'ratio');
+      const bChk = assertNumberInRange('blend', args.blend ?? 1.0, 0, 1, 'ratio');
       if (!bChk.ok) return bChk;
-      const u0Chk = assertInRange('u0', u0, 0, 1, 'norm');
+      const u0Chk = assertNumberInRange('u0', args.u0 ?? 0.0, 0, 1, 'norm');
       if (!u0Chk.ok) return u0Chk;
-      const u1Chk = assertInRange('u1', u1, 0, 1, 'norm');
+      const u1Chk = assertNumberInRange('u1', args.u1 ?? 1.0, 0, 1, 'norm');
       if (!u1Chk.ok) return u1Chk;
+      const blend = bChk.value;
+      const u0 = u0Chk.value;
+      const u1 = u1Chk.value;
+      if (u0 > u1) {
+        return fail({
+          code: 'out_of_range',
+          field: 'u1',
+          value: u1,
+          allowed: { min: u0, max: 1, unit: 'norm' },
+          hint: `glottis 区间终点 u1 (${u1}) 不能小于起点 u0 (${u0})`,
+        });
+      }
 
       const owner = findSyllableOwner(next, sylId);
       if (!owner) {
@@ -711,9 +796,8 @@ export function applySemanticCommand(
       const nextOrder: string[] = [];
       const nextMap: Record<string, PhonationAnchor> = {};
       for (const anc of anchors) {
-        if (typeof anc.id !== 'string' || !anc.id.trim()) {
-          return fail({ code: 'validation_error', field: 'anchors.id', value: anc.id, hint: '发声类型锚点 id 不能为空' });
-        }
+        const idChk = assertSafeId('anchors.id', anc.id);
+        if (!idChk.ok) return idChk;
         if (Object.hasOwn(nextMap, anc.id)) {
           return fail({ code: 'validation_error', field: 'anchors.id', value: anc.id, hint: `发声类型锚点 id 重复: ${anc.id}` });
         }
@@ -792,12 +876,12 @@ export function applySemanticCommand(
       const owner = findSyllableOwner(next, sylId);
       if (!owner) return fail({ code: 'not_found', field: 'syllable_id', value: sylId, hint: `未找到音节 ${sylId}` });
       if (args.lead_ms !== undefined && args.lead_ms !== null) {
-        const r = assertInRange('lead_ms', Number(args.lead_ms), 0, 400, 'ms');
+        const r = assertNumberInRange('lead_ms', args.lead_ms, 0, 400, 'ms');
         if (!r.ok) return r;
         owner.syllable.anchor.lead_ms = r.value;
       }
       if (args.bias_ms !== undefined) {
-        const r = assertInRange('bias_ms', Number(args.bias_ms), -120, 120, 'ms');
+        const r = assertNumberInRange('bias_ms', args.bias_ms, -120, 120, 'ms');
         if (!r.ok) return r;
         owner.syllable.anchor.bias_ms = r.value;
       }
@@ -806,7 +890,10 @@ export function applySemanticCommand(
     }
 
     case 'score.apply': {
-      const clipId = String(args.clip_id ?? `cl_${next.revision + 1}`);
+      const rawClipId = args.clip_id ?? `cl_${next.revision + 1}`;
+      const idChk = assertSafeId('clip_id', rawClipId);
+      if (!idChk.ok) return idChk;
+      const clipId = idChk.value;
       const clip = args.clip as Clip | undefined;
       if (!clip || typeof clip !== 'object') {
         return fail({ code: 'validation_error', field: 'clip', hint: 'score.apply 需要有效 clip 数据' });
@@ -825,6 +912,8 @@ export function applySemanticCommand(
       const clip = next.clips[clipId];
       if (action === 'insert' && args.value) {
         const newClip = cloneJson(args.value as Clip);
+        const idChk = assertSafeId('value.id', newClip?.id);
+        if (!idChk.ok) return idChk;
         next.clips[newClip.id] = newClip;
         if (!next.clip_order.includes(newClip.id)) next.clip_order.push(newClip.id);
         dirty = dirtyFromSpan(newClip.id, newClip.start_smp, newClip.end_smp, fps);
@@ -834,16 +923,17 @@ export function applySemanticCommand(
         return fail({ code: 'not_found', field: 'clip_id', value: clipId, hint: `未找到片段 ${clipId}` });
       }
       if (action === 'move') {
-        const toSmp = Number(args.to_smp ?? args.at_smp ?? clip.start_smp);
-        if (!Number.isInteger(toSmp) || toSmp < 0 || toSmp > SAMPLE_RATE_HZ * 600) {
+        const rawTo = args.to_smp ?? args.at_smp ?? clip.start_smp;
+        if (typeof rawTo !== 'number' || !Number.isInteger(rawTo) || rawTo < 0 || rawTo > SAMPLE_RATE_HZ * 600) {
           return fail({
             code: 'out_of_range',
             field: 'to_smp',
-            value: toSmp,
+            value: rawTo,
             allowed: { min: 0, max: SAMPLE_RATE_HZ * 600, unit: 'smp' },
             hint: '移动目标位置 to_smp 须为 [0, 600 s] 范围内的整数采样点',
           });
         }
+        const toSmp = rawTo;
         const delta = toSmp - clip.start_smp;
         clip.start_smp += delta;
         clip.end_smp += delta;
@@ -862,26 +952,28 @@ export function applySemanticCommand(
         }
         dirty = dirtyFromSpan(clipId, Math.min(clip.start_smp, clip.start_smp - delta), Math.max(clip.end_smp, clip.end_smp - delta), fps);
       } else if (action === 'trim') {
-        const newStart = args.start_smp !== undefined ? Number(args.start_smp) : clip.start_smp;
-        const newEnd = args.end_smp !== undefined ? Number(args.end_smp) : clip.end_smp;
-        if (!Number.isInteger(newStart) || newStart < 0) {
+        const rawStart = args.start_smp !== undefined ? args.start_smp : clip.start_smp;
+        const rawEnd = args.end_smp !== undefined ? args.end_smp : clip.end_smp;
+        if (typeof rawStart !== 'number' || !Number.isInteger(rawStart) || rawStart < 0) {
           return fail({
             code: 'out_of_range',
             field: 'start_smp',
-            value: newStart,
+            value: rawStart,
             allowed: { min: 0, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
             hint: '裁剪起点 start_smp 须为非负整数采样点',
           });
         }
-        if (!Number.isInteger(newEnd) || newEnd <= newStart) {
+        if (typeof rawEnd !== 'number' || !Number.isInteger(rawEnd) || rawEnd <= rawStart) {
           return fail({
             code: 'out_of_range',
             field: 'end_smp',
-            value: newEnd,
-            allowed: { min: newStart + 1, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
+            value: rawEnd,
+            allowed: { min: rawStart + 1, max: Number.MAX_SAFE_INTEGER, unit: 'smp' },
             hint: '裁剪终点 end_smp 须为大于 start_smp 的整数采样点',
           });
         }
+        const newStart = rawStart;
+        const newEnd = rawEnd;
         clip.start_smp = newStart;
         clip.end_smp = newEnd;
         dirty = dirtyFromSpan(clipId, newStart, newEnd, fps);
@@ -906,9 +998,11 @@ export function applySemanticCommand(
 
     case 'visual.add_layer': {
       const layer = args.layer as VisualLayer | undefined;
-      if (!layer || !layer.id) {
+      if (!layer || typeof layer !== 'object') {
         return fail({ code: 'validation_error', field: 'layer', hint: '缺少有效图层定义' });
       }
+      const idChk = assertSafeId('layer.id', layer.id);
+      if (!idChk.ok) return idChk;
       next.layers[layer.id] = cloneJson(layer);
       if (!next.layer_order.includes(layer.id)) next.layer_order.push(layer.id);
       break;
@@ -1071,10 +1165,11 @@ export class CommandBus {
     let minF = Number.MAX_SAFE_INTEGER;
     let maxF = 0;
 
-    for (const cmd of commands) {
+    for (let i = 0; i < commands.length; i++) {
+      const cmd = commands[i];
       const stepCmd: CommandInput = {
         ...cmd,
-        base_revision: cmd.base_revision !== undefined && cmd === commands[0] ? cmd.base_revision : working.revision,
+        base_revision: i === 0 && cmd.base_revision !== undefined ? cmd.base_revision : working.revision,
       };
       const stepRes = applySemanticCommand(working, stepCmd);
       if (!stepRes.ok) return stepRes;

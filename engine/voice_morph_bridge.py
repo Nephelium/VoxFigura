@@ -139,6 +139,7 @@ class VoiceMorphBridge:
         self.voqs_profiles = None
         self.clips: OrderedDict[str, AnalyzedClip] = OrderedDict()
         self.lock = Lock()
+        self._preset_lock = Lock()
         self._preset_store = None
         self._m33_preset_store: Optional[M33CustomPresetStore] = None
 
@@ -147,30 +148,36 @@ class VoiceMorphBridge:
         return is_m33_voice_morph_available()
 
     def _get_preset_store(self):
-        if self._preset_store is None:
-            ensure_pure_numpy_imports()
-            from m27_voice_morph.presets import CustomPresetStore
+        with self._preset_lock:
+            if self._preset_store is None:
+                ensure_pure_numpy_imports()
+                from m27_voice_morph.presets import CustomPresetStore
 
-            work = Path(__file__).resolve().parents[1] / ".cache" / "voice-morph"
-            work.mkdir(parents=True, exist_ok=True)
-            self._preset_store = CustomPresetStore(work / "presets.json")
-        return self._preset_store
+                work = Path(__file__).resolve().parents[1] / ".cache" / "voice-morph"
+                work.mkdir(parents=True, exist_ok=True)
+                self._preset_store = CustomPresetStore(work / "presets.json")
+            return self._preset_store
 
     def _get_m33_preset_store(self) -> M33CustomPresetStore:
-        if self._m33_preset_store is None:
-            work = Path(__file__).resolve().parents[1] / ".cache" / "voice-morph"
-            work.mkdir(parents=True, exist_ok=True)
-            self._m33_preset_store = M33CustomPresetStore(
-                work / "presets_m33.json",
-                legacy_path=work / "presets.json",
-            )
-        return self._m33_preset_store
+        with self._preset_lock:
+            if self._m33_preset_store is None:
+                work = Path(__file__).resolve().parents[1] / ".cache" / "voice-morph"
+                work.mkdir(parents=True, exist_ok=True)
+                self._m33_preset_store = M33CustomPresetStore(
+                    work / "presets_m33.json",
+                    legacy_path=work / "presets.json",
+                )
+            return self._m33_preset_store
 
     def _presets(self, *, prefer_m33: Optional[bool] = None):
         use_m33 = self._use_m33() if prefer_m33 is None else prefer_m33
         if use_m33:
-            return self._get_m33_preset_store().load_all()
-        return self._get_preset_store().load_all()
+            store = self._get_m33_preset_store()
+            with self._preset_lock:
+                return store.load_all()
+        store = self._get_preset_store()
+        with self._preset_lock:
+            return store.load_all()
 
     @staticmethod
     def _public_preset(preset):
@@ -219,53 +226,52 @@ class VoiceMorphBridge:
         return np.ascontiguousarray(audio[: n_frames * ofr.HOP_SAMPLES_16K], dtype=np.float32)
 
     def metadata(self):
-        with self.lock:
-            ensure_pure_numpy_imports()
-            if self._use_m33():
-                paths = resolve_m33_model_paths()
-                phys_label = SYNTHESIZERS_M33["physical"] if paths["native_dll"] is not None else SYNTHESIZERS["physical"]
-                synthesizers = [
-                    {"id": "neural", "label": SYNTHESIZERS_M33["neural"]},
-                    {"id": "physical", "label": phys_label},
-                ]
-                presets = self._presets(prefer_m33=True)
-                return {
-                    "ok": True,
-                    "engine_mode": "m33",
-                    "source_dim": 14,
-                    "source_specs": [dict(s) for s in M33_SOURCE14_SPECS],
-                    "presets": [self._public_preset(p) for p in presets.values()],
-                    "groups": [
-                        {key: g.get(key) for key in ("id", "label", "desc", "recommended_delta", "coupling_note", "is_speaker", "is_timing", "requires_alignment")}
-                        for g in M33_ORGAN_GROUPS.values()
-                    ],
-                    "model_source": "m33_bundle",
-                    "synthesizers": synthesizers,
-                    "cuda_available": ort_cuda_available(),
-                }
-
-            from m27_voice_morph.presets import ORGAN_GROUPS
-
-            for model_name in ("Vox2Tract-Lite", "Vox2Spk-Lite"):
-                if not LOCAL_MODEL_MANAGER.active_path(model_name).is_file():
-                    raise FileNotFoundError(f"项目模型包缺少 {model_name} 权重")
-            synthesizers = [{"id": "physical", "label": SYNTHESIZERS["physical"]}]
-            if LOCAL_MODEL_MANAGER.is_enabled("Tract2Vox-Lite") and LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite").is_file():
-                synthesizers.insert(0, {"id": "neural", "label": SYNTHESIZERS["neural"]})
-            presets = self._presets(prefer_m33=False)
+        ensure_pure_numpy_imports()
+        if self._use_m33():
+            paths = resolve_m33_model_paths()
+            phys_label = SYNTHESIZERS_M33["physical"] if paths["native_dll"] is not None else SYNTHESIZERS["physical"]
+            synthesizers = [
+                {"id": "neural", "label": SYNTHESIZERS_M33["neural"]},
+                {"id": "physical", "label": phys_label},
+            ]
+            presets = self._presets(prefer_m33=True)
             return {
                 "ok": True,
-                "engine_mode": "m27",
-                "source_dim": 9,
+                "engine_mode": "m33",
+                "source_dim": 14,
+                "source_specs": [dict(s) for s in M33_SOURCE14_SPECS],
                 "presets": [self._public_preset(p) for p in presets.values()],
                 "groups": [
                     {key: g.get(key) for key in ("id", "label", "desc", "recommended_delta", "coupling_note", "is_speaker", "is_timing", "requires_alignment")}
-                    for g in ORGAN_GROUPS.values()
+                    for g in M33_ORGAN_GROUPS.values()
                 ],
-                "model_source": "project_bundle",
+                "model_source": "m33_bundle",
                 "synthesizers": synthesizers,
                 "cuda_available": ort_cuda_available(),
             }
+
+        from m27_voice_morph.presets import ORGAN_GROUPS
+
+        for model_name in ("Vox2Tract-Lite", "Vox2Spk-Lite"):
+            if not LOCAL_MODEL_MANAGER.active_path(model_name).is_file():
+                raise FileNotFoundError(f"项目模型包缺少 {model_name} 权重")
+        synthesizers = [{"id": "physical", "label": SYNTHESIZERS["physical"]}]
+        if LOCAL_MODEL_MANAGER.is_enabled("Tract2Vox-Lite") and LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite").is_file():
+            synthesizers.insert(0, {"id": "neural", "label": SYNTHESIZERS["neural"]})
+        presets = self._presets(prefer_m33=False)
+        return {
+            "ok": True,
+            "engine_mode": "m27",
+            "source_dim": 9,
+            "presets": [self._public_preset(p) for p in presets.values()],
+            "groups": [
+                {key: g.get(key) for key in ("id", "label", "desc", "recommended_delta", "coupling_note", "is_speaker", "is_timing", "requires_alignment")}
+                for g in ORGAN_GROUPS.values()
+            ],
+            "model_source": "project_bundle",
+            "synthesizers": synthesizers,
+            "cuda_available": ort_cuda_available(),
+        }
 
     @staticmethod
     def _m33_phys_to_legacy_m27_phys(m33_phys: np.ndarray, f0_hz: np.ndarray) -> np.ndarray:
@@ -370,10 +376,11 @@ class VoiceMorphBridge:
 
     def _clip(self, data, key) -> AnalyzedClip:
         clip_id = data.get(key)
-        if not isinstance(clip_id, str) or clip_id not in self.clips:
-            raise ValueError("录音分析已失效，请重新分析音频。")
-        self.clips.move_to_end(clip_id)
-        return self.clips[clip_id]
+        with self.lock:
+            if not isinstance(clip_id, str) or clip_id not in self.clips:
+                raise ValueError("录音分析已失效，请重新分析音频。")
+            self.clips.move_to_end(clip_id)
+            return self.clips[clip_id]
 
     @staticmethod
     def _knots(knots, name):
@@ -461,7 +468,8 @@ class VoiceMorphBridge:
     ) -> Tuple[bytes, int]:
         eff_dev = device if synth == "neural" else "cpu"
         key = (synth, eff_dev, str(audio_gain))
-        cached = clip.baseline_cache.get(key)
+        with self.lock:
+            cached = clip.baseline_cache.get(key)
         if cached is not None:
             return cached
         is_m33 = clip.m33_norm is not None and clip.m33_phys is not None and clip.f0_hz_m33 is not None and clip.voiced_m33 is not None
@@ -479,7 +487,8 @@ class VoiceMorphBridge:
             else:
                 wav_bytes = self.native_engine._synthesize_vtl_from_m27(clip.m27_phys, audio_gain=audio_gain)
                 rate = 48_000
-        clip.baseline_cache[key] = (wav_bytes, rate)
+        with self.lock:
+            clip.baseline_cache[key] = (wav_bytes, rate)
         return wav_bytes, rate
 
     def _validate_custom_preset_fields(self, data: Dict[str, Any], *, require_label: bool, require_source: bool) -> Dict[str, Any]:
@@ -529,17 +538,19 @@ class VoiceMorphBridge:
         device = data.get("device", "cpu")
         if device not in ("cpu", "cuda"):
             raise AnnotationControlError(validation_error("device", "请选择本地 CPU 或 CUDA GPU"))
-        with self.lock:
-            action = data.get("action")
-            if action == "analyze":
-                clip = self._analyze(data.get("wav_base64"), "待分析", device=device)
+        action = data.get("action")
+        if action == "analyze":
+            clip = self._analyze(data.get("wav_base64"), "待分析", device=device)
+            with self.lock:
                 self.clips[clip.clip_id] = clip
                 if len(self.clips) > MAX_ANALYZED_CLIPS:
                     self.clips.popitem(last=False)
-                return {"ok": True, **clip.to_public_meta(), "device_effective": device}
-            if action == "save_preset":
-                fields = self._validate_custom_preset_fields(data, require_label=True, require_source=True)
-                entry = self._get_m33_preset_store().save_custom(
+            return {"ok": True, **clip.to_public_meta(), "device_effective": device}
+        if action == "save_preset":
+            fields = self._validate_custom_preset_fields(data, require_label=True, require_source=True)
+            store = self._get_m33_preset_store()
+            with self._preset_lock:
+                entry = store.save_custom(
                     uuid4().hex,
                     label=fields["label"],
                     source14_phys_pa=fields["source14_phys_pa"],
@@ -550,15 +561,17 @@ class VoiceMorphBridge:
                     is_voiceless_target=fields.get("is_voiceless_target", False),
                     source_origin="custom_manual",
                 )
-                return {"ok": True, "preset": self._public_preset(entry)}
-            if action == "update_preset":
-                preset_id = data.get("preset_id")
-                if not isinstance(preset_id, str) or not preset_id.strip():
-                    raise ValueError("请指定要修改的自定义发声预设")
-                fields = self._validate_custom_preset_fields(data, require_label=False, require_source=False)
-                if not fields:
-                    raise ValueError("请提供至少一项要修改的预设名称或参数")
-                entry = self._get_m33_preset_store().update_custom(
+            return {"ok": True, "preset": self._public_preset(entry)}
+        if action == "update_preset":
+            preset_id = data.get("preset_id")
+            if not isinstance(preset_id, str) or not preset_id.strip():
+                raise ValueError("请指定要修改的自定义发声预设")
+            fields = self._validate_custom_preset_fields(data, require_label=False, require_source=False)
+            if not fields:
+                raise ValueError("请提供至少一项要修改的预设名称或参数")
+            store = self._get_m33_preset_store()
+            with self._preset_lock:
+                entry = store.update_custom(
                     preset_id.strip(),
                     label=fields.get("label"),
                     desc=fields.get("desc"),
@@ -568,55 +581,61 @@ class VoiceMorphBridge:
                     default_f0_coupling=fields.get("default_f0_coupling"),
                     is_voiceless_target=fields.get("is_voiceless_target"),
                 )
-                return {"ok": True, "preset": self._public_preset(entry)}
-            if action == "delete_preset":
-                preset_id = data.get("preset_id")
-                if not isinstance(preset_id, str) or not preset_id.strip():
-                    raise ValueError("请指定要删除的自定义发声态预设")
-                pid = preset_id.strip()
-                deleted = self._get_m33_preset_store().delete_custom(pid) if self._use_m33() else False
+            return {"ok": True, "preset": self._public_preset(entry)}
+        if action == "delete_preset":
+            preset_id = data.get("preset_id")
+            if not isinstance(preset_id, str) or not preset_id.strip():
+                raise ValueError("请指定要删除的自定义发声态预设")
+            pid = preset_id.strip()
+            use_m33 = self._use_m33()
+            m33_store = self._get_m33_preset_store() if use_m33 else None
+            legacy_store = self._get_preset_store()
+            with self._preset_lock:
+                deleted = m33_store.delete_custom(pid) if m33_store is not None else False
                 if not deleted:
-                    deleted = self._get_preset_store().delete_custom(pid)
-                if not deleted:
-                    raise ValueError("仅可删除已保存的自定义发声态预设")
-                return {"ok": True, "deleted_id": pid}
-            if action not in ("extract_preset", "render_preset", "render_dual", "render_baseline"):
-                raise ValueError("请选择发声调音台操作")
+                    deleted = legacy_store.delete_custom(pid)
+            if not deleted:
+                raise ValueError("仅可删除已保存的自定义发声态预设")
+            return {"ok": True, "deleted_id": pid}
+        if action not in ("extract_preset", "render_preset", "render_dual", "render_baseline"):
+            raise ValueError("请选择发声调音台操作")
 
-            clip = self._clip(data, "clip_id")
-            if action == "render_baseline":
-                synth = data.get("synth", "neural")
-                if synth not in ("neural", "physical"):
-                    raise ValueError("合成音源无效")
-                gain = data.get("audio_gain", "peak")
-                wav_bytes, rate = self._synthesize_baseline_cached(clip, synth, device, gain)
-                is_m33 = clip.m33_norm is not None
-                labels = SYNTHESIZERS_M33 if is_m33 else SYNTHESIZERS
-                return {
-                    "ok": True,
-                    "baseline_audio_base64": b64encode(wav_bytes).decode("ascii"),
-                    "baseline_rate_hz": rate,
-                    "label": labels[synth],
-                    "device_effective": device if synth == "neural" else "cpu",
-                }
-            if action == "extract_preset":
-                label = data.get("label")
-                if not isinstance(label, str) or not 1 <= len(label.strip()) <= 40:
-                    raise ValueError("请填写 1–40 字的预设名称")
-                voiced = clip.voiced_gate > 0.5
-                speech = clip.speech_gate > 0.5
-                active_mask = voiced if np.any(voiced) else speech
-                if not np.any(active_mask):
-                    raise ValueError("未找到可提取发声态的有效语音帧")
-                if clip.m33_phys is not None and clip.f0_hz_m33 is not None:
-                    extracted = extract_m33_source14_from_phys(
-                        clip.m33_phys,
-                        clip.f0_hz_m33,
-                        voiced_mask=voiced if np.any(voiced) else None,
-                        speech_mask=speech if np.any(speech) else None,
-                        center_fraction=0.4,
-                    )
-                    entry = self._get_m33_preset_store().save_custom(
+        clip = self._clip(data, "clip_id")
+        if action == "render_baseline":
+            synth = data.get("synth", "neural")
+            if synth not in ("neural", "physical"):
+                raise ValueError("合成音源无效")
+            gain = data.get("audio_gain", "peak")
+            wav_bytes, rate = self._synthesize_baseline_cached(clip, synth, device, gain)
+            is_m33 = clip.m33_norm is not None
+            labels = SYNTHESIZERS_M33 if is_m33 else SYNTHESIZERS
+            return {
+                "ok": True,
+                "baseline_audio_base64": b64encode(wav_bytes).decode("ascii"),
+                "baseline_rate_hz": rate,
+                "label": labels[synth],
+                "device_effective": device if synth == "neural" else "cpu",
+            }
+        if action == "extract_preset":
+            label = data.get("label")
+            if not isinstance(label, str) or not 1 <= len(label.strip()) <= 40:
+                raise ValueError("请填写 1–40 字的预设名称")
+            voiced = clip.voiced_gate > 0.5
+            speech = clip.speech_gate > 0.5
+            active_mask = voiced if np.any(voiced) else speech
+            if not np.any(active_mask):
+                raise ValueError("未找到可提取发声态的有效语音帧")
+            if clip.m33_phys is not None and clip.f0_hz_m33 is not None:
+                extracted = extract_m33_source14_from_phys(
+                    clip.m33_phys,
+                    clip.f0_hz_m33,
+                    voiced_mask=voiced if np.any(voiced) else None,
+                    speech_mask=speech if np.any(speech) else None,
+                    center_fraction=0.4,
+                )
+                store = self._get_m33_preset_store()
+                with self._preset_lock:
+                    entry = store.save_custom(
                         uuid4().hex,
                         label=label.strip(),
                         source14_phys_pa=extracted["source14_phys_pa"],
@@ -625,32 +644,37 @@ class VoiceMorphBridge:
                         is_voiceless_target=extracted["is_voiceless_target"],
                         source_origin="custom_extracted",
                     )
-                    return {"ok": True, "preset": self._public_preset(entry)}
-
-                ensure_pure_numpy_imports()
-                from m27_voice_morph.presets import extract_phonation_preset_from_m27_phys
-
-                extracted = extract_phonation_preset_from_m27_phys(
-                    clip.m27_phys,
-                    voiced_mask=active_mask,
-                    center_fraction=0.4,
-                )
-                extracted.pop("frames_used")
-                entry = self._get_preset_store().save_custom(uuid4().hex, label=label.strip(), **extracted)
                 return {"ok": True, "preset": self._public_preset(entry)}
 
             ensure_pure_numpy_imports()
-            from m27_voice_morph.curves import F0ShiftOutOfRange
+            from m27_voice_morph.presets import extract_phonation_preset_from_m27_phys
 
-            try:
-                if clip.m33_norm is not None and clip.m33_phys is not None and clip.f0_hz_m33 is not None and clip.voiced_m33 is not None:
-                    return self._render_mixer_m33(data, action, clip, device)
-                return self._render_mixer(data, action, clip, device)
-            except F0ShiftOutOfRange as error:
-                err = validate_scalar_range("f0_hz", error.hz, 40, 600, "Hz", tol=0)
-                if err:
-                    err["error"]["hint"] = f"f0_hz ({error.hz:.1f} Hz) 超出 VTL 物理声门原生范围 [40, 600] Hz；请切换神经合成或调整移调"
+            extracted = extract_phonation_preset_from_m27_phys(
+                clip.m27_phys,
+                voiced_mask=active_mask,
+                center_fraction=0.4,
+            )
+            extracted.pop("frames_used")
+            store = self._get_preset_store()
+            with self._preset_lock:
+                entry = store.save_custom(uuid4().hex, label=label.strip(), **extracted)
+            return {"ok": True, "preset": self._public_preset(entry)}
+
+        ensure_pure_numpy_imports()
+        from m27_voice_morph.curves import F0ShiftOutOfRange
+
+        try:
+            if clip.m33_norm is not None and clip.m33_phys is not None and clip.f0_hz_m33 is not None and clip.voiced_m33 is not None:
+                return self._render_mixer_m33(data, action, clip, device)
+            return self._render_mixer(data, action, clip, device)
+        except F0ShiftOutOfRange as error:
+            err = validate_scalar_range("f0_hz", error.hz, 40, 600, "Hz", tol=0)
+            if err is not None:
+                err["error"]["hint"] = f"f0_hz ({error.hz:.1f} Hz) 超出 VTL 物理声门原生范围 [40, 600] Hz；请切换神经合成或调整移调"
                 raise AnnotationControlError(err) from error
+            raise AnnotationControlError(
+                validation_error("f0_hz", f"f0_hz ({error.hz}) 超出 VTL 物理声门原生范围 [40, 600] Hz；请切换神经合成或调整移调")
+            ) from error
 
     def _render_mixer_m33(self, data: Dict[str, Any], action: str, clip: AnalyzedClip, device: str) -> Dict[str, Any]:
         from m27_voice_morph.morpher import DIPLOPHONIA_MODES, mix_diplophonia_audio
@@ -1097,10 +1121,12 @@ class VoiceMorphBridge:
         ensure_pure_numpy_imports()
         from m27_voice_morph.morpher import denormalize_m27_norm, normalize_m27_phys
 
-        if self.voqs_profiles is None:
-            manifest = Path(__file__).resolve().parents[1] / "src" / "data" / "voqs-recordings.json"
-            self.voqs_profiles = json.loads(manifest.read_text(encoding="utf-8"))
-        for profile in self.voqs_profiles:
+        with self._preset_lock:
+            if self.voqs_profiles is None:
+                manifest = Path(__file__).resolve().parents[1] / "src" / "data" / "voqs-recordings.json"
+                self.voqs_profiles = json.loads(manifest.read_text(encoding="utf-8"))
+            profiles = self.voqs_profiles
+        for profile in profiles:
             for take in profile["takes"]:
                 if take["id"] != take_id:
                     continue
@@ -1115,187 +1141,197 @@ class VoiceMorphBridge:
         raise ValueError("请选择已有的 VoQS 参考实录")
 
     def render(self, data):
-        with self.lock:
-            ensure_pure_numpy_imports()
-            from m27_voice_morph.alignment import align_m27_anchors, align_m27_dtw
-            from m27_voice_morph.morpher import DualMorphConfig, apply_dual_speaker_morph
+        ensure_pure_numpy_imports()
+        from m27_voice_morph.alignment import align_m27_anchors, align_m27_dtw
+        from m27_voice_morph.morpher import DualMorphConfig, apply_dual_speaker_morph
 
-            curves = data.get("curves", {})
-            if not isinstance(curves, dict) or set(curves) - GROUPS:
-                raise ValueError("存在不支持的声音属性")
-            for group, knots in curves.items():
-                if not isinstance(knots, list) or len(knots) > 50 or any(
-                    not isinstance(k, dict) or not all(type(k.get(key)) in (float, int) and 0 <= k[key] <= 1 for key in ("t", "v"))
-                    for k in knots
-                ):
-                    raise ValueError(f"{group} 曲线的时间和权重须在 0–100%")
-            rhythm = bool(data.get("rhythm"))
-            if not rhythm and not any(k["v"] > 0 for knots in curves.values() for k in knots):
-                raise ValueError("请至少启用一项迁移")
-            target_payload = data.get("target")
-            source_payload = data.get("source")
-            a, emb_a, voiced_a, clip_a = self._operand(target_payload, "目标")
-            voqs = data.get("voqs_source_id")
-            clip_b = None
+        if not isinstance(data, dict):
+            raise ValueError("请求须为 JSON 对象")
+        device = data.get("device", "cpu")
+        if device not in ("cpu", "cuda"):
+            raise AnnotationControlError(validation_error("device", "请选择本地 CPU 或 CUDA GPU"))
+
+        curves = data.get("curves", {})
+        if not isinstance(curves, dict) or set(curves) - GROUPS:
+            raise ValueError("存在不支持的声音属性")
+        for group, knots in curves.items():
+            if not isinstance(knots, list) or len(knots) > 50 or any(
+                not isinstance(k, dict) or not all(type(k.get(key)) in (float, int) and 0 <= k[key] <= 1 for key in ("t", "v"))
+                for k in knots
+            ):
+                raise ValueError(f"{group} 曲线的时间和权重须在 0–100%")
+        rhythm = bool(data.get("rhythm"))
+        if not rhythm and not any(k["v"] > 0 for knots in curves.values() for k in knots):
+            raise ValueError("请至少启用一项迁移")
+        target_payload = data.get("target")
+        source_payload = data.get("source")
+        a, emb_a, voiced_a, clip_a = self._operand(target_payload, "目标")
+        voqs = data.get("voqs_source_id")
+        clip_b = None
+        if voqs:
+            if rhythm or set(curves) - {"glottis", "f0_pr"}:
+                raise ValueError("VoQS 来源支持声门和基频气压两项属性")
+            b, emb_b, voiced_b = self._voqs_source(voqs, a), emb_a, voiced_a
+        else:
+            b, emb_b, voiced_b, clip_b = self._operand(source_payload, "来源")
+        if any(k["v"] > 0 for k in curves.get("speaker", [])) and (emb_a is None or emb_b is None):
+            raise ValueError("音色过渡需要来源和目标的参考音频。轨迹可迁移节奏、声道和声门。")
+        anchors = [{"t_a": 0, "t_b": 0}] if voqs else data.get("anchors") or []
+        if not isinstance(anchors, list) or len(anchors) > 300:
+            raise ValueError("对齐锚点过多或格式不正确")
+        if any(not isinstance(k, dict) or not all(type(k.get(key)) in (float, int) and np.isfinite(k[key]) and k[key] >= 0 for key in ("t_a", "t_b")) for k in anchors):
+            raise ValueError("对齐锚点时间无效")
+        if any(right["t_a"] <= left["t_a"] or right["t_b"] <= left["t_b"] for left, right in zip(anchors, anchors[1:])):
+            raise ValueError("对齐锚点须分别在两条轨迹上递增")
+
+        has_explicit_rows = (
+            (isinstance(target_payload, dict) and target_payload.get("rows_pa") is not None)
+            or (isinstance(source_payload, dict) and source_payload.get("rows_pa") is not None)
+        )
+
+        # Native 33D M33 24 kHz path when target (and non-VoQS source) carry native M33 inversions without manual rows_pa overrides
+        can_use_m33_transfer = (
+            not has_explicit_rows
+            and self._use_m33()
+            and clip_a is not None
+            and clip_a.m33_norm is not None
+            and clip_a.m33_phys is not None
+            and clip_a.f0_hz_m33 is not None
+            and clip_a.voiced_m33 is not None
+            and clip_a.spk_emb_v3 is not None
+            and (
+                bool(voqs)
+                or (
+                    clip_b is not None
+                    and clip_b.m33_norm is not None
+                    and clip_b.f0_hz_m33 is not None
+                    and clip_b.voiced_m33 is not None
+                    and clip_b.spk_emb_v3 is not None
+                )
+            )
+        )
+        if can_use_m33_transfer:
+            from m33_onnx_runtime import m27_dpa_to_m33_phys, normalize_m33
+            from m33_voice_morph import _interp_trajectory_by_map
+
+            if error := self.native_engine._validate_requested_device(device):
+                raise AnnotationControlError(error)
+
+            assert clip_a is not None and clip_a.m33_norm is not None and clip_a.m33_phys is not None
+            assert clip_a.f0_hz_m33 is not None and clip_a.voiced_m33 is not None and clip_a.spk_emb_v3 is not None
+            a_m33_norm = clip_a.m33_norm
+            f0_a_m33 = clip_a.f0_hz_m33
+            v_a_m33 = clip_a.voiced_m33
             if voqs:
-                if rhythm or set(curves) - {"glottis", "f0_pr"}:
-                    raise ValueError("VoQS 来源支持声门和基频气压两项属性")
-                b, emb_b, voiced_b = self._voqs_source(voqs, a), emb_a, voiced_a
+                from m27_voice_morph.morpher import denormalize_m27_norm
+
+                b_m27_dpa = denormalize_m27_norm(b)
+                voqs_m33_phys, voqs_f0, voqs_v = m27_dpa_to_m33_phys(b_m27_dpa)
+                b_m33_phys = clip_a.m33_phys.copy()
+                b_m33_phys[:, 20:33] = voqs_m33_phys[: len(b_m33_phys), 20:33]
+                b_m33_norm = normalize_m33(b_m33_phys)
+                f0_b_m33 = voqs_f0[: len(b_m33_phys)]
+                v_b_m33 = voqs_v[: len(b_m33_phys)]
+                spk_b_v3 = clip_a.spk_emb_v3
             else:
-                b, emb_b, voiced_b, clip_b = self._operand(source_payload, "来源")
-            if any(k["v"] > 0 for k in curves.get("speaker", [])) and (emb_a is None or emb_b is None):
-                raise ValueError("音色过渡需要来源和目标的参考音频。轨迹可迁移节奏、声道和声门。")
-            anchors = [{"t_a": 0, "t_b": 0}] if voqs else data.get("anchors") or []
-            if not isinstance(anchors, list) or len(anchors) > 300:
-                raise ValueError("对齐锚点过多或格式不正确")
-            if any(not isinstance(k, dict) or not all(type(k.get(key)) in (float, int) and np.isfinite(k[key]) and k[key] >= 0 for key in ("t_a", "t_b")) for k in anchors):
-                raise ValueError("对齐锚点时间无效")
-            if any(right["t_a"] <= left["t_a"] or right["t_b"] <= left["t_b"] for left, right in zip(anchors, anchors[1:])):
-                raise ValueError("对齐锚点须分别在两条轨迹上递增")
+                assert clip_b is not None and clip_b.m33_norm is not None and clip_b.f0_hz_m33 is not None
+                assert clip_b.voiced_m33 is not None and clip_b.spk_emb_v3 is not None
+                b_m33_norm = clip_b.m33_norm
+                f0_b_m33 = clip_b.f0_hz_m33
+                v_b_m33 = clip_b.voiced_m33
+                spk_b_v3 = clip_b.spk_emb_v3
 
-            has_explicit_rows = (
-                (isinstance(target_payload, dict) and target_payload.get("rows_pa") is not None)
-                or (isinstance(source_payload, dict) and source_payload.get("rows_pa") is not None)
-            )
-
-            # Native 33D M33 24 kHz path when target (and non-VoQS source) carry native M33 inversions without manual rows_pa overrides
-            can_use_m33_transfer = (
-                not has_explicit_rows
-                and self._use_m33()
-                and clip_a is not None
-                and clip_a.m33_norm is not None
-                and clip_a.m33_phys is not None
-                and clip_a.f0_hz_m33 is not None
-                and clip_a.voiced_m33 is not None
-                and clip_a.spk_emb_v3 is not None
-                and (
-                    bool(voqs)
-                    or (
-                        clip_b is not None
-                        and clip_b.m33_norm is not None
-                        and clip_b.f0_hz_m33 is not None
-                        and clip_b.voiced_m33 is not None
-                        and clip_b.spk_emb_v3 is not None
-                    )
-                )
-            )
-            if can_use_m33_transfer:
-                from m33_onnx_runtime import m27_dpa_to_m33_phys, normalize_m33
-                from m33_voice_morph import _interp_trajectory_by_map
-
-                assert clip_a is not None and clip_a.m33_norm is not None and clip_a.m33_phys is not None
-                assert clip_a.f0_hz_m33 is not None and clip_a.voiced_m33 is not None and clip_a.spk_emb_v3 is not None
-                a_m33_norm = clip_a.m33_norm
-                f0_a_m33 = clip_a.f0_hz_m33
-                v_a_m33 = clip_a.voiced_m33
-                if voqs:
-                    from m27_voice_morph.morpher import denormalize_m27_norm
-
-                    b_m27_dpa = denormalize_m27_norm(b)
-                    voqs_m33_phys, voqs_f0, voqs_v = m27_dpa_to_m33_phys(b_m27_dpa)
-                    b_m33_phys = clip_a.m33_phys.copy()
-                    b_m33_phys[:, 20:33] = voqs_m33_phys[: len(b_m33_phys), 20:33]
-                    b_m33_norm = normalize_m33(b_m33_phys)
-                    f0_b_m33 = voqs_f0[: len(b_m33_phys)]
-                    v_b_m33 = voqs_v[: len(b_m33_phys)]
-                    spk_b_v3 = clip_a.spk_emb_v3
-                else:
-                    assert clip_b is not None and clip_b.m33_norm is not None and clip_b.f0_hz_m33 is not None
-                    assert clip_b.voiced_m33 is not None and clip_b.spk_emb_v3 is not None
-                    b_m33_norm = clip_b.m33_norm
-                    f0_b_m33 = clip_b.f0_hz_m33
-                    v_b_m33 = clip_b.voiced_m33
-                    spk_b_v3 = clip_b.spk_emb_v3
-
-                target_map_m33 = np.arange(len(a_m33_norm), dtype=np.float64)
-                if rhythm:
-                    swapped = [{"t_a": k["t_b"], "t_b": k["t_a"]} for k in anchors]
-                    if swapped:
-                        _, target_map_m33, _ = align_m27_anchors(b_m33_norm[:, :17], a_m33_norm[:, :17], swapped)
-                    else:
-                        _, target_map_m33, _ = align_m27_dtw(b_m33_norm[:, :17], a_m33_norm[:, :17])
-                    orig_len = len(a_m33_norm)
-                    a_m33_norm = _interp_trajectory_by_map(a_m33_norm, target_map_m33)
-                    f0_a_m33 = np.interp(target_map_m33, np.arange(orig_len, dtype=np.float64), f0_a_m33.astype(np.float64)).astype(np.float32)
-                    v_a_m33 = np.interp(target_map_m33, np.arange(orig_len, dtype=np.float64), v_a_m33.astype(np.float64)).astype(np.float32)
-
-                m33_out = apply_m33_dual_speaker_morph(
-                    a_m33_norm,
-                    f0_a_m33,
-                    v_a_m33,
-                    b_m33_norm,
-                    f0_b_m33,
-                    v_b_m33,
-                    spk_emb_a=clip_a.spk_emb_v3,
-                    spk_emb_b=spk_b_v3,
-                    group_curves=curves,
-                    delta_groups=[],
-                    anchors_sec=[{"t_a": 0, "t_b": 0}] if rhythm else anchors,
-                    enable_voicing_gate=bool(data.get("voicing_gate", True)),
-                )
-                spk_w = m33_out["applied_curves"].get("speaker")
-                transfer_gain = data.get("audio_gain", "peak")
-                wav, rate = self._synthesize_m33_neural_onnx(
-                    m33_out["m33_norm"],
-                    m33_out["f0_hz"],
-                    m33_out["voiced"],
-                    clip_a.spk_emb_v3,
-                    "cpu",
-                    spk_emb_b=spk_b_v3 if spk_w is not None else None,
-                    spk_mix_curve_50hz=spk_w,
-                )
-                wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
-                m27_phys_out = self._m33_phys_to_legacy_m27_phys(m33_out["m33_phys"], m33_out["f0_hz"])
-                m27_phys_out[:, 18] /= 10.0
-                return {
-                    "ok": True,
-                    "audio_base64": b64encode(wav_bytes).decode("ascii"),
-                    "rate_hz": rate,
-                    "label": SYNTHESIZERS_M33["neural"],
-                    "rows_pa": m27_phys_out.round(4).tolist(),
-                    "m33_50hz_phys": m33_out["m33_phys"].round(4).tolist(),
-                    "m33_f0_hz": m33_out["f0_hz"].round(3).tolist(),
-                    "m33_voiced": m33_out["voiced"].round(4).tolist(),
-                    "target_frame_map": target_map_m33.round(4).tolist(),
-                    "align_mode": "voqs" if voqs else "textgrid" if anchors else "dtw",
-                    "applied_curves": {group: samples.tolist() for group, samples in m33_out["applied_curves"].items()},
-                }
-
-            mode = "anchors" if anchors else "dtw"
-            target_map = np.arange(len(a))
+            target_map_m33 = np.arange(len(a_m33_norm), dtype=np.float64)
             if rhythm:
                 swapped = [{"t_a": k["t_b"], "t_b": k["t_a"]} for k in anchors]
                 if swapped:
-                    a, target_map, _ = align_m27_anchors(b, a, swapped)
+                    _, target_map_m33, _ = align_m27_anchors(b_m33_norm[:, :17], a_m33_norm[:, :17], swapped)
                 else:
-                    a, target_map, _ = align_m27_dtw(b, a)
-                if voiced_a is not None:
-                    voiced_a = np.interp(target_map, np.arange(len(voiced_a)), voiced_a)
-            config = DualMorphConfig(
-                align_mode="anchors" if rhythm else mode,
+                    _, target_map_m33, _ = align_m27_dtw(b_m33_norm[:, :17], a_m33_norm[:, :17])
+                orig_len = len(a_m33_norm)
+                a_m33_norm = _interp_trajectory_by_map(a_m33_norm, target_map_m33)
+                f0_a_m33 = np.interp(target_map_m33, np.arange(orig_len, dtype=np.float64), f0_a_m33.astype(np.float64)).astype(np.float32)
+                v_a_m33 = np.interp(target_map_m33, np.arange(orig_len, dtype=np.float64), v_a_m33.astype(np.float64)).astype(np.float32)
+
+            m33_out = apply_m33_dual_speaker_morph(
+                a_m33_norm,
+                f0_a_m33,
+                v_a_m33,
+                b_m33_norm,
+                f0_b_m33,
+                v_b_m33,
+                spk_emb_a=clip_a.spk_emb_v3,
+                spk_emb_b=spk_b_v3,
+                group_curves=curves,
+                delta_groups=[],
                 anchors_sec=[{"t_a": 0, "t_b": 0}] if rhythm else anchors,
-                group_curves=curves, delta_groups=[],
                 enable_voicing_gate=bool(data.get("voicing_gate", True)),
             )
-            output = apply_dual_speaker_morph(
-                a, b, config, spk_emb_a=emb_a, spk_emb_b=emb_b, f0_voiced_a=voiced_a, f0_voiced_b=voiced_b,
+            spk_w = m33_out["applied_curves"].get("speaker")
+            transfer_gain = data.get("audio_gain", "peak")
+            wav, rate = self._synthesize_m33_neural_onnx(
+                m33_out["m33_norm"],
+                m33_out["f0_hz"],
+                m33_out["voiced"],
+                clip_a.spk_emb_v3,
+                device,
+                spk_emb_b=spk_b_v3 if spk_w is not None else None,
+                spk_mix_curve_50hz=spk_w,
             )
-            physical = output["m27_phys"].copy()
-            if emb_a is not None:
-                transfer_gain = data.get("audio_gain", "peak")
-                wav, rate = self._synthesize_neural_onnx(output["m27_norm"], output["spk_seq"], "cpu")
-                label = "Tract2Vox-Lite ONNX"
-                wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
-            else:
-                wav_bytes = self.native_engine._synthesize_vtl_from_m27(physical, audio_gain=data.get("audio_gain", "peak"))
-                rate, label = 48_000, "VTL 2.4 物理声道 (48 kHz)"
-            physical[:, 18] /= 10
+            wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
+            m27_phys_out = self._m33_phys_to_legacy_m27_phys(m33_out["m33_phys"], m33_out["f0_hz"])
+            m27_phys_out[:, 18] /= 10.0
             return {
                 "ok": True,
                 "audio_base64": b64encode(wav_bytes).decode("ascii"),
-                "rate_hz": rate, "label": label,
-                "rows_pa": physical.round(4).tolist(),
-                "target_frame_map": target_map.round(4).tolist(),
+                "rate_hz": rate,
+                "label": SYNTHESIZERS_M33["neural"],
+                "rows_pa": m27_phys_out.round(4).tolist(),
+                "m33_50hz_phys": m33_out["m33_phys"].round(4).tolist(),
+                "m33_f0_hz": m33_out["f0_hz"].round(3).tolist(),
+                "m33_voiced": m33_out["voiced"].round(4).tolist(),
+                "target_frame_map": target_map_m33.round(4).tolist(),
                 "align_mode": "voqs" if voqs else "textgrid" if anchors else "dtw",
-                "applied_curves": {group: samples.tolist() for group, samples in output["applied_curves"].items()},
+                "applied_curves": {group: samples.tolist() for group, samples in m33_out["applied_curves"].items()},
             }
+
+        mode = "anchors" if anchors else "dtw"
+        target_map = np.arange(len(a))
+        if rhythm:
+            swapped = [{"t_a": k["t_b"], "t_b": k["t_a"]} for k in anchors]
+            if swapped:
+                a, target_map, _ = align_m27_anchors(b, a, swapped)
+            else:
+                a, target_map, _ = align_m27_dtw(b, a)
+            if voiced_a is not None:
+                voiced_a = np.interp(target_map, np.arange(len(voiced_a)), voiced_a)
+        config = DualMorphConfig(
+            align_mode="anchors" if rhythm else mode,
+            anchors_sec=[{"t_a": 0, "t_b": 0}] if rhythm else anchors,
+            group_curves=curves, delta_groups=[],
+            enable_voicing_gate=bool(data.get("voicing_gate", True)),
+        )
+        output = apply_dual_speaker_morph(
+            a, b, config, spk_emb_a=emb_a, spk_emb_b=emb_b, f0_voiced_a=voiced_a, f0_voiced_b=voiced_b,
+        )
+        physical = output["m27_phys"].copy()
+        if emb_a is not None:
+            if error := self.native_engine._validate_requested_device(device):
+                raise AnnotationControlError(error)
+            transfer_gain = data.get("audio_gain", "peak")
+            wav, rate = self._synthesize_neural_onnx(output["m27_norm"], output["spk_seq"], device)
+            label = "Tract2Vox-Lite ONNX"
+            wav_bytes = pcm_float_to_wav_bytes(self._prepare_neural_gain(wav, transfer_gain), rate)
+        else:
+            wav_bytes = self.native_engine._synthesize_vtl_from_m27(physical, audio_gain=data.get("audio_gain", "peak"))
+            rate, label = 48_000, "VTL 2.4 物理声道 (48 kHz)"
+        physical[:, 18] /= 10
+        return {
+            "ok": True,
+            "audio_base64": b64encode(wav_bytes).decode("ascii"),
+            "rate_hz": rate, "label": label,
+            "rows_pa": physical.round(4).tolist(),
+            "target_frame_map": target_map.round(4).tolist(),
+            "align_mode": "voqs" if voqs else "textgrid" if anchors else "dtw",
+            "applied_curves": {group: samples.tolist() for group, samples in output["applied_curves"].items()},
+        }

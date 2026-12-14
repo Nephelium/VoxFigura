@@ -6,8 +6,9 @@ import {
   type Syllable,
 } from '@vocalcut/core';
 import {
-  IPA_LONG_PAUSE_MS,
+  EXTIPA_TIMED_PAUSE_MAX_MS,
   IPA_SPACE_PAUSE_MS,
+  extractChunkOnlyPause,
   reviewText,
   type ReadingRow,
 } from '@vocalcut/g2p';
@@ -22,7 +23,13 @@ import {
   phoneTraits,
   poseLookupIpa,
 } from '@/data/ipa-segments';
-import { connectedRuleDurationScale, speechPhoneDurations } from '@/data/speech-timing';
+import {
+  computePhraseDeclinationSt,
+  connectedRuleDurationScale,
+  isSegmentVoicedAt,
+  resolveSyllableToneAnchors,
+  speechPhoneDurations,
+} from '@/data/speech-timing';
 import { fetchIpaReferences, findTargetInterval, ipaReferenceUrl, matchingIpaReferences } from '@/data/ipa-reference-library';
 import { findQuickIpaTake } from '@/components/research/quick-ipa';
 import { listIpaPersonalRecordings } from '@/data/ipa-personal-recordings';
@@ -119,12 +126,13 @@ function parseSourcePronunciationRows(ipa: string): ParsedSourceRow[] {
     );
     const valid = chunkRows.filter((r) => r.word.trim().length > 0);
     if (valid.length === 0) {
-      if (/[,，、：:;；.·!?。！？…|‖]/u.test(chunk.text) && scopedRows.length > 0) {
+      const chunkPause = extractChunkOnlyPause(chunk.text);
+      if (chunkPause && scopedRows.length > 0) {
         const prev = scopedRows[scopedRows.length - 1].row;
         if (!prev.linkedToNext) {
-          const pMs = /[.·!?。！？…‖]/u.test(chunk.text) ? IPA_LONG_PAUSE_MS : 180;
-          prev.pause = Math.max(prev.pause, pMs);
-          prev.phraseEnd = true;
+          prev.pause = Math.max(prev.pause, chunkPause.durationMs);
+          if (chunkPause.phraseEnd) prev.phraseEnd = true;
+          if (chunkPause.timed) prev.explicitTimedPause = true;
         }
       }
       continue;
@@ -132,7 +140,8 @@ function parseSourcePronunciationRows(ipa: string): ParsedSourceRow[] {
     const prevRow = scopedRows.at(-1)?.row;
     if (prevRow && !prevRow.linkedToNext && valid[0].leadingPause) {
       prevRow.pause = Math.max(prevRow.pause, valid[0].leadingPause);
-      prevRow.phraseEnd = true;
+      if (valid[0].leadingPausePhraseEnd) prevRow.phraseEnd = true;
+      if (valid[0].leadingPauseTimed) prevRow.explicitTimedPause = true;
     }
     for (const r of valid) {
       scopedRows.push({ row: r, voqsState: chunk.state });
@@ -144,7 +153,10 @@ function parseSourcePronunciationRows(ipa: string): ParsedSourceRow[] {
       const rawIpa = row.ipa || row.word || '';
       const supraseg = parseIpaSuprasegmentals(rawIpa, { allowAsciiDigits: true });
       const phonemes = splitIpaToPhonemes(rawIpa);
-      const gapMs = row.linkedToNext || supraseg.linkedAfter ? 0 : Math.min(350, row.pause);
+      const gapMs =
+        row.linkedToNext || supraseg.linkedAfter
+          ? 0
+          : Math.min(row.explicitTimedPause ? EXTIPA_TIMED_PAUSE_MAX_MS : 350, row.pause);
       return { row, voqsState, supraseg, phonemes, gapMs };
     })
     .filter((entry) => entry.phonemes.length > 0);
@@ -188,6 +200,29 @@ function assembleSourceClip(
   let cursorSmp = 0;
   let cumulativeStepOffsetSt = 0;
   const clampPa = (v: number) => Math.max(PRESSURE_LIMIT_PA.min, Math.min(PRESSURE_LIMIT_PA.max, Math.round(v)));
+  const prosodyCoveredRows = new Set<number>();
+  prosodyOverrides?.mixedProsodyByRun?.forEach(({ run }) => {
+    for (let i = run.startIndex; i < run.endIndex; i++) prosodyCoveredRows.add(i);
+  });
+  const declinationsSt = computePhraseDeclinationSt(
+    speechRows.map(({ row, supraseg, gapMs }, index) => {
+      const isLast = index + 1 >= speechRows.length;
+      const predictedGapMs = prosodyOverrides?.predictedPauseMsByRow?.get(index) ?? 0;
+      const effGapMs = isLast
+        ? 0
+        : row.linkedToNext || supraseg.linkedAfter
+          ? 0
+          : row.explicitTimedPause
+            ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
+            : Math.min(380, Math.max(gapMs * safeScale, predictedGapMs));
+      const hasAnyTone = Boolean(supraseg.effectiveTone || supraseg.neutralTone || supraseg.stress > 0);
+      return {
+        gapAfterMs: effGapMs,
+        phraseEnd: row.phraseEnd,
+        pinnedByProsody: prosodyCoveredRows.has(index) || !hasAnyTone,
+      };
+    }),
+  );
 
   speechRows.forEach(({ row, voqsState, supraseg, phonemes, gapMs }, index) => {
     const id = `source_${index + 1}`;
@@ -237,6 +272,7 @@ function assembleSourceClip(
           ];
 
     const nucIdx = Math.max(0, segments.findIndex((segment) => segment.role === 'nucleus'));
+    const toneAnchors = resolveSyllableToneAnchors(segments, start, end);
     syllableOrder.push(id);
     syllables[id] = {
       id,
@@ -252,8 +288,12 @@ function assembleSourceClip(
         effectiveTone: supraseg.effectiveTone,
         stress: supraseg.stress,
         stepOffsetSt: cumulativeStepOffsetSt,
+        declinationSt: declinationsSt[index] ?? 0,
         fRefHz: f0Hz,
-        voiced: segments.some((segment) => segment.voiced),
+        voiced: segments.some((segment) => isSegmentVoicedAt(segment, segment.end_smp - 1)),
+        checked: supraseg.checked,
+        neutralTone: supraseg.neutralTone,
+        voicedStartSmp: toneAnchors.voicedStartSmp,
       }),
       overrides: {
         poses: [],
@@ -270,9 +310,12 @@ function assembleSourceClip(
       cursorSmp = end;
     } else {
       const predictedGapMs = prosodyOverrides?.predictedPauseMsByRow?.get(index) ?? 0;
-      const scaledRuleGapMs = gapMs * safeScale;
       const effectiveGapMs =
-        row.linkedToNext || supraseg.linkedAfter ? 0 : Math.min(380, Math.max(scaledRuleGapMs, predictedGapMs));
+        row.linkedToNext || supraseg.linkedAfter
+          ? 0
+          : row.explicitTimedPause
+            ? Math.min(EXTIPA_TIMED_PAUSE_MAX_MS, gapMs)
+            : Math.min(380, Math.max(gapMs * safeScale, predictedGapMs));
       cursorSmp = end + msToSamples(effectiveGapMs);
     }
     if (row.phraseEnd) cumulativeStepOffsetSt = 0;
@@ -325,8 +368,9 @@ function assembleSourceClip(
 
 /**
  * Synchronous IPA clip builder sharing the exact Speech Synthesis parser & delimiter semantics:
- * - Tight `.` (`pʰa.tʰa`), space (`pʰa tʰa`), and `‿` -> 0 ms continuous syllable break (`IPA_SPACE_PAUSE_MS = 0`)
- * - Explicit `/` -> 80 ms short pause (`IPA_SLASH_PAUSE_MS`); `,` / `|` -> 180 ms minor phrase pause; trailing `.` / `·` / `‖` -> 350 ms major pause
+ * - IPA syllable break `.` (`ɹi.ækt`, `pʰa.tʰa`), space (`pʰa tʰa`), and linking `‿` -> `0 ms` continuous transition (`IPA_SPACE_PAUSE_MS = 0`)
+ * - extIPA `(.)` -> `80 ms` short pause; `|` / `(..)` / `,` -> `180 ms` minor phrase pause; `‖` / `(...)` / outside `.` -> `350 ms` major pause
+ * - extIPA timed pauses (`(0.5s)`, `(250ms)`, `(1.3 sec)`) -> exact milliseconds up to `5000 ms`
  * - Contiguous tone-marked IPA (`kʰɛ˥ɕin˥`) -> automatic 0 ms syllable split
  * - `{VoQS}` scopes -> phonation anchors & larynx height overrides
  */

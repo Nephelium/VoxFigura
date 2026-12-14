@@ -8,11 +8,14 @@ import {
   SAMPLE_RATE_HZ,
   alignContinuumLandmarks,
   applyDialectSandhi,
+  applyJsonPatch,
   buildContinuum2D,
   calibrateMonosyllableTone,
+  diffJsonPatch,
   evalF0,
   evalQtaSegmentAt,
   evaluatePhonationAnchorsAt,
+  evaluatePhonationTrackDense,
   heldPhonationAt,
   exportPitchTier,
   exportSubtitles,
@@ -29,11 +32,13 @@ import {
   serializeVcProject,
   stringifyTextGrid,
   toneLevelsToQtaTargets,
+  validateProject,
   type ContinuumLandmark,
   type PhonationAnchor,
   type VcProject,
 } from '@vocalcut/core';
 import {
+  M27Adapter,
   VocalEngineTransport,
   mapComputeDeviceToTorch,
 } from '@vocalcut/model-adapters';
@@ -122,7 +127,7 @@ function makeStarterProject(): VcProject {
             id: 'sy_0002',
             text: '朵',
             ipa: ['t', 'w', 'ɔ'],
-            nucleus_index: 2,
+            nucleus_index: 1,
             start_smp: 24000,
             end_smp: 48000,
             tone_levels: '214',
@@ -805,5 +810,200 @@ describe('VocalCut Core Kernel Tests', () => {
     });
     expect(tooShort.ok).toBe(false);
     if (!tooShort.ok) expect(tooShort.error.code).toBe('rigid_floor');
+  });
+
+  it('12. Phase 4 regressions: qTA vibrato fade-out + tail boundary, retime gap/slope, and strict validation', async () => {
+    // qta.ts: vibrato fade-out ramps smoothly over [releaseMs, spanDurMs) instead of cutting off at releaseMs
+    const vibEval = evalF0({
+      total_smp: 48000,
+      step_smp: 240, // 5 ms
+      f_ref_hz: 200,
+      context: 'singing',
+      spans: [
+        {
+          id: 'sp_vib',
+          span_id: 'sy_vib',
+          start_smp: 0,
+          end_smp: 24000, // 500 ms
+          voiced: true,
+          candidates: { user: { m_st_per_s: 0, b_end_st: 5, lambda_per_s: 80, source: 'user' } },
+        },
+      ],
+      vibrato: {
+        enabled: true,
+        rate_hz: 5,
+        depth_cents: 100, // +-1 st
+        delay_ms: 100,
+        fade_in_ms: 50,
+        fade_out_ms: 100, // releaseMs = 400 ms; fades over [400, 500) ms
+        min_hold_ms: 200,
+      },
+    });
+    expect(vibEval.ok).toBe(true);
+    if (!vibEval.ok) return;
+    // At t = 450 ms (index 90): phase = 2*pi*5*0.45 = 4.5*pi -> sin = +1, outFactor = 0.5 -> +0.5 st above qta_st
+    const idx450 = 90;
+    expect(vibEval.value.f0_st[idx450] - vibEval.value.qta_st[idx450]).toBeCloseTo(0.5, 2);
+    // Tail boundary at tSmp === span.end_smp (24000 smp -> index 100) must hold state.y (5 st), not dip to fMidSt (4 st)
+    const idxTail = 100;
+    expect(vibEval.value.qta_st[idxTail]).toBeCloseTo(vibEval.value.qta_st[idxTail - 1], 1);
+    expect(vibEval.value.qta_st[idxTail]).toBeCloseTo(5, 2);
+
+    // retime.ts: inter-syllable silent gap before retimed syllable keeps preceding shift (0),
+    // and single-segment retime scales each tSpan by its own duration ratio
+    const s = 48;
+    const proj = makeStarterProject();
+    const clip = proj.clips.cl_v1;
+    // Place a 100 ms silent gap before sy_0002 (sy_0001: [0, 400ms], sy_0002: [500ms, 900ms])
+    clip.syllables.sy_0001.start_smp = 0;
+    clip.syllables.sy_0001.end_smp = 400 * s;
+    clip.syllables.sy_0001.segments = [
+      { id: 'sg_1_0', ipa: 'x', role: 'onset', start_smp: 0, end_smp: 100 * s, voiced: false, elastic: true },
+      { id: 'sg_1_1', ipa: 'aʊ', role: 'nucleus', start_smp: 100 * s, end_smp: 400 * s, voiced: true, elastic: true },
+    ];
+    clip.syllables.sy_0002.start_smp = 500 * s;
+    clip.syllables.sy_0002.end_smp = 900 * s;
+    clip.syllables.sy_0002.segments = [
+      { id: 'sg_2_0', ipa: 't', role: 'onset', start_smp: 500 * s, end_smp: 600 * s, voiced: false, elastic: false },
+      { id: 'sg_2_1', ipa: 'ɔ', role: 'nucleus', start_smp: 600 * s, end_smp: 900 * s, voiced: true, elastic: true },
+    ];
+    clip.syllables.sy_0002.targets = [
+      {
+        id: 'qta_2_a',
+        span_id: 'sy_0002#0',
+        start_smp: 500 * s,
+        end_smp: 600 * s,
+        voiced: false,
+        candidates: { user: { m_st_per_s: 10, b_end_st: 2, lambda_per_s: 60, source: 'user' } },
+      },
+      {
+        id: 'qta_2_b',
+        span_id: 'sy_0002#1',
+        start_smp: 600 * s,
+        end_smp: 900 * s,
+        voiced: true,
+        candidates: { user: { m_st_per_s: 20, b_end_st: 7, lambda_per_s: 60, source: 'user' } },
+      },
+    ];
+    clip.end_smp = 900 * s;
+
+    const gapAnchor: Record<string, PhonationAnchor> = {
+      ph_gap: { id: 'ph_gap', t_smp: 450 * s, regime: 'breathy', blend: 1 },
+      ph_after: { id: 'ph_after', t_smp: 950 * s, regime: 'modal', blend: 1 },
+    };
+    // Retime ONLY sg_2_1 (600ms..900ms -> 600ms..1200ms, i.e. 2x duration on sg_2_1 while sg_2_0 stays 1x)
+    const segRetime = retime(
+      clip,
+      { clip_id: 'cl_v1', syllable_id: 'sy_0002', segment_id: 'sg_2_1', new_end_smp: 1200 * s },
+      gapAnchor,
+    );
+    expect(segRetime.ok).toBe(true);
+    if (!segRetime.ok) return;
+    // Anchor in gap before sy_0002 must stay at 450ms (shift=0), while anchor after sy_0002 shifts +300ms
+    expect(segRetime.value.phonation_anchors.ph_gap.t_smp).toBe(450 * s);
+    expect(segRetime.value.phonation_anchors.ph_after.t_smp).toBe(1250 * s);
+    // Span #0 (over unchanged sg_2_0) keeps m_st_per_s = 10; Span #1 (over 2x sg_2_1) scales m_st_per_s = 10
+    const retTargets = segRetime.value.clip.syllables.sy_0002.targets;
+    expect(retTargets[0].candidates.user?.m_st_per_s).toBeCloseTo(10, 5);
+    expect(retTargets[1].candidates.user?.m_st_per_s).toBeCloseTo(10, 5);
+
+    // Reject negative new_start_smp & check validateProject export
+    const negRetime = retime(clip, { clip_id: 'cl_v1', syllable_id: 'sy_0001', new_start_smp: -10, new_end_smp: 400 * s });
+    expect(negRetime.ok).toBe(false);
+    expect(validateProject(makeStarterProject()).ok).toBe(true);
+    expect(parseNumberedScore('《1》', 'C3', 30, false, 1).ok).toBe(true);
+    expect(parseNumberedScore('《1》', 'C3', 260, false, 1).ok).toBe(true);
+
+    // CommandBus: type-strict numeric validation, parsePointer('/'), dirty union, sparse span_index, u0<=u1, pin span, __proto__ guard, tx i===0
+    const bus = new CommandBus(makeStarterProject());
+    expect(bus.execute({ op: 'voice.set_glottis', args: { syllable_id: 'sy_0001', preset: 'breathy', blend: '' as unknown as number } }).ok).toBe(false);
+    expect(bus.execute({ op: 'voice.set_glottis', args: { syllable_id: 'sy_0001', preset: 'breathy', u0: 0.8, u1: 0.2 } }).ok).toBe(false);
+    expect(bus.execute({ op: 'artic.set_stop_timing', args: { syllable_id: 'sy_0002', seg: 0, closure_ms: true as unknown as number } }).ok).toBe(false);
+    expect(bus.execute({ op: 'f0.set_targets', args: { targets: [{ syllable_id: 'sy_0001', span_index: 3, note_hz: 220 }] } }).ok).toBe(false);
+    expect(bus.execute({ op: 'f0.set_targets', args: { targets: [{ syllable_id: 'sy_0001', m_st_per_s: Infinity, note_hz: 220 }] } }).ok).toBe(false);
+    const unionRes = bus.execute({
+      op: 'f0.set_targets',
+      args: {
+        targets: [
+          { syllable_id: 'sy_0001', note_hz: 220 },
+          { syllable_id: 'sy_0002', note_hz: 260 },
+        ],
+      },
+    });
+    expect(unionRes.ok).toBe(true);
+    if (unionRes.ok) expect(unionRes.dirty.audio).toHaveLength(2);
+    expect(bus.execute({ op: 'f0.draw', args: { mode: 'pin', points: [{ t_smp: 100, f0_hz: 200 }, { t_smp: 100, f0_hz: 220 }] } }).ok).toBe(false);
+    expect(bus.execute({ op: 'visual.add_layer', args: { layer: { id: '__proto__', kind: 'subtitle', z_index: 1, visible: true } } }).ok).toBe(false);
+    const patchedEmptyKey = applyJsonPatch({ '': 1 }, [{ op: 'replace', path: '/', value: 2 }]);
+    expect(patchedEmptyKey['']).toBe(2);
+    const dupCmd = { op: 'f0.set_vibrato', base_revision: bus.getRevision(), args: { enabled: true } };
+    expect(bus.executeTransaction([dupCmd, dupCmd]).ok).toBe(true);
+
+    // phonation, scheduler, dialect, continuum, textgrid, model-adapters guards
+    expect(evaluatePhonationAnchorsAt([{ id: 'a', t_smp: 0, regime: 'modal', blend: 1 }], 12.5).ok).toBe(false);
+    expect(evaluatePhonationTrackDense([{ id: 'a', t_smp: 0, regime: 'modal', blend: 2 }], 480).ok).toBe(false);
+    expect(schedule({ bpm: 0, f_ref_hz: 200, syllables: [{ id: 's', text: 'a', segments: [{ id: 'g', ipa: 'a', role: 'nucleus', voiced: true, preferred_ms: 200 }] }] }).ok).toBe(false);
+    expect(schedule({ bpm: 120, leading_reserve_ms: -1, f_ref_hz: 200, syllables: [{ id: 's', text: 'a', segments: [{ id: 'g', ipa: 'a', role: 'nucleus', voiced: true, preferred_ms: 200 }] }] }).ok).toBe(false);
+    const bias0Sched = schedule({
+      bpm: 120,
+      leading_reserve_ms: 100,
+      f_ref_hz: 200,
+      syllables: [{
+        id: 's1',
+        text: '吧',
+        lead_policy: 'onset_on_beat',
+        bias_ms: 20,
+        note_beats: 1,
+        segments: [{ id: 'g1', ipa: 'p', role: 'onset', voiced: false, preferred_ms: 60 }, { id: 'g2', ipa: 'a', role: 'nucleus', voiced: true, preferred_ms: 300 }],
+      }],
+    });
+    expect(bias0Sched.ok).toBe(true);
+    if (bias0Sched.ok) expect(bias0Sched.value.syllables[0].start_smp).toBe(4800 + 20 * 48);
+
+    const badPack = { ...MANDARIN_DIALECT_PACK, categories: [{ id: 'T1', label: '阴平', levels: '55', dur_scale: Number.NaN }] };
+    expect(applyDialectSandhi(badPack, [{ text: '啊', tone_id: 'T1' }]).ok).toBe(false);
+    const wpPack = {
+      ...MANDARIN_DIALECT_PACK,
+      sandhi: [{ type: 'word_pattern' as const, head: 'T1', length: 2, out: ['55', '35'] }],
+    };
+    const wpRes = applyDialectSandhi(wpPack, [
+      { text: '甲', tone_id: 'T2' },
+      { text: '乙', tone_id: 'T1' },
+      { text: '丙', tone_id: 'T1' },
+    ]);
+    expect(wpRes.ok).toBe(true);
+    if (wpRes.ok) expect(wpRes.value[1].rewritten_by).toBeUndefined();
+
+    expect(buildContinuum2D({
+      id: 'bad_step',
+      label_a: 'a',
+      label_b: 'b',
+      landmarks_a: [{ slot_id: 'n', role: 'nucleus', ipa: 'a', manner: 'vowel', articulator: 'vowel', params: Array(19).fill(0) }],
+      landmarks_b: [{ slot_id: 'n', role: 'nucleus', ipa: 'i', manner: 'vowel', articulator: 'vowel', params: Array(19).fill(0) }],
+      steps_a: 2.5,
+      steps_b: 2,
+      dim2: { kind: 'phonation', regime_a: 'modal', regime_b: 'breathy' },
+    }).ok).toBe(false);
+
+    const sciTg = parseTextGrid('File type = "ooTextFile short"\n"TextGrid"\n1e-3\n1.5e0\n<absent>\n0\n');
+    expect(sciTg.ok).toBe(true);
+    expect(parsePitchTier('File type = "ooTextFile"\nObject class = "PitchTier"\nxmin = 0\nxmax = 1\npoints: size = 2\nnumber = 0.1\nvalue = 200\n').ok).toBe(false);
+    expect(importPtbVocalJson({ frames: [{ name: 'a', duration: -1 }] }).ok).toBe(false);
+    expect(importPtbVocalJson({ frames: [{ name: 'a', duration: 0.2, source: { pressure_pa: 2000 } }] }).ok).toBe(false);
+    expect(importPtbVocalJson({ frames: [{ name: 'a', duration: 0.2, params: [0, 1] }] }).ok).toBe(false);
+
+    const m27 = new M27Adapter({ fetchImpl: async () => new Response('not-json', { status: 500 }) });
+    const badJsonRes = await m27.align({ wav_base64: '', text: 'hi' });
+    expect(badJsonRes.ok).toBe(false);
+
+    const scalarDiff = diffJsonPatch(1, 2);
+    expect(scalarDiff.patch).toEqual([{ op: 'replace', path: '', value: 2 }]);
+    expect(applyJsonPatch(1, scalarDiff.patch)).toBe(2);
+    expect(applyJsonPatch(2, scalarDiff.inverse)).toBe(1);
+
+    const typeChangeDiff = diffJsonPatch({ a: 1 }, null);
+    expect(typeChangeDiff.patch).toEqual([{ op: 'replace', path: '', value: null }]);
+    expect(applyJsonPatch({ a: 1 }, typeChangeDiff.patch)).toBeNull();
+    expect(applyJsonPatch(null, typeChangeDiff.inverse)).toEqual({ a: 1 });
   });
 });

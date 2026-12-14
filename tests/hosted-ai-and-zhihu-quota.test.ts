@@ -1,3 +1,4 @@
+import dns from 'node:dns/promises';
 import http from 'node:http';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The Node server modules ship as untyped ESM.
@@ -244,6 +245,7 @@ describe('Hosted DeepSeek default AI & per-IP daily limits', () => {
     expect(otherIp.json?._hosted).toMatchObject({ used: 1, remaining: 9 });
 
     // 7) Exhausted IP supplying personal BYOK key succeeds immediately and bypasses server quota
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
     const byokOk = await rawHttp(port, {
       method: 'POST',
       path: '/api/ai/chat',
@@ -476,5 +478,343 @@ describe('Frontend hosted-ai fallback probe and Kanshan hosted turn integration'
       }),
     ).rejects.toSatisfy((err: unknown) => err instanceof KanshanApiError && err.code === HOSTED_AI_LIMIT_EXCEEDED);
     expect(hostedAiStatus.value.remaining).toBe(0);
+  });
+});
+
+describe('Phase 3 security regressions: turnToken limit, BYOK SSRF/OOM, Zhihu cache quota & OAuth referer', () => {
+  it('prevents turnToken infinite quota bypass after 5 continuations and enforces inflight limit on continuations', async () => {
+    process.env.DEEPSEEK_API_KEY = 'example_deepseek_server_token_001';
+    process.env.HOSTED_AI_DAILY_LIMIT = '1';
+    const { port } = await startHostedTestServer();
+
+    let holdGate = () => {};
+    let holdPromise: Promise<void> | null = null;
+
+    globalThis.fetch = (async () => {
+      if (holdPromise) await holdPromise;
+      return Response.json({
+        choices: [{
+          message: {
+            content: null,
+            tool_calls: [{ id: 'tc_loop', type: 'function', function: { name: 'get_explore_live_state', arguments: '{}' } }],
+          },
+        }],
+      });
+    }) as typeof fetch;
+
+    const ip = '203.0.113.55';
+    const initTurn = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: { 'Content-Type': 'application/json', 'X-Real-IP': ip },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'start' }] }),
+    });
+    expect(initTurn.status).toBe(200);
+    expect(initTurn.json?._hosted?.used).toBe(1);
+    const turnToken = initTurn.json?._hosted?.turnToken;
+    expect(typeof turnToken).toBe('string');
+
+    // Use up continuations 1..4: token remains valid, used remains 1
+    for (let c = 1; c <= 4; c++) {
+      const cont = await rawHttp(port, {
+        method: 'POST',
+        path: '/api/ai/chat',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Real-IP': ip,
+          'X-Hosted-Turn-Token': turnToken,
+        },
+        body: JSON.stringify({ messages: [{ role: 'user', content: `cont ${c}` }] }),
+      });
+      expect(cont.status).toBe(200);
+      expect(cont.json?._hosted?.used).toBe(1);
+      expect(cont.json?._hosted?.turnToken).toBe(turnToken);
+    }
+
+    // Continuation 5: succeeds, still used=1, but MUST NOT issue a new turnToken even when tool_calls is returned
+    const cont5 = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Real-IP': ip,
+        'X-Hosted-Turn-Token': turnToken,
+      },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'cont 5' }] }),
+    });
+    expect(cont5.status).toBe(200);
+    expect(cont5.json?._hosted?.used).toBe(1);
+    expect(cont5.json?._hosted?.turnToken).toBeUndefined();
+
+    // 6th attempt reusing old token must NOT bypass exhausted daily quota
+    const cont6 = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Real-IP': ip,
+        'X-Hosted-Turn-Token': turnToken,
+      },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'cont 6' }] }),
+    });
+    expect(cont6.status).toBe(429);
+    expect(cont6.json?.code).toBe(HOSTED_AI_LIMIT_EXCEEDED);
+
+    // Concurrency cap on continuation turns (different IP)
+    const ip2 = '203.0.113.56';
+    const t2 = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: { 'Content-Type': 'application/json', 'X-Real-IP': ip2 },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'start 2' }] }),
+    });
+    const tok2 = t2.json?._hosted?.turnToken;
+    expect(typeof tok2).toBe('string');
+
+    holdPromise = new Promise<void>((r) => { holdGate = r; });
+    const inflightReqs = [1, 2, 3].map(() =>
+      rawHttp(port, {
+        method: 'POST',
+        path: '/api/ai/chat',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Real-IP': ip2,
+          'X-Hosted-Turn-Token': tok2,
+        },
+        body: JSON.stringify({ messages: [{ role: 'user', content: 'parallel' }] }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    const busyCont = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Real-IP': ip2,
+        'X-Hosted-Turn-Token': tok2,
+      },
+      body: JSON.stringify({ messages: [{ role: 'user', content: '4th parallel' }] }),
+    });
+    expect(busyCont.status).toBe(429);
+    expect(busyCont.json?.code).toBe('HOSTED_AI_BUSY');
+    holdGate();
+    holdPromise = null;
+    await Promise.all(inflightReqs);
+  });
+
+  it('blocks BYOK non-443 ports, private DNS resolutions, enforces BYOK concurrency cap, and aborts >4 MiB upstream AI bodies', async () => {
+    const { port } = await startHostedTestServer();
+
+    // Non-443 port rejected with 400
+    const badPort = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Real-IP': '203.0.113.70',
+        'X-LLM-BYOK-Key': 'user_key',
+        'X-LLM-BYOK-Base-Url': 'https://api.openai.com:8443/v1',
+      },
+      body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] }),
+    });
+    expect(badPort.status).toBe(400);
+
+    // DNS resolving to private/reserved IPv4 or IPv6 rejected with 400
+    const lookupSpy = vi.spyOn(dns, 'lookup');
+    for (const forbiddenIp of ['127.0.0.1', '198.18.0.13', '::ffff:127.0.0.1', '64:ff9b::127.0.0.1', 'fc00::1']) {
+      lookupSpy.mockResolvedValueOnce([{ address: forbiddenIp, family: forbiddenIp.includes(':') ? 6 : 4 }] as any);
+      const res = await rawHttp(port, {
+        method: 'POST',
+        path: '/api/ai/chat',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Real-IP': '203.0.113.70',
+          'X-LLM-BYOK-Key': 'user_key',
+          'X-LLM-BYOK-Base-Url': 'https://rebind.example.com/v1',
+        },
+        body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] }),
+      });
+      expect(res.status).toBe(400);
+    }
+
+    // BYOK concurrency cap (4 inflight per IP -> 5th returns 429)
+    lookupSpy.mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    let releaseByok = () => {};
+    const byokHold = new Promise<void>((r) => { releaseByok = r; });
+    globalThis.fetch = (async () => {
+      await byokHold;
+      return Response.json({ choices: [{ message: { content: 'ok' } }] });
+    }) as typeof fetch;
+
+    const inflight = [1, 2, 3, 4].map(() =>
+      rawHttp(port, {
+        method: 'POST',
+        path: '/api/ai/chat',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Real-IP': '203.0.113.71',
+          'X-LLM-BYOK-Key': 'user_key',
+          'X-LLM-BYOK-Base-Url': 'https://api.openai.com/v1',
+        },
+        body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'hi' }] }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    const fifth = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Real-IP': '203.0.113.71',
+        'X-LLM-BYOK-Key': 'user_key',
+        'X-LLM-BYOK-Base-Url': 'https://api.openai.com/v1',
+      },
+      body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: '5th' }] }),
+    });
+    expect(fifth.status).toBe(429);
+    expect(fifth.json?.code).toBe('BYOK_AI_BUSY');
+    releaseByok();
+    await Promise.all(inflight);
+
+    // Oversized upstream AI body (> 4 MiB) is cancelled and returns 502
+    let streamCancelled = false;
+    globalThis.fetch = (async () => {
+      const stream = new ReadableStream({
+        pull(controller) {
+          controller.enqueue(new Uint8Array(1024 * 1024));
+        },
+        cancel() {
+          streamCancelled = true;
+        },
+      });
+      return new Response(stream, { status: 200, headers: { 'Content-Type': 'application/json' } });
+    }) as typeof fetch;
+
+    const oomRes = await rawHttp(port, {
+      method: 'POST',
+      path: '/api/ai/chat',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Real-IP': '203.0.113.72',
+        'X-LLM-BYOK-Key': 'user_key',
+        'X-LLM-BYOK-Base-Url': 'https://api.openai.com/v1',
+      },
+      body: JSON.stringify({ model: 'gpt-4o-mini', messages: [{ role: 'user', content: 'big' }] }),
+    });
+    expect(oomRes.status).toBe(502);
+    expect(streamCancelled).toBe(true);
+  });
+
+  it('does not consume Zhihu quota on cache hits, rejects negative offset with out_of_range, closes on 413 Zhida, and restricts GitHub Pages referer', async () => {
+    process.env.ZHIHU_ACCESS_SECRET = 'example_zhihu_server_secret_001';
+    process.env.HOSTED_ZHIHU_SEARCH_DAILY_LIMIT = '5';
+    const { port } = await startHostedTestServer();
+
+    let searchFetches = 0;
+    globalThis.fetch = (async (input: any) => {
+      const url = String(input);
+      if (url.includes('/api/v1/content/zhihu_search')) {
+        searchFetches += 1;
+        return Response.json({
+          Code: 0,
+          Data: { Items: [{ Title: '元音', Url: 'https://www.zhihu.com/question/1/answer/1', ContentText: '[a]' }] },
+        });
+      }
+      if (url.includes('/api/v1/content/hot_list')) {
+        return Response.json({
+          Code: 0,
+          Data: { Items: [{ Title: '热榜', Url: 'https://www.zhihu.com/question/1', Summary: '测试' }] },
+        });
+      }
+      if (url.includes('/api/v1/content/question_answers')) {
+        return Response.json({
+          Code: 0,
+          Data: { Items: [{ Title: '回答', Url: 'https://www.zhihu.com/question/1/answer/2', ContentText: '[i]' }] },
+        });
+      }
+      throw new Error(`Unexpected fetch: ${url}`);
+    }) as typeof fetch;
+
+    const ip = '198.51.100.88';
+    const uniqueQ = `缓存测试_${Date.now()}`;
+    const s1 = await rawHttp(port, {
+      path: `/voxfigura/app/api/zhihu/search?q=${encodeURIComponent(uniqueQ)}`,
+      headers: { 'X-Real-IP': ip },
+    });
+    expect(s1.status).toBe(200);
+    expect(s1.json?._hostedQuota?.used).toBe(1);
+
+    // Repeat same query -> cache hit, must NOT consume another quota unit
+    const s2 = await rawHttp(port, {
+      path: `/voxfigura/app/api/zhihu/search?q=${encodeURIComponent(uniqueQ)}`,
+      headers: { 'X-Real-IP': ip },
+    });
+    expect(s2.status).toBe(200);
+    expect(s2.json?.cached).toBe(true);
+    expect(s2.json?._hostedQuota?.used).toBe(1);
+    expect(searchFetches).toBe(1);
+
+    // Hot cache hit does not consume another quota unit
+    const h1 = await rawHttp(port, { path: '/voxfigura/app/api/zhihu/hot', headers: { 'X-Real-IP': ip } });
+    expect(h1.json?._hostedQuota?.used).toBe(2);
+    const h2 = await rawHttp(port, { path: '/voxfigura/app/api/zhihu/hot', headers: { 'X-Real-IP': ip } });
+    expect(h2.json?._hostedQuota?.used).toBe(2);
+
+    // Negative offset on /api/zhihu/answers returns 400 out_of_range
+    const negOffset = await rawHttp(port, {
+      path: '/voxfigura/app/api/zhihu/answers?questionUrl=https%3A%2F%2Fwww.zhihu.com%2Fquestion%2F12345&offset=-5',
+      headers: { 'X-Real-IP': ip },
+    });
+    expect(negOffset.status).toBe(400);
+    expect(negOffset.json?.error?.code).toBe('out_of_range');
+    expect(negOffset.json?.error?.allowed?.min).toBe(0);
+
+    // Answers cache hit does not consume quota
+    const a1 = await rawHttp(port, {
+      path: '/voxfigura/app/api/zhihu/answers?questionUrl=https%3A%2F%2Fwww.zhihu.com%2Fquestion%2F12345&offset=0',
+      headers: { 'X-Real-IP': ip },
+    });
+    expect(a1.json?._hostedQuota?.used).toBe(3);
+    const a2 = await rawHttp(port, {
+      path: '/voxfigura/app/api/zhihu/answers?questionUrl=https%3A%2F%2Fwww.zhihu.com%2Fquestion%2F12345&offset=0',
+      headers: { 'X-Real-IP': ip },
+    });
+    expect(a2.json?.cached).toBe(true);
+    expect(a2.json?._hostedQuota?.used).toBe(3);
+
+    // Zhida 413 sets Connection: close
+    const bigZhida = await rawHttp(port, {
+      method: 'POST',
+      path: '/voxfigura/app/api/zhihu/zhida',
+      headers: { 'Content-Type': 'application/json', 'X-Real-IP': ip },
+      body: JSON.stringify({ messages: [{ role: 'user', content: 'x'.repeat(270 * 1024) }] }),
+    });
+    expect(bigZhida.status).toBe(413);
+    expect(bigZhida.headers.connection).toBe('close');
+
+    // Hosted Zhihu OAuth login rejects arbitrary *.github.io referer, allows nephelium.github.io
+    const evilGh = await rawHttp(port, {
+      path: '/voxfigura/app/api/zhihu/oauth/login',
+      headers: {
+        Origin: '',
+        Referer: 'https://evil-attacker.github.io/phish',
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      },
+    });
+    expect(evilGh.status).toBe(403);
+
+    const officialGh = await rawHttp(port, {
+      path: '/voxfigura/app/api/zhihu/oauth/login?format=json',
+      headers: {
+        Origin: '',
+        Referer: 'https://nephelium.github.io/VoxFigura/',
+        'Sec-Fetch-Site': 'cross-site',
+        'Sec-Fetch-Mode': 'navigate',
+        'Sec-Fetch-Dest': 'document',
+      },
+    });
+    expect(officialGh.status).not.toBe(403);
   });
 });

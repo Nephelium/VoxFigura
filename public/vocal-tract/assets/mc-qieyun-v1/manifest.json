@@ -1,0 +1,200 @@
+{
+  "version": "mc-qieyun-v1",
+  "generatedAt": "2026-12-13T16:54:37.200Z",
+  "positionCount": 3893,
+  "characterCount": 22434,
+  "disambiguationWordCount": 1557,
+  "schemes": [
+    "pboc",
+    "sagart2019-oc",
+    "schuessler-oc",
+    "wangli-oc",
+    "lifangkuei-oc",
+    "zhengzhang-oc",
+    "schuessler-lhan",
+    "unt",
+    "msoeg",
+    "polyhedron",
+    "zhengzhang",
+    "panwuyun",
+    "wangli",
+    "karlgren",
+    "high-tang",
+    "mid-tang",
+    "n-song",
+    "mongol",
+    "zhongyuan",
+    "onp"
+  ],
+  "qieyunSchemes": [
+    "unt",
+    "msoeg",
+    "polyhedron",
+    "zhengzhang",
+    "panwuyun",
+    "wangli",
+    "karlgren",
+    "high-tang",
+    "mid-tang",
+    "n-song",
+    "mongol",
+    "zhongyuan",
+    "onp"
+  ],
+  "charSchemes": [
+    "pboc",
+    "sagart2019-oc",
+    "schuessler-oc",
+    "wangli-oc",
+    "lifangkuei-oc",
+    "zhengzhang-oc",
+    "schuessler-lhan"
+  ],
+  "upstream": {
+    "nk2028/tshet-uinh-data": {
+      "sha": "21585e22c8a730ca2fd175112f4d18e16d5ce578",
+      "license": "CC0-1.0",
+      "date": "2025-11-17T07:46:36Z"
+    },
+    "nk2028/tshet-uinh-examples": {
+      "sha": "5e2c9b89fdb8a130d6a806c44a6690f655921e57",
+      "license": "MIT",
+      "date": "2026-12-11T08:22:20Z"
+    },
+    "nk2028/obsolete-romanizations-examples": {
+      "sha": "cdf3891543d6cfe8e20b2784b2baf0e3be2c2bbe",
+      "license": "CC0-1.0",
+      "date": "2025-05-22T14:44:31Z"
+    },
+    "nk2028/rime-tupa": {
+      "sha": "a15ab186dffa932649a3025a34f5b0ae102900a9",
+      "license": "MIT",
+      "date": "2026-02-12T15:35:44Z"
+    },
+    "nk2028/opencc-data": {
+      "sha": "23eeba67ba899886849ebc8e13bc9a55d3a84977",
+      "license": "Apache-2.0",
+      "date": "2026-09-20T23:57:21Z"
+    },
+    "Qwert-ly/xtext": {
+      "sha": "d0ebd95b499ec33963de33ab3a34ddee340d4aba",
+      "license": "CC-BY-4.0",
+      "date": "2026-12-06T13:51:14Z",
+      "dataVersion": "26.11.21",
+      "attribution": "Nulll (PBOC / Philology-Based Old Chinese)",
+      "url": "https://github.com/Qwert-ly/xtext",
+      "queryUrl": "https://qwert-ly.github.io/xtext/",
+      "modifications": "IPA normalization (g->ɡ, ẘ->w̥, C. stripped to extra_note, final -p/-t/-k -> -p̚/-t̚/-k̚), OpenCC simplified expansion, clean-room polyphone primary-reading reordering against CC0 Guangyun classical frequency, and unique high-confidence reference Qieyun labels."
+    },
+    "yinyunxue/schuesslerhanchinese": {
+      "sha": "d6b39a89a73b06501dfcde4cd7a4cb92eed4373a",
+      "license": "CC-BY-4.0",
+      "date": "2022-04-04T08:46:42Z"
+    },
+    "lexibank/sagartst": {
+      "sha": "c6df5f38eeef9cf40dbb939e6515f8bf8cd04246",
+      "license": "CC-BY-4.0",
+      "date": "2024-07-31T00:00:00Z",
+      "doi": "10.5281/zenodo.13162889"
+    },
+    "shuowenjiezi/shuowen": {
+      "sha": "6553a350763ce4feca2c5d1cc2cad7e594dc2975",
+      "license": "Apache-2.0",
+      "date": "2025-09-05T00:21:03Z"
+    }
+  },
+  "files": {
+    "positions.tsv.gz": {
+      "bytes": 57294,
+      "sha256": "484fc16e2c40a63c7cfea33bffcfd943bf03c131188fca2fcf2e00cab9c35565"
+    },
+    "chars.tsv.gz": {
+      "bytes": 150284,
+      "sha256": "2e5aaa250439ed9eaa8f378941d16401991cdcfa0d81c367e517a8332134bb30"
+    },
+    "words.tsv.gz": {
+      "bytes": 12674,
+      "sha256": "9d9215d700e404e63f85cc42beef3a900b1369e8473825ca62a6bf7b0ee01f42"
+    },
+    "schemes/unt.tsv.gz": {
+      "bytes": 16389,
+      "sha256": "62a7c5821826c847df21ca08349453e3d003a409e051632e455ab7ab3857b3b2"
+    },
+    "schemes/msoeg.tsv.gz": {
+      "bytes": 23299,
+      "sha256": "3fb92e28dd8912f4085c21234353a7ad454e25e0202aec9a07a84b9afc50553f"
+    },
+    "schemes/polyhedron.tsv.gz": {
+      "bytes": 26388,
+      "sha256": "72aec4bc3ffe1befa2eed318e5de6c7ba1b4cf422ba7a24c05a82a1702e9f7fe"
+    },
+    "schemes/zhengzhang.tsv.gz": {
+      "bytes": 16608,
+      "sha256": "a0dc1b10dc2f65b97041d5d5c01b5cbb43663a51cd40185b132272e8947557b1"
+    },
+    "schemes/panwuyun.tsv.gz": {
+      "bytes": 15798,
+      "sha256": "bb4a5675f2e86d5a19fe896a69f1e5e7860a244113a78eb8406e0f3270e52c30"
+    },
+    "schemes/wangli.tsv.gz": {
+      "bytes": 16300,
+      "sha256": "13bb28547832cc86da3acecbe51abbe2b6c6ca1cc66bd2b536dff40a5ab89854"
+    },
+    "schemes/karlgren.tsv.gz": {
+      "bytes": 16609,
+      "sha256": "076108ff7f3e7f1f18c8f4f7090d3b6cb2f9cfded50ea56032dcefb7ecc57858"
+    },
+    "schemes/high-tang.tsv.gz": {
+      "bytes": 16683,
+      "sha256": "5bf2ad939cf2e4108318a809c6b69d7a2f34ff5dc52b04f686718eb66339c876"
+    },
+    "schemes/mid-tang.tsv.gz": {
+      "bytes": 16778,
+      "sha256": "319f1c195c18ef0cd0224685c6a2a2cf28a80f53ba9892a08a33778b32db4cbb"
+    },
+    "schemes/n-song.tsv.gz": {
+      "bytes": 16519,
+      "sha256": "e7efe5ae34b96f044341a3dd0ecd050242412668dad74c9e5ed2096df557b83b"
+    },
+    "schemes/mongol.tsv.gz": {
+      "bytes": 23691,
+      "sha256": "39ee18c615322f0ab5d1ec278060029b9d62958e2864295abcf6fc6957f52eaf"
+    },
+    "schemes/zhongyuan.tsv.gz": {
+      "bytes": 15779,
+      "sha256": "7a7bfd2bbf19a45daf9aa9bb16abf665c249d0ffdb376132f11ce66aa931b49f"
+    },
+    "schemes/onp.tsv.gz": {
+      "bytes": 21042,
+      "sha256": "5621730634772403f15bce8b14b8de68476a72d596313d5a145b71de421b2b7f"
+    },
+    "char-schemes/pboc.tsv.gz": {
+      "bytes": 138325,
+      "sha256": "cebe3301b578c1d66d424b2a3b47ea47dc114180eaafab38082a5b91786f24d3"
+    },
+    "char-schemes/schuessler-oc.tsv.gz": {
+      "bytes": 44590,
+      "sha256": "cb391b2fc8412280f3c71d2777d11b311d4e91e5b768eb477e75ad343fe2e84d"
+    },
+    "char-schemes/schuessler-lhan.tsv.gz": {
+      "bytes": 44816,
+      "sha256": "675ea1014be1ead0dcddddb83034e18aa4fbd7fb9fb0e6b10e50650a1c8fc7d7"
+    },
+    "char-schemes/sagart2019-oc.tsv.gz": {
+      "bytes": 5747,
+      "sha256": "cdd76f8b4fa4ba6cdc5c9178e0dc789aa2223e76abb557469b3ccd195c760d20"
+    },
+    "char-schemes/wangli-oc.tsv.gz": {
+      "bytes": 237238,
+      "sha256": "e34fcb169cf2823d6a9a98cf75b7e2d712056f4080849b80ab5833740efa5e66"
+    },
+    "char-schemes/lifangkuei-oc.tsv.gz": {
+      "bytes": 223623,
+      "sha256": "e8082cfbd5b7b02541e4db982c33f07105e22cc6ef83386fa8e0f615dcbb9609"
+    },
+    "char-schemes/zhengzhang-oc.tsv.gz": {
+      "bytes": 228732,
+      "sha256": "9f5bee9e65bfab8773557b528454002088d6cb94403fd54f475d29004204b27b"
+    }
+  }
+}

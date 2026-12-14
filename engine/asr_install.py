@@ -9,6 +9,7 @@ import ipaddress
 import os
 from pathlib import Path
 from shutil import disk_usage, rmtree
+import socket
 from tempfile import TemporaryDirectory
 from threading import Lock, Thread
 from time import monotonic
@@ -96,14 +97,38 @@ def _is_loopback_host(host: str) -> bool:
     return host in ("127.0.0.1", "localhost", "::1")
 
 
+def _is_blocked_ip(ip: ipaddress.IPv4Address | ipaddress.IPv6Address) -> bool:
+    if ip.is_unspecified or ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast:
+        return True
+    if isinstance(ip, ipaddress.IPv6Address) and ip.ipv4_mapped is not None:
+        return _is_blocked_ip(ip.ipv4_mapped)
+    return False
+
+
 def _is_private_or_local_ip(host: str) -> bool:
     if _is_loopback_host(host):
         return True
+    cleaned = host.strip("[]").strip()
+    if not cleaned:
+        return True
     try:
-        ip = ipaddress.ip_address(host.strip("[]"))
-        return ip.is_private or ip.is_loopback or ip.is_link_local or ip.is_reserved or ip.is_multicast
+        return _is_blocked_ip(ipaddress.ip_address(cleaned))
     except ValueError:
-        return False
+        pass
+    try:
+        infos = socket.getaddrinfo(cleaned, None, type=socket.SOCK_STREAM)
+    except OSError:
+        return True
+    if not infos:
+        return True
+    for _, _, _, _, sockaddr in infos:
+        addr = str(sockaddr[0]).split("%", 1)[0]
+        try:
+            if _is_blocked_ip(ipaddress.ip_address(addr)):
+                return True
+        except ValueError:
+            return True
+    return False
 
 
 class _SafeDownloadRedirectHandler(HTTPRedirectHandler):
@@ -287,6 +312,14 @@ class AsrInstallJob:
             result = {"state": "failed", "hint": "SenseVoice-Small 下载意外中断，请重试"}
         with self._lock:
             self._status = {"model": model, **result} if result else {}
+
+    def remove_if_idle(self, model: str, unload_cb: Callable[[], None]) -> tuple[bool, bool]:
+        """Atomically ensure no install is active before unloading and deleting model files."""
+        with self._lock:
+            if self._status.get("state") == "installing":
+                return False, False
+            unload_cb()
+            return True, remove_model(model)
 
 
 # Keep module alias accessible for tests patching cache root

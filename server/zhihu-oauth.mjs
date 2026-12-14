@@ -482,7 +482,7 @@ async function handleOAuthCallback(req, res, urlObj) {
     if (!safeStringEqual(returnedState, pending.state)) {
       return fail('STATE_MISMATCH', '登录状态校验未通过，请重新发起知乎登录。');
     }
-  } else if (process.env.ZHIHU_OAUTH_REQUIRE_STATE === '1') {
+  } else if (process.env.ZHIHU_OAUTH_ALLOW_STATELESS !== '1') {
     return fail('STATE_MISSING', '知乎回调缺少状态校验参数，请重新发起知乎登录。');
   }
 

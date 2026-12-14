@@ -6,13 +6,21 @@ function createWorkerChannel() {
   let nextId = 0;
   let worker: Worker | undefined;
 
+  function terminate(reason = '浏览器 VTL 工作线程已释放') {
+    if (worker) {
+      worker.terminate();
+      worker = undefined;
+    }
+    for (const [id, finish] of [...pending.entries()]) finish({ id, failed: reason });
+  }
+
   function prepareWorker(): Worker {
     if (worker) return worker;
     const instance = new VtlWorker();
     const reset = (failed: string) => {
       instance.terminate();
       if (worker === instance) worker = undefined;
-      for (const [id, finish] of pending) finish({ id, failed });
+      for (const [id, finish] of [...pending.entries()]) finish({ id, failed });
     };
     instance.onmessage = ({ data }: MessageEvent<BrowserVtlResponse>) => {
       if (data.fatal) reset(data.failed ?? '浏览器 VTL 加载失败');
@@ -24,7 +32,7 @@ function createWorkerChannel() {
     return instance;
   }
 
-  return (
+  const request = (
     method: BrowserVtlRequest['method'],
     body: object,
     signal?: AbortSignal,
@@ -48,6 +56,8 @@ function createWorkerChannel() {
       }
     });
   };
+
+  return { request, terminate };
 }
 
 const render = createWorkerChannel();
@@ -60,5 +70,10 @@ export function requestBrowserVtl(
 ): Promise<BrowserVtlResponse> {
   // The live synthesizer keeps a tube and oscillator state between pulls.
   // Geometry, batch and full-render operations have their own native session.
-  return (method === 'live-pull' ? live : render)(method, body, signal);
+  return (method === 'live-pull' ? live : render).request(method, body, signal);
+}
+
+export function terminateBrowserVtl(): void {
+  render.terminate();
+  live.terminate();
 }

@@ -2952,7 +2952,7 @@ const effectiveCutRangeSmp = computed<{ startSmp: number; endSmp: number; source
 function triggerCutSelectedRange(): void {
   const target = effectiveCutRangeSmp.value;
   if (!target) {
-    store.pushToast('请在波形轨拖拽框选区间，或先选中需要剪切的静音段/音素/音节', 'info');
+    store.pushToast('请在时间标尺或轨道上拖拽框选区间，或先选中需要剪切的静音段/音素/音节', 'info');
     return;
   }
   emit('cut-range', { startSmp: target.startSmp, endSmp: target.endSmp });

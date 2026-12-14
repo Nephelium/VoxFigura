@@ -78,7 +78,7 @@ const SHORT_SOURCE_LABELS: Readonly<Record<string, string>> = {
   '声道动态重建': '声道重建',
   '发声调音台': '调音台',
   '声道连续统': '连续统',
-  '方言与变调': '方言',
+  '发音词典管理': '词典管理',
 };
 
 function shortSourceLabel(page: string): string {

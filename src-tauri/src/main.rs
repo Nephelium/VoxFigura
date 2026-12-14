@@ -9,10 +9,11 @@ use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
 use std::os::windows::ffi::OsStrExt;
 use std::os::windows::fs::OpenOptionsExt;
+use std::os::windows::io::AsRawHandle;
 use std::os::windows::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::{webview::PageLoadEvent, Manager, RunEvent};
@@ -22,7 +23,10 @@ const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const CACHE_ROOT_MARKER: &str = ".voxfigura-cache-root";
 const DEDICATED_SUBDIR_NAME: &str = "VoxFigura-Cache";
 const ERROR_ALREADY_EXISTS: u32 = 183;
+const JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS: u32 = 9;
+const JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE: u32 = 0x0000_2000;
 
+#[cfg(windows)]
 #[link(name = "kernel32")]
 extern "system" {
     fn CreateMutexW(
@@ -32,6 +36,101 @@ extern "system" {
     ) -> *mut c_void;
     fn GetLastError() -> u32;
     fn CloseHandle(h_object: *mut c_void) -> i32;
+    fn CreateJobObjectW(lp_job_attributes: *mut c_void, lp_name: *const u16) -> *mut c_void;
+    fn SetInformationJobObject(
+        h_job: *mut c_void,
+        job_object_information_class: u32,
+        lp_job_object_information: *const c_void,
+        cb_job_object_information_length: u32,
+    ) -> i32;
+    fn AssignProcessToJobObject(h_job: *mut c_void, h_process: *mut c_void) -> i32;
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct JobObjectBasicLimitInformation {
+    per_process_user_time_limit: i64,
+    per_job_user_time_limit: i64,
+    limit_flags: u32,
+    minimum_working_set_size: usize,
+    maximum_working_set_size: usize,
+    active_process_limit: u32,
+    affinity: usize,
+    priority_class: u32,
+    scheduling_class: u32,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct IoCounters {
+    read_operation_count: u64,
+    write_operation_count: u64,
+    other_operation_count: u64,
+    read_transfer_count: u64,
+    write_transfer_count: u64,
+    other_transfer_count: u64,
+}
+
+#[repr(C)]
+#[derive(Default)]
+struct JobObjectExtendedLimitInformation {
+    basic_limit_information: JobObjectBasicLimitInformation,
+    io_info: IoCounters,
+    process_memory_limit: usize,
+    job_memory_limit: usize,
+    peak_process_memory_used: usize,
+    peak_job_memory_used: usize,
+}
+
+struct JobGuard {
+    handle: *mut c_void,
+}
+
+unsafe impl Send for JobGuard {}
+unsafe impl Sync for JobGuard {}
+
+impl Drop for JobGuard {
+    fn drop(&mut self) {
+        if !self.handle.is_null() {
+            unsafe {
+                let _ = CloseHandle(self.handle);
+            }
+            self.handle = std::ptr::null_mut();
+        }
+    }
+}
+
+struct PortableChild {
+    child: Child,
+    _job: Option<JobGuard>,
+}
+
+#[cfg(windows)]
+fn assign_kill_on_close_job(child: &Child) -> Option<JobGuard> {
+    unsafe {
+        let job = CreateJobObjectW(std::ptr::null_mut(), std::ptr::null());
+        if job.is_null() {
+            return None;
+        }
+        let mut info = JobObjectExtendedLimitInformation::default();
+        info.basic_limit_information.limit_flags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+        let ok = SetInformationJobObject(
+            job,
+            JOB_OBJECT_EXTENDED_LIMIT_INFORMATION_CLASS,
+            (&info as *const JobObjectExtendedLimitInformation).cast::<c_void>(),
+            std::mem::size_of::<JobObjectExtendedLimitInformation>() as u32,
+        );
+        if ok == 0 {
+            let _ = CloseHandle(job);
+            return None;
+        }
+        let proc_handle = child.as_raw_handle();
+        if AssignProcessToJobObject(job, proc_handle) == 0 {
+            let _ = CloseHandle(job);
+            return None;
+        }
+        Some(JobGuard { handle: job })
+    }
 }
 
 #[link(name = "shell32")]
@@ -46,32 +145,103 @@ extern "system" {
     ) -> isize;
 }
 
-#[tauri::command]
-fn open_external_url(url: String) -> Result<(), String> {
-    let trimmed = url.trim();
+fn is_forbidden_ipv4(ip: std::net::Ipv4Addr) -> bool {
+    let o = ip.octets();
+    ip.is_loopback()
+        || ip.is_private()
+        || ip.is_link_local()
+        || ip.is_unspecified()
+        || ip.is_broadcast()
+        || ip.is_multicast()
+        || ip.is_documentation()
+        || (o[0] == 100 && (64..=127).contains(&o[1])) // CGNAT 100.64.0.0/10
+        || (o[0] == 192 && o[1] == 0 && o[2] == 0) // 192.0.0.0/24 IETF protocol assignments
+        || (o[0] == 198 && (o[1] == 18 || o[1] == 19)) // 198.18.0.0/15 benchmarking
+        || o[0] >= 240 // 240.0.0.0/4 reserved
+        || o[0] == 0
+}
+
+fn is_forbidden_ipv6(ip: std::net::Ipv6Addr) -> bool {
+    if ip.to_ipv4_mapped().is_some() {
+        return true;
+    }
+    let segs = ip.segments();
+    // ::/96 (unspecified ::, loopback ::1, IPv4-compatible ::a.b.c.d)
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] {
+        return true;
+    }
+    // ::ffff:0:0/96 (IPv4-mapped), ::ffff:0:0:0/96 (SIIT), and IANA 0000::/8 reserved
+    if segs[0..5] == [0, 0, 0, 0, 0] && segs[5] == 0xffff {
+        return true;
+    }
+    if segs[0..4] == [0, 0, 0, 0] && segs[4] == 0xffff && segs[5] == 0 {
+        return true;
+    }
+    if (segs[0] & 0xff00) == 0 {
+        return true;
+    }
+    // 64:ff9b::/96 (NAT64) & 64:ff9b:1::/48 (local-use NAT64)
+    if segs[0] == 0x0064 && segs[1] == 0xff9b && ((segs[2..6] == [0, 0, 0, 0]) || segs[2] == 0x0001) {
+        return true;
+    }
+    // 2002::/16 (6to4)
+    if segs[0] == 0x2002 {
+        return true;
+    }
+    ip.is_loopback()
+        || ip.is_unspecified()
+        || ip.is_multicast()
+        || (segs[0] & 0xfe00) == 0xfc00 // fc00::/7 unique local
+        || (segs[0] & 0xffc0) == 0xfe80 // fe80::/10 link-local
+        || (segs[0] & 0xffc0) == 0xfec0 // fec0::/10 site-local
+        || (segs[0] & 0xff00) == 0xff00 // ff00::/8 multicast
+}
+
+fn validate_external_https_url(raw: &str) -> Result<tauri::Url, String> {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.chars().any(|c| c.is_control() || c.is_whitespace()) {
+        return Err("无效链接：包含空白或控制字符".to_string());
+    }
     let parsed = tauri::Url::parse(trimmed).map_err(|e| format!("无效链接: {e}"))?;
-    // Match the trusted update and repository destinations defined in app-update.ts.
     if parsed.scheme() != "https"
-        || !matches!(
-            parsed.host_str(),
-            Some(
-                "github.com"
-                    | "phonetictoolbox.com"
-                    | "www.phonetictoolbox.com"
-                    | "gitee.com"
-                    | "www.zhihu.com"
-                    | "zhuanlan.zhihu.com"
-                    | "developer.zhihu.com"
-                    | "oauth.zhihu.com"
-                    | "openapi.zhihu.com"
-            )
-        )
         || !parsed.username().is_empty()
         || parsed.password().is_some()
         || parsed.port().is_some()
     {
-        return Err("仅允许打开项目已知站点的 HTTPS 链接".to_string());
+        return Err("仅允许打开无凭据与无非标端口的公开 HTTPS 链接".to_string());
     }
+    let host_str = parsed
+        .host_str()
+        .ok_or_else(|| "链接缺少有效主机名".to_string())?;
+    if host_str.starts_with('[') && host_str.ends_with(']') {
+        let inner = &host_str[1..host_str.len() - 1];
+        let ip = inner
+            .parse::<std::net::Ipv6Addr>()
+            .map_err(|_| "无效 IPv6 主机地址".to_string())?;
+        if is_forbidden_ipv6(ip) {
+            return Err("禁止打开环回、内网或保留 IPv6 地址".to_string());
+        }
+    } else if let Ok(ip) = host_str.parse::<std::net::Ipv4Addr>() {
+        if is_forbidden_ipv4(ip) {
+            return Err("禁止打开环回、内网或保留 IPv4 地址".to_string());
+        }
+    } else {
+        let lower = host_str.trim_end_matches('.').to_ascii_lowercase();
+        if lower.is_empty()
+            || lower == "localhost"
+            || lower.ends_with(".localhost")
+            || lower.ends_with(".local")
+            || lower.ends_with(".internal")
+        {
+            return Err("禁止打开本地或内网保留域名".to_string());
+        }
+    }
+    Ok(parsed)
+}
+
+#[tauri::command]
+fn open_external_url(url: String) -> Result<(), String> {
+    let parsed = validate_external_https_url(&url)?;
     let op: Vec<u16> = OsStr::new("open").encode_wide().chain(Some(0)).collect();
     let target: Vec<u16> = OsStr::new(parsed.as_str()).encode_wide().chain(Some(0)).collect();
     let rc = unsafe {
@@ -384,8 +554,13 @@ fn unique_suffix() -> String {
 }
 
 fn same_path_ci(a: &Path, b: &Path) -> bool {
-    a.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
-        == b.to_string_lossy().trim_end_matches(['\\', '/']).to_lowercase()
+    let norm = |p: &Path| -> String {
+        p.to_string_lossy()
+            .replace('/', "\\")
+            .trim_end_matches('\\')
+            .to_lowercase()
+    };
+    norm(a) == norm(b)
 }
 
 fn is_safe_direct_cache_dir(dir: &Path) -> Result<bool, ()> {
@@ -837,11 +1012,17 @@ fn prepare_bundle(mut on_status: impl FnMut(&str)) -> Result<PreparedBundle, Str
         if !is_ready(&extracted_dir, &meta.manifest_sha256) {
             return Err("解压完成后缺少必需的运行文件或文件校验失败。".to_string());
         }
+        let mut stale_dir: Option<PathBuf> = None;
         if app_dir.exists() {
             let stale = root.join(format!("{}-{}.incomplete-{}", meta.edition, hash_prefix, unique_suffix()));
-            let _ = fs::rename(&app_dir, &stale);
+            if fs::rename(&app_dir, &stale).is_ok() {
+                stale_dir = Some(stale);
+            }
         }
         fs::rename(&extracted_dir, &app_dir).map_err(|e| format!("移动解压目录失败: {e}"))?;
+        if let Some(stale) = stale_dir {
+            let _ = fs::remove_dir_all(&stale);
+        }
         Ok(app_dir.clone())
     })();
 
@@ -857,7 +1038,7 @@ fn prepare_bundle(mut on_status: impl FnMut(&str)) -> Result<PreparedBundle, Str
     })
 }
 
-fn spawn_portable_server(bundle: &PreparedBundle) -> Result<Child, String> {
+fn spawn_portable_server(bundle: &PreparedBundle) -> Result<PortableChild, String> {
     let node = bundle.app_dir.join("runtime").join("node").join("node.exe");
     let script = bundle.app_dir.join("server").join("portable.mjs");
     let active_name = bundle
@@ -879,22 +1060,24 @@ fn spawn_portable_server(bundle: &PreparedBundle) -> Result<Child, String> {
     for key in ["NODE_OPTIONS", "NODE_PATH", "NODE_EXTRA_CA_CERTS", "NODE_V8_COVERAGE"] {
         cmd.env_remove(key);
     }
-    cmd.spawn().map_err(|e| format!("无法启动本地服务进程: {e}"))
+    let child = cmd.spawn().map_err(|e| format!("无法启动本地服务进程: {e}"))?;
+    let job = assign_kill_on_close_job(&child);
+    Ok(PortableChild { child, _job: job })
 }
 
-fn stop_child(child_slot: &Arc<Mutex<Option<Child>>>) {
+fn stop_child(child_slot: &Arc<Mutex<Option<PortableChild>>>) {
     if let Ok(mut guard) = child_slot.lock() {
-        if let Some(mut child) = guard.take() {
-            drop(child.stdin.take());
+        if let Some(mut portable) = guard.take() {
+            drop(portable.child.stdin.take());
             let deadline = Instant::now() + Duration::from_secs(4);
             while Instant::now() < deadline {
-                if matches!(child.try_wait(), Ok(Some(_))) {
+                if matches!(portable.child.try_wait(), Ok(Some(_))) {
                     return;
                 }
                 thread::sleep(Duration::from_millis(80));
             }
-            let _ = child.kill();
-            let _ = child.wait();
+            let _ = portable.child.kill();
+            let _ = portable.child.wait();
         }
     }
 }
@@ -920,7 +1103,7 @@ fn run_headless(no_browser: bool) -> i32 {
         return 0;
     }
 
-    let mut child = match spawn_portable_server(&bundle) {
+    let mut portable = match spawn_portable_server(&bundle) {
         Ok(c) => c,
         Err(err) => {
             eprintln!("VoxFigura: {err}");
@@ -929,9 +1112,9 @@ fn run_headless(no_browser: bool) -> i32 {
     };
 
     // Keep child's stdin open while waiting; Child::wait() drops self.stdin internally.
-    let _stdin_keepalive = child.stdin.take();
-    let stdout = child.stdout.take();
-    let stderr = child.stderr.take();
+    let _stdin_keepalive = portable.child.stdin.take();
+    let stdout = portable.child.stdout.take();
+    let stderr = portable.child.stderr.take();
     let t_out = stdout.map(|out| {
         thread::spawn(move || {
             let reader = BufReader::new(out);
@@ -951,7 +1134,7 @@ fn run_headless(no_browser: bool) -> i32 {
         })
     });
 
-    let code = match child.wait() {
+    let code = match portable.child.wait() {
         Ok(status) => status.code().unwrap_or(1),
         Err(err) => {
             eprintln!("VoxFigura: {err}");
@@ -1008,7 +1191,7 @@ fn main() {
     let (instance_guard, already_running) = SingleInstanceGuard::acquire(&edition);
     let _instance_guard_holder = Arc::new(Mutex::new(instance_guard));
 
-    let child_slot: Arc<Mutex<Option<Child>>> = Arc::new(Mutex::new(None));
+    let child_slot: Arc<Mutex<Option<PortableChild>>> = Arc::new(Mutex::new(None));
     let child_for_setup = Arc::clone(&child_slot);
     let child_for_exit = Arc::clone(&child_slot);
     let bundle_lock_slot: Arc<Mutex<Option<(File, PathBuf)>>> = Arc::new(Mutex::new(None));
@@ -1067,7 +1250,7 @@ fn main() {
                 run_startup_cache_maintenance(&bundle);
 
                 set_window_status(&win_bg, &ui_bg, "__vfSetStatus", "正在启动本地物理声道与神经推理引擎…");
-                let mut child = match spawn_portable_server(&bundle) {
+                let mut portable = match spawn_portable_server(&bundle) {
                     Ok(c) => c,
                     Err(err) => {
                         let lp = bundle.lock_path.clone();
@@ -1082,8 +1265,8 @@ fn main() {
                     *guard = Some((bundle.lock_file, bundle.lock_path));
                 }
 
-                let stdout = child.stdout.take();
-                let stderr = child.stderr.take();
+                let stdout = portable.child.stdout.take();
+                let stderr = portable.child.stderr.take();
                 let err_buf = Arc::new(Mutex::new(Vec::<String>::new()));
                 let err_buf_writer = Arc::clone(&err_buf);
 
@@ -1102,39 +1285,48 @@ fn main() {
                 }
 
                 if let Ok(mut guard) = child_for_setup.lock() {
-                    *guard = Some(child);
+                    *guard = Some(portable);
                 }
 
                 let mut origin: Option<String> = None;
-                let mut reader_opt = stdout.map(BufReader::new);
-                if let Some(reader) = reader_opt.as_mut() {
-                    let mut line = String::new();
-                    loop {
-                        line.clear();
-                        match reader.read_line(&mut line) {
-                            Ok(0) | Err(_) => break,
-                            Ok(_) => {
-                                let trimmed = line.trim();
-                                if let Some(rest) = trimmed.strip_prefix("VoxFigura: ") {
-                                    if let Some(url) = rest.split_whitespace().next() {
-                                        if url.starts_with("http://127.0.0.1:") {
-                                            origin = Some(url.to_string());
-                                            break;
+                let mut timed_out = false;
+                if let Some(out_stream) = stdout {
+                    let (tx, rx) = mpsc::channel::<Option<String>>();
+                    thread::spawn(move || {
+                        let mut reader = BufReader::new(out_stream);
+                        let mut line = String::new();
+                        let mut sent = false;
+                        loop {
+                            line.clear();
+                            match reader.read_line(&mut line) {
+                                Ok(0) | Err(_) => break,
+                                Ok(_) => {
+                                    if !sent {
+                                        let trimmed = line.trim();
+                                        if let Some(rest) = trimmed.strip_prefix("VoxFigura: ") {
+                                            if let Some(url) = rest.split_whitespace().next() {
+                                                if url.starts_with("http://127.0.0.1:") {
+                                                    let _ = tx.send(Some(url.to_string()));
+                                                    sent = true;
+                                                }
+                                            }
                                         }
                                     }
                                 }
                             }
                         }
-                    }
-                }
-                // Keep draining stdout in background so the pipe buffer never blocks Node/Python logs.
-                if let Some(mut reader) = reader_opt {
-                    thread::spawn(move || {
-                        let mut sink = String::new();
-                        while matches!(reader.read_line(&mut sink), Ok(n) if n > 0) {
-                            sink.clear();
+                        if !sent {
+                            let _ = tx.send(None);
                         }
                     });
+                    match rx.recv_timeout(Duration::from_secs(60)) {
+                        Ok(Some(url)) => origin = Some(url),
+                        Ok(None) => {}
+                        Err(_) => {
+                            timed_out = true;
+                            stop_child(&child_for_setup);
+                        }
+                    }
                 }
 
                 if let Some(url_str) = origin {
@@ -1153,7 +1345,9 @@ fn main() {
                         .lock()
                         .map(|lines| lines.join("\n"))
                         .unwrap_or_default();
-                    let msg = if details.trim().is_empty() {
+                    let msg = if timed_out {
+                        "本地引擎启动超时（60 秒），请关闭后重试或检查本机安全软件拦截。".to_string()
+                    } else if details.trim().is_empty() {
                         "本地引擎启动失败或端口被占用，请检查是否已有 VoxFigura 实例正在运行。".to_string()
                     } else {
                         format!("本地服务启动失败：\n{details}")
@@ -1211,5 +1405,49 @@ mod cache_tests {
             fs::write(dir.join(name), b"test").unwrap();
         }
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn external_url_validator_allows_public_https_and_blocks_private_targets() {
+        assert!(validate_external_https_url("https://zh.wikipedia.org/wiki/%E5%9B%BD%E9%99%85%E9%9F%B3%E6%A0%87").is_ok());
+        assert!(validate_external_https_url("https://en.wiktionary.org/wiki/swan").is_ok());
+        assert!(validate_external_https_url("https://www.phonetictoolbox.com/").is_ok());
+
+        assert!(validate_external_https_url("http://example.com").is_err());
+        assert!(validate_external_https_url("file:///C:/Windows/System32").is_err());
+        assert!(validate_external_https_url("javascript:alert(1)").is_err());
+        assert!(validate_external_https_url("https://user:pass@example.com/").is_err());
+        assert!(validate_external_https_url("https://example.com:8443/").is_err());
+        assert!(validate_external_https_url("https://localhost/foo").is_err());
+        assert!(validate_external_https_url("https://myhost.local/foo").is_err());
+        assert!(validate_external_https_url("https://127.0.0.1/").is_err());
+        assert!(validate_external_https_url("https://10.0.0.1/").is_err());
+        assert!(validate_external_https_url("https://192.168.1.1/").is_err());
+        assert!(validate_external_https_url("https://169.254.169.254/latest/meta-data").is_err());
+        assert!(validate_external_https_url("https://100.64.0.1/").is_err());
+        assert!(validate_external_https_url("https://192.0.0.1/").is_err());
+        assert!(validate_external_https_url("https://198.18.0.1/").is_err());
+        assert!(validate_external_https_url("https://240.0.0.1/").is_err());
+        assert!(validate_external_https_url("https://[::1]/").is_err());
+        assert!(validate_external_https_url("https://[::ffff:127.0.0.1]/").is_err());
+        assert!(validate_external_https_url("https://[::ffff:8.8.8.8]/").is_err());
+        assert!(validate_external_https_url("https://[::127.0.0.1]/").is_err());
+        assert!(validate_external_https_url("https://[64:ff9b::127.0.0.1]/").is_err());
+        assert!(validate_external_https_url("https://[::ffff:0:127.0.0.1]/").is_err());
+        assert!(validate_external_https_url("https://[::ffff:0:0:127.0.0.1]/").is_err());
+        assert!(validate_external_https_url("https://[2002:7f00:1::]/").is_err());
+        assert!(validate_external_https_url("https://[fec0::1]/").is_err());
+    }
+
+    #[test]
+    fn same_path_ci_normalizes_separators_and_case() {
+        assert!(same_path_ci(Path::new("C:/VoxFigura/Test/Cache/"), Path::new("c:\\voxfigura\\test\\cache")));
+        assert!(!same_path_ci(Path::new("C:/VoxFigura/Test/A"), Path::new("C:/VoxFigura/Test/B")));
+    }
+
+    #[cfg(target_pointer_width = "64")]
+    #[test]
+    fn job_object_struct_matches_win64_abi_size() {
+        assert_eq!(std::mem::size_of::<JobObjectExtendedLimitInformation>(), 144);
     }
 }

@@ -2828,7 +2828,7 @@ onBeforeUnmount(() => {
               {{ linkedVowelId === activeReference.id ? '已关联实测元音' : '用此录音实测点' }}
             </button>
           </div>
-          <button v-if="trillDemo && !activeReference?.synthesized_trill" class="btn xs" type="button" @click="playRendered(trillDemo.id,'audio')">颤音合成示范 · 井井音色</button>
+          <button v-if="trillDemo && !activeReference?.synthesized_trill" class="btn xs" type="button" @click="playRendered(trillDemo.id,'audio')">颤音合成示范 · 默认音色</button>
           <p v-if="excludedPose" class="unsupported-note">当前声道模型不支持这一气流机制。可查看音标说明，有录音时可试听原音。</p>
           <div v-if="selectedEntry.system !== 'voqs' && !excludedPose" class="ipa-tract-box sci-plane" data-tour="ipa-tract-viewport">
             <VocalTractViewport

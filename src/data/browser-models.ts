@@ -157,6 +157,24 @@ async function fetchFromMirror(
   }
 }
 
+async function verifyAssetBytes(
+  id: string,
+  asset: Pick<BrowserAsset, 'bytes' | 'sha256'>,
+  bytes: Uint8Array<ArrayBuffer>,
+): Promise<Uint8Array<ArrayBuffer>> {
+  if (asset.bytes > 0 && bytes.length !== asset.bytes) {
+    throw new Error(`${id} 下载文件校验失败`);
+  }
+  if (asset.sha256) {
+    const digest = await crypto.subtle.digest('SHA-256', bytes);
+    const hex = Array.from(new Uint8Array(digest), (byte) => byte.toString(16).padStart(2, '0')).join('');
+    if (hex !== asset.sha256) {
+      throw new Error(`${id} 下载文件校验失败`);
+    }
+  }
+  return bytes;
+}
+
 export async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<Uint8Array<ArrayBuffer>> {
   const hostOrder: MirrorSpec[] = self.location.hostname === 'nephelium.github.io'
     ? [PUBLIC_MODEL_MIRRORS[1], PUBLIC_MODEL_MIRRORS[0]]
@@ -169,16 +187,19 @@ export async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<
   if (primary) {
     const backup = PUBLIC_MODEL_MIRRORS.find((m) => m.id !== primary.id)!;
     try {
-      const bytes = await fetchFromMirror(id, asset.path, asset.bytes, primary, true);
+      const rawBytes = await fetchFromMirror(id, asset.path, asset.bytes, primary, true);
+      const bytes = await verifyAssetBytes(id, asset, rawBytes);
       if (canPinMirror) setPreferredMirror(primary);
       return bytes;
     } catch {
+      if (preferredMirrorId === primary.id) preferredMirrorId = undefined;
       // Immediately switch the reported mirror before starting the backup download so the UI
-      // never mislabels a slow backup transfer under the mirror that just failed (e.g. HTTP 404).
+      // never mislabels a slow backup transfer under the mirror that just failed (e.g. HTTP 404 or checksum mismatch).
+      reportBrowserModelActivity({ type: 'mirror', mirrorId: backup.id, label: backup.label });
+      const rawBackup = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
+      const verifiedBackup = await verifyAssetBytes(id, asset, rawBackup);
       if (canPinMirror) setPreferredMirror(backup);
-      else reportBrowserModelActivity({ type: 'mirror', mirrorId: backup.id, label: backup.label });
-      const bytes = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
-      return bytes;
+      return verifiedBackup;
     }
   }
 
@@ -222,7 +243,7 @@ export async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<
     if (winner) return winner;
     winner = chosen;
     if (canPinMirror) {
-      setPreferredMirror(chosen.mirror);
+      reportBrowserModelActivity({ type: 'mirror', mirrorId: chosen.mirror.id, label: chosen.mirror.label });
     }
     for (const other of legs) {
       if (other !== chosen) other.ctrl.abort(new Error('SLOWER_MIRROR'));
@@ -302,14 +323,17 @@ export async function raceDualMirrors(id: string, asset: BrowserAsset): Promise<
   try {
     const winningLeg = await Promise.any(legs.map((leg) => runLeg(leg)));
     reportBrowserModelActivity({ type: 'download', id, loadedBytes: winningLeg.bytes, totalBytes: winningLeg.total });
-    return mergeChunks(winningLeg.chunks, winningLeg.bytes);
+    const bytes = await verifyAssetBytes(id, asset, mergeChunks(winningLeg.chunks, winningLeg.bytes));
+    if (canPinMirror) setPreferredMirror(winningLeg.mirror);
+    return bytes;
   } catch (err) {
     if (!winner) throw err;
     const backup = hostOrder.find((m) => m.id !== winner!.mirror.id) ?? hostOrder[1];
+    reportBrowserModelActivity({ type: 'mirror', mirrorId: backup.id, label: backup.label });
+    const rawBackup = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
+    const verifiedBackup = await verifyAssetBytes(id, asset, rawBackup);
     if (canPinMirror) setPreferredMirror(backup);
-    else reportBrowserModelActivity({ type: 'mirror', mirrorId: backup.id, label: backup.label });
-    const bytes = await fetchFromMirror(id, asset.path, asset.bytes, backup, false);
-    return bytes;
+    return verifiedBackup;
   }
 }
 

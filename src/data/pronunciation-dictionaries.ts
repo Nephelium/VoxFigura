@@ -1,12 +1,16 @@
 import {
-  arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, jyutpingToNarrowIpa, koreanWordInventory, loadCantoneseDictionary, loadCmu, mandarinCharacters,
-  mappingStandards, normalizeJapaneseWord, normalizeKoreanWord, variantsFor, type MappingStandard,
+  arpaToIpaSyllables, basicKanaInventory, convertText, japaneseWordInventory, jyutpingToNarrowIpa, koreanWordInventory,
+  listHistoricalChineseCatalogEntries, listSiniticDialectCatalogEntries, loadCantoneseDictionary, loadCmu,
+  loadHistoricalChineseDictionary, loadSiniticDialectDictionary, mandarinCharacters,
+  mappingStandards, normalizeJapaneseWord, normalizeKoreanWord, variantsFor,
+  type HistoricalChineseSchemeId, type MappingStandard, type SiniticDialectId,
 } from '@vocalcut/g2p';
 import { DIALECT_PACKS } from './dialect-packs';
 import type { DialectLexiconEntry, SavedDialect } from './dialect-user-library';
 import { isValidSpeakerPitchRange } from './dialect-exchange';
 import { parseIpaSuprasegmentals, splitPhoneNotation, stripIpaToneDiacritics } from './ipa-segments';
 import { makeUserLexiconEntry, userLexiconEntryKey, type LexiconLang, type UserLexiconEntry, type UserLexiconBook } from './user-lexicon';
+import { ensureCustomOcRuleLexicon } from './custom-oc-rules';
 
 export const DEFAULT_MANDARIN_STANDARD: MappingStandard = 'UntPhesoca宽';
 
@@ -39,8 +43,10 @@ export interface DictionaryRow {
 }
 
 export interface BuiltinDictionary {
-  kind: 'mandarin' | 'english' | 'kana' | 'japanese' | 'korean' | 'cantonese';
+  kind: 'mandarin' | 'english' | 'kana' | 'japanese' | 'korean' | 'cantonese' | 'historical' | 'sinitic';
   standard?: MappingStandard;
+  schemeId?: HistoricalChineseSchemeId;
+  dialectId?: SiniticDialectId;
 }
 
 export interface DictionaryCatalog {
@@ -105,6 +111,49 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
       return { id: word, word, ipa: variants[0], variants, note: charJps.join(' / ') };
     });
   }
+  if (source.kind === 'historical') {
+    const schemeId = source.schemeId ?? 'unt';
+    const ltc = await loadHistoricalChineseDictionary(schemeId);
+    const entries = listHistoricalChineseCatalogEntries(ltc);
+    const byWord = new Map<string, DictionaryRow>();
+    const keys: string[] = [];
+    for (const item of entries) {
+      const notes = item.details.map((d) => {
+        const metaPart = d.meta
+          ? `${d.meta.desc}${d.meta.fanqie ? ` · ${d.meta.fanqie}切` : ''}`
+          : d.posId;
+        const originPart = item.tradOrigin && item.tradOrigin !== item.word ? `（繁:${item.tradOrigin}）` : '';
+        return `${d.ipa} ${metaPart}${originPart}${d.extraNote ? ` · ${d.extraNote}` : ''}`;
+      });
+      keys.push(item.word);
+      byWord.set(item.word, {
+        id: item.word,
+        word: item.word,
+        ipa: item.choices[0],
+        variants: [...item.choices],
+        note: notes.join(' | '),
+      });
+    }
+    return catalogue(keys, (word) => byWord.get(word));
+  }
+  if (source.kind === 'sinitic') {
+    const dialectId = source.dialectId ?? 'nan-tw';
+    const lex = await loadSiniticDialectDictionary(dialectId);
+    const entries = listSiniticDialectCatalogEntries(lex);
+    const byWord = new Map<string, DictionaryRow>();
+    const keys: string[] = [];
+    for (const item of entries) {
+      keys.push(item.word);
+      byWord.set(item.word, {
+        id: item.word,
+        word: item.word,
+        ipa: item.ipas[0],
+        variants: [...item.ipas],
+        note: item.note,
+      });
+    }
+    return catalogue(keys, (word) => byWord.get(word));
+  }
   if (source.kind === 'kana') {
     const kana = new Map(basicKanaInventory());
     return catalogue([...kana.keys()], word => ({ id: word, word, ipa: kana.get(word)! }),
@@ -129,7 +178,7 @@ export async function loadDictionaryCatalog(source: BuiltinDictionary): Promise<
 export function builtInDialectProfile(id: string): SavedDialect {
   const base = DIALECT_PACKS[id];
   return {
-    id, base: id, name: base?.name ?? '新建方言字典',
+    id, base: id, name: base?.name ?? '新建方言词典',
     tones: base?.tones ?? [{ name: '中平', chao: '33', pts: [62, 62, 62], checked: false }],
     sandhi: base?.sandhi ?? [],
     lexicon: Object.entries(base?.phrases ?? {}).map(([text, [ipa, note]]) => ({ text, ipa, note })),
@@ -153,7 +202,7 @@ export function validatedDialectPitchRange(range: unknown): [number, number] | u
 
 const separators = /([\s.·]+)/u;
 const leadingMarks = /^[ˈˌꜛꜜ]+/u;
-const trailingTone = /(?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+)?(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+\))?‿?$/u;
+const trailingTone = /(?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+(?:⁻[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+)?)?(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+\))?‿?$/u;
 export const bareIpa = (ipa: string) => ipa.trim().replace(/^[\[［/]+|[\]］/]+$/gu, '').trim();
 
 export function sameDictionaryIpa(left: string, right: string): boolean {
@@ -175,7 +224,7 @@ export function ipaUnitKey(ipa: string): string {
 export function isDictionaryIpa(ipa: string): boolean {
   const clean = bareIpa(ipa);
   const units = dictionaryIpaUnits(clean);
-  return /^[\p{L}\p{M}\p{Nd} ͜͡ꜛꜜ\-().'˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹‿·]+$/u.test(clean)
+  return /^[\p{L}\p{M}\p{Nd} ͜͡ꜛꜜ\-().'˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹⁻‿·˞˔˕˖˗˓˒ʶˀˁᵚᶤ]+$/u.test(clean)
     && units.length > 0 && units.every(unit => ipaUnitPhones(unit).length > 0);
 }
 
@@ -206,15 +255,24 @@ export function personalEntryForReading(
   scope: Pick<UserLexiconEntry, 'standard' | 'syllableIndex' | 'syllableCount'> = {},
   previous?: UserLexiconEntry,
   note?: string,
+  altIpas?: readonly string[],
 ): UserLexiconEntry | null {
   if (!isDictionaryIpa(ipa)) return null;
   const clean = bareIpa(ipa);
   const prosody = parseIpaSuprasegmentals(clean);
   const ipaPhones = dictionaryIpaUnits(clean).flatMap(ipaUnitPhones);
+  const mergedAlts = altIpas ?? previous?.altIpas;
   const entry = makeUserLexiconEntry({
-    ...scope, word, language, ipaPhones, stress: prosody.stress,
+    ...scope,
+    word,
+    language,
+    ipaPhones,
+    altIpas: mergedAlts,
+    stress: prosody.stress,
     toneLevels: prosody.effectiveTone ?? (clean === previous?.ipaJoined ? previous.toneLevels : undefined),
-    preferredDurationMs: previous?.preferredDurationMs, poseSetId: previous?.poseSetId, note: note ?? previous?.note,
+    preferredDurationMs: previous?.preferredDurationMs,
+    poseSetId: previous?.poseSetId,
+    note: note ?? previous?.note,
   });
   if (!entry) return null;
   entry.ipaJoined = language === 'en' ? dictionaryIpaUnits(clean).join('') : clean;
@@ -240,12 +298,30 @@ export function builtInReadingScope(source: BuiltinDictionary, index: number, co
     : source.kind === 'english' ? 'en'
     : source.kind === 'korean' ? 'ko'
     : source.kind === 'cantonese' ? 'yue'
+    : source.kind === 'historical' ? 'ltc'
+    : source.kind === 'sinitic' ? 'ipa'
     : 'ja';
-  const indexed = count > 1 && language !== 'zh' && language !== 'yue';
-  return { language, standard: source.standard, syllableIndex: indexed ? index : undefined, syllableCount: indexed ? count : undefined };
+  const standard =
+    source.kind === 'historical' ? `builtin:ltc-${source.schemeId ?? 'unt'}`
+    : source.kind === 'sinitic' ? `builtin:dia-${source.dialectId ?? 'nan-tw'}`
+    : source.standard;
+  const indexed = count > 1 && language !== 'zh' && language !== 'yue' && language !== 'ltc' && language !== 'ipa';
+  return { language, standard, syllableIndex: indexed ? index : undefined, syllableCount: indexed ? count : undefined };
 }
 
 export function effectiveBuiltinRow(row: DictionaryRow, source: BuiltinDictionary, book: UserLexiconBook): DictionaryRow {
+  if (source.kind === 'historical') {
+    const std = `builtin:ltc-${source.schemeId ?? 'unt'}`;
+    const entry = book.entries[userLexiconEntryKey(row.word, 'ltc', { standard: std })];
+    const ipa = entry?.ipaJoined || row.ipa;
+    return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+  }
+  if (source.kind === 'sinitic') {
+    const std = `builtin:dia-${source.dialectId ?? 'nan-tw'}`;
+    const entry = book.entries[userLexiconEntryKey(row.word, 'ipa', { standard: std })];
+    const ipa = entry?.ipaJoined || row.ipa;
+    return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+  }
   if (source.kind === 'cantonese') {
     const wholeYue = book.entries[userLexiconEntryKey(row.word, 'yue')];
     const ipa = wholeYue?.ipaJoined || row.ipa;
@@ -271,4 +347,51 @@ export function effectiveBuiltinRow(row: DictionaryRow, source: BuiltinDictionar
   const keepDots = source.kind === 'english' && row.ipa.includes('.');
   const ipa = overrides.join(source.kind === 'english' ? (keepDots ? '.' : '') : ' ');
   return ipa === row.ipa ? row : { ...row, ipa, variants: [...new Set([ipa, ...(row.variants ?? [row.ipa])])] };
+}
+
+/**
+ * Compile a custom-rule personal dictionary dynamically into a searchable 21k-char catalog,
+ * overlaying any manual per-character overrides stored in `book.entries`.
+ */
+export async function loadCustomOcRuleCatalog(book: UserLexiconBook): Promise<DictionaryCatalog | null> {
+  if (!book.customOcRules) return null;
+  const ltc = await ensureCustomOcRuleLexicon(book.id, book.customOcRules);
+  if (!ltc) return null;
+  const items = listHistoricalChineseCatalogEntries(ltc);
+  const byWord = new Map<string, DictionaryRow>();
+  const keys: string[] = [];
+
+  for (const item of items) {
+    const notes = item.details.map((d) => {
+      const originPart = item.tradOrigin && item.tradOrigin !== item.word ? `（繁:${item.tradOrigin}）` : '';
+      return `${d.ipa}${originPart}${d.extraNote ? ` · ${d.extraNote}` : ''}`;
+    });
+    keys.push(item.word);
+    byWord.set(item.word, {
+      id: item.word,
+      word: item.word,
+      ipa: item.choices[0],
+      variants: [...item.choices],
+      note: notes.join(' | '),
+    });
+  }
+  const keySet = new Set(keys);
+  for (const entry of Object.values(book.entries)) {
+    if (!keySet.has(entry.word)) {
+      keySet.add(entry.word);
+      keys.unshift(entry.word);
+    }
+    const existing = byWord.get(entry.word);
+    const variants = [entry.ipaJoined, ...(entry.altIpas ?? []), ...(existing?.variants ?? [])];
+    byWord.set(entry.word, {
+      id: entry.word,
+      word: entry.word,
+      ipa: entry.ipaJoined,
+      variants: [...new Set(variants)],
+      note: entry.note || existing?.note,
+      entry,
+    });
+  }
+
+  return catalogue(keys, (word) => byWord.get(word));
 }

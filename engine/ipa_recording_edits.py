@@ -99,6 +99,9 @@ def render_revision(payload, bridge):
     mode = payload.get("mode", "neural")
     if mode not in ("neural", "physical"):
         raise FrameEditError("mode", "请选择神经或物理重合成")
+    audio_gain = payload.get("audio_gain", "peak")
+    if audio_gain not in ("peak", "original"):
+        raise FrameEditError("audio_gain", "音量模式应为自动增益或原始电平")
     source = references.recording_path(item)
     wave, _, track, _ = prepare_materials(item, references.LIBRARY, source, audio_gain="original")
     if track is None:
@@ -121,7 +124,7 @@ def render_revision(payload, bridge):
     if not output.get("ok"):
         return output
     audio = base64.b64decode(output["neural_16k_wav_base64" if mode == "neural" else "vtl_48k_wav_base64"])
-    aligned = align_wave(audio, wave, audio_gain=payload.get("audio_gain", "peak"))
+    aligned = align_wave(audio, wave, audio_gain=audio_gain)
     animation = output["tract_glottis_anim"]
     animation["duration_sec"] = sf.info(BytesIO(aligned)).duration
     return {"ok": True, "animation": animation, "m27_50hz_pa": frames.tolist(),

@@ -5,14 +5,14 @@
  *   04    Full-Bleed Zhihu M33 Neural IPA Reader (10 synthesized long phrases)
  *   05    Deep-Indigo Real-Speech Theater (29 Vowels / Animated Continuum / 28 Specimens)
  *   06    Obsidian VoQS Darkroom (14 Spectrograms + Play-Gated Real-Param Glottis)
- *   07    Night-Indigo Core 1.0.0 M33 9-Model Blueprint
+ *   07    Night-Indigo Core 2.2 M33 9-Model Blueprint
  *   08    Vermilion Download Finale & Bone FAQ
  * ========================================================================== */
 (() => {
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261209f21';
+  const ASSET_VER = '20261214v110';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -1187,8 +1187,8 @@
       },
       oldzh: {
         title: '「隰有苌楚」的上古汉语拟音怎么读？',
-        html: `<p>在知乎历史音韵学讨论中，面对《诗经·桧风·隰有苌楚》的郑张尚芳上古汉语拟音 <button type="button" class="ipa-pill-inline" data-zh-clip="xiyou_changchu">[ljɯb ɢʷɯʔ daŋ sŋ̊ʰraʔ]</button>，复辅音声母与喉塞韵尾往往只看符号难以凭空拼读。</p>
-        <p>该示例直接由工作台内置精调工程经 Core 1.0.0 M33 神经合成：依次呈现边音复辅音 <span class="ipa">[lj-]</span> 配双唇韵尾 <span class="ipa">[-b]</span>、浊小舌圆唇塞音 <span class="ipa">[ɢʷ]</span>、闭后不圆唇 <span class="ipa">[ɯ]</span> 配喉塞尾 <span class="ipa">[-ʔ]</span>，以及清化送气鼻音复辅音 <span class="ipa">[sŋ̊ʰr-]</span> 的完整声道协同动程。</p>`,
+        html: `<p>在历史音韵学讨论中，面对《诗经·桧风·隰有苌楚》的郑张尚芳上古汉语拟音 <button type="button" class="ipa-pill-inline" data-zh-clip="xiyou_changchu">[ljɯb ɢʷɯʔ daŋ sŋ̊ʰraʔ]</button>，复辅音声母与喉塞韵尾往往只看符号难以凭空拼读。</p>
+        <p>该示例直接由工作台内置精调工程经 Core 2.2 M33 神经合成：依次呈现边音复辅音 <span class="ipa">[lj-]</span> 配双唇韵尾 <span class="ipa">[-b]</span>、浊小舌圆唇塞音 <span class="ipa">[ɢʷ]</span>、闭后不圆唇 <span class="ipa">[ɯ]</span> 配喉塞尾 <span class="ipa">[-ʔ]</span>，以及清化送气鼻音复辅音 <span class="ipa">[sŋ̊ʰr-]</span> 的完整声道协同动程。</p>`,
         defaultClip: 'xiyou_changchu',
       },
     };
@@ -1214,8 +1214,8 @@
       if (symEl) symEl.textContent = clip.ipa;
       if (metaEl) metaEl.textContent = `${clip.title} · ${clip.duration.toFixed(2)} s`;
       if (noteEl) {
-        const cleanNote = clip.note.replace(/^刘看山语音学批注[：:]\s*/, '');
-        noteEl.innerHTML = `<strong>刘看山语音学批注：</strong>${cleanNote}`;
+        const cleanNote = clip.note.replace(/^(?:刘看山|语音学解析|解析)?语音学批注[：:]\s*/, '').replace(/^刘看山/, '');
+        noteEl.innerHTML = `<strong>语音学解析批注：</strong>${cleanNote}`;
       }
       paintZhAtFrac(clip, 0.42);
       if (shouldPlay) playZhClip(clip);
@@ -2810,13 +2810,13 @@
    * ========================================================================== */
   (() => {
     const MODELS = {
-      prosody: { tag: '01 · 多语与 IPA 韵律模型', name: 'Text2Prosody-Lite v3', params: '6.37 M', size: '12.31 MiB', bench: '7.30 ms CPU', desc: '支持 8 语种与 LANG_IPA 长短音对比，预测自然音素时长与连续基频曲线（日、中基频相关系数 r = 0.8866 / 0.7653）。' },
-      ipa2tract: { tag: '02 · 声道协同构音规划器', name: 'IPA2Tract-Lite v4', params: '11.11 M', size: '21.35 MiB', bench: '0.0119 cm²', desc: '32 维严式 IPA 特征 + 3 阶临界阻尼 qTA 协同过渡，精确保持口腔阻塞音闭塞截面积；v1.0.1 加入 >330 Hz 常态浊声声源守卫防止高音沙哑。' },
-      tract2vox: { tag: '03 · 24 kHz 混合时域声码器', name: 'Tract2Vox-Lite V5', params: '22.75 M', size: '43.57 MiB', bench: '~20× RT', desc: 'V5-Hybrid-TD-FIR（GlottisNSF24kV5 + Conformer-320 + 复数谐波 Vocos + 因果最小相位 FIR 噪源滤波），v1.0.1 扩展至 600–3200 Hz 宽域高音与 <80 Hz 极低嘎裂音色保持。' },
+      prosody: { tag: '01 · 多语与 IPA 韵律模型', name: 'Text2Prosody-Lite v3', params: '6.37 M', size: '12.31 MiB', bench: '3.55 ms CPU', desc: '支持 8 语种与 LANG_IPA 长短音对比，Core 2.2 零泄漏与韩语 AP 精调（val_score 2.7540 · 日语 18.63 ms / r=0.8526 · 中文 22.30 ms / r=0.7865 · 韩语 AP r=0.5643）。' },
+      ipa2tract: { tag: '02 · 声道协同构音规划器', name: 'IPA2Tract-Lite v4', params: '11.11 M', size: '21.35 MiB', bench: 'MAE33 0.06918', desc: '32 维严式 IPA 特征 + 3 阶临界阻尼 qTA 协同过渡，Core 2.2 级联几何精调（val MAE33 0.06918 · 闭塞区间 0.1913 cm² · 中古疑母 [ŋa] 0.0294 cm² · ORT 19.60 ms），保留 >330 Hz 常态浊声声源守卫。' },
+      tract2vox: { tag: '03 · 24 kHz 混合时域声码器', name: 'Tract2Vox-Lite V5', params: '22.75 M', size: '43.57 MiB', bench: '109.97 ms E2E', desc: 'V5-Hybrid-TD-FIR（GlottisNSF24kV5 + Conformer-320 + 复数谐波 Vocos + 因果最小相位 FIR 噪源滤波），Core 2.2 跨域闭塞精调（JVS Mel24 0.5088 / WavLM-L24 0.9086 · 5 曲 PESQ 1.819 · RTF 0.0367），支持 600–3200 Hz 宽域高音与 <80 Hz 极低嘎裂音色保持。' },
       area: { tag: '04 · 声管截面积代理', name: 'Tract2Area-Proxy v2', params: '1.51 M', size: '2.91 MiB', bench: 'R² 0.99805', desc: '6 区声管最小截面积代理模型，收窄点 MAE 仅 0.00975 cm²，单次前向耗时 1.69 ms。' },
-      spk: { tag: '05 · 跨发声态说话人编码器', name: 'Vox2Spk-Lite v3.1', params: '4.59 M', size: '8.79 MiB', bench: 'EER 0.00%', desc: '从任意干声提取 512 维说话人音色嵌入与中位基频自适应参数，跨气声/嘎裂/假声保持稳定身份。' },
-      vox2tract: { tag: '06 · 33 维真实语音声道重建', name: 'Vox2Tract-Lite XL', params: '12.04 M', size: '23.17 MiB', bench: '34.07 ms CPU', desc: 'M33 Student XL 单次前向从实录音频反演 33 维声道/声源轨迹与 65 段声道截面积（R² = 0.7299）。' },
-      align: { tag: '07 · 252 音标集严式对齐', name: 'Vox2Align-Lite v2', params: '19.29 M', size: '37.10 MiB', bench: 'MAE 8.22 ms', desc: 'v3_robust 252 音标集严式 IPA 多语种强制对齐，TIMIT 8.22 ms / AISHELL-3 11.6 ms，静音误报 0.0002。' },
+      spk: { tag: '05 · 跨发声态说话人编码器', name: 'Vox2Spk-Lite v3.1', params: '4.60 M', size: '8.79 MiB', bench: 'EER 3.03%', desc: '从任意干声提取 512 维说话人音色嵌入与中位基频自适应参数（EER 3.03% · 跨发声态分离 +0.5468 · DPDFNet 跨视角 EER 0.00%）。' },
+      vox2tract: { tag: '06 · 33 维真实语音声道重建', name: 'Vox2Tract-Lite XL', params: '12.04 M', size: '23.17 MiB', bench: '27.32 ms CPU', desc: 'M33 Student XL Core 2.2 精调，从实录音频反演 33 维声道/声源轨迹与 65 段声道截面积（全辅音部位 0.9315 · 塞音 0.9820 · 软腭 0.9391 · dev R² 0.7307 · EMA PCC 0.5112 · EGG AUC 0.7711）。' },
+      align: { tag: '07 · 252 音标集严式对齐', name: 'Vox2Align-Lite v2', params: '19.29 M', size: '37.10 MiB', bench: 'TIMIT 7.99 ms', desc: 'v3_robust 252 音标集严式 IPA 多语种强制对齐，Core 2.2 变体路由精调（引导 82.07% / 自动标音 81.91% · TIMIT MAE 7.99 ms · 中文 8.76 ms · -36 dB 误报 0.00365）。' },
       dpdf: { tag: '08 · 第三方开源降噪前置 (Apache-2.0)', name: 'DPDFNet2（非自研）', params: '2.58 M', size: '10.01 MiB', bench: '1.33 ms/帧', desc: '集成第三方开源项目 ceva-ip/DPDFNet，负责 48 kHz 宽带实录语音降噪，提升后续真实语音声道重建与音色提取鲁棒性。' },
       swiftf0: { tag: '09 · 第三方开源基频追踪 (MIT)', name: 'SwiftF0 v0.3.0（非自研）', params: '0.03 M', size: '0.13 MiB', bench: '29.9K 参数', desc: '集成第三方开源项目 lars76/swift-f0，极轻量实现桌面端与纯浏览器端实时基频追踪与方言采录拟合。' },
     };

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { defaultVtlTransport } from '@vocalcut/model-adapters';
 import ModuleGuideButton from '@/components/guide/ModuleGuideButton.vue';
 import { metricsFromVtlSnapshot } from '@/data/vtl-acoustic';
@@ -141,6 +141,8 @@ let compareAbort: AbortController | null = null;
 let morphPoseTimer: number | null = null;
 let compareDragSyncTimer: number | null = null;
 let labDisposed = false;
+let viewActive = true;
+let playListenerAttached = false;
 
 function extractTractFromExplorePose(ep: ExplorePose): Record<TractParamName, number> {
   const def = defaultTractParams();
@@ -745,7 +747,26 @@ watch(
   },
 );
 
+function onExplorePlayShortcut(): void {
+  if (!viewActive || labDisposed || wb.activeWorkspace.value !== 'explore') return;
+  void audio.auditionCurrent('once');
+}
+
+function attachExplorePlayListener(): void {
+  if (playListenerAttached || typeof window === 'undefined') return;
+  window.addEventListener('vocalcut:explore-play', onExplorePlayShortcut);
+  playListenerAttached = true;
+}
+
+function detachExplorePlayListener(): void {
+  if (!playListenerAttached || typeof window === 'undefined') return;
+  window.removeEventListener('vocalcut:explore-play', onExplorePlayShortcut);
+  playListenerAttached = false;
+}
+
 onMounted(() => {
+  viewActive = true;
+  attachExplorePlayListener();
   if (layout.value) {
     updateDefaultSideWidth(layout.value.clientWidth);
     layoutObserver = new ResizeObserver(([entry]) => updateDefaultSideWidth(entry.contentRect.width));
@@ -756,7 +777,14 @@ onMounted(() => {
   void audio.warmDefaultVoice();
 });
 
+onActivated(() => {
+  viewActive = true;
+  attachExplorePlayListener();
+});
+
 onDeactivated(() => {
+  viewActive = false;
+  detachExplorePlayListener();
   audio.stopPhonation();
   if (demoRafId !== null) {
     cancelAnimationFrame(demoRafId);
@@ -765,6 +793,8 @@ onDeactivated(() => {
 });
 
 onBeforeUnmount(() => {
+  viewActive = false;
+  detachExplorePlayListener();
   layoutObserver?.disconnect();
   labDisposed = true;
   compareFetchSeq++;

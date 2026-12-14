@@ -121,6 +121,15 @@ class _RealtimeSessionState:
         self.updated_at: float = time.monotonic()
 
 
+def _parse_bool_flag(payload: Dict[str, Any], key: str, default: bool) -> Tuple[Optional[bool], Optional[Dict[str, Any]]]:
+    if key not in payload or payload[key] is None:
+        return default, None
+    val = payload[key]
+    if not isinstance(val, bool):
+        return None, validation_error(key, f"{key} 须为布尔值")
+    return val, None
+
+
 class RealtimeM27Service:
     """Thread-safe pure-ONNX service for near-realtime sliding-window inversion & voice conversion."""
 
@@ -558,8 +567,14 @@ class RealtimeM27Service:
         if not isinstance(payload, dict):
             return {"ok": False, "error": {"code": "validation_error", "hint": "请求体须为 JSON 对象"}}
 
-        warmup = payload.get("warmup") is True
-        synthesize_audio = bool(payload.get("synthesize_audio", False))
+        warmup, err = _parse_bool_flag(payload, "warmup", False)
+        if err is not None:
+            return err
+        assert warmup is not None
+        synthesize_audio, err = _parse_bool_flag(payload, "synthesize_audio", False)
+        if err is not None:
+            return err
+        assert synthesize_audio is not None
         if warmup:
             warmup_frames = payload.get("warmup_window_frames", 85 if synthesize_audio else 35)
             max_window_frames = MAX_LIVE_WINDOW_SAMPLES // HOP_16K
@@ -573,8 +588,12 @@ class RealtimeM27Service:
             pcm_b64 = payload.get("pcm16le_base64")
             if not isinstance(pcm_b64, str) or not pcm_b64.strip():
                 return {"ok": False, "error": {"code": "validation_error", "hint": "缺少 16 kHz PCM 音频窗 pcm16le_base64"}}
+            pcm_b64_s = pcm_b64.strip()
+            max_b64_len = (MAX_LIVE_WINDOW_SAMPLES * 2 * 4) // 3 + 64
+            if len(pcm_b64_s) > max_b64_len:
+                return {"ok": False, "error": {"code": "validation_error", "hint": "实时音频窗长度须为 80 ms–3.0 s 的 16 kHz 16-bit PCM"}}
             try:
-                raw = base64.b64decode(pcm_b64, validate=True)
+                raw = base64.b64decode(pcm_b64_s, validate=True)
             except Exception:
                 return {"ok": False, "error": {"code": "validation_error", "hint": "pcm16le_base64 解码失败"}}
             if len(raw) < 4 * HOP_16K * 2 or len(raw) > MAX_LIVE_WINDOW_SAMPLES * 2 or len(raw) % 2:
@@ -597,10 +616,20 @@ class RealtimeM27Service:
             return out_of_range_error("lookahead_frames", raw_lookahead_frames, 0, MAX_LOOKAHEAD_FRAMES, "frames")
         lookahead_frames = raw_lookahead_frames
 
-        include_tract_geometry = bool(payload.get("include_tract_geometry", True))
-        include_tract_3d = bool(payload.get("include_tract_3d", False))
-        include_tract_3d_topology = bool(payload.get("include_tract_3d_topology", False))
-        use_timbre_model = bool(payload.get("use_timbre_model", True))
+        include_tract_geometry, err = _parse_bool_flag(payload, "include_tract_geometry", True)
+        if err is not None:
+            return err
+        include_tract_3d, err = _parse_bool_flag(payload, "include_tract_3d", False)
+        if err is not None:
+            return err
+        include_tract_3d_topology, err = _parse_bool_flag(payload, "include_tract_3d_topology", False)
+        if err is not None:
+            return err
+        use_timbre_model, err = _parse_bool_flag(payload, "use_timbre_model", True)
+        if err is not None:
+            return err
+        assert include_tract_geometry is not None and include_tract_3d is not None
+        assert include_tract_3d_topology is not None and use_timbre_model is not None
         raw_fps = payload.get("fps", 25)
         if type(raw_fps) is not int:
             return validation_error("fps", "fps 须为 10–50 之间的整数")
@@ -669,24 +698,27 @@ class RealtimeM27Service:
         # Fast-path silence bypass: < 1 ms CPU, zero tongue twitching, zero hallucinated breath noise
         if window_rms_peak < SILENCE_RMS_THRESHOLD or emit_rms_peak < SILENCE_RMS_THRESHOLD:
             # Smoothly relax from previous frame back to resting pose
-            prev = session.last_m33_phys.copy()
-            emitted_m33 = np.empty((n_emit, 33), dtype=np.float32)
-            pr_col = M33_INDEX["PR"]
-            ra_col = M33_INDEX["RA"]
-            asp_col = M33_INDEX["ASP_G"]
-            dp_col = M33_INDEX["DP"]
-            for k in range(n_emit):
-                alpha_relax = 0.45
-                prev = ((1.0 - alpha_relax) * prev + alpha_relax * REST_M33_PHYS).astype(np.float32)
-                prev[pr_col] = 0.0
-                prev[ra_col] = 0.0
-                prev[asp_col] = 0.0
-                prev[dp_col] = 0.0
-                emitted_m33[k] = prev
-            session.last_m33_phys = emitted_m33[-1].copy()
-            session.last_f0_hz = 130.0
-            session.last_voiced = 0.0
-            session.emitted_frame_cursor += n_emit
+            with self._lock:
+                prev = session.last_m33_phys.copy()
+                had_audio_pred = bool(session.has_audio_predecessor)
+                emitted_m33 = np.empty((n_emit, 33), dtype=np.float32)
+                pr_col = M33_INDEX["PR"]
+                ra_col = M33_INDEX["RA"]
+                asp_col = M33_INDEX["ASP_G"]
+                dp_col = M33_INDEX["DP"]
+                for k in range(n_emit):
+                    alpha_relax = 0.45
+                    prev = ((1.0 - alpha_relax) * prev + alpha_relax * REST_M33_PHYS).astype(np.float32)
+                    prev[pr_col] = 0.0
+                    prev[ra_col] = 0.0
+                    prev[asp_col] = 0.0
+                    prev[dp_col] = 0.0
+                    emitted_m33[k] = prev
+                session.last_m33_phys = emitted_m33[-1].copy()
+                session.last_f0_hz = 130.0
+                session.last_voiced = 0.0
+                session.emitted_frame_cursor += n_emit
+                session.has_audio_predecessor = synthesize_audio
 
             emitted_f0 = np.full(n_emit, 130.0, dtype=np.float32)
             emitted_v = np.zeros(n_emit, dtype=np.float32)
@@ -721,15 +753,20 @@ class RealtimeM27Service:
             if synthesize_audio:
                 # A zero-valued overlap fades the preceding voiced block into
                 # silence on the same 24 kHz sample clock as voiced-to-voiced blocks.
-                overlap_l = LIVE_AUDIO_OVERLAP_24K if session.has_audio_predecessor else 0
+                overlap_l = LIVE_AUDIO_OVERLAP_24K if had_audio_pred else 0
                 out["audio_sr"] = SR_24K
                 out["overlap_left_samples"] = overlap_l
                 out["pcm16le_base64"] = base64.b64encode(
                     np.zeros(overlap_l + n_emit * HOP_24K, dtype="<i2").tobytes()
                 ).decode("ascii")
-            session.has_audio_predecessor = synthesize_audio
             out["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
             return out
+
+        if synthesize_audio and use_timbre_model and not speaker_key and speaker_wav_b64:
+            prep = self.prepare_speaker({"speaker_wav_base64": speaker_wav_b64})
+            if prep.get("ok") and prep.get("speaker_key"):
+                speaker_key = str(prep["speaker_key"])
+                speaker_wav_b64 = ""
 
         applied_spk_f0_ratio = 1.0
         target_spk_f0_hz = self._resolve_live_speaker_target_f0_hz(
@@ -919,7 +956,8 @@ class RealtimeM27Service:
             out["audio_sr"] = SR_24K
             out["overlap_left_samples"] = int(overlap_l)
             out["pcm16le_base64"] = audio_pcm_b64
-        session.has_audio_predecessor = audio_pcm_b64 is not None
+        with self._lock:
+            session.has_audio_predecessor = audio_pcm_b64 is not None
         out["compute_ms"] = round((time.perf_counter() - t0) * 1000.0, 1)
         if warmup:
             return {"ok": True, "compute_ms": out["compute_ms"]}

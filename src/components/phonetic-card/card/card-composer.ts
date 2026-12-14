@@ -71,9 +71,6 @@ export interface CardDesignOptions {
   textScale: number;
   offsetA: { x: number; y: number };
   offsetB: { x: number; y: number };
-  mascotScale: number;
-  mascotX?: number;
-  mascotY?: number;
 }
 
 export interface ComposeCardInput {
@@ -104,7 +101,6 @@ export interface ComposeCardInput {
   snapshotA: PtbPoseSnapshot | null;
   vtlImageA: RasterCardImage | null;
   vtlImageB: RasterCardImage | null;
-  mascotImage: RasterCardImage | null;
   vowelRefs: readonly CardVowelRefPoint[];
   project: VcProject;
   activeClipId: string;
@@ -127,7 +123,6 @@ export interface ComposeCardGeometry {
   moduleBoxes: CardModuleBox[];
   gutters: CardGutter[];
   tractBoxes?: { a: CardBox; b?: CardBox };
-  mascotBox?: CardBox;
 }
 
 function clampScale(v: number, fallback = 1, min = 0.6, max = 1.8): number {
@@ -449,27 +444,11 @@ export function composeCardToCanvas(input: ComposeCardInput): ComposeCardGeometr
     }
   }
 
-  // 5. Optional mascot sticker (Strictly anchored to bottom-right safe corner unless dragged)
-  let mascotBox: CardBox | undefined;
-  if (input.mascotImage) {
-    const size = shortSide * 0.1 * clampScale(design.mascotScale, 1, 0.4, 2.2);
-    const cx = design.mascotX === undefined ? innerRight - size * 0.52 : w * design.mascotX;
-    const cy = design.mascotY === undefined ? stageBottom - size * 0.52 : h * design.mascotY;
-    mascotBox = {
-      x: Math.min(cardBox.x + cardBox.w - size, Math.max(cardBox.x, cx - size / 2)),
-      y: Math.min(cardBox.y + cardBox.h - size, Math.max(cardBox.y, cy - size / 2)),
-      w: size,
-      h: size,
-    };
-    drawImageContainSimple(ctx, input.mascotImage, mascotBox);
-  }
-
   return {
     cardBox,
     contentBox,
     moduleBoxes,
     gutters,
     tractBoxes,
-    mascotBox,
   };
 }

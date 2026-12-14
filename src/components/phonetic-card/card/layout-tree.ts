@@ -148,7 +148,7 @@ export const CARD_MODULES: ReadonlyArray<CardModuleMeta> = [
     title: '方言音系 · 五度调值与连读变调',
     shortTitle: '方言与变调',
     category: 'continuum-dialect',
-    sourcePage: '方言与变调',
+    sourcePage: '发音词典管理',
     desc: '赵元任五度标调曲线与本调→变调推导链路',
   },
   {

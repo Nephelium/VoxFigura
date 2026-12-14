@@ -146,7 +146,7 @@ M33_ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     "f0_pr": {
         "id": "f0_pr",
         "label": "音高与声门下压 (F0 + PR)",
-        "desc": "宽音域基频轮廓（20–1200 Hz）与声门下压驱动包络",
+        "desc": "宽音域基频轮廓（训练 20–1200 Hz，运行时扩展至 F0_SYNTH_MAX = 3200 Hz）与声门下压驱动包络",
         "indices": [20],
         "includes_f0": True,
         "recommended_delta": False,
@@ -204,12 +204,12 @@ M33_ORGAN_GROUPS: Dict[str, Dict[str, Any]] = {
     },
     "speaker": {
         "id": "speaker",
-        "label": "说话人音色 (Vox2Spk-v3)",
+        "label": "说话人音色 (Vox2Spk-Lite)",
         "desc": "512 维发声态解耦静态音色身份，在时间轴上球面插值",
         "indices": [],
         "is_speaker": True,
         "recommended_delta": False,
-        "coupling_note": "仅作用于 Tract2Vox-M33-24k，用于句内音色过渡",
+        "coupling_note": "仅作用于 Tract2Vox-Lite，用于句内音色过渡",
     },
 }
 
@@ -1223,6 +1223,16 @@ def apply_m33_dual_speaker_morph(
             if np.any(both):
                 log_blend = (1.0 - w_eff[both]) * np.log(f0_a_work[both]) + w_eff[both] * np.log(f0_b_work[both])
                 f0_out[both] = np.exp(log_blend).astype(np.float32)
+            if output_f0_range_hz is not None:
+                lo_f0, hi_f0 = output_f0_range_hz
+                active_f0 = (f0_out > 1.0) & (w_eff > 1e-4)
+                if np.any(active_f0):
+                    min_f0 = float(np.min(f0_out[active_f0]))
+                    max_f0 = float(np.max(f0_out[active_f0]))
+                    if min_f0 < lo_f0:
+                        raise F0ShiftOutOfRange(min_f0)
+                    if max_f0 > hi_f0:
+                        raise F0ShiftOutOfRange(max_f0)
 
     # Optional register shift when f0_coupling is checked in dual mode
     auto_shift_st = 0.0
@@ -1241,7 +1251,7 @@ def apply_m33_dual_speaker_morph(
                 f0_safe = np.where(va, f0_out, np.float32(125.0))
                 shifted = apply_f0_semitone_coupling(
                     f0_safe, f0_gate, semitones=st, strength=1.0,
-                    output_range_hz=output_f0_range_hz or (F0_WIDE_MIN, F0_WIDE_MAX),
+                    output_range_hz=output_f0_range_hz or (F0_WIDE_MIN, F0_SYNTH_MAX),
                 )
                 f0_out = np.where(va, shifted, f0_out).astype(np.float32)
                 auto_shift_st = round(st, 2)

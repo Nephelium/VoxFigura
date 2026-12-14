@@ -54,7 +54,8 @@ function emitVtlActivity(event: Record<string, unknown>): void {
 }
 
 async function initialize(): Promise<Pyodide> {
-  const runtime = new URL(import.meta.env.BASE_URL + 'vocal-wasm/runtime/', worker.location.origin);
+  const base = (import.meta.env.BASE_URL || '/').replace(/\/?$/, '/');
+  const runtime = new URL(`${base}vocal-wasm/runtime/`, worker.location.origin);
   emitVtlActivity({ type: 'prepare', id: 'vtl-wasm:pyodide', label: '加载 VTL 2.4 浏览器运行时' });
   let python: Pyodide;
   try {

@@ -46,7 +46,8 @@ def ensure_pure_numpy_imports() -> None:
 from prosody_timeline import _sigmoid, prosody_inference_steps
 from onnx_guided_alignment import (
     ALANG_EN, ALANG_ZH, ALIGN_V2_IPA_TO_ID, ALIGN_V2_VOWEL_SET, ALIGN_VOCAB_V2, ATONE_EN_1, V2_BLANK_ID, V2_SIL_ID,
-    _export_praat_textgrid, _log_softmax, _softmax, _viterbi_guided_align_v2, decode_guided_alignment,
+    _export_praat_textgrid, _log_softmax, _softmax, _viterbi_guided_align_v2, blind_decode_m33_narrow_island,
+    decode_guided_alignment,
 )
 
 
@@ -824,94 +825,7 @@ def _decode_mandarin_blind_island(
     return syllables_out, phones_out, float(sc_loc)
 
 
-def _blind_decode_m33_narrow_island(
-    frame_lp: np.ndarray,
-    bnd_p: np.ndarray,
-    sp_p: np.ndarray,
-    lang_p: np.ndarray,
-    vocab: Sequence[str],
-    lang_names: Sequence[str],
-    t_offset: int,
-    hop_sec: float = 0.02,
-) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
-    """Decode any language/singing speech island into strict narrow IPA using 182-vocab Vox2Align-M33."""
-    t_len, v_len = frame_lp.shape
-    em = frame_lp.astype(np.float64).copy()
-    em[:, V2_BLANK_ID] = -1e9
-    sp = np.clip(sp_p.astype(np.float64), 1e-4, 1.0 - 1e-4)
-    em[:, V2_SIL_ID] += 0.65 * np.log(1.0 - sp)
-    em[:, 2:] += 0.35 * np.log(sp)[:, None]
-    bnd = np.clip(bnd_p[:, 0].astype(np.float64), 0.01, 0.99)
-    dyn_pen = 1.05 * (1.0 - 0.80 * bnd)
-    dp = np.full((t_len, v_len), -1e18, dtype=np.float64)
-    bp = np.zeros((t_len, v_len), dtype=np.int32)
-    dp[0] = em[0]
-    for t in range(1, t_len):
-        prev = dp[t - 1]
-        best_i = int(np.argmax(prev))
-        sw = prev[best_i] - dyn_pen[t]
-        use_sw = sw > prev
-        dp[t] = np.where(use_sw, sw, prev) + em[t]
-        bp[t] = np.where(use_sw, best_i, np.arange(v_len, dtype=np.int32))
-    path = np.zeros(t_len, dtype=np.int32)
-    path[t_len - 1] = int(np.argmax(dp[t_len - 1]))
-    for t in range(t_len - 1, 0, -1):
-        path[t - 1] = int(bp[t, path[t]])
-
-    segs: List[Tuple[int, int, int]] = []
-    cur_p, cur_s = int(path[0]), 0
-    for t in range(1, t_len):
-        if int(path[t]) != cur_p:
-            segs.append((cur_s, t, cur_p))
-            cur_s, cur_p = t, int(path[t])
-    segs.append((cur_s, t_len, cur_p))
-
-    lang_mean = lang_p.mean(axis=0)
-    dom_lang_idx = int(np.argmax(lang_mean[1:])) + 1 if len(lang_mean) > 1 else 0
-    dom_lang = str(lang_names[dom_lang_idx]) if dom_lang_idx < len(lang_names) else "ipa"
-    vowels_ch = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
-
-    phones: List[Dict[str, Any]] = []
-    for s, e, pid in segs:
-        if pid <= V2_SIL_ID or pid >= len(vocab):
-            continue
-        sym = str(vocab[pid])
-        conf = float(np.exp(np.clip(np.mean(frame_lp[s:e, pid]), -10.0, 0.0)))
-        w0, w1 = max(0, s - 1), min(t_len, s + 2)
-        syl_p = float(np.max(bnd_p[w0:w1, 1])) if s > 0 else 1.0
-        phones.append({
-            "ipa": sym, "pid": pid,
-            "start_s": round((t_offset + s) * hop_sec, 4),
-            "end_s": round((t_offset + e) * hop_sec, 4),
-            "dur_ms": round((e - s) * hop_sec * 1000.0, 1),
-            "conf": round(conf, 3), "is_sil": False,
-            "is_vowel": (sym in ALIGN_V2_VOWEL_SET) or any(ch in vowels_ch for ch in sym),
-            "lang": dom_lang, "syl_onset_prob": syl_p,
-        })
-    if not phones:
-        return [], []
-    groups: List[List[Dict[str, Any]]] = [[phones[0]]]
-    for ph in phones[1:]:
-        if any(x["is_vowel"] for x in groups[-1]) and ph["syl_onset_prob"] >= 0.45:
-            groups.append([ph])
-        else:
-            groups[-1].append(ph)
-    merged: List[List[Dict[str, Any]]] = []
-    for g in groups:
-        if not any(x["is_vowel"] for x in g) and merged:
-            merged[-1].extend(g)
-        else:
-            merged.append(g)
-    syllables: List[Dict[str, Any]] = []
-    for grp in merged:
-        ipa_str = "[" + "".join(x["ipa"] for x in grp) + "]"
-        syllables.append({
-            "label": ipa_str, "sub_label": dom_lang, "lang": dom_lang,
-            "start_s": grp[0]["start_s"], "end_s": grp[-1]["end_s"],
-            "dur_ms": round((grp[-1]["end_s"] - grp[0]["start_s"]) * 1000.0, 1),
-            "phones": grp, "is_sil": False,
-        })
-    return syllables, phones
+_blind_decode_m33_narrow_island = blind_decode_m33_narrow_island
 
 
 def analyze_waveform_onnx(
@@ -1204,6 +1118,8 @@ def analyze_waveform_onnx(
 
     text_clean = unicodedata.normalize("NFKC", text or "").replace("’", "'").strip()
     mode = alignment_mode or ("guided" if text_clean else "blind")
+    if lang == "ipa" and mode == "guided":
+        mode = "blind"
     if v2_sess is None and joint_align_outputs is None:
         mode = "none"
     alignment_error = None
@@ -1265,9 +1181,17 @@ def analyze_waveform_onnx(
             if ib - ia < 3:
                 continue
             if v2_is_m33 and m33_align_vocab is not None:
-                isl_syls, isl_phs = _blind_decode_m33_narrow_island(
+                isl_syls, isl_phs = blind_decode_m33_narrow_island(
                     frame_lp[ia:ib], bnd_p[ia:ib], sp_p_eff[ia:ib], lang_p[ia:ib],
                     m33_align_vocab["vocab"], m33_align_vocab["lang_names"], t_offset=ia,
+                    force_lang="ipa" if lang == "ipa" else None,
+                )
+                syllables.extend(isl_syls)
+                phones.extend(isl_phs)
+            elif lang == "ipa":
+                isl_syls, isl_phs = blind_decode_m33_narrow_island(
+                    frame_lp[ia:ib], bnd_p[ia:ib], sp_p_eff[ia:ib], lang_p[ia:ib],
+                    ALIGN_VOCAB_V2, ("auto_ipa", "zh", "en"), t_offset=ia, force_lang="ipa",
                 )
                 syllables.extend(isl_syls)
                 phones.extend(isl_phs)

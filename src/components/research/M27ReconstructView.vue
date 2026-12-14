@@ -2,7 +2,7 @@
 import '@/styles/acoustic-charts.css';
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue';
 import { SAMPLE_RATE_HZ, parseTextGrid, type TextGridDocument } from '@vocalcut/core';
-import { M27Adapter, type AnatomyVtlnMode, type M27AnimFrame, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
+import { M27Adapter, type AnatomyVtlnMode, type M27AlignmentLanguage, type M27AnimFrame, type M27TrajectoryAnim } from '@vocalcut/model-adapters';
 import { defaultTractParams, tractRecordToArray19, useWorkbenchStore } from '@/stores/workbench';
 import {
   drawM27GlottisCanvas,
@@ -37,6 +37,8 @@ import ReconstructionAlignment from './ReconstructionAlignment.vue';
 import ReconstructionMicControl from './ReconstructionMicControl.vue';
 import ReconstructionTranscriptionActions from './ReconstructionTranscriptionActions.vue';
 import AudioRecordPrepModal, { type AudioRecordPrepResult } from './AudioRecordPrepModal.vue';
+import { ALIGNMENT_LANG_OPTIONS, isPurePhoneLang, toTranscriptionLang } from './alignment-options';
+import { createModalBackdropGuard } from './modal-backdrop-guard';
 import { fallbackAlignmentGrid } from './alignment-boundaries';
 import {
   prepareReconstructionCut,
@@ -159,13 +161,6 @@ const {
   status,
 } = m27Session;
 
-const anatomyVtlnOptions: SelectOption<AnatomyVtlnMode>[] = [
-  { value: 'auto', label: '自动（双斜率 VTLN）' },
-  { value: 'female', label: '标准女声（咽 0.86 / 口 0.94）' },
-  { value: 'female_low', label: '低女声 / 高男声（咽 0.91 / 口 0.96）' },
-  { value: 'off', label: '关闭（原始频谱）' },
-];
-
 // DOM refs
 const audio = ref<HTMLAudioElement | null>(null);
 const input = ref<HTMLInputElement | null>(null);
@@ -209,11 +204,13 @@ interface M27RecordPrepDraft {
   file: File;
   originalFile: File;
   text: string;
-  lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+  lang: M27AlignmentLanguage;
   grid: TextGridDocument | null;
   fromExisting: boolean;
 }
 const recordPrepDraft = shallowRef<M27RecordPrepDraft | null>(null);
+const incomingBackdropGuard = createModalBackdropGuard();
+const assignBackdropGuard = createModalBackdropGuard();
 const playing = ref(false);
 const auditioningWindow = ref(false);
 const cutting = ref(false);
@@ -353,7 +350,6 @@ const livePhonationOptions = computed<SelectOption<string>[]>(() => {
   const experimental: SelectOption<string>[] = [];
   const custom: SelectOption<string>[] = [];
   for (const preset of livePhonationPresets.value) {
-    if (preset.supports_diplophonia || preset.id === 'diplophonia') continue;
     if (!preset.builtin) {
       custom.push(formatLivePhonationOption(preset, '自定义发声预设'));
     } else if (isMixerPresetExperimental(preset)) {
@@ -474,13 +470,7 @@ function builtinVoiceLabel(id?: string): string {
   return defaultMaleLabel;
 }
 
-const alignLangOptions = [
-  { value: 'auto', label: '自动识别语种' },
-  { value: 'zh', label: '普通话' },
-  { value: 'en', label: '英语' },
-  { value: 'ja', label: '日语' },
-  { value: 'ko', label: '韩语' },
-] as const;
+const alignLangOptions = ALIGNMENT_LANG_OPTIONS;
 
 const liveDelayOptions = REALTIME_DELAY_TARGETS_MS.map((delay) => ({
   value: delay,
@@ -1807,12 +1797,17 @@ function acceptAlignmentGrid(
   const modelLabel = alignment.model === 'Vox2Tract-Lite' ? 'Vox2Tract-Lite 联合模型' : alignment.model ?? '模型';
   sourceTextGridName.value = '模型对齐 · ' + modelLabel;
 
-  // If text was left blank, backfill recognized syllables/words if available (T-52)
-  if (!alignmentText.value.trim() && Array.isArray(alignment.syllables) && alignment.syllables.length) {
+  // If text was left blank, backfill recognized orthography words if available (skip pure IPA/blind bracket labels)
+  if (
+    !isPurePhoneLang(alignmentLang.value) &&
+    !alignmentText.value.trim() &&
+    Array.isArray(alignment.syllables) &&
+    alignment.syllables.length
+  ) {
     const words = alignment.syllables
       .filter((s) => !s.is_sil)
       .map((s) => stripRedundantPinyin(s.word || s.label || ''))
-      .filter(Boolean);
+      .filter((w) => w && !/^\[.*\]$/.test(w) && !/^\/.*\/$/.test(w));
     if (words.length) {
       const joined = words.every((w) => /^[A-Za-z'’-]+$/.test(w)) ? words.join(' ') : words.join('');
       if (joined) alignmentText.value = joined;
@@ -1821,7 +1816,9 @@ function acceptAlignmentGrid(
   alignmentMessage.value =
     alignment.mode === 'guided'
       ? `已按参考文本生成 ${modelLabel}对齐边界`
-      : `已生成 ${modelLabel}声学音素边界`;
+      : isPurePhoneLang(alignmentLang.value)
+        ? `已完成 ${modelLabel}不限语种纯音素识别`
+        : `已生成 ${modelLabel}声学音素边界`;
 }
 
 function invalidateModelGrid() {
@@ -1880,7 +1877,7 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
   alignmentMessage.value = mode === 'cloud' ? '正在使用 DeepSeek API 识别录音…' : '正在使用本地 SenseVoice-Small 识别录音…';
 
   try {
-    const result = await requestTranscription(file, alignmentLang.value, request.signal, {
+    const result = await requestTranscription(file, toTranscriptionLang(alignmentLang.value), request.signal, {
       mode,
       deepSeekKey: key,
       model: store.localWhisperModel.value,
@@ -1908,7 +1905,7 @@ async function transcribeReferenceText(mode: 'local' | 'cloud' = 'local') {
 
 async function runBrowserRecordingAnalysis(
   file: Blob,
-  guide?: { text: string; lang: 'auto' | 'zh' | 'en' | 'ja' | 'ko' },
+  guide?: { text: string; lang: M27AlignmentLanguage; mode?: 'guided' | 'blind' },
   vtlnMode?: AnatomyVtlnMode,
 ) {
   if (!__APP_STATIC_WEB__) throw new Error('浏览器推理仅在纯网页版启用');
@@ -1920,7 +1917,7 @@ async function runBrowserRecordingAnalysis(
     const { analyzeBrowserTract50Hz, decodeBrowserAnalysisAudio } = await import('@/data/browser-audio-analysis');
     const samples = await decodeBrowserAnalysisAudio(file);
     const browserGuide = guide
-      ? { text: guide.text, lang: guide.lang }
+      ? { text: guide.text, lang: guide.lang, mode: guide.mode }
       : undefined;
     return await analyzeBrowserTract50Hz(samples, true, signal, browserGuide, vtlnMode ? { vtlnMode } : undefined);
   } finally {
@@ -1931,22 +1928,23 @@ async function runBrowserRecordingAnalysis(
 async function alignTranscript() {
   await waitForSourceNormalization();
   const file = sourceFile.value;
-  const text = alignmentText.value.trim();
+  const lang = alignmentLang.value;
+  const purePhone = isPurePhoneLang(lang);
+  const text = purePhone ? '' : alignmentText.value.trim();
+  const mode = purePhone || !text ? 'blind' : 'guided';
   if (!file || aligning.value || transcribing.value || working.value || cutting.value) return;
   const generation = ++alignmentRun;
-  const lang = alignmentLang.value;
   aligning.value = true;
-  alignmentMessage.value = __APP_STATIC_WEB__
-    ? '正在使用 Vox2Align-Lite v2 模型对齐…'
+  alignmentMessage.value = purePhone
+    ? '正在执行不限语种纯音素识别…'
     : text
       ? '正在按原文对齐…'
       : '正在自动识别音素并对齐…';
   try {
     if (__APP_STATIC_WEB__) {
-      if (!text) throw new Error('纯网页版需填写参考文本后再执行原文对齐');
-      const analysis = await runBrowserRecordingAnalysis(file, { text, lang });
+      const analysis = await runBrowserRecordingAnalysis(file, { text, lang, mode });
       if (generation !== alignmentRun || sourceFile.value !== file || unmounted) return;
-      if (!analysis.alignment) throw new Error(analysis.alignmentError?.hint || '未获得与参考文本匹配的音素区间');
+      if (!analysis.alignment) throw new Error(analysis.alignmentError?.hint || '未获得有效的音素区间');
       acceptAlignmentGrid(analysis.alignment, true);
       rememberSource();
       return;
@@ -1958,7 +1956,7 @@ async function alignTranscript() {
       filename: sourceName.value,
       text,
       lang,
-      alignment_mode: text ? 'guided' : 'blind',
+      alignment_mode: mode,
       compute_device: store.computeDevice.value,
     });
     if (generation !== alignmentRun || sourceFile.value !== file) return;
@@ -1996,8 +1994,10 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
   }
 
   const token = ++requestGeneration;
-  const text = alignmentText.value.trim();
-  const guide = !!text && !fixedTextGrid.value;
+  const purePhone = isPurePhoneLang(alignmentLang.value);
+  const text = purePhone ? '' : alignmentText.value.trim();
+  const guide = !purePhone && !!text && !fixedTextGrid.value;
+  const blindPurePhone = purePhone && !fixedTextGrid.value && !sourceTextGrid.value;
   const guideRun = alignmentRun;
   const speakerProfile: 'default-male' | 'default-female' | 'jingjing-lecture' | undefined =
     isBuiltinVoiceChoice(speakerChoice.value) ? speakerChoice.value : undefined;
@@ -2013,7 +2013,11 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
       if (action === 'reconstruct') {
         const analysis = await runBrowserRecordingAnalysis(
           file,
-          guide ? { text, lang: alignmentLang.value } : undefined,
+          guide
+            ? { text, lang: alignmentLang.value, mode: 'guided' }
+            : blindPurePhone
+              ? { text: '', lang: 'ipa', mode: 'blind' }
+              : undefined,
           anatomyVtlnMode.value,
         );
         if (token !== requestGeneration || sourceFile.value !== file || unmounted) return;
@@ -2025,7 +2029,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
         m33Voiced.value = Array.from(analysis.m33Voiced);
         anim.value = null;
         currentDevice.value = 'cpu';
-        if (guide && guideRun === alignmentRun && !fixedTextGrid.value) {
+        if ((guide || blindPurePhone) && guideRun === alignmentRun && !fixedTextGrid.value) {
           if (analysis.alignment) {
             try { acceptAlignmentGrid(analysis.alignment); }
             catch (error) { alignmentMessage.value = safeReason(error); }
@@ -2162,7 +2166,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
           fps: 25,
           text: guide ? text : undefined,
           lang: alignmentLang.value,
-          alignment_mode: guide ? 'guided' : undefined,
+          alignment_mode: guide ? 'guided' : blindPurePhone ? 'blind' : undefined,
           anatomy_vtln_mode: anatomyVtlnMode.value,
         })
       : await adapter.resynthesize({
@@ -2181,7 +2185,7 @@ async function run(action: 'reconstruct' | 'resynthesize', trigger: 'reconstruct
     // so tract reconstruction and neural/physical resynthesis still complete cleanly.
     if (
       source &&
-      guide &&
+      (guide || blindPurePhone) &&
       !result.ok &&
       (String(result.error.code) === 'model_unloaded' || result.error.hint.includes('Vox2Align-Lite'))
     ) {
@@ -3739,7 +3743,7 @@ async function handleM27TourAction(e: Event): Promise<void> {
     const ok = await loadTourDemoClip();
     if (ok) {
       store.pushToast(
-        `已载入案例音频「${ONBOARDING_AUDIO_SLOTS.zh_spk_a.label}」，请依次点击「按原文对齐」和「开始声道重建」`,
+        '已载入示例录音，点击「开始声道重建」开始分析，或点击「编辑录音」按原文对齐',
         'success',
         3000,
       );
@@ -4046,15 +4050,6 @@ onBeforeUnmount(() => {
             <label class="engine-select-field">
               <span>合成模型</span>
               <VoiceRenderSelect size="sm" :custom-title="voiceRenderHint" />
-            </label>
-            <label class="engine-select-field" title="Fitch-Giedd 分段双斜率 VTLN（1800 Hz 折点，仅对反演前端生效，不影响对齐）">
-              <span>声道解剖补偿</span>
-              <CustomSelect
-                v-model="anatomyVtlnMode"
-                aria-label="声道解剖补偿"
-                size="sm"
-                :options="anatomyVtlnOptions"
-              />
             </label>
           </div>
           <div class="button-row main-run-row">
@@ -4778,7 +4773,15 @@ onBeforeUnmount(() => {
 
     <!-- T-04 Modal: Incoming Audio from Annotation Alignment Bar -->
     <Teleport to="body">
-      <div v-if="incomingDialogOpen" class="export-modal-mask" @click.self="incomingDialogOpen = false">
+      <div
+        v-if="incomingDialogOpen"
+        class="export-modal-mask"
+        @pointerdown.capture="incomingBackdropGuard.onPointerDown"
+        @pointermove.capture="incomingBackdropGuard.onPointerMove"
+        @pointerup.capture="incomingBackdropGuard.onPointerUp"
+        @pointercancel.capture="incomingBackdropGuard.reset"
+        @click.self="incomingBackdropGuard.onMaskClick(() => (incomingDialogOpen = false))"
+      >
         <div class="export-modal-card m27-dialog-card" role="dialog" aria-modal="true" aria-label="补充对齐参考文本">
           <header class="p-head">
             <strong>声道重建与音素对齐</strong>
@@ -4817,7 +4820,7 @@ onBeforeUnmount(() => {
               class="inp"
               maxlength="4000"
               rows="3"
-              placeholder="例如：春眠不觉晓 / Hello world / こんにちは / 안녕하세요（留空则可直接盲对齐或重建）"
+              :placeholder="isPurePhoneLang(alignmentLang) ? '纯音素识别模式：无需填写原文，可直接点击「纯音素识别」或「确认并开始声道重建」' : '例如：春眠不觉晓 / Hello world / こんにちは / 안녕하세요（留空则可直接盲对齐或重建）'"
               @input="editReferenceText"
               @change="rememberSource()"
             />
@@ -4825,13 +4828,14 @@ onBeforeUnmount(() => {
               <CustomSelect
                 size="xs"
                 class="align-lang-select"
+                :min-menu-width="160"
                 aria-label="对齐语言"
                 :disabled="working"
                 :model-value="alignmentLang"
                 :options="alignLangOptions"
                 @update:model-value="
                   (v) => {
-                    alignmentLang = String(v) as 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+                    alignmentLang = String(v) as M27AlignmentLanguage;
                     editReferenceText();
                     rememberSource();
                   }
@@ -4843,7 +4847,7 @@ onBeforeUnmount(() => {
                 :disabled="transcriptionBlocked"
                 @click="alignTranscript"
               >
-                {{ aligning ? '对齐中…' : alignmentText.trim() ? '按原文对齐' : '自动音素识别对齐' }}
+                {{ aligning ? '对齐中…' : isPurePhoneLang(alignmentLang) ? '纯音素识别' : alignmentText.trim() ? '按原文对齐' : '自动音素识别对齐' }}
               </button>
             </div>
             <small v-if="alignmentMessage" class="muted" role="status">{{ alignmentMessage }}</small>
@@ -4861,7 +4865,15 @@ onBeforeUnmount(() => {
 
     <!-- T-49 Modal: Assign Current Playhead Frame 19-D Pose to Target IPA Symbol -->
     <Teleport to="body">
-      <div v-if="assignModalOpen" class="export-modal-mask" @click.self="assignModalOpen = false">
+      <div
+        v-if="assignModalOpen"
+        class="export-modal-mask"
+        @pointerdown.capture="assignBackdropGuard.onPointerDown"
+        @pointermove.capture="assignBackdropGuard.onPointerMove"
+        @pointerup.capture="assignBackdropGuard.onPointerUp"
+        @pointercancel.capture="assignBackdropGuard.reset"
+        @click.self="assignBackdropGuard.onMaskClick(() => (assignModalOpen = false))"
+      >
         <div class="export-modal-card m27-dialog-card" role="dialog" aria-modal="true" aria-label="赋给国际音标构型">
           <header class="p-head">
             <strong>将当前帧构型赋给国际音标</strong>
@@ -5169,7 +5181,7 @@ onBeforeUnmount(() => {
 }
 
 .align-lang-select {
-  min-width: 112px;
+  min-width: 150px;
 }
 
 .handoff-primary {

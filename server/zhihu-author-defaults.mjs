@@ -1,19 +1,28 @@
-import { readFile } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
 import { rankZhihuAuthorItems, readAuthorEntry, readZhihuAuthorIdentity }
   from '../src/editions/hackathon/zhihu-author-identity.mjs';
 
 const path = new URL('./.zhihu-author-defaults.local.json', import.meta.url);
 
 const entries = value => Array.isArray(value) ? value.map(readAuthorEntry).filter(Boolean) : [];
+let cachedDefaults = null;
 
 export async function readZhihuAuthorDefaults() {
-  let config;
   try {
-    config = JSON.parse(await readFile(path, 'utf8'));
+    const st = await stat(path);
+    if (cachedDefaults && cachedDefaults.mtimeMs === st.mtimeMs && cachedDefaults.size === st.size) {
+      return cachedDefaults.value;
+    }
+    const config = JSON.parse(await readFile(path, 'utf8'));
+    const value = { preferred: entries(config?.preferred), blocked: entries(config?.blocked) };
+    cachedDefaults = { mtimeMs: st.mtimeMs, size: st.size, value };
+    return value;
   } catch (error) {
     if (error.code !== 'ENOENT') console.warn('Could not read local Zhihu author defaults.');
+    const empty = { preferred: [], blocked: [] };
+    cachedDefaults = null;
+    return empty;
   }
-  return { preferred: entries(config?.preferred), blocked: entries(config?.blocked) };
 }
 
 export function applyZhihuAuthorDefaults(result, preferences, { random = false, personal } = {}) {

@@ -429,4 +429,32 @@ describe('arranger long-song synthesis optimization & range windowing', () => {
       { windowIndex: 1, fromCache: true, overlapInSmp: 2 * msToSamples(80) },
     ]);
   });
+
+  it('includes returnControlTrack and localModelsRevision in window cache keys', () => {
+    const clip = makeLongClip();
+    const win = { startSmp: 0, endSmp: 4 * SAMPLE_RATE_HZ };
+    const kBase = computeArrangementWindowKey(clip, win, {
+      mode: 'neural',
+      audioGain: 'peak',
+      speaker: 'JD2',
+      returnControlTrack: false,
+      localModelsRevision: 1,
+    });
+    const kWithCtrl = computeArrangementWindowKey(clip, win, {
+      mode: 'neural',
+      audioGain: 'peak',
+      speaker: 'JD2',
+      returnControlTrack: true,
+      localModelsRevision: 1,
+    });
+    const kWithNewRev = computeArrangementWindowKey(clip, win, {
+      mode: 'neural',
+      audioGain: 'peak',
+      speaker: 'JD2',
+      returnControlTrack: false,
+      localModelsRevision: 2,
+    });
+    expect(kWithCtrl).not.toBe(kBase);
+    expect(kWithNewRev).not.toBe(kBase);
+  });
 });

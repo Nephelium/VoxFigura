@@ -128,6 +128,30 @@ export function peekHostedQuota(bucket, ip, limit, nowMs = Date.now()) {
   };
 }
 
+export function reserveHostedInflight(bucket, ip, nowMs = Date.now(), maxInflight = MAX_INFLIGHT_PER_IP) {
+  const day = getBeijingDayKey(nowMs);
+  const records = getBucketMap(bucket, day);
+  const rec = getOrCreateRecord(records, ip);
+  if (rec.inflight >= maxInflight) {
+    return {
+      allowed: false,
+      busy: true,
+      release() {},
+    };
+  }
+  rec.inflight += 1;
+  let settled = false;
+  return {
+    allowed: true,
+    busy: false,
+    release() {
+      if (settled) return;
+      settled = true;
+      rec.inflight = Math.max(0, rec.inflight - 1);
+    },
+  };
+}
+
 export function reserveHostedQuota(bucket, ip, limit, nowMs = Date.now()) {
   const day = getBeijingDayKey(nowMs);
   const records = getBucketMap(bucket, day);

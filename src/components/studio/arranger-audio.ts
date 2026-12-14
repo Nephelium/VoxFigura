@@ -1,6 +1,7 @@
 import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
 import { createStreamPlaybackChain, type SynthesizeRangeOptions, type WorkbenchStore } from '@/stores/workbench';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
+import { localModelsRevision } from '@/data/local-models';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import type { ArrangerTimeRange } from './arranger-edit';
 import type { Instrument, InstrumentCue } from './instrument-voices';
@@ -239,6 +240,8 @@ export function computeArrangementWindowKey(
     ipaPoseSource?: string;
     speakerWavBase64?: string | null;
     f0RefHz?: number;
+    returnControlTrack?: boolean;
+    localModelsRevision?: number;
   },
 ): string {
   const pad = SAMPLE_RATE_HZ;
@@ -292,6 +295,8 @@ export function computeArrangementWindowKey(
     pose: meta.ipaPoseSource ?? '',
     wav: spkHash,
     ref: meta.f0RefHz ?? 0,
+    ctrl: Boolean(meta.returnControlTrack),
+    mrev: meta.localModelsRevision ?? 0,
     vib: controls?.vibrato,
     pert: controls?.perturbation,
     syls,
@@ -438,6 +443,8 @@ export async function synthesizeArrangement(
     ipaPoseSource: options.ipaPoseSource,
     speakerWavBase64: options.speakerWavBase64,
     f0RefHz: voiceInfo?.f0_ref_hz,
+    returnControlTrack: options.returnControlTrack,
+    localModelsRevision: localModelsRevision.value,
   };
   const keys = canCacheWindows
     ? windows.map((w) => computeArrangementWindowKey(clip, w, keyMeta))

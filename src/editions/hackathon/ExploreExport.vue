@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import { computed, onActivated, onBeforeUnmount, onDeactivated, onMounted, ref, watch } from 'vue';
 import { useWorkbenchStore } from '@/stores/workbench';
 import type { PtbPoseSnapshot } from '@/components/research/ptb-physics-charts';
 import IconSvg from '@/components/common/IconSvg.vue';
@@ -18,6 +18,7 @@ let timer = 0;
 let painting = false;
 let pending = false;
 let disposed = false;
+let deactivated = false;
 
 function gcdInt(a: number, b: number): number {
   let x = Math.abs(Math.round(a)) || 1;
@@ -38,18 +39,19 @@ const cardRatioLabel = computed(() => {
 });
 
 function scheduleThumb(): void {
-  if (collapsed.value) return;
+  if (collapsed.value || deactivated) return;
   pending = true;
   if (painting || timer || disposed || session.cardStudioOpen.value) return;
   timer = window.setTimeout(() => {
     timer = 0;
+    if (disposed || deactivated || session.cardStudioOpen.value) return;
     void paintThumb();
   }, 150);
 }
 
 async function paintThumb(): Promise<void> {
   const dest = thumbCanvas.value;
-  if (!dest || disposed || collapsed.value || session.cardStudioOpen.value) return;
+  if (!dest || disposed || deactivated || collapsed.value || session.cardStudioOpen.value) return;
   pending = false;
   painting = true;
   try {
@@ -105,7 +107,6 @@ async function paintThumb(): Promise<void> {
         textScale: 1,
         offsetA: { x: 0, y: 0 },
         offsetB: { x: 0, y: 0 },
-        mascotScale: 1,
       },
       compare,
       title: '',
@@ -128,7 +129,6 @@ async function paintThumb(): Promise<void> {
       snapshotA: (stateA as PtbPoseSnapshot | null) ?? null,
       vtlImageA: refA,
       vtlImageB: refB,
-      mascotImage: null,
       vowelRefs: DEFAULT_JD2_VOWEL_REFS,
       project: wb.project.value,
       activeClipId: wb.activeClipId.value,
@@ -140,7 +140,7 @@ async function paintThumb(): Promise<void> {
     });
   } finally {
     painting = false;
-    if (pending && !disposed && !collapsed.value) scheduleThumb();
+    if (pending && !disposed && !collapsed.value && !deactivated) scheduleThumb();
   }
 }
 
@@ -175,9 +175,24 @@ watch(
   scheduleThumb,
 );
 
-onMounted(scheduleThumb);
+onMounted(() => {
+  deactivated = false;
+  scheduleThumb();
+});
+onActivated(() => {
+  deactivated = false;
+  scheduleThumb();
+});
+onDeactivated(() => {
+  deactivated = true;
+  if (timer) {
+    window.clearTimeout(timer);
+    timer = 0;
+  }
+});
 onBeforeUnmount(() => {
   disposed = true;
+  deactivated = true;
   window.clearTimeout(timer);
 });
 </script>
@@ -188,7 +203,7 @@ onBeforeUnmount(() => {
       v-if="!collapsed"
       type="button"
       class="entry-thumb-wrap"
-      aria-label="打开知乎发音卡排版与导出工坊"
+      aria-label="打开发音卡排版与导出工坊"
       @click="session.openCardStudio('explore')"
     >
       <canvas ref="thumbCanvas" aria-hidden="true" />
@@ -203,11 +218,11 @@ onBeforeUnmount(() => {
       <button
         type="button"
         class="btn sm entry-open-action"
-        aria-label="打开知乎发音卡排版与导出工坊"
+        aria-label="打开发音卡排版与导出工坊"
         @click="session.openCardStudio('explore')"
       >
         <IconSvg name="grid" :size="12" />
-        <span class="entry-open-label">定制并导出知乎发音卡</span>
+        <span class="entry-open-label">定制并导出发音卡</span>
         <span class="mono muted entry-badge">{{ cardRatioLabel }}</span>
       </button>
       <button

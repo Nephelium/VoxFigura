@@ -27,7 +27,7 @@ export function resolveAlternateWebMirror(hostname?: string): WebMirrorSwitchInf
       targetUrl: SERVER_WEB_APP_URL,
       statusLabel: '网速慢？切国内服务器版',
       compactStatusLabel: '切国内版',
-      slowHint: '当前为 GitHub Pages 镜像，若访问或拉取模型较慢，请切换到国内服务器版（同时支持知乎登录）。',
+      slowHint: '当前为 GitHub Pages 镜像，若访问或拉取模型较慢，请切换到国内服务器版。',
     };
   }
   return {

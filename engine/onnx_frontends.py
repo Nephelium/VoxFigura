@@ -5,7 +5,7 @@ and `tt3.inference` without importing `torch`.
 """
 from __future__ import annotations
 
-from math import gcd
+from math import ceil, gcd
 import os
 from pathlib import Path
 import shutil
@@ -318,11 +318,19 @@ def load_audio_16k(path: Path, max_duration_sec: Optional[float] = None) -> np.n
 
     audio: Optional[np.ndarray] = None
     try:
-        data, sr = sf.read(str(audio_path), dtype="float32", always_2d=False)
-        arr = extract_speech_mono(data, int(sr))
-        if int(sr) != SAMPLE_RATE_16K:
-            g = gcd(int(sr), SAMPLE_RATE_16K)
-            arr = resample_poly(arr, SAMPLE_RATE_16K // g, int(sr) // g).astype(np.float32)
+        with sf.SoundFile(str(audio_path)) as sf_file:
+            sr = int(sf_file.samplerate)
+            if sr <= 0 or sf_file.channels <= 0:
+                raise ValueError("导入文件缺少有效音轨")
+            if max_duration_sec is not None:
+                max_src_frames = int(ceil((float(max_duration_sec) + 0.05) * sr))
+                data = sf_file.read(frames=max_src_frames + 1, dtype="float32", always_2d=False)
+            else:
+                data = sf_file.read(dtype="float32", always_2d=False)
+        arr = extract_speech_mono(data, sr)
+        if sr != SAMPLE_RATE_16K:
+            g = gcd(sr, SAMPLE_RATE_16K)
+            arr = resample_poly(arr, SAMPLE_RATE_16K // g, sr // g).astype(np.float32)
         audio = arr
     except Exception:
         with audio_path.open("rb") as head_f:

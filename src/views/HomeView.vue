@@ -69,20 +69,25 @@ const TOOL_GROUPS: readonly HomeToolGroup[] = [
       {
         id: 'continuum',
         fallbackLabel: '声道连续统',
-        detail: '在两个声道构型间连续插值，生成 20 格实验感知刺激矩阵。',
+        detail: '在两个声道构型间连续插值，生成 1D（2–51 步）或 2D（最高 16×8 格）感知刺激矩阵。',
       },
       {
         id: 'dialect',
         fallbackLabel: '发音词典管理',
-        detail: '维护发音词条、手绘五度方言调型与三类连读变调规则。',
+        detail: '管理多语词典、20 套古汉语拟音与汉语方言词典，支持手绘五度调型、连读变调与个人词表。',
       },
     ],
   },
   {
     code: '03',
-    label: '编曲与导出',
+    label: '探索与创作',
     icon: 'production-group',
     entries: [
+      {
+        id: 'explore',
+        fallbackLabel: '发音探索',
+        detail: '导入 PDF、Word、Excel 或检索维基，点音标听声道并微调时长与基频。',
+      },
       {
         id: 'arranger',
         fallbackLabel: '编曲',
@@ -92,11 +97,6 @@ const TOOL_GROUPS: readonly HomeToolGroup[] = [
         id: 'stage',
         fallbackLabel: '剪辑',
         detail: '将声道动画、伴奏录音与字幕排入多轨时间线并实时监看。',
-      },
-      {
-        id: 'card',
-        fallbackLabel: '发音卡',
-        detail: '拼排声道解剖图、语谱图与声学标注，导出高清图片或动画。',
       },
     ],
   },
@@ -113,7 +113,7 @@ function toolLabel(id: RecentToolId): string {
 }
 
 function toolArtwork(id: RecentToolId): string {
-  return navMap.get(id)?.artwork ?? id;
+  return navMap.get(id)?.artwork ?? (id === 'explore' ? 'assistant' : id);
 }
 
 function launchTool(id: RecentToolId): void {
@@ -188,6 +188,14 @@ function copyContactText(text: string, label: string): void {
           </button>
 
           <div class="hero-btn-row">
+            <button
+              type="button"
+              class="hero-pill action-pill"
+              @click="openCardStudio('home')"
+            >
+              <NavArtwork item="card" />
+              <span>发音卡</span>
+            </button>
             <button
               type="button"
               class="hero-pill action-pill"
@@ -294,22 +302,21 @@ function copyContactText(text: string, label: string): void {
 
       <!-- Recently Used Panel -->
       <section class="recent-panel" aria-labelledby="home-recent-heading">
-        <div class="section-bar recent-bar">
-          <h2 id="home-recent-heading">
+        <div class="recent-lead">
+          <h2 id="home-recent-heading" class="recent-heading">
             <NavArtwork item="recent-tools" />
             <span>最近使用</span>
           </h2>
-          <span class="section-note">
-            {{ recentEntries.length ? '本机打开过的工具' : '尚未记录使用历史 · 可从常用入口起步' }}
-          </span>
+          <span v-if="!recentEntries.length" class="section-note recent-empty-note">尚未记录历史 · 常用入口</span>
         </div>
 
-        <div v-if="recentEntries.length" class="recent-chips">
+        <div class="recent-chips">
           <button
-            v-for="item in recentEntries"
+            v-for="item in recentEntries.length ? recentEntries : starterEntries"
             :key="item.id"
             type="button"
             class="recent-chip"
+            :class="{ 'starter-chip': !recentEntries.length }"
             @click="launchTool(item.id)"
           >
             <NavArtwork :item="item.artwork" class="chip-art" />
@@ -318,22 +325,7 @@ function copyContactText(text: string, label: string): void {
           </button>
         </div>
 
-        <div v-else class="recent-empty">
-          <span class="recent-empty-copy">打开过的工具会作为快捷入口出现在这里</span>
-          <div class="recent-chips">
-            <button
-              v-for="item in starterEntries"
-              :key="item.id"
-              type="button"
-              class="recent-chip starter-chip"
-              @click="launchTool(item.id)"
-            >
-              <NavArtwork :item="item.artwork" class="chip-art" />
-              <span>{{ item.label }}</span>
-              <IconSvg name="chevron-right" :size="12" class="chip-arrow" />
-            </button>
-          </div>
-        </div>
+        <span v-if="recentEntries.length" class="section-note recent-tail-note">本机打开过的工具</span>
       </section>
 
       <!-- Footer Guide & Technical Report Banners -->
@@ -409,7 +401,7 @@ function copyContactText(text: string, label: string): void {
 <style scoped>
 .home-view {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-base);
   flex: 1;
   min-width: 0;
   min-height: 0;
@@ -423,13 +415,13 @@ function copyContactText(text: string, label: string): void {
 .home-stage {
   width: 100%;
   max-width: min(1520px, 100%);
-  min-height: min(100%, 960px);
+  min-height: min(100%, 860px);
   margin: auto;
-  padding: clamp(20px, 3vh, 44px) clamp(20px, 3.2vw, 48px) clamp(22px, 3vh, 42px);
+  padding: clamp(10px, 1.5vh, 26px) clamp(18px, 2.8vw, 42px) clamp(10px, 1.5vh, 24px);
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: clamp(18px, 2.8vh, 36px);
+  gap: clamp(9px, 1.4vh, 20px);
 }
 
 .home-synthesis {
@@ -440,7 +432,7 @@ function copyContactText(text: string, label: string): void {
 .home-synthesis-grid {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: clamp(14px, 1.35vw, 22px);
+  gap: clamp(12px, 1.2vw, 18px);
   align-items: stretch;
 }
 
@@ -449,11 +441,11 @@ function copyContactText(text: string, label: string): void {
   --card-tint: color-mix(in srgb, var(--accent) 11%, transparent);
   min-width: 0;
   border-radius: var(--r-panel);
-  padding: 13px 15px 14px;
+  padding: 9px 13px 10px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 11px;
+  gap: 7px;
   background: linear-gradient(155deg, var(--card-tint), transparent 55%), var(--panel-bg);
   backdrop-filter: var(--glass-backdrop);
   -webkit-backdrop-filter: var(--glass-backdrop);
@@ -469,13 +461,13 @@ function copyContactText(text: string, label: string): void {
 .synth-card-head {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   min-width: 0;
 }
 
 .synth-badge {
-  width: 30px;
-  height: 30px;
+  width: 26px;
+  height: 26px;
   border-radius: var(--r-ctrl, 7px);
   flex: none;
   display: grid;
@@ -485,23 +477,31 @@ function copyContactText(text: string, label: string): void {
   border: 1px solid color-mix(in srgb, var(--card-accent) 30%, transparent);
 }
 
+.synth-badge .tool-art {
+  width: 18px;
+  height: 18px;
+}
+
 .synth-copy {
   display: flex;
-  flex-direction: column;
-  gap: 1px;
+  flex-direction: row;
+  align-items: baseline;
+  gap: 8px;
   min-width: 0;
 }
 
 .synth-title {
-  font-size: 0.96rem;
+  font-size: 0.94rem;
   font-weight: 650;
   color: var(--text);
-  line-height: 1.3;
+  line-height: 1.25;
+  flex: none;
 }
 
 .synth-sub {
-  font-size: 0.81rem;
+  font-size: 0.8rem;
   color: var(--muted);
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -545,21 +545,21 @@ function copyContactText(text: string, label: string): void {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 20px;
-  padding: 6px 2px 10px;
+  gap: 14px;
+  padding: 0 2px;
   flex-wrap: wrap;
 }
 
 .hero-identity {
   display: flex;
   align-items: center;
-  gap: 18px;
+  gap: 14px;
   min-width: 0;
 }
 
 .hero-icon-frame {
-  width: clamp(60px, 4.8vw, 74px);
-  height: clamp(60px, 4.8vw, 74px);
+  width: clamp(48px, 3.6vw, 60px);
+  height: clamp(48px, 3.6vw, 60px);
   flex: none;
   border-radius: var(--r-panel);
   padding: 4px;
@@ -583,40 +583,40 @@ function copyContactText(text: string, label: string): void {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 2px;
 }
 
 .hero-eyebrow {
   margin: 0;
-  font-size: 0.84rem;
+  font-size: 0.78rem;
   font-weight: 600;
-  letter-spacing: 0.13em;
+  letter-spacing: 0.12em;
   color: color-mix(in srgb, var(--accent) 82%, var(--muted));
 }
 
 .hero-title {
   margin: 0;
   font-family: var(--font-ui);
-  font-size: clamp(1.95rem, 2.3vw, 2.45rem);
+  font-size: clamp(1.55rem, 1.9vw, 2.05rem);
   font-weight: 700;
   letter-spacing: -0.015em;
-  line-height: 1.2;
+  line-height: 1.15;
   color: var(--text);
   text-shadow: 0 1px 14px color-mix(in srgb, var(--app) 55%, transparent);
 }
 
 .hero-subtitle {
-  margin: 2px 0 0;
-  font-size: 1.04rem;
+  margin: 1px 0 0;
+  font-size: 0.94rem;
   color: color-mix(in srgb, var(--text) 72%, var(--muted));
-  line-height: 1.5;
+  line-height: 1.35;
 }
 
 .hero-actions {
   display: flex;
   flex-direction: column;
   align-items: flex-end;
-  gap: 8px;
+  gap: 6px;
   flex: none;
 }
 
@@ -631,11 +631,11 @@ function copyContactText(text: string, label: string): void {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 30px;
-  padding: 0 12px;
+  height: 28px;
+  padding: 0 11px;
   border-radius: var(--r-ctrl);
   color: var(--text);
-  font-size: 0.94rem;
+  font-size: 0.9rem;
   font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
@@ -660,9 +660,9 @@ function copyContactText(text: string, label: string): void {
 }
 
 .engine-pill {
-  height: 27px;
-  padding: 0 11px;
-  font-size: 0.88rem;
+  height: 25px;
+  padding: 0 10px;
+  font-size: 0.84rem;
   border-radius: 999px;
 }
 
@@ -694,7 +694,7 @@ function copyContactText(text: string, label: string): void {
   align-items: baseline;
   justify-content: space-between;
   gap: 12px;
-  margin-bottom: 10px;
+  margin-bottom: 6px;
   padding: 0 2px;
 }
 
@@ -703,14 +703,14 @@ function copyContactText(text: string, label: string): void {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  font-size: 1.08rem;
+  font-size: 1rem;
   font-weight: 650;
   letter-spacing: 0.01em;
   color: var(--text);
 }
 
 .section-note {
-  font-size: 0.9rem;
+  font-size: 0.85rem;
   color: var(--muted);
 }
 
@@ -718,7 +718,7 @@ function copyContactText(text: string, label: string): void {
 .tool-groups {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: clamp(14px, 1.35vw, 22px);
+  gap: clamp(12px, 1.2vw, 18px);
   align-items: stretch;
 }
 
@@ -735,15 +735,15 @@ function copyContactText(text: string, label: string): void {
 .group-header {
   display: flex;
   align-items: center;
-  gap: 9px;
-  padding: 11px 16px;
+  gap: 8px;
+  padding: 8px 13px;
   background: linear-gradient(95deg, var(--group-tint), transparent 88%);
   border-bottom: 1px solid color-mix(in srgb, var(--border) 62%, transparent);
 }
 
 .group-icon {
-  width: 24px;
-  height: 24px;
+  width: 22px;
+  height: 22px;
   border-radius: 6px;
   display: grid;
   place-items: center;
@@ -759,14 +759,14 @@ function copyContactText(text: string, label: string): void {
 .group-title {
   margin: 0;
   flex: 1;
-  font-size: 1.06rem;
+  font-size: 1rem;
   font-weight: 650;
   color: var(--group-accent);
   letter-spacing: 0.01em;
 }
 
 .group-code {
-  font-size: 0.9rem;
+  font-size: 0.84rem;
   font-weight: 600;
   color: var(--group-accent);
   opacity: 0.78;
@@ -775,19 +775,19 @@ function copyContactText(text: string, label: string): void {
 .group-list {
   display: flex;
   flex-direction: column;
-  padding: 4px 10px 8px;
+  padding: 4px 8px 6px;
   flex: 1;
 }
 
 .tool-row {
   position: relative;
   display: grid;
-  grid-template-columns: 38px minmax(0, 1fr) 14px;
+  grid-template-columns: 34px minmax(0, 1fr) 14px;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  min-height: 70px;
-  padding: 12px 8px;
+  min-height: 52px;
+  padding: 7px 8px;
   border: 0;
   border-radius: calc(var(--r-ctrl, 6px) + 2px);
   background: color-mix(in srgb, var(--accent) 6%, transparent);
@@ -823,8 +823,8 @@ function copyContactText(text: string, label: string): void {
 }
 
 .tool-badge {
-  width: 38px;
-  height: 38px;
+  width: 34px;
+  height: 34px;
   border-radius: var(--r-ctrl);
   display: grid;
   place-items: center;
@@ -838,8 +838,8 @@ function copyContactText(text: string, label: string): void {
 }
 
 .tool-art {
-  width: 22px;
-  height: 22px;
+  width: 20px;
+  height: 20px;
 }
 
 .tool-row:hover .tool-badge,
@@ -853,13 +853,13 @@ function copyContactText(text: string, label: string): void {
   min-width: 0;
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 1px;
 }
 
 .tool-name {
-  font-size: 1.08rem;
+  font-size: 0.98rem;
   font-weight: 630;
-  line-height: 1.3;
+  line-height: 1.24;
   color: var(--text);
   transition: color var(--dur-fast, 165ms) ease;
 }
@@ -870,8 +870,8 @@ function copyContactText(text: string, label: string): void {
 }
 
 .tool-desc {
-  font-size: 0.92rem;
-  line-height: 1.48;
+  font-size: 0.86rem;
+  line-height: 1.34;
   color: var(--muted);
   white-space: normal;
 }
@@ -895,45 +895,60 @@ function copyContactText(text: string, label: string): void {
 /* Recently Used Panel */
 .recent-panel {
   border-radius: var(--r-panel);
-  padding: 14px 18px 16px;
-}
-
-.recent-bar {
-  margin-bottom: 11px;
-  padding: 0;
-}
-
-.recent-empty {
+  padding: 8px 14px;
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 12px;
+  gap: 8px 14px;
   flex-wrap: wrap;
 }
 
-.recent-empty-copy {
-  font-size: 0.94rem;
-  color: var(--muted);
+.recent-lead {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  flex: none;
+}
+
+.recent-heading {
+  margin: 0;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.96rem;
+  font-weight: 650;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.recent-empty-note,
+.recent-tail-note {
+  white-space: nowrap;
+}
+
+.recent-tail-note {
+  flex: none;
 }
 
 .recent-chips {
+  flex: 1 1 auto;
+  min-width: 0;
   display: flex;
   align-items: center;
   flex-wrap: wrap;
-  gap: 8px;
+  gap: 6px;
 }
 
 .recent-chip {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  height: 32px;
-  padding: 0 11px;
+  gap: 6px;
+  height: 28px;
+  padding: 0 10px;
   border-radius: var(--r-ctrl);
   border: var(--border-w) solid var(--themed-button-border);
   background: var(--themed-button-bg);
   color: var(--text);
-  font-size: 0.95rem;
+  font-size: 0.88rem;
   font-weight: 520;
   cursor: pointer;
   transition:
@@ -952,8 +967,8 @@ function copyContactText(text: string, label: string): void {
 }
 
 .chip-art {
-  width: 17px;
-  height: 17px;
+  width: 15px;
+  height: 15px;
 }
 
 .chip-arrow {
@@ -972,15 +987,15 @@ function copyContactText(text: string, label: string): void {
 .home-banners {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
+  gap: 12px;
 }
 
 .guide-banner {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
   width: 100%;
-  padding: 12px 16px;
+  padding: 9px 14px;
   border-radius: var(--r-panel);
   background: color-mix(in srgb, var(--accent) 10%, var(--panel-bg));
   color: var(--text);
@@ -1000,9 +1015,9 @@ function copyContactText(text: string, label: string): void {
 }
 
 .banner-icon {
-  width: 30px;
-  height: 30px;
-  border-radius: 8px;
+  width: 26px;
+  height: 26px;
+  border-radius: var(--r-ctrl);
   flex: none;
   display: grid;
   place-items: center;
@@ -1021,16 +1036,16 @@ function copyContactText(text: string, label: string): void {
 }
 
 .banner-copy strong {
-  font-size: 0.98rem;
+  font-size: 0.94rem;
   font-weight: 630;
   color: var(--text);
   white-space: nowrap;
 }
 
 .banner-copy span {
-  font-size: 0.92rem;
+  font-size: 0.86rem;
   color: var(--muted);
-  line-height: 1.45;
+  line-height: 1.35;
 }
 
 .banner-action {
@@ -1038,7 +1053,7 @@ function copyContactText(text: string, label: string): void {
   align-items: center;
   gap: 5px;
   flex: none;
-  font-size: 0.92rem;
+  font-size: 0.88rem;
   font-weight: 600;
   color: var(--accent);
   white-space: nowrap;
@@ -1056,15 +1071,15 @@ function copyContactText(text: string, label: string): void {
   align-items: center;
   justify-content: space-between;
   flex-wrap: wrap;
-  gap: 8px 16px;
-  padding: 10px 16px;
+  gap: 6px 14px;
+  padding: 7px 14px;
   border-radius: var(--r-panel);
   background: var(--panel-bg);
   backdrop-filter: var(--glass-backdrop);
   -webkit-backdrop-filter: var(--glass-backdrop);
   border: var(--border-w) solid var(--panel-border);
   box-shadow: var(--panel-shadow);
-  font-size: 0.9rem;
+  font-size: 0.86rem;
 }
 
 .contact-strip-title {
@@ -1114,6 +1129,9 @@ function copyContactText(text: string, label: string): void {
   .home-banners {
     grid-template-columns: 1fr;
   }
+  .recent-tail-note {
+    display: none;
+  }
 }
 
 @container desktop (max-width: 960px) {
@@ -1122,6 +1140,11 @@ function copyContactText(text: string, label: string): void {
   }
   .synth-card[data-tour="home-synth-speaker"] {
     grid-column: 1 / -1;
+  }
+  .synth-copy {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 1px;
   }
 }
 

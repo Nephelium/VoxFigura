@@ -6,7 +6,7 @@ VoxFigura · Windows x64 CPU 单文件免安装版
 浏览器项目数据仍保存在本地应用目录。移动或卸载前，请先导出项目。
 同一构建的模型覆盖与引擎缓存保存在本账户 LocalAppData/VoxFigura/Portable 内。
 
-此包自带声道引擎、八个核心 Batch-2 ONNX 模型和媒体编码运行库。
+此包自带声道引擎、九个 VoxFigura Core 2.2（M33）ONNX 模型和媒体编码运行库（支持按需下载 SenseVoice-Small 本地转写）。
 IPA 与 VoQS 实录和内置示例使用 192 kbps MP3。试听和资料导出保留原有时长。
 录音的参考文本可手动填写，或配置 DeepSeek API 后在线转写。按原文对齐使用本地模型。
 需使用支持 WebGL 和麦克风权限的现有浏览器。在线 AI 功能仍需网络、

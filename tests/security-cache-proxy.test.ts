@@ -1,15 +1,23 @@
+import dns from 'node:dns/promises';
 import http from 'node:http';
 import { execFile, spawn } from 'node:child_process';
 import { mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from 'vitest';
+import zlib from 'node:zlib';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { CACHE_ROOT_MARKER, DEDICATED_SUBDIR_NAME, buildPickFolderScript, isLockFileHeld, probeCacheRootCandidate, resolveSafeCacheRoot } from '../server/portable-cache.mjs';
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { DEFAULT_UPDATE_MANIFEST_URLS, createProxyServer, detectIpRegion, getEngineTimeoutMs, githubReleaseToManifest, isAllowedUpdateUrl, pickGithubReleaseAssetUrl, sanitizeUpdateManifest } from '../server/proxy.mjs';
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { handleContestRequest } from '../server/contest-routes.mjs';
+// @ts-expect-error The Node proxy server modules ship as untyped ESM.
+import { fetchPublicExplorePage, isForbiddenIpAddress, pinnedFetch } from '../server/explore-fetch.mjs';
+// @ts-expect-error The Node proxy server modules ship as untyped ESM.
+import { handleRepoRead, isPathAllowed } from '../server/repo-knowledge.mjs';
+// @ts-expect-error The Node proxy server modules ship as untyped ESM.
+import { resetHostedQuotasForTest } from '../server/hosted-quota.mjs';
 
 const tempDirs: string[] = [];
 const activeServers: http.Server[] = [];
@@ -40,7 +48,7 @@ function rawRequest(
     headers = {},
     body,
   }: { method?: string; path?: string; headers?: Record<string, string>; body?: string | Buffer },
-): Promise<{ status: number; json: any; text: string }> {
+): Promise<{ status: number; headers: http.IncomingHttpHeaders; json: any; text: string }> {
   return new Promise((resolveReq, rejectReq) => {
     const req = http.request(
       {
@@ -61,7 +69,7 @@ function rawRequest(
           } catch {
             // non-json response
           }
-          resolveReq({ status: res.statusCode ?? 0, json: parsed, text });
+          resolveReq({ status: res.statusCode ?? 0, headers: res.headers, json: parsed, text });
         });
       },
     );
@@ -82,13 +90,23 @@ async function exists(p: string): Promise<boolean> {
 
 const originalEnv = { ...process.env };
 
+const originalFetch = globalThis.fetch;
+
 afterEach(async () => {
+  vi.restoreAllMocks();
+  globalThis.fetch = originalFetch;
+  resetHostedQuotasForTest();
   for (const key of [
     'VOCALCUT_PORTABLE_ROOT',
     'VOCALCUT_PORTABLE_ACTIVE',
     'VOCALCUT_LAUNCHER_CONFIG',
     'LOCALAPPDATA',
     'VOXFIGURA_UPDATE_URL',
+    'ZHIHU_OAUTH_APP_ID',
+    'ZHIHU_OAUTH_APP_KEY',
+    'ZHIHU_OAUTH_REDIRECT_URI',
+    'ZHIHU_OAUTH_POST_LOGIN_URL',
+    'ZHIHU_OAUTH_ALLOW_STATELESS',
   ]) {
     if (originalEnv[key] === undefined) delete process.env[key];
     else process.env[key] = originalEnv[key];
@@ -840,5 +858,276 @@ describe('D-04, D-09 & D-13: HTTPS-only update manifest, route timeouts, and con
     } finally {
       globalThis.fetch = originalFetch;
     }
+  });
+});
+
+describe('Phase 3 hardening: explore-fetch IPv6/MIME/HTML/413, repo-knowledge allowlist, UTF-8 picker, OAuth state default', () => {
+  it('blocks non-canonical IPv6, NAT64, SIIT, 6to4, IPv4-compatible, and reserved IPv4 ranges in isForbiddenIpAddress', () => {
+    const blocked = [
+      '::',
+      '::1',
+      '0:0:0:0:0:0:0:1',
+      '::0:1',
+      '0::ffff:127.0.0.1',
+      '::ffff:127.0.0.1',
+      '::ffff:8.8.8.8',
+      '::127.0.0.1',
+      '64:ff9b::127.0.0.1',
+      '::ffff:0:127.0.0.1',
+      '::ffff:0:169.254.169.254',
+      '::ffff:0:0:127.0.0.1',
+      '2002:7f00:1::',
+      'fc00::1',
+      'fe80::1',
+      'fec0::1',
+      'ff02::1',
+      '192.0.0.1',
+      '198.18.0.1',
+      '192.0.2.1',
+      '198.51.100.1',
+      '203.0.113.1',
+      '240.0.0.1',
+    ];
+    for (const ip of blocked) {
+      expect(isForbiddenIpAddress(ip)).toBe(true);
+    }
+
+    expect(isForbiddenIpAddress('93.184.216.34')).toBe(false);
+    expect(isForbiddenIpAddress('2606:4700:4700::1111')).toBe(false);
+  });
+
+  it('rejects missing/empty Content-Type, handles malformed Location as 502, cancels >5 MiB bodies, and prefers primary <article>', async () => {
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+
+    // Empty / missing Content-Type -> 415 (use Uint8Array so Response does not auto-set text/plain)
+    globalThis.fetch = (async () => new Response(new Uint8Array([1, 2, 3]), { status: 200 })) as typeof fetch;
+    const missingCt = await fetchPublicExplorePage('https://example.com/no-ct');
+    expect(missingCt.ok).toBe(false);
+    expect(missingCt.status).toBe(415);
+
+    globalThis.fetch = (async () =>
+      new Response(new Uint8Array([1, 2, 3]), { status: 200, headers: { 'Content-Type': '; charset=utf-8' } })) as typeof fetch;
+    const emptyMime = await fetchPublicExplorePage('https://example.com/empty-mime');
+    expect(emptyMime.ok).toBe(false);
+    expect(emptyMime.status).toBe(415);
+
+    // Malformed Location redirect -> 502 cleanly
+    globalThis.fetch = (async () =>
+      new Response(null, { status: 302, headers: { Location: 'http://[::bad' } })) as typeof fetch;
+    const badRedir = await fetchPublicExplorePage('https://example.com/bad-redir');
+    expect(badRedir.ok).toBe(false);
+    expect(badRedir.status).toBe(502);
+    expect(badRedir.message).toContain('重定向');
+
+    // Oversized Content-Length cancels resp.body
+    let cancelled = false;
+    globalThis.fetch = (async () => {
+      const body = new ReadableStream({
+        cancel() {
+          cancelled = true;
+        },
+      });
+      return new Response(body, {
+        status: 200,
+        headers: { 'Content-Type': 'text/html', 'Content-Length': String(6 * 1024 * 1024) },
+      });
+    }) as typeof fetch;
+    const tooBig = await fetchPublicExplorePage('https://example.com/huge');
+    expect(tooBig.ok).toBe(false);
+    expect(cancelled).toBe(true);
+
+    // Sequential <article> priority and longest-article selection even when <main> precedes <article>
+    const html = `
+      <html><head><title>Article Test</title></head><body>
+        <main><p>Nav shell</p><article>Promo</article></main>
+        <article><h1>Primary</h1><article>Nested promo</article><p>Real main article body content.</p></article>
+      </body></html>
+    `;
+    globalThis.fetch = (async () =>
+      new Response(html, { status: 200, headers: { 'Content-Type': 'text/html; charset=utf-8' } })) as typeof fetch;
+    const okPage = await fetchPublicExplorePage('https://example.com/article');
+    expect(okPage.ok).toBe(true);
+    expect(okPage.bodyHtml).toContain('Real main article body content.');
+    expect(okPage.bodyHtml).not.toContain('Nav shell');
+  });
+
+  it('enforces 413 Connection: close, real HTTP status propagation, and concurrency limit on /api/explore/fetch-url', async () => {
+    const { port } = await startTestServer();
+
+    // > 32 KiB body -> 413 + Connection: close
+    const hugeBody = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/explore/fetch-url',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: 'http://127.0.0.1:5173',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url: 'https://example.com/' + 'a'.repeat(40 * 1024) }),
+    });
+    expect(hugeBody.status).toBe(413);
+    expect(hugeBody.headers.connection).toBe('close');
+
+    // Invalid public URL returns 400 instead of 200
+    const badUrlRes = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/explore/fetch-url',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: 'http://127.0.0.1:5173',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url: 'https://127.0.0.1/secret' }),
+    });
+    expect(badUrlRes.status).toBe(400);
+    expect(badUrlRes.json?.ok).toBe(false);
+
+    // Concurrency cap (>4 inflight from same IP -> 429)
+    vi.spyOn(dns, 'lookup').mockResolvedValue([{ address: '93.184.216.34', family: 4 }] as any);
+    let releaseFetch = () => {};
+    const hold = new Promise<void>((r) => { releaseFetch = r; });
+    globalThis.fetch = (async (input: any, init?: RequestInit) => {
+      if (String(input).startsWith(`http://127.0.0.1:${port}`)) return originalFetch(input, init);
+      await hold;
+      return new Response('<article>ok</article>', { status: 200, headers: { 'Content-Type': 'text/html' } });
+    }) as typeof fetch;
+
+    const inflight = [1, 2, 3, 4].map(() =>
+      rawRequest(port, {
+        method: 'POST',
+        path: '/api/explore/fetch-url',
+        headers: {
+          Host: `127.0.0.1:${port}`,
+          Origin: 'http://127.0.0.1:5173',
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({ url: 'https://example.com/slow' }),
+      }),
+    );
+    await new Promise((r) => setTimeout(r, 30));
+    const fifth = await rawRequest(port, {
+      method: 'POST',
+      path: '/api/explore/fetch-url',
+      headers: {
+        Host: `127.0.0.1:${port}`,
+        Origin: 'http://127.0.0.1:5173',
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({ url: 'https://example.com/slow5' }),
+    });
+    expect(fifth.status).toBe(429);
+    releaseFetch();
+    await Promise.all(inflight);
+  });
+
+  it('blocks restricted docs/segments in repo-knowledge and prepends UTF-8 encoding in buildPickFolderScript', async () => {
+    expect(isPathAllowed('docs/HANDOFF.md')).toBe(false);
+    expect(isPathAllowed('docs/PROGRESS.md')).toBe(false);
+    expect(isPathAllowed('docs/OPEN_QUESTIONS.md')).toBe(false);
+    expect(isPathAllowed('docs/ipa-reference-audit.md')).toBe(false);
+    expect(isPathAllowed('engine/model_bundle/models/manifest.json')).toBe(false);
+    expect(isPathAllowed('src/data/speaker.spk.json')).toBe(false);
+    expect(isPathAllowed('docs/plans/something.md')).toBe(false);
+    expect(isPathAllowed('AGENTS.md')).toBe(true);
+
+    const { port } = await startTestServer(handleContestRequest);
+    const forbiddenRead = await rawRequest(port, {
+      path: '/api/explore/repo-read?path=docs/HANDOFF.md',
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    expect(forbiddenRead.status).toBe(400);
+
+    const script = buildPickFolderScript();
+    expect(script.startsWith('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;')).toBe(true);
+  });
+
+  it('requires OAuth state by default unless ZHIHU_OAUTH_ALLOW_STATELESS=1 is set', async () => {
+    process.env.ZHIHU_OAUTH_APP_ID = '1143';
+    process.env.ZHIHU_OAUTH_APP_KEY = 'example_oauth_app_key_value';
+    process.env.ZHIHU_OAUTH_REDIRECT_URI = 'https://www.phonetictoolbox.com/voxfigura/app/api/zhihu/oauth/callback';
+    process.env.ZHIHU_OAUTH_POST_LOGIN_URL = 'https://www.phonetictoolbox.com/voxfigura/app/';
+    delete process.env.ZHIHU_OAUTH_ALLOW_STATELESS;
+
+    const { port } = await startTestServer(handleContestRequest);
+    const login = await rawRequest(port, {
+      path: '/api/zhihu/oauth/login',
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    expect(login.status).toBe(302);
+    const setCookie = login.headers['set-cookie'];
+    const list = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
+    const pendingCookie = (list.find((c) => c.startsWith('voxfigura_zhihu_oauth_pending=')) || '').split(';', 1)[0];
+
+    const missingState = await rawRequest(port, {
+      path: '/api/zhihu/oauth/callback?authorization_code=code_no_state',
+      headers: { Host: `127.0.0.1:${port}`, Cookie: pendingCookie },
+    });
+    expect(missingState.status).toBe(302);
+    expect(String(missingState.headers.location)).toContain('reason=STATE_MISSING');
+
+    // Explicit ZHIHU_OAUTH_ALLOW_STATELESS=1 permits missing state
+    process.env.ZHIHU_OAUTH_ALLOW_STATELESS = '1';
+    globalThis.fetch = (async (input: any) => {
+      const u = String(input);
+      if (u === 'https://openapi.zhihu.com/access_token') {
+        return new Response(JSON.stringify({ access_token: 'stateless_tok', expires_in: 3600 }), { status: 200 });
+      }
+      if (u === 'https://openapi.zhihu.com/user') {
+        return new Response(JSON.stringify({ Data: { name: '测试用户' } }), { status: 200 });
+      }
+      return new Response('{}', { status: 200 });
+    }) as typeof fetch;
+    const login2 = await rawRequest(port, {
+      path: '/api/zhihu/oauth/login',
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    const setCookie2 = login2.headers['set-cookie'];
+    const list2 = Array.isArray(setCookie2) ? setCookie2 : setCookie2 ? [setCookie2] : [];
+    const pendingCookie2 = (list2.find((c) => c.startsWith('voxfigura_zhihu_oauth_pending=')) || '').split(';', 1)[0];
+    const statelessOk = await rawRequest(port, {
+      path: '/api/zhihu/oauth/callback?authorization_code=code_stateless',
+      headers: { Host: `127.0.0.1:${port}`, Cookie: pendingCookie2 },
+    });
+    expect(statelessOk.status).toBe(302);
+    expect(String(statelessOk.headers.location)).toContain('zhihu_oauth=ok');
+  });
+
+  it('pinnedFetch connects directly to pre-verified IP without second DNS lookup and decompresses gzip', async () => {
+    const localSrv = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json', 'Content-Encoding': 'gzip' });
+      res.end(zlib.gzipSync(JSON.stringify({ ok: true, host: req.headers.host })));
+    });
+    activeServers.push(localSrv);
+    await new Promise<void>((r) => localSrv.listen(0, '127.0.0.1', r));
+    const addr = localSrv.address();
+    if (!addr || typeof addr === 'string') throw new Error('Bad address');
+
+    const lookupSpy = vi.spyOn(dns, 'lookup');
+    const resp = await pinnedFetch(
+      `http://rebind.invalid:${addr.port}/api/test`,
+      { method: 'GET' },
+      { address: '127.0.0.1', family: 4, records: [{ address: '127.0.0.1', family: 4 }] },
+    );
+    expect(resp.status).toBe(200);
+    const data = await resp.json();
+    expect(data).toEqual({ ok: true, host: `rebind.invalid:${addr.port}` });
+    expect(lookupSpy).not.toHaveBeenCalled();
+
+    // Verify redirect: 'error' rejects 3xx upstream responses instead of resolving them
+    const redirSrv = http.createServer((_req, res) => {
+      res.writeHead(302, { Location: 'http://127.0.0.1/evil' });
+      res.end();
+    });
+    activeServers.push(redirSrv);
+    await new Promise<void>((r) => redirSrv.listen(0, '127.0.0.1', r));
+    const redirAddr = redirSrv.address();
+    if (!redirAddr || typeof redirAddr === 'string') throw new Error('Bad address');
+    await expect(
+      pinnedFetch(
+        `http://rebind.invalid:${redirAddr.port}/api/redirect`,
+        { method: 'GET', redirect: 'error' },
+        { address: '127.0.0.1', family: 4, records: [{ address: '127.0.0.1', family: 4 }] },
+      ),
+    ).rejects.toThrow(/redirect/i);
   });
 });

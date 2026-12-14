@@ -1,8 +1,15 @@
 import { computed, ref } from 'vue';
 import {
+  HISTORICAL_CHINESE_SCHEMES,
+  historicalSchemeFromDictId,
+  SINITIC_DIALECT_SCHEMES,
+  siniticDialectFromDictId,
   mappingStandards,
   parseLanguageBracketTag,
+  foldZhTradToSimp,
   type BracketLanguageTag,
+  type HistoricalChineseSchemeId,
+  type SiniticDialectId,
   type MappingStandard,
   type ProsodyLangHint,
 } from '@vocalcut/g2p';
@@ -29,7 +36,9 @@ export type ManagedDictionaryKind =
   | 'kana'
   | 'japanese'
   | 'korean'
-  | 'cantonese';
+  | 'cantonese'
+  | 'historical'
+  | 'sinitic';
 
 export interface ManagedDictionaryInfo {
   id: string;
@@ -41,10 +50,13 @@ export interface ManagedDictionaryInfo {
   readonly: boolean;
 }
 
-export type RoutedLanguageId = 'zh' | 'en' | 'ja' | 'ko' | 'yue';
+export type RoutedLanguageId = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc';
 
 export const BUILTIN_KOREAN_ID = 'korean';
 export const BUILTIN_FULL_CANTONESE_ID = 'builtin:yue-full';
+export const DEFAULT_HISTORICAL_CHINESE_ID = 'builtin:ltc-unt';
+
+const ROUTED_LANGUAGE_IDS: readonly RoutedLanguageId[] = ['zh', 'en', 'ja', 'ko', 'yue', 'ltc'];
 
 export const DEFAULT_LANGUAGE_DISPLAY_ALIASES: Readonly<Record<RoutedLanguageId, readonly string[]>> = {
   zh: ['汉语', '中文', '普通话'],
@@ -52,6 +64,7 @@ export const DEFAULT_LANGUAGE_DISPLAY_ALIASES: Readonly<Record<RoutedLanguageId,
   ja: ['日语', '日文'],
   ko: ['韩语', '韩文'],
   yue: ['粤语', '广东话'],
+  ltc: ['中古', '中古汉语', '切韵', '广韵', '古汉语'],
 };
 
 const COMPAT_LANGUAGE_ALIASES: Readonly<Record<string, RoutedLanguageId>> = {
@@ -65,6 +78,8 @@ const COMPAT_LANGUAGE_ALIASES: Readonly<Record<string, RoutedLanguageId>> = {
   'ko': 'ko', 'kr': 'ko', 'korean': 'ko',
   '粤语': 'yue', '广东话': 'yue', '广府话': 'yue', '白话': 'yue',
   'yue': 'yue', 'cantonese': 'yue',
+  '中古': 'ltc', '中古汉语': 'ltc', '切韵': 'ltc', '广韵': 'ltc', '古汉语': 'ltc', '拟音': 'ltc',
+  'ltc': 'ltc', 'mc': 'ltc', 'qieyun': 'ltc', 'guangyun': 'ltc',
 };
 
 export const ROUTED_LANGUAGE_LABELS: Readonly<Record<RoutedLanguageId, string>> = {
@@ -73,7 +88,13 @@ export const ROUTED_LANGUAGE_LABELS: Readonly<Record<RoutedLanguageId, string>> 
   ja: '日语',
   ko: '韩语',
   yue: '粤语',
+  ltc: '历史汉语',
 };
+
+export const DEFAULT_DICTIONARY_DIRECT_ALIASES: Readonly<Record<string, readonly string[]>> = Object.fromEntries([
+  ...HISTORICAL_CHINESE_SCHEMES.map((s) => [s.dictId, s.defaultAliases] as const),
+  ...SINITIC_DIALECT_SCHEMES.filter((s) => !s.catalogOnly).map((s) => [s.dictId, s.defaultAliases] as const),
+]);
 
 export const BUILTIN_DICTIONARY_SOURCES: readonly ManagedDictionaryInfo[] = [
   ...mandarinDictionaryOptions.map(({ value, label }): ManagedDictionaryInfo => ({
@@ -118,6 +139,20 @@ export const BUILTIN_DICTIONARY_SOURCES: readonly ManagedDictionaryInfo[] = [
     builtin: { kind: 'cantonese' },
     readonly: true,
   },
+  ...HISTORICAL_CHINESE_SCHEMES.map((scheme): ManagedDictionaryInfo => ({
+    id: scheme.dictId,
+    name: scheme.name,
+    kind: 'historical',
+    builtin: { kind: 'historical', schemeId: scheme.id },
+    readonly: true,
+  })),
+  ...SINITIC_DIALECT_SCHEMES.map((scheme): ManagedDictionaryInfo => ({
+    id: scheme.dictId,
+    name: scheme.name,
+    kind: 'sinitic',
+    builtin: { kind: 'sinitic', dialectId: scheme.id },
+    readonly: true,
+  })),
 ];
 
 interface StoredAliasConfig {
@@ -128,6 +163,125 @@ interface StoredAliasConfig {
 }
 
 const STORAGE_ALIASES_KEY = 'vocalcut.dictionaryAliases.v1';
+const STORAGE_PINNED_DICT_KEY = 'vocalcut.pinnedDictionaries.v1';
+
+const SUPERSEDE_DIALECT_RULES: ReadonlyArray<{ pattern: RegExp; dictIds: readonly string[] }> = [
+  { pattern: /上海/u, dictIds: ['builtin:dia-wuu-sh'] },
+  { pattern: /潮州|潮汕|汕頭|汕头/u, dictIds: ['builtin:dia-nan-tc'] },
+  { pattern: /福州/u, dictIds: ['builtin:dia-cdo-fz', 'builtin:dia-cdo-fz-1929'] },
+  { pattern: /莆田|仙遊|仙游|興化|兴化/u, dictIds: ['builtin:dia-cpx-pt'] },
+  { pattern: /梅縣|梅县|梅州/u, dictIds: ['builtin:dia-hak-mx', 'builtin:dia-hak-mh'] },
+  { pattern: /長沙|长沙/u, dictIds: ['builtin:dia-hsn-cs'] },
+  { pattern: /太原/u, dictIds: ['builtin:dia-cjy-ty'] },
+  { pattern: /建甌|建瓯/u, dictIds: ['builtin:dia-mnp-jo'] },
+  { pattern: /南昌/u, dictIds: ['builtin:dia-gan-nc'] },
+  { pattern: /雷州|海康/u, dictIds: ['builtin:dia-luh-lz'] },
+  { pattern: /寧波|宁波|甬江/u, dictIds: ['builtin:dia-wuu-nb'] },
+  { pattern: /臺北|台北|臺南|台南|高雄|臺灣閩南|台湾闽南|廈門|厦门/u, dictIds: ['builtin:dia-nan-tw'] },
+  { pattern: /南寧白話|南宁白话|^南寧$|^南宁$/u, dictIds: ['builtin:dia-yue-nn'] },
+  { pattern: /南寧平話|南宁平话|亭子/u, dictIds: ['builtin:dia-csp-nn'] },
+  { pattern: /成都|四川/u, dictIds: ['builtin:dia-cmn-cd'] },
+  { pattern: /廣州|广州|香港/u, dictIds: ['yue'] },
+];
+
+const SUPERSEDE_HISTORICAL_RULES: ReadonlyArray<{ pattern: RegExp; excludePattern?: RegExp; dictIds: readonly string[] }> = [
+  { pattern: /高本漢|高本汉/u, dictIds: ['builtin:ltc-karlgren'] },
+  { pattern: /王力（1957）|王力\(1957\)|王力中古/u, dictIds: ['builtin:ltc-wangli'] },
+  { pattern: /王力上古/u, dictIds: ['builtin:ltc-wangli-oc'] },
+  { pattern: /李方桂/u, dictIds: ['builtin:ltc-lifangkuei-oc'] },
+  { pattern: /鄭張上古|郑张上古|^SG$/u, dictIds: ['builtin:ltc-zhengzhang-oc'] },
+  { pattern: /鄭張尚芳|郑张尚芳|鄭張中古|郑张中古/u, excludePattern: /鄭張上古|郑张上古|^SG$/u, dictIds: ['builtin:ltc-zhengzhang'] },
+  { pattern: /潘悟雲（2023）|潘悟云\(2023\)|潘悟雲2023|潘悟云2023/u, dictIds: ['builtin:ltc-panwuyun'] },
+  { pattern: /unt（2026）.*RTR|unt\(2026\).*RTR|unt切韻/iu, dictIds: ['builtin:ltc-unt'] },
+  { pattern: /\bmsoeg\b/iu, dictIds: ['builtin:ltc-msoeg'] },
+  { pattern: /古韻實用|古韵实用|polyhedron/iu, dictIds: ['builtin:ltc-polyhedron'] },
+  { pattern: /中唐.*unt/iu, dictIds: ['builtin:ltc-mid-tang'] },
+  { pattern: /中原音韻.*unt(?!（音位|\(音位|音位)/iu, dictIds: ['builtin:ltc-zhongyuan'] },
+  { pattern: /盛唐|平水韻/u, dictIds: ['builtin:ltc-high-tang'] },
+  { pattern: /北宋|聲音唱和/u, dictIds: ['builtin:ltc-n-song'] },
+  { pattern: /蒙古字韻|蒙古字韵/u, dictIds: ['builtin:ltc-mongol'] },
+  { pattern: /老國音|老国音/u, dictIds: ['builtin:ltc-onp'] },
+  { pattern: /白[－\-—]?沙上古|白一平/u, dictIds: ['builtin:ltc-sagart2019-oc'] },
+  { pattern: /\bpboc\b|\bnulll\b/iu, dictIds: ['builtin:ltc-pboc'] },
+  { pattern: /許思萊.*上古|许思莱.*上古|\bocm\b/iu, dictIds: ['builtin:ltc-schuessler-oc'] },
+  { pattern: /許思萊.*(?:東漢|後漢)|许思莱.*(?:东汉|后汉)|\blhan\b/iu, dictIds: ['builtin:ltc-schuessler-lhan'] },
+];
+
+export function matchSupersededBuiltinDialects(
+  langName: string,
+  region = '',
+  aliases: readonly string[] = [],
+  explicitDuplicateId = '',
+): string[] {
+  const candidates = [langName, region, ...aliases].map((s) => s.trim()).filter(Boolean);
+  const matched = new Set<string>();
+  if (explicitDuplicateId && explicitDuplicateId.trim()) {
+    matched.add(explicitDuplicateId.trim());
+  }
+  for (const rule of SUPERSEDE_DIALECT_RULES) {
+    if (candidates.some((text) => rule.pattern.test(text))) {
+      for (const id of rule.dictIds) matched.add(id);
+    }
+  }
+  for (const rule of SUPERSEDE_HISTORICAL_RULES) {
+    if (rule.excludePattern && candidates.some((text) => rule.excludePattern!.test(text))) {
+      continue;
+    }
+    if (candidates.some((text) => rule.pattern.test(text))) {
+      for (const id of rule.dictIds) matched.add(id);
+    }
+  }
+  return [...matched];
+}
+
+export const supersededBuiltinDictIds = computed<ReadonlySet<string>>(() => {
+  const set = new Set<string>();
+  for (const book of userLexiconBooks.value) {
+    if (book.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false) {
+      for (const id of book.sourceMeta.supersedesDictIds ?? []) {
+        set.add(id);
+      }
+    }
+  }
+  return set;
+});
+
+export function isDictionarySuperseded(dictId: string): boolean {
+  return supersededBuiltinDictIds.value.has(dictId);
+}
+
+function loadPinnedBuiltinDictIds(): string[] {
+  if (typeof localStorage === 'undefined') return [];
+  try {
+    const raw = localStorage.getItem(STORAGE_PINNED_DICT_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0) : [];
+  } catch {
+    return [];
+  }
+}
+
+export const pinnedBuiltinDictIds = ref<string[]>(loadPinnedBuiltinDictIds());
+
+export function isBuiltinDictionaryPinned(dictId: string): boolean {
+  return pinnedBuiltinDictIds.value.includes(dictId);
+}
+
+export function togglePinnedBuiltinDictionary(dictId: string): boolean {
+  const next = pinnedBuiltinDictIds.value.includes(dictId)
+    ? pinnedBuiltinDictIds.value.filter((id) => id !== dictId)
+    : [...pinnedBuiltinDictIds.value, dictId];
+  pinnedBuiltinDictIds.value = next;
+  try {
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(STORAGE_PINNED_DICT_KEY, JSON.stringify(next));
+    }
+  } catch {
+    // ignore quota error
+  }
+  return next.includes(dictId);
+}
 
 export function normalizeBracketAlias(raw: string): string {
   const cleaned = (raw || '')
@@ -140,7 +294,7 @@ export function normalizeBracketAlias(raw: string): string {
 }
 
 export function canonicalAliasKey(raw: string): string {
-  return normalizeBracketAlias(raw).toLowerCase().replace(/\s+/gu, '');
+  return foldZhTradToSimp(normalizeBracketAlias(raw)).toLowerCase().replace(/\s+/gu, '');
 }
 
 function dedupeAliases(list: readonly string[]): string[] {
@@ -174,7 +328,7 @@ function loadAliasConfig(): StoredAliasConfig {
     }
     const byLanguage: Partial<Record<RoutedLanguageId, string[]>> = {};
     if (parsed.byLanguage && typeof parsed.byLanguage === 'object') {
-      for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
+      for (const lang of ROUTED_LANGUAGE_IDS) {
         const list = parsed.byLanguage[lang];
         if (Array.isArray(list)) {
           byLanguage[lang] = dedupeAliases(list.filter((v): v is string => typeof v === 'string'));
@@ -266,9 +420,33 @@ export function routedLanguageDictionaryId(lang: RoutedLanguageId): string {
     const candidate = prefs.koDictionaryId || BUILTIN_KOREAN_ID;
     return findManagedDictionary(candidate) ? candidate : BUILTIN_KOREAN_ID;
   }
+  if (lang === 'ltc') {
+    const candidate = prefs.ltcDictionaryId || DEFAULT_HISTORICAL_CHINESE_ID;
+    return findManagedDictionary(candidate) ? candidate : DEFAULT_HISTORICAL_CHINESE_ID;
+  }
   const candidate = prefs.yueDictionaryId || '';
   if (!candidate || candidate === BUILTIN_FULL_CANTONESE_ID) return BUILTIN_FULL_CANTONESE_ID;
   return findManagedDictionary(candidate) ? candidate : BUILTIN_FULL_CANTONESE_ID;
+}
+
+export function historicalSchemeFromDictionaryId(id: string | undefined): HistoricalChineseSchemeId | null {
+  const direct = historicalSchemeFromDictId(id);
+  if (direct) return direct;
+  const managed = findManagedDictionary(id);
+  if (managed?.kind === 'personal') {
+    return historicalSchemeFromDictId(managed.book?.baseDictionaryId);
+  }
+  return null;
+}
+
+export function siniticDialectFromDictionaryId(id: string | undefined): SiniticDialectId | null {
+  const direct = siniticDialectFromDictId(id);
+  if (direct) return direct;
+  const managed = findManagedDictionary(id);
+  if (managed?.kind === 'personal') {
+    return siniticDialectFromDictId(managed.book?.baseDictionaryId);
+  }
+  return null;
 }
 
 export function routedLanguageDictionaryName(lang: RoutedLanguageId): string {
@@ -283,9 +461,16 @@ export function mandarinStandardFromDictionaryId(id: string | undefined): Mappin
   return mappingStandards.includes(std) ? std : undefined;
 }
 
-/** Direct custom call aliases configured on a specific dictionary ID. */
+export function hasDefaultDictionaryAliases(dictId: string): boolean {
+  return Boolean(DEFAULT_DICTIONARY_DIRECT_ALIASES[dictId]?.length);
+}
+
+/** Direct call aliases configured on a specific dictionary ID (3-state: undefined = built-in defaults). */
 export function getDictionaryCustomAliases(dictId: string): string[] {
-  return [...(dictionaryAliasConfig.value.byDictionary[dictId] ?? [])];
+  const stored = dictionaryAliasConfig.value.byDictionary[dictId];
+  if (stored !== undefined) return [...stored];
+  if (supersededBuiltinDictIds.value.has(dictId)) return [];
+  return [...(DEFAULT_DICTIONARY_DIRECT_ALIASES[dictId] ?? [])];
 }
 
 /** Language-route default display aliases (editable). */
@@ -297,7 +482,7 @@ export function getLanguageRouteAliases(lang: RoutedLanguageId): string[] {
 
 /** Languages currently routed to this dictionary ID in synthesis dictionary settings. */
 export function routedLanguagesForDictionary(dictId: string): RoutedLanguageId[] {
-  return (['zh', 'en', 'ja', 'ko', 'yue'] as const).filter((lang) => routedLanguageDictionaryId(lang) === dictId);
+  return ROUTED_LANGUAGE_IDS.filter((lang) => routedLanguageDictionaryId(lang) === dictId);
 }
 
 export interface AliasOwnerInfo {
@@ -313,14 +498,14 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
 
   // 1. Explicit per-dictionary bindings take top priority.
   for (const dict of allManagedDictionaries.value) {
-    const aliases = dictionaryAliasConfig.value.byDictionary[dict.id] ?? [];
+    const aliases = getDictionaryCustomAliases(dict.id);
     if (aliases.some((alias) => canonicalAliasKey(alias) === key)) {
       return { kind: 'dictionary', id: dict.id, label: dict.name };
     }
   }
 
   // 2. Language-routed default bindings (explicit user-edited list first, then built-in compat aliases if not disabled).
-  for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
+  for (const lang of ROUTED_LANGUAGE_IDS) {
     const langAliases = getLanguageRouteAliases(lang);
     if (langAliases.some((alias) => canonicalAliasKey(alias) === key)) {
       return {
@@ -341,7 +526,7 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
 
   // 3. Built-in system directives (Arabic, Persian, Spanish, IPA, Auto).
   const sysTag = parseLanguageBracketTag(`【${normalizeBracketAlias(rawAlias)}】`);
-  if (sysTag && !(['zh', 'en', 'ja', 'ko', 'yue'] as const).includes(sysTag as RoutedLanguageId)) {
+  if (sysTag && !ROUTED_LANGUAGE_IDS.includes(sysTag as RoutedLanguageId)) {
     return { kind: 'system', id: sysTag, label: `系统语言/模式（${sysTag}）` };
   }
 
@@ -355,13 +540,25 @@ export function findAliasOwner(rawAlias: string): AliasOwnerInfo | null {
 export function setDictionaryAliases(dictId: string, aliases: readonly string[]): string[] {
   const next = dedupeAliases(aliases);
   const nextKeys = new Set(next.map(canonicalAliasKey));
+  const prevByDict = dictionaryAliasConfig.value.byDictionary;
   const updatedByDict: Record<string, string[]> = {};
-  for (const [id, existing] of Object.entries(dictionaryAliasConfig.value.byDictionary)) {
+  const knownIds = new Set<string>([
+    ...Object.keys(prevByDict),
+    ...Object.keys(DEFAULT_DICTIONARY_DIRECT_ALIASES),
+    ...allManagedDictionaries.value.map((d) => d.id),
+  ]);
+  for (const id of knownIds) {
     if (id === dictId) continue;
-    const filtered = existing.filter((item) => !nextKeys.has(canonicalAliasKey(item)));
-    if (filtered.length > 0) updatedByDict[id] = filtered;
+    const baseList = prevByDict[id] ?? DEFAULT_DICTIONARY_DIRECT_ALIASES[id] ?? [];
+    const filtered = baseList.filter((item) => !nextKeys.has(canonicalAliasKey(item)));
+    const wasStored = Object.prototype.hasOwnProperty.call(prevByDict, id);
+    const isSuperseded = supersededBuiltinDictIds.value.has(id);
+    const stolenDefault = !isSuperseded && !wasStored && hasDefaultDictionaryAliases(id) && filtered.length !== baseList.length;
+    if (stolenDefault || (wasStored && (filtered.length > 0 || hasDefaultDictionaryAliases(id)))) {
+      updatedByDict[id] = filtered;
+    }
   }
-  if (next.length > 0) {
+  if (next.length > 0 || hasDefaultDictionaryAliases(dictId)) {
     updatedByDict[dictId] = next;
   }
   dictionaryAliasConfig.value = {
@@ -370,6 +567,24 @@ export function setDictionaryAliases(dictId: string, aliases: readonly string[])
   };
   persistAliasConfig();
   return next;
+}
+
+export function resetDictionaryCustomAliases(dictId: string): void {
+  const defaults = DEFAULT_DICTIONARY_DIRECT_ALIASES[dictId];
+  if (!defaults?.length) {
+    removeAliasesForDeletedDictionary(dictId);
+    return;
+  }
+  setDictionaryAliases(dictId, defaults);
+  if (Object.prototype.hasOwnProperty.call(dictionaryAliasConfig.value.byDictionary, dictId)) {
+    const updatedByDict = { ...dictionaryAliasConfig.value.byDictionary };
+    delete updatedByDict[dictId];
+    dictionaryAliasConfig.value = {
+      ...dictionaryAliasConfig.value,
+      byDictionary: updatedByDict,
+    };
+    persistAliasConfig();
+  }
 }
 
 export function addDictionaryAlias(dictId: string, rawAlias: string): { ok: boolean; alias?: string; error?: string } {
@@ -398,7 +613,7 @@ export function setLanguageRouteAliases(lang: RoutedLanguageId, aliases: readonl
   const updatedByLang: Partial<Record<RoutedLanguageId, string[]>> = {
     ...dictionaryAliasConfig.value.byLanguage,
   };
-  for (const other of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
+  for (const other of ROUTED_LANGUAGE_IDS) {
     if (other === lang) continue;
     const otherList = updatedByLang[other];
     if (otherList) {
@@ -471,7 +686,7 @@ export function resolveBracketDirective(token: string): ResolvedBracketDirective
 
   // 1. User-configured per-dictionary trigger labels (highest priority)
   for (const dict of allManagedDictionaries.value) {
-    const aliases = dictionaryAliasConfig.value.byDictionary[dict.id] ?? [];
+    const aliases = getDictionaryCustomAliases(dict.id);
     if (aliases.some((alias) => canonicalAliasKey(alias) === key)) {
       return {
         rawTag: `【${label}】`,
@@ -482,8 +697,8 @@ export function resolveBracketDirective(token: string): ResolvedBracketDirective
     }
   }
 
-  // 2. Routed language trigger labels (zh / en / ja / ko / yue)
-  for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
+  // 2. Routed language trigger labels (zh / en / ja / ko / yue / ltc)
+  for (const lang of ROUTED_LANGUAGE_IDS) {
     const langAliases = getLanguageRouteAliases(lang);
     if (langAliases.some((alias) => canonicalAliasKey(alias) === key)) {
       return {
@@ -510,7 +725,7 @@ export function resolveBracketDirective(token: string): ResolvedBracketDirective
 
   // 3. Remaining built-in language/mode directives (`【西语】`, `【阿语】`, `【波斯语】`, `【IPA】`, `【自动】`, ...)
   const sysTag = parseLanguageBracketTag(`【${label}】`);
-  if (sysTag && !(['zh', 'en', 'ja', 'ko', 'yue'] as const).includes(sysTag as RoutedLanguageId)) {
+  if (sysTag && !ROUTED_LANGUAGE_IDS.includes(sysTag as RoutedLanguageId)) {
     return {
       rawTag: `【${label}】`,
       label,
@@ -533,6 +748,8 @@ export function directiveToBracketLanguageTag(directive: ResolvedBracketDirectiv
   if (dict.kind === 'kana' || dict.kind === 'japanese') return 'ja';
   if (dict.kind === 'korean') return 'ko';
   if (dict.kind === 'cantonese') return 'yue';
+  if (dict.kind === 'historical') return 'ltc';
+  if (dict.kind === 'sinitic') return 'ipa';
   if (dict.kind === 'personal') {
     const baseId = dict.book?.baseDictionaryId ?? '';
     if (baseId.startsWith('mandarin:')) return 'zh';
@@ -540,6 +757,16 @@ export function directiveToBracketLanguageTag(directive: ResolvedBracketDirectiv
     if (baseId === 'kana' || baseId === 'japanese') return 'ja';
     if (baseId === BUILTIN_KOREAN_ID) return 'ko';
     if (baseId === BUILTIN_FULL_CANTONESE_ID) return 'yue';
+    if (historicalSchemeFromDictId(baseId)) return 'ltc';
+    if (siniticDialectFromDictId(baseId) || baseId === 'external:sinitic') return 'ipa';
+    if (baseId === 'external:mcpdict') {
+      if (dict.book?.sourceMeta?.isHistorical) return 'ltc';
+      const part = `${dict.book?.sourceMeta?.partition ?? ''} ${dict.book?.sourceMeta?.langName ?? ''}`;
+      return /歷史|历史|上古|中古|近代|切韻|切韵|廣韻|广韵|韻圖|韵图|中原音韻|中原音韵|中唐|老國音|老国音|西儒耳目資/u.test(part)
+        ? 'ltc'
+        : 'ipa';
+    }
+    if (baseId === 'external:ltc' || baseId === 'custom-oc-rules' || dict.book?.customOcRules) return 'ltc';
     return null;
   }
   if (dict.kind === 'dialect' || dict.kind === 'preset') {
@@ -553,7 +780,7 @@ export function directiveProsodyHint(directive: ResolvedBracketDirective | null 
   const tag = directiveToBracketLanguageTag(directive);
   if (!tag || tag === 'auto') return undefined;
   if (tag === 'yue') return 'zh';
-  if (tag === 'es') return 'ipa';
+  if (tag === 'es' || tag === 'ltc') return 'ipa';
   return tag;
 }
 
@@ -690,6 +917,7 @@ export function listActiveCallTagChips(): ActiveCallTagChip[] {
 
   // 1. User-defined per-dictionary tags first so custom overrides like `【粤语】 -> 我的粤语词典` stand out clearly.
   for (const dict of allManagedDictionaries.value) {
+    if (supersededBuiltinDictIds.value.has(dict.id)) continue;
     const custom = getDictionaryCustomAliases(dict.id);
     for (const label of custom) {
       const key = canonicalAliasKey(label);
@@ -705,8 +933,8 @@ export function listActiveCallTagChips(): ActiveCallTagChip[] {
     }
   }
 
-  // 2. Language-routed default display tags (`【汉语】【中文】【英语】【英文】【日语】【韩语】【粤语】`, etc.).
-  for (const lang of ['zh', 'en', 'ja', 'ko', 'yue'] as const) {
+  // 2. Language-routed default display tags (`【汉语】【英语】【日语】【韩语】【粤语】【中古】`, etc.).
+  for (const lang of ROUTED_LANGUAGE_IDS) {
     const targetId = routedLanguageDictionaryId(lang);
     const targetName = routedLanguageDictionaryName(lang);
     for (const label of getLanguageRouteAliases(lang)) {
@@ -721,6 +949,56 @@ export function listActiveCallTagChips(): ActiveCallTagChip[] {
         kind: 'language',
       });
     }
+  }
+
+  return chips;
+}
+
+/** Concise high-priority call tags (custom/pinned/MCPDict dictionaries + primary language routes) to avoid tag-wall bloat. */
+export function listPriorityCallTagChips(): ActiveCallTagChip[] {
+  const chips: ActiveCallTagChip[] = [];
+  const seenKeys = new Set<string>();
+  const pinnedSet = new Set(pinnedBuiltinDictIds.value);
+
+  for (const dict of allManagedDictionaries.value) {
+    if (supersededBuiltinDictIds.value.has(dict.id)) continue;
+    const hasExplicitOverride = Object.prototype.hasOwnProperty.call(dictionaryAliasConfig.value.byDictionary, dict.id);
+    const isPersonalOrPinned =
+      dict.kind === 'personal'
+      || dict.kind === 'dialect'
+      || pinnedSet.has(dict.id)
+      || hasExplicitOverride;
+    if (!isPersonalOrPinned) continue;
+    const aliases = getDictionaryCustomAliases(dict.id);
+    for (const label of aliases) {
+      const key = canonicalAliasKey(label);
+      if (!key || seenKeys.has(key)) continue;
+      seenKeys.add(key);
+      chips.push({
+        tag: `【${label}】`,
+        label,
+        targetName: dict.name,
+        targetId: dict.id,
+        kind: 'dictionary',
+      });
+    }
+  }
+
+  for (const lang of ROUTED_LANGUAGE_IDS) {
+    const targetId = routedLanguageDictionaryId(lang);
+    const targetName = routedLanguageDictionaryName(lang);
+    const firstLabel = getLanguageRouteAliases(lang)[0];
+    if (!firstLabel) continue;
+    const key = canonicalAliasKey(firstLabel);
+    if (!key || seenKeys.has(key)) continue;
+    seenKeys.add(key);
+    chips.push({
+      tag: `【${firstLabel}】`,
+      label: firstLabel,
+      targetName,
+      targetId,
+      kind: 'language',
+    });
   }
 
   return chips;

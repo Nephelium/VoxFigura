@@ -395,6 +395,35 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "reference_note": ""
   },
   {
+    "id": "SRC-KATEX",
+    "title": "KaTeX",
+    "modules": ["发音探索"],
+    "importance": 72.5,
+    "acknowledgement_group": "software",
+    "authors": "KaTeX contributors",
+    "license": "MIT",
+    "urls": {
+      "repository": "https://github.com/KaTeX/KaTeX"
+    },
+    "citation": "KATEX CONTRIBUTORS. KaTeX[CP/OL]. https://github.com/KaTeX/KaTeX.",
+    "reference_note": "用于发音探索阅读器与维基/学术导入内容中的数学与声学公式排版（按需懒加载）。"
+  },
+  {
+    "id": "SRC-PDFJS",
+    "title": "PDF.js (pdfjs-dist)",
+    "modules": ["发音探索"],
+    "importance": 73.0,
+    "acknowledgement_group": "software",
+    "authors": "Mozilla and individual contributors",
+    "license": "Apache-2.0",
+    "urls": {
+      "homepage": "https://mozilla.github.io/pdf.js/",
+      "repository": "https://github.com/mozilla/pdf.js"
+    },
+    "citation": "MOZILLA. PDF.js[CP/OL]. https://mozilla.github.io/pdf.js/.",
+    "reference_note": "用于发音探索模块在浏览器与桌面端本地解析 PDF 论文文本、分栏顺序与 CMap 字符编码，零服务端上传。"
+  },
+  {
     "id": "SRC-SHEETJS",
     "title": "SheetJS",
     "modules": ["工作台与基础架构"],
@@ -1156,7 +1185,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   },
   {
     "id": "DATA-KOREAN-MFA",
-    "title": "Korean MFA dictionary v2.0.0a (Seoul Core 1.0.0 严式口径版)",
+    "title": "Korean MFA dictionary v2.0.0a (Seoul Core 2.2 严式口径版)",
     "modules": ["发音词典管理", "语音合成", "编曲"],
     "importance": 72,
     "acknowledgement_group": "software",
@@ -1169,7 +1198,427 @@ export const METHOD_REFERENCES: MethodReference[] = [
       "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/korean-mfa-cc-by-4.0.txt`
     },
     "citation": "MCAULIFFE M, SONDEREGGER M. Korean MFA dictionary v2.0.0a[DS/OL]. 2022. https://mfa-models.readthedocs.io/en/latest/dictionary/Korean/Korean%20MFA%20dictionary%20v2_0_0a.html.",
-    "reference_note": "由该版本提取纯谚文词条与高精度词汇化紧音/添音信号，修复上游塞音后假送气与广义记号，按韩国标准发音法与 VoxFigura Core 1.0.0 Seoul Corpus 严式记音规则统一转为音节对齐严式 IPA 并压缩为 16 个分片（共 55,260 词条 / 420 KB）；源摘要、SHA-256 与分片校验见 public/vocal-tract/assets/ko-mfa-v2/manifest.json。"
+    "reference_note": "由该版本提取纯谚文词条与高精度词汇化紧音/添音信号，修复上游塞音后假送气与广义记号，按韩国标准发音法与 VoxFigura Core 2.2 Seoul Corpus 严式记音规则统一转为音节对齐严式 IPA 并压缩为 16 个分片（共 55,260 词条 / 420 KB）；源摘要、SHA-256 与分片校验见 public/vocal-tract/assets/ko-mfa-v2/manifest.json。"
+  },
+  {
+    "id": "DATA-NK2028-TSHET-UINH",
+    "title": "nk2028 切韵音系数据集与衍生拟音脚本（tshet-uinh / rime-tupa）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 72.5,
+    "acknowledgement_group": "software",
+    "authors": "nk2028 组织及贡献者（unt、Ayaka、Mishiro、307587 等）",
+    "license": "CC0-1.0 / MIT",
+    "urls": {
+      "tshet_uinh_data": "https://github.com/nk2028/tshet-uinh-data",
+      "tshet_uinh_examples": "https://github.com/nk2028/tshet-uinh-examples",
+      "obsolete_examples": "https://github.com/nk2028/obsolete-romanizations-examples",
+      "rime_tupa": "https://github.com/nk2028/rime-tupa",
+      "license_cc0": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/nk2028-cc0-1.0.txt`,
+      "license_mit": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/nk2028-tshet-uinh-mit.txt`
+    },
+    "citation": "NK2028 CONTRIBUTORS. tshet-uinh-data, tshet-uinh-examples, obsolete-romanizations-examples & rime-tupa[DS/CP/OL]. 2022–2026. https://github.com/nk2028.",
+    "reference_note": "提取《广韵》3,893 音韵地位与 1,557 条多音词消歧（rime-tupa），并推导 unt、msoeg V8、潘悟云、王力、高本汉、盛唐平水韵、中唐韵图、北宋声音唱和图、蒙古字韵、中原音韵与老国音方案，结合古韵罗马字规则生成教学实用窄标。"
+  },
+  {
+    "id": "DATA-OPENCC",
+    "title": "OpenCC Chinese Conversion Data (nk2028/opencc-data)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 71.5,
+    "acknowledgement_group": "software",
+    "authors": "BYVoid（郭家宝）；OpenCC 与 nk2028/opencc-data 贡献者",
+    "license": "Apache-2.0",
+    "urls": {
+      "repo": "https://github.com/nk2028/opencc-data",
+      "opencc": "https://github.com/BYVoid/OpenCC",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/opencc-data-apache-2.0.txt`
+    },
+    "citation": "BYVOID AND OPENCC CONTRIBUTORS. Open Chinese Convert (opencc-data)[DS/OL]. https://github.com/nk2028/opencc-data.",
+    "reference_note": "用于历史汉语（上古 PBOC、沙加尔 2019、许思莱 OCM / LHan、王力上古、李方桂上古及切韵十三家）词典的简繁映射与港台异体字全字符集索引扩展（22,434 汉字检索键）。"
+  },
+  {
+    "id": "DATA-PBOC-XTEXT",
+    "title": "Nulll《上古汉语音节表》/ PBOC 数据集 (Qwert-ly/xtext)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 70.8,
+    "acknowledgement_group": "software",
+    "authors": "Nulll (PBOC / Philology-Based Old Chinese) / Qwert-ly",
+    "license": "数据集：CC BY 4.0；原创脚本：MIT",
+    "urls": {
+      "repo": "https://github.com/Qwert-ly/xtext",
+      "web_lookup": "https://qwert-ly.github.io/xtext/",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/pboc-cc-by-4.0.txt`
+    },
+    "citation": "Nulll (PBOC / Philology-Based Old Chinese). Philology-Based Old Chinese (PBOC) dataset v26.11.21 in xtext[DS/OL]. 2024–2026. https://github.com/Qwert-ly/xtext (query: https://qwert-ly.github.io/xtext/).",
+    "reference_note": "取用作者 CC BY 4.0 原创 PBOC 上古汉语数据（docs/base.json.gz v26.11.21，10,031 有效繁体字头扩编至 12,308 简繁字）；本仓经音标规范化（g→ɡ、ẘ→w̥、剥离 C. 至附注、音节末 -p/-t/-k 补无除阻 ̚）、依 CC0《广韵》古典主音序洁净重排多音字及仅在唯一高置信处附参考切韵地位提示（改自原表并独立完成，不暗示原作者背书）。"
+  },
+  {
+    "id": "DATA-SCHUESSLER-CLDF",
+    "title": "Schuessler ABC Old Chinese & Later Han Chinese CLDF Dataset",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 70.6,
+    "acknowledgement_group": "software",
+    "authors": "Axel Schuessler；Doug Cooper；Johann-Mattis List",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/yinyunxue/schuesslerhanchinese",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/schuessler-cldf-cc-by-4.0.txt`
+    },
+    "citation": "SCHUESSLER A, COOPER D, LIST J M. CLDF dataset derived from Schuessler's \"ABC Etymological Dictionary of Old Chinese\"[DS/OL]. 2022. https://github.com/yinyunxue/schuesslerhanchinese.",
+    "reference_note": "由作者 Axel Schuessler 授权提供的核心词源字表经 CLDF 整理发布；本项目仅按原始 Form 列音节结构转为最小上古音 OCM（3,933 简繁字）与东汉后汉音 LHan（4,001 简繁字），未收单字不与其他体系拼凑。"
+  },
+  {
+    "id": "DATA-LEXIBANK-SAGARTST",
+    "title": "SagartST Sino-Tibetan Comparative Dataset (lexibank/sagartst v2.1)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 70.4,
+    "acknowledgement_group": "software",
+    "authors": "Laurent Sagart；Guillaume Jacques；Yunfan Lai；Johann-Mattis List",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/lexibank/sagartst",
+      "doi": "https://doi.org/10.5281/zenodo.13162889",
+      "license": "https://creativecommons.org/licenses/by/4.0/",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/sagartst-cc-by-4.0.txt`
+    },
+    "citation": "SAGART L, JACQUES G, LAI Y, LIST J M. Sino-Tibetan Database of Lexical Cognates (lexibank/sagartst v2.1)[DS/OL]. Zenodo, 2024. DOI: 10.5281/zenodo.13162889.",
+    "reference_note": "提取汉藏语比较数据集汉字上古音词根（281 个基础词头经 OpenCC 简繁扩展为 355 汉字），按 Baxter–Sagart 体系规范转为窄标国际音标，未收字保持严格标缺不拼凑。"
+  },
+  {
+    "id": "DATA-SHUOWENJIEZI",
+    "title": "《说文解字》段玉裁注结构化谐声与部首数据集 (shuowenjiezi/shuowen)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 70.2,
+    "acknowledgement_group": "software",
+    "authors": "shuowenjiezi/shuowen 贡献者（Copyright 2019 Shuowen.org）",
+    "license": "Apache-2.0",
+    "urls": {
+      "repo": "https://github.com/shuowenjiezi/shuowen",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/shuowen-apache-2.0.txt`
+    },
+    "citation": "SHUOWEN.ORG CONTRIBUTORS. 《说文解字》段玉裁注开放字库 (shuowenjiezi/shuowen)[DS/OL]. 2019. https://github.com/shuowenjiezi/shuowen.",
+    "reference_note": "结合 CC0《广韵》音韵地位提供 9,833 条小篆形声声符关联（未引用任何第三方受限上古音词表），作为王力上古、李方桂上古与郑张尚芳上古洁净规则推导之字源声符依据。"
+  },
+  {
+    "id": "DATA-CHHOETAIGI",
+    "title": "ChhoeTaigi 找台语在线数据库（iTaigi CC0 与台华线顶 CC BY-SA 4.0 独立分片）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 70.1,
+    "acknowledgement_group": "software",
+    "authors": "郑良伟（Cheng Liang-wei）；杨允言（Iûⁿ Ún-giân）；iTaigi 群众社区；ChhoeTaigi 找台语团队",
+    "license": "CC0-1.0 (iTaigi) / CC BY-SA 4.0 (台华线顶 · GPLv3 §5 独立聚合分片)",
+    "urls": {
+      "repo": "https://github.com/ChhoeTaigi/ChhoeTaigiDatabase",
+      "license_cc0": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/chhoetaigi-itaigi-cc0-1.0.txt`,
+      "license_bysa": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/cc-by-sa-4.0.txt`,
+      "aggregation_notice": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/sinitic-dialects-attribution.txt`
+    },
+    "citation": "CHHOETAIGI CONTRIBUTORS. ChhoeTaigiDatabase (`ChhoeTaigi_iTaigiHoataiTuichiautian.csv` & `ChhoeTaigi_TaihoaSoanntengTuichiautian.csv`)[DS/OL]. commit b33c6a1. https://github.com/ChhoeTaigi/ChhoeTaigiDatabase.",
+    "reference_note": "仅收录许可明确的 #7 iTaigi（CC0）与 #1 台华线顶对照典（CC BY-SA 4.0 独立运行分片），硬性排除台日/Maryknoll/Embree/教育部/甘字典等受限词书；按台罗转窄式 IPA 与词内右主导连读变调规则合成。"
+  },
+  {
+    "id": "DATA-SYNDICT-HAKKA",
+    "title": "薪典 · 梅惠客家话原始字词表 (syndict/hakka)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 70.0,
+    "acknowledgement_group": "software",
+    "authors": "薪典（syndict.com）及贡献者（syndict/hakka）",
+    "license": "CC BY-SA 4.0（GPLv3 §5 独立聚合分片）",
+    "urls": {
+      "repo": "https://github.com/syndict/hakka",
+      "zenodo": "https://zenodo.org/records/24754884",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/cc-by-sa-4.0.txt`,
+      "aggregation_notice": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/sinitic-dialects-attribution.txt`
+    },
+    "citation": "SYNDICT HAKKA CONTRIBUTORS. Meihui Hakka Character Table & Lexical Forms (syndict/hakka)[DS/OL]. Zenodo (commit c2fc8fd). https://zenodo.org/records/24754884.",
+    "reference_note": "仅提取 `data/meihui_char_table.tsv` 与 `data/meihui_forms.tsv` 并压缩为独立 CC BY-SA 4.0 数据分片（排除 `dist/` 下混合 LGPL 产物），区分 6 调单字表与 8 调槽词条并转为带入声无声除阻的客家话 IPA。"
+  },
+  {
+    "id": "DATA-NANNING-DIALECT",
+    "title": "南宁话与南宁亭子平话单字读音总表 (leimaau/Nanning-Dialect-Manual)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.95,
+    "acknowledgement_group": "software",
+    "authors": "LeiMaau（leimaau）",
+    "license": "MIT",
+    "urls": {
+      "repo": "https://github.com/leimaau/Nanning-Dialect-Manual",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/nanning-dialect-manual-mit.txt`
+    },
+    "citation": "LEIMAAU. 《南宁话单字和词汇读音快速查询手册》（南宁白话与亭子平话单字总表）[DS/OL]. commit 1be08c3. https://github.com/leimaau/Nanning-Dialect-Manual.",
+    "reference_note": "严格仅提取《南宁白话单字读音表(总表).tsv》与《南宁亭子平话单字读音表(总表).tsv》（排除《现代汉语词汇表》），保留心母清边擦音 [ɬ] 并规范入声无声除阻与分级多音排序。"
+  },
+  {
+    "id": "DATA-SHUPIN-CD",
+    "title": "蜀拼 · 四川话通用拼音成都词表 (Papnas/shupin)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.94,
+    "acknowledgement_group": "software",
+    "authors": "Papnas、Ciphotis 及蜀拼社区贡献者",
+    "license": "GPL-3.0",
+    "urls": {
+      "repo": "https://github.com/Papnas/shupin",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/shupin-gpl-3.0.txt`
+    },
+    "citation": "PAPNAS, CIPHOTIS, ET AL. 蜀拼（四川话通用拼音方案）[DS/OL]. commit fad8ebe. https://github.com/Papnas/shupin.",
+    "reference_note": "依 shupin_cendu.schema.yaml 成都音系代数规则（入派阳平、平翘合流、hu→fu 等）转换为带五度调值 IPA（阴平 55 / 阳平 21 / 上声 53 / 去声 213）并附 OpenCC 简体扩展索引。"
+  },
+  {
+    "id": "DATA-BEIDASINITIC",
+    "title": "北京大学《汉语方言词汇》18 点方言 CLDF 数据集 (lexibank/beidasinitic)",
+    "modules": ["发音词典管理"],
+    "importance": 69.92,
+    "acknowledgement_group": "academic",
+    "authors": "北京大学中国语言文学系语言学教研室（1964）；Johann-Mattis List 等（CLDF 数字化整理）",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/lexibank/beidasinitic",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/beidasinitic-cc-by-4.0.txt`
+    },
+    "citation": "北京大学中国语言文学系语言学教研室. 汉语方言词汇[M]. 北京: 文字改革出版社, 1964.\nLIST J M, et al. CLDF dataset derived from Beijing University's \"Hànyǔ fāngyán cíhuì\" (lexibank/beidasinitic)[DS/OL]. commit 6bb8f57. https://github.com/lexibank/beidasinitic.",
+    "reference_note": "覆盖北京、济南、沈阳、西安、成都、昆明、合肥、扬州、苏州、温州、长沙、双峰、南昌、梅县、广州、阳江、厦门、潮州、福州共 18 点（实载 20 地点条目）方言对比参考库，设为浏览对比与单条试听沙盒，不参与整句自动转写。"
+  },
+  {
+    "id": "DATA-BEIDAZIHUI",
+    "title": "北京大学《汉语方音字汇》18 点单字音 CLDF 数据集 (lexibank/beidazihui)",
+    "modules": ["发音词典管理"],
+    "importance": 69.915,
+    "acknowledgement_group": "academic",
+    "authors": "北京大学中国语言文学系语言学教研室（1962）；Johann-Mattis List 等（CLDF 数字化整理）",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/lexibank/beidazihui",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/beidazihui-cc-by-4.0.txt`
+    },
+    "citation": "北京大学中国语言文学系语言学教研室. 汉语方音字汇[M]. 北京: 文字改革出版社, 1962.\nLIST J M, et al. CLDF dataset derived from Beijing University's \"Hànyǔ fāngyán zìhuì\" (lexibank/beidazihui)[DS/OL]. commit 816ce3f. https://github.com/lexibank/beidazihui.",
+    "reference_note": "收录汉口（武汉）、苏州、温州、成都、双峰、扬州、济南、西安等 18 个现代汉语方言点约 550 核心单字 IPA 与五度调值（排除中原音韵行），设为浏览对比与单条试听沙盒，不参与整句自动转写。"
+  },
+  {
+    "id": "DATA-LIUSINITIC",
+    "title": "现代汉语方言核心词·特征词集 19 点 CLDF 数据集 (lexibank/liusinitic)",
+    "modules": ["发音词典管理"],
+    "importance": 69.91,
+    "acknowledgement_group": "academic",
+    "authors": "刘俐李、王洪君、柏莹（2007）；Johann-Mattis List 等（CLDF 数字化整理）",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/lexibank/liusinitic",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/liusinitic-cc-by-4.0.txt`
+    },
+    "citation": "刘俐李, 王洪君, 柏莹. 现代汉语方言核心词·特征词集[M]. 南京: 凤凰出版社, 2007.\nLIST J M, et al. CLDF dataset derived from Liú et al.'s \"Collection of Basic Words in Chinese Dialects\" (lexibank/liusinitic)[DS/OL]. commit 54f6742. https://github.com/lexibank/liusinitic.",
+    "reference_note": "覆盖南京、哈尔滨（东北）、苏州、温州、成都、荣成、绩溪、娄底、桂林等 19 地点约 204 核心词带调 IPA 与连读变调记录，设为浏览对比与单条试听沙盒，不参与整句自动转写。"
+  },
+  {
+    "id": "DATA-IONKAON-NINGBO",
+    "title": "甬江话字典字表 (ionkaon/dictionary)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.9,
+    "acknowledgement_group": "software",
+    "authors": "Shin Zoqchiuq（ionkaon）",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/ionkaon/dictionary",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/ionkaon-dictionary-cc-by-4.0.txt`
+    },
+    "citation": "ZOQCHIUQ S. Yonkaon Dictionary 字表.tsv (ionkaon/dictionary)[DS/OL]. commit 525deb9. https://github.com/ionkaon/dictionary.",
+    "reference_note": "严格仅读取 CC BY 4.0 的 `字表.tsv` 并剥离原书页码出处注解（硬性排除 `詞表.tsv`），依据宁波老三区音韵规约洁净转换为带五度调值与裸喉塞尾 `ʔ` 的窄式 IPA。"
+  },
+  {
+    "id": "DATA-CIKLINBEKIN-1929",
+    "title": "1929《福州方言字典》数字字表 (only3km/ciklinbekin)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.88,
+    "acknowledgement_group": "academic",
+    "authors": "R. S. Maclay；C. C. Baldwin；S. H. Leger（1929）；only3km（2023 数字化）",
+    "license": "MIT（Digitization）+ 1929 Public Domain",
+    "urls": {
+      "repo": "https://github.com/only3km/ciklinbekin",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/ciklinbekin-mit.txt`
+    },
+    "citation": "MACLAY R S, BALDWIN C C, LEGER S H. Dictionary of the Foochow Dialect (3rd ed.)[M]. Shanghai: Presbyterian Mission Press, 1929.\nONLY3KM. DFDCharacters Digitized Table (ciklinbekin)[DS/OL]. commit 8a8d71e. https://github.com/only3km/ciklinbekin.",
+    "reference_note": "严格仅采纳 1929 年公版重录字表 `DFDCharacters.txt` 与声调转换规则（排除 2001 校注本 `CikLinBekIn.md`），完整体现老派福州话紧松韵母交替与 `-ʔ` 入声韵尾。"
+  },
+  {
+    "id": "DATA-WIKIPRON-SINITIC",
+    "title": "WikiPron / English Wiktionary 汉语方言宽式 IPA 词表（10 支独立分片）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.85,
+    "acknowledgement_group": "academic",
+    "authors": "English Wiktionary Contributors；Jackson L. Lee；Lucas F. E. Ashby；M. Elizabeth Garza；Yeonju Lee-Sikka；Sean Miller；Alan Wong；Arya D. McCarthy；Kyle Gorman（CUNY-CL/wikipron）",
+    "license": "CC BY-SA 4.0（Wiktionary 数据，GPLv3 §5 独立聚合分片）/ Apache-2.0（WikiPron 提取工具）",
+    "urls": {
+      "repo": "https://github.com/CUNY-CL/wikipron",
+      "paper": "https://aclanthology.org/2020.lrec-1.521/",
+      "license_bysa": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/cc-by-sa-4.0.txt`,
+      "license_apache": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/wikipron-apache-2.0.txt`,
+      "aggregation_notice": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/sinitic-dialects-attribution.txt`
+    },
+    "citation": "LEE J L, ASHBY L F E, GARZA M E, LEE-SIKKA Y, MILLER S, WONG A, MCCARTHY A D, GORMAN K. Massively multilingual pronunciation modeling with WikiPron[C]//Proceedings of the Twelfth Language Resources and Evaluation Conference (LREC 2020). Marseille: ELRA, 2020: 4223–4228. https://aclanthology.org/2020.lrec-1.521/.",
+    "reference_note": "覆盖上海、潮汕、福州、莆仙、梅县、长沙、太原、建瓯、南昌、雷州共 10 支汉语方言独立分片（总计约 9.7 万读音，已清洗舌尖元音与 `⁴¹⁻⁴⁴` 连读调）；众包词典数据可能随维基词典来源混杂少许变体转写，供第二梯队查缺与试听。"
+  },
+  {
+    "id": "REF-UNT-QIEYUN-2026",
+    "title": "Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese（及 unt 切韵至近代衍生系列）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.8,
+    "acknowledgement_group": "academic",
+    "authors": "Tianheng Wang (unt)；Xun Gong",
+    "license": "",
+    "urls": {
+      "doi": "https://doi.org/10.1075/dia.25018.wan",
+      "high_tang_note": "https://zhuanlan.zhihu.com/p/681190661",
+      "n_song_note": "https://zhuanlan.zhihu.com/p/498778513"
+    },
+    "citation": "WANG T, GONG X. Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese[J]. Diachronica, 2026, 43(4): 505–553. DOI: 10.1075/dia.25018.wan.",
+    "reference_note": "为 VoxFigura 内置的 unt 切韵拟音（含二等咽化/小舌声母方案）及盛唐平水韵、中唐韵图、北宋声音唱和图、蒙古字韵与中原音韵演化推导提供直接学术文献依据。"
+  },
+  {
+    "id": "REF-SAGART-PNAS-2019",
+    "title": "Dated language phylogenies shed light on the ancestry of Sino-Tibetan",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.6,
+    "acknowledgement_group": "academic",
+    "authors": "Laurent Sagart；Guillaume Jacques；Yunfan Lai；Robin J. Ryder；Valentin Thouzeau；Simon J. Greenhill；Johann-Mattis List",
+    "license": "",
+    "urls": {
+      "doi": "https://doi.org/10.1073/pnas.1817972116"
+    },
+    "citation": "SAGART L, JACQUES G, LAI Y, RYDER R J, THOUZEAU V, GREENHILL S J, LIST J M. Dated language phylogenies shed light on the ancestry of Sino-Tibetan[J]. Proceedings of the National Academy of Sciences, 2019, 116(21): 10317–10322. DOI: 10.1073/pnas.1817972116.",
+    "reference_note": "为 VoxFigura 内置「上古汉语 · 沙加尔等核心词 (2019 · BS 体系)」之研究原典文献，涵盖 281 个基础词根上古拟音与汉藏同源语料研究。"
+  },
+  {
+    "id": "REF-SCHUESSLER-ABC-2007",
+    "title": "ABC Etymological Dictionary of Old Chinese / Minimal Old Chinese and Later Han Chinese",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.5,
+    "acknowledgement_group": "academic",
+    "authors": "Axel Schuessler",
+    "license": "",
+    "urls": {
+      "book_uhpress": "https://uhpress.hawaii.edu/title/abc-etymological-dictionary-of-old-chinese/"
+    },
+    "citation": "SCHUESSLER A. ABC Etymological Dictionary of Old Chinese[M]. Honolulu: University of Hawaiʻi Press, 2007. ISBN 978-0-8248-2975-9.\nSCHUESSLER A. Minimal Old Chinese and Later Han Chinese: A Companion to Grammata Serica Recensa[M]. Honolulu: University of Hawaiʻi Press, 2009.",
+    "reference_note": "最小上古音（OCM）与东汉后汉音（LHan）系统的原典著作；按音节位置区分声母清化响音与韵尾 -h（上古 *-s 来源），LHan 采用四声不分化调值 ˧/˧˥/˥˩/˧。"
+  },
+  {
+    "id": "REF-BAXTER-SAGART-2014",
+    "title": "Old Chinese: A New Reconstruction（本地个人 BYOD 导入格式参考）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.4,
+    "acknowledgement_group": "academic",
+    "authors": "William H. Baxter；Laurent Sagart",
+    "license": "",
+    "urls": {
+      "official_site": "https://ocbaxtersagart.lsait.lsa.umich.edu/"
+    },
+    "citation": "BAXTER W H, SAGART L. Old Chinese: A New Reconstruction[M]. New York: Oxford University Press, 2014. ISBN 978-0-19-994537-5.",
+    "reference_note": "白一平–沙加尔上古汉语构拟专著。VoxFigura 零内置亦不分发其版权字表，与原著者及牛津大学出版社无关联，仅提供客户端格式转换工具供研究者本地导入自备表格。"
+  },
+  {
+    "id": "REF-ZHENGZHANG-SGYX-2003",
+    "title": "上古音系（含中古切韵 38 声母×160 韵母及上古规则推导系统）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.2,
+    "acknowledgement_group": "academic",
+    "authors": "郑张尚芳",
+    "license": "",
+    "urls": {},
+    "citation": "郑张尚芳. 上古音系[M]. 上海: 上海教育出版社, 2003 (第 2 版, 2013).",
+    "reference_note": "VoxFigura 内置的郑张尚芳中古切韵拟音依据该书已发表的 38 声母与 160 韵母对照系统独立实现并校核；「上古汉语 · 郑张尚芳拟音（规则推导）」依该书六元音、非三等长元音 ː、二等 -r- 介音与上 -ʔ / 去 -s 规则，由 CC0《广韵》与《说文》段注洁净推导，非原著逐字表（也可在本地只读挂载自备《汉字音典》或导入个人合规词表对照使用）。"
+  },
+  {
+    "id": "REF-PANWUYUN-HYGYSC-2023",
+    "title": "汉语历史音韵学 · 汉语中古音 · 汉语古音手册",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 69.0,
+    "acknowledgement_group": "academic",
+    "authors": "潘悟云；张洪明",
+    "license": "",
+    "urls": {},
+    "citation": "潘悟云. 汉语历史音韵学[M]. 上海: 上海教育出版社, 2000.\n潘悟云, 张洪明. 汉语中古音[J]. 语言研究, 2013, 33(2): 1–7.\n潘悟云. 汉语古音手册[M]. 上海: 中西书局, 2023.",
+    "reference_note": "内置潘悟云中古切韵拟音采用《汉语古音手册》(2023) 体系，保留平 ˧、上 ˧˥、去 ˥˩、入 ˧ 四声五度调值与 ᵚ/ᶤ 等介音细节。"
+  },
+  {
+    "id": "REF-LIFANGKUEI-SGY-1971",
+    "title": "上古音研究（李方桂上古拟音规则推导依据）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 68.7,
+    "acknowledgement_group": "academic",
+    "authors": "李方桂",
+    "license": "",
+    "urls": {},
+    "citation": "李方桂. 上古音研究[J]. 清华学报（新九卷一期）, 1971: 1–61（商务印书馆单行本, 1980）.",
+    "reference_note": "VoxFigura 内置「上古汉语 · 李方桂拟音（规则推导）」依该书四元音（i/u/ə/a + 复元音）、圆唇舌根音 kʷ/ɡʷ 与清鼻流音 m̥/n̥/ŋ̥/l̥ 规则，由 CC0《广韵》与《说文》段注洁净推导，非原著逐字表。"
+  },
+  {
+    "id": "REF-WANGLI-HYSS-1957",
+    "title": "汉语史稿 · 汉语语音史（王力中古音及上古规则推导依据）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 68.5,
+    "acknowledgement_group": "academic",
+    "authors": "王力",
+    "license": "",
+    "urls": {},
+    "citation": "王力. 汉语史稿（上册）[M]. 北京: 科学出版社, 1957 (中华书局重排本, 1980).\n王力. 汉语语音史[M]. 北京: 中国社会科学出版社, 1985.",
+    "reference_note": "内置王力中古拟音取自《汉语史稿》第二章第十节（保留全浊送气 ʱ 与阴阳八调）；王力上古拟音（规则推导）依 1985 年《汉语语音史》30 韵部 × 33 声母规则（含以母 ʎ、长入 aːt̚ 等）由 CC0《广韵》与《说文》段注洁净推导，非原著逐字表。"
+  },
+  {
+    "id": "REF-KARLGREN-GSR-1957",
+    "title": "Grammata Serica Recensa / Compendium of Phonetics in Ancient and Archaic Chinese",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 68.2,
+    "acknowledgement_group": "academic",
+    "authors": "Bernhard Karlgren（高本汉）",
+    "license": "",
+    "urls": {},
+    "citation": "KARLGREN B. Compendium of Phonetics in Ancient and Archaic Chinese[J]. Bulletin of the Museum of Far Eastern Antiquities, 1954, 26: 211–367.\nKARLGREN B. Grammata Serica Recensa[J]. Bulletin of the Museum of Far Eastern Antiquities, 1957, 29: 1–332.",
+    "reference_note": "内置高本汉后期中古拟音依据 GSR 体系与当代中国通用国际音标整理（参考李荣 1956、潘悟云 2000 音标对照表），配合全浊送气 ʱ 与入声无声除阻合成。"
+  },
+  {
+    "id": "REF-MSOEG-POLYHEDRON-MC",
+    "title": "msoeg 中古拟音 V8 与 Polyhedron 古韵实用拟音（《中古汉语语音教程》）",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 67.8,
+    "acknowledgement_group": "academic",
+    "authors": "msoeg；Polyhedron（Bianchen）",
+    "license": "",
+    "urls": {
+      "msoeg_v8": "https://zhuanlan.zhihu.com/p/145409852",
+      "polyhedron_wiki": "https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3"
+    },
+    "citation": "MSOEG. 中古拟音 V8[OL]. 2020. https://zhuanlan.zhihu.com/p/145409852.\nPOLYHEDRON. 中古汉语拼音与古韵实用拟音[OL]. https://zh.wikipedia.org/wiki/User:Polyhedron/%E4%B8%AD%E5%8F%A4%E6%BC%A2%E8%AA%9E%E6%8B%BC%E9%9F%B3.",
+    "reference_note": "msoeg V8 为合成剥离调尾 ʔ/h 并换算八调五度符，原生形式留存附注；Polyhedron 依实用读音规范标定窄标 IPA 并附古韵罗马字注记。"
+  },
+  {
+    "id": "REF-ZHONGYUAN-YINYUN",
+    "title": "中原音韵、蒙古字韵与老国音音系研究文献",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 67.5,
+    "acknowledgement_group": "academic",
+    "authors": "杨耐思；宁继福；薛凤生；照那斯图；W. South Coblin；赵元任",
+    "license": "",
+    "urls": {
+      "coblin_doi": "https://doi.org/10.1515/9780824861261"
+    },
+    "citation": "杨耐思. 中原音韵音系[M]. 北京: 中国社会科学出版社, 1981.\n宁继福. 中原音韵表稿[M]. 长春: 吉林文史出版社, 1985.\n薛凤生. 中原音韵音位系统[M]. 北京: 北京语言学院出版社, 1990.\n照那斯图, 杨耐思. 蒙古字韵校本[M]. 北京: 民族出版社, 1987.\nCOBLIN W S. A Handbook of \u2019Phags-pa Chinese[M]. Honolulu: University of Hawai\u02BBi Press, 2007. DOI: 10.1515/9780824861261.\n教育部国语统一筹备会. 校改国音字典[M]. 上海: 商务印书馆, 1921.\n赵元任. 国语留声片课本[M]. 上海: 商务印书馆, 1922.",
+    "reference_note": "元代《中原音韵》（阴平 ˧、阳平 ˧˥、上 ˨˩˦、去 ˥˩）、《蒙古字韵》（八思巴字对照）及老国音（赵元任五度调值符号与入声喉塞）之语音学与文献来源。"
+  },
+  {
+    "id": "SRC-MCPDICT-BRIDGE",
+    "title": "汉字音典 (osfans/MCPDict · 本地只读挂载桥接)",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 67.2,
+    "acknowledgement_group": "software",
+    "authors": "osfans 及汉字音典社区贡献者",
+    "license": "软件代码 MIT；因版权原因，VoxFigura 不支持内置任何《汉字音典》内容，各分表版权归原字表作者与原文献所有",
+    "urls": {
+      "releases": "https://github.com/osfans/MCPDict/releases/latest",
+      "repository": "https://github.com/osfans/MCPDict",
+      "license": "https://github.com/osfans/MCPDict/blob/master/LICENSE"
+    },
+    "citation": "OSFANS AND MCPDICT CONTRIBUTORS. MCPDict (漢字音典)[CP/OL]. https://github.com/osfans/MCPDict.",
+    "reference_note": "因版权与开源许可原因，VoxFigura 零内置、不托管亦不代理分发任何《汉字音典》APK、SQLite 数据库或分表内容，仅提供官方发布页外链、本机下载目录识别、只读挂载桥接与音标规范化规则；启用或固定单点词表后自动保留原库「字表來源」与「參考文獻」署名。"
   },
   ...additionalReferences,
   ...editionReferences,

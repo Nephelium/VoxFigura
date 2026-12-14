@@ -1701,7 +1701,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div class="setting-row">
                 <div>
                   <div class="setting-k">默认语音合成引擎</div>
-                  <div class="setting-desc">与声道标注页顶栏实时双向同步，适用于新建与重合成片段</div>
+                  <div class="setting-desc">与语音合成页顶栏实时双向同步，适用于新建与重合成片段</div>
                 </div>
                 <VoiceRenderSelect size="sm" wide />
               </div>
@@ -1783,7 +1783,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
           </div>
         </div>
 
-        <!-- Core 8 Local ONNX Models + 1 Optional Dialect Aligner Slot (3x3 Grid) -->
+        <!-- Core 9 Local ONNX Models (3x3 Grid) -->
         <BrowserModelsPanel v-if="BrowserModelsPanel" />
         <div v-else class="panel">
           <div class="p-head model-matrix-head">
@@ -2001,7 +2001,7 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               <div style="display: flex; align-items: center; gap: 8px; flex-wrap: wrap">
                 <IconSvg name="cpu" :size="15" />
                 <strong>本地 ONNX 模型包汇总（默认启用 {{ activeCountedCards.length }} 个模型）</strong>
-                <span class="muted">VoxFigura 1.0.0 · M33 全套 9 项纯 ONNX Runtime 离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行时依赖</span>
+                <span class="muted">VoxFigura Core 2.2 · M33 全套 9 项纯 ONNX Runtime 离线推理 · 24 kHz 宽带声码器 · 零 PyTorch 运行时依赖</span>
               </div>
               <span class="mono model-total-Readout">
                 {{ displayTotalParamsText }} 参数 · {{ displayTotalSizeText }}
@@ -2080,8 +2080,8 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
               </div>
               <div class="setting-row">
                 <div>
-                  <div class="setting-k">CMUdict / NAIST-JDIC / Rime Cantonese / Unicode Unihan &amp; 开源字体</div>
-                  <div class="setting-desc">随包专业国际音标与界面字体（PTBIPAPlus / Doulos SIL / Noto SC / Inter / Lora）及英/日/粤多语开源发音词典</div>
+                  <div class="setting-k">多语词典、古汉语拟音、方言与开源字体</div>
+                  <div class="setting-desc">随包专业国际音标与界面字体（PTBIPAPlus / Doulos SIL / Noto SC / Inter / Lora）及中/英/日/韩/粤、二十套古汉语拟音与多地方言及自建词典</div>
                 </div>
                 <span class="mono">OFL / BSD / CC BY / Unicode</span>
               </div>

@@ -1,4 +1,4 @@
-import { readFileSync, readdirSync, createReadStream } from 'node:fs';
+import { existsSync, readFileSync, readdirSync, createReadStream } from 'node:fs';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { browserModelPack } from './scripts/browser-model-pack';
@@ -22,6 +22,34 @@ function contestAssets(base: string): Plugin {
         const asset = routeUrls.get(cleanUrl) ?? urls.get(cleanUrl);
         if (!asset || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
         res.setHeader('Content-Type', asset.pathname.endsWith('.gif') ? 'image/gif' : asset.pathname.endsWith('.jpg') ? 'image/jpeg' : 'application/json');
+        if (req.method === 'HEAD') return res.end();
+        createReadStream(asset).on('error', next).pipe(res);
+      });
+    },
+    generateBundle() {
+      for (const [pathname, source] of urls) {
+        this.emitFile({ type: 'asset', fileName: pathname.slice(1), source: readFileSync(source) });
+      }
+    },
+  };
+}
+
+function pdfjsCmapsPlugin(base: string): Plugin {
+  const normalizedBase = base.endsWith('/') ? base : `${base}/`;
+  const directory = new URL('./node_modules/pdfjs-dist/cmaps/', import.meta.url);
+  const files = existsSync(directory)
+    ? readdirSync(directory).filter((name) => name.endsWith('.bcmap'))
+    : [];
+  const urls = new Map(files.map((name) => ['/assets/pdfjs-cmaps/' + name, new URL(name, directory)]));
+  const routeUrls = new Map(files.map((name) => [`${normalizedBase}assets/pdfjs-cmaps/${name}`, new URL(name, directory)]));
+  return {
+    name: 'pdfjs-cmaps',
+    configureServer(server) {
+      server.middlewares.use((req, res, next) => {
+        const cleanUrl = (req.url ?? '').split('?')[0];
+        const asset = routeUrls.get(cleanUrl) ?? urls.get(cleanUrl);
+        if (!asset || (req.method !== 'GET' && req.method !== 'HEAD')) return next();
+        res.setHeader('Content-Type', 'application/octet-stream');
         if (req.method === 'HEAD') return res.end();
         createReadStream(asset).on('error', next).pipe(res);
       });
@@ -77,8 +105,16 @@ export default defineConfig(({ mode, isPreview }) => {
       __APP_EDITION__: JSON.stringify(edition.name),
       __APP_PORTABLE__: JSON.stringify(process.env.VOCALCUT_PORTABLE === '1'),
     },
-    cacheDir: contest ? 'node_modules/.vite-contest' : `node_modules/.vite-${edition.name}`,
-    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets(base)] : []), showcaseEditorPlugin(localPath('.'), base)],
+    cacheDir: process.env.VITE_CACHE_DIR || (contest ? 'node_modules/.vite-contest' : `node_modules/.vite-${edition.name}`),
+    optimizeDeps: {
+      include: [
+        'echarts/core',
+        'echarts/charts',
+        'echarts/components',
+        'echarts/renderers',
+      ],
+    },
+    plugins: [vue(), rewriteHtmlBase(base), browserVtlRuntime(localPath('.'), staticWeb), ...(staticWeb && !isPreview ? [browserModelPack(localPath('.'), mode === 'web-local')] : []), ...(contest ? [contestAssets(base)] : []), ...(contest ? [] : [pdfjsCmapsPlugin(base)]), showcaseEditorPlugin(localPath('.'), base)],
     resolve: {
       alias: {
         '@': localPath('./src'),

@@ -92,11 +92,21 @@ export function browserModelPack(root: string, local: boolean): Plugin {
     const derived = (id: string, path: string, extension: string) =>
       add(id, path, hash(readFileSync(resolve(root, path))), extension);
     derived('ipa-recorded-poses', 'engine/reference_library/poses.json', 'json');
-    add('ipa-reference-evidence', '.cache/web-local-ipa-reference-evidence.json.gz', 'dec51939bdb37c83836efd42790f77a3ef9c8279e76a6ae8ee304cd57774a030', 'vfpack');
+    const cachedEvidence = '.cache/web-local-ipa-reference-evidence.json.gz';
+    const evidencePath = existsSync(resolve(root, cachedEvidence))
+      ? cachedEvidence
+      : 'assets/web-synthesis/ipa-reference-evidence.vfpack';
+    derived('ipa-reference-evidence', evidencePath, 'vfpack');
     for (const name of ['recorded', ...['JD2', 'W02', 'M01', 'JD2-2D', 'W02-2D'].map(s => 'transfer-' + s)]) {
-      derived('formants-' + name, '.cache/browser-measurements/' + name + '.json', 'json');
+      const cachedMeas = '.cache/browser-measurements/' + name + '.json';
+      const measPath = existsSync(resolve(root, cachedMeas))
+        ? cachedMeas
+        : `assets/web-synthesis/formants-${name}.json`;
+      derived('formants-' + name, measPath, 'json');
     }
-    const profile = bundle + 'speakers/jingjing-lecture.spk.json';
+    const profile = existsSync(resolve(root, bundle + 'speakers/default-male.spk.json'))
+      ? bundle + 'speakers/default-male.spk.json'
+      : bundle + 'speakers/jingjing-lecture.spk.json';
     add('synthesis-preview-embedding', profile, hash(readFileSync(resolve(root, profile))), 'json');
     const femaleProfile = bundle + 'speakers/default-female.spk.json';
     if (existsSync(resolve(root, femaleProfile))) {

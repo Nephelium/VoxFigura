@@ -1,4 +1,10 @@
-import { englishAbbreviationEnd, looksLikeBareIpaToken, stripMandarinParenAnnotations } from '@vocalcut/g2p';
+import {
+  englishAbbreviationEnd,
+  hasExtIpaPause,
+  looksLikeBareIpaToken,
+  matchExtIpaPauseAt,
+  stripMandarinParenAnnotations,
+} from '@vocalcut/g2p';
 import { msToSamples, type Clip } from '@vocalcut/core';
 
 export type SentenceLanguage = 'zh' | 'en' | 'ja' | 'zh_en' | 'rule';
@@ -19,7 +25,7 @@ const SENTENCE_END_PUNCT_RE = /^[。！？!?.…]+$/u;
 const SENTENCE_TRAIL_CLOSERS = new Set(Array.from('”’"\'」』》）)]'));
 const INITIALISM_PREFIX_RE = /(?:^|[\s(（"“'‘])(?:[A-Za-z]\.){1,}[A-Za-z]$/u;
 const SINGLE_CAP_INITIAL_RE = /(?:^|[\s(（"“'‘])[A-Z]$/u;
-const EXPLICIT_IPA_MARK_RE = /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖‿ꜛꜜ]/u;
+const EXPLICIT_IPA_MARK_RE = /[⁰¹²³⁴⁵˥˦˧˨˩꜒꜓꜔꜕꜖‿ꜛꜜ|‖]/u;
 const SPEAKABLE_RE = /[\p{L}\p{N}]/u;
 
 function nextNonSpaceChar(text: string, fromIndex: number): string {
@@ -109,6 +115,14 @@ export function splitTextIntoSentences(rawText: string): SentenceChunk[] {
     }
 
     if (bracketDepth === 0 && braceDepth === 0) {
+      if (ch === '(' || ch === '（') {
+        const extMatch = matchExtIpaPauseAt(trimmed, i);
+        if (extMatch) {
+          buf += extMatch;
+          i += extMatch.length;
+          continue;
+        }
+      }
       if (ch === '\r' || ch === '\n') {
         if (buf.trim()) rawParts.push(buf.trim());
         buf = '';
@@ -186,7 +200,7 @@ export function classifySentenceLanguage(sentence: string): SentenceLanguage {
     return 'ja';
   }
 
-  if (EXPLICIT_IPA_MARK_RE.test(sentence)) {
+  if (EXPLICIT_IPA_MARK_RE.test(sentence) || hasExtIpaPause(sentence)) {
     return 'rule';
   }
 

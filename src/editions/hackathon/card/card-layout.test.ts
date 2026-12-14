@@ -27,10 +27,17 @@ import {
 } from '@/components/phonetic-card/card/layout-tree';
 import { parseColorRgb } from '@/components/phonetic-card/card/card-themes';
 import {
-  formattedZhihuSignature,
-  showZhihuSignature,
-  zhihuAuthorNickname,
+  AUTHOR_PLATFORM_CUSTOM,
+  AUTHOR_PLATFORM_NONE,
+  authorCustomPlatform,
+  authorNickname,
+  authorPlatformPreset,
+  formattedAuthorSignature,
+  showAuthorSignature,
 } from './author-profile';
+import { brandedCard } from '../branded-card';
+import { cardOptions as publicCardOptions } from '@/editions/public';
+import { cardOptions as hackathonCardOptions } from '../index';
 import {
   CARD_TRACT_HEAD_VIEWBOX,
   CARD_TRACT_ORAL_VIEWBOX,
@@ -44,7 +51,6 @@ import {
 } from '@/components/phonetic-card/card/playback-sources';
 import { panelSnapshots } from '@/data/panel-snapshots';
 import { defaultTractParams, DEFAULT_TRACT_EXTRAS } from '@/stores/workbench';
-import { KANSHAN_STICKER_CATALOG } from './kanshan-sticker';
 import { CARD_FONT_OPTIONS, resolveCardFontFamily } from '@/components/phonetic-card/card/draw-primitives';
 import { layoutContinuumGrid } from '@/components/phonetic-card/card/continuum-grid';
 import * as session from '../session';
@@ -74,20 +80,55 @@ describe('Zhihu Pronunciation Card Split-Tree & Author Credit', () => {
     expect([session.exploreCardWidth.value, session.exploreCardHeight.value]).toEqual([1080, 1080]);
   });
 
-  it('formats official Zhihu watermark signature without spaces and never leaks brand watermark', () => {
-    zhihuAuthorNickname.value = '';
-    showZhihuSignature.value = true;
-    expect(formattedZhihuSignature.value).toBe('');
+  it('formats multi-platform author watermark signatures without spaces and supports custom or hidden platform', () => {
+    authorPlatformPreset.value = '知乎';
+    authorCustomPlatform.value = '';
+    authorNickname.value = '';
+    showAuthorSignature.value = true;
+    expect(formattedAuthorSignature.value).toBe('');
 
-    zhihuAuthorNickname.value = '井井';
-    expect(formattedZhihuSignature.value).toBe('知乎@井井');
+    authorNickname.value = '井井';
+    expect(formattedAuthorSignature.value).toBe('知乎@井井');
 
-    zhihuAuthorNickname.value = '@井井';
-    expect(formattedZhihuSignature.value).toBe('知乎@井井');
+    authorNickname.value = '@井井';
+    expect(formattedAuthorSignature.value).toBe('知乎@井井');
 
-    showZhihuSignature.value = false;
-    expect(formattedZhihuSignature.value).toBe('');
-    showZhihuSignature.value = true;
+    authorNickname.value = '知乎@井井';
+    expect(formattedAuthorSignature.value).toBe('知乎@井井');
+
+    for (const platform of ['Bilibili', '小红书', '微博', '抖音', '豆瓣']) {
+      authorPlatformPreset.value = platform;
+      authorNickname.value = `${platform}@井井`;
+      expect(formattedAuthorSignature.value).toBe(`${platform}@井井`);
+    }
+
+    authorPlatformPreset.value = AUTHOR_PLATFORM_NONE;
+    authorNickname.value = '井井';
+    expect(formattedAuthorSignature.value).toBe('@井井');
+
+    authorPlatformPreset.value = AUTHOR_PLATFORM_CUSTOM;
+    authorCustomPlatform.value = '即刻';
+    expect(formattedAuthorSignature.value).toBe('即刻@井井');
+
+    authorCustomPlatform.value = '即刻@';
+    expect(formattedAuthorSignature.value).toBe('即刻@井井');
+
+    authorCustomPlatform.value = '';
+    expect(formattedAuthorSignature.value).toBe('@井井');
+
+    showAuthorSignature.value = false;
+    expect(formattedAuthorSignature.value).toBe('');
+
+    authorPlatformPreset.value = '知乎';
+    authorCustomPlatform.value = '';
+    showAuthorSignature.value = true;
+  });
+
+  it('uses neutral card branding without Liu Kanshan stickers in both public and hackathon editions', () => {
+    expect('stickers' in publicCardOptions).toBe(false);
+    expect('stickers' in hackathonCardOptions).toBe(false);
+    expect(brandedCard.titlePrefix).toBe('');
+    expect(brandedCard.filePrefix).toBe('');
   });
 
   it('composes 4 modules into a clean 2x2 four-slot grid without requiring vocal tract hero', () => {
@@ -270,7 +311,7 @@ describe('Zhihu Pronunciation Card Split-Tree & Author Credit', () => {
     ).toBe('arranger');
   });
 
-  it('builds the requested default layouts for Continuum (top strip + bottom 2 cols), IPA (left wave/spec + right card), and Kanshan sticker catalog', () => {
+  it('builds the requested default layouts for Continuum (top strip + bottom 2 cols) and IPA (left wave/spec + right card)', () => {
     const contTree = buildAutoLayoutTree(['continuum-grid', 'voice-mixer', 'artic-metrics'], 16 / 9, 0);
     const contGrid = extractRowGrid(contTree);
     expect(contGrid).toHaveLength(2);
@@ -281,9 +322,6 @@ describe('Zhihu Pronunciation Card Split-Tree & Author Credit', () => {
     const ipaGrid = extractRowGrid(ipaTree);
     expect(ipaGrid).toHaveLength(1);
     expect(ipaGrid[0].cells.map((c) => c.moduleId)).toEqual(['ipa-wave-spec', 'ipa-lexicon']);
-
-    expect(KANSHAN_STICKER_CATALOG.filter((s) => s.isGif)).toHaveLength(6);
-    expect(KANSHAN_STICKER_CATALOG.filter((s) => !s.isGif)).toHaveLength(3);
   });
 
   it('never drops modules when changing total row count (5 modules -> 1 row [5] and 3 rows [2,2,1]) and exposes curated fonts', () => {

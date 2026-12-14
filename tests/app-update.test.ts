@@ -74,11 +74,11 @@ describe('app update check flow', () => {
           schema: 'voxfigura/update-manifest',
           channels: {
             public: {
-              version: '1.1.0',
+              version: '1.2.0',
               released_at: '2026-12-10',
-              title: 'VoxFigura 1.1.0',
+              title: 'VoxFigura 1.2.0',
               notes: ['新增功能测试'],
-              download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-1.1.0.zip',
+              download_url: 'https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-1.2.0.zip',
             },
           },
         },
@@ -89,12 +89,12 @@ describe('app update check flow', () => {
     const found = await checkForAppUpdate({ silent: true });
     expect(found).toBe(true);
     expect(hasUpdate.value).toBe(true);
-    expect(latestRelease.value?.version).toBe('1.1.0');
+    expect(latestRelease.value?.version).toBe('1.2.0');
     expect(updateModalOpen.value).toBe(true);
     expect(updateError.value).toBe('');
 
     dismissCurrentUpdate();
-    expect(dismissedVersion.value).toBe('1.1.0');
+    expect(dismissedVersion.value).toBe('1.2.0');
     expect(updateModalOpen.value).toBe(false);
 
     // Silent check should not re-open dismissed version
@@ -115,7 +115,7 @@ describe('app update check flow', () => {
             schema: 'voxfigura/update-manifest',
             channels: {
               public: {
-                version: '1.0.0',
+                version: '1.1.0',
               },
             },
           },

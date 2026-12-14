@@ -128,7 +128,11 @@ export async function analyzeTract50Hz(
     m33F0[i] = isV && rawHz && rawHz[i] > 1.0 ? rawHz[i] : interpolatedHz[i];
   }
 
-  const anatomyVtln = estimateFitchGieddVtln(m33F0, m33Voiced, vtlnOptions);
+  const anatomyVtln = estimateFitchGieddVtln(
+    m33F0,
+    m33Voiced,
+    vtlnOptions ? { mode: 'off', ...vtlnOptions } : { mode: 'off' },
+  );
   const useCustomAcoustic = anatomyVtln.active || Boolean(vtlnOptions?.melMeanRef);
   // Keep Vox2Align-Lite v2 features unwarped when two-slope VTLN warps Vox2Tract-Lite inputs.
   const alignAcoustic = guide || !useCustomAcoustic ? extractM33Acoustic165(samples).acoustic165 : undefined;

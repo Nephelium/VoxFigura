@@ -343,8 +343,8 @@ export function extractMixedProsodyRuns(rows: readonly MixedProsodyRowInput[]): 
             ...(row.endsWithQuestion ? { is_question: true } : {}),
           });
         }
-        // IPA space pause defaults to 0 ms continuous transition (`/` inserts 80 ms light break);
-        // explicit comma (180 ms), dot (350 ms), or phraseEnd emits phrase punctuation.
+        // IPA syllable break `.` and space default to 0 ms continuous transition (`(.)` inserts 80 ms short pause);
+        // explicit `|` / `(..)` / comma (180 ms), `‖` / `(...)` / outside dot (350 ms), or phraseEnd emits phrase punctuation.
         if (i + 1 < endIndex && !row.linkedToNext && (row.phraseEnd || row.pause >= 180)) {
           parts.push(row.endsWithQuestion ? '? ' : row.pause >= 300 ? '. ' : ', ');
           prevLang = undefined;

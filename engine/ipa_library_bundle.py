@@ -141,7 +141,8 @@ def download(video, audio_gain='peak'):
     with _lock:
         data = status(bool(video), audio_gain)
         job = _jobs[job_key]
-        return (job.path if job.state == 'ready' else None), data
+        ready_path = job.path if (job.state == 'ready' and job.path is not None and job.path.is_file()) else None
+        return ready_path, data
 
 
 def _missing(asset, code):

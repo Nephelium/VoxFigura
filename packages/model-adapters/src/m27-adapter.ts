@@ -47,7 +47,7 @@ export interface M27TrajectoryAnim {
   frames: M27AnimFrame[];
 }
 
-export type M27AlignmentLanguage = 'auto' | 'zh' | 'en' | 'ja' | 'ko';
+export type M27AlignmentLanguage = 'auto' | 'ipa' | 'zh' | 'en' | 'ja' | 'ko';
 
 export interface M27AlignedPhone {
   ipa: string;
@@ -214,6 +214,11 @@ function buildRequestSignal(callerSignal?: AbortSignal, timeoutMs = 120_000): Ab
   return callerSignal ? AbortSignal.any([callerSignal, timer]) : timer;
 }
 
+function rethrowIfCallerAborted(err: unknown, callerSignal?: AbortSignal): void {
+  if (callerSignal?.aborted) throw err;
+  if (err instanceof DOMException && err.name === 'AbortError') throw err;
+}
+
 export function mapComputeDeviceToTorch(device: ComputeDevice): 'cuda' | 'cpu' {
   switch (device) {
     case 'cuda':
@@ -231,7 +236,9 @@ export class M27Adapter {
   private fetchFn: typeof fetch;
 
   constructor(config?: { apiBaseUrl?: string; fetchImpl?: typeof fetch }) {
-    this.apiBaseUrl = config?.apiBaseUrl ?? '/api/m27';
+    const base =
+      ((typeof import.meta !== 'undefined' ? (import.meta as { env?: { BASE_URL?: string } }).env?.BASE_URL : undefined) || '/').replace(/\/?$/, '/');
+    this.apiBaseUrl = config?.apiBaseUrl ?? `${base}api/m27`;
     this.fetchFn = config?.fetchImpl ?? ((input, init) => globalThis.fetch(input, init));
   }
 
@@ -290,12 +297,13 @@ export class M27Adapter {
           fps: params.fps ?? 25,
         }),
       });
-      const data = (await res.json()) as Omit<M27ReconstructResponse, 'ok'> & { ok?: boolean; error?: Partial<CoreErrorDetail> };
-      if (!res.ok || data.ok === false) {
-        return fail(normalizeAdapterError(data.error, 'm27.reconstruct', `M27 声道重建失败: HTTP ${res.status}`));
+      const data = (await res.json().catch(() => null)) as (Omit<M27ReconstructResponse, 'ok'> & { ok?: boolean; error?: Partial<CoreErrorDetail> }) | null;
+      if (!res.ok || !data || data.ok === false) {
+        return fail(normalizeAdapterError(data?.error, 'm27.reconstruct', `M27 声道重建失败: HTTP ${res.status}`));
       }
       return ok({ ...(data as M27ReconstructResponse), ok: true, device_requested: devReq });
     } catch (err) {
+      rethrowIfCallerAborted(err, params.signal);
       return fail({
         code: 'not_found',
         field: 'm27.reconstruct',
@@ -314,16 +322,20 @@ export class M27Adapter {
         body: JSON.stringify({
           wav_base64: params.wav_base64, filename: params.filename,
           text: params.text, lang: params.lang, device,
-          alignment_mode: params.alignment_mode ?? (params.text.trim() ? 'guided' : 'blind'),
+          alignment_mode:
+            params.lang === 'ipa'
+              ? 'blind'
+              : params.alignment_mode ?? (params.text.trim() ? 'guided' : 'blind'),
         }),
       });
-      const data = (await res.json()) as M27AlignResponse | { ok: false; error?: Partial<CoreErrorDetail> };
-      if (!res.ok || !data.ok) {
-        const error = !data.ok ? data.error : undefined;
+      const data = (await res.json().catch(() => null)) as M27AlignResponse | { ok: false; error?: Partial<CoreErrorDetail> } | null;
+      if (!res.ok || !data || !data.ok) {
+        const error = data && !data.ok ? data.error : undefined;
         return fail(normalizeAdapterError(error, 'm27.align', `原文对齐失败: HTTP ${res.status}`));
       }
       return ok(data);
     } catch (error) {
+      rethrowIfCallerAborted(error, params.signal);
       return fail({ code: 'not_found', field: 'm27.align', hint: `无法连接本地原文对齐服务: ${String(error)}` });
     }
   }
@@ -351,12 +363,13 @@ export class M27Adapter {
           tube_hz: req.tube_hz ?? 100,
         }),
       });
-      const data = (await res.json()) as Omit<M27ResynthesizeResponse, 'ok'> & { ok?: boolean; error?: Partial<CoreErrorDetail> };
-      if (!res.ok || data.ok === false) {
-        return fail(normalizeAdapterError(data.error, 'm27.resynthesize', `M27 重合成失败: HTTP ${res.status}`));
+      const data = (await res.json().catch(() => null)) as (Omit<M27ResynthesizeResponse, 'ok'> & { ok?: boolean; error?: Partial<CoreErrorDetail> }) | null;
+      if (!res.ok || !data || data.ok === false) {
+        return fail(normalizeAdapterError(data?.error, 'm27.resynthesize', `M27 重合成失败: HTTP ${res.status}`));
       }
       return ok({ ...(data as M27ResynthesizeResponse), ok: true });
     } catch (err) {
+      rethrowIfCallerAborted(err, req.signal);
       return fail({
         code: 'not_found',
         field: 'm27.resynthesize',
@@ -386,6 +399,7 @@ export class M27Adapter {
       }
       return { status: res.status, data, result: ok(data) };
     } catch (err) {
+      rethrowIfCallerAborted(err, options?.signal);
       return {
         status: 0,
         data: null,
@@ -402,7 +416,7 @@ export class M27Adapter {
       const res = await this.fetchFn(`${this.apiBaseUrl}/realtime-speaker`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: options?.timeoutMs ? buildRequestSignal(options.signal, options.timeoutMs) : options?.signal,
+        signal: buildRequestSignal(options?.signal, options?.timeoutMs ?? 30_000),
         body: JSON.stringify({ speaker_wav_base64: wavBase64 }),
       });
       const json = (await res.json().catch(() => null)) as {
@@ -423,6 +437,7 @@ export class M27Adapter {
           : null;
       return ok({ speaker_key: json.speaker_key, extract_ms: json.extract_ms ?? 0, median_f0_hz: medianF0 });
     } catch (err) {
+      rethrowIfCallerAborted(err, options?.signal);
       return fail({ code: 'not_found', field: 'm27.realtime-speaker', hint: `参考音色提取连接异常: ${String(err)}` });
     }
   }
@@ -435,7 +450,7 @@ export class M27Adapter {
       const res = await this.fetchFn(`${this.apiBaseUrl}/realtime-step`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        signal: options?.timeoutMs ? buildRequestSignal(options.signal, options.timeoutMs) : options?.signal,
+        signal: buildRequestSignal(options?.signal, options?.timeoutMs ?? 15_000),
         body: JSON.stringify(body),
       });
       const json = (await res.json().catch(() => null)) as (T & { ok?: boolean; error?: Partial<CoreErrorDetail>; hint?: string }) | null;
@@ -445,7 +460,7 @@ export class M27Adapter {
       }
       return ok(json);
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      rethrowIfCallerAborted(err, options?.signal);
       return fail({
         code: 'not_found',
         field: 'm27.realtime-step',
@@ -477,7 +492,7 @@ export class M27Adapter {
       }
       return ok({ wav_base64: data.wav_base64, device: data.device, model_ms: data.model_ms });
     } catch (err) {
-      if (err instanceof DOMException && err.name === 'AbortError') throw err;
+      rethrowIfCallerAborted(err, options?.signal);
       return fail({ code: 'not_found', field: 'm27.hold-preview', hint: `Tract2Vox-Lite 试听失败: ${String(err)}` });
     }
   }
@@ -513,10 +528,10 @@ export class M27Adapter {
       }
       return ok({ text, lang: detectedLang });
     } catch (err) {
-      if (timeout.aborted) {
+      if (timeout.aborted && !options?.signal?.aborted) {
         return fail({ code: 'not_found', field: 'm27.transcribe', hint: '本地语音识别超时，请缩短录音后重试' });
       }
-      if (options?.signal?.aborted) throw err;
+      rethrowIfCallerAborted(err, options?.signal);
       return fail({ code: 'not_found', field: 'm27.transcribe', hint: `无法连接本地语音识别服务: ${String(err)}` });
     }
   }
@@ -543,7 +558,7 @@ export class M27Adapter {
       }
       return ok(data);
     } catch (err) {
-      if (options?.signal?.aborted) throw err;
+      rethrowIfCallerAborted(err, options?.signal);
       return fail({ code: 'not_found', field: 'm27.asr-install', hint: `无法连接本地语音识别服务: ${String(err)}` });
     }
   }

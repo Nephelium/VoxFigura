@@ -22,9 +22,9 @@ const SESSION_PREFIX = 'vocalcut.split.session.';
 const LEGACY_PREFIX = 'vocalcut.split.';
 
 export const PRONUNCIATION_SPLITTERS = [
-  { storageKey: 'pronunciation-library-list', label: '字典库与词条分界位置', min: 5, max: 65, factoryDefault: 16, unit: '%' },
+  { storageKey: 'pronunciation-library-list', label: '词典库与词条分界位置', min: 5, max: 65, factoryDefault: 16, unit: '%' },
   { storageKey: 'pronunciation-list-editor', label: '词条与编辑分界位置', min: 15, max: 85, factoryDefault: 44, unit: '%' },
-  { storageKey: 'pronunciation-editor-tools', label: '编辑与字典工具分界位置', min: 30, max: 95, factoryDefault: 67, unit: '%' },
+  { storageKey: 'pronunciation-editor-tools', label: '编辑与词典工具分界位置', min: 30, max: 95, factoryDefault: 67, unit: '%' },
 ] as const satisfies readonly SplitterSpec[];
 
 export const EXPLORE_SPLITTERS = {

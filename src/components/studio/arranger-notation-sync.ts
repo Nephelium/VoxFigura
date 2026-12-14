@@ -14,6 +14,7 @@ import { formatRestToken, MAX_MIDI, MIN_MIDI, midiHz, type LyricRow } from './ar
 import { createArrangerClock, timelineOfScore, type ScoreMark } from './arranger-score';
 import { gridBeat, gridSample, type BeatChange, type EventNote, type MeterChange } from './midi-score';
 import type { InstrumentRegion } from './arranger-audio';
+import type { ConsonantFloorConfig } from '@/data/consonant-timing';
 
 export interface NotationSyncOutput {
   rowScores: Map<string, string>;
@@ -320,9 +321,11 @@ export function deepCloneVoiceDraftFields<T extends {
   midiSource?: { channel: number; program: number };
   midiControls?: { sample: number; event: unknown }[];
   midiLyrics?: { sample: number; text: string }[];
+  consonantFloor?: ConsonantFloorConfig;
 }>(part: T): T {
   return {
     ...part,
+    consonantFloor: part.consonantFloor ? { ...part.consonantFloor } : undefined,
     events: part.events?.map((n) => ({ ...n })),
     rows: part.rows.map((row) => ({
       ...row,

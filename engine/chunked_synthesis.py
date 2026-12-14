@@ -104,10 +104,10 @@ class _BoundedBytesLRU:
                 return None
             self._store.move_to_end(key)
             self._hits += 1
-            return item[0]
+            return item[0].copy()
 
     def put(self, key: str, arr: np.ndarray) -> None:
-        val = np.ascontiguousarray(arr, dtype=np.float32)
+        val = np.ascontiguousarray(arr, dtype=np.float32).copy()
         nbytes = int(val.nbytes)
         if nbytes > self._max_bytes:
             return
@@ -800,19 +800,6 @@ def _stitch_vocoder_chunks(
             out[dst_a:dst_b] = wav_full[s0 : s0 + n_core]
 
     return out
-
-
-def stitch_vocoder_chunks_16k(
-    chunk_results: Sequence[Tuple[ChunkSpec, np.ndarray, int, int]],
-    total_frames: int,
-) -> np.ndarray:
-    return _stitch_vocoder_chunks(
-        chunk_results,
-        total_frames,
-        hop_samples=HOP_16K,
-        xfade_samples=VOCODER_XFADE_SAMPLES_16K,
-        max_lag_samples=VOCODER_ALIGN_MAX_LAG_16K,
-    )
 
 
 def _prepare_m33_vocoder_inputs(

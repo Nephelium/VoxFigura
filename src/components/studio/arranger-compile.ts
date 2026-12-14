@@ -15,7 +15,9 @@ import {
   type ArrangerPhonationMode,
   type LyricRow,
 } from './arranger-edit';
+import { resolveRowLexiconContext } from './arranger-dictionaries';
 import { resolveArrangerSegmentTiming } from './arranger-prosody';
+import { isConsonantFloorActive, type ConsonantFloorConfig } from '@/data/consonant-timing';
 
 export interface ReconstructedSyllableSpan {
   text: string;
@@ -67,6 +69,10 @@ interface ArrangementOptions {
   perturbation?: PerturbationConfig;
   /** Whether `br` breath notes render as gentle unvoiced breath `[h]` (default true; false renders silence). */
   renderBreath?: boolean;
+  /** Visual-only layout mode: substitute `['ə']` so piano-roll lyric/phoneme rulers remain visible when some rows lack IPA. */
+  allowMissingIpaPlaceholder?: boolean;
+  /** Optional minimum duration (ms) or minimum syllable share (%) for aspirated consonants and fricatives. */
+  consonantFloor?: ConsonantFloorConfig;
 }
 
 const minPhoneSmp = (phone: SegmentAnchor) => phone.stop_timing
@@ -78,7 +84,9 @@ export function phoneBoundaryLimits(left: SegmentAnchor, right: SegmentAnchor) {
 }
 
 function matchingUserLexicon(row: ArrangementRoll['voice']['rows'][number], phones: readonly string[], standard?: string): UserLexiconEntry | undefined {
-  const entry = lookupUserLexiconReading({ ...row, word: row.char }, standard);
+  const ctx = resolveRowLexiconContext({ language: row.language }, standard);
+  const entry = lookupUserLexiconReading({ ...row, word: row.char }, ctx.standard, ctx.bookId, ctx.bypassPrefGate)
+    ?? (ctx.bookId ? lookupUserLexiconReading({ ...row, word: row.char }, undefined, ctx.bookId, ctx.bypassPrefGate) : undefined);
   if (!entry) return undefined;
   const cleanRow = row.ipa.trim().replace(/^\[|\]$/gu, '');
   if (entry.ipaJoined === cleanRow || entry.ipaPhones.join('') === phones.join('')) {
@@ -117,10 +125,20 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
   for (const note of activeNotes) groups[note.rowIdx]?.push(note);
   if (groups.some(group => !group.length)) return { issue: '简谱与歌词未逐音节对齐' };
   const isBreathRow = activeRows.map((row) => Boolean(row.breath || /^br$/iu.test(row.char.trim())));
-  const phonesByRow = activeRows.map((row, idx) => (isBreathRow[idx] ? ['h'] : (row.ipa.trim() ? splitIpaToPhonemes(row.ipa) : [])));
-  const unread = phonesByRow.findIndex(phones => !phones.length);
-  if (unread >= 0) return { issue: '请填写「' + activeRows[unread].char + '」的 IPA' };
-  const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] ? undefined : matchingUserLexicon(row, phonesByRow[idx], options.readingStandard)));
+  const isMissingRow = activeRows.map((row, idx) => !isBreathRow[idx] && !row.ipa.trim());
+  const phonesByRow = activeRows.map((row, idx) => {
+    if (isBreathRow[idx]) return ['h'];
+    if (row.ipa.trim()) {
+      const split = splitIpaToPhonemes(row.ipa);
+      if (split.length) return split;
+    }
+    return options.allowMissingIpaPlaceholder ? ['ə'] : [];
+  });
+  if (!options.allowMissingIpaPlaceholder) {
+    const unread = phonesByRow.findIndex(phones => !phones.length);
+    if (unread >= 0) return { issue: '请填写「' + activeRows[unread].char + '」的 IPA' };
+  }
+  const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] || isMissingRow[idx] ? undefined : matchingUserLexicon(row, phonesByRow[idx], options.readingStandard)));
   const { clipId, speakerId, speaker, bpm, tonic, language = 'cmn', referenceHz, leadEnabled, leadMs, biasMs, dampingRate, vibrato } = options;
   const targetsByRow: QtaTargetSpan[][] = activeRows.map(() => []);
   arrangementPitchTargets(activeNotes, referenceHz, dampingRate).forEach((target, index) => {
@@ -162,6 +180,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       userRatios: lex?.segmentRatios,
       predictedPhoneMs: row.predictedPhoneMs,
       rowIpa: row.ipa,
+      consonantFloor: options.consonantFloor,
     });
     return {
       id,
@@ -250,9 +269,10 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       if(sum>0) for(let i=1;i<fromDictionary.length;i++) fromDictionary[i]/=sum;
     }
     const local=edit.phoneBoundaries?.ipa===edit.ipa ? edit.phoneBoundaries.ratios : undefined;
-    if (local || fromDictionary.length>1) {
+    const applyDictionaryRatios = fromDictionary.length > 1 && !isConsonantFloorActive(options.consonantFloor);
+    if (local || applyDictionaryRatios) {
       const boundaries = [...segments.map((segment, i) => {
-        const ratio = i ? local?.[i] ?? fromDictionary[i] : undefined;
+        const ratio = i ? local?.[i] ?? (applyDictionaryRatios ? fromDictionary[i] : undefined) : undefined;
         return ratio === undefined ? segment.start_smp
           : Math.round(scheduled.start_smp + ratio * (scheduled.end_smp - scheduled.start_smp));
       }), scheduled.end_smp];

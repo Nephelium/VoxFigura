@@ -14,12 +14,10 @@ if str(ENGINE) not in sys.path:
     sys.path.insert(0, str(ENGINE))
 
 from dense_channel import (
-    DenseEngineManager,
     PLAYBACK_TARGET_PEAK,
     apply_synthesis_gain,
     normalize_for_playback,
 )
-from high_pitch_preview import render_high_pitch_preview
 from ipa_materials import align_wave, prepare_materials, scale_wav_bytes
 import ipa_recording_edits
 import ipa_reference_library as ipa_references
@@ -83,38 +81,6 @@ class AudioGainTest(unittest.TestCase):
         aligned_orig = align_wave(raw_wav, raw_wav, audio_gain='original')
         aligned_orig_audio, _ = sf.read(BytesIO(aligned_orig), dtype='float32')
         self.assertAlmostEqual(float(np.max(np.abs(aligned_orig_audio))), 0.12, delta=0.002)
-
-    def test_high_pitch_preview_applies_uniform_peak_gain_and_validates_mode(self):
-        manager = DenseEngineManager()
-        try:
-            peak_res = render_high_pitch_preview(
-                {'vowel': 'a', 'target_f0_hz': 700, 'duration_ms': 400},
-                manager,
-            )
-            self.assertTrue(peak_res['ok'], peak_res.get('error'))
-            for key in ('wav_base64', 'carrier_wav_base64'):
-                with wave.open(BytesIO(base64.b64decode(peak_res[key])), 'rb') as wav:
-                    pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
-                peak = float(np.max(np.abs(pcm))) / 32767.0
-                self.assertAlmostEqual(peak, PLAYBACK_TARGET_PEAK, delta=0.02)
-
-            orig_res = render_high_pitch_preview(
-                {'vowel': 'a', 'target_f0_hz': 700, 'duration_ms': 400, 'audio_gain': 'original'},
-                manager,
-            )
-            self.assertTrue(orig_res['ok'], orig_res.get('error'))
-            with wave.open(BytesIO(base64.b64decode(orig_res['wav_base64'])), 'rb') as wav:
-                orig_pcm = np.frombuffer(wav.readframes(wav.getnframes()), dtype='<i2')
-            self.assertLess(float(np.max(np.abs(orig_pcm))) / 32767.0, 0.5)
-
-            bad_res = render_high_pitch_preview(
-                {'vowel': 'a', 'target_f0_hz': 700, 'duration_ms': 400, 'audio_gain': 'loud'},
-                manager,
-            )
-            self.assertFalse(bad_res['ok'])
-            self.assertEqual(bad_res['error']['code'], 'validation_error')
-        finally:
-            manager.close_all()
 
     def test_prepare_materials_and_recording_edits_support_audio_gain(self):
         entry = next(

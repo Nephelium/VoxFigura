@@ -2,7 +2,17 @@ import { describe, expect, it } from 'vitest';
 import { msToSamples, samplesToMs, type Clip, type F0PinSegment, type PhonationAnchor } from '@vocalcut/core';
 import { parseIpaSuprasegmentals, phoneTraits } from '@/data/ipa-segments';
 import { buildSpeechProsodyClipData, type ProsodyPredictionPayload } from '@/data/prosody-model';
-import { connectedRuleDurationScale, rescaleClipForSpeechRate, speechDurationScale, speechPhoneDurations } from '@/data/speech-timing';
+import {
+  connectedRuleDurationScale,
+  DEFAULT_SPEECH_RATE_MULTIPLIER,
+  formatSpeechRateLabel,
+  normalizeSpeechRateMultiplier,
+  rescaleClipForSpeechRate,
+  SPEECH_RATE_MULTIPLIERS,
+  speechDurationScale,
+  speechPhoneDurations,
+  speechRateToDurationScale,
+} from '@/data/speech-timing';
 import { estimateSyllableNaturalDurationMs, splitIpaToPhonemes } from '@/components/research/research-utils';
 
 const SAMPLE_PREDICTION: ProsodyPredictionPayload = {
@@ -133,5 +143,67 @@ describe('speech rate scaling for Text2Prosody-Lite and live timeline rescaling'
       const floorMs = phones.reduce((sum, sym) => sum + (phoneTraits(sym).stop ? 12 : 15), 0);
       expect(fastMs).toBeGreaterThanOrEqual(floorMs);
     }
+  });
+
+  it('builds 29 speech rate multipliers from 0.2x to 3.0x (step 0.1) and converts/normalizes rates cleanly', () => {
+    expect(SPEECH_RATE_MULTIPLIERS).toHaveLength(29);
+    expect(SPEECH_RATE_MULTIPLIERS[0]).toBe(0.2);
+    expect(SPEECH_RATE_MULTIPLIERS).toContain(DEFAULT_SPEECH_RATE_MULTIPLIER);
+    expect(SPEECH_RATE_MULTIPLIERS.at(-1)).toBe(3.0);
+    for (let i = 1; i < SPEECH_RATE_MULTIPLIERS.length; i++) {
+      expect(SPEECH_RATE_MULTIPLIERS[i] - SPEECH_RATE_MULTIPLIERS[i - 1]).toBeCloseTo(0.1, 6);
+    }
+
+    expect(speechRateToDurationScale(0.2)).toBeCloseTo(5.0, 6);
+    expect(speechRateToDurationScale(1.0)).toBe(1.0);
+    expect(speechRateToDurationScale(3.0)).toBeCloseTo(1 / 3, 6);
+    expect(speechRateToDurationScale('slow')).toBe(speechDurationScale.slow);
+    expect(speechRateToDurationScale('medium')).toBe(speechDurationScale.medium);
+    expect(speechRateToDurationScale('fast')).toBe(speechDurationScale.fast);
+
+    expect(normalizeSpeechRateMultiplier('slow')).toBe(0.6);
+    expect(normalizeSpeechRateMultiplier('medium')).toBe(1.0);
+    expect(normalizeSpeechRateMultiplier('fast')).toBe(1.7);
+    expect(normalizeSpeechRateMultiplier(0.05)).toBe(0.2);
+    expect(normalizeSpeechRateMultiplier(4.5)).toBe(3.0);
+    expect(normalizeSpeechRateMultiplier(1.24)).toBe(1.2);
+    expect(formatSpeechRateLabel(1)).toBe('语速 · 1.0×');
+    expect(formatSpeechRateLabel(2.5)).toBe('语速 · 2.5×');
+  });
+
+  it('handles extreme 0.2x and 3.0x rescaling including direct 0.2x -> 3.0x jumps while preserving stop floors', () => {
+    const base = buildSpeechProsodyClipData(SAMPLE_PREDICTION, 'JD2', 1);
+    const clip: Clip = {
+      id: 'clip_extreme',
+      kind: 'phrase',
+      voice_id: 'voice_1',
+      start_smp: 0,
+      end_smp: base.totalSmp,
+      variants: ['synth'],
+      active_variant: 'synth',
+      syllable_order: base.syllableOrder,
+      syllables: base.syllables,
+    };
+    const pins: F0PinSegment[] = [
+      { id: 'p1', start_smp: 0, end_smp: base.totalSmp, points: base.pitch, transition_ms: 30, exit_fit_ms: 35 },
+    ];
+    const slowScale = speechRateToDurationScale(0.2);
+    const fastScale = speechRateToDurationScale(3.0);
+
+    const slowed = rescaleClipForSpeechRate(clip, { phonation_anchors: {}, f0_pins: pins }, slowScale);
+    expect(slowed.clip.end_smp).toBe(clip.end_smp * 5);
+
+    const jumpedToFast = rescaleClipForSpeechRate(
+      slowed.clip,
+      slowed.retimed,
+      fastScale / slowScale,
+    );
+    expect(jumpedToFast.clip.end_smp).toBeLessThan(clip.end_smp * 0.45);
+    expect(jumpedToFast.retimed.f0_pins[0].end_smp).toBe(jumpedToFast.clip.end_smp);
+
+    const stopTiming = jumpedToFast.clip.syllables.syl_2.segments[0].stop_timing;
+    expect(stopTiming).toBeDefined();
+    expect(stopTiming!.closure_ms).toBeGreaterThanOrEqual(10);
+    expect(stopTiming!.release_ms).toBeGreaterThanOrEqual(1);
   });
 });

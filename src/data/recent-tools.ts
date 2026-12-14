@@ -2,6 +2,7 @@ import { computed, shallowRef } from 'vue';
 
 export type RecentToolId =
   | 'main'
+  | 'explore'
   | 'ipa'
   | 'm27'
   | 'mixer'
@@ -15,6 +16,7 @@ const STORAGE_KEY = 'vocalcut.recentTools.v1';
 const MAX_RECENT_TOOLS = 6;
 const VALID_TOOL_IDS: ReadonlySet<string> = new Set<RecentToolId>([
   'main',
+  'explore',
   'ipa',
   'm27',
   'mixer',

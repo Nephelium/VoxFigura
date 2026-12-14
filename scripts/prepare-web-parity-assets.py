@@ -1,4 +1,4 @@
-"""Prepare & lock complete M33 browser web parity assets (Core 1.0.0 ONNX, sidecars, embeddings, formants, evidence, and IPA/VoQS MP3+anim)."""
+"""Prepare & lock complete M33 browser web parity assets (Core 2.2 ONNX, sidecars, embeddings, formants, evidence, and IPA/VoQS MP3+anim)."""
 from __future__ import annotations
 
 import argparse

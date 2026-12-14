@@ -14,10 +14,10 @@ Instead of bundling WebView2 binaries, the shell relies on Microsoft Edge WebVie
    - Fast-paths subsequent launches by verifying exact existence and byte lengths of critical DLLs, ONNX models, M33 sidecar JSONs, Python runtime modules, and `server/*` files.
 2. **Single-Instance & Silent Process Supervision**:
    - Acquires a Windows named mutex (`Local\VoxFigura-SingleInstance-{edition}`) per edition (`public` on port `26751`, `hackathon` on port `26753`).
-   - Spawns the bundled Node.js `server/portable.mjs` process (which in turn starts the embedded Python M33 engine) with `CREATE_NO_WINDOW` and automatic teardown when the desktop window closes.
+   - Spawns the bundled Node.js `server/portable.mjs` process (which in turn starts the embedded Python M33 engine) with `CREATE_NO_WINDOW`, attaches it to a Windows Job Object (`JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`) so abnormal termination also cleans up `node.exe` / `python.exe` / `ffmpeg.exe` descendants, and performs graceful teardown when the desktop window closes.
 3. **Desktop UX & Security**:
-   - **Dynamic Window Icons**: Exposes Tauri command (`set_desktop_window_icon`) to synchronize the native window/taskbar icon when the user switches workspace palettes or uploads a custom icon (`core:window:allow-set-icon`).
-   - **Allowlisted External URL Opener**: Exposes `open_external_url` restricted strictly to `https://` URLs on allowlisted hosts (`github.com`, `www.phonetictoolbox.com`, `www.zhihu.com`, `zhuanlan.zhihu.com`, `developer.zhihu.com`, `oauth.zhihu.com`), preventing arbitrary scheme execution.
+   - **Dynamic Window Icons**: Grants Tauri's `core:window:allow-set-icon` permission so the frontend can call `WebviewWindow.setIcon(...)` directly to synchronize the native window/taskbar icon when the user switches workspace palettes or uploads a custom icon.
+   - **Validated External URL Opener**: Exposes `open_external_url` restricted strictly to public `https://` URLs (`validate_external_https_url` rejects credentials, non-standard ports, whitespace/control characters, `.localhost`/`.local`/`.internal` hostnames, and loopback/private/reserved IPv4 & IPv6 addresses), preventing arbitrary scheme or local-network execution.
    - **Frameless Window Controls**: Integrates minimize, maximize, close buttons cleanly without overlapping WebView top-bar popovers.
 
 ---

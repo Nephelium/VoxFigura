@@ -16,8 +16,12 @@ import {
 import {
   japaneseKanjiReadingsFor,
   japaneseReadingsFor,
+  koreanReadingsFor,
   loadCantoneseDictionary,
   loadCmu,
+  loadHistoricalChineseDictionary,
+  loadSiniticDialectDictionary,
+  SINITIC_DIALECT_SCHEMES,
   mappingStandards,
   mixedSpeechTokens,
   needsEnglishDictionary,
@@ -27,22 +31,43 @@ import {
   romajiToHiragana,
   startsIpa,
   type CantoneseLexicon,
+  type HistoricalChineseLexicon,
+  type HistoricalChineseSchemeId,
+  type SiniticDialectId,
+  type SiniticDialectLexicon,
+  type KoreanLexicon,
   type LyricsLanguage,
   type MappingStandard,
   type ReadingRow,
 } from '@vocalcut/g2p';
 import {
+  directiveToBracketLanguageTag,
+  findManagedDictionary,
+  historicalSchemeFromDictionaryId,
+  mandarinStandardFromDictionaryId,
+  routedLanguageDictionaryId,
+  siniticDialectFromDictionaryId,
+  splitTextByDictionaryDirectives,
+} from '@/data/dictionary-registry';
+import {
   DEFAULT_MANDARIN_STANDARD,
   visibleMandarinStandards,
 } from '@/data/pronunciation-dictionaries';
-import { planDialect, savedDialects, tokenizeDialect } from '@/data/dialect-user-library';
+import { planDialect, tokenizeDialect, type SavedDialect } from '@/data/dialect-user-library';
 import {
-  buildPersonalG2pMap,
   dictionaryPrefs,
+  ensureUserLexiconBookLoaded,
   lookupUserLexiconEntry,
   lookupUserLexiconReading,
   type LexiconLang,
 } from '@/data/user-lexicon';
+import {
+  buildArrangerPersonalMaps,
+  isMcpHistoricalBook,
+  resolveArrangerDictionary,
+  resolveRowLexiconContext,
+} from './arranger-dictionaries';
+import { ensureCustomOcRuleLexicon } from '@/data/custom-oc-rules';
 import { textProsodyEnabled } from '@/data/prosody-model';
 import { absolutePianoNotes, isArrangedNote } from '@/components/research/control-pitch';
 import { INSTRUMENT_MIDI_RANGE, readArrangerScore, type ScoreMark } from './arranger-score';
@@ -51,17 +76,7 @@ import { predictArrangerPhoneDurations, type PredictedPhoneDurations } from './a
 export const mandarinStandards = mappingStandards;
 export { visibleMandarinStandards };
 export function readingStandard(value?: string): string {
-  if (
-    value &&
-    (mandarinStandards.some((standard) => standard === value) ||
-      savedDialects.value.some((pack) => pack.id === value))
-  ) {
-    return value;
-  }
-  const preferred = dictionaryPrefs.value.zhStandard;
-  return mandarinStandards.some((standard) => standard === preferred)
-    ? preferred
-    : DEFAULT_MANDARIN_STANDARD;
+  return resolveArrangerDictionary(value).id;
 }
 
 export type ArrangerPhonationMode = 'modal' | 'breathy' | 'voiceless' | 'pressed' | 'falsetto' | 'creaky';
@@ -110,6 +125,8 @@ export interface LyricRow {
   phoneBoundaries?: { ipa: string; ratios: Record<number, number> };
   /** Natural per-phoneme durations (ms) predicted by Text2Prosody at the given BPM. */
   predictedPhoneMs?: PredictedPhoneDurations;
+  /** True when a partial-coverage dictionary (e.g. dialect pack) had no entry for this token. */
+  unresolved?: boolean;
 }
 
 export interface AnalyzeLyricsOptions {
@@ -354,6 +371,121 @@ export function distributeScore(
 const sameWord = (text: string) => text.normalize('NFC').toLocaleLowerCase();
 const cleanIpa = (text: string) => text.trim().replace(/^\[(.*)\]$/u, '$1');
 
+function analyzeDialectSegment(
+  text: string,
+  dictionary: SavedDialect,
+  overrideBookId?: string,
+  hasGenericPersonalFallback = false,
+): LyricRow[] {
+  const dialectLang: LexiconLang = dictionary.base === 'yue' ? 'yue' : 'zh';
+  const bypassPrefGate = Boolean(overrideBookId);
+  const chunks = text
+    .split(/(\[[^\[\]［］]*\]|［[^\[\]［］]*］|\b(?:br|cl)\b)/iu)
+    .filter(Boolean);
+  const rows: LyricRow[] = [];
+
+  for (const chunk of chunks) {
+    const trimmed = chunk.trim();
+    if (!trimmed) continue;
+    if ((trimmed.startsWith('[') && trimmed.endsWith(']')) || (trimmed.startsWith('［') && trimmed.endsWith('］'))) {
+      const inner = trimmed.slice(1, -1).trim().replace(/‿$/u, '').trim();
+      if (inner) {
+        rows.push({
+          id: crypto.randomUUID(),
+          char: `[${inner}]`,
+          ipa: inner,
+          choices: [inner],
+          score: '',
+          restBefore: 0,
+          language: 'ipa',
+        });
+      }
+      continue;
+    }
+    if (/^(?:br|cl)$/iu.test(trimmed)) {
+      rows.push({
+        id: crypto.randomUUID(),
+        char: trimmed.toLowerCase(),
+        ipa: '',
+        choices: [],
+        score: '',
+        restBefore: 0,
+        language: 'ipa',
+      });
+      continue;
+    }
+
+    const selected = tokenizeDialect(chunk, dictionary.lexicon);
+    let idx = 0;
+    while (idx < selected.length) {
+      if (selected[idx].readings.length > 0) {
+        let end = idx + 1;
+        while (end < selected.length && selected[end].readings.length > 0) end++;
+        const run = selected.slice(idx, end);
+        const plan = planDialect(dictionary, run, {});
+        plan.forEach((row, rIdx) => {
+          const userEntry = lookupUserLexiconEntry(row.word, dialectLang, { standard: dictionary.id }, overrideBookId, bypassPrefGate)
+            ?? (hasGenericPersonalFallback
+              ? lookupUserLexiconEntry(row.word, dialectLang, {}, overrideBookId, bypassPrefGate)
+              : undefined);
+          const baseChoices = (run[rIdx]?.readings ?? []).map((choice) => choice.ipa);
+          const choices = userEntry
+            ? [userEntry.ipaJoined, ...baseChoices.filter((c) => c !== userEntry.ipaJoined)]
+            : baseChoices;
+          rows.push({
+            id: crypto.randomUUID(),
+            char: row.word,
+            ipa: userEntry?.ipaJoined ?? row.ipa,
+            tone: userEntry?.toneLevels ?? row.levels,
+            choices,
+            preferredSmp: userEntry?.preferredDurationMs
+              ? msToSamples(userEntry.preferredDurationMs)
+              : Math.round(SAMPLE_RATE_HZ * 0.16 * row.durScale),
+            score: '',
+            restBefore: 0,
+            language: dialectLang,
+          });
+        });
+        idx = end;
+        continue;
+      }
+
+      const token = selected[idx];
+      const userEntry = lookupUserLexiconEntry(token.text, dialectLang, { standard: dictionary.id }, overrideBookId, bypassPrefGate)
+        ?? (hasGenericPersonalFallback
+          ? lookupUserLexiconEntry(token.text, dialectLang, {}, overrideBookId, bypassPrefGate)
+          : undefined);
+      if (userEntry) {
+        rows.push({
+          id: crypto.randomUUID(),
+          char: token.text,
+          ipa: userEntry.ipaJoined,
+          tone: userEntry.toneLevels,
+          choices: [userEntry.ipaJoined],
+          preferredSmp: userEntry.preferredDurationMs ? msToSamples(userEntry.preferredDurationMs) : undefined,
+          score: '',
+          restBefore: 0,
+          language: dialectLang,
+        });
+      } else {
+        rows.push({
+          id: crypto.randomUUID(),
+          char: token.text,
+          ipa: '',
+          choices: [],
+          score: '',
+          restBefore: 0,
+          language: dialectLang,
+          unresolved: true,
+        });
+      }
+      idx++;
+    }
+  }
+
+  return rows;
+}
+
 export async function analyzeLyrics(
   text: string,
   standard: string,
@@ -362,16 +494,29 @@ export async function analyzeLyrics(
   langOpts?: AnalyzeLyricsOptions,
 ): Promise<LyricRow[]> {
   if (!text.trim()) return [];
-  const primaryLang = langOpts?.primaryLang;
+  const resolvedDict = resolveArrangerDictionary(standard);
+  const effectivePrimaryLang: LyricsLanguage | undefined =
+    resolvedDict.impliedPrimaryLang && resolvedDict.impliedPrimaryLang !== 'zh' && (!langOpts?.primaryLang || langOpts.primaryLang === 'zh')
+      ? resolvedDict.impliedPrimaryLang
+      : (langOpts?.primaryLang ?? resolvedDict.impliedPrimaryLang);
   const secondaryLang = langOpts?.secondaryLang || undefined;
   const singing = langOpts?.singing ?? true;
-  const dictionary = savedDialects.value.find((pack) => pack.id === standard);
+  const dictionary = resolvedDict.dialect;
+  const overrideBookId = resolvedDict.personalBook?.id;
+  if (overrideBookId) {
+    await ensureUserLexiconBookLoaded(overrideBookId);
+  }
+  const hasGenericPersonalFallback = Boolean(resolvedDict.personalBook && !resolvedDict.personalBook.baseDictionaryId);
+
   const tokens = mixedSpeechTokens(text);
   const useEnDict = needsEnglishDictionary(tokens);
   const english = useEnDict ? await loadCmu() : new Map<string, string[]>();
-  const wantsJaKanji = (primaryLang === 'ja' || secondaryLang === 'ja') && /[一-龯々]/u.test(text);
+  const wantsJaKanji =
+    (!Boolean(resolvedDict.siniticDialect || resolvedDict.personalBook?.baseDictionaryId === 'external:sinitic' || resolvedDict.personalBook?.baseDictionaryId === 'external:mcpdict') || text.includes('【')) &&
+    (effectivePrimaryLang === 'ja' || secondaryLang === 'ja') &&
+    /[一-龯々]/u.test(text);
   const jaKanji = wantsJaKanji ? await japaneseKanjiReadingsFor(text) : undefined;
-  const wantsYueDict = (primaryLang === 'yue' || secondaryLang === 'yue') && /\p{Script=Han}/u.test(text);
+  const wantsYueDict = (effectivePrimaryLang === 'yue' || secondaryLang === 'yue' || resolvedDict.useFullCantonese) && /\p{Script=Han}/u.test(text);
   let yueLexicon: CantoneseLexicon | undefined;
   if (wantsYueDict) {
     try {
@@ -388,55 +533,251 @@ export async function analyzeLyrics(
   const kanjiHira = jaKanji
     ? [...jaKanji.values()].flatMap((segs) => segs.map((s) => s.reading)).filter(Boolean).join(' ')
     : '';
-  const kana = await japaneseReadingsFor([text, romajiHira, kanjiHira].filter(Boolean).join(' '));
-  const effectiveStandard = (dictionary ? dictionaryPrefs.value.zhStandard : standard) as MappingStandard;
-  const readings = reviewText(text, effectiveStandard, english, buildPersonalG2pMap(effectiveStandard), kana, {
+  const useJaMfa = !resolvedDict.jaKanaOnly && (resolvedDict.kind === 'japanese' || routedLanguageDictionaryId('ja') !== 'kana');
+  const kana = useJaMfa
+    ? await japaneseReadingsFor([text, romajiHira, kanjiHira].filter(Boolean).join(' '))
+    : undefined;
+
+  let koLexicon: KoreanLexicon | undefined;
+  const wantsKoDict = (effectivePrimaryLang === 'ko' || secondaryLang === 'ko' || resolvedDict.useKoreanMfa || /[\uac00-\ud7a3]/u.test(text))
+    && /[\uac00-\ud7a3]/u.test(text);
+  if (wantsKoDict) {
+    try {
+      koLexicon = await koreanReadingsFor(text);
+    } catch {
+      /* Fall back to rule-based Seoul Korean G2P when offline shard is unavailable. */
+    }
+  }
+
+  const effectiveStandard: MappingStandard = resolvedDict.mandarinStandard;
+  const defaultLtcId = routedLanguageDictionaryId('ltc');
+  const defaultLtcManaged = findManagedDictionary(defaultLtcId);
+  const directPersonalLtcBook =
+    resolvedDict.personalBook?.baseDictionaryId === 'external:ltc' ||
+    resolvedDict.personalBook?.baseDictionaryId === 'custom-oc-rules' ||
+    resolvedDict.personalBook?.customOcRules
+      ? resolvedDict.personalBook
+      : undefined;
+  const activeCustomLtcBook = directPersonalLtcBook?.customOcRules
+    ? directPersonalLtcBook
+    : (!resolvedDict.personalBook && defaultLtcManaged?.kind === 'personal' && defaultLtcManaged.book?.customOcRules
+        ? defaultLtcManaged.book
+        : undefined);
+  const activeIsMcpHistorical = isMcpHistoricalBook(resolvedDict.personalBook);
+  const activeIsExternalLtc =
+    directPersonalLtcBook?.baseDictionaryId === 'external:ltc' ||
+    activeIsMcpHistorical ||
+    (!resolvedDict.personalBook &&
+      defaultLtcManaged?.kind === 'personal' &&
+      defaultLtcManaged.book?.baseDictionaryId === 'external:ltc');
+  const activeLtcScheme =
+    activeCustomLtcBook || activeIsExternalLtc
+      ? null
+      : (resolvedDict.historicalScheme ??
+        ((effectivePrimaryLang === 'ltc' || secondaryLang === 'ltc')
+          ? (historicalSchemeFromDictionaryId(defaultLtcId) ?? 'unt')
+          : null));
+  let baseLtcLexicon: HistoricalChineseLexicon | undefined;
+  if (activeCustomLtcBook?.customOcRules && /\p{Script=Han}/u.test(text)) {
+    baseLtcLexicon = await ensureCustomOcRuleLexicon(activeCustomLtcBook.id, activeCustomLtcBook.customOcRules);
+  } else if (activeLtcScheme && /\p{Script=Han}/u.test(text)) {
+    try {
+      baseLtcLexicon = await loadHistoricalChineseDictionary(activeLtcScheme);
+    } catch {
+      /* Graceful fallback if historical asset unavailable. */
+    }
+  }
+  const baseLtcStd = activeLtcScheme
+    ? `builtin:ltc-${activeLtcScheme}`
+    : (activeCustomLtcBook?.id ?? defaultLtcId);
+  const activeIsExternalSinitic =
+    resolvedDict.personalBook?.baseDictionaryId === 'external:sinitic' ||
+    (resolvedDict.personalBook?.baseDictionaryId === 'external:mcpdict' && !activeIsMcpHistorical);
+  const activeSiniticId = activeIsExternalSinitic ? null : (resolvedDict.siniticDialect ?? null);
+  const isCatalogOnlySinitic = (id: SiniticDialectId | null | undefined): boolean =>
+    Boolean(id && SINITIC_DIALECT_SCHEMES.find((s) => s.id === id)?.catalogOnly);
+  let baseSiniticLexicon: SiniticDialectLexicon | undefined;
+  if (activeSiniticId && !isCatalogOnlySinitic(activeSiniticId) && /\p{Script=Han}/u.test(text)) {
+    try {
+      baseSiniticLexicon = await loadSiniticDialectDictionary(activeSiniticId);
+    } catch {
+      /* Graceful fallback if dialect shard unavailable. */
+    }
+  }
+  const baseSiniticStd = activeSiniticId ? `builtin:dia-${activeSiniticId}` : undefined;
+
+  const applyDurationPrediction = async (rows: LyricRow[]): Promise<LyricRow[]> => {
+    if (!useProsody || !textProsodyEnabled.value) return rows;
+    const patches = await predictArrangerPhoneDurations(rows, text, speaker, {
+      bpm: langOpts?.bpm,
+      primaryLang: effectivePrimaryLang,
+    });
+    if (!patches.size) return rows;
+    return rows.map((row, idx) => {
+      const patch = patches.get(idx);
+      if (!patch) return row;
+      return {
+        ...row,
+        tone: row.tone ?? patch.tone,
+        preferredSmp: row.preferredSmp ?? patch.preferredSmp,
+        predictedPhoneMs: patch.predictedPhoneMs,
+      };
+    });
+  };
+
+  const directiveSplit = splitTextByDictionaryDirectives(text);
+  if (directiveSplit.hasDirective) {
+    const mergedRows: LyricRow[] = [];
+    const loadedLtc = new Map<HistoricalChineseSchemeId, HistoricalChineseLexicon>();
+    const loadedSinitic = new Map<SiniticDialectId, SiniticDialectLexicon>();
+    if (activeLtcScheme && baseLtcLexicon) {
+      loadedLtc.set(activeLtcScheme, baseLtcLexicon);
+    }
+    if (activeSiniticId && baseSiniticLexicon) {
+      loadedSinitic.set(activeSiniticId, baseSiniticLexicon);
+    }
+    for (const seg of directiveSplit.segments) {
+      if (!seg.text.trim()) continue;
+      const dir = seg.directive;
+      const segBracketLang = directiveToBracketLanguageTag(dir);
+      const managedDict = findManagedDictionary(dir?.dictionaryId);
+      if (managedDict?.dialect && dir?.routedLang !== 'yue') {
+        const dialectRows = analyzeDialectSegment(seg.text, managedDict.dialect, overrideBookId, hasGenericPersonalFallback);
+        mergedRows.push(...dialectRows);
+        continue;
+      }
+      if (!dir && dictionary && (!effectivePrimaryLang || effectivePrimaryLang === 'zh' || (dictionary.base === 'yue' && effectivePrimaryLang === 'yue'))) {
+        const dialectRows = analyzeDialectSegment(seg.text, dictionary, overrideBookId, hasGenericPersonalFallback);
+        mergedRows.push(...dialectRows);
+        continue;
+      }
+
+      const segZhStd = mandarinStandardFromDictionaryId(dir?.dictionaryId)
+        ?? mandarinStandardFromDictionaryId(managedDict?.book?.baseDictionaryId)
+        ?? effectiveStandard;
+      const segCustomLtcBook =
+        managedDict?.kind === 'personal' && managedDict.book?.customOcRules
+          ? managedDict.book
+          : (!dir ? activeCustomLtcBook : undefined);
+      const segIsExternalLtc =
+        (managedDict?.kind === 'personal' && managedDict.book?.baseDictionaryId === 'external:ltc') ||
+        (!dir && activeIsExternalLtc);
+      const segLtcScheme =
+        segCustomLtcBook || segIsExternalLtc
+          ? null
+          : (historicalSchemeFromDictionaryId(dir?.dictionaryId) ??
+            ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc')
+              ? (activeCustomLtcBook || activeIsExternalLtc ? null : (historicalSchemeFromDictionaryId(defaultLtcId) ?? 'unt'))
+              : (!dir ? activeLtcScheme : null)));
+      let segLtcLex: HistoricalChineseLexicon | undefined;
+      if (segCustomLtcBook?.customOcRules) {
+        segLtcLex = await ensureCustomOcRuleLexicon(segCustomLtcBook.id, segCustomLtcBook.customOcRules);
+      } else if ((dir?.routedLang === 'ltc' || segBracketLang === 'ltc') && activeCustomLtcBook?.customOcRules && !segIsExternalLtc && !segLtcScheme) {
+        segLtcLex = await ensureCustomOcRuleLexicon(activeCustomLtcBook.id, activeCustomLtcBook.customOcRules);
+      } else if (segLtcScheme) {
+        segLtcLex = loadedLtc.get(segLtcScheme);
+        if (!segLtcLex) {
+          try {
+            segLtcLex = await loadHistoricalChineseDictionary(segLtcScheme);
+            loadedLtc.set(segLtcScheme, segLtcLex);
+          } catch {
+            /* Graceful fallback if historical asset unavailable. */
+          }
+        }
+      }
+      const segLtcStd = segLtcScheme ? `builtin:ltc-${segLtcScheme}` : baseLtcStd;
+      let segYueLex = yueLexicon;
+      if (!segYueLex && (dir?.routedLang === 'yue' || segBracketLang === 'yue' || dir?.dictionaryId === 'builtin:yue-full')) {
+        try {
+          segYueLex = await loadCantoneseDictionary();
+        } catch {
+          /* Ignore optional Cantonese offline load error. */
+        }
+      }
+      const personalBookId = managedDict?.kind === 'personal' ? managedDict.id : overrideBookId;
+      if (personalBookId) {
+        await ensureUserLexiconBookLoaded(personalBookId);
+      }
+      const segIsMcpHistorical =
+        managedDict?.kind === 'personal' && isMcpHistoricalBook(managedDict.book);
+      const segIsExternalSinitic =
+        (managedDict?.kind === 'personal' &&
+          (managedDict.book?.baseDictionaryId === 'external:sinitic' ||
+            (managedDict.book?.baseDictionaryId === 'external:mcpdict' && !segIsMcpHistorical))) ||
+        (!dir && activeIsExternalSinitic);
+      const segSiniticId = segIsExternalSinitic
+        ? null
+        : (siniticDialectFromDictionaryId(dir?.dictionaryId) ??
+          siniticDialectFromDictionaryId(managedDict?.book?.baseDictionaryId) ??
+          (!dir ? activeSiniticId : null));
+      let segSiniticLex: SiniticDialectLexicon | undefined;
+      if (segSiniticId && !isCatalogOnlySinitic(segSiniticId)) {
+        segSiniticLex = loadedSinitic.get(segSiniticId);
+        if (!segSiniticLex) {
+          try {
+            segSiniticLex = await loadSiniticDialectDictionary(segSiniticId);
+            loadedSinitic.set(segSiniticId, segSiniticLex);
+          } catch {
+            /* Graceful fallback if dialect shard unavailable. */
+          }
+        }
+      }
+      const segSiniticStd = segSiniticId ? `builtin:dia-${segSiniticId}` : (!dir ? baseSiniticStd : undefined);
+      const segPersonalByLang = buildArrangerPersonalMaps(segZhStd, segLtcStd, personalBookId, segSiniticStd);
+      const segKana = managedDict?.kind === 'kana' ? undefined : kana;
+      const segRows = reviewText(seg.text, segZhStd, english, new Map(), segKana, {
+        singing,
+        primaryLang: effectivePrimaryLang,
+        secondaryLang,
+        initialLanguageTag: segBracketLang ?? (segIsExternalSinitic && !dir ? 'ipa' : undefined),
+        jaKanji,
+        yueLexicon: segYueLex,
+        ltcLexicon: segLtcLex,
+        siniticLexicon: segSiniticLex,
+        koLexicon,
+        personalByLang: segPersonalByLang,
+      });
+      for (const r of segRows) {
+        const rowStd = r.language === 'ltc' ? segLtcStd : (r.language === 'ipa' && segSiniticStd ? segSiniticStd : segZhStd);
+        mergedRows.push(fromReading(r, rowStd, personalBookId, Boolean(personalBookId), hasGenericPersonalFallback));
+      }
+    }
+    return await applyDurationPrediction(finalizeControlRows(mergedRows));
+  }
+
+  if (dictionary && (!effectivePrimaryLang || effectivePrimaryLang === 'zh' || (dictionary.base === 'yue' && effectivePrimaryLang === 'yue'))) {
+    const dialectRows = analyzeDialectSegment(text, dictionary, overrideBookId, hasGenericPersonalFallback);
+    if (dialectRows.length > 0) {
+      return finalizeControlRows(dialectRows);
+    }
+  }
+
+  const personalByLang = buildArrangerPersonalMaps(effectiveStandard, baseLtcStd, overrideBookId, baseSiniticStd);
+  const readings = reviewText(text, effectiveStandard, english, new Map(), kana, {
     singing,
-    primaryLang,
+    primaryLang: effectivePrimaryLang,
     secondaryLang,
+    initialLanguageTag: activeIsExternalSinitic ? 'ipa' : undefined,
     jaKanji,
     yueLexicon,
+    ltcLexicon: baseLtcLexicon,
+    siniticLexicon: baseSiniticLexicon,
+    koLexicon,
+    personalByLang,
   });
-  if (dictionary && (!primaryLang || primaryLang === 'zh')) {
-    const selected = tokenizeDialect(text, dictionary.lexicon);
-    if (!selected.length) return finalizeControlRows(readings.map((row) => fromReading(row, effectiveStandard)));
-    const plan = planDialect(dictionary, selected, {});
-    return finalizeControlRows(plan.map<LyricRow>((row, index) => {
-      const userEntry = lookupUserLexiconEntry(row.word, 'zh', { standard });
-      const baseChoices = (selected[index]?.readings ?? []).map((choice) => choice.ipa);
-      const choices = userEntry ? [userEntry.ipaJoined, ...baseChoices.filter((c) => c !== userEntry.ipaJoined)] : baseChoices;
-      return {
-        id: crypto.randomUUID(),
-        char: row.word,
-        ipa: userEntry?.ipaJoined ?? row.ipa,
-        tone: userEntry?.toneLevels ?? row.levels,
-        choices,
-        preferredSmp: userEntry?.preferredDurationMs
-          ? msToSamples(userEntry.preferredDurationMs)
-          : Math.round(SAMPLE_RATE_HZ * 0.16 * row.durScale),
-        score: '',
-        restBefore: 0,
-        language: 'zh',
-      };
-    }));
-  }
-  const result = finalizeControlRows(readings.map((row) => fromReading(row, effectiveStandard)));
-  if (!useProsody || !textProsodyEnabled.value) return result;
-  const patches = await predictArrangerPhoneDurations(result, text, speaker, {
-    bpm: langOpts?.bpm,
-    primaryLang,
-  });
-  if (!patches.size) return result;
-  return result.map((row, idx) => {
-    const patch = patches.get(idx);
-    if (!patch) return row;
-    return {
-      ...row,
-      tone: row.tone ?? patch.tone,
-      preferredSmp: row.preferredSmp ?? patch.preferredSmp,
-      predictedPhoneMs: patch.predictedPhoneMs,
-    };
-  });
+
+  const result = finalizeControlRows(
+    readings.map((row) =>
+      fromReading(
+        row,
+        row.language === 'ltc' ? baseLtcStd : (row.language === 'ipa' && baseSiniticStd ? baseSiniticStd : effectiveStandard),
+        overrideBookId,
+        Boolean(overrideBookId),
+        hasGenericPersonalFallback,
+      ),
+    ),
+  );
+  return await applyDurationPrediction(result);
 }
 
 /**
@@ -516,12 +857,23 @@ function finalizeControlRows(rows: LyricRow[]): LyricRow[] {
   return out;
 }
 
-function fromReading(row: ReadingRow, standard: string): LyricRow {
-  const userEntry = lookupUserLexiconReading(row, standard);
+function fromReading(
+  row: ReadingRow,
+  standard: string,
+  bookId?: string,
+  bypassPrefGate = false,
+  hasGenericPersonalFallback = false,
+): LyricRow {
+  const ctx = bookId ? { bookId, bypassPrefGate } : resolveRowLexiconContext({ language: row.language }, standard);
+  const userEntry = lookupUserLexiconReading(row, standard, ctx.bookId, ctx.bypassPrefGate)
+    ?? (hasGenericPersonalFallback && ctx.bookId
+      ? lookupUserLexiconReading(row, undefined, ctx.bookId, ctx.bypassPrefGate)
+      : undefined);
   const ipa = userEntry?.ipaJoined || row.ipa;
   const choices = userEntry
-    ? [userEntry.ipaJoined, ...row.choices.filter((c) => c !== userEntry.ipaJoined)]
+    ? [...new Set([userEntry.ipaJoined, ...(userEntry.altIpas ?? []), ...row.choices])]
     : row.choices;
+  const unresolved = Boolean(row.missingInLexicon && !ipa);
   return {
     id: crypto.randomUUID(),
     char: row.word,
@@ -532,6 +884,7 @@ function fromReading(row: ReadingRow, standard: string): LyricRow {
     score: '',
     restBefore: 0,
     language: row.language,
+    ...(unresolved ? { unresolved: true } : {}),
     sourceWord: row.sourceWord,
     syllableIndex: row.syllableIndex,
     syllableCount: row.syllableCount,
@@ -552,7 +905,7 @@ function combineMergedRow(
   options?: MergeLyricsOptions,
 ): LyricRow {
   const refreshIpa = Boolean(options?.refreshIpa);
-  const nextIpa = refreshIpa ? (current.ipa || old.ipa) : (old.ipa || current.ipa);
+  const nextIpa = refreshIpa ? (current.unresolved ? '' : (current.ipa || old.ipa)) : (old.ipa || current.ipa);
   const ipaChanged = nextIpa !== old.ipa;
   const sameLang = !old.language || !current.language || old.language === current.language;
   const nextTone = refreshIpa
@@ -588,6 +941,7 @@ function combineMergedRow(
       ipa: nextIpa,
       choices: nextChoices,
       tone: nextTone,
+      unresolved: nextIpa ? undefined : (current.unresolved ? true : undefined),
       phoneBoundaries: ipaChanged ? undefined : old.phoneBoundaries,
       predictedPhoneMs: nextPredictedPhoneMs,
       preferredSmp: nextPreferredSmp,
@@ -599,6 +953,7 @@ function combineMergedRow(
     ...old,
     char: current.char,
     ipa: nextIpa,
+    unresolved: nextIpa ? undefined : (current.unresolved || old.unresolved || undefined),
     phraseEnd: current.phraseEnd,
     sourceWord: current.sourceWord,
     syllableIndex: current.syllableIndex,

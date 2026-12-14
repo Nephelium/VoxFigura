@@ -1,12 +1,15 @@
 import { describe, expect, it } from 'vitest';
 import {
   arpaToIpaSyllables,
+  extractChunkOnlyPause,
   mixedSpeechTokens,
   parseCmu,
   reviewText,
   speechTokens,
 } from '@vocalcut/g2p';
-import { msToSamples, retime, type Clip, type Syllable } from '@vocalcut/core';
+import { msToSamples, retime, samplesToMs, type Clip, type Syllable } from '@vocalcut/core';
+import { buildSourcePronunciation } from '../src/editions/hackathon/source-pronunciation';
+import { validIpa } from '../src/editions/hackathon/zhihu-content';
 import {
   buildSyllableQtaTargets,
   parseIpaSuprasegmentals,
@@ -51,15 +54,19 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
   });
   it('T-43 & T-44: splits bracketed and bare IPA by spaces/punctuation and separates plain ASCII digits', () => {
     const bracketed =
-      '[jɜu¹¹ jɜt⁴⁵ ŋɜt³¹, päk⁴⁵ fɘŋ²³ hɘŋ²² ŋit¹¹ hɑu¹¹ ŋɑu²³ kɜn⁴⁵ pin¹¹ kɔ²³ ʔə²³ pun⁴⁵ si³¹ tsui²³ tɑi³¹.]';
+      '[jɜu¹¹ jɜt⁴⁵ ŋɜt³¹, päk⁴⁵ fɘŋ²³ hɘŋ²² ŋit¹¹ hɑu¹¹ ŋɑu²³ kɜn⁴⁵ pin¹¹ kɔ²³ ʔə²³ pun⁴⁵ si³¹ tsui²³ tɑi³¹ ‖]';
     const toks = speechTokens(bracketed);
     expect(toks[0]).toBe('[jɜu¹¹]');
     expect(toks[1]).toBe('[jɜt⁴⁵]');
     expect(toks[2]).toBe('[ŋɜt³¹]');
     expect(toks[3]).toBe(',');
     expect(toks.at(-2)).toBe('[tɑi³¹]');
-    expect(toks.at(-1)).toBe('.');
+    expect(toks.at(-1)).toBe('‖');
     expect(toks.filter((t) => t.startsWith('[')).length).toBe(17);
+
+    // Inside [...], `.` is an IPA syllable break (no trailing `.` token); outside [...], `.` is a sentence period
+    expect(speechTokens('[tɑi³¹.]')).toEqual(['[tɑi³¹]']);
+    expect(speechTokens('[tɑi³¹].')).toEqual(['[tɑi³¹]', '.']);
 
     const bare = 'ᴀʊ˨˩ mi˧˧(˦˥˦꜓꜓) ɓᴀk̚˥꜔ fo̞ŋ˦˥˦ mᴀ˩˧꜕꜖ kᴀɪ˨˩ lɛ˩˧, tʃi˧˧ hə̞ʊ˧˧ ɬyn˥˨ lɛ˩˧';
     const bareToks = mixedSpeechTokens(bare);
@@ -495,5 +502,44 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
     expect(resolveBrandIconVariant('#d97706', 'light')).toBe('amber');
     expect(resolveBrandIconVariant('#eab308', 'light')).toBe('yellow');
     expect(resolveBrandIconVariant('#6b7280', 'light')).toBe('neutral');
+  });
+
+  it('honors extIPA pauses across VoQS chunks, validIpa, and buildSourcePronunciation without rate scaling on timed pauses', () => {
+    const voqsSample = '[ˈnɔ.məl {F fɔlˈsɛtoʊ F} (.) {W ˈwɪspəɹi W}]';
+    const parsed = parseVoqsScopedText(voqsSample);
+    const pauseChunk = parsed.chunks.find((c) => c.text.includes('(.)'));
+    expect(pauseChunk).toBeDefined();
+    expect(extractChunkOnlyPause(pauseChunk!.text)).toEqual({
+      durationMs: 80,
+      phraseEnd: false,
+      timed: false,
+      isQuestion: false,
+    });
+    expect(extractChunkOnlyPause('[ (1.3 sec) ]')).toEqual({
+      durationMs: 1300,
+      phraseEnd: true,
+      timed: true,
+      isQuestion: false,
+    });
+
+    expect(validIpa('pʰa (.) tʰa')).toBe(true);
+    expect(validIpa('pʰa (1.3 sec) tʰa')).toBe(true);
+
+    const shortClip = buildSourcePronunciation('[pʰa (.) tʰa]', 'JD2', 'v1', 165, 1);
+    expect(shortClip.syllable_order).toHaveLength(2);
+    const shortGapMs = samplesToMs(
+      shortClip.syllables[shortClip.syllable_order[1]].start_smp -
+        shortClip.syllables[shortClip.syllable_order[0]].end_smp,
+    );
+    expect(shortGapMs).toBeCloseTo(80, 0);
+
+    // Timed pauses stay fixed at exact ms regardless of durationScale and bypass the 350/380 ms rule cap
+    const timedClip = buildSourcePronunciation('[pʰa (1.3 sec) tʰa]', 'JD2', 'v1', 165, 0.5);
+    expect(timedClip.syllable_order).toHaveLength(2);
+    const timedGapMs = samplesToMs(
+      timedClip.syllables[timedClip.syllable_order[1]].start_smp -
+        timedClip.syllables[timedClip.syllable_order[0]].end_smp,
+    );
+    expect(timedGapMs).toBeCloseTo(1300, 0);
   });
 });

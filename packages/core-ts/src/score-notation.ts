@@ -913,8 +913,8 @@ export function parseScoreNotation(
   expectedRows?: number,
   options?: ParseNotationOptions,
 ): ParsedNotationScore | { ok: false; issue: ScoreIssue } {
-  if (!Number.isFinite(bpm) || bpm < 40 || bpm > 240) {
-    return { ok: false, issue: { key: 'song_tempo_error', message: `BPM (${bpm}) 必须在 40..240 之间` } };
+  if (!Number.isFinite(bpm) || bpm < 30 || bpm > 260) {
+    return { ok: false, issue: { key: 'song_tempo_error', message: `BPM (${bpm}) 必须在 30..260 之间` } };
   }
   const notation = options?.notation ?? DEFAULT_SCORE_NOTATION;
   const text = preprocessNotationSource(source, notation);

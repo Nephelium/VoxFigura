@@ -752,8 +752,14 @@ export function buildAnnotationSynthesis(
     Math.max(0, Math.min(payload.f0_hz.length, Math.ceil((sample - startSmp) / stepSmp)));
   const minPlaceholderReleaseSmp = msToSamples(2);
   const rawSpans = syllables
-    .flatMap((syllable) =>
-      syllable.segments.flatMap((phone) => {
+    .flatMap((syllable) => {
+      const firstVowelIdx = syllable.segments.findIndex(
+        (seg) => seg.role !== 'rest' && phoneTraits(seg.ipa).vowel,
+      );
+      return syllable.segments.flatMap((phone, segIdx) => {
+        const isSyllableOnset =
+          phone.role !== 'rest' &&
+          (firstVowelIdx >= 0 ? segIdx < firstVowelIdx : phone.role === 'onset');
         const spanLang =
           clipLang === 'ja' || /[\u3040-\u30FF]/u.test(syllable.text ?? '')
             ? 'ja'
@@ -818,6 +824,7 @@ export function buildAnnotationSynthesis(
               ipa: ipaOverride ?? poseLookupIpa(phone.ipa),
               phase,
               voiced,
+              ...(isSyllableOnset && phase !== 'silence' ? { syllable_onset: true } : {}),
               ...(spanLang && phase !== 'silence' ? { lang: spanLang } : {}),
               locked,
               ...(isRefAnchor ? { reference_anchor: true } : {}),
@@ -886,8 +893,8 @@ export function buildAnnotationSynthesis(
           ...makeSpan(stop.releaseEnd, phone.end_smp, aspirated ? 'aspiration' : 'release',
             aspirated ? phone.ipa.includes('ʱ') : phone.voiced),
         ];
-      }),
-    )
+      });
+    })
     .sort((a, b) => a.start_sample - b.start_sample);
 
   const totalSamples = endSmp - startSmp;

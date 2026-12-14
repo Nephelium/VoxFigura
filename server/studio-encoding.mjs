@@ -9,7 +9,14 @@ import { Transform } from 'node:stream';
 
 const jobs = new Map();
 const encoderChecks = new Map();
+const activeAudioChildren = new Set();
 let pendingMovies = 0;
+let activeAudioJobs = 0;
+const MAX_ACTIVE_AUDIO_JOBS = 4;
+const MAX_JOB_FRAMES = 36_000;
+const MAX_JOB_BYTES = 2 * 1024 * 1024 * 1024;
+const MAX_JOB_LIFETIME_MS = 30 * 60 * 1000;
+const FINISH_TIMEOUT_MS = 300_000;
 const softwareEncoder = {
   name: 'libx264', label: 'CPU · H.264', options: ['-threads', '4', '-preset', 'veryfast', '-crf', '17'],
 };
@@ -195,10 +202,15 @@ async function receiveFrames(req, res, url, job) {
     return json(res, 422, { hint: '帧批次校验失败，未写入编码器' });
   }
   if (previous) return json(res, 200, { next: first + count });
+  if (job.frame + count > MAX_JOB_FRAMES || job.bytes + size > MAX_JOB_BYTES) {
+    res.setHeader('Connection', 'close');
+    return json(res, 413, { hint: '成片总帧数或体积超出上限，请缩短导出区间' });
+  }
   if (!job.child.stdin.writable || job.finishKey) throw new Error('视频编码器不可用');
   await new Promise((resolve, reject) => job.child.stdin.write(bytes, error => error ? reject(error) : resolve()));
   job.batches.set(first, { count, digest });
   job.frame += count;
+  job.bytes += size;
   return json(res, 200, { next: job.frame });
 }
 
@@ -231,14 +243,27 @@ async function dispose(id,job) {
 }
 function renew(id,job) {
   clearTimeout(job.timer);
+  const elapsed = Date.now() - job.createdAt;
+  if (elapsed >= MAX_JOB_LIFETIME_MS) {
+    void dispose(id, job).catch(() => {});
+    return;
+  }
+  const delay = Math.min(120000, MAX_JOB_LIFETIME_MS - elapsed);
   job.timer=setTimeout(()=>{
-    if (job.busy && jobs.get(id) === job) {
+    if (job.busy && jobs.get(id) === job && (Date.now() - job.createdAt) < MAX_JOB_LIFETIME_MS) {
       renew(id, job);
       return;
     }
     void dispose(id,job).catch(()=>{});
-  },120000);
+  },delay);
   job.timer.unref();
+}
+export async function cleanupActiveMovieJobs() {
+  for (const child of activeAudioChildren) {
+    try { child.kill(); } catch { /* noop */ }
+  }
+  const entries = Array.from(jobs.entries());
+  await Promise.allSettled(entries.map(([id, job]) => dispose(id, job)));
 }
 async function sendFile(res,path,mime) {
   res.writeHead(200,{'Content-Type':mime,'Content-Length':(await stat(path)).size,'Cache-Control':'no-store'});
@@ -247,6 +272,11 @@ async function sendFile(res,path,mime) {
 async function audio(req,res,url) {
   const fmt=url.searchParams.get('format');
   if(!Object.hasOwn(transcodes,fmt)) return json(res,400,{hint:'所选音频编码不可用'});
+  if (activeAudioJobs >= MAX_ACTIVE_AUDIO_JOBS) {
+    req.resume();
+    return json(res, 429, { hint: '当前音频导出任务过多，请稍后再试' });
+  }
+  activeAudioJobs++;
   const dir=await mkdtemp(join(tmpdir(),'vocalcut-audio-'));
   let runner;
   const onClose = () => { runner?.child.kill(); };
@@ -254,6 +284,7 @@ async function audio(req,res,url) {
   try {
     const [codec,container,mime]=transcodes[fmt], output=join(dir,'audio.'+fmt);
     runner=run(['-protocol_whitelist','pipe','-f','wav','-i','pipe:0','-map','0:a:0','-c:a',codec,...(['m4a','mp3'].includes(fmt)?['-b:a','256k']:[]),'-f',container,output],true);
+    activeAudioChildren.add(runner.child);
     await Promise.all([pipeline(req,limited(768*1024*1024),runner.child.stdin),runner.done]);
     if (!res.destroyed) await sendFile(res,output,mime);
   } catch (e) {
@@ -262,6 +293,8 @@ async function audio(req,res,url) {
       json(res, status, { hint: e instanceof Error ? e.message : '音频转码失败' });
     }
   } finally {
+    activeAudioJobs--;
+    if (runner?.child) activeAudioChildren.delete(runner.child);
     res.off('close', onClose);
     runner?.child.kill();
     await runner?.done.catch(()=>{});
@@ -294,7 +327,7 @@ export async function studioEncoding(req,res,url) {
       const video = join(dir, 'video.mp4');
       const task = run(['-f', 'image2pipe', '-framerate', String(fps), '-vcodec', 'mjpeg',
         '-i', 'pipe:0', '-an', ...encoderArguments(encoder), video], true);
-      const job = { ...task, dir, video, frame: 0, batches: new Map(), busy: false, disposed: false,
+      const job = { ...task, dir, video, frame: 0, bytes: 0, createdAt: Date.now(), batches: new Map(), busy: false, disposed: false,
         timer: undefined, mux: undefined, muxDone: undefined, finishKey: undefined, output: undefined };
       jobs.set(id, job);
       renew(id, job);
@@ -340,15 +373,40 @@ export async function studioEncoding(req,res,url) {
     }
     if (job.disposed) return;
     job.finishKey = key;
-    job.child.stdin.end();
-    await job.done;
-    if (job.disposed) return;
-    const mux=run(['-i',job.video,...(withSound?['-f','wav','-i',wav,'-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','256k']:[]),'-c:v','copy','-movflags','+faststart',output]);
-    job.mux=mux.child;
-    job.muxDone=mux.done;
-    await mux.done;
-    if (job.disposed) return;
-    job.output = output;
+    let finishTimedOut = false;
+    let clientClosed = false;
+    const onFinishClose = () => {
+      if (!job.output && !res.writableEnded) {
+        clientClosed = true;
+        job.child.kill();
+        job.mux?.kill();
+      }
+    };
+    res.once('close', onFinishClose);
+    const finishTimer = setTimeout(() => {
+      finishTimedOut = true;
+      job.child.kill();
+      job.mux?.kill();
+    }, FINISH_TIMEOUT_MS);
+    finishTimer.unref?.();
+    try {
+      job.child.stdin.end();
+      await job.done;
+      if (job.disposed || finishTimedOut || clientClosed) {
+        throw new Error(finishTimedOut ? '成片视频编码超时' : '成片导出已取消');
+      }
+      const mux=run(['-i',job.video,...(withSound?['-f','wav','-i',wav,'-map','0:v:0','-map','1:a:0','-c:a','aac','-b:a','256k']:[]),'-c:v','copy','-movflags','+faststart',output]);
+      job.mux=mux.child;
+      job.muxDone=mux.done;
+      await mux.done;
+      if (job.disposed || finishTimedOut || clientClosed) {
+        throw new Error(finishTimedOut ? '成片混流超时' : '成片导出已取消');
+      }
+      job.output = output;
+    } finally {
+      clearTimeout(finishTimer);
+      res.off('close', onFinishClose);
+    }
     if (!res.destroyed) {
       try { await sendFile(res,output,'video/mp4'); } catch { /* Finished file remains available for download retry. */ }
     }

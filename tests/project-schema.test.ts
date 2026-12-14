@@ -88,5 +88,18 @@ describe('schema/project.schema.json contract synchronization', () => {
     const patternSchema: JsonSchema = { type: 'string', pattern: '^#[0-9a-fA-F]{6}$' };
     expect(validateAgainstSchema(patternSchema, patternSchema, '#1a2b3c')).toEqual([]);
     expect(validateAgainstSchema(patternSchema, patternSchema, 'not-a-hex').length).toBeGreaterThan(0);
+
+    // Accept numeric speech_rate multipliers [0.2, 3.0] as well as legacy presets; reject out-of-range or unknown strings
+    const clipId = base.clip_order[0];
+    for (const validRate of [0.2, 1, 1.5, 3.0, 'slow', 'medium', 'fast'] as const) {
+      const copy = structuredClone(base);
+      copy.clips[clipId].source = { ...(copy.clips[clipId].source ?? {}), speech_rate: validRate };
+      expect(validateAgainstSchema(schema, schema, copy)).toEqual([]);
+    }
+    for (const badRate of [0.1, 3.1, 'turbo']) {
+      const copy = structuredClone(base) as unknown as Record<string, any>;
+      copy.clips[clipId].source = { ...(copy.clips[clipId].source ?? {}), speech_rate: badRate };
+      expect(validateAgainstSchema(schema, schema, copy).length).toBeGreaterThan(0);
+    }
   });
 });

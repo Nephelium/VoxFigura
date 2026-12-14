@@ -138,11 +138,6 @@ def denormalize_m33(norm: np.ndarray) -> np.ndarray:
     return (0.5 * (raw + 1.0) * (M33_MAX - M33_MIN) + M33_MIN).astype(np.float32)
 
 
-def normalize_f0_wide(hz: np.ndarray) -> np.ndarray:
-    arr = np.clip(np.asarray(hz, dtype=np.float32), F0_WIDE_MIN, F0_WIDE_MAX)
-    return (2.0 * (np.log(arr) - _LOG_F0_MIN) / (_LOG_F0_MAX - _LOG_F0_MIN) - 1.0).astype(np.float32)
-
-
 # Calibrated JD2 schwa resting tract + silent G2019 glottis (matching REST_M27_PHYS)
 REST_M33_PHYS = np.array(
     [
@@ -287,6 +282,7 @@ def m27_dpa_to_m33_phys(
 # Pure-NumPy 165-dim Acoustic Frontend (exact replica of TorchAcoustic165Frontend)
 # ---------------------------------------------------------------------------
 
+_AC165_CACHE_LOCK = threading.Lock()
 _AC165_CACHE: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]] = None
 _AC165_VTLN_CACHE: "OrderedDict[Tuple[float, float, float], Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]]" = OrderedDict()
 _AC165_VTLN_CACHE_MAX = 32
@@ -308,6 +304,10 @@ def _warp_vtln_freqs(
     f_break_hz: float,
 ) -> np.ndarray:
     """Piecewise two-slope Fitch-Giedd vocal tract length frequency warp."""
+    if not math.isfinite(float(alpha_pharynx)) or float(alpha_pharynx) <= 0.0:
+        raise ValueError(f"alpha_pharynx must be finite and > 0, got {alpha_pharynx}")
+    if not math.isfinite(float(alpha_oral)) or float(alpha_oral) <= 0.0:
+        raise ValueError(f"alpha_oral must be finite and > 0, got {alpha_oral}")
     f = np.asarray(freqs_hz, dtype=np.float64)
     if abs(alpha_pharynx - 1.0) < 1e-4 and abs(alpha_oral - 1.0) < 1e-4:
         return f
@@ -337,14 +337,14 @@ def _get_ac165_tables(
 ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
     global _AC165_CACHE
     is_identity = abs(float(alpha_pharynx) - 1.0) < 1e-4 and abs(float(alpha_oral) - 1.0) < 1e-4
-    if is_identity and _AC165_CACHE is not None:
-        return _AC165_CACHE
-
     key = (round(float(alpha_pharynx), 4), round(float(alpha_oral), 4), round(float(f_break_hz), 1))
-    if not is_identity and key in _AC165_VTLN_CACHE:
-        val = _AC165_VTLN_CACHE[key]
-        _AC165_VTLN_CACHE.move_to_end(key)
-        return val
+    with _AC165_CACHE_LOCK:
+        if is_identity and _AC165_CACHE is not None:
+            return _AC165_CACHE
+        if not is_identity and key in _AC165_VTLN_CACHE:
+            val = _AC165_VTLN_CACHE[key]
+            _AC165_VTLN_CACHE.move_to_end(key)
+            return val
 
     n_fft = 1024
     n_freqs = n_fft // 2 + 1
@@ -376,13 +376,14 @@ def _get_ac165_tables(
     m_sng = ((fft_freqs >= b3) & (fft_freqs <= b4)).astype(np.float32)
     m_hi_b = ((fft_freqs >= b4) & (fft_freqs <= b5)).astype(np.float32)
     tables = (hann, fb.T.copy(), m_low, m_mid, m_sng, m_hi_b)
-    if is_identity:
-        _AC165_CACHE = tables
-    else:
-        _AC165_VTLN_CACHE[key] = tables
-        _AC165_VTLN_CACHE.move_to_end(key)
-        while len(_AC165_VTLN_CACHE) > _AC165_VTLN_CACHE_MAX:
-            _AC165_VTLN_CACHE.popitem(last=False)
+    with _AC165_CACHE_LOCK:
+        if is_identity:
+            _AC165_CACHE = tables
+        else:
+            _AC165_VTLN_CACHE[key] = tables
+            _AC165_VTLN_CACHE.move_to_end(key)
+            while len(_AC165_VTLN_CACHE) > _AC165_VTLN_CACHE_MAX:
+                _AC165_VTLN_CACHE.popitem(last=False)
     return tables
 
 
@@ -1269,6 +1270,69 @@ def find_vocoder_nsf_sidecar(voc_path: Optional[Path]) -> Optional[Path]:
 _M33_SIG_CACHE: Dict[Tuple[str, int, Tuple[str, ...]], bool] = {}
 
 
+def _read_onnx_input_names_pb(path: Path) -> Optional[set[str]]:
+    """Parse ONNX protobuf GraphProto.input names without instantiating an ORT InferenceSession."""
+    from model_registry_runtime import _read_varint
+
+    raw = path.read_bytes()
+    pos, end = 0, len(raw)
+    names: set[str] = set()
+    found_graph = False
+    while pos < end:
+        tag, pos = _read_varint(raw, pos)
+        fn, wire = tag >> 3, tag & 7
+        if wire == 0:
+            _, pos = _read_varint(raw, pos)
+        elif wire == 1:
+            pos += 8
+        elif wire == 5:
+            pos += 4
+        elif wire == 2:
+            ln, pos = _read_varint(raw, pos)
+            sub_end = min(end, pos + ln)
+            if fn == 7:
+                found_graph = True
+                g_pos = pos
+                while g_pos < sub_end:
+                    gtag, g_pos = _read_varint(raw, g_pos)
+                    gfn, gwire = gtag >> 3, gtag & 7
+                    if gwire == 0:
+                        _, g_pos = _read_varint(raw, g_pos)
+                    elif gwire == 1:
+                        g_pos += 8
+                    elif gwire == 5:
+                        g_pos += 4
+                    elif gwire == 2:
+                        tln, g_pos = _read_varint(raw, g_pos)
+                        tend = min(sub_end, g_pos + tln)
+                        if gfn == 11:
+                            vpos = g_pos
+                            while vpos < tend:
+                                vtag, vpos = _read_varint(raw, vpos)
+                                vfn, vwire = vtag >> 3, vtag & 7
+                                if vwire == 0:
+                                    _, vpos = _read_varint(raw, vpos)
+                                elif vwire == 1:
+                                    vpos += 8
+                                elif vwire == 5:
+                                    vpos += 4
+                                elif vwire == 2:
+                                    sln, vpos = _read_varint(raw, vpos)
+                                    if vfn == 1:
+                                        names.add(raw[vpos : min(tend, vpos + sln)].decode("utf-8", errors="replace"))
+                                        break
+                                    vpos += sln
+                                else:
+                                    break
+                        g_pos = tend
+                    else:
+                        break
+            pos = sub_end
+        else:
+            break
+    return names if found_graph else None
+
+
 def _is_m33_onnx_path(path: Optional[Path], required_inputs: Tuple[str, ...]) -> bool:
     if path is None or not path.is_file():
         return False
@@ -1282,9 +1346,11 @@ def _is_m33_onnx_path(path: Optional[Path], required_inputs: Tuple[str, ...]) ->
         if cached is not None:
             return cached
     try:
-        sess = _get_session(path, "cpu")
-        names = {i.name for i in sess.get_inputs()}
-        ok = all(req in names for req in required_inputs)
+        names = _read_onnx_input_names_pb(path)
+        if names is None:
+            ok = False
+        else:
+            ok = all(req in names for req in required_inputs)
     except Exception:
         ok = False
     with _SESSION_LOCK:
@@ -1554,6 +1620,8 @@ def td_minphase_fir_noise_filter_np(
     pad_right = n_fft - hop - fir_len
     if pad_right < 0:
         raise ValueError(f"fir_len ({fir_len}) + hop ({hop}) exceeds n_fft ({n_fft})")
+    if len(n_f) < L:
+        n_f = np.pad(n_f, (0, L - len(n_f)), mode="constant")
     n_pad = np.pad(n_f[:L], (fir_len, pad_right), mode="constant")
     n_blk = np.lib.stride_tricks.sliding_window_view(n_pad, window_shape=n_fft)[::hop][:N_fr]
     N_spec = np.fft.rfft(n_blk, n=n_fft, axis=-1)
@@ -2828,7 +2896,7 @@ def compute_m33_organ_mask_20(symbol: str) -> np.ndarray:
     s_nfd = unicodedata.normalize("NFD", s)
     is_root = (
         (ok and (float(f32[25]) >= 0.35 or float(f32[24]) >= 0.5))
-        or any(ch in s_nfd for ch in ("ˤ", "\u0318", "\u0319", "\u0334", "ħ", "ʕ", "ʡ", "ʜ", "ʢ"))
+        or any(ch in s_nfd for ch in ("ˤ", "ˁ", "ʶ", "\u0318", "\u0319", "\u0334", "ħ", "ʕ", "ʡ", "ʜ", "ʢ"))
     )
     if is_root:
         w20[17] = 0.90
@@ -2894,6 +2962,9 @@ _M33_LOOKUP_ALIASES_RAW: Dict[str, str] = {
     "ɹ̠̹": "ɹ̠ꟹ", "ɹ̠̹̊": "ɹ̠̊ꟹ", "ɹ̠ʷ": "ɹ̠ꟹ", "ɹ̠̊ʷ": "ɹ̠̊ꟹ",
     "ʃ̹": "ʃꟹ", "ʒ̹": "ʒꟹ", "tʃ̹": "tʃꟹ", "tʃʰ̹": "tʃꟹʰ", "tʃ̹ʰ": "tʃꟹʰ", "tʃʰꟹ": "tʃꟹʰ", "dʒ̹": "dʒꟹ",
     "tʃʰ̺": "tʃ̺ʰ",
+    "ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ",
+    "ȶɕ": "tɕ", "ȶɕʰ": "tɕʰ", "ȡʑ": "dʑ",
+    "ᴇ": "e̞",
 }
 _M33_LOOKUP_ALIASES: Dict[str, str] = {
     _unicodedata.normalize("NFC", k): _unicodedata.normalize("NFC", v)
@@ -2982,10 +3053,16 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[17] -= 0.45
         out[18] -= 0.18
         out[19] += 0.12
-    if _active("ˤ"):  # pharyngealized (ˤ)
+    if _active("ˤ") or _active("ˁ"):  # pharyngealized (ˤ / ˁ)
         out[17] -= 0.65
         out[18] -= 0.25
         out[19] += 0.18
+    if _active("ʶ") and not (_active("ˤ") or _active("ˁ")):  # uvularized / retracted tongue root (ʶ)
+        out[17] -= 0.40
+        out[18] -= 0.14
+        out[19] += 0.10
+    if _active("ᵚ"):  # high-back unrounded offglide / light velarization (ᵚ)
+        out[17] -= 0.18
     if _active("\u0334"):  # velarized/pharyngealized (̴)
         out[17] -= 0.35
         out[18] -= 0.10
@@ -3014,6 +3091,13 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[28] = min(float(out[28]), -0.04)
         out[30] = max(float(out[30]), 0.52)
         out[31] = 0.03
+    if _active("ˀ") and not _active("\u0330") and not bool(base_info.get("is_glottal_stop")):  # pre/post-glottalized (ˀ)
+        out[21] = min(float(out[21]), 0.015)
+        out[22] = min(float(out[22]), 0.015)
+        out[23] = min(float(out[23]), 0.006)
+        out[24] = max(float(out[24]), 1.50)
+        out[27] = max(float(out[27]), 0.25)
+        out[28] = max(float(out[28]), 0.28)
     if _active("\u0330"):  # creaky (̰): use calibrated V5-Hybrid-TD-FIR creaky voice source (matching VoiceMixer `creaky`)
         out[20:33] = _CALIBRATED_CREAKY_SOURCE13
     if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊): wide open glottis aligned with VoiceMixer `voiceless`
@@ -3056,7 +3140,13 @@ def lookup_canonical_m33_pose_norm(
 
     from onnx_inference import ensure_pure_numpy_imports
     ensure_pure_numpy_imports()
-    from kf_ipa_synth.phonetics import ipa_to_phon_features_32, resolve_voicing_counterpart, strip_ipa_diacritics
+    from kf_ipa_synth.phonetics import (
+        _IPA_DIACRITIC_RE,
+        _canonicalize_ipa_input,
+        ipa_to_phon_features_32,
+        resolve_voicing_counterpart,
+        strip_ipa_diacritics,
+    )
 
     s_raw = resolve_voicing_counterpart((symbol or "").strip())
     if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
@@ -3123,10 +3213,16 @@ def lookup_canonical_m33_pose_norm(
         sims = bank["feats_unit"] @ (q / qn)
         best_sym = bank["syms"][int(np.argmax(sims))]
         best_pose = poses[best_sym].copy()
-        if best_sym != s_clean and strip_ipa_diacritics(s_clean) != s_clean and strip_ipa_diacritics(best_sym) == best_sym:
-            phys33 = denormalize_m33(best_pose)
-            phys33 = apply_diacritics_to_phys33(phys33, s_clean)
-            return normalize_m33(phys33)
+        if best_sym != s_clean and strip_ipa_diacritics(s_clean) != s_clean:
+            best_diacs = set(_IPA_DIACRITIC_RE.findall(_canonicalize_ipa_input(best_sym)))
+            missing_diacs = [
+                ch for ch in _IPA_DIACRITIC_RE.findall(_canonicalize_ipa_input(s_clean))
+                if ch not in best_diacs
+            ]
+            if missing_diacs:
+                phys33 = denormalize_m33(best_pose)
+                phys33 = apply_diacritics_to_phys33(phys33, strip_ipa_diacritics(s_clean) + "".join(missing_diacs))
+                return normalize_m33(phys33)
         return best_pose
     return bank["sil_pose"].copy()
 
@@ -3228,7 +3324,7 @@ def _ensure_g2019_speaker_local() -> Path:
     if existing.is_file():
         shutil.copyfile(existing, dst_spk)
         return dst_spk
-    src_spk = REPO_ROOT / "engine" / "vtl_native" / "resources" / "JD2.speaker"
+    src_spk = REPO_ROOT / "engine" / "vtl_native" / "native" / "JD2.speaker"
     tree = ET.parse(src_spk)
     root = tree.getroot()
     for gm in root.findall(".//glottis_model"):
@@ -3300,7 +3396,16 @@ def synthesize_vtl_m33_physical(
     m33_200 = np.empty((n200, 33), dtype=np.float64)
     for col in range(33):
         m33_200[:, col] = np.interp(t200, t50, arr50[:, col])
-    f0_200 = np.clip(np.interp(t200, t50, f0_50), F0_NATIVE_MIN, F0_NATIVE_MAX)
+    if not np.all(np.isfinite(f0_50)):
+        raise ValueError("f0_50hz contains non-finite values")
+    voiced_f0 = f0_50[f0_50 > 1.0]
+    if voiced_f0.size > 0:
+        bad_mask = (voiced_f0 < F0_NATIVE_MIN) | (voiced_f0 > F0_NATIVE_MAX)
+        if np.any(bad_mask):
+            bad_val = float(voiced_f0[bad_mask][0])
+            raise ValueError(f"VTL M33 F0 ({bad_val:.1f} Hz) out of native range [{F0_NATIVE_MIN}, {F0_NATIVE_MAX}] Hz")
+    f0_safe = np.where(f0_50 > 1.0, f0_50, 125.0)
+    f0_200 = np.interp(t200, t50, f0_safe)
 
     with _NATIVE_M33_LOCK:
         lib = _get_native_m33_lib()

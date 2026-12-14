@@ -25,7 +25,7 @@ import BrowserModelStatusBanner from '@/components/common/BrowserModelStatusBann
 import TooltipHost from '@/components/common/TooltipHost.vue';
 import { browserModelStatusSummary } from '@/data/browser-model-activity';
 import { cancelUpdateCheck, checkForAppUpdate, closeUpdateModal, updateModalOpen } from '@/data/app-update';
-import { cancelAnnouncementCheck, checkForAppAnnouncements } from '@/data/app-announcements';
+import { announcementModalOpen, cancelAnnouncementCheck, checkForAppAnnouncements, closeAnnouncementModal } from '@/data/app-announcements';
 import { startupBootCompleted } from '@/data/startup-splash';
 import { useOnboardingStore } from '@/stores/onboarding';
 import AiDrawer from '@/components/ai/AiDrawer.vue';
@@ -199,6 +199,14 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
 
   // Escape -> Close top-most modals / overlays cleanly (ordered by z-index)
   if (e.key === 'Escape') {
+    if (staticWebNoticeOpen.value) {
+      window.dispatchEvent(new Event('vocalcut:request-close-web-notice'));
+      return;
+    }
+    if (announcementModalOpen.value) {
+      closeAnnouncementModal();
+      return;
+    }
     if (updateModalOpen.value) {
       closeUpdateModal();
       return;
@@ -245,7 +253,9 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     || store.activeModuleGuide.value
     || store.referencesModalOpen.value
     || store.styleLabOpen.value
-    || updateModalOpen.value,
+    || updateModalOpen.value
+    || announcementModalOpen.value
+    || staticWebNoticeOpen.value,
   );
   if (!modalBlockingUndo && mod && !e.altKey && (!isEditingTarget(e.target) || (
     e.target instanceof HTMLInputElement && ['range', 'checkbox', 'radio'].includes(e.target.type)
@@ -269,24 +279,47 @@ function onGlobalKeyDown(e: KeyboardEvent): void {
     cardStudioOpen.value
     || store.activeOverlay.value !== 'none'
     || store.exportModalWorkspace.value
+    || store.referencesModalOpen.value
+    || store.activeModuleGuide.value
+    || store.styleLabOpen.value
+    || updateModalOpen.value
+    || announcementModalOpen.value
+    || staticWebNoticeOpen.value
+    || onboarding.isActive.value
     || store.activeWorkspace.value === 'studio'
   ) return;
-  if (
-    store.activeWorkspace.value === 'research' &&
-    store.researchTab.value === 'main' &&
-    (key === 'p' || (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)))
-  ) {
-    e.preventDefault();
-    window.dispatchEvent(new Event('vocalcut:annotation-play'));
-    return;
+  const isPlayKey = key === 'p' || (e.code === 'Space' && !(e.target instanceof HTMLButtonElement));
+  if (store.activeWorkspace.value === 'research' && isPlayKey) {
+    if (store.researchTab.value === 'main') {
+      e.preventDefault();
+      window.dispatchEvent(new Event('vocalcut:annotation-play'));
+      return;
+    }
+    if (store.researchTab.value === 'm27') {
+      e.preventDefault();
+      window.dispatchEvent(new Event('vocalcut:m27-play'));
+      return;
+    }
+    if (store.researchTab.value === 'mixer') {
+      e.preventDefault();
+      window.dispatchEvent(new Event('vocalcut:mixer-play'));
+      return;
+    }
+    if (store.researchTab.value === 'continuum') {
+      e.preventDefault();
+      window.dispatchEvent(new Event('vocalcut:continuum-play'));
+      return;
+    }
+    if (store.researchTab.value === 'ipa' || store.researchTab.value === 'dialect') {
+      return;
+    }
   }
   if (
-    store.activeWorkspace.value === 'research' &&
-    store.researchTab.value === 'm27' &&
-    (key === 'p' || (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)))
+    store.activeWorkspace.value === 'explore' &&
+    isPlayKey
   ) {
     e.preventDefault();
-    window.dispatchEvent(new Event('vocalcut:m27-play'));
+    window.dispatchEvent(new Event('vocalcut:explore-play'));
     return;
   }
   if (e.code === 'Space' && !(e.target instanceof HTMLButtonElement)) {
@@ -599,8 +632,8 @@ watch(
 .ai-drawer-scrim {
   position: absolute;
   inset: 0;
-  z-index: 28;
-  background: rgba(8, 12, 22, 0.22);
+  z-index: var(--z-drawer);
+  background: var(--overlay);
   backdrop-filter: blur(1.5px);
 }
 
@@ -617,7 +650,7 @@ watch(
   bottom: 6px;
   width: 348px;
   max-width: calc(100% - 16px);
-  z-index: 32;
+  z-index: var(--z-drawer);
   border: var(--border-w, 1px) solid var(--panel-border);
   border-radius: var(--r-panel);
   background: var(--popover-bg);

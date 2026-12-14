@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { onBeforeUnmount, ref } from 'vue';
-import { editionCorpusBoundary, editionDisplayLabel, editionIsolationNote, exploreLabel } from '@vocalcut/edition';
+import { editionCorpusBoundary, editionDisplayLabel, editionIsolationNote } from '@vocalcut/edition';
 import {
   APP_BRAND_NAME,
   APP_BRAND_TAGLINE,
@@ -44,17 +44,17 @@ const CAPABILITY_CLUSTERS = [
     title: '发音与重建',
     modules: [
       { name: '国际音标表 Plus', desc: '655 项 IPA / extIPA / VoQS 符号，含 308 项参考录音库索引（276 份实录音频与 267 份人工精修 TextGrid）、个人实录评估与可派生构型方案。' },
-      { name: '语音合成', desc: '中英日文本与 [ipa] / TextGrid 编译，支持 32 维严式 IPA 协同构音、任意无标调 [IPA] 韵律预测与参考音色中位基频自动匹配，联调 3 阶 qTA 基频、VoQS 发声锚点、65 截面面积与传递函数图谱。' },
-      { name: '声道动态重建', desc: '端侧 50 Hz 33 维（M33）联合反演与双语强制对齐，同步矢状面、喉镜与声带冠状面三视图，支持摄像头 MediaPipe 三维透视人头-声道联合重建与 SenseVoice-Small (ONNX) 离线转写。' },
+      { name: '语音合成', desc: '中/英/日/韩/粤、二十套古汉语拟音、多地方言与 [ipa] / TextGrid 编译，支持 32 维严式 IPA 协同构音、8 语种含无标调 [IPA] 韵律预测与参考音色中位基频自动匹配，联调 3 阶 qTA 基频、VoQS 发声锚点、65 截面面积与传递函数图谱。' },
+      { name: '声道动态重建', desc: '端侧 50 Hz 33 维（M33）联合反演与 252 音标集严式 IPA 强制对齐，同步矢状面、喉镜与声带冠状面三视图，支持摄像头 MediaPipe 三维透视人头-声道联合重建与 SenseVoice-Small (ONNX) 离线转写。' },
     ],
   },
   {
     code: 'CLUSTER 02',
     title: '调控与实验',
     modules: [
-      { name: '发声调音台', desc: '基于 20–1200 Hz 宽域声门—声道—声纹解耦表征，支持单人时变发声态曲线调制与双人多器官属性迁移。' },
-      { name: '声道连续统', desc: '支持单轴/双轴（默认 20 格）阻塞音闭塞保护生理连续统矩阵制作，并内置 550–800 Hz 持续元音高音移调试听。' },
-      { name: '发音词典管理', desc: '维护高于内置词典优先级的个人词条、4 套汉语注音标准、手绘五度方言调型及三类非递归连读变调规则。' },
+      { name: '发声调音台', desc: '基于 20–1200 Hz 训练（运行时宽域扩展至 3200 Hz，并保留 < 80 Hz 极低嘎裂说话人音色）声门—声道—声纹解耦表征，支持单人时变发声态曲线调制与双人多器官属性迁移。' },
+      { name: '声道连续统', desc: '支持 1D（2–51 步）与 2D（最高 16×8 格）阻塞音闭塞保护生理连续统矩阵制作，并内置 550–800 Hz 持续元音高音移调试听。' },
+      { name: '发音词典管理', desc: '维护高于内置词典优先级的个人词条、9 套内置多语、20 套古汉语拟音（含 Nulll PBOC）、20 套内置方言与对比库、本机只读挂载《汉字音典》(MCPDict) 并一键固定，以及手绘五度调型与三类非递归连读变调规则。' },
     ],
   },
   {
@@ -63,7 +63,7 @@ const CAPABILITY_CLUSTERS = [
     modules: [
       { name: '声乐编曲台', desc: '通用键盘简谱、强弱力度声门下压映射、钢琴卷帘微调、辅音抢拍（韵核精准踩拍）、数字波导伴奏与改音高保留咬字演唱。' },
       { name: '非线性剪辑', desc: 'V0–V3 多子轨画面图层与 A1–A12 人声 / A3 伴奏混音轨同轴编辑，支持逐字高亮双行字幕（汉字 + IPA）与成片视频导出。' },
-      { name: '发音卡工坊', desc: '响应式自由分栏拖拽排版声学图表，浏览器本地生成高清 PNG 或调用代理导出 MP4/GIF 动卡。' },
+      { name: '发音卡工坊', desc: '响应式自由分栏拖拽排版声学图表，浏览器本地生成高清 PNG / GIF / MP4 或调用代理导出 MP4/GIF 动卡。' },
     ],
   },
 ] as const;
@@ -79,7 +79,7 @@ const ARCHITECTURE_PACKAGES = [
     pkg: 'packages/g2p-ts/',
     role: '多语文本转 IPA 与简谱解析包',
     detail:
-      '封装 4 套汉语注音标准（含 UntPhesoca 宽/严式）、CMUdict 英语词典、日语假名/汉字/罗马字、开源粤语词典（Rime Cantonese + Unihan）、西班牙语正字法音系规则与通用键盘简谱解析，完全脱离前端框架耦合。',
+      '封装 10 套汉语注音标准（含 UntPhesoca 宽/严式）、CMUdict 英语词典、日语假名/汉字/罗马字、韩语 MFA 严式、开源粤语词典（Rime Cantonese + Unihan）、20 套古汉语拟音与 20 套方言分片、西班牙语正字法音系规则与通用键盘简谱解析，完全脱离前端框架耦合。',
   },
   {
     pkg: 'packages/vocal-tract-view/',
@@ -136,11 +136,10 @@ const LICENSE_LAYERS = [
   { scope: '主工程与独立核心包', license: 'GPL-3.0-or-later', detail: '含前端工作台、Node 代理、core-ts / g2p-ts / vocal-tract-view 与 VTL 2.4 桥接代码' },
   { scope: '专用音标与界面字体', license: 'SIL OFL 1.1', detail: 'PTBIPAPlus、Doulos SIL、Noto Sans/Serif SC、Inter、Lora 与 JetBrains Mono 随 public/fonts/ 同原许可文本分发' },
   {
-    scope: exploreLabel ? '前端渲染与多语词典' : '前端渲染、推理与词典',
+    scope: '前端渲染、推理与词典',
     license: 'MIT / Apache-2.0 / BSD / CC BY 4.0 / Unicode',
-    detail: exploreLabel
-      ? 'Three.js / KaTeX / SwiftF0 (MIT)，DPDFNet / MediaPipe / SenseVoice (Apache-2.0)，CMUdict / NAIST-JDIC (BSD)，Rime Cantonese (CC BY 4.0)，Unicode Unihan (Unicode-3.0)'
-      : 'Three.js / SwiftF0 (MIT)，DPDFNet / MediaPipe / SenseVoice (Apache-2.0)，CMUdict / NAIST-JDIC (BSD)，Rime Cantonese (CC BY 4.0)，Unicode Unihan (Unicode-3.0)',
+    detail:
+      'Three.js / KaTeX / SwiftF0 (MIT)，PDF.js / DPDFNet / MediaPipe / SenseVoice (Apache-2.0)，CMUdict / NAIST-JDIC (BSD)，Rime Cantonese (CC BY 4.0)，Unicode Unihan (Unicode-3.0)',
   },
   { scope: '语料与版本素材边界', license: '原语料协议 / 版本授权', detail: editionCorpusBoundary },
 ] as const;
@@ -453,7 +452,7 @@ onBeforeUnmount(() => {
               <div class="editorial-card about-pillar-card">
                 <strong>量纲守卫、离线计算与凭据边界</strong>
                 <p class="muted about-p">
-                  所有物理控制边界（正基频 F0 > 0 Hz，其中 VTL 2.4 物理声门保留 40–600 Hz 参数边界，神经声码器通道支持 20–1200 Hz 宽域基频；声门下压 0–1600 Pa；17/20 维声道；8/13 维声门与塞音闭塞刚性下限）一律遵循越界即拒绝原则，返回合法范围提示而不做静默截断。
+                  所有物理控制边界（正基频 F0 > 0 Hz，其中 VTL 2.4 物理声门保留 40–600 Hz 参数边界，神经声码器训练覆盖 20–1200 Hz，运行时宽域扩展最高支持至 3200 Hz 并在 &lt; 80 Hz 极低嘎裂区保持说话人音色；声门下压 0–1600 Pa；17/20 维声道；8/13 维声门与塞音闭塞刚性下限）一律遵循越界即拒绝原则，返回合法范围提示而不做静默截断。
                 </p>
                 <p class="muted about-p">
                   物理求解、声道反演、转写对齐与降噪均在用户本机执行，不向外部上传用户录音；在右上角 AI 助手抽屉的模型连接设置中可选填第三方大模型或语音识别 API Key，仅驻留于当前会话内存，不写入代码、工程文件或磁盘日志。

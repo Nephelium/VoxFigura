@@ -130,10 +130,6 @@ class ValidationAndSafetyTest(unittest.TestCase):
         self.assertFalse(bad_ctrl_hold["ok"])
         self.assertEqual(bad_ctrl_hold["error"]["code"], "out_of_range")
 
-        bad_anim = bridge.extract_anim_from_pa({"m27_50hz_pa": [make_valid_m27_row()], "fps": 120})
-        self.assertFalse(bad_anim["ok"])
-        self.assertEqual(bad_anim["error"]["code"], "out_of_range")
-
         bad_resynth = bridge.resynthesize({"m27_50hz_pa": [make_valid_m27_row()], "tube_hz": 75, "synth_mode": "vtl"})
         self.assertFalse(bad_resynth["ok"])
         self.assertEqual(bad_resynth["error"]["field"], "tube_hz")
@@ -176,28 +172,11 @@ class ValidationAndSafetyTest(unittest.TestCase):
         restored = kf_denorm(normed)
         np.testing.assert_allclose(restored[:, 17], rows[:, 17], rtol=1e-4, atol=1e-3)
 
-        # Also verify tt3.m27_contract and m27_voice_morph.morpher in an isolated subprocess
-        # so torch is never imported into the main pure-ONNX unittest process.
-        from pathlib import Path
-        engine_dir = str(Path(__file__).resolve().parents[1])
-        script = (
-            "import sys, numpy as np\n"
-            f"sys.path.insert(0, {engine_dir!r})\n"
-            "from m27_bridge import M27Bridge\n"
-            "M27Bridge()._ensure_tt3_imports()\n"
-            "from tt3.m27_contract import normalize_m27, denormalize_m27\n"
-            "from m27_voice_morph.morpher import normalize_m27_phys, denormalize_m27_norm\n"
-            "base = np.array([0.5,-4.75,-0.1,-2.0,0.0,0.55,0.5,-0.1,0.0,-0.5,3.5,0.0,1.0,0.5,0.2,0.2,0.0,160.0,8000.0,0.04,0.04,0.02,1.2,0.8,0.45,15.0,5.0], dtype=np.float32)\n"
-            "f0s = np.array([18.0, 20.0, 40.0, 160.0, 600.0, 1200.0, 1600.0], dtype=np.float32)\n"
-            "rows = np.tile(base, (len(f0s), 1)); rows[:, 17] = f0s\n"
-            "for nf, df in ((normalize_m27, denormalize_m27), (normalize_m27_phys, denormalize_m27_norm)):\n"
-            "    n = nf(rows)\n"
-            "    assert float(n[0, 17]) < -1.0 and float(n[-1, 17]) > 1.0\n"
-            "    r = df(n)\n"
-            "    np.testing.assert_allclose(r[:, 17], f0s, rtol=1e-4, atol=1e-3)\n"
-        )
-        proc = subprocess.run([sys.executable, "-B", "-c", script], capture_output=True, text=True, check=False)
-        self.assertEqual(proc.returncode, 0, proc.stderr)
+        from m33_onnx_runtime import REST_M33_PHYS, m33_phys_to_m27_dpa
+
+        m33_rows = np.tile(REST_M33_PHYS, (len(test_f0s), 1))
+        m27 = m33_phys_to_m27_dpa(m33_rows, np.asarray(test_f0s, dtype=np.float32))
+        np.testing.assert_allclose(m27[:, 17], test_f0s, rtol=1e-5, atol=1e-4)
 
     def test_server_cors_regex_and_body_cap_constants(self) -> None:
         self.assertEqual(MAX_BODY_BYTES, 64 * 1024 * 1024)

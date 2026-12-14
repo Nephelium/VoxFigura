@@ -111,6 +111,7 @@ let stageAudio: HTMLAudioElement | null = null;
 let stageAudioUrl: string | null = null;
 
 const STAGE_LOOK_CHIPS: ReadonlyArray<[StageLookId, string]> = [
+  ['figura', '声形海报'],
   ['default', '青灰'],
   ['midnight', '午夜'],
   ['aurora', '极光'],

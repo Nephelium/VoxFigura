@@ -4,6 +4,7 @@ import { handleRepoRead, handleRepoSearch } from './repo-knowledge.mjs';
 import { canReuseLocalZhihu, readLocalZhihu } from './zhihu-cli.mjs';
 import { getOAuthToken, handleZhihuOAuthRequest } from './zhihu-oauth.mjs';
 import {
+  peekHostedQuota,
   readHostedZhihuLimits,
   reserveHostedQuota,
   resolveClientIp,
@@ -199,7 +200,10 @@ async function handleZhihuSearch(req, res, urlObj, opts = {}) {
     if (!isByok) {
       const cached = cacheGet(cacheKey);
       if (cached) {
-        const quota = reservation ? reservation.commit() : null;
+        reservation?.release();
+        const quota = reservation
+          ? peekHostedQuota('zhihu_search', resolveClientIp(req, opts), readHostedZhihuLimits().searchDailyLimit)
+          : null;
         return sendJson(res, 200, {
           ...applyZhihuAuthorDefaults(cached, preferences),
           cached: true,
@@ -293,6 +297,7 @@ async function handleZhihuRandom(req, res, opts = {}) {
       if (signal.aborted || res.destroyed) return;
       const cacheKey = `search:${secret ? 'server' : 'cli'}:${kw}:10`;
       let result = !isByok ? cacheGet(cacheKey) : null;
+      const fromCache = Boolean(result);
       if (!result) {
         const apiPath = `/api/v1/content/zhihu_search?Query=${encodeURIComponent(kw)}&Count=10`;
         result = secret
@@ -308,7 +313,15 @@ async function handleZhihuRandom(req, res, opts = {}) {
         const items = ranked.items.filter(item => !hasBlockedKeyword(zhihuSearchText(item.Title), blocked) &&
           !hasBlockedKeyword(zhihuSearchText(item.ContentText ?? item.Summary), blocked));
         if (items.length) {
-          const quota = reservation ? reservation.commit() : null;
+          let quota = null;
+          if (reservation) {
+            if (fromCache) {
+              reservation.release();
+              quota = peekHostedQuota('zhihu_search', resolveClientIp(req, opts), readHostedZhihuLimits().searchDailyLimit);
+            } else {
+              quota = reservation.commit();
+            }
+          }
           return sendJson(res, 200, {
             ...ranked,
             items,
@@ -351,7 +364,15 @@ async function handleZhihuHot(req, res, opts = {}) {
     if (signal.aborted || res.destroyed) return;
     if (!result.ok) return sendJson(res, 200, result);
     if (!isByok && !existing) cacheSet(key, result, 5 * 60 * 1000);
-    const quota = reservation ? reservation.commit() : null;
+    let quota = null;
+    if (reservation) {
+      if (existing) {
+        reservation.release();
+        quota = peekHostedQuota('zhihu_search', resolveClientIp(req, opts), readHostedZhihuLimits().searchDailyLimit);
+      } else {
+        quota = reservation.commit();
+      }
+    }
     const hits = result.data?.Data?.Items;
     const items = Array.isArray(hits) ? hits.map(item => ({
       Title: item.Title, Url: item.Url, Summary: item.Summary,
@@ -390,7 +411,20 @@ async function handleZhihuRecommendations(req, res, urlObj) {
 
 async function handleZhihuAnswers(req, res, urlObj, opts = {}) {
   const questionUrl = (urlObj.searchParams.get('questionUrl') || '').trim();
-  const offset = Math.max(0, Number(urlObj.searchParams.get('offset') || 0));
+  const rawOffsetParam = urlObj.searchParams.get('offset');
+  const offset = rawOffsetParam === null || rawOffsetParam === '' ? 0 : Number(rawOffsetParam);
+  if (Number.isFinite(offset) && offset < 0) {
+    return sendJson(res, 400, {
+      ok: false,
+      error: {
+        code: 'out_of_range',
+        field: 'offset',
+        value: offset,
+        allowed: { min: 0, max: Number.MAX_SAFE_INTEGER, unit: 'items' },
+        hint: '分页偏移 offset 不能小于 0',
+      },
+    });
+  }
   if (questionUrl.length > 512
       || !/^https:\/\/(?:www\.)?zhihu\.com\/question\/\d+\/?(?:\?[^#]*)?(?:#.*)?$/.test(questionUrl)
       || !Number.isSafeInteger(offset)) {
@@ -416,7 +450,10 @@ async function handleZhihuAnswers(req, res, urlObj, opts = {}) {
     if (!isByok) {
       const cached = cacheGet(cacheKey);
       if (cached) {
-        const quota = reservation ? reservation.commit() : null;
+        reservation?.release();
+        const quota = reservation
+          ? peekHostedQuota('zhihu_search', resolveClientIp(req, opts), readHostedZhihuLimits().searchDailyLimit)
+          : null;
         return sendJson(res, 200, {
           ...applyZhihuAuthorDefaults(cached, preferences),
           cached: true,
@@ -465,6 +502,10 @@ async function handleZhidaChat(req, res, opts = {}) {
   try {
     messages = JSON.parse((await readBody(req, 256 * 1024)).toString('utf8'))?.messages;
   } catch (err) {
+    if (err instanceof BodyTooLargeError) {
+      res.setHeader('Connection', 'close');
+      return sendJson(res, 413, { hint: '直答请求过大或读取中断。' });
+    }
     return err instanceof SyntaxError
       ? sendJson(res, 400, { hint: '直答请求须为 JSON。' })
       : sendJson(res, 413, { hint: '直答请求过大或读取中断。' });

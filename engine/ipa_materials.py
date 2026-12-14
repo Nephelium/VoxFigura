@@ -265,16 +265,24 @@ def _animation_pose(frames, frame_times, t):
     if i == 0 or i >= len(frames):
         return dict(frames[0 if i == 0 else -1])
     a, b = frames[i - 1], frames[i]
-    weight = (t - frame_times[i - 1]) / (frame_times[i] - frame_times[i - 1])
+    dt = frame_times[i] - frame_times[i - 1]
+    if dt <= 0.0:
+        return dict(a)
+    weight = (t - frame_times[i - 1]) / dt
     pose = dict(a if weight < .5 else b)
     for field, first in a.items():
         second = b.get(field)
         if field in ('t', 'voiced', 'frib'):
             continue
-        if isinstance(first, (float, int)) and isinstance(second, (float, int)):
+        if isinstance(first, (float, int)) and not isinstance(first, bool) and isinstance(second, (float, int)) and not isinstance(second, bool):
             pose[field] = round(first + (second - first) * weight, 7)
         elif isinstance(first, list) and isinstance(second, list) and len(first) == len(second):
-            pose[field] = [round(x + (y - x) * weight, 7) for x, y in zip(first, second)]
+            pose[field] = [
+                round(x + (y - x) * weight, 7)
+                if (isinstance(x, (float, int)) and not isinstance(x, bool) and isinstance(y, (float, int)) and not isinstance(y, bool))
+                else x
+                for x, y in zip(first, second)
+            ]
     return pose
 
 

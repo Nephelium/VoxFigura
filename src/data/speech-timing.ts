@@ -10,7 +10,54 @@ import {
 import { nasalPoseIpa, phoneTraits, splitDiphthongParts } from './ipa-segments';
 
 export const speechDurationScale = { slow: 1.7, medium: 1, fast: 0.58 } as const;
-export type SpeechRate = keyof typeof speechDurationScale;
+export type SpeechRatePreset = keyof typeof speechDurationScale;
+export type SpeechRate = SpeechRatePreset | number;
+
+export const SPEECH_RATE_MIN = 0.2;
+export const SPEECH_RATE_MAX = 3.0;
+export const SPEECH_RATE_STEP = 0.1;
+export const DEFAULT_SPEECH_RATE_MULTIPLIER = 1.0;
+
+/** Ordered speech rate multipliers from 0.2× to 3.0× in 0.1× increments. */
+export const SPEECH_RATE_MULTIPLIERS: readonly number[] = Array.from(
+  { length: Math.round((SPEECH_RATE_MAX - SPEECH_RATE_MIN) / SPEECH_RATE_STEP) + 1 },
+  (_, idx) => Number((SPEECH_RATE_MIN + idx * SPEECH_RATE_STEP).toFixed(1)),
+);
+
+const LEGACY_PRESET_MULTIPLIERS: Record<SpeechRatePreset, number> = {
+  slow: 0.6,
+  medium: 1.0,
+  fast: 1.7,
+};
+
+/** Convert a multiplier (`0.2..3.0`) or legacy preset into the timeline duration scale (`1 / rate`). */
+export function speechRateToDurationScale(rate?: SpeechRate): number {
+  if (typeof rate === 'number') {
+    return Number.isFinite(rate) && rate > 0 ? 1 / rate : 1;
+  }
+  if (typeof rate === 'string' && Object.hasOwn(speechDurationScale, rate)) {
+    return speechDurationScale[rate];
+  }
+  return 1;
+}
+
+/** Normalize a stored rate preset or number onto the quantized `0.2..3.0` (0.1 step) multiplier grid. */
+export function normalizeSpeechRateMultiplier(rate?: SpeechRate): number {
+  if (typeof rate === 'number' && Number.isFinite(rate) && rate > 0) {
+    const snapped = Math.round(rate / SPEECH_RATE_STEP) * SPEECH_RATE_STEP;
+    const clamped = Math.min(SPEECH_RATE_MAX, Math.max(SPEECH_RATE_MIN, snapped));
+    return Number(clamped.toFixed(1));
+  }
+  if (typeof rate === 'string' && Object.hasOwn(LEGACY_PRESET_MULTIPLIERS, rate)) {
+    return LEGACY_PRESET_MULTIPLIERS[rate];
+  }
+  return DEFAULT_SPEECH_RATE_MULTIPLIER;
+}
+
+/** Format a numeric speech rate multiplier for dropdown labels and toast feedback. */
+export function formatSpeechRateLabel(rate: number): string {
+  return `语速 · ${rate.toFixed(1)}×`;
+}
 
 export interface PiecewiseTimePoint {
   orig: number;
@@ -135,7 +182,7 @@ export function rescaleClipForSpeechRate(
     syl.end_smp = newSylEnd;
 
     const origSylDur = Math.max(1, origSylEnd - origSylStart);
-    const actualSylScale = Math.max(0.1, (newSylEnd - newSylStart) / origSylDur);
+    const actualSylScale = Math.max(0.05, (newSylEnd - newSylStart) / origSylDur);
     for (const target of syl.targets) {
       const mappedStart = Math.round(mapPiecewiseTime(warp, target.start_smp));
       const mappedEnd = Math.round(mapPiecewiseTime(warp, target.end_smp));
@@ -332,4 +379,89 @@ export function segmentVoicingStartSmp(phone: SegmentAnchor): number | undefined
 export function isSegmentVoicedAt(phone: SegmentAnchor, sample: number): boolean {
   const start = segmentVoicingStartSmp(phone);
   return start === undefined ? phone.voiced : sample >= start;
+}
+
+export interface SyllableToneAnchors {
+  voicedStartSmp: number;
+}
+
+/**
+ * Locate the voicing onset within a syllable's segments so qTA tone spans
+ * mark voiceless onset pre-spans unvoiced and align contours cleanly to voicing onset.
+ */
+export function resolveSyllableToneAnchors(
+  segments: ReadonlyArray<SegmentAnchor>,
+  sylStartSmp: number,
+  endSmp: number,
+): SyllableToneAnchors {
+  if (!segments.length) return { voicedStartSmp: sylStartSmp };
+
+  let voicedStartSmp = endSmp;
+  for (const seg of segments) {
+    const start = segmentVoicingStartSmp(seg);
+    if (start !== undefined) {
+      if (start < seg.end_smp) {
+        voicedStartSmp = Math.max(sylStartSmp, start);
+        break;
+      }
+      continue;
+    }
+    if (seg.voiced) {
+      voicedStartSmp = Math.max(sylStartSmp, seg.start_smp);
+      break;
+    }
+  }
+  if (voicedStartSmp >= endSmp) {
+    voicedStartSmp = sylStartSmp;
+  }
+
+  return { voicedStartSmp };
+}
+
+export interface PhraseDeclinationItem {
+  gapAfterMs?: number;
+  phraseEnd?: boolean;
+  pinnedByProsody?: boolean;
+}
+
+/**
+ * Compute gentle phrase-normalized F0 declination (0 down to `-maxDropSt`, negative semitones)
+ * for multi-syllable connected phrases. Resets at pauses >= 160 ms or `phraseEnd`,
+ * yields 0 for single-syllable runs and prosody-pinned/unmarked runs.
+ */
+export function computePhraseDeclinationSt(
+  items: ReadonlyArray<PhraseDeclinationItem>,
+  maxDropSt = 1.2,
+): number[] {
+  const result = new Array<number>(items.length).fill(0);
+  if (!items.length || !(maxDropSt > 0)) return result;
+
+  let runIndices: number[] = [];
+  const flushRun = () => {
+    const len = runIndices.length;
+    if (len >= 2) {
+      const phraseDrop = Math.min(maxDropSt, 0.4 * (len - 1));
+      for (let k = 0; k < len; k++) {
+        const drop = k === 0 ? 0 : -(phraseDrop * (k / (len - 1)));
+        result[runIndices[k]] = drop === 0 ? 0 : Number(drop.toFixed(3));
+      }
+    }
+    runIndices = [];
+  };
+
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (item.pinnedByProsody) {
+      flushRun();
+      result[i] = 0;
+      continue;
+    }
+    runIndices.push(i);
+    if (item.phraseEnd || (item.gapAfterMs ?? 0) >= 160) {
+      flushRun();
+    }
+  }
+  flushRun();
+
+  return result;
 }

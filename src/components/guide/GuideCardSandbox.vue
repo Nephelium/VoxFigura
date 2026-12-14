@@ -238,7 +238,7 @@ onBeforeUnmount(() => {
             type="button"
             class="gcs-slot gcs-slot-toggle"
             :class="{ 'is-empty': blankSlot3, 'is-export-hidden': blankSlot3 && exportViewMode }"
-            :style="blankSlot3 ? { borderColor: resolvedTheme.border, color: resolvedTheme.muted } : cellStyle"
+            :style="blankSlot3 ? { borderColor: exportViewMode ? 'transparent' : resolvedTheme.border, color: resolvedTheme.muted } : cellStyle"
             title="点击切换「留白空槽 / 放入模块」"
             @click="blankSlot3 = !blankSlot3"
           >

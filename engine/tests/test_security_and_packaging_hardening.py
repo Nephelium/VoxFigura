@@ -285,7 +285,8 @@ class PackagingHardeningTests(unittest.TestCase):
     def test_p02_p03_inputs_lock_pins_8_onnx_and_vendor_and_size_breakdown_sums(self) -> None:
         lock = json.loads((PORTABLE_DIR / "inputs.lock.json").read_text(encoding="utf-8"))
         self.assertEqual(set(lock["onnx_models"].keys()), portable_build.OFFICIAL_ONNX_SLOTS)
-        self.assertIn("engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json", lock.get("model_assets", {}))
+        self.assertIn("engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json", lock.get("model_assets", {}))
+        self.assertNotIn("engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json", lock.get("model_assets", {}))
         self.assertNotIn("asr_build_wheels", lock)
         self.assertIn("vendor_files", lock)
         self.assertTrue(all(not k.endswith("direct_url.json") for k in lock["vendor_files"]))

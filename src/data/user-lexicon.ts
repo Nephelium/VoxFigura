@@ -8,8 +8,10 @@
  */
 
 import { computed, ref, shallowRef } from 'vue';
-import { mappingStandards, type MappingStandard, type ReadingRow } from '@vocalcut/g2p';
+import { listHistoricalChineseCatalogEntries, mappingStandards, type MappingStandard, type ReadingRow } from '@vocalcut/g2p';
 import { normalizeJapaneseWord, normalizeKoreanWord } from '@vocalcut/g2p';
+import { cloneCustomOcRules, ensureCustomOcRuleLexicon, sanitizeCustomOcRuleProfile, type CustomOcRuleProfile } from './custom-oc-rules';
+import { idbDeleteBookEntries, idbLoadBookEntries, idbPutBookEntries, isIdbAvailable } from './user-lexicon-idb';
 import type { TractPoseExtras } from './ptb-ipa-presets';
 import {
   sanitizeF0Contour,
@@ -23,7 +25,7 @@ import {
   type SavedPressurePoint,
 } from './lexicon-prosody';
 
-export type LexiconLang = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'es' | 'ipa';
+export type LexiconLang = 'zh' | 'en' | 'ja' | 'ko' | 'yue' | 'ltc' | 'es' | 'ipa';
 
 interface LexiconScope {
   standard?: string;
@@ -46,6 +48,8 @@ export interface UserLexiconEntry extends LexiconScope {
   ipaPhones: string[];
   /** Joined IPA string (including optional tone marks) for G2P review display */
   ipaJoined: string;
+  /** Optional alternate IPA candidates for polyphonic characters/words */
+  altIpas?: string[];
   toneLevels?: string;
   note?: string;
   /** Normalized per-segment duration ratios summing to 1.0 */
@@ -67,11 +71,36 @@ export interface UserLexiconEntry extends LexiconScope {
   updatedAt: number;
 }
 
+export interface UserLexiconSourceMeta {
+  provider: 'mcpdict' | 'byod';
+  langId?: string;
+  langName?: string;
+  shortName?: string;
+  region?: string;
+  partition?: string;
+  atlasPartition?: string;
+  toneSummary?: string;
+  sourceBook?: string;
+  reference?: string;
+  pinned?: boolean;
+  userEdited?: boolean;
+  isHistorical?: boolean;
+  supersedesDictIds?: string[];
+  synthTier?: 'ipa_ready' | 'lookup_only';
+  isMicro?: boolean;
+  cleanerVersion?: number;
+}
+
 export interface UserLexiconBook {
   id: string;
   name: string;
   baseDictionaryId?: string;
   callAliases?: string[];
+  externalNotice?: string;
+  customOcRules?: CustomOcRuleProfile;
+  entryCount?: number;
+  sourceMeta?: UserLexiconSourceMeta;
+  storage?: 'local' | 'idb';
   entries: Record<string, UserLexiconEntry>;
 }
 
@@ -96,6 +125,8 @@ export interface MultiLangDictionaryPrefs {
   koDictionaryId?: string;
   /** Optional explicit Cantonese dictionary id ('' = built-in full Cantonese, `yue`, dialect id, or personal book id) */
   yueDictionaryId?: string;
+  /** Default Middle Chinese (Qieyun / Guangyun) dictionary id (`builtin:ltc-*` or a personal book id) */
+  ltcDictionaryId?: string;
   /** Optional global dialect pack id ('' = disabled, `yue`, or saved dialect id) */
   dialectPackId?: string;
   /** Active personal lexicon book id */
@@ -156,10 +187,85 @@ export function userLexiconReadingTarget(reading: LexiconReading, standard?: str
         ? normalizeKoreanWord(word) || word
         : word,
     language,
-    standard: language === 'zh' ? standard : undefined,
+    standard: (language === 'zh' || language === 'ltc' || language === 'ipa') ? standard : undefined,
     syllableIndex: sourceWord ? reading.syllableIndex : undefined,
     syllableCount: sourceWord ? reading.syllableCount : undefined,
   };
+}
+
+const IDB_OVERFLOW_JSON_CHARS = 450_000;
+const IDB_FORCE_ENTRY_THRESHOLD = 200;
+const MAX_LOADED_IDB_BOOKS = 8;
+const unhydratedIdbBookIds = new Set<string>();
+const preHydrationRemovedKeys = new Map<string, Set<string>>();
+const preHydrationDirtyBookIds = new Set<string>();
+const inFlightIdbLoads = new Map<string, Promise<boolean>>();
+const loadedIdbLruOrder: string[] = [];
+let uiSelectedLexiconBookId = '';
+export const userLexiconRevision = ref(0);
+export const userLexiconStorageError = ref<string | null>(null);
+let storageErrorHandler: ((message: string) => void) | null = null;
+
+function sanitizeSourceMeta(raw: unknown): UserLexiconSourceMeta | undefined {
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return undefined;
+  const r = raw as Record<string, unknown>;
+  const provider = r.provider === 'mcpdict' || r.provider === 'byod' ? r.provider : undefined;
+  if (!provider) return undefined;
+  const str = (k: string) => (typeof r[k] === 'string' && r[k] ? (r[k] as string).trim() : undefined);
+  const supersedes = Array.isArray(r.supersedesDictIds)
+    ? r.supersedesDictIds.filter((s): s is string => typeof s === 'string' && s.trim().length > 0)
+    : undefined;
+  return {
+    provider,
+    ...(str('langId') ? { langId: str('langId') } : {}),
+    ...(str('langName') ? { langName: str('langName') } : {}),
+    ...(str('shortName') ? { shortName: str('shortName') } : {}),
+    ...(str('region') ? { region: str('region') } : {}),
+    ...(str('partition') ? { partition: str('partition') } : {}),
+    ...(str('atlasPartition') ? { atlasPartition: str('atlasPartition') } : {}),
+    ...(str('toneSummary') ? { toneSummary: str('toneSummary') } : {}),
+    ...(str('sourceBook') ? { sourceBook: str('sourceBook') } : {}),
+    ...(str('reference') ? { reference: str('reference') } : {}),
+    ...(typeof r.pinned === 'boolean' ? { pinned: r.pinned } : {}),
+    ...(typeof r.userEdited === 'boolean' ? { userEdited: r.userEdited } : {}),
+    ...(typeof r.isHistorical === 'boolean' ? { isHistorical: r.isHistorical } : {}),
+    ...(supersedes?.length ? { supersedesDictIds: supersedes } : {}),
+    ...(r.synthTier === 'ipa_ready' || r.synthTier === 'lookup_only' ? { synthTier: r.synthTier } : {}),
+    ...(typeof r.isMicro === 'boolean' ? { isMicro: r.isMicro } : {}),
+    ...(typeof r.cleanerVersion === 'number' && Number.isFinite(r.cleanerVersion) ? { cleanerVersion: r.cleanerVersion } : {}),
+  };
+}
+
+export function userLexiconBookEntryCount(book: Pick<UserLexiconBook, 'entries' | 'entryCount' | 'storage'> | undefined): number {
+  if (!book) return 0;
+  const liveCount = Object.keys(book.entries ?? {}).length;
+  if (liveCount > 0) return liveCount;
+  if (typeof book.entryCount === 'number' && Number.isFinite(book.entryCount) && book.entryCount >= 0) {
+    return book.entryCount;
+  }
+  return 0;
+}
+
+export function setUiSelectedLexiconBookId(bookId: string): void {
+  uiSelectedLexiconBookId = bookId || '';
+}
+
+export function isUserLexiconBookLoaded(bookId: string): boolean {
+  const book = userLexiconBooks.value.find((b) => b.id === bookId);
+  if (!book) return false;
+  if (book.storage !== 'idb') return true;
+  return !unhydratedIdbBookIds.has(bookId);
+}
+
+export function setUserLexiconStorageErrorHandler(handler: ((message: string) => void) | null): void {
+  storageErrorHandler = handler;
+}
+
+function reportUserLexiconStorageError(action: string, detail?: string): void {
+  const message = detail ? `${action}：${detail}` : action;
+  userLexiconStorageError.value = message;
+  console.warn(`[user-lexicon] ${message}`);
+  storageErrorHandler?.(message);
 }
 
 function loadStoredBooks(): UserLexiconBook[] {
@@ -173,6 +279,25 @@ function loadStoredBooks(): UserLexiconBook[] {
     const parsed = JSON.parse(raw) as UserLexiconBook[];
     if (!Array.isArray(parsed) || parsed.length === 0) return fallback;
     const valid = parsed.filter((b) => b && typeof b.id === 'string' && typeof b.name === 'string' && b.entries && typeof b.entries === 'object');
+    for (const b of valid) {
+      if (b.storage === 'idb') {
+        unhydratedIdbBookIds.add(b.id);
+      }
+      if (b.sourceMeta) {
+        const cleanMeta = sanitizeSourceMeta(b.sourceMeta);
+        if (cleanMeta) b.sourceMeta = cleanMeta;
+        else delete b.sourceMeta;
+      }
+      if (typeof b.entryCount !== 'number' || !Number.isFinite(b.entryCount)) {
+        const live = Object.keys(b.entries).length;
+        if (live > 0 || b.storage !== 'idb') b.entryCount = live;
+      }
+      if (b.customOcRules) {
+        const clean = sanitizeCustomOcRuleProfile(b.customOcRules);
+        if (clean) b.customOcRules = clean;
+        else delete b.customOcRules;
+      }
+    }
     return valid.length > 0 ? valid : fallback;
   } catch {
     return fallback;
@@ -191,6 +316,7 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
     koMode: 'standard-personal',
     koDictionaryId: 'korean',
     yueDictionaryId: '',
+    ltcDictionaryId: 'builtin:ltc-unt',
     dialectPackId: '',
     activeBookId: DEFAULT_USER_BOOK_ID,
   };
@@ -217,6 +343,9 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
       koMode: parsed.koMode === 'standard-only' ? 'standard-only' : 'standard-personal',
       koDictionaryId: typeof parsed.koDictionaryId === 'string' && parsed.koDictionaryId ? parsed.koDictionaryId : 'korean',
       yueDictionaryId: typeof parsed.yueDictionaryId === 'string' ? parsed.yueDictionaryId : '',
+      ltcDictionaryId: typeof parsed.ltcDictionaryId === 'string' && parsed.ltcDictionaryId
+        ? parsed.ltcDictionaryId
+        : defaults.ltcDictionaryId,
       dialectPackId: typeof parsed.dialectPackId === 'string' ? parsed.dialectPackId : '',
       activeBookId: typeof parsed.activeBookId === 'string' && parsed.activeBookId ? parsed.activeBookId : DEFAULT_USER_BOOK_ID,
     };
@@ -228,13 +357,258 @@ function loadDictPrefs(): MultiLangDictionaryPrefs {
 export const userLexiconBooks = shallowRef<UserLexiconBook[]>(loadStoredBooks());
 export const dictionaryPrefs = ref<MultiLangDictionaryPrefs>(loadDictPrefs());
 
-function writeBooks(books: UserLexiconBook[]): boolean {
-  try {
-    if (typeof localStorage !== 'undefined') localStorage.setItem(STORAGE_LEXICON_KEY, JSON.stringify(books));
-  } catch {
-    return false;
+function touchLoadedIdbBook(bookId: string): void {
+  const idx = loadedIdbLruOrder.indexOf(bookId);
+  if (idx >= 0) loadedIdbLruOrder.splice(idx, 1);
+  loadedIdbLruOrder.push(bookId);
+}
+
+function activePinnedBookIds(): Set<string> {
+  const prefs = dictionaryPrefs.value;
+  const set = new Set<string>();
+  const add = (id?: string) => {
+    if (!id) return;
+    set.add(id.startsWith('book:') ? id.slice(5) : id);
+  };
+  add(prefs.activeBookId);
+  add(prefs.zhDictionaryId);
+  add(prefs.enDictionaryId);
+  add(prefs.jaDictionaryId);
+  add(prefs.koDictionaryId);
+  add(prefs.yueDictionaryId);
+  add(prefs.ltcDictionaryId);
+  add(prefs.dialectPackId);
+  if (uiSelectedLexiconBookId) set.add(uiSelectedLexiconBookId);
+  return set;
+}
+
+function evictOverflowIdbBooks(books: UserLexiconBook[]): UserLexiconBook[] {
+  const pinned = activePinnedBookIds();
+  let loadedIdbCount = books.filter(
+    (b) => b.storage === 'idb' && !unhydratedIdbBookIds.has(b.id),
+  ).length;
+  if (loadedIdbCount <= MAX_LOADED_IDB_BOOKS) return books;
+
+  const toEvict = new Set<string>();
+  for (let i = 0; i < loadedIdbLruOrder.length && loadedIdbCount > MAX_LOADED_IDB_BOOKS; i++) {
+    const candidateId = loadedIdbLruOrder[i];
+    if (pinned.has(candidateId) || preHydrationDirtyBookIds.has(candidateId)) continue;
+    const candidate = books.find((b) => b.id === candidateId);
+    if (!candidate || candidate.storage !== 'idb' || unhydratedIdbBookIds.has(candidateId)) continue;
+    toEvict.add(candidateId);
+    loadedIdbCount--;
   }
-  userLexiconBooks.value = books;
+  if (toEvict.size === 0) return books;
+  for (const id of toEvict) {
+    unhydratedIdbBookIds.add(id);
+    const idx = loadedIdbLruOrder.indexOf(id);
+    if (idx >= 0) loadedIdbLruOrder.splice(idx, 1);
+  }
+  return books.map((b) =>
+    toEvict.has(b.id)
+      ? {
+          ...b,
+          entryCount: userLexiconBookEntryCount(b),
+          entries: {},
+        }
+      : b,
+  );
+}
+
+export function ensureUserLexiconBookLoaded(bookId: string): Promise<boolean> {
+  if (!bookId) return Promise.resolve(false);
+  const existing = userLexiconBooks.value.find((b) => b.id === bookId);
+  if (!existing) return Promise.resolve(false);
+  if (existing.storage !== 'idb' || !unhydratedIdbBookIds.has(bookId)) {
+    if (existing.storage === 'idb') touchLoadedIdbBook(bookId);
+    return Promise.resolve(true);
+  }
+  if (typeof window === 'undefined' || !isIdbAvailable()) {
+    return Promise.resolve(false);
+  }
+  const inflight = inFlightIdbLoads.get(bookId);
+  if (inflight) return inflight;
+
+  const promise = (async (): Promise<boolean> => {
+    let idbEntries: Record<string, UserLexiconEntry> | null;
+    try {
+      idbEntries = await idbLoadBookEntries(bookId);
+    } catch (err) {
+      reportUserLexiconStorageError('IndexedDB 词典读取失败', err instanceof Error ? err.message : undefined);
+      return false;
+    }
+
+    const currentBook = userLexiconBooks.value.find((b) => b.id === bookId);
+    if (!currentBook) {
+      unhydratedIdbBookIds.delete(bookId);
+      preHydrationRemovedKeys.delete(bookId);
+      preHydrationDirtyBookIds.delete(bookId);
+      return false;
+    }
+
+    unhydratedIdbBookIds.delete(bookId);
+    const removedKeys = preHydrationRemovedKeys.get(bookId);
+    preHydrationRemovedKeys.delete(bookId);
+    const wasDirtyBeforeHydration = preHydrationDirtyBookIds.delete(bookId);
+
+    const mergedEntries: Record<string, UserLexiconEntry> = idbEntries
+      ? { ...idbEntries }
+      : { ...currentBook.entries };
+    if (removedKeys) {
+      for (const key of removedKeys) {
+        delete mergedEntries[key];
+      }
+    }
+    if (idbEntries) {
+      Object.assign(mergedEntries, currentBook.entries);
+    }
+
+    touchLoadedIdbBook(bookId);
+    const nextCount = Object.keys(mergedEntries).length;
+    let nextBooks = userLexiconBooks.value.map((book) =>
+      book.id === bookId
+        ? {
+            ...book,
+            storage: 'idb' as const,
+            entryCount: nextCount,
+            entries: mergedEntries,
+          }
+        : book,
+    );
+    nextBooks = evictOverflowIdbBooks(nextBooks);
+    userLexiconBooks.value = nextBooks;
+    userLexiconRevision.value++;
+
+    if (wasDirtyBeforeHydration) {
+      void idbPutBookEntries(bookId, mergedEntries).then((res) => {
+        if (!res.ok) {
+          reportUserLexiconStorageError('IndexedDB 词典同步失败', res.error);
+        }
+      });
+    }
+    return true;
+  })().finally(() => {
+    if (inFlightIdbLoads.get(bookId) === promise) {
+      inFlightIdbLoads.delete(bookId);
+    }
+  });
+
+  inFlightIdbLoads.set(bookId, promise);
+  return promise;
+}
+
+function hydrateActiveIdbBooks(): void {
+  if (typeof window === 'undefined' || !isIdbAvailable() || unhydratedIdbBookIds.size === 0) return;
+  for (const id of activePinnedBookIds()) {
+    if (unhydratedIdbBookIds.has(id)) {
+      void ensureUserLexiconBookLoaded(id);
+    }
+  }
+}
+
+hydrateActiveIdbBooks();
+
+function compactBooksForLocalStorage(books: readonly UserLexiconBook[]): UserLexiconBook[] {
+  return books.map((book) =>
+    book.storage === 'idb'
+      ? {
+          ...book,
+          storage: 'idb',
+          entryCount: userLexiconBookEntryCount(book),
+          entries: {},
+        }
+      : {
+          ...book,
+          entryCount: Object.keys(book.entries).length,
+        },
+  );
+}
+
+function shouldForceIdbStorage(book: UserLexiconBook): boolean {
+  if (!isIdbAvailable()) return false;
+  if (book.storage === 'idb') return true;
+  if (book.baseDictionaryId?.startsWith('external:')) return true;
+  if (book.sourceMeta?.provider === 'mcpdict') return true;
+  if (Object.keys(book.entries).length > IDB_FORCE_ENTRY_THRESHOLD) return true;
+  return JSON.stringify(book.entries).length > IDB_OVERFLOW_JSON_CHARS;
+}
+
+function writeBooks(books: UserLexiconBook[], dirtyEntryBookIds?: ReadonlySet<string>): boolean {
+  const prevStorageById = new Map(userLexiconBooks.value.map((b) => [b.id, b.storage] as const));
+  const dirtyIdbIds = new Set<string>(dirtyEntryBookIds ?? []);
+
+  let nextBooks: UserLexiconBook[] = books.map((b) => {
+    const count = unhydratedIdbBookIds.has(b.id)
+      ? userLexiconBookEntryCount(b)
+      : Object.keys(b.entries).length;
+    if (b.storage === 'idb') {
+      return b.entryCount === count ? b : { ...b, entryCount: count };
+    }
+    if (shouldForceIdbStorage(b)) {
+      dirtyIdbIds.add(b.id);
+      return { ...b, storage: 'idb', entryCount: count };
+    }
+    return b.entryCount === count ? b : { ...b, entryCount: count };
+  });
+
+  if (typeof localStorage !== 'undefined') {
+    let serialized = '';
+    try {
+      serialized = JSON.stringify(compactBooksForLocalStorage(nextBooks));
+      localStorage.setItem(STORAGE_LEXICON_KEY, serialized);
+    } catch {
+      if (!isIdbAvailable()) {
+        reportUserLexiconStorageError('本地存储空间已满且 IndexedDB 不可用');
+        return false;
+      }
+      // QuotaExceededError: demote largest non-empty inline books to IndexedDB and retry
+      const ranked = nextBooks
+        .map((b, idx) => ({ idx, size: b.storage === 'idb' ? 0 : JSON.stringify(b.entries).length }))
+        .filter((x) => x.size > 0)
+        .sort((a, b) => b.size - a.size);
+      let stored = false;
+      for (const item of ranked) {
+        const demoted = {
+          ...nextBooks[item.idx],
+          storage: 'idb' as const,
+          entryCount: Object.keys(nextBooks[item.idx].entries).length,
+        };
+        nextBooks[item.idx] = demoted;
+        dirtyIdbIds.add(demoted.id);
+        try {
+          serialized = JSON.stringify(compactBooksForLocalStorage(nextBooks));
+          localStorage.setItem(STORAGE_LEXICON_KEY, serialized);
+          stored = true;
+          break;
+        } catch {
+          // Demote next largest book
+        }
+      }
+      if (!stored) {
+        reportUserLexiconStorageError('本地存储空间不足，词典保存失败');
+        return false;
+      }
+    }
+  }
+
+  for (const book of nextBooks) {
+    if (book.storage !== 'idb') continue;
+    const becameIdb = prevStorageById.get(book.id) !== 'idb';
+    if (!dirtyIdbIds.has(book.id) && !becameIdb) continue;
+    if (unhydratedIdbBookIds.has(book.id)) {
+      preHydrationDirtyBookIds.add(book.id);
+      continue;
+    }
+    touchLoadedIdbBook(book.id);
+    void idbPutBookEntries(book.id, book.entries).then((res) => {
+      if (!res.ok) {
+        reportUserLexiconStorageError('IndexedDB 词典保存失败（可能是存储配额已满）', res.error);
+      }
+    });
+  }
+  nextBooks = evictOverflowIdbBooks(nextBooks);
+  userLexiconBooks.value = nextBooks;
+  userLexiconRevision.value++;
   return true;
 }
 
@@ -259,7 +633,7 @@ export const activeUserLexiconBook = computed<UserLexiconBook>(() => {
 });
 
 export const activeUserEntryCount = computed<number>(() => {
-  return Object.keys(activeUserLexiconBook.value?.entries ?? {}).length;
+  return userLexiconBookEntryCount(activeUserLexiconBook.value);
 });
 
 export function createUserLexiconBook(name: string, sourceId?: string, baseDictionaryId?: string, activate = true): string | null {
@@ -267,13 +641,37 @@ export function createUserLexiconBook(name: string, sourceId?: string, baseDicti
   if (!trimmed || userLexiconBooks.value.some((b) => b.name === trimmed)) return null;
   const source = userLexiconBooks.value.find(book => book.id === sourceId);
   if (sourceId && !source) return null;
+  if (source && unhydratedIdbBookIds.has(source.id)) {
+    reportUserLexiconStorageError('源词典正在从本地存储加载，请稍后再复制');
+    return null;
+  }
   const id = `ubook_${crypto.randomUUID()}`;
   const entries = source ? JSON.parse(JSON.stringify(source.entries)) as UserLexiconBook['entries'] : {};
+  const rules = source?.customOcRules ? cloneCustomOcRules(source.customOcRules) : undefined;
   if (!writeBooks([...userLexiconBooks.value, {
-    id, name: trimmed, baseDictionaryId: source?.baseDictionaryId ?? baseDictionaryId, entries,
-  }])) return null;
+    id,
+    name: trimmed,
+    baseDictionaryId: source?.baseDictionaryId ?? baseDictionaryId,
+    ...(source?.externalNotice ? { externalNotice: source.externalNotice } : {}),
+    ...(rules ? { customOcRules: rules } : {}),
+    entries,
+  }], new Set([id]))) return null;
   if (activate) updateDictionaryPrefs({ activeBookId: id });
   return id;
+}
+
+export function updateUserLexiconBookRules(bookId: string, rules: CustomOcRuleProfile): boolean {
+  const clean = sanitizeCustomOcRuleProfile(rules);
+  if (!clean) return false;
+  const book = userLexiconBooks.value.find((item) => item.id === bookId);
+  if (!book) return false;
+  return writeBooks(
+    userLexiconBooks.value.map((item) =>
+      item.id === bookId
+        ? { ...item, baseDictionaryId: item.baseDictionaryId ?? 'custom-oc-rules', customOcRules: cloneCustomOcRules(clean) }
+        : item,
+    ),
+  );
 }
 
 export function renameUserLexiconBook(id: string, name: string): boolean {
@@ -283,9 +681,46 @@ export function renameUserLexiconBook(id: string, name: string): boolean {
     && writeBooks(userLexiconBooks.value.map(book => book.id === id ? { ...book, name: trimmed } : book)));
 }
 
+export function updateUserLexiconBookMeta(
+  bookId: string,
+  patch: {
+    name?: string;
+    baseDictionaryId?: string;
+    callAliases?: string[];
+    externalNotice?: string;
+    sourceMeta?: UserLexiconSourceMeta;
+  },
+): boolean {
+  const book = userLexiconBooks.value.find((item) => item.id === bookId);
+  if (!book) return false;
+  return writeBooks(
+    userLexiconBooks.value.map((item) => {
+      if (item.id !== bookId) return item;
+      return {
+        ...item,
+        ...(patch.name !== undefined ? { name: patch.name } : {}),
+        ...(patch.baseDictionaryId !== undefined ? { baseDictionaryId: patch.baseDictionaryId } : {}),
+        ...(patch.callAliases !== undefined ? { callAliases: patch.callAliases } : {}),
+        ...(patch.externalNotice !== undefined ? { externalNotice: patch.externalNotice } : {}),
+        ...(patch.sourceMeta !== undefined ? { sourceMeta: patch.sourceMeta } : {}),
+      };
+    }),
+  );
+}
+
 export function deleteUserLexiconBook(id: string): boolean {
   const books = userLexiconBooks.value.filter(book => book.id !== id);
   if (!books.length || books.length === userLexiconBooks.value.length || !writeBooks(books)) return false;
+  unhydratedIdbBookIds.delete(id);
+  preHydrationRemovedKeys.delete(id);
+  preHydrationDirtyBookIds.delete(id);
+  const lruIdx = loadedIdbLruOrder.indexOf(id);
+  if (lruIdx >= 0) loadedIdbLruOrder.splice(lruIdx, 1);
+  void idbDeleteBookEntries(id).then((res) => {
+    if (!res.ok) {
+      reportUserLexiconStorageError('IndexedDB 词典删除失败', res.error);
+    }
+  });
   if (dictionaryPrefs.value.activeBookId === id) updateDictionaryPrefs({ activeBookId: books[0].id });
   return true;
 }
@@ -296,14 +731,39 @@ export function writeUserLexiconEntries(bookId: string, entries: readonly UserLe
   const updated = { ...book.entries };
   for (const key of removed) delete updated[key];
   for (const entry of entries) updated[entry.key] = entry;
-  return writeBooks(userLexiconBooks.value.map(item => item === book ? { ...item, entries: updated } : item));
+  if (unhydratedIdbBookIds.has(bookId)) {
+    let removedSet = preHydrationRemovedKeys.get(bookId);
+    if (!removedSet) {
+      removedSet = new Set<string>();
+      preHydrationRemovedKeys.set(bookId, removedSet);
+    }
+    for (const key of removed) removedSet.add(key);
+    for (const entry of entries) removedSet.delete(entry.key);
+    preHydrationDirtyBookIds.add(bookId);
+  }
+  const nextSourceMeta = book.sourceMeta?.provider === 'mcpdict' && !book.sourceMeta.userEdited
+    ? { ...book.sourceMeta, userEdited: true }
+    : book.sourceMeta;
+  return writeBooks(
+    userLexiconBooks.value.map((item) =>
+      item === book
+        ? {
+            ...item,
+            ...(nextSourceMeta ? { sourceMeta: nextSourceMeta } : {}),
+            ...(unhydratedIdbBookIds.has(bookId) ? {} : { entryCount: Object.keys(updated).length }),
+            entries: updated,
+          }
+        : item,
+    ),
+    new Set([bookId]),
+  );
 }
 
 export function formatUserLexiconIpa(ipaPhones: readonly string[], language: LexiconLang, toneLevels?: string, stress?: 0 | 1 | 2): string {
   const joined = ipaPhones.join('');
   const stressMark = stress === 1 ? 'ˈ' : stress === 2 ? 'ˌ' : '';
   const withStress = /[ˈˌ]/u.test(joined) ? joined : stressMark + joined;
-  if ((language !== 'zh' && language !== 'ipa') || !toneLevels || !/^[1-5]{1,5}$/u.test(toneLevels)
+  if ((language !== 'zh' && language !== 'ltc' && language !== 'ipa') || !toneLevels || !/^[1-5]{1,5}$/u.test(toneLevels)
     || /[˥˦˧˨˩⁰¹²³⁴⁵⁶⁷⁸⁹]/u.test(joined)) return withStress;
   return withStress + [...toneLevels].map(level => '˩˨˧˦˥'[Number(level) - 1]).join('');
 }
@@ -312,7 +772,9 @@ export function makeUserLexiconEntry(input: LexiconScope & {
   word: string;
   language?: LexiconLang;
   ipaPhones: string[];
+  /** Joined IPA string (including optional tone marks) for G2P review display */
   ipaJoined?: string;
+  altIpas?: readonly string[];
   toneLevels?: string;
   stress?: 0 | 1 | 2;
   note?: string;
@@ -351,6 +813,9 @@ export function makeUserLexiconEntry(input: LexiconScope & {
   const phonation = sanitizePhonationPoints(input.phonation);
   const entryProsody = sanitizeSavedEntryProsody(input.entryProsody);
   const joined = input.ipaJoined?.trim() || formatUserLexiconIpa(input.ipaPhones, language, input.toneLevels, input.stress);
+  const altIpas = input.altIpas
+    ? [...new Set(input.altIpas.map((s) => s.trim()).filter((s) => s.length > 0 && s !== joined))]
+    : [];
 
   return {
     key,
@@ -361,6 +826,7 @@ export function makeUserLexiconEntry(input: LexiconScope & {
     syllableCount: input.syllableCount,
     ipaPhones: [...input.ipaPhones],
     ipaJoined: joined,
+    ...(altIpas.length ? { altIpas } : {}),
     toneLevels: input.toneLevels,
     note: input.note,
     segmentRatios,
@@ -423,6 +889,8 @@ export function lookupUserLexiconReading(
       ? lookupUserLexiconEntry(normalizeJapaneseWord(reading.word) || reading.word, 'ja', {}, bookId, bypassPrefGate) : undefined);
 }
 
+const personalG2pCache = new WeakMap<Record<string, UserLexiconEntry>, Map<string, Map<string, string[]>>>();
+
 /** Build a `Map<string, string[]>` compatible with `@vocalcut/g2p` `reviewText(..., personal)`. */
 export function buildPersonalG2pMap(
   standard: string = dictionaryPrefs.value.zhStandard,
@@ -430,34 +898,67 @@ export function buildPersonalG2pMap(
   bypassPrefGate = false,
   allowedLanguages?: ReadonlySet<LexiconLang>,
 ): Map<string, string[]> {
-  const map = new Map<string, string[]>();
   const book = bookId
     ? userLexiconBooks.value.find((item) => item.id === bookId)
     : activeUserLexiconBook.value;
-  if (!book) return map;
+  if (!book) return new Map<string, string[]>();
+
+  const langKey = allowedLanguages ? [...allowedLanguages].sort().join(',') : '*';
+  const prefs = dictionaryPrefs.value;
+  const gateKey = bypassPrefGate
+    ? '1'
+    : `0:${prefs.zhUsePersonal ? 1 : 0}${prefs.enMode}${prefs.jaMode}${prefs.koMode ?? ''}`;
+  const cacheKey = `${standard}\u0000${gateKey}\u0000${langKey}`;
+
+  let byParams = personalG2pCache.get(book.entries);
+  const hit = byParams?.get(cacheKey);
+  if (hit) return hit;
+
+  const map = new Map<string, string[]>();
   for (const entry of Object.values(book.entries)) {
-    if (entry.language === 'ipa' || entry.syllableIndex !== undefined || (!bypassPrefGate && !usesPersonalLexicon(entry.language))) continue;
+    if (entry.language === 'ipa' && !allowedLanguages?.has('ipa')) continue;
+    if (entry.syllableIndex !== undefined || (!bypassPrefGate && entry.language !== 'ipa' && !usesPersonalLexicon(entry.language))) continue;
     if (allowedLanguages && !allowedLanguages.has(entry.language)) continue;
     if (entry.standard && entry.standard !== standard) continue;
     const normKey = entry.word.normalize('NFC').toLowerCase().trim().replace(/\s+/gu, ' ');
-    if (entry.standard || !map.has(normKey)) map.set(normKey, [entry.ipaJoined]);
+    const candidates = [...new Set([entry.ipaJoined, ...(entry.altIpas ?? [])].filter(Boolean))];
+    if (entry.standard || !map.has(normKey)) map.set(normKey, candidates);
   }
+  if (!byParams) {
+    byParams = new Map();
+    personalG2pCache.set(book.entries, byParams);
+  }
+  byParams.set(cacheKey, map);
   return map;
 }
 
 export function exportUserLexiconJson(bookId = activeUserLexiconBook.value.id): string {
   const book = userLexiconBooks.value.find((b) => b.id === bookId) ?? activeUserLexiconBook.value;
-  return JSON.stringify({ schema: 'vocalcut/user-lexicon', version: 1, book }, null, 2);
+  if (unhydratedIdbBookIds.has(book.id)) {
+    throw new Error('该词典正在从本地存储加载，请稍候再导出');
+  }
+  const { storage: _storage, ...portableBook } = book;
+  return JSON.stringify({ schema: 'vocalcut/user-lexicon', version: 1, book: portableBook }, null, 2);
 }
 
-export function importUserLexiconJson(raw: string): UserLexiconBook | null {
+export interface ImportUserLexiconBookInput {
+  name: string;
+  baseDictionaryId?: string;
+  externalNotice?: string;
+  customOcRules?: CustomOcRuleProfile;
+  callAliases?: readonly string[];
+  sourceMeta?: UserLexiconSourceMeta;
+  entries: Record<string, UserLexiconEntry>;
+}
+
+export function importUserLexiconBook(input: ImportUserLexiconBookInput): UserLexiconBook | null {
   try {
-    const parsed = JSON.parse(raw) as { book?: UserLexiconBook } & Partial<UserLexiconBook>;
-    const b = parsed.book ?? parsed;
+    const b = input as Partial<UserLexiconBook>;
     if (!b || typeof b.name !== 'string' || !b.name.trim() || !b.entries || typeof b.entries !== 'object' || Array.isArray(b.entries)) return null;
     if (Object.values(b.entries).some(entry => !entry || typeof entry.key !== 'string' || typeof entry.word !== 'string'
-      || !['zh', 'en', 'ja', 'ko', 'yue', 'es', 'ipa'].includes(entry.language) || typeof entry.ipaJoined !== 'string'
-      || !Array.isArray(entry.ipaPhones) || !entry.ipaPhones.every(phone => typeof phone === 'string'))) return null;
+      || !['zh', 'en', 'ja', 'ko', 'yue', 'ltc', 'es', 'ipa'].includes(entry.language) || typeof entry.ipaJoined !== 'string'
+      || !Array.isArray(entry.ipaPhones) || !entry.ipaPhones.every(phone => typeof phone === 'string')
+      || (entry.altIpas !== undefined && (!Array.isArray(entry.altIpas) || !entry.altIpas.every((s) => typeof s === 'string'))))) return null;
     const sanitizedEntries: Record<string, UserLexiconEntry> = Object.create(null);
     for (const [k, rawEntry] of Object.entries(b.entries as Record<string, UserLexiconEntry>)) {
       if (k === '__proto__' || k === 'constructor' || k === 'prototype') return null;
@@ -495,21 +996,50 @@ export function importUserLexiconJson(raw: string): UserLexiconBook | null {
       }
       sanitizedEntries[k] = entry;
     }
+    const sanitizedRules = b.customOcRules !== undefined ? sanitizeCustomOcRuleProfile(b.customOcRules) : undefined;
+    if (b.customOcRules !== undefined && !sanitizedRules) return null;
+    const sanitizedSourceMeta = b.sourceMeta !== undefined ? sanitizeSourceMeta(b.sourceMeta) : undefined;
     const id = `ubook_${crypto.randomUUID()}`;
     let name = b.name.trim();
     for (let i = 2; userLexiconBooks.value.some(book => book.name === name); i++) name = `${b.name.trim()} · ${i}`;
+    const entryCount = Object.keys(sanitizedEntries).length;
     const imported: UserLexiconBook = {
       id,
       name,
       baseDictionaryId: typeof b.baseDictionaryId === 'string' ? b.baseDictionaryId : undefined,
+      ...(typeof b.externalNotice === 'string' && b.externalNotice.trim()
+        ? { externalNotice: b.externalNotice.trim() }
+        : {}),
+      ...(sanitizedRules ? { customOcRules: sanitizedRules } : {}),
+      ...(sanitizedSourceMeta ? { sourceMeta: sanitizedSourceMeta } : {}),
       ...(Array.isArray(b.callAliases) && b.callAliases.every((a) => typeof a === 'string')
         ? { callAliases: b.callAliases.filter((a) => a.trim().length > 0) }
         : {}),
+      entryCount,
       entries: sanitizedEntries,
     };
-    if (!writeBooks([...userLexiconBooks.value, imported])) return null;
-    updateDictionaryPrefs({ activeBookId: id });
+    if (!writeBooks([...userLexiconBooks.value, imported], new Set([id]))) return null;
+    if (
+      imported.baseDictionaryId !== 'external:ltc' &&
+      imported.baseDictionaryId !== 'external:sinitic' &&
+      imported.baseDictionaryId !== 'external:mcpdict' &&
+      imported.baseDictionaryId !== 'custom-oc-rules' &&
+      !imported.customOcRules
+    ) {
+      updateDictionaryPrefs({ activeBookId: id });
+    }
     return imported;
+  } catch {
+    return null;
+  }
+}
+
+export function importUserLexiconJson(raw: string): UserLexiconBook | null {
+  try {
+    const parsed = JSON.parse(raw) as { book?: UserLexiconBook } & Partial<UserLexiconBook>;
+    const b = parsed.book ?? parsed;
+    if (!b) return null;
+    return importUserLexiconBook(b as ImportUserLexiconBookInput);
   } catch {
     return null;
   }

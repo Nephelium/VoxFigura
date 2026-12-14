@@ -34,7 +34,7 @@ from build import (
 )
 
 
-PORTS = {"public": 26751, "friends": 26752, "hackathon": 26753}
+PORTS = {"public": 26751, "hackathon": 26753}
 HTTP = build_opener(ProxyHandler({}))
 _MPEG1_L3_BITRATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, -1)
 _MPEG1_SAMPLE_RATES = (44100, 48000, 32000, -1)
@@ -233,7 +233,6 @@ def verify_files(stage: Path, repo_root: Path | None = REPO_ROOT) -> dict:
     for asset_rel in (
         "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json",
         "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json",
-        "engine/model_bundle/models/IPA2Tract-Lite/canonical_ipa_poses_narrow.json",
         "engine/model_bundle/models/Tract2Vox-Lite/tract2vox_m33_24k_nsf_params.json",
         "engine/model_bundle/models/Vox2Align-Lite/vox2align_m33_vocab.json",
         "engine/m33_voqs_presets.json",
@@ -279,9 +278,13 @@ def check_exports(address: str, ffmpeg: Path, audio: bytes) -> None:
                                      "color=c=white:s=360x360", "-frames:v", "1", "-vcodec", "png", "-f",
                                      "image2pipe", "pipe:1"])
     for fmt, signature in (("gif", b"GIF"), ("mp4", b"ftyp")):
-        result = get_http(address, f"/api/explore/card-encode?format={fmt}&fps=15", frame * 3,
-                          headers={"Content-Type": "application/octet-stream"})
-        require(signature in result[:24], f"Invalid card {fmt} export")
+        card_job = json.loads(get_http(address, f"/api/explore/card-job?format={fmt}&fps=15", b"", status=201))
+        try:
+            get_http(address, f"/api/explore/card-job/{card_job['id']}/frames", frame * 3)
+            card_out = get_http(address, f"/api/explore/card-job/{card_job['id']}/finish", b"")
+            require(signature in card_out[:24], f"Invalid card {fmt} export")
+        finally:
+            get_http(address, f"/api/explore/card-job/{card_job['id']}", method="DELETE")
     job = json.loads(get_http(address, "/api/studio/movie?fps=30", b"", status=201))
     try:
         require(job["encoder"] == "libx264", "Movie did not select CPU H.264")

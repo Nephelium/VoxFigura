@@ -5,7 +5,7 @@ import type { BrowserPython } from './browser-python';
 import decoder from '../../engine/onnx_guided_alignment.py?raw';
 import mandarin from '../../engine/model_bundle/src/tt3/mandarin_unt_ipa.py?raw';
 
-export interface TractGuide { text: string; lang: M27AlignmentLanguage }
+export interface TractGuide { text: string; lang: M27AlignmentLanguage; mode?: 'guided' | 'blind' }
 export interface GuidedTractResult { alignment?: M27Alignment; alignmentError?: { code: string; hint: string } }
 export interface JointTractLogits {
   frame: Float32Array;
@@ -43,6 +43,8 @@ function python(): Promise<BrowserPython> {
       '    "ɹ̠̹": "ɹ̠ꟹ", "ɹ̠̹̊": "ɹ̠̊ꟹ", "ɹ̠ʷ": "ɹ̠ꟹ", "ɹ̠̊ʷ": "ɹ̠̊ꟹ",',
       '    "ʃ̹": "ʃꟹ", "ʒ̹": "ʒꟹ", "tʃ̹": "tʃꟹ", "tʃʰ̹": "tʃꟹʰ", "tʃ̹ʰ": "tʃꟹʰ", "tʃʰꟹ": "tʃꟹʰ", "dʒ̹": "dʒꟹ",',
       '    "tʃʰ̺": "tʃ̺ʰ",',
+      '    "ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ",',
+      '    "ȶɕ": "tɕ", "ȶɕʰ": "tɕʰ", "ȡʑ": "dʑ", "ᴇ": "e̞",',
       '}',
       '_M33_LOOKUP_ALIASES = {unicodedata.normalize("NFC", k): unicodedata.normalize("NFC", v) for k, v in _M33_LOOKUP_ALIASES_RAW.items()}',
       'def _load_vox2align_m33_vocab(onnx_path=None):',
@@ -61,7 +63,7 @@ function python(): Promise<BrowserPython> {
       '    request = json.loads(request_json)',
       "    n = request['frames']",
       "    wave, frame, ctc, boundary, speech = [np.fromfile('/tmp/vox-guidance-' + key, dtype='<f4') for key in ('wave', 'frame', 'ctc', 'boundary', 'speech')]",
-      "    return json.dumps(decode_browser_joint(wave, request['text'], request['lang'], frame.reshape(n, -1), ctc.reshape(n, -1), boundary.reshape(n, 2), speech))",
+      "    return json.dumps(decode_browser_joint(wave, request['text'], request['lang'], frame.reshape(n, -1), ctc.reshape(n, -1), boundary.reshape(n, 2), speech, alignment_mode=request.get('mode')))",
     ].join('\n'));
     return py;
   }).catch((error) => { ready = undefined; throw error; });
@@ -72,8 +74,11 @@ export async function decodeJointTractGuide(
 ): Promise<GuidedTractResult> {
   const py = await python();
   checkpoint();
-  await prepareBrowserPhoneticLexicons(py, guide.text.normalize('NFKC').replaceAll('’', "'"), guide.lang);
-  checkpoint();
+  const useGuidedLexicon = guide.mode !== 'blind' && guide.lang !== 'ipa' && guide.text.trim().length > 0;
+  if (useGuidedLexicon) {
+    await prepareBrowserPhoneticLexicons(py, guide.text.normalize('NFKC').replaceAll('’', "'"), guide.lang);
+    checkpoint();
+  }
   const paths: string[] = [];
   try {
     for (const [key, values] of Object.entries({ wave: samples, ...logits })) {

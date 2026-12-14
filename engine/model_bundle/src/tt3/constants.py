@@ -1,6 +1,7 @@
 """Shared paths, parameter contracts, and normalization utilities for TT3 (M10 R21 + JD2)."""
 from __future__ import annotations
 
+import os
 from pathlib import Path
 import sys
 from typing import TYPE_CHECKING, Tuple
@@ -20,9 +21,9 @@ HF_CACHE_DIR = TRAIN_ROOT / "cache" / "hf"
 STATES_DEFAULT_PATH = TRAIN_ROOT / "data" / "states" / "states_jd2_r21.npz"
 
 # 只读语料路径
-LIBRISPEECH_DIR = Path(r"F:\LibriSpeech ASR corpus\data")
-KESPEECH_SPLITS_DIR = Path(r"F:\KeSpeech\KeSpeech.splits")
-SYLLABLE_DIR = Path(r"C:\Users\13680\Desktop\project\【中山大学】\pitch_perception\shared\data\training_audio")
+LIBRISPEECH_DIR = Path(os.environ.get("TT3_LIBRISPEECH_DIR") or (TRAIN_ROOT / "data" / "LibriSpeech"))
+KESPEECH_SPLITS_DIR = Path(os.environ.get("TT3_KESPEECH_SPLITS_DIR") or (TRAIN_ROOT / "data" / "KeSpeech.splits"))
+SYLLABLE_DIR = Path(os.environ.get("TT3_SYLLABLE_DIR") or (TRAIN_ROOT / "data" / "training_audio"))
 
 # 声道与采样常量
 SAMPLE_RATE_16K = 16000

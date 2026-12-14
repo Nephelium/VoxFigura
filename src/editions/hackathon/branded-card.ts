@@ -1,5 +1,14 @@
 import type { CardOptions } from '@/components/phonetic-card/card-options';
-import { formattedZhihuSignature, showZhihuSignature, zhihuAuthorNickname } from './card/author-profile';
+import {
+  AUTHOR_PLATFORM_CUSTOM,
+  AUTHOR_PLATFORM_OPTIONS,
+  authorCustomPlatform,
+  authorNickname,
+  authorPlatformPreset,
+  authorSignaturePrefix,
+  formattedAuthorSignature,
+  showAuthorSignature,
+} from './card/author-profile';
 
 const recordingModules = import.meta.glob('./recordings/*.mp3', {
   eager: true,
@@ -21,14 +30,18 @@ const optionalRecordings =
     : undefined;
 
 export const brandedCard: CardOptions = {
-  titlePrefix: '知乎',
-  filePrefix: 'zhihu_',
+  titlePrefix: '',
+  filePrefix: '',
   signature: {
-    heading: '知乎署名',
-    prefix: '知乎@',
-    enabled: showZhihuSignature,
-    nickname: zhihuAuthorNickname,
-    formatted: formattedZhihuSignature,
+    heading: '作者署名',
+    prefix: authorSignaturePrefix,
+    enabled: showAuthorSignature,
+    platformPreset: authorPlatformPreset,
+    customPlatform: authorCustomPlatform,
+    customPlatformValue: AUTHOR_PLATFORM_CUSTOM,
+    platformOptions: AUTHOR_PLATFORM_OPTIONS,
+    nickname: authorNickname,
+    formatted: formattedAuthorSignature,
   },
   ...(optionalRecordings ? { recordings: optionalRecordings } : {}),
 };

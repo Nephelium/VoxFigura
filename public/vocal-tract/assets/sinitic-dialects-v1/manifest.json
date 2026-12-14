@@ -1,0 +1,363 @@
+{
+  "version": "1.0.0",
+  "generatedAt": "2026-12-13T16:46:00.551Z",
+  "aggregationNotice": "VoxFigura source code is licensed under GPL-3.0-or-later. Runtime dictionary shards in this directory labeled CC-BY-SA-4.0 are independent GPLv3 Section 5 aggregate data assets governed solely by CC BY-SA 4.0 (not relicensed to GPL-3.0-or-later), shipped without DRM and freely extractable under CC BY-SA 4.0.",
+  "totalBytes": 5383595,
+  "totalShards": 21,
+  "files": {
+    "nan-tw-itaigi.tsv.gz": {
+      "fileName": "nan-tw-itaigi.tsv.gz",
+      "entries": 29691,
+      "bytes": 906144,
+      "sha256": "65e543df8e0ea1b45940a07b3bf7a0b8a4f3195ee9938602d745aa1c7dd6c97c",
+      "dialectId": "nan-tw",
+      "license": "CC0-1.0",
+      "licenseFile": "public/licenses/chhoetaigi-itaigi-cc0-1.0.txt",
+      "upstreamRepo": "ChhoeTaigi/ChhoeTaigiDatabase",
+      "commit": "b33c6a1fcc2d11a2962e76b6055d528d11677c3b",
+      "sourceFiles": [
+        "ChhoeTaigiDatabase/ChhoeTaigi_iTaigiHoataiTuichiautian.csv"
+      ],
+      "excludedFiles": [
+        "TaijitToaSutian",
+        "MaryknollTaiengSutian",
+        "EmbreeTaiengSutian",
+        "KauiokpooTaigiSutian",
+        "KamJitian"
+      ],
+      "modifications": "Filtered pure-Hanzi entries; converted KIP Tâi-lô to narrow IPA with right-dominant sandhi & -h glottal deletion; extracted single-char frequency table and OpenCC simplified aliases."
+    },
+    "nan-tw-taihoa.tsv.gz": {
+      "fileName": "nan-tw-taihoa.tsv.gz",
+      "entries": 88356,
+      "bytes": 1972490,
+      "sha256": "1897e744ade5c2cfd80bf51e6f8bc6b08c253e54c02f9c8083a966f6aa5dd414",
+      "dialectId": "nan-tw",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "ChhoeTaigi/ChhoeTaigiDatabase",
+      "commit": "b33c6a1fcc2d11a2962e76b6055d528d11677c3b",
+      "sourceFiles": [
+        "ChhoeTaigiDatabase/ChhoeTaigi_TaihoaSoanntengTuichiautian.csv"
+      ],
+      "excludedFiles": [
+        "TaijitToaSutian",
+        "MaryknollTaiengSutian",
+        "EmbreeTaiengSutian",
+        "KauiokpooTaigiSutian",
+        "KamJitian"
+      ],
+      "modifications": "Filtered pure-Hanzi entries; converted KIP Tâi-lô to narrow IPA with right-dominant sandhi & -h glottal deletion; extracted single-char table and OpenCC simplified aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "hak-mh.tsv.gz": {
+      "fileName": "hak-mh.tsv.gz",
+      "entries": 31629,
+      "bytes": 360330,
+      "sha256": "5517e5bcd987d5843943e698bcf0317c0ecedb87ad861515ee483d5b5b8a2d00",
+      "dialectId": "hak-mh",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "syndict/hakka",
+      "commit": "c2fc8fd2a13c327531b85f5ed3b5f3f4111cf180",
+      "zenodo": "https://zenodo.org/records/24754884",
+      "sourceFiles": [
+        "data/meihui_char_table.tsv",
+        "data/meihui_forms.tsv"
+      ],
+      "excludedFiles": [
+        "dist/*.dict.yaml (LGPL-3.0 mix)"
+      ],
+      "modifications": "Converted General Hakka Pinyin to IPA (postalveolar t͡ʃ/t͡ʃʰ/ʃ, dual 6-tone char vs 8-tone-slot mapping), added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "yue-nn.tsv.gz": {
+      "fileName": "yue-nn.tsv.gz",
+      "entries": 13074,
+      "bytes": 101871,
+      "sha256": "1b40b39a90b772de8dab09cc8be482d848739c69b49791407e604d95386b57bf",
+      "dialectId": "yue-nn",
+      "license": "MIT",
+      "licenseFile": "public/licenses/nanning-dialect-manual-mit.txt",
+      "upstreamRepo": "leimaau/Nanning-Dialect-Manual",
+      "commit": "1be08c3eac18da37a2dcbc593c37d535b78d284b",
+      "sourceFiles": [
+        "南寧白話單字讀音表(總表).tsv"
+      ],
+      "excludedFiles": [
+        "現代漢語詞彙表"
+      ],
+      "modifications": "Stripped ∅ onset placeholder, mapped ASCII digits to Chao tone bars, normalized ̚ on unreleased oral stops and kept native ɬ, indexed Trad+Simp sorted by LEVEL."
+    },
+    "csp-nn.tsv.gz": {
+      "fileName": "csp-nn.tsv.gz",
+      "entries": 13074,
+      "bytes": 97272,
+      "sha256": "3c3e107fa7c4b577cfcbe2ba5475d153ee56ad8ddbc95bef31908ad016b46f33",
+      "dialectId": "csp-nn",
+      "license": "MIT",
+      "licenseFile": "public/licenses/nanning-dialect-manual-mit.txt",
+      "upstreamRepo": "leimaau/Nanning-Dialect-Manual",
+      "commit": "1be08c3eac18da37a2dcbc593c37d535b78d284b",
+      "sourceFiles": [
+        "南寧亭子平話單字讀音表(總表).tsv"
+      ],
+      "excludedFiles": [
+        "現代漢語詞彙表"
+      ],
+      "modifications": "Stripped ∅ onset placeholder, mapped ASCII digits to Chao tone bars, normalized ̚ on unreleased oral stops and kept native ɬ, indexed Trad+Simp sorted by LEVEL."
+    },
+    "beida-18.tsv.gz": {
+      "fileName": "beida-18.tsv.gz",
+      "entries": 17543,
+      "bytes": 239083,
+      "sha256": "a743a535f48a740bc191ca403c2f5821a4ba398b7704927ba25511754f54cf93",
+      "dialectId": "beida-18",
+      "license": "CC-BY-4.0",
+      "licenseFile": "public/licenses/beidasinitic-cc-by-4.0.txt",
+      "upstreamRepo": "lexibank/beidasinitic",
+      "commit": "6bb8f57330f3b28c126a633f2c2adc6d01d0f555",
+      "sourceFiles": [
+        "cldf/languages.csv",
+        "cldf/parameters.csv",
+        "cldf/forms.csv"
+      ],
+      "modifications": "Converted curated CLDF Segments (+ syllable boundaries) using explicit slash whitelist (preserving erhua vowels and Hefei/Yangzhou iĩ medial), merged bare-glide splits, added affricate tie-bars and -p/-t/-k unreleased marks, converted sandhi/citation tones to Chao citation(sandhi) while preserving neutral ⁰. Catalog-only comparative sandbox."
+    },
+    "wuu-nb.tsv.gz": {
+      "fileName": "wuu-nb.tsv.gz",
+      "entries": 18814,
+      "bytes": 97140,
+      "sha256": "892ca23bfca0bc36586ab6a5d9ada8d23a27ab85997a2559289b2f34c7d83094",
+      "dialectId": "wuu-nb",
+      "license": "CC-BY-4.0",
+      "licenseFile": "public/licenses/ionkaon-dictionary-cc-by-4.0.txt",
+      "upstreamRepo": "ionkaon/dictionary",
+      "commit": "525deb97b9159fd76c435cff54c2757b0db2421e",
+      "sourceFiles": [
+        "字表.tsv"
+      ],
+      "excludedFiles": [
+        "詞表.tsv",
+        "出處/* columns & editorial notes stripped"
+      ],
+      "modifications": "Applied clean-room Wugniu-to-IPA citation conversion on 字表.tsv only; stripped all source book citations/notes; normalized ŋ̍->ŋ̩ and bare ʔ."
+    },
+    "cdo-fz-1929.tsv.gz": {
+      "fileName": "cdo-fz-1929.tsv.gz",
+      "entries": 9227,
+      "bytes": 67277,
+      "sha256": "ed1d148f8e12798ac85ed317bf96840915722c320f21d5958bb66a7deccf2467",
+      "dialectId": "cdo-fz-1929",
+      "license": "MIT",
+      "licenseFile": "public/licenses/ciklinbekin-mit.txt",
+      "upstreamRepo": "only3km/ciklinbekin",
+      "commit": "8a8d71e8ba41423c9a934dea45e87a0ef21a4935",
+      "sourceFiles": [
+        "DFDCharacters.txt",
+        "convert.tsv"
+      ],
+      "excludedFiles": [
+        "CikLinBekIn.md"
+      ],
+      "modifications": "Converted 1929 Foochow Dictionary character romanization to IPA with tight/loose vowel alternation and bare ʔ checked coda; added OpenCC simplified keys."
+    },
+    "wuu-sh.tsv.gz": {
+      "fileName": "wuu-sh.tsv.gz",
+      "entries": 19066,
+      "bytes": 257416,
+      "sha256": "31ce95d7ee62ef4bf10e34504e60756a60f35cd313834354e4d5498066a108f2",
+      "dialectId": "wuu-sh",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/wuu_hani_shanghai_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "nan-tc.tsv.gz": {
+      "fileName": "nan-tc.tsv.gz",
+      "entries": 21828,
+      "bytes": 296762,
+      "sha256": "a567e599b172931887a817d961be44863dc217ab9c12228c4054bba6a3cb0788",
+      "dialectId": "nan-tc",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/nan_hani_teochew_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "cdo-fz.tsv.gz": {
+      "fileName": "cdo-fz.tsv.gz",
+      "entries": 11696,
+      "bytes": 139382,
+      "sha256": "cb961415a513fbf80245260e11515b57db19fb3ef8ff96d5d29356148c1c7b27",
+      "dialectId": "cdo-fz",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/cdo_hani_fuzhou_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "cpx-pt.tsv.gz": {
+      "fileName": "cpx-pt.tsv.gz",
+      "entries": 11015,
+      "bytes": 132066,
+      "sha256": "8660d9bff1e8e311599c15fd78b01c5b16805ee4adace422231350d8bf293a9c",
+      "dialectId": "cpx-pt",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/cpx_hani_putian_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "hak-mx.tsv.gz": {
+      "fileName": "hak-mx.tsv.gz",
+      "entries": 9151,
+      "bytes": 107351,
+      "sha256": "ee0a54d8725a0e900f32ec9a67e2e8b4086379e3b1e7d5b4d38d2d0cf218ff3f",
+      "dialectId": "hak-mx",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/hak_hani_meixian_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "hsn-cs.tsv.gz": {
+      "fileName": "hsn-cs.tsv.gz",
+      "entries": 6487,
+      "bytes": 87894,
+      "sha256": "d8814818083be7d5a848fde2f14f7a8ec74bc9d1273653d156eb0d3ac0a22a51",
+      "dialectId": "hsn-cs",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/hsn_hani_changsha_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "cjy-ty.tsv.gz": {
+      "fileName": "cjy-ty.tsv.gz",
+      "entries": 6243,
+      "bytes": 72179,
+      "sha256": "aa62b4366e42e25427996849176d930e6102834fc69d856bc0909e5d0e6c20e4",
+      "dialectId": "cjy-ty",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/cjy_hani_taiyuan_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "mnp-jo.tsv.gz": {
+      "fileName": "mnp-jo.tsv.gz",
+      "entries": 4872,
+      "bytes": 52670,
+      "sha256": "2a984b34cb22e8459cf39eeb55bd5c13d2ada3264aa86344fdee34af21d81bb0",
+      "dialectId": "mnp-jo",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/mnp_hani_jianou_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "gan-nc.tsv.gz": {
+      "fileName": "gan-nc.tsv.gz",
+      "entries": 4958,
+      "bytes": 57762,
+      "sha256": "a6a025bf79977098e9efc0569e8aa37baadff9fc4bc17d6abdb160f5807e9151",
+      "dialectId": "gan-nc",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/gan_hani_nanchang_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "luh-lz.tsv.gz": {
+      "fileName": "luh-lz.tsv.gz",
+      "entries": 2097,
+      "bytes": 22993,
+      "sha256": "4acc14b640ee6f5cb60584cfc1c037444a3edfb7a855b2f3467bb50a75ac9e3c",
+      "dialectId": "luh-lz",
+      "license": "CC-BY-SA-4.0",
+      "licenseFile": "public/licenses/cc-by-sa-4.0.txt",
+      "upstreamRepo": "CUNY-CL/wikipron",
+      "commit": "d282e848a211ea31cfd730f0ced8bc8cdab9e83d",
+      "sourceFiles": [
+        "data/scrape/tsv/luh_hani_leizhou_broad.tsv"
+      ],
+      "modifications": "Merged space-separated tone clusters, normalized z̩/ʐ̩->ɿ/ʅ and ŋ̍->ŋ̩, converted superscript ⁻ sandhi to Chao citation(sandhi) format, added OpenCC simplified lookup aliases. Distributed as an independent GPLv3 §5 Mere Aggregation asset under CC BY-SA 4.0."
+    },
+    "cmn-cd.tsv.gz": {
+      "fileName": "cmn-cd.tsv.gz",
+      "entries": 19714,
+      "bytes": 181439,
+      "sha256": "0a7f8bfaf27b890708749070e97cacacca4a2facb28ab7844eab17fb8529cbad",
+      "dialectId": "cmn-cd",
+      "license": "GPL-3.0",
+      "licenseFile": "public/licenses/shupin-gpl-3.0.txt",
+      "upstreamRepo": "Papnas/shupin",
+      "commit": "fad8ebe464effbc12466d218b81afbce047b3b5b",
+      "sourceFiles": [
+        "shupin.dict.yaml"
+      ],
+      "modifications": "Converted Shupin dictionary following shupin_cendu.schema.yaml Chengdu algebra (入派阳平 5->2, 平翘合并 zh/ch/sh->z/c/s, hu->fu, r+i->ʐʅ, -e->ɛ, jqx+u5->io), restored primary-first weight ordering and simplified archaic collisions, converted Chengdu tones (55/21/53/213/33) to IPA, and added OpenCC simplified lookup keys."
+    },
+    "beida-zihui.tsv.gz": {
+      "fileName": "beida-zihui.tsv.gz",
+      "entries": 10162,
+      "bytes": 85147,
+      "sha256": "a422cc47de855186f145fe14c145fe0a4fe01a6e1caeb3d562af494c3687e07f",
+      "dialectId": "beida-zihui",
+      "license": "CC-BY-4.0",
+      "licenseFile": "public/licenses/beidazihui-cc-by-4.0.txt",
+      "upstreamRepo": "lexibank/beidazihui",
+      "commit": "816ce3fb2d0c22341764bf3023930d36b4856b5b",
+      "sourceFiles": [
+        "cldf/languages.csv",
+        "cldf/parameters.csv",
+        "cldf/forms.csv"
+      ],
+      "modifications": "Converted curated CLDF Segments (+ syllable boundaries) to normalized narrow IPA with Chao tone bars, excluded ZhongyuanYinyun historical rows. Catalog-only comparative sandbox."
+    },
+    "liu-19.tsv.gz": {
+      "fileName": "liu-19.tsv.gz",
+      "entries": 4260,
+      "bytes": 48927,
+      "sha256": "a3181d5bd029d16fddbdd8a568725d9ef1556f5d8965396e326808105ce5b5c1",
+      "dialectId": "liu-19",
+      "license": "CC-BY-4.0",
+      "licenseFile": "public/licenses/liusinitic-cc-by-4.0.txt",
+      "upstreamRepo": "lexibank/liusinitic",
+      "commit": "54f6742d9fa60315ae41b91d0d1e02f04036efb5",
+      "sourceFiles": [
+        "cldf/languages.csv",
+        "cldf/parameters.csv",
+        "cldf/forms.csv"
+      ],
+      "modifications": "Converted curated CLDF Segments (+ syllable boundaries) to normalized narrow IPA with Chao tone bars, preserving citation/sandhi pairs. Catalog-only comparative sandbox."
+    }
+  }
+}

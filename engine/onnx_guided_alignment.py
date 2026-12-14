@@ -226,10 +226,7 @@ def _viterbi_guided_align_v2(
             last_end = e_sec
             out_spans.append((s_sec, e_sec, int(pid), sc))
         else:
-            s_sec = last_end
-            e_sec = min(t_len * hop_sec, last_end + hop_sec)
-            last_end = e_sec
-            out_spans.append((s_sec, e_sec, int(pid), -5.0))
+            return [], -1e18
     return out_spans, total_score / float(max(1, t_len))
 
 
@@ -515,10 +512,7 @@ def _viterbi_guided_align_m33(
             last_end = e_sec
             out_spans.append((s_sec, e_sec, rep_pid, sc))
         else:
-            s_sec = last_end
-            e_sec = min(t_len * hop_sec, last_end + hop_sec)
-            last_end = e_sec
-            out_spans.append((s_sec, e_sec, rep_pid, -5.0))
+            return [], -1e18
     return out_spans, total_score / float(max(1, t_len))
 
 
@@ -678,16 +672,6 @@ def _load_m33_align_vocab() -> Optional[Tuple[Tuple[str, ...], Any]]:
             return nfc_to_id.get(base_only)
 
         return vocab, _norm_from_json
-    except Exception:
-        pass
-    try:
-        from pathlib import Path
-        import sys
-        m33_dir = Path(__file__).resolve().parents[1] / "experiments" / "m33_v2"
-        if m33_dir.is_dir() and str(m33_dir) not in sys.path:
-            sys.path.insert(0, str(m33_dir))
-        from vox2align_m33_vocab import ALIGN_M33_VOCAB, normalize_ipa_to_id
-        return ALIGN_M33_VOCAB, normalize_ipa_to_id
     except Exception:
         return None
 
@@ -866,6 +850,9 @@ def decode_guided_alignment(
     if mode == "guided" and not alignment_error:
         vocab_sz = int(frame_lp.shape[-1]) if frame_lp.ndim >= 2 else len(ALIGN_VOCAB_V2)
         syl_groups, flat_pids, opt_sil = _text_to_v2_target_hierarchy(text_clean, lang=lang, vocab_size=vocab_sz)
+        w_arr = np.asarray(w, dtype=np.float32)
+        w_finite = np.nan_to_num(w_arr, nan=0.0, posinf=0.0, neginf=0.0) if w_arr.size > 0 else np.zeros(0, dtype=np.float32)
+        w_has_speech = (w_finite.size > 0) and (float(np.max(np.abs(w_finite))) >= 1e-5)
         if strict:
             han = re.findall(r"[\u4e00-\u9fff]", text_clean)
             aligned_han = re.findall(r"[\u4e00-\u9fff]", "".join(g["text"] for g in syl_groups))
@@ -875,14 +862,18 @@ def decode_guided_alignment(
                 g["lang"] not in ("zh", "en", "ja", "ko") or (lang != "auto" and g["lang"] != lang) for g in syl_groups
             ):
                 alignment_error = {"code": "unsupported_text", "hint": "原文无法转换为所选语言可用的音素（支持普通话、英语、日语、韩语）"}
-            elif len(flat_pids) > n_f:
+            elif n_f <= 0 or len(flat_pids) > n_f:
                 alignment_error = {"code": "text_too_long", "hint": "原文的音素数超过录音可用帧数，请核对原文或分段对齐"}
-            elif float(np.max(np.abs(w))) < 1e-5 or np.count_nonzero(sp_p >= 0.42) < 2:
+            elif not w_has_speech or np.count_nonzero(sp_p >= 0.42) < 2:
                 alignment_error = {"code": "no_speech", "hint": "模型未检测到可对齐的语音，请检查录音和所选范围"}
-        elif not flat_pids:
+        elif n_f <= 0 or not w_has_speech:
+            mode = "none"
+        elif not flat_pids or len(flat_pids) > n_f:
             mode = "blind"
 
     if mode == "guided" and not alignment_error:
+        spans = []
+        align_score = -1e18
         if vocab_sz > len(ALIGN_VOCAB_V2):
             hmm_groups, hmm_opt_sil, phone_ranges = _expand_m33_allophone_groups(
                 syl_groups, vocab_sz, allow_diphthong_split=True,
@@ -891,25 +882,30 @@ def decode_guided_alignment(
                 hmm_groups, hmm_opt_sil, phone_ranges = _expand_m33_allophone_groups(
                     syl_groups, vocab_sz, allow_diphthong_split=False,
                 )
-            raw_spans, align_score = _viterbi_guided_align_m33(
-                frame_lp, hmm_groups, optional_sil_after=hmm_opt_sil,
-            )
-            spans = []
-            for p_i, (h0, h1) in enumerate(phone_ranges):
-                sub = raw_spans[h0:h1]
-                s_sec = sub[0][0]
-                e_sec = sub[-1][1]
-                sc_mean = float(np.mean([x[3] for x in sub]))
-                spans.append((s_sec, e_sec, int(flat_pids[p_i]), sc_mean))
+            if len(hmm_groups) <= n_f:
+                raw_spans, align_score = _viterbi_guided_align_m33(
+                    frame_lp, hmm_groups, optional_sil_after=hmm_opt_sil,
+                )
+                if len(raw_spans) == len(hmm_groups):
+                    for p_i, (h0, h1) in enumerate(phone_ranges):
+                        sub = raw_spans[h0:h1]
+                        s_sec = sub[0][0]
+                        e_sec = sub[-1][1]
+                        sc_mean = float(np.mean([x[3] for x in sub]))
+                        spans.append((s_sec, e_sec, int(flat_pids[p_i]), sc_mean))
         else:
             spans, align_score = _viterbi_guided_align_v2(
                 frame_lp, ctc_lp, bnd_p[:, 0], sp_p, flat_pids, optional_sil_after=opt_sil,
             )
-        if strict and (
+        bad_guided = (
             not np.isfinite(align_score) or align_score < -1e12 or len(spans) != len(flat_pids)
             or any(end <= start for start, end, _, _ in spans)
-        ):
-            alignment_error = {"code": "alignment_failed", "hint": "模型无法为原文匹配完整的音素边界，请核对原文与录音"}
+        )
+        if bad_guided:
+            if strict:
+                alignment_error = {"code": "alignment_failed", "hint": "模型无法为原文匹配完整的音素边界，请核对原文与录音"}
+            else:
+                mode = "blind"
     if alignment_error:
         mode = "none"
 
@@ -955,16 +951,207 @@ def decode_guided_alignment(
     return mode, alignment_error, phones, syllables, english_word_spans, align_score
 
 
-def decode_browser_joint(wave, text, lang, frame_logits, ctc_logits, boundary_logits, speech_logits):
-    """Decode actual joint ONNX output and export the desktop guided response shape."""
+def blind_decode_m33_narrow_island(
+    frame_lp: np.ndarray,
+    bnd_p: np.ndarray,
+    sp_p: np.ndarray,
+    lang_p: Optional[np.ndarray],
+    vocab: Sequence[str],
+    lang_names: Sequence[str],
+    t_offset: int,
+    hop_sec: float = 0.02,
+    force_lang: Optional[str] = None,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Decode any language/singing speech island into strict narrow IPA using Vox2Align-M33."""
+    t_len, v_len = frame_lp.shape
+    em = frame_lp.astype(np.float64).copy()
+    em[:, V2_BLANK_ID] = -1e9
+    sp = np.clip(sp_p.astype(np.float64), 1e-4, 1.0 - 1e-4)
+    em[:, V2_SIL_ID] += 0.65 * np.log(1.0 - sp)
+    em[:, 2:] += 0.35 * np.log(sp)[:, None]
+    bnd = np.clip(bnd_p[:, 0].astype(np.float64), 0.01, 0.99)
+    dyn_pen = 1.05 * (1.0 - 0.80 * bnd)
+    dp = np.full((t_len, v_len), -1e18, dtype=np.float64)
+    bp = np.zeros((t_len, v_len), dtype=np.int32)
+    dp[0] = em[0]
+    for t in range(1, t_len):
+        prev = dp[t - 1]
+        best_i = int(np.argmax(prev))
+        sw = prev[best_i] - dyn_pen[t]
+        use_sw = sw > prev
+        dp[t] = np.where(use_sw, sw, prev) + em[t]
+        bp[t] = np.where(use_sw, best_i, np.arange(v_len, dtype=np.int32))
+    path = np.zeros(t_len, dtype=np.int32)
+    path[t_len - 1] = int(np.argmax(dp[t_len - 1]))
+    for t in range(t_len - 1, 0, -1):
+        path[t - 1] = int(bp[t, path[t]])
+
+    segs: List[Tuple[int, int, int]] = []
+    cur_p, cur_s = int(path[0]), 0
+    for t in range(1, t_len):
+        if int(path[t]) != cur_p:
+            segs.append((cur_s, t, cur_p))
+            cur_s, cur_p = t, int(path[t])
+    segs.append((cur_s, t_len, cur_p))
+
+    if force_lang:
+        dom_lang = force_lang
+    elif lang_p is not None and lang_p.size > 0:
+        lang_mean = lang_p.mean(axis=0)
+        dom_lang_idx = int(np.argmax(lang_mean[1:])) + 1 if len(lang_mean) > 1 else 0
+        dom_lang = str(lang_names[dom_lang_idx]) if dom_lang_idx < len(lang_names) else "ipa"
+    else:
+        dom_lang = "ipa"
+    vowels_ch = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
+
+    phones: List[Dict[str, Any]] = []
+    for s, e, pid in segs:
+        if pid <= V2_SIL_ID or pid >= len(vocab):
+            continue
+        sym = str(vocab[pid])
+        conf = float(np.exp(np.clip(np.mean(frame_lp[s:e, pid]), -10.0, 0.0)))
+        w0, w1 = max(0, s - 1), min(t_len, s + 2)
+        syl_p = float(np.max(bnd_p[w0:w1, 1])) if s > 0 else 1.0
+        phones.append({
+            "ipa": sym, "pid": pid,
+            "start_s": round((t_offset + s) * hop_sec, 4),
+            "end_s": round((t_offset + e) * hop_sec, 4),
+            "dur_ms": round((e - s) * hop_sec * 1000.0, 1),
+            "conf": round(conf, 3), "is_sil": False,
+            "is_vowel": (sym in ALIGN_V2_VOWEL_SET) or any(ch in vowels_ch for ch in sym),
+            "lang": dom_lang, "syl_onset_prob": syl_p,
+        })
+    if not phones:
+        return [], []
+    groups: List[List[Dict[str, Any]]] = [[phones[0]]]
+    for ph in phones[1:]:
+        if any(x["is_vowel"] for x in groups[-1]) and ph["syl_onset_prob"] >= 0.45:
+            groups.append([ph])
+        else:
+            groups[-1].append(ph)
+    merged: List[List[Dict[str, Any]]] = []
+    for g in groups:
+        if not any(x["is_vowel"] for x in g) and merged:
+            merged[-1].extend(g)
+        else:
+            merged.append(g)
+    syllables: List[Dict[str, Any]] = []
+    for grp in merged:
+        ipa_str = "[" + "".join(x["ipa"] for x in grp) + "]"
+        syllables.append({
+            "label": ipa_str, "sub_label": dom_lang, "lang": dom_lang,
+            "start_s": grp[0]["start_s"], "end_s": grp[-1]["end_s"],
+            "dur_ms": round((grp[-1]["end_s"] - grp[0]["start_s"]) * 1000.0, 1),
+            "phones": grp, "is_sil": False,
+        })
+    return syllables, phones
+
+
+def decode_blind_m33_alignment(
+    frame_lp: np.ndarray,
+    bnd_p: np.ndarray,
+    sp_p: np.ndarray,
+    *,
+    vocab: Sequence[str],
+    lang_names: Sequence[str] = (),
+    lang_p: Optional[np.ndarray] = None,
+    force_lang: Optional[str] = None,
+    hop_sec: float = 0.02,
+) -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    """Segment speech islands and decode narrow IPA phones across the whole utterance."""
+    n_f = len(sp_p)
+    islands: List[Tuple[int, int]] = []
+    in_isl, i0, sil_run = False, 0, 0
+    for t in range(n_f):
+        if sp_p[t] >= 0.38:
+            if not in_isl:
+                i0 = max(0, t - 1)
+                in_isl = True
+            sil_run = 0
+        elif in_isl:
+            sil_run += 1
+            if sil_run >= 6:
+                islands.append((i0, min(n_f, t - sil_run + 2)))
+                in_isl = False
+    if in_isl:
+        islands.append((i0, n_f))
+
+    syllables: List[Dict[str, Any]] = []
+    phones: List[Dict[str, Any]] = []
+    for ia, ib in islands:
+        if ib - ia < 3:
+            continue
+        isl_syls, isl_phs = blind_decode_m33_narrow_island(
+            frame_lp[ia:ib],
+            bnd_p[ia:ib],
+            sp_p[ia:ib],
+            lang_p[ia:ib] if lang_p is not None else None,
+            vocab,
+            lang_names,
+            t_offset=ia,
+            hop_sec=hop_sec,
+            force_lang=force_lang,
+        )
+        syllables.extend(isl_syls)
+        phones.extend(isl_phs)
+    return syllables, phones
+
+
+def decode_browser_joint(
+    wave,
+    text,
+    lang,
+    frame_logits,
+    ctc_logits,
+    boundary_logits,
+    speech_logits,
+    *,
+    alignment_mode: Optional[str] = None,
+):
+    """Decode actual joint ONNX output and export the desktop guided/blind response shape."""
     speech = _sigmoid(speech_logits.reshape(-1))
+    text_clean = unicodedata.normalize('NFKC', text or '').replace('’', "'").strip()
+    frame_lp = _log_softmax(frame_logits)
+    bnd_p = _sigmoid(boundary_logits)
+    is_m33 = int(frame_logits.shape[-1]) > len(ALIGN_VOCAB_V2)
+
+    changes = np.flatnonzero(np.diff(speech >= 0.42)) + 1
+    edges = [0, *changes.tolist(), len(speech)]
+    speech_spans = [(a * 0.02, b * 0.02, 'speech' if speech[a] >= 0.42 else 'sil')
+                    for a, b in zip(edges, edges[1:])]
+
+    if lang == 'ipa' or alignment_mode == 'blind' or (alignment_mode is None and not text_clean):
+        vpack = _load_m33_align_vocab() if is_m33 else None
+        vocab = vpack[0] if vpack is not None else ALIGN_VOCAB_V2
+        syllables, phones = decode_blind_m33_alignment(
+            frame_lp,
+            bnd_p,
+            speech,
+            vocab=vocab,
+            force_lang='ipa' if lang == 'ipa' else None,
+        )
+        if not phones:
+            return {'alignmentError': {'code': 'no_speech', 'hint': '模型未检测到可识别的语音音素，请检查录音与音量'}}
+        return {'alignment': {
+            'mode': 'blind',
+            'model': 'Vox2Align-Lite v2' if is_m33 else 'Vox2Tract-Lite',
+            'model_version': 'm33' if is_m33 else 'joint-v4',
+            'model_step': None if is_m33 else 10000,
+            'phones': phones,
+            'syllables': syllables,
+            'align_score': 0.0,
+            'textgrid': _export_praat_textgrid(
+                len(speech) * 0.02, syllables, phones, speech_spans=speech_spans,
+            ),
+        }}
+
     mode, error, phones, syllables, words, score = decode_guided_alignment(
         wave,
-        unicodedata.normalize('NFKC', text or '').replace('’', "'").strip(),
+        text_clean,
         lang,
-        _log_softmax(frame_logits),
+        frame_lp,
         _log_softmax(ctc_logits),
-        _sigmoid(boundary_logits),
+        bnd_p,
         speech,
         strict=True,
     )
@@ -972,11 +1159,6 @@ def decode_browser_joint(wave, text, lang, frame_logits, ctc_logits, boundary_lo
         return {'alignmentError': error}
     if mode != 'guided':
         return {'alignmentError': {'code': 'alignment_failed', 'hint': '模型未返回引导对齐结果'}}
-    changes = np.flatnonzero(np.diff(speech >= 0.42)) + 1
-    edges = [0, *changes.tolist(), len(speech)]
-    speech_spans = [(a * 0.02, b * 0.02, 'speech' if speech[a] >= 0.42 else 'sil')
-                    for a, b in zip(edges, edges[1:])]
-    is_m33 = int(frame_logits.shape[-1]) > len(ALIGN_VOCAB_V2)
     return {'alignment': {
         'mode': 'guided',
         'model': 'Vox2Align-Lite v2' if is_m33 else 'Vox2Tract-Lite',

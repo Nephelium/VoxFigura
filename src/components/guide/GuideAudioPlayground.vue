@@ -39,6 +39,7 @@ const compareFrames = ref<PrewarmFrame[]>([]);
 
 let audioEl: HTMLAudioElement | null = null;
 let rafId = 0;
+let altTimer = 0;
 let altQueue: GuideQuickAudioClip[] = [];
 
 const activeClip = computed<GuideQuickAudioClip | undefined>(
@@ -108,6 +109,10 @@ function contourPath(contours: ContourDict | undefined, key: string, close = fal
 }
 
 function stopAudio(resetAlternate = true): void {
+  if (altTimer) {
+    window.clearTimeout(altTimer);
+    altTimer = 0;
+  }
   if (rafId) {
     cancelAnimationFrame(rafId);
     rafId = 0;
@@ -160,7 +165,16 @@ function playSingleClip(clip: GuideQuickAudioClip, fromAlternate = false): void 
   const handleClipFinished = () => {
     if (alternating.value && altQueue.length > 0) {
       const next = altQueue.shift()!;
-      window.setTimeout(() => {
+      if (rafId) {
+        cancelAnimationFrame(rafId);
+        rafId = 0;
+      }
+      el.pause();
+      el.onended = null;
+      el.onerror = null;
+      if (altTimer) window.clearTimeout(altTimer);
+      altTimer = window.setTimeout(() => {
+        altTimer = 0;
         if (alternating.value) playSingleClip(next, true);
       }, 220);
       return;

@@ -3,7 +3,7 @@ import { extname, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const edition = process.argv[2];
-if (!['public', 'hackathon', 'friends'].includes(edition)) throw new Error('Choose public, hackathon or friends.');
+if (!['public', 'hackathon'].includes(edition)) throw new Error('Choose public or hackathon.');
 const repoRoot = fileURLToPath(new URL('../', import.meta.url));
 const output = process.argv[3] ? resolve(process.argv[3]) : fileURLToPath(new URL('../dist-' + edition + '/', import.meta.url));
 const textFormats = new Set(['.html', '.js', '.mjs', '.json', '.css', '.svg', '.txt', '.dict']);
@@ -53,7 +53,7 @@ async function inspect(directory) {
       }
       if (
         /\/api\/(?:zhihu\/|explore\/repo-)|\/assets\/kanshan\//.test(content) ||
-        /刘看山|kanshan/i.test(content) ||
+        /刘看山|kanshan|vocalcut\.hackathon\.zhihuNickname/i.test(content) ||
         zhihuCredentialLeak.test(content) ||
         contestServerLeak.test(content)
       ) {

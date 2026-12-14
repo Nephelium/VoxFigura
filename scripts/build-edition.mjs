@@ -1,8 +1,26 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
-import { resolve } from 'node:path';
-import { existsSync, readdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
+import { existsSync, readdirSync, rmdirSync, unlinkSync } from 'node:fs';
 import { build } from 'vite';
+
+const MANAGED_OUT_DIRS = {
+  web: 'dist-public',
+  public: 'dist-public-engine',
+  hackathon: 'dist-hackathon',
+  'hackathon-web': 'dist-hackathon-web',
+  'web-local': '.cache/web-local',
+};
+
+function cleanTree(dir) {
+  if (!existsSync(dir)) return;
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, entry.name);
+    if (entry.isDirectory()) cleanTree(full);
+    else unlinkSync(full);
+  }
+  rmdirSync(dir);
+}
 
 const [mode, ...args] = process.argv.slice(2);
 if (!['web', 'web-local', 'public', 'hackathon', 'hackathon-web'].includes(mode) ||
@@ -13,6 +31,9 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const customOutput = args[1] && resolve(args[1]);
 if (customOutput && existsSync(customOutput) && readdirSync(customOutput).length) {
   throw new Error('自定义输出目录已有文件，请指定空目录，以免覆盖其他工程。');
+}
+if (!customOutput) {
+  cleanTree(resolve(root, MANAGED_OUT_DIRS[mode]));
 }
 let output;
 await build({

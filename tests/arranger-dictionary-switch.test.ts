@@ -1,4 +1,13 @@
 import { describe, expect, it } from 'vitest';
+import { HISTORICAL_CHINESE_SCHEMES, LYRICS_LANGUAGE_OPTIONS, SINITIC_DIALECT_SCHEMES } from '@vocalcut/g2p';
+import {
+  buildArrangerDialectOptions,
+  buildArrangerDictionaryOptions,
+  dictionaryIdForTrackLanguage,
+  isDialectArrangerDictionary,
+  isMandarinArrangerDictionary,
+  resolveArrangerDictionary,
+} from '../src/components/studio/arranger-dictionaries';
 import {
   analyzeLyrics,
   applyMandarinReadingOverrides,
@@ -8,10 +17,18 @@ import {
   visibleMandarinStandards,
   type LyricRow,
 } from '../src/components/studio/arranger-edit';
+import { parseBatchLyricsSlots } from '../src/components/studio/batch-lyrics';
 import { pipaXingExample } from '../src/components/studio/pipa-xing-example';
+import { deleteDialect, saveDialect } from '../src/data/dialect-user-library';
 import { createIpaPoseSet, deleteIpaPoseSet, getSelectedIpaPoseMatch } from '../src/data/ipa-pose-sets';
 import { phoneTraits, splitPhoneNotation } from '../src/data/ipa-segments';
-import { dictionaryPrefs } from '../src/data/user-lexicon';
+import {
+  createUserLexiconBook,
+  deleteUserLexiconBook,
+  dictionaryPrefs,
+  saveSyllableToUserLexicon,
+  updateDictionaryPrefs,
+} from '../src/data/user-lexicon';
 
 function makeRow(overrides: Partial<LyricRow> & { id: string; char: string; ipa: string }): LyricRow {
   return {
@@ -240,5 +257,285 @@ describe('arranger dictionary switching and lyric rebinding', () => {
     const bjRows = await analyzeLyrics('知吃诗字词四', 'Standard Chinese (Beijing)', 'JD2', false);
     const switched = rebindLyrics(untRows, bjRows, { refreshIpa: true, keepToneWhenMissing: true });
     expect(switched.map((r) => r.ipa)).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
+  });
+
+  it('resolves and lists every system dictionary including all 16 historical Chinese schemes, Cantonese, dialects, personal books, and foreign built-ins', () => {
+    expect(LYRICS_LANGUAGE_OPTIONS.some((o) => o.id === 'ltc')).toBe(true);
+    expect(LYRICS_LANGUAGE_OPTIONS.some((o) => o.id === 'ko')).toBe(true);
+
+    expect(readingStandard('mandarin:UntPhesoca严')).toBe('UntPhesoca严');
+    expect(readingStandard('builtin:ltc-unt')).toBe('builtin:ltc-unt');
+    expect(readingStandard('builtin:ltc-high-tang')).toBe('builtin:ltc-high-tang');
+    expect(readingStandard('builtin:ltc-pboc')).toBe('builtin:ltc-pboc');
+    expect(readingStandard('builtin:yue-full')).toBe('builtin:yue-full');
+    expect(readingStandard('yue')).toBe('yue');
+    expect(readingStandard('english')).toBe('english');
+    expect(readingStandard('japanese')).toBe('japanese');
+    expect(readingStandard('kana')).toBe('kana');
+    expect(readingStandard('korean')).toBe('korean');
+    expect(readingStandard('nonexistent-dict-id')).toBe('UntPhesoca宽');
+
+    expect(isMandarinArrangerDictionary('UntPhesoca宽')).toBe(true);
+    expect(isMandarinArrangerDictionary('builtin:ltc-unt')).toBe(false);
+    expect(isMandarinArrangerDictionary('builtin:yue-full')).toBe(false);
+
+    const untResolved = resolveArrangerDictionary('builtin:ltc-unt');
+    expect(untResolved.kind).toBe('historical');
+    expect(untResolved.historicalScheme).toBe('unt');
+    expect(untResolved.impliedPrimaryLang).toBe('ltc');
+
+    expect(dictionaryIdForTrackLanguage('ltc', 'UntPhesoca宽')).toBe(dictionaryPrefs.value.ltcDictionaryId);
+    expect(dictionaryIdForTrackLanguage('ltc', 'builtin:ltc-high-tang')).toBe('builtin:ltc-high-tang');
+    expect(dictionaryIdForTrackLanguage('yue', 'UntPhesoca宽')).toBe('builtin:yue-full');
+
+    const options = buildArrangerDictionaryOptions();
+    for (const scheme of HISTORICAL_CHINESE_SCHEMES) {
+      expect(options.some((o) => o.value === scheme.dictId && o.group === '古汉语拟音（上古至近代）')).toBe(true);
+    }
+    expect(options.some((o) => o.value === 'builtin:yue-full')).toBe(true);
+    expect(options.some((o) => o.value === 'yue')).toBe(true);
+    expect(options.some((o) => o.value === 'english')).toBe(true);
+    expect(options.some((o) => o.value === 'japanese')).toBe(true);
+    expect(options.some((o) => o.value === 'kana')).toBe(true);
+    expect(options.some((o) => o.value === 'korean')).toBe(true);
+  });
+
+  it('switches《琵琶行》opening to historical Chinese reconstructions without applying Mandarin overrides and works in batch fill', async () => {
+    const snippet = '浔阳江头夜送客';
+    const mandarinRows = (await analyzeLyrics(snippet, 'UntPhesoca宽', 'JD2', false, {
+      primaryLang: 'zh',
+      singing: true,
+    })).map((r, idx) => ({ ...r, id: `m_${idx}`, score: '[1]/', tone: '35' }));
+
+    const untRows = await analyzeLyrics(snippet, 'builtin:ltc-unt', 'JD2', false);
+    const highTangRows = await analyzeLyrics(snippet, 'builtin:ltc-high-tang', 'JD2', false);
+    const pbocRows = await analyzeLyrics(snippet, 'builtin:ltc-pboc', 'JD2', false);
+
+    expect(untRows).toHaveLength(7);
+    expect(untRows.every((r) => r.language === 'ltc' && r.ipa.length > 0)).toBe(true);
+    expect(highTangRows.every((r) => r.language === 'ltc' && r.ipa.length > 0)).toBe(true);
+    expect(pbocRows.every((r) => r.language === 'ltc' && r.ipa.length > 0)).toBe(true);
+    expect(untRows.map((r) => r.ipa)).not.toEqual(mandarinRows.map((r) => r.ipa));
+    expect(pbocRows.map((r) => r.ipa)).not.toEqual(untRows.map((r) => r.ipa));
+
+    const rebound = rebindLyrics(mandarinRows, untRows, {
+      refreshIpa: true,
+      keepToneWhenMissing: false,
+    });
+    expect(rebound.map((r) => r.id)).toEqual(mandarinRows.map((r) => r.id));
+    expect(rebound.map((r) => r.score)).toEqual(mandarinRows.map((r) => r.score));
+    expect(rebound.every((r) => r.language === 'ltc' && r.tone === undefined)).toBe(true);
+
+    const batchSlots = await parseBatchLyricsSlots('浔阳 - 客', 'builtin:ltc-unt', 'JD2', {
+      primaryLang: 'ltc',
+      singing: true,
+    });
+    expect(batchSlots.map((s) => s.kind)).toEqual(['lyric', 'lyric', 'continuation', 'lyric']);
+    if (batchSlots[0]?.kind === 'lyric') {
+      expect(batchSlots[0].language).toBe('ltc');
+      expect(batchSlots[0].ipa).toBe(untRows[0]?.ipa);
+    }
+  });
+
+  it('supports full Cantonese, Korean, kana-vs-MFA Japanese, partial custom dialects, and personal lexicon books', async () => {
+    const yueRows = await analyzeLyrics('香港', 'builtin:yue-full', 'JD2', false);
+    expect(yueRows.every((r) => r.language === 'yue' && r.ipa.length > 0)).toBe(true);
+
+    const koRows = await analyzeLyrics('안녕', 'korean', 'JD2', false);
+    expect(koRows.every((r) => r.language === 'ko' && r.ipa.length > 0)).toBe(true);
+
+    const kanaOnlyRows = await analyzeLyrics('さくら', 'kana', 'JD2', false);
+    const jaMfaRows = await analyzeLyrics('さくら', 'japanese', 'JD2', false);
+    expect(kanaOnlyRows.map((r) => r.char)).toEqual(['さ', 'く', 'ら']);
+    expect(jaMfaRows.map((r) => r.char)).toEqual(['さ', 'く', 'ら']);
+
+    // Partial custom dialect: covered chars use dialect tone/sandhi, uncovered chars become empty/unresolved instead of retaining old Mandarin IPA
+    const prevZhUsePersonal = dictionaryPrefs.value.zhUsePersonal;
+    const prevActiveBookId = dictionaryPrefs.value.activeBookId;
+    const dialect = saveDialect({
+      name: `测试方言-${Date.now()}`,
+      base: 'wuu',
+      tones: [{ name: '阴平', chao: '55', pts: [22, 22, 22], checked: false }],
+      sandhi: [],
+      lexicon: [{ text: '江', ipa: 'kɑŋ˥˥', note: '' }],
+    });
+    const genericBookId = createUserLexiconBook(`测试通用词典-${Date.now()}`, undefined, undefined, false);
+    const ltcBookId = createUserLexiconBook(`测试古音词典-${Date.now()}`, undefined, 'builtin:ltc-unt', false);
+
+    try {
+      const mandarinBase = await analyzeLyrics('江陌', 'UntPhesoca宽', 'JD2', false);
+      const dialectRows = await analyzeLyrics('江陌', dialect.id, 'JD2', false);
+      expect(dialectRows).toHaveLength(2);
+      expect(dialectRows[0]?.ipa).toBe('kɑŋ˥˥');
+      expect(dialectRows[1]?.ipa).toBe('');
+      expect(dialectRows[1]?.unresolved).toBe(true);
+
+      const reboundDialect = rebindLyrics(mandarinBase, dialectRows, {
+        refreshIpa: true,
+        keepToneWhenMissing: false,
+      });
+      expect(reboundDialect[0]?.ipa).toBe('kɑŋ˥˥');
+      expect(reboundDialect[1]?.ipa).toBe('');
+
+      // Explicit generic personal book applies even when zhUsePersonal is false
+      expect(genericBookId).toBeTruthy();
+      expect(ltcBookId).toBeTruthy();
+      if (genericBookId && ltcBookId) {
+        updateDictionaryPrefs({ zhUsePersonal: false });
+        saveSyllableToUserLexicon({
+          bookId: genericBookId,
+          word: '江',
+          language: 'zh',
+          ipaPhones: ['k', 'ɑ', 'ŋ'],
+          toneLevels: '55',
+        });
+        const customRows = await analyzeLyrics('江', genericBookId, 'JD2', false);
+        expect(customRows[0]?.ipa).toBe('kɑŋ˥˥');
+
+        // Personal book derived from historical Chinese inherits ltc base & overrides cleanly
+        saveSyllableToUserLexicon({
+          bookId: ltcBookId,
+          word: '江',
+          language: 'ltc',
+          standard: 'builtin:ltc-unt',
+          ipaPhones: ['k', 'ˤ', 'ɔ', 'ŋ'],
+          toneLevels: '22',
+        });
+        const ltcCustomRows = await analyzeLyrics('江阳', ltcBookId, 'JD2', false);
+        expect(ltcCustomRows[0]?.language).toBe('ltc');
+        expect(ltcCustomRows[0]?.ipa).toBe('kˤɔŋ˨˨');
+        expect(ltcCustomRows[1]?.language).toBe('ltc');
+        expect(ltcCustomRows[1]?.ipa.length).toBeGreaterThan(0);
+      }
+    } finally {
+      updateDictionaryPrefs({ zhUsePersonal: prevZhUsePersonal, activeBookId: prevActiveBookId });
+      deleteDialect(dialect.id);
+      if (genericBookId) deleteUserLexiconBook(genericBookId);
+      if (ltcBookId) deleteUserLexiconBook(ltcBookId);
+    }
+  });
+
+  it('marks uncovered historical Chinese Hanzi unresolved and clears unresolved flag when switching to PBOC', async () => {
+    const ocmRows = await analyzeLyrics('隰有苌楚', 'builtin:ltc-schuessler-oc', 'JD2', false);
+    expect(ocmRows.map((r) => r.ipa)).toEqual(['sləp̚', 'wəʔ', '', 'tsʰraʔ']);
+    expect(ocmRows[2]?.language).toBe('ltc');
+    expect(ocmRows[2]?.unresolved).toBe(true);
+
+    const pbocRows = await analyzeLyrics('隰有苌楚', 'builtin:ltc-pboc', 'JD2', false);
+    expect(pbocRows.map((r) => r.ipa)).toEqual(['sləp̚', 'wəʔ', 'draŋ', 'tsʰraʔ']);
+    expect(pbocRows[2]?.unresolved).toBeUndefined();
+
+    const switchedRefresh = rebindLyrics(ocmRows, pbocRows, {
+      refreshIpa: true,
+      keepToneWhenMissing: false,
+    });
+    expect(switchedRefresh[2]?.ipa).toBe('draŋ');
+    expect(switchedRefresh[2]?.unresolved).toBeFalsy();
+
+    const switchedKeepManual = rebindLyrics(ocmRows, pbocRows, {
+      refreshIpa: false,
+      keepToneWhenMissing: false,
+    });
+    expect(switchedKeepManual[2]?.ipa).toBe('draŋ');
+    expect(switchedKeepManual[2]?.unresolved).toBeFalsy();
+  });
+
+  it('lists all built-in/custom dialect dictionaries, preserves dialect selection across track language checks, and applies dialects cleanly to tracks', async () => {
+    const dialect = saveDialect({
+      name: `测试自定义方言-${Date.now()}`,
+      base: 'nan',
+      tones: [{ name: '阴平', chao: '44', pts: [18, 18, 18], checked: false }],
+      sandhi: [],
+      lexicon: [{ text: '江', ipa: 'kaŋ˦˦', note: '' }],
+    });
+    const externalSiniticBookId = createUserLexiconBook(
+      `外部方言词典-${Date.now()}`,
+      undefined,
+      'external:sinitic',
+      false,
+    );
+
+    try {
+      const diaOpts = buildArrangerDialectOptions();
+      for (const scheme of SINITIC_DIALECT_SCHEMES.filter((s) => !s.catalogOnly)) {
+        expect(diaOpts.some((o) => o.value === scheme.dictId && o.group === '内置方言词典')).toBe(true);
+      }
+      expect(diaOpts.some((o) => o.value === 'builtin:dia-beida-18')).toBe(false);
+      expect(diaOpts.some((o) => o.value === 'builtin:yue-full' && o.group === '粤语与自定义方言')).toBe(true);
+      expect(diaOpts.some((o) => o.value === 'yue' && o.group === '粤语与自定义方言')).toBe(true);
+      expect(diaOpts.some((o) => o.value === dialect.id && o.group === '粤语与自定义方言')).toBe(true);
+      if (externalSiniticBookId) {
+        expect(diaOpts.some((o) => o.value === externalSiniticBookId && o.group === '导入 / 个人方言词典')).toBe(true);
+      }
+
+      expect(isDialectArrangerDictionary('builtin:dia-nan-tw')).toBe(true);
+      expect(isDialectArrangerDictionary('builtin:yue-full')).toBe(true);
+      expect(isDialectArrangerDictionary('yue')).toBe(true);
+      expect(isDialectArrangerDictionary(dialect.id)).toBe(true);
+      if (externalSiniticBookId) {
+        expect(isDialectArrangerDictionary(externalSiniticBookId)).toBe(true);
+      }
+      expect(isDialectArrangerDictionary('UntPhesoca宽')).toBe(false);
+      expect(isDialectArrangerDictionary('builtin:ltc-unt')).toBe(false);
+      expect(isDialectArrangerDictionary('english')).toBe(false);
+      expect(isDialectArrangerDictionary('japanese')).toBe(false);
+
+      expect(dictionaryIdForTrackLanguage('zh', 'builtin:dia-nan-tw')).toBe('builtin:dia-nan-tw');
+      expect(dictionaryIdForTrackLanguage('ltc', 'builtin:dia-nan-tw')).toBe(dictionaryPrefs.value.ltcDictionaryId);
+
+      // Even if a track previously had primaryLang='ja', applying a Sinitic dialect uses the dialect lexicon instead of Japanese Kanji
+      const snippet = '浔阳江头夜送客';
+      const mandarinRows = (await analyzeLyrics(snippet, 'UntPhesoca宽', 'JD2', false, {
+        primaryLang: 'zh',
+        singing: true,
+      })).map((r, idx) => ({ ...r, id: `zh_${idx}`, score: '[1]/', tone: '55' }));
+
+      const nanRows = await analyzeLyrics(snippet, 'builtin:dia-nan-tw', 'JD2', false, {
+        primaryLang: 'ja',
+        singing: true,
+      });
+      const nbRows = await analyzeLyrics(snippet, 'builtin:dia-wuu-nb', 'JD2', false, {
+        primaryLang: 'zh',
+        singing: true,
+      });
+      expect(nanRows).toHaveLength(7);
+      expect(nanRows.every((r) => r.language === 'ipa' && r.ipa.length > 0)).toBe(true);
+      expect(nanRows.map((r) => r.ipa)).not.toEqual(mandarinRows.map((r) => r.ipa));
+      expect(nbRows).toHaveLength(7);
+      expect(nbRows.every((r) => r.language === 'ipa' && r.ipa.length > 0)).toBe(true);
+      expect(nbRows.map((r) => r.ipa)).not.toEqual(nanRows.map((r) => r.ipa));
+
+      const rebound = rebindLyrics(mandarinRows, nanRows, {
+        refreshIpa: true,
+        keepToneWhenMissing: false,
+      });
+      expect(rebound.map((r) => r.id)).toEqual(mandarinRows.map((r) => r.id));
+      expect(rebound.map((r) => r.score)).toEqual(mandarinRows.map((r) => r.score));
+      expect(rebound.every((r) => r.language === 'ipa' && r.tone === undefined)).toBe(true);
+
+      const batchSlots = await parseBatchLyricsSlots('浔阳 - 客', 'builtin:dia-nan-tw', 'JD2', {
+        primaryLang: 'zh',
+        singing: true,
+      });
+      expect(batchSlots.map((s) => s.kind)).toEqual(['lyric', 'lyric', 'continuation', 'lyric']);
+      if (batchSlots[0]?.kind === 'lyric') {
+        expect(batchSlots[0].language).toBe('ipa');
+        expect(batchSlots[0].ipa).toBe(nanRows[0]?.ipa);
+      }
+
+      // Partial dialect dictionary (Shanghai Wu) marks missing characters (`浔`) unresolved with empty IPA
+      const shRows = await analyzeLyrics('浔阳', 'builtin:dia-wuu-sh', 'JD2', false, {
+        primaryLang: 'zh',
+        singing: true,
+      });
+      expect(shRows).toHaveLength(2);
+      expect(shRows[0]?.ipa).toBe('');
+      expect(shRows[0]?.unresolved).toBe(true);
+      expect(shRows[1]?.ipa.length).toBeGreaterThan(0);
+      expect(shRows[1]?.unresolved).toBeUndefined();
+    } finally {
+      deleteDialect(dialect.id);
+      if (externalSiniticBookId) deleteUserLexiconBook(externalSiniticBookId);
+    }
   });
 });

@@ -844,7 +844,7 @@ class DenseEngineManager:
                     sess["manual_root"] = manual_root_req
 
                 flutter_val = float(glot_vec[6]) if glot_vec is not None else float(eng.default_flutter)
-                shimmer_val = float(glot_vec[7]) if glot_vec is not None else 0.0
+                shimmer_val = float(glot_vec[7]) if glot_vec is not None and len(glot_vec) >= 8 else 0.0
                 if abs(shimmer_val - sess["shimmer"]) > 1e-4 or abs(flutter_val - sess["flutter"]) > 1e-4:
                     eng.configure_perturbation(
                         {"jitter": 0.0, "shimmer": shimmer_val, "flutter": flutter_val, "seed": 20261120}
@@ -1156,6 +1156,8 @@ class DenseEngineManager:
                 eng, lock = worker
                 out_pairs: List[Tuple[Tuple[Any, ...], Dict[str, Any]]] = []
                 with self._acquire_lock(lock, speaker):
+                    prev_manual = bool(eng.manual_root)
+                    prev_sc = int(eng.section_count) if is_3d else None
                     if is_3d and worker_sc is not None and eng.section_count != worker_sc:
                         eng.set_section_count(worker_sc)
                     eng.set_manual_root(bool(manual_root_req))
@@ -1174,9 +1176,10 @@ class DenseEngineManager:
                             out_pairs.append((key, snap))
                     finally:
                         try:
-                            eng.set_manual_root(False)
-                            if is_3d and eng.section_count != DEFAULT_SECTIONS:
-                                eng.set_section_count(DEFAULT_SECTIONS)
+                            if bool(eng.manual_root) != prev_manual:
+                                eng.set_manual_root(prev_manual)
+                            if is_3d and prev_sc is not None and eng.section_count != prev_sc:
+                                eng.set_section_count(prev_sc)
                         except Exception:
                             pass
                 return out_pairs
@@ -1526,9 +1529,11 @@ class DenseEngineManager:
                 g_vec = first_g if i == 0 else build_glottis_row(i)
                 if per_frame_shimmer and glot_arr is not None and glot_arr.shape[1] >= 8:
                     frame_shimmer = float(glot_arr[i, 7])
-                    if frame_shimmer != shimmer:
-                        eng.configure_perturbation({"jitter": 0.0, "shimmer": frame_shimmer, "flutter": flutter, "seed": seed})
+                    frame_flutter = float(glot_arr[i, 6])
+                    if frame_shimmer != shimmer or frame_flutter != flutter:
+                        eng.configure_perturbation({"jitter": 0.0, "shimmer": frame_shimmer, "flutter": frame_flutter, "seed": seed})
                         shimmer = frame_shimmer
+                        flutter = frame_flutter
                 t_frame_start = i / float(step_hz)
                 t_frame_end = (i + 1) / float(step_hz)
                 in_low_hz_trill = bool(
@@ -1753,6 +1758,7 @@ class DenseEngineManager:
                 is_3d = not speaker.endswith("-2D")
                 parts_local: List[np.ndarray] = []
                 cur_shim = shimmer
+                cur_flut = flutter
                 with self._acquire_lock(lock, speaker):
                     prev_sc = int(eng.section_count) if is_3d else None
                     prev_pert = dict(eng.perturbation) if isinstance(eng.perturbation, dict) else None
@@ -1760,7 +1766,7 @@ class DenseEngineManager:
                     try:
                         if is_3d and target_sc is not None and eng.section_count != target_sc:
                             eng.set_section_count(target_sc)
-                        eng.configure_perturbation({"jitter": 0.0, "shimmer": cur_shim, "flutter": flutter, "seed": seed}, restart=True)
+                        eng.configure_perturbation({"jitter": 0.0, "shimmer": cur_shim, "flutter": cur_flut, "seed": seed}, restart=True)
                         first_tube = tubes_by_key[frame_keys[sf_l]]
                         init_g = g_mat_l[0].copy()
                         init_g[1] = 0.0
@@ -1768,9 +1774,11 @@ class DenseEngineManager:
                         for rel_i, abs_i in enumerate(range(sf_l, ef_l)):
                             if per_frame_shimmer and glot_arr is not None and glot_arr.shape[1] >= 8:
                                 f_shim = float(glot_arr[abs_i, 7])
-                                if f_shim != cur_shim:
-                                    eng.configure_perturbation({"jitter": 0.0, "shimmer": f_shim, "flutter": flutter, "seed": seed})
+                                f_flut = float(glot_arr[abs_i, 6])
+                                if f_shim != cur_shim or f_flut != cur_flut:
+                                    eng.configure_perturbation({"jitter": 0.0, "shimmer": f_shim, "flutter": f_flut, "seed": seed})
                                     cur_shim = f_shim
+                                    cur_flut = f_flut
                             parts_local.append(eng.block_tube(tubes_by_key[frame_keys[abs_i]], np.ascontiguousarray(g_mat_l[rel_i]), step_samples))
                     finally:
                         try:
@@ -2257,6 +2265,7 @@ class DenseEngineManager:
             is_3d = not speaker.endswith("-2D")
             parts_local: List[np.ndarray] = []
             cur_shim = shimmer
+            cur_flut = flutter
             with self._acquire_lock(lock, speaker):
                 prev_sc = int(eng.section_count) if is_3d else None
                 prev_pert = dict(eng.perturbation) if isinstance(eng.perturbation, dict) else None
@@ -2264,7 +2273,7 @@ class DenseEngineManager:
                 try:
                     if is_3d and target_sc is not None and eng.section_count != target_sc:
                         eng.set_section_count(target_sc)
-                    eng.configure_perturbation({"jitter": 0.0, "shimmer": cur_shim, "flutter": flutter, "seed": seed}, restart=True)
+                    eng.configure_perturbation({"jitter": 0.0, "shimmer": cur_shim, "flutter": cur_flut, "seed": seed}, restart=True)
                     first_tube = tmap[fkeys[sf_l]]
                     init_g = g_mat_l[0].copy()
                     init_g[1] = 0.0
@@ -2272,9 +2281,11 @@ class DenseEngineManager:
                     for rel_i, abs_i in enumerate(range(sf_l, ef_l)):
                         if per_frame_shimmer and glot_arr is not None and glot_arr.shape[1] >= 8:
                             f_shim = float(glot_arr[abs_i, 7])
-                            if f_shim != cur_shim:
-                                eng.configure_perturbation({"jitter": 0.0, "shimmer": f_shim, "flutter": flutter, "seed": seed})
+                            f_flut = float(glot_arr[abs_i, 6])
+                            if f_shim != cur_shim or f_flut != cur_flut:
+                                eng.configure_perturbation({"jitter": 0.0, "shimmer": f_shim, "flutter": f_flut, "seed": seed})
                                 cur_shim = f_shim
+                                cur_flut = f_flut
                         parts_local.append(eng.block_tube(tmap[fkeys[abs_i]], np.ascontiguousarray(g_mat_l[rel_i]), step_samples))
                 finally:
                     try:
@@ -2342,7 +2353,8 @@ class DenseEngineManager:
         try:
             # Compute Chunk 0 on Worker 0 (or use cache) and yield IMMEDIATELY!
             t_c0 = time.perf_counter()
-            if cached_pcms[0] is None:
+            c0_cache_hit = cached_pcms[0] is not None
+            if not c0_cache_hit:
                 cached_pcms[0] = _exec_block(workers_pool[0], c0_sf, c0_ef, c0_gmat, c0_key, c0_fkeys, c0_tmap)
             c0_ms = round((time.perf_counter() - t_c0) * 1000.0, 1)
 
@@ -2456,13 +2468,13 @@ class DenseEngineManager:
                         "left_is_silence": lk == "silence",
                         "right_is_silence": rk == "silence",
                         "cut_reason": rk,
-                        "cache_hit": ci not in remaining_missed and (ci > 0 or c0_ms < 5.0),
+                        "cache_hit": c0_cache_hit if ci == 0 else (ci not in remaining_missed),
                         "model_ms": c0_ms if ci == 0 else round((time.perf_counter() - t_start) * 1000.0, 1),
                         "pcm_i16_b64": base64.b64encode(pcm_bytes).decode("ascii"),
                     }
         finally:
             if bg_pool is not None:
-                bg_pool.shutdown(wait=False)
+                bg_pool.shutdown(wait=False, cancel_futures=True)
 
         yield {
             "ok": True,

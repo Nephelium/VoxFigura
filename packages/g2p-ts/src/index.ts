@@ -5,22 +5,12 @@ export {
   stripMandarinParenAnnotations,
   resolveMandarinPinyinOverride,
   standards,
-  dataInventory,
   addToneMark,
   displayEntry,
   variantKey,
   convertText,
   variantsFor,
-  autoErhuaPairs,
-  moveErhuaPairs,
-  plainOutput,
-  effectiveIpaSize,
   createDraft,
-  createPageDraft,
-  moveVariantChoices,
-  snapshotDraft,
-  restoreDraft,
-  restoreTableDraft,
   type MappingStandard,
   type IpaStandard,
   type DisplayMode,
@@ -43,37 +33,6 @@ export {
 } from './unt.ts';
 
 export {
-  defaultToneSettings,
-  toneSuffix,
-  toneSymbols,
-  toneClasses,
-  validateToneSettings,
-  transcribeTone,
-  tonePreview,
-  type ToneSettings,
-} from './tones.ts';
-
-export {
-  emptyLibrary,
-  syllableKey,
-  parseDelimited,
-  suggestColumns,
-  columnLabel,
-  tableRows,
-  tableName,
-  restoreLibrary,
-  addTable,
-  replaceTable,
-  removeTable,
-  CustomTableStore,
-  tableErrorNeedsReload,
-  type TableKind,
-  type CustomTable,
-  type TableLibrary,
-  type ImportColumns,
-} from './custom-tables.ts';
-
-export {
   tonicMidi,
   readNumberedScore,
   type SongTonic,
@@ -88,9 +47,17 @@ export {
   pauseMark,
   longPause,
   IPA_SPACE_PAUSE_MS,
-  IPA_SLASH_PAUSE_MS,
+  IPA_SHORT_PAUSE_MS,
+  IPA_MEDIUM_PAUSE_MS,
   IPA_LONG_PAUSE_MS,
+  EXTIPA_TIMED_PAUSE_MAX_MS,
   IPA_SPACE_PAUSE_TOKEN,
+  EXTIPA_PAUSE_SOURCE,
+  parseExtIpaPause,
+  hasExtIpaPause,
+  matchExtIpaPauseAt,
+  stripExtIpaPauses,
+  extractChunkOnlyPause,
   startsIpa,
   speechTokens,
   isKanaRun,
@@ -101,6 +68,8 @@ export {
   extractLastLanguageBracketTag,
   type BracketLanguageTag,
   type ProsodyLangHint,
+  type ParsedExtIpaPause,
+  type ResolvedPauseDirective,
 } from './text-tokens.ts';
 
 export {
@@ -177,6 +146,45 @@ export {
 } from './cantonese-dictionary.ts';
 
 export {
+  SINITIC_DIALECT_SCHEMES,
+  isSiniticDialectId,
+  getSiniticDialectMeta,
+  siniticDialectFromDictId,
+  loadSiniticDialectDictionary,
+  isSiniticDialectDictionaryLoaded,
+  getCachedSiniticDialectDictionary,
+  lookupSiniticDialectHanRun,
+  listSiniticDialectCatalogEntries,
+  type SiniticDialectId,
+  type SiniticDialectMeta,
+  type SiniticDialectRowRecord,
+  type SiniticDialectLexicon,
+} from './sinitic-dialect-dictionary.ts';
+
+export {
+  HISTORICAL_CHINESE_SCHEMES,
+  HISTORICAL_CHINESE_SCHEME_IDS,
+  isHistoricalChineseSchemeId,
+  historicalSchemeFromDictId,
+  loadHistoricalChineseDictionary,
+  isHistoricalChineseDictionaryLoaded,
+  getCachedHistoricalChineseDictionary,
+  lookupHistoricalChineseHanRun,
+  lookupHistoricalCharDetails,
+  listHistoricalChineseCatalogEntries,
+  loadTraditionalToVariantsMap,
+  loadHistoricalCorePositions,
+  type HistoricalChineseSchemeId,
+  type HistoricalChineseSchemeMeta,
+  type HistoricalPositionMeta,
+  type HistoricalCharEntry,
+  type HistoricalSchemeReading,
+  type HistoricalReadingDetail,
+  type HistoricalChineseLexicon,
+  type HistoricalCatalogSummaryEntry,
+} from './historical-chinese-dictionary.ts';
+
+export {
   isHangulRun,
   normalizeKoreanWord,
   applyKoreanPhonologyHangul,
@@ -207,3 +215,5 @@ export {
   type LanguageSelection,
   type LyricsLanguageOption,
 } from './multilang-g2p.ts';
+
+export { foldZhTradToSimp } from './zh-fold.ts';

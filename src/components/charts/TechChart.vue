@@ -1,7 +1,5 @@
-<script setup lang="ts">
-import { triggerUrlDownload } from '@/components/modals/download';
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
-import * as echarts from 'echarts/core';
+<script lang="ts">
+import * as echartsRuntime from 'echarts/core';
 import {
   BarChart,
   LineChart,
@@ -18,10 +16,8 @@ import {
   TooltipComponent,
 } from 'echarts/components';
 import { CanvasRenderer } from 'echarts/renderers';
-import type { EChartsCoreOption } from 'echarts/core';
-import IconSvg from '@/components/common/IconSvg.vue';
 
-echarts.use([
+echartsRuntime.use([
   BarChart,
   LineChart,
   PieChart,
@@ -35,6 +31,14 @@ echarts.use([
   RadarComponent,
   CanvasRenderer,
 ]);
+</script>
+
+<script setup lang="ts">
+import { triggerUrlDownload } from '@/components/modals/download';
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
+import * as echarts from 'echarts/core';
+import type { EChartsCoreOption } from 'echarts/core';
+import IconSvg from '@/components/common/IconSvg.vue';
 
 export interface ChartThemeTokens {
   isDark: boolean;
@@ -124,22 +128,26 @@ function readThemeTokens(): ChartThemeTokens {
 
 function renderChart(target: echarts.ECharts | null): void {
   if (!target) return;
-  const tokens = readThemeTokens();
-  const baseOption = props.optionBuilder(tokens);
-  target.setOption(
-    {
-      backgroundColor: 'transparent',
-      color: [...tokens.series],
-      animationDuration: 520,
-      animationEasing: 'cubicOut',
-      textStyle: {
-        color: tokens.text,
-        fontFamily: 'var(--font-sans, Inter, system-ui, sans-serif)',
+  try {
+    const tokens = readThemeTokens();
+    const baseOption = props.optionBuilder(tokens);
+    target.setOption(
+      {
+        backgroundColor: 'transparent',
+        color: [...tokens.series],
+        animationDuration: 520,
+        animationEasing: 'cubicOut',
+        textStyle: {
+          color: tokens.text,
+          fontFamily: 'var(--font-sans, Inter, system-ui, sans-serif)',
+        },
+        ...baseOption,
       },
-      ...baseOption,
-    },
-    true,
-  );
+      true,
+    );
+  } catch (err) {
+    console.error('[TechChart] render failed:', err);
+  }
 }
 
 function scheduleThemeRefresh(): void {
@@ -162,13 +170,17 @@ function closeExpanded(): void {
 function exportPng(): void {
   const inst = expanded.value && modalChartInst ? modalChartInst : chartInst;
   if (!inst) return;
-  const tokens = readThemeTokens();
-  const url = inst.getDataURL({
-    type: 'png',
-    pixelRatio: 2,
-    backgroundColor: tokens.panel,
-  });
-  triggerUrlDownload(url, `${props.title.replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.png`);
+  try {
+    const tokens = readThemeTokens();
+    const url = inst.getDataURL({
+      type: 'png',
+      pixelRatio: 2,
+      backgroundColor: tokens.panel,
+    });
+    triggerUrlDownload(url, `${props.title.replace(/[^\w\u4e00-\u9fff-]+/g, '_')}.png`);
+  } catch (err) {
+    console.error('[TechChart] exportPng failed:', err);
+  }
 }
 
 const stageStyle = computed(() => ({
@@ -177,12 +189,16 @@ const stageStyle = computed(() => ({
 
 onMounted(() => {
   if (chartHostRef.value) {
-    chartInst = echarts.init(chartHostRef.value, undefined, { renderer: 'canvas' });
-    renderChart(chartInst);
-    resizeObs = new ResizeObserver(() => {
-      chartInst?.resize();
-    });
-    resizeObs.observe(chartHostRef.value);
+    try {
+      chartInst = echarts.init(chartHostRef.value, undefined, { renderer: 'canvas' });
+      renderChart(chartInst);
+      resizeObs = new ResizeObserver(() => {
+        chartInst?.resize();
+      });
+      resizeObs.observe(chartHostRef.value);
+    } catch (err) {
+      console.error('[TechChart] init failed:', err);
+    }
   }
   themeObs = new MutationObserver(() => {
     scheduleThemeRefresh();
@@ -205,9 +221,13 @@ watch(expanded, (open) => {
   if (open) {
     requestAnimationFrame(() => {
       if (!modalChartRef.value) return;
-      modalChartInst?.dispose();
-      modalChartInst = echarts.init(modalChartRef.value, undefined, { renderer: 'canvas' });
-      renderChart(modalChartInst);
+      try {
+        modalChartInst?.dispose();
+        modalChartInst = echarts.init(modalChartRef.value, undefined, { renderer: 'canvas' });
+        renderChart(modalChartInst);
+      } catch (err) {
+        console.error('[TechChart] modal init failed:', err);
+      }
     });
   } else {
     modalChartInst?.dispose();

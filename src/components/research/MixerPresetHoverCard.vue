@@ -208,9 +208,6 @@ const source14Curves = computed<MiniCurve[]>(() => {
               }}
             </span>
             <span v-if="preset.is_voiceless_target" class="mx-hc-pill">含清音段</span>
-            <span v-if="preset.supports_diplophonia" class="mx-hc-pill mono">
-              双声源 · f₂/f₁ {{ (preset.default_diplophonia_ratio ?? 0.73).toFixed(2) }}×
-            </span>
             <span v-if="recordingRef" class="mx-hc-ref mono">{{ recordingRef.recordingId }}</span>
           </template>
         </div>
