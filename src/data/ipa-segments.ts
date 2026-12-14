@@ -10,25 +10,261 @@ import {
 } from '@vocalcut/core';
 
 /** Unicode spelling is preserved on the annotation. Normalization is only for lookup. */
-const IPA_MODIFIER_CLASS = '\\p{M}ʰʱʷꟹᵝʲˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒ᶿᵡᵠᵞᵟᵊᶣᶹ';
+const IPA_MODIFIER_CLASS = '\\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ';
 const suffix = new RegExp(`[${IPA_MODIFIER_CLASS}]`, 'u');
 const boundary = /[\s.,;·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹⁻0-9]/u;
-const ties = new Set(['͡', '͜']);
+const ties = new Set(['͡', '͜', '͢']);
 const DOTTED_CIRCLE = '\u25cc';
+const AFFRICATE_LIGATURE_MAP: Readonly<Record<string, string>> = {
+  'ʦ': 'ts',
+  'ʣ': 'dz',
+  'ʧ': 'tʃ',
+  'ʤ': 'dʒ',
+  'ʨ': 'tɕ',
+  'ʥ': 'dʑ',
+  'ꭧ': 'tʂ',
+  'ꭦ': 'dʐ',
+};
+const AFFRICATE_STOPS = new Set(Array.from('pbtdʈɖȶȡcɟkɡqɢʡ'));
+const AFFRICATE_FRICATIVES = new Set(Array.from('ɸβfvθðszʃʒʂʐɕʑçʝxɣχʁħʕʜʢhɦɬɮꞎ𝼅'));
+const AFFRICATE_PLACE_MARKS = new Set(['\u031f', '\u0320', '\u032a', '\u033c', '\u0346', '\u0347']);
+const AFFRICATE_CANON_PREFIX_RULES: ReadonlyArray<readonly [string, string, boolean]> = [
+  ['ȶɕ', 'tɕ', false],
+  ['t\u0320ɕ', 'tɕ', false],
+  ['c\u031fɕ', 'tɕ', false],
+  ['ȡʑ', 'dʑ', false],
+  ['d\u0320ʑ', 'dʑ', false],
+  ['ɟ\u031fʑ', 'dʑ', false],
+  ['ʈʂ', 'tʂ', false],
+  ['t\u0320ʂ', 'tʂ', false],
+  ['ɖʐ', 'dʐ', false],
+  ['d\u0320ʐ', 'dʐ', false],
+  ['t\u0320ʃ', 'tʃ', false],
+  ['d\u0320ʒ', 'dʒ', false],
+  ['p\u032af\u032a', 'pf', false],
+  ['p\u032af', 'pf', false],
+  ['pf\u032a', 'pf', false],
+  ['b\u032av\u032a', 'b\u032av', false],
+  ['b\u032av', 'b\u032av', false],
+  ['bv\u032a', 'b\u032av', false],
+  ['bv', 'b\u032av', true],
+  ['t\u032aθ\u032a', 't\u032aθ', false],
+  ['t\u032aθ', 't\u032aθ', false],
+  ['tθ\u032a', 't\u032aθ', false],
+  ['tθ', 't\u032aθ', true],
+  ['d\u032að\u032a', 'd\u032að', false],
+  ['d\u032að', 'd\u032að', false],
+  ['dð\u032a', 'd\u032að', false],
+  ['dð', 'd\u032að', true],
+  ['t\u032as\u032a', 't\u032as\u032a', false],
+  ['t\u032as', 't\u032as\u032a', true],
+  ['ts\u032a', 't\u032as\u032a', true],
+  ['d\u032az\u032a', 'd\u032az\u032a', false],
+  ['d\u032az', 'd\u032az\u032a', true],
+  ['dz\u032a', 'd\u032az\u032a', true],
+  ['t\u0320s\u0320', 't\u0320s\u0320', false],
+  ['t\u0320s', 't\u0320s\u0320', true],
+  ['ts\u0320', 't\u0320s\u0320', true],
+  ['d\u0320z\u0320', 'd\u0320z\u0320', false],
+  ['d\u0320z', 'd\u0320z\u0320', true],
+  ['dz\u0320', 'd\u0320z\u0320', true],
+  ['t\u0347s\u0347', 't\u0347s\u0347', false],
+  ['t\u0347s', 't\u0347s\u0347', true],
+  ['ts\u0347', 't\u0347s\u0347', true],
+  ['d\u0347z\u0347', 'd\u0347z\u0347', false],
+  ['d\u0347z', 'd\u0347z\u0347', true],
+  ['dz\u0347', 'd\u0347z\u0347', true],
+  ['p\u0346f\u0346', 'p\u0346f\u0346', false],
+  ['p\u0346f', 'p\u0346f\u0346', true],
+  ['pf\u0346', 'p\u0346f\u0346', true],
+  ['b\u0346v\u0346', 'b\u0346v\u0346', false],
+  ['b\u0346v', 'b\u0346v\u0346', true],
+  ['bv\u0346', 'b\u0346v\u0346', true],
+  ['t\u033cθ\u033c', 't\u033cθ\u033c', false],
+  ['t\u033cθ', 't\u033cθ\u033c', true],
+  ['tθ\u033c', 't\u033cθ\u033c', true],
+  ['d\u033cð\u033c', 'd\u033cð\u033c', false],
+  ['d\u033cð', 'd\u033cð\u033c', true],
+  ['dð\u033c', 'd\u033cð\u033c', true],
+  ['tꞎ', 'ʈꞎ', false],
+  ['d𝼅', 'ɖ𝼅', false],
+];
+
+const AFFRICATE_EQUIV_GROUPS: ReadonlyArray<{
+  canon: string;
+  forms: ReadonlyArray<readonly [string, string]>;
+  ligatures?: readonly string[];
+}> = [
+  { canon: 'tɕ', forms: [['t', 'ɕ'], ['ȶ', 'ɕ'], ['t̠', 'ɕ'], ['c̟', 'ɕ']], ligatures: ['ʨ'] },
+  { canon: 'dʑ', forms: [['d', 'ʑ'], ['ȡ', 'ʑ'], ['d̠', 'ʑ'], ['ɟ̟', 'ʑ']], ligatures: ['ʥ'] },
+  { canon: 'tʂ', forms: [['t', 'ʂ'], ['ʈ', 'ʂ'], ['t̠', 'ʂ']], ligatures: ['ꭧ'] },
+  { canon: 'dʐ', forms: [['d', 'ʐ'], ['ɖ', 'ʐ'], ['d̠', 'ʐ']], ligatures: ['ꭦ'] },
+  { canon: 'ts', forms: [['t', 's']], ligatures: ['ʦ'] },
+  { canon: 'dz', forms: [['d', 'z']], ligatures: ['ʣ'] },
+  { canon: 'tʃ', forms: [['t', 'ʃ'], ['t̠', 'ʃ']], ligatures: ['ʧ'] },
+  { canon: 'dʒ', forms: [['d', 'ʒ'], ['d̠', 'ʒ']], ligatures: ['ʤ'] },
+  { canon: 'pf', forms: [['p', 'f'], ['p̪', 'f'], ['p̪', 'f̪'], ['p', 'f̪']] },
+  { canon: 'b̪v', forms: [['b̪', 'v'], ['b̪', 'v̪'], ['b', 'v̪'], ['b', 'v']] },
+  { canon: 't̪θ', forms: [['t̪', 'θ'], ['t̪', 'θ̪'], ['t', 'θ̪'], ['t', 'θ']] },
+  { canon: 'd̪ð', forms: [['d̪', 'ð'], ['d̪', 'ð̪'], ['d', 'ð̪'], ['d', 'ð']] },
+  { canon: 'ɡɣ', forms: [['ɡ', 'ɣ'], ['g', 'ɣ']] },
+  { canon: 'pɸ', forms: [['p', 'ɸ']] },
+  { canon: 'bβ', forms: [['b', 'β']] },
+  { canon: 'cç', forms: [['c', 'ç']] },
+  { canon: 'ɟʝ', forms: [['ɟ', 'ʝ']] },
+  { canon: 'kx', forms: [['k', 'x']] },
+  { canon: 'qχ', forms: [['q', 'χ']] },
+  { canon: 'ɢʁ', forms: [['ɢ', 'ʁ']] },
+  { canon: 'ʡħ', forms: [['ʡ', 'ħ']] },
+  { canon: 'ʡʕ', forms: [['ʡ', 'ʕ']] },
+  { canon: 'tɬ', forms: [['t', 'ɬ']] },
+  { canon: 'dɮ', forms: [['d', 'ɮ']] },
+  { canon: 't̪s̪', forms: [['t̪', 's̪'], ['t̪', 's'], ['t', 's̪']] },
+  { canon: 'd̪z̪', forms: [['d̪', 'z̪'], ['d̪', 'z'], ['d', 'z̪']] },
+  { canon: 't̠s̠', forms: [['t̠', 's̠'], ['t̠', 's'], ['t', 's̠']] },
+  { canon: 'd̠z̠', forms: [['d̠', 'z̠'], ['d̠', 'z'], ['d', 'z̠']] },
+  { canon: 't͇s͇', forms: [['t͇', 's͇'], ['t͇', 's'], ['t', 's͇']] },
+  { canon: 'd͇z͇', forms: [['d͇', 'z͇'], ['d͇', 'z'], ['d', 'z͇']] },
+  { canon: 'p͆f͆', forms: [['p͆', 'f͆'], ['p͆', 'f'], ['p', 'f͆']] },
+  { canon: 'b͆v͆', forms: [['b͆', 'v͆'], ['b͆', 'v'], ['b', 'v͆']] },
+  { canon: 't̼θ̼', forms: [['t̼', 'θ̼'], ['t̼', 'θ'], ['t', 'θ̼']] },
+  { canon: 'd̼ð̼', forms: [['d̼', 'ð̼'], ['d̼', 'ð'], ['d', 'ð̼']] },
+  { canon: 'ʈꞎ', forms: [['ʈ', 'ꞎ'], ['t', 'ꞎ']] },
+  { canon: 'ɖ𝼅', forms: [['ɖ', '𝼅'], ['d', '𝼅']] },
+];
+
+const SPACING_TO_COMBINING: Readonly<Record<string, string>> = {
+  '\u25cc': '',
+  '˖': '\u031f',
+  '˗': '\u0320',
+  '˔': '\u031d',
+  '˕': '\u031e',
+  '˒': '\u0339',
+  '˓': '\u031c',
+  '\u0357': '\u0339',
+  '\u0351': '\u031c',
+  '˘': '\u0306',
+  '\u0311': '\u032f',
+  '˚': '\u0325',
+  'ˬ': '\u032c',
+  'g': 'ɡ',
+};
+
+/**
+ * Canonicalize equivalent affricate spellings to one internal lookup key
+ * while leaving non-affricate symbols and user-written annotation text untouched.
+ */
+export function canonicalizeAffricateIpa(raw: string): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed || trimmed === 'sil' || trimmed === 'sp' || trimmed === 'pau' || trimmed === '<blank>') {
+    return raw;
+  }
+  let changed = /[ʦʣʧʤʨʥꭧꭦ]/u.test(trimmed);
+  let sWork = trimmed.replace(/[ʦʣʧʤʨʥꭧꭦ]/gu, (ch) => AFFRICATE_LIGATURE_MAP[ch] ?? ch);
+  sWork = sWork.normalize('NFD').replaceAll('c\u0327', 'ç');
+  sWork = Array.from(sWork, (ch) => SPACING_TO_COMBINING[ch] ?? ch).join('');
+
+  if (sWork.includes('͡') || sWork.includes('͜') || sWork.includes('͢')) {
+    const parts = sWork.split(/[͜͢͡]/u).filter(Boolean);
+    if (parts.length !== 2) {
+      return changed ? sWork.normalize('NFC') : raw;
+    }
+    const stripRe = new RegExp(`[${IPA_MODIFIER_CLASS}]`, 'gu');
+    const b1 = parts[0].replace(stripRe, '');
+    const b2 = parts[1].replace(stripRe, '');
+    if (!AFFRICATE_STOPS.has(b1) || !AFFRICATE_FRICATIVES.has(b2)) {
+      return changed ? sWork.normalize('NFC') : raw;
+    }
+    const oppositePlace =
+      (parts[0].includes('\u031f') && parts[1].includes('\u0320'))
+      || (parts[0].includes('\u0320') && parts[1].includes('\u031f'))
+      || (parts[0].includes('\u033a') && parts[1].includes('\u033b'))
+      || (parts[0].includes('\u033b') && parts[1].includes('\u033a'));
+    if (oppositePlace) {
+      return changed ? sWork.normalize('NFC') : raw;
+    }
+    sWork = parts[0] + parts[1];
+    changed = true;
+  }
+
+  if (trimmed.includes('g') && sWork.startsWith('ɡɣ')) {
+    changed = true;
+  }
+
+  for (const [prefix, canon, guardPlaceTail] of AFFRICATE_CANON_PREFIX_RULES) {
+    if (!sWork.startsWith(prefix)) continue;
+    const rest = sWork.slice(prefix.length);
+    const nextCh = Array.from(rest)[0] ?? '';
+    if (guardPlaceTail && AFFRICATE_PLACE_MARKS.has(nextCh)) continue;
+    if (prefix !== canon) {
+      sWork = canon + rest;
+      changed = true;
+    }
+    break;
+  }
+
+  return changed ? sWork.normalize('NFC') : raw;
+}
+
+function rawAffricatePairKey(ipa: string): string {
+  return ipa
+    .replaceAll(DOTTED_CIRCLE, '')
+    .normalize('NFD')
+    .replace(/[͜͢͡]/gu, '')
+    .replaceAll('g', 'ɡ')
+    .replaceAll('̊', '̥');
+}
+
+export function recordedConsonantKey(ipa: string): string {
+  return canonicalizeAffricateIpa(ipa)
+    .replaceAll(DOTTED_CIRCLE, '')
+    .normalize('NFD')
+    .replace(/[͜͢͡]/gu, '')
+    .replaceAll('g', 'ɡ')
+    .replaceAll('̊', '̥');
+}
+
 const referenceAffricates = [
-  'pɸ', 'bβ', 'p̪f', 'b̪v', 'p͆f͆', 'b͆v͆', 't̼θ̼', 'd̼ð̼',
-  't̪s̪', 'd̪z̪', 't̪θ', 'd̪ð', 't̠s̠', 'd̠z̠', 't͇s͇', 'cç', 'ɟʝ',
-  'kx', 'ɡɣ', 'qχ', 'ɢʁ', 'ʡħ', 'ʡʕ', 'tɬ', 'dɮ',
+  'pɸ', 'bβ', 'p̪f', 'p̪f̪', 'pf̪', 'b̪v', 'b̪v̪', 'bv̪', 'p͆f͆', 'p͆f', 'pf͆', 'b͆v͆', 'b͆v', 'bv͆',
+  't̼θ̼', 't̼θ', 'tθ̼', 'd̼ð̼', 'd̼ð', 'dð̼',
+  't̪s̪', 't̪s', 'ts̪', 'd̪z̪', 'd̪z', 'dz̪', 't̪θ', 't̪θ̪', 'tθ̪', 'd̪ð', 'd̪ð̪', 'dð̪',
+  't̠s̠', 't̠s', 'ts̠', 'd̠z̠', 'd̠z', 'dz̠', 't͇s͇', 't͇s', 'ts͇', 'd͇z͇', 'd͇z', 'dz͇',
+  't̠ʃ', 'd̠ʒ', 't̠ɕ', 'd̠ʑ', 't̠ʂ', 'd̠ʐ', 'c̟ɕ', 'ɟ̟ʑ',
+  'cç', 'ɟʝ', 'kx', 'ɡɣ', 'qχ', 'ɢʁ', 'ʡħ', 'ʡʕ', 'tɬ', 'dɮ', 'ʈꞎ', 'tꞎ', 'ɖ𝼅', 'd𝼅',
 ];
 const affricatePairs = new Set([
   'tɕ', 'tʂ', 'ts', 'tʃ', 'dʑ', 'dʐ', 'dʒ', 'dz', 'ʈʂ', 'ɖʐ', 'ȶɕ', 'ȡʑ',
   ...referenceAffricates,
-].map(recordedConsonantKey));
+].map(rawAffricatePairKey));
 const trialReferenceConsonants = new Set([
   'q', 'pɸ', 'p̪f', 't̪θ', 'cç', 'kx', 'qχ', 'tɬ',
   'pɸʰ', 'p̪fʰ', 't̪θʰ', 'cçʰ', 'kxʰ', 'qχʰ',
   'ɬ', 'ʎ',
 ].map(recordedConsonantKey));
+
+/** Return all equivalent untied, tied, and ligature spellings for an affricate symbol. */
+export function affricateEquivalenceVariants(symbol: string): string[] {
+  const cleaned = normalizedPhone(symbol).replace(/[͜͢͡]/gu, '').replaceAll('g', 'ɡ');
+  const canon = canonicalizeAffricateIpa(cleaned);
+  const canonNfc = canon.normalize('NFC');
+  const out = new Set<string>([symbol, cleaned, canon, canonNfc]);
+  const sortedGroups = [...AFFRICATE_EQUIV_GROUPS].sort((a, b) => b.canon.length - a.canon.length);
+  const matched = sortedGroups.find((group) => canonNfc.startsWith(group.canon));
+  if (matched) {
+    const restNfc = canonNfc.slice(matched.canon.length);
+    for (const [l1, l2] of matched.forms) {
+      out.add(`${l1}${l2}${restNfc}`);
+      out.add(`${l1}\u0361${l2}${restNfc}`);
+      out.add(`${l1}${l2}${restNfc}`.normalize('NFC'));
+      out.add(`${l1}\u0361${l2}${restNfc}`.normalize('NFC'));
+    }
+    for (const lig of matched.ligatures ?? []) {
+      out.add(`${lig}${restNfc}`);
+      out.add(`${lig}${restNfc}`.normalize('NFC'));
+    }
+  }
+  return [...out].filter(Boolean);
+}
 
 /**
  * Strip IPA chart dotted-circle placeholders (`◌`, U+25CC) that precede diacritic marks
@@ -39,15 +275,6 @@ export function stripDottedCirclePlaceholders(raw: string): string {
     new RegExp(`(?<=[^\\s.·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\\[\\]()\\u207B\\u25cc])\\u25cc(?=[${IPA_MODIFIER_CLASS}])`, 'gu'),
     '',
   );
-}
-
-export function recordedConsonantKey(ipa: string): string {
-  return ipa
-    .replaceAll(DOTTED_CIRCLE, '')
-    .normalize('NFD')
-    .replace(/[͜͡]/gu, '')
-    .replaceAll('g', 'ɡ')
-    .replaceAll('̊', '̥');
 }
 
 export function usesTrialReferenceTrajectory(ipa: string): boolean {
@@ -106,7 +333,7 @@ function untiedAffricateEnd(first: string, glyphs: readonly string[], index: num
   }
   for (let candidate = parts.length; candidate > 0; candidate--) {
     const pair = first + parts.slice(0, candidate).join('');
-    if (affricatePairs.has(recordedConsonantKey(pair))) {
+    if (affricatePairs.has(rawAffricatePairKey(pair))) {
       return { text: parts.join(''), next: end };
     }
   }
@@ -114,6 +341,9 @@ function untiedAffricateEnd(first: string, glyphs: readonly string[], index: num
 }
 
 function hasNonSyllabicGlideAt(glyphs: readonly string[], vowelIndex: number): boolean {
+  if (/[\u032F\u0311]/u.test((glyphs[vowelIndex] ?? '').normalize('NFD'))) {
+    return true;
+  }
   let k = vowelIndex + 1;
   while (k < glyphs.length) {
     const ch = glyphs[k];
@@ -166,11 +396,24 @@ export function splitPhoneNotation(raw: string): string[] {
       segment += affricate.text;
       index = affricate.next;
     }
+    // Merge rising diphthongs whose leading vowel carries a non-syllabic mark (e.g. `ȏ̜ʊ`, `i̯a`).
+    if (
+      isVowelGlyph(Array.from(segment)[0] ?? '') &&
+      /[\u032F\u0311]/u.test(segment.normalize('NFD')) &&
+      index < glyphs.length &&
+      isVowelGlyph(glyphs[index]) &&
+      !hasNonSyllabicGlideAt(glyphs, index)
+    ) {
+      segment += glyphs[index++];
+      const nucSuffix = collectSuffixes(glyphs, index);
+      segment += nucSuffix.text;
+      index = nucSuffix.next;
+    }
     // Preserve diphthongs marked explicitly with a non-syllabic glide diacritic (e.g. aɪ̯).
     while (
-      vowels.includes(segment[0] ?? '') &&
+      isVowelGlyph(Array.from(segment)[0] ?? '') &&
       index < glyphs.length &&
-      vowels.includes(glyphs[index]) &&
+      isVowelGlyph(glyphs[index]) &&
       hasNonSyllabicGlideAt(glyphs, index)
     ) {
       segment += glyphs[index++];
@@ -197,8 +440,8 @@ const equivalents: Record<string, string> = {
   '˕': '̞',
   '˖': '̟',
   '˗': '̠',
-  '˓': '̹',
-  '˒': '̜',
+  '˒': '̹',
+  '˓': '̜',
   '͗': '̹',
   '͑': '̜',
   '˘': '\u0306',
@@ -225,14 +468,21 @@ export function splitDiphthongParts(raw: string): string[] {
     parts.push(ch + attached.text);
     idx = attached.next;
   }
-  if (parts.length >= 2 && parts.every((part) => vowels.includes(Array.from(part)[0] ?? ''))) {
+  if (parts.length >= 2 && parts.every((part) => isVowelGlyph(Array.from(part)[0] ?? ''))) {
     return parts;
   }
   return [raw];
 }
 
+function isVowelGlyph(ch: string): boolean {
+  if (!ch) return false;
+  const baseCh = Array.from(ch.normalize('NFD'))[0] ?? '';
+  return !!baseCh && vowels.includes(baseCh);
+}
+
 export function normalizedPhone(raw: string): string {
   const preNormalized = raw
+    .replace(/[ʦʣʧʤʨʥꭧꭦ]/gu, (ch) => AFFRICATE_LIGATURE_MAP[ch] ?? ch)
     .replaceAll(DOTTED_CIRCLE, '')
     .normalize('NFD')
     .replaceAll('ç', 'ç')
@@ -247,21 +497,30 @@ export function normalizedPhone(raw: string): string {
 
 const vowels = 'aeiouyɑɒɔəɛɤɪʊʌæɐøœɨʉɯɶɞɘɵɜɚɝɩʏɿʅʮʯᴀᴇ';
 const stops = new Set(Array.from('pbtdʈɖȶȡcɟkɡgqɢʡʔɓɗʄɠʛ'));
-const voiceless = new Set(Array.from('ptʈȶckqʡʔɸfθsʃʂɕçxχħʜhɬʍɧ'));
+const voiceless = new Set(Array.from('ptʈȶckqʡʔɸfθsʃʂɕçxχħʜhɬʍɧꞎ'));
 const nasals = 'mɱnɳȵɲŋɴ';
 const sonorants = new Set(Array.from(nasals + 'lɭʎʟɹɻjɰwʋrʀʙ'));
-const fricatives = 'ɸβfvθðszʃʒʂʐɕʑçʝxɣχʁħʕʜʢhɦɬɮʍɧ';
+const fricatives = new Set(Array.from('ɸβfvθðszʃʒʂʐɕʑçʝxɣχʁħʕʜʢhɦɬɮʍɧꞎ𝼅'));
 
 export type PhoneReleaseMode = 'oral' | 'unreleased' | 'nasal' | 'lateral';
 
 export function phoneTraits(raw: string) {
   const text = normalizedPhone(raw);
-  const base = text.replace(new RegExp(`[${IPA_MODIFIER_CLASS}\\u25cc]`, 'gu'), '');
+  const base = text
+    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '')
+    .replace(new RegExp(`[${IPA_MODIFIER_CLASS}˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-9\\u25cc]`, 'gu'), '');
   const first = Array.from(base)[0] ?? '';
   let lengthScale = 1.0;
-  if (raw.includes('ː')) lengthScale *= 1.65;
-  if (raw.includes('ˑ')) lengthScale *= 1.30;
-  if (text.includes('\u0306') || raw.includes('˘')) lengthScale *= 0.65;
+  const longCount = (raw.match(/ː/gu) ?? []).length;
+  const hasHalfLong = raw.includes('ˑ');
+  const hasExtraShort = text.includes('\u0306') || raw.includes('˘');
+  if ((longCount > 0 || hasHalfLong) && !hasExtraShort) {
+    if (longCount > 0) lengthScale *= Math.min(2.4, 1.65 ** longCount);
+    if (hasHalfLong) lengthScale *= 1.30;
+    lengthScale = Math.min(2.4, lengthScale);
+  } else if (hasExtraShort && longCount === 0 && !hasHalfLong) {
+    lengthScale *= 0.65;
+  }
 
   const hasVoicelessMark = text.includes('̥');
   const hasVoicedMark = text.includes('̬');
@@ -285,7 +544,7 @@ export function phoneTraits(raw: string) {
   let hasNonSyllabic = text.includes('\u032F');
   if (isMultiVowelDiphthong && hasNonSyllabic) {
     const dipParts = splitDiphthongParts(raw);
-    hasNonSyllabic = dipParts.length >= 2 && dipParts.every((part) => part.normalize('NFD').includes('\u032F'));
+    hasNonSyllabic = dipParts.length >= 2 && dipParts.every((part) => normalizedPhone(part).includes('\u032F'));
   }
   const syllabic = hasSyllabic && !hasNonSyllabic;
   const nonSyllabic = hasNonSyllabic && !hasSyllabic;
@@ -305,8 +564,8 @@ export function phoneTraits(raw: string) {
     base,
     vowel: !!first && vowels.includes(first),
     stop: stops.has(first),
-    affricate: stops.has(first) && fricatives.includes(Array.from(base)[1] ?? '\0'),
-    fricative: !!first && fricatives.includes(first),
+    affricate: stops.has(first) && fricatives.has(Array.from(base)[1] ?? '\0'),
+    fricative: !!first && fricatives.has(first),
     nasal: !!first && nasals.includes(first),
     sonorant: sonorants.has(first),
     voiced,
@@ -325,7 +584,7 @@ export function phoneTraits(raw: string) {
 }
 
 const labialBases = new Set(Array.from('pbmɓɸβfvʋwʍʙ'));
-const coronalBases = new Set(Array.from('tdʈɖȶȡɗnɳȵθðszʃʒʂʐɕʑlɭɬɮɹɻr'));
+const coronalBases = new Set(Array.from('tdʈɖȶȡɗnɳȵθðszʃʒʂʐɕʑlɭɬɮꞎ𝼅ɹɻr'));
 const dorsalBases = new Set(Array.from('cɟʄɲçʝjʎ'));
 const velarBases = new Set(Array.from('kɡgqɢɠʛŋɴxɣχʁɰʟʀ'));
 const glottalBases = new Set(Array.from('ʡʔħʕʜʢhɦ'));
@@ -389,14 +648,18 @@ export function classifyContinuumPhone(raw: string): {
 const OPPOSITE_DIACRITIC_PAIRS: readonly (readonly [readonly string[], readonly string[]])[] = [
   [['\u031f', '˖'], ['\u0320', '˗']],
   [['\u031d', '˔'], ['\u031e', '˕']],
-  [['\u0339', '\u0357', '˓'], ['\u031c', '\u0351', '˒']],
+  [['\u0339', '\u0357', '˒'], ['\u031c', '\u0351', '˓']],
   [['\u0318'], ['\u0319']],
   [['\u033a'], ['\u033b']],
-  [['\u0325', '\u030a'], ['\u032c']],
+  [['\u0325', '\u030a', '˚'], ['\u032c', 'ˬ']],
   [['\u0329', '\u030d'], ['\u032f', '\u0311']],
   [['\u0324'], ['\u0330']],
   [['\u031a'], ['ʰ', 'ʱ', 'ⁿ', 'ˡ']],
   [['ⁿ'], ['ˡ']],
+  [['ː', 'ˑ'], ['\u0306', '˘']],
+  [['ʷ', 'ꟹ', 'ᵝ', 'ᶣ'], ['\u031c', '\u0351', '˓']],
+  [['ʲ', 'ᶨ', 'ᶣ'], ['ˠ', 'ˤ', 'ˁ', '\u0334']],
+  [['\u0348'], ['ʰ', 'ʱ', '\u032c', 'ˬ']],
 ];
 
 /**
@@ -437,13 +700,13 @@ export function combineIpaDiacritic(baseIpa: string, markRaw: string): string {
 /** Nasal devoicing changes the glottal gesture. Keep the oral/velic targets of the same nasal. */
 export function nasalPoseIpa(ipa: string): string {
   if (!nasals.includes(ipa[0] ?? '\0')) return ipa;
-  return ipa.replace(/[̥̊]/gu, '');
+  return ipa.replace(/[̥̊˚]/gu, '');
 }
 
 const VOICELESS_TO_VOICED: Readonly<Record<string, string>> = {
   p: 'b', t: 'd', ʈ: 'ɖ', ȶ: 'ȡ', c: 'ɟ', k: 'ɡ', q: 'ɢ',
   ɸ: 'β', f: 'v', θ: 'ð', s: 'z', ʃ: 'ʒ', ʂ: 'ʐ', ɕ: 'ʑ',
-  ç: 'ʝ', x: 'ɣ', χ: 'ʁ', ħ: 'ʕ', ʜ: 'ʢ', h: 'ɦ', ɬ: 'ɮ', ʍ: 'w',
+  ç: 'ʝ', x: 'ɣ', χ: 'ʁ', ħ: 'ʕ', ʜ: 'ʢ', h: 'ɦ', ɬ: 'ɮ', ʍ: 'w', ꞎ: '𝼅',
 };
 
 const VOICED_TO_VOICELESS: Readonly<Record<string, string>> = {
@@ -461,12 +724,22 @@ export function resolveVoicingCounterpart(raw: string): string {
   const text = normalizedPhone(raw);
   const hasVoiceless = text.includes('\u0325');
   const hasVoiced = text.includes('\u032c');
-  if (hasVoiceless === hasVoiced) return raw;
+  if (!hasVoiceless && !hasVoiced) return raw;
+  if (hasVoiceless && hasVoiced) {
+    return text.replace(/[\u0325\u032c]/gu, '').normalize('NFC');
+  }
 
-  const baseChars = Array.from(text.replace(new RegExp(`[${IPA_MODIFIER_CLASS}͜͡ˈˌ\\u25cc]`, 'gu'), ''));
+  const baseChars = Array.from(
+    text
+      .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '')
+      .replace(new RegExp(`[${IPA_MODIFIER_CLASS}͜͢͡ˈˌ˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-9\\u25cc]`, 'gu'), ''),
+  );
   if (!baseChars.length) return raw;
 
   if (hasVoiced) {
+    if (text.includes('\u0348')) {
+      return text.replace(/[\u0348\u032c]/gu, '').normalize('NFC');
+    }
     if (
       baseChars.every((ch) => ch !== 'ʔ' && voiceless.has(ch)) &&
       baseChars.some((ch) => Object.hasOwn(VOICELESS_TO_VOICED, ch))
@@ -487,7 +760,7 @@ export function resolveVoicingCounterpart(raw: string): string {
 
 /** Canonical symbol used for pose and synthesis lookup while keeping written annotation spelling intact. */
 export function poseLookupIpa(ipa: string): string {
-  return nasalPoseIpa(resolveVoicingCounterpart(ipa));
+  return canonicalizeAffricateIpa(nasalPoseIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(ipa))));
 }
 
 const toneSigns: Record<string, string> = {
@@ -504,7 +777,7 @@ const toneSigns: Record<string, string> = {
 };
 
 export function stripIpaToneDiacritics(raw: string): string {
-  return [...raw.normalize('NFD')].filter(mark => !Object.hasOwn(toneSigns, mark)).join('');
+  return [...raw.normalize('NFD')].filter(mark => !Object.hasOwn(toneSigns, mark)).join('').normalize('NFC');
 }
 
 function parseChaoOrSuperscriptDigits(seq: string): {

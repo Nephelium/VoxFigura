@@ -96,6 +96,58 @@ export function prepareBrowserIpaArticulation(): Promise<void> {
   return pending;
 }
 
+const VFPACK_KEY_ALIASES: Readonly<Record<string, string>> = {
+  'm̊': 'm̥',
+  'n̊': 'n̥',
+  'ŋ̥': 'ŋ̊',
+  'l̊': 'l̥',
+  'r̊': 'r̥',
+  'e˔': 'e̝',
+  'e˕': 'e̞',
+  'o˔': 'o̝',
+  'o˕': 'o̞',
+};
+
+const VFPACK_MARK_EQUIV: Readonly<Record<string, string>> = {
+  '˔': '\u031d',
+  '˕': '\u031e',
+  '˖': '\u031f',
+  '˗': '\u0320',
+  '˒': '\u0339',
+  '˓': '\u031c',
+  '\u0357': '\u0339',
+  '\u0351': '\u031c',
+  '˚': '\u0325',
+  'ˬ': '\u032c',
+  '˘': '',
+  '\u0306': '',
+  'ː': '',
+  'ˑ': '',
+  'ˈ': '',
+  'ˌ': '',
+};
+
+export function lookupVfpackPose(table: DefaultPoseTable | undefined, rawIpa: string): [number[], number[]] | undefined {
+  if (!table) return undefined;
+  const direct = table.get(rawIpa);
+  if (direct) return direct;
+  const nfc = rawIpa.normalize('NFC');
+  const nfcHit = table.get(nfc);
+  if (nfcHit) return nfcHit;
+  const directAlias = VFPACK_KEY_ALIASES[nfc];
+  if (directAlias) {
+    const aliasHit = table.get(directAlias);
+    if (aliasHit) return aliasHit;
+  }
+  const hasCedilla = nfc.includes('ç');
+  const protectedSrc = hasCedilla ? nfc.replaceAll('ç', '\ue000') : nfc;
+  const mapped = Array.from(protectedSrc.normalize('NFD'), (ch) => VFPACK_MARK_EQUIV[ch] ?? ch)
+    .join('')
+    .replaceAll('\ue000', 'ç')
+    .normalize('NFC');
+  return table.get(mapped) ?? table.get(VFPACK_KEY_ALIASES[mapped] ?? '');
+}
+
 export async function loadBrowserModelDefaultIpaPoses(
   phones: DefaultPhone[],
   signal?: AbortSignal,
@@ -112,7 +164,7 @@ export async function loadBrowserModelDefaultIpaPoses(
     signal?.throwIfAborted();
     const table = await poseTable();
     signal?.throwIfAborted();
-    const poses = phones.map(phone => table?.get(phone.ipa)?.[Number(phone.closure)].slice());
+    const poses = phones.map(phone => lookupVfpackPose(table, phone.ipa)?.[Number(phone.closure)].slice());
     const misses: { index: number; phone: DefaultPhone }[] = [];
     poses.forEach((pose, index) => { if (!pose) misses.push({ index, phone: phones[index] }); });
     if (misses.length) {

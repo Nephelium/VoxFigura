@@ -1,4 +1,4 @@
-import { normalizedPhone } from './ipa-segments';
+import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone } from './ipa-segments';
 import { ref, shallowRef } from 'vue';
 
 export const RECORDED_IPA_SET_ID = 'recorded-default';
@@ -14,7 +14,7 @@ type StoredSets = { selected: string; sets: IpaPoseSet[] };
 const defaults: StoredSets = { selected: RECORDED_IPA_SET_ID, sets: [] };
 
 export function ipaPoseKey(symbol: string): string {
-  return normalizedPhone(symbol).replace(/[\s͜͡]/gu, '').replaceAll('g', 'ɡ').replaceAll('̊', '̥');
+  return normalizedPhone(symbol).replace(/[\s͜͢͡]/gu, '').replaceAll('g', 'ɡ').replaceAll('̊', '̥');
 }
 function validPose(params: unknown): params is number[] {
   return Array.isArray(params) && params.length === 19 && params.every(value => Number.isFinite(value));
@@ -132,11 +132,18 @@ function directAndAliasPoseKeys(symbol: string): string[] {
   if (!exact) return [];
   const noLen = exact.replace(/[ːˑ]/gu, '');
   const out: string[] = [];
+  const push = (key: string) => {
+    if (key && !out.includes(key)) out.push(key);
+  };
   for (const k of [exact, noLen]) {
     if (!k) continue;
-    if (!out.includes(k)) out.push(k);
+    push(k);
+    push(canonicalizeAffricateIpa(k));
     const alias = POSE_KEY_ALIASES[k];
-    if (alias && !out.includes(alias)) out.push(alias);
+    if (alias) push(alias);
+    for (const v of affricateEquivalenceVariants(k)) {
+      push(ipaPoseKey(v));
+    }
   }
   return out;
 }
@@ -191,12 +198,17 @@ export function getUserModifiedIpaPose(symbol: string, id = selectedIpaPoseSetId
 }
 
 export function setIpaPoseProtected(symbol: string, enabled: boolean, id = selectedIpaPoseSetId.value): boolean {
-  const key = ipaPoseKey(symbol);
+  const keys = directAndAliasPoseKeys(symbol);
   const set = ipaPoseSets.value.find(item => item.id === id && item.id !== RECORDED_IPA_SET_ID);
-  if (!key || !set || (enabled && !validPose(set.poses[key]))) return false;
+  if (!keys.length || !set) return false;
   const next = new Set(set.protectedPhones);
-  if (enabled) next.add(key);
-  else next.delete(key);
+  if (enabled) {
+    const hitKey = keys.find(k => validPose(set.poses[k]));
+    if (!hitKey) return false;
+    next.add(hitKey);
+  } else {
+    for (const k of keys) next.delete(k);
+  }
   ipaPoseSets.value = ipaPoseSets.value.map(item => item === set ? { ...item, protectedPhones: [...next] } : item);
   persist();
   return true;
@@ -224,15 +236,22 @@ function candidatePoseKeys(symbol: string): string[] {
   const exact = ipaPoseKey(symbol);
   if (!exact) return [];
   const noLen = exact.replace(/[ːˑ̚ⁿˡ̩̯]/gu, '');
-  const noSecondary = noLen.replace(/[\p{M}ʷꟹᵝʲˠˤʶˀˁᵚᶤ˞ʼ]/gu, '');
+  const noSecondary = noLen.replace(/[\p{M}ʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡᶣᶹᶿᵡᵠᵞᵟᵊ˔˕˖˗˓˒˘˚ˬ˭]/gu, '');
   const bare = noSecondary.replace(/[ʰʱ]/gu, '');
   const rawList = [exact, noLen, noSecondary, bare];
   const expanded: string[] = [];
+  const push = (key: string) => {
+    if (key && !expanded.includes(key)) expanded.push(key);
+  };
   for (const k of rawList) {
     if (!k) continue;
-    if (!expanded.includes(k)) expanded.push(k);
+    push(k);
+    push(canonicalizeAffricateIpa(k));
     const alias = POSE_KEY_ALIASES[k];
-    if (alias && !expanded.includes(alias)) expanded.push(alias);
+    if (alias) push(alias);
+    for (const v of affricateEquivalenceVariants(k)) {
+      push(ipaPoseKey(v));
+    }
   }
   return expanded;
 }
@@ -242,18 +261,19 @@ export function getSelectedIpaPoseMatch(
   setId = selectedIpaPoseSetId.value,
 ): { params: number[]; matchedKey: string; exact: boolean } | undefined {
   const exact = ipaPoseKey(symbol);
+  const exactEquivs = new Set(directAndAliasPoseKeys(exact));
   const candidates = candidatePoseKeys(symbol);
   if (!candidates.length) return undefined;
   const activeSet = ipaPoseSets.value.find(set => set.id === setId)?.poses;
   const recordedSet = ipaPoseSets.value[0]?.poses;
   for (const key of candidates) {
     if (activeSet?.[key] !== undefined) {
-      return { params: activeSet[key], matchedKey: key, exact: key === exact || key === POSE_KEY_ALIASES[exact] };
+      return { params: activeSet[key], matchedKey: key, exact: exactEquivs.has(key) };
     }
   }
   for (const key of candidates) {
     if (recordedSet?.[key] !== undefined) {
-      return { params: recordedSet[key], matchedKey: key, exact: key === exact || key === POSE_KEY_ALIASES[exact] };
+      return { params: recordedSet[key], matchedKey: key, exact: exactEquivs.has(key) };
     }
   }
   return undefined;

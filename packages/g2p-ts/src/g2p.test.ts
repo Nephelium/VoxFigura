@@ -15,17 +15,20 @@ import {
   loadCantoneseDictionary,
   loadCmu,
   loadHistoricalChineseDictionary,
+  looksLikeBareIpaToken,
   lookupHistoricalCharDetails,
   mappingStandards,
   narrowJapaneseMoraIpa,
   parseCmu,
   parseLanguageBracketTag,
+  planReading,
   readNumberedScore,
   reviewKana,
   reviewRomaji,
   reviewText,
   romajiToHiragana,
   spanishWordToNarrowIpaSyllables,
+  splitIpaSpanTokens,
   type HistoricalChineseSchemeId,
 } from './index.ts';
 
@@ -787,5 +790,79 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(rows[4].choices).toContain('fa˥˩');
     expect(rows[5].ipa).toBe('');
     expect(rows[5].choices).toEqual([]);
+  });
+
+  it('preserves NFC vowel nuclei, compressed labial ᵝ, and nasal release ⁿ in planReading & bare IPA tokenization', () => {
+    const catalogWithAsp = ['p', 't', 'tʰ', 'a', 'ã', 'ɯ', 'ɯᵝ', 'n', 'β'];
+    const catalogPlain = ['p', 't', 'a', 'ã', 'ɯ', 'ɯᵝ', 'n', 'β'];
+
+    const planNas = planReading(
+      { word: 'pã', language: 'ipa', ipa: 'pã˨˧˩', choices: ['pã˨˧˩'], pause: 0 },
+      catalogWithAsp,
+    );
+    expect(planNas.units).toHaveLength(2);
+    expect(planNas.units[1].symbol).toBe('ã');
+    expect(planNas.units[1].nucleus).toBe(true);
+    expect(planNas.units[1].tone).toEqual([2, 3, 1]);
+
+    const planComp = planReading(
+      { word: 'u', language: 'ja', ipa: 'ɯᵝ', choices: ['ɯᵝ'], pause: 0 },
+      catalogWithAsp,
+    );
+    expect(planComp.units.map((u) => u.symbol)).toEqual(['ɯᵝ']);
+    expect(planComp.approximate).toBe(false);
+
+    const planNasalRelWithAsp = planReading(
+      { word: 't', language: 'ipa', ipa: 'tʰⁿa', choices: ['tʰⁿa'], pause: 0 },
+      catalogWithAsp,
+    );
+    expect(planNasalRelWithAsp.units.map((u) => u.symbol)).toEqual(['tʰⁿ', 'a']);
+    expect(planNasalRelWithAsp.units[0].aspirated).toBe(true);
+
+    const planNasalRelPlain = planReading(
+      { word: 't', language: 'ipa', ipa: 'tʰⁿa', choices: ['tʰⁿa'], pause: 0 },
+      catalogPlain,
+    );
+    expect(planNasalRelPlain.units.map((u) => u.symbol)).toEqual(['tⁿ', 'a']);
+    expect(planNasalRelPlain.units[0].aspirated).toBe(true);
+
+    const planLenConflict = planReading(
+      { word: 'a', language: 'ipa', ipa: 'aː̆', choices: ['aː̆'], pause: 0 },
+      catalogPlain,
+    );
+    expect(planLenConflict.units[0].length).toBe(1);
+    const planLongCap = planReading(
+      { word: 'a', language: 'ipa', ipa: 'aːː', choices: ['aːː'], pause: 0 },
+      catalogPlain,
+    );
+    expect(planLongCap.units[0].length).toBeLessThanOrEqual(2.4);
+
+    // Positive bare-IPA tokens vs accented Latin orthography (negative regressions)
+    for (const bare of ['tã', 'pã', 'ȵiã˨˧˩', 'a\u0303', 'ḛ', 'ȏ']) {
+      expect(looksLikeBareIpaToken(bare)).toBe(true);
+    }
+    for (const latin of ['corazón', 'mañana', 'café', 'über', 'naïve', 'São', 'coração', 'résumé', 'garçon', 'Pokémon']) {
+      expect(looksLikeBareIpaToken(latin)).toBe(false);
+    }
+    expect(splitIpaSpanTokens('t◌ᶣ ɯ◌ᵝ')).toEqual(['[tᶣ]', '[ɯᵝ]']);
+
+    // Bidirectional affricate family equivalence & tie-bar normalization in planReading (even when 1-char stops exist in catalog)
+    for (const [ipa, catalog] of [
+      ['ȶɕa', ['t', 'd', 'ʈ', 'ɖ', 'ɕ', 't͡ɕ', 'a']],
+      ['ȶɕa', ['t', 'd', 'ɕ', 'tɕ', 'a']],
+      ['ȡʑa', ['d', 'ʑ', 'd͡ʑ', 'a']],
+      ['ʈʂa', ['ʈ', 't', 'ʂ', 'tʂ', 'a']],
+      ['tʂa', ['t', 'ʂ', 'ʈʂ', 'a']],
+      ['t͡ɕa', ['t', 'ɕ', 'tɕ', 'a']],
+    ] as const) {
+      const plan = planReading({ word: 'x', language: 'ipa', ipa, choices: [ipa], pause: 0 }, [...catalog]);
+      expect(plan.missing).toEqual([]);
+      expect(plan.units).toHaveLength(2);
+    }
+
+    // Extended IPA / retroflex lateral / Sinological affricate bare tokens
+    for (const extTok of ['ꭧa', 'ꭦa', 'ꞎa', '𝼅a']) {
+      expect(looksLikeBareIpaToken(extTok)).toBe(true);
+    }
   });
 });

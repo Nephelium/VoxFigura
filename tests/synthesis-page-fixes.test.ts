@@ -36,7 +36,15 @@ import {
   computeTimelineLaneWidthPx,
   computeTimelineRulerTicks,
 } from '@/components/research/timeline-layout';
-import { evaluateControlPitch } from '@/components/research/control-pitch';
+import { referenceRegisterRatio } from '@/components/research/annotation-audio';
+import { renderSpeakerF0 } from '@/components/research/annotation-reference-context';
+import {
+  displayTargetHzFromSt,
+  effectiveSpeechRegisterRatio,
+  evaluateControlPitch,
+  resolveQtaTargetScale,
+  storedTargetStFromDisplayHz,
+} from '@/components/research/control-pitch';
 import { ARRANGED_NOTE_RULE } from '@/components/studio/arranger-score';
 import { phoneTraits, splitPhoneNotation } from '@/data/ipa-segments';
 import { applyJd2DiacriticModifiers } from '@/data/ptb-ipa-presets';
@@ -1700,5 +1708,143 @@ describe('first user-input speech synthesis notice tracker', () => {
     expect(tracker.hasSeen()).toBe(true);
     tracker.markUserCompiled();
     expect(tracker.consumeOnSynthesis()).toBe(false);
+  });
+});
+
+describe('F0 target dots & popovers following speaker speechRegisterRatio', () => {
+  it('scales speech qTA targets across female/male registers while preserving arranged, piano-roll, reference, and physical notes at ratio=1', () => {
+    const fRefHz = 165;
+    const totalSmp = msToSamples(400);
+    const makeSyl = (bEndSt: number, rule?: string) => ({
+      id: 'syl_reg',
+      text: '春',
+      ipa: ['tɕʰ', 'u', 'ə', 'n'],
+      nucleus_index: 1,
+      start_smp: 0,
+      end_smp: totalSmp,
+      anchor: { policy: 'speech_timing' as const, lead_ms: null, bias_ms: 0 },
+      segments: [
+        {
+          id: 'seg_0',
+          ipa: 'a',
+          start_smp: 0,
+          end_smp: totalSmp,
+          role: 'nucleus' as const,
+          elastic: true,
+          voiced: true,
+        },
+      ],
+      targets: [
+        {
+          id: 't_reg',
+          span_id: 'syl_reg',
+          start_smp: 0,
+          end_smp: totalSmp,
+          voiced: true,
+          ...(rule === ARRANGED_NOTE_RULE
+            ? { candidates: { score: { m_st_per_s: 0, b_end_st: bEndSt, lambda_per_s: 36, source: 'score' as const, rule: ARRANGED_NOTE_RULE } } }
+            : rule === 'piano-roll-absolute'
+              ? { candidates: { user: { m_st_per_s: 0, b_end_st: bEndSt, lambda_per_s: 36, source: 'user' as const, rule: 'piano-roll-absolute' } } }
+              : { candidates: { default: { m_st_per_s: 0, b_end_st: bEndSt, lambda_per_s: 36, source: 'default' as const } } }),
+        },
+      ],
+      overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+    });
+
+    // 1. Default female voice: fRefHz=165, speakerBaseF0Hz=240
+    const femaleRatio = referenceRegisterRatio(fRefHz, 240);
+    const femaleSyl = makeSyl(0);
+    const scaleFemale = resolveQtaTargetScale(femaleSyl.targets[0], [femaleSyl], femaleRatio);
+    expect(scaleFemale).toBeCloseTo(240 / 165, 5);
+    expect(displayTargetHzFromSt(0, fRefHz, scaleFemale)).toBeCloseTo(240, 2);
+
+    const femaleProj = createInitialProject();
+    const evalFemale = evaluateControlPitch(femaleProj, [femaleSyl], totalSmp, fRefHz, false, true, undefined, {
+      unmarkedPitchMode: 'flat',
+      speechRegisterRatio: femaleRatio,
+    });
+    expect(evalFemale.ok).toBe(true);
+    if (evalFemale.ok) {
+      const midIdx = Math.floor(evalFemale.value.f0_hz.length / 2);
+      expect(displayTargetHzFromSt(0, fRefHz, scaleFemale)).toBeCloseTo(evalFemale.value.f0_hz[midIdx], 1);
+    }
+
+    // Dragging target dot to 280 Hz stores pre-register-ratio b_end_st that evaluates right back to ~280 Hz
+    const draggedFemaleSt = storedTargetStFromDisplayHz(280, fRefHz, scaleFemale);
+    const draggedFemaleSyl = makeSyl(draggedFemaleSt);
+    const evalDraggedFemale = evaluateControlPitch(femaleProj, [draggedFemaleSyl], totalSmp, fRefHz, false, true, undefined, {
+      unmarkedPitchMode: 'flat',
+      speechRegisterRatio: femaleRatio,
+    });
+    expect(evalDraggedFemale.ok).toBe(true);
+    if (evalDraggedFemale.ok) {
+      const endHz = evalDraggedFemale.value.f0_hz[evalDraggedFemale.value.f0_hz.length - 1];
+      expect(endHz).toBeCloseTo(280, 0);
+    }
+
+    // 2. Male voice: fRefHz=165, speakerBaseF0Hz=115
+    const maleRatio = referenceRegisterRatio(fRefHz, 115);
+    const scaleMale = resolveQtaTargetScale(femaleSyl.targets[0], [femaleSyl], maleRatio);
+    expect(displayTargetHzFromSt(0, fRefHz, scaleMale)).toBeCloseTo(115, 2);
+    const draggedMaleSt = storedTargetStFromDisplayHz(135, fRefHz, scaleMale);
+    const evalDraggedMale = evaluateControlPitch(femaleProj, [makeSyl(draggedMaleSt)], totalSmp, fRefHz, false, true, undefined, {
+      unmarkedPitchMode: 'flat',
+      speechRegisterRatio: maleRatio,
+    });
+    expect(evalDraggedMale.ok).toBe(true);
+    if (evalDraggedMale.ok) {
+      expect(evalDraggedMale.value.f0_hz[evalDraggedMale.value.f0_hz.length - 1]).toBeCloseTo(135, 0);
+    }
+
+    // 3. Arranged singing clip, absolute piano-roll note, reference reconstruction track, and physical mode stay at scale=1
+    const arrangedSyl = makeSyl(2, ARRANGED_NOTE_RULE);
+    expect(effectiveSpeechRegisterRatio([arrangedSyl], femaleRatio)).toBe(1);
+    expect(resolveQtaTargetScale(arrangedSyl.targets[0], [arrangedSyl], femaleRatio)).toBe(1);
+
+    const pianoSyl = makeSyl(2, 'piano-roll-absolute');
+    expect(resolveQtaTargetScale(pianoSyl.targets[0], [pianoSyl], femaleRatio)).toBe(1);
+
+    const refRatio = referenceRegisterRatio(fRefHz, 240, { m27RowsPa: [[0]] });
+    expect(refRatio).toBe(1);
+    expect(resolveQtaTargetScale(femaleSyl.targets[0], [femaleSyl], refRatio)).toBe(1);
+
+    expect(renderSpeakerF0('physical')).toBeUndefined();
+    expect(referenceRegisterRatio(fRefHz, renderSpeakerF0('physical'))).toBe(1);
+
+    // 4. Hand-drawn F0 pin points converted by 1/ratio evaluate back to the exact drawn Hz in female register
+    const drawnHz = 264;
+    const storedPinProj = createInitialProject();
+    storedPinProj.f0_pins = [
+      {
+        id: 'pin_female_draw',
+        start_smp: 0,
+        end_smp: totalSmp,
+        transition_ms: 30,
+        exit_fit_ms: 35,
+        points: [
+          { t_smp: 0, f0_hz: Number((drawnHz / scaleFemale).toFixed(2)) },
+          { t_smp: totalSmp, f0_hz: Number((drawnHz / scaleFemale).toFixed(2)) },
+        ],
+      },
+    ];
+    const evalPinFemale = evaluateControlPitch(storedPinProj, [femaleSyl], totalSmp, fRefHz, true, true, undefined, {
+      unmarkedPitchMode: 'flat',
+      speechRegisterRatio: femaleRatio,
+    });
+    expect(evalPinFemale.ok).toBe(true);
+    if (evalPinFemale.ok) {
+      const midHz = evalPinFemale.value.f0_hz[Math.floor(evalPinFemale.value.f0_hz.length / 2)];
+      expect(midHz).toBeCloseTo(drawnHz, 0);
+    }
+  });
+
+  it('guards Chao pitch coordinate and PCHIP helpers against non-finite and invalid pitch ranges', async () => {
+    const { chaoYToHz, clampChaoY, computeChaoPchip, evalChaoPchipY } = await import('@/data/dialect-exchange');
+    expect(clampChaoY(Number.NaN)).toBe(62);
+    expect(chaoYToHz(62, { minHz: 0, maxHz: 300 })).toBe(208);
+    expect(chaoYToHz(62, { minHz: -50, maxHz: 300 })).toBe(208);
+    const pchip = computeChaoPchip([Number.NaN, 62, 62]);
+    expect(Object.values(pchip).every((v) => Number.isFinite(v))).toBe(true);
+    expect(evalChaoPchipY(pchip, Number.NaN)).toBe(62);
   });
 });

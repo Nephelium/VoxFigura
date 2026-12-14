@@ -1,4 +1,5 @@
 import type { M27TrajectoryAnim, SynthesisGainMode } from '@vocalcut/model-adapters';
+import { canonicalizeAffricateIpa } from '@/data/ipa-segments';
 import { publicAssetUrl } from '@/utils/asset-url';
 
 export interface IpaReference {
@@ -53,7 +54,7 @@ export async function fetchIpaReferenceTrajectory(reference: IpaReference): Prom
 }
 
 function normalize(symbol: string): string {
-  return symbol.normalize('NFD').replace(/[\s͜͡]/gu, '').replaceAll('g', 'ɡ').replaceAll('̊', '̥');
+  return canonicalizeAffricateIpa(symbol).normalize('NFD').replace(/[\s͜͡]/gu, '').replaceAll('g', 'ɡ').replaceAll('̊', '̥');
 }
 
 export function referenceTarget(reference: IpaReference): string {

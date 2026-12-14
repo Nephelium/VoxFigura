@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   arpaToIpaSyllables,
@@ -413,7 +415,15 @@ describe('IPA multi-syllable, tone sandhi, VoQS braces & English MOP syllabifica
       fontSizePx: 12,
     });
     expect(interfaceFontStack()).toContain('"VC Noto Serif SC"');
-    expect(interfaceFontStack().startsWith('"VC Noto Serif SC"')).toBe(true);
+    expect(interfaceFontStack().startsWith('"VC Chao Tone", "VC Noto Serif SC"')).toBe(true);
+    for (const cssRel of ['src/styles/fonts.css', 'src/styles/tokens.css']) {
+      const css = fs.readFileSync(path.resolve(cssRel), 'utf8');
+      expect(css).toContain('--font-ui: "VC Chao Tone",');
+      expect(css).toContain('--font-ipa: "VC Chao Tone",');
+    }
+    const fontsCss = fs.readFileSync(path.resolve('src/styles/fonts.css'), 'utf8');
+    expect(fontsCss).toContain('font-family: "VC Chao Tone"');
+    expect(fontsCss).toContain('unicode-range: U+02E5-02E9, U+A712-A716');
     expect(normalizeInterfaceFonts({ chinese: 'kaiti', unified: false })).toMatchObject({
       chinese: 'kaiti',
       unified: false,

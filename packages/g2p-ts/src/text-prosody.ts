@@ -6,10 +6,21 @@ export type EnglishEnding='original'|'rise'|'fall';
 const vowels=/^[iyɨʉɯuɪʏʊeøɘɵɤoəɛœɜɞʌɔæɐaɶɑɒɚɝɿʅʮʯᴀᴇ]/u;
 const aliases:Record<string,string>={'g':'ɡ','ɚ':'ə˞','ɝ':'ɜ˞','ɿ':'ɹ','ʅ':'ɻ','ɷ':'ʊ','ᴇ':'ɛ','ᵑ':'ŋ','ᵘ':'u','ᵊ':'ə','ᶺ':'ʌ','ⁱ':'i','ⁿ':'n','ᶨ':'j','ᵝ':'β'};
 // Preserve all IPA 2020 segmental/phonation/release diacritics (except `ʰ` handled via `aspirated` and length marks)
-const secondaryModifiers=/^[ʷʲˠˤ˞ʱʼⁿˡ˔˕˖˗˓˒\u0303\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0348\u0351\u0357]$/u;
+const secondaryModifiers=/^[ʷꟹᵝʲᶨᶣᶹˠˤʶˀˁᵚᶤ˞ʱʼⁿˡ˔˕˖˗˓˒˚ˬ˭\u0303\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348\u0351\u0357]$/u;
 const ornaments=/^[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4\u1dc5\u1dc8]$/u;
-const affricates=/^(t[szʂʃɕ]|d[zʐʒʑ])/u;
-const normalized=(s:string)=>s.trim().replace(/^\/(.*)\/$|^\[(.*)\]$/u,(_all,a,b)=>a??b).normalize('NFD').replaceAll('c\u0327','ç');
+const affricates=/^(t[szʂʃɕ]|d[zʐʒʑ]|ȶɕ|ȡʑ|ʈʂ|ɖʐ)/u;
+const affricateLigatures:Record<string,string>={'ʦ':'ts','ʣ':'dz','ʧ':'tʃ','ʤ':'dʒ','ʨ':'tɕ','ʥ':'dʑ','ꭧ':'tʂ','ꭦ':'dʐ'};
+const normalized=(s:string)=>s.trim().replace(/^\/(.*)\/$|^\[(.*)\]$/u,(_all,a,b)=>a??b).replace(/[ʦʣʧʤʨʥꭧꭦ]/gu,ch=>affricateLigatures[ch]??ch).normalize('NFD').replaceAll('c\u0327','ç');
+const affricateEquivFamilies: readonly (readonly string[])[] = [
+  ['tɕ', 't͡ɕ', 'ȶɕ', 'ȶ͡ɕ'],
+  ['dʑ', 'd͡ʑ', 'ȡʑ', 'ȡ͡ʑ'],
+  ['tʂ', 't͡ʂ', 'ʈʂ', 'ʈ͡ʂ'],
+  ['dʐ', 'd͡ʐ', 'ɖʐ', 'ɖ͡ʐ'],
+  ['ts', 't͡s'],
+  ['dz', 'd͡z'],
+  ['tʃ', 't͡ʃ'],
+  ['dʒ', 'd͡ʒ'],
+];
 const inventories=new WeakMap<string[],{names:Map<string,string>;ordered:string[]}>();
 
 function decodeToneBarSequence(seq: string): number[] {
@@ -39,10 +50,11 @@ export function planReading(row:ReadingRow,catalog:string[],ending:EnglishEnding
   const units:SpeechUnit[]=[],missing:string[]=[];
   const nuclei=new Set<number>();
   let approximate=false,stress=0,syllable=0,stepSt=0;
+  let lastLenKind:'long'|'short'|'conflict'|null=null;
   const kanaHold=row.language==='ja'&&row.ipa===row.choices[0]?row.kanaHold:undefined;
   let rest=normalized(row.ipa)
     .replace(/ʻ/gu,'ʰ')
-    .replace(/(?<=[^\s.\u25cc])\u25cc(?=[\p{M}ʰʱʷʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒])/gu,'');
+    .replace(/(?<=[^\s.\u25cc])\u25cc(?=[\p{M}ʰʱʷꟹᵝʲᶨᶣᶹˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭])/gu,'');
   if(kanaHold==='closure'){
     const closed=rest.replace(/̚/gu,'');
     rest=closed===row.kanaHoldSymbol?.[0]?row.kanaHoldSymbol:closed;
@@ -79,15 +91,35 @@ export function planReading(row:ReadingRow,catalog:string[],ending:EnglishEnding
       syllable=units.length;rest=rest.slice(rawTone.length);continue;
     }
     if((c==='ː'||c==='ˑ'||c==='\u0306'||c==='˘')&&units.length){
-      units.at(-1)!.length*=c==='ː'?1.65:c==='ˑ'?1.30:0.65;
+      const isShort=c==='\u0306'||c==='˘';
+      if((isShort&&lastLenKind==='long')||(!isShort&&lastLenKind==='short')||lastLenKind==='conflict'){
+        units.at(-1)!.length=1;
+        lastLenKind='conflict';
+      }else{
+        lastLenKind=isShort?'short':'long';
+        units.at(-1)!.length=Math.min(2.4,units.at(-1)!.length*(c==='ː'?1.65:c==='ˑ'?1.30:0.65));
+      }
       take();continue;
     }
     if(c==='\u25cc'){take();continue;}
-    const untied=affricates.exec(rest)?.[0];
-    if(untied&&!names.has(untied)&&(names.has(untied[0]+'͡'+untied[1])||['tʂ','dʐ'].includes(untied))){rest=untied[0]+'͡'+rest.slice(1);}
-    const retro=rest.startsWith('t͡ʂ')?'ʈ͡ʂ':rest.startsWith('d͡ʐ')?'ɖ͡ʐ':'';
-    if(retro&&!names.has(rest.slice(0,3))&&names.has(retro)){rest=retro+rest.slice(3);approximate=true;}
-    const match=ordered.find(name=>rest.startsWith(name));
+    let match=ordered.find(name=>rest.startsWith(name));
+    const leadingAffr = /^(?:[tdʈɖȶȡ][͜͡][szʂʃɕʑʒ]|[tdʈɖȶȡ][szʂʃɕʑʒ])/u.exec(rest)?.[0];
+    if(leadingAffr && (!match || match.length < leadingAffr.length)){
+      const stripped=leadingAffr.replace(/[͜͡]/gu,'');
+      const tiedAlt=leadingAffr.length===2?`${leadingAffr[0]}\u0361${leadingAffr[1]}`:stripped;
+      if(names.has(tiedAlt)){
+        rest=tiedAlt+rest.slice(leadingAffr.length);
+        match=ordered.find(name=>rest.startsWith(name));
+      }else{
+        const fam=affricateEquivFamilies.find(group=>group.includes(leadingAffr)||group.includes(stripped));
+        const target=fam?.find(cand=>names.has(cand));
+        if(target){
+          if(target.replace(/[͜͡]/gu,'')[0]!==stripped[0])approximate=true;
+          rest=target+rest.slice(leadingAffr.length);
+          match=ordered.find(name=>rest.startsWith(name));
+        }
+      }
+    }
     if(match){
       let symbol=names.get(match)!;
       let consumed = match.length;
@@ -104,31 +136,34 @@ export function planReading(row:ReadingRow,catalog:string[],ending:EnglishEnding
         } else break;
       }
       const marks=rest.slice(match.length,consumed)+/^\p{M}*/u.exec(rest.slice(consumed))![0];
-      const nucleus=!/[̯̑]/u.test(match+marks)&&(nuclei.has(units.length)||vowels.test(symbol)||/^[ɿʅʮʯ]/u.test(symbol)||/[̩̍]/u.test(match+marks));
+      const symbolNfd = symbol.normalize('NFD');
+      const nucleus=!/[̯̑]/u.test(match+marks)&&(nuclei.has(units.length)||vowels.test(symbolNfd)||/^[ɿʅʮʯ]/u.test(symbolNfd)||/[̩̍]/u.test(match+marks));
       if(nucleus)nuclei.add(units.length);
       units.push({
         symbol,
         stress:nucleus?stress:0,
         length:1,
+        ...(symbol.includes('ʰ')?{aspirated:true}:{}),
         ...(stepSt !== 0 ? { stepSt } : {}),
         ...(nucleus?{nucleus:true as const}:{}),
       });
+      lastLenKind=null;
       if(nucleus)stress=0;
       rest=rest.slice(consumed);continue;
     }
     if(c==='ᴀ' && !names.has('ᴀ') && names.has('a')){
       nuclei.add(units.length);
       units.push({symbol:'ᴀ',template:'a',stress,length:1,nucleus:true,...(stepSt!==0?{stepSt}:{})});
-      stress=0;take();continue;
-    }
-    if(aliases[c]){
-      if(c==='ɿ'||c==='ʅ')nuclei.add(units.length);
-      rest=aliases[c]+rest.slice(c.length);approximate=true;continue;
+      stress=0;lastLenKind=null;take();continue;
     }
     if(c==='ʰ'&&units.length){units.at(-1)!.aspirated=true;take();continue;}
     if(secondaryModifiers.test(c)&&units.length){
       units.at(-1)!.symbol = (units.at(-1)!.symbol + c).normalize('NFC');
       take();continue;
+    }
+    if(aliases[c]){
+      if(c==='ɿ'||c==='ʅ')nuclei.add(units.length);
+      rest=aliases[c]+rest.slice(c.length);approximate=true;continue;
     }
     if((ornaments.test(c)||(row.language==='ja'&&c==='̃'))&&units.length){approximate=true;take();continue;}
     missing.push(c);take();

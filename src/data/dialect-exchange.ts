@@ -135,3 +135,88 @@ async function engineSwiftPitch(ints: Int16Array) {
   if(!response.ok)throw new Error('本地 SwiftF0 提取失败 · HTTP '+response.status);
   return await response.json() as {hz:(number|null)[];duration:number};
 }
+
+export interface ChaoPchipSegments {
+  y0: number;
+  y1: number;
+  y2: number;
+  c1y: number;
+  c2y: number;
+  c3y: number;
+  c4y: number;
+}
+
+export function clampChaoY(y: number): number {
+  return Number.isFinite(y) ? Math.max(22, Math.min(102, y)) : 62;
+}
+
+export function chaoDigitsToPts(digits: string): [number, number, number] {
+  const nums = digits
+    .split('')
+    .map((d) => Number(d))
+    .filter((n) => Number.isFinite(n) && n >= 1 && n <= 5);
+  const yForLevel = (lv: number) => 102 - ((lv - 1) / 4) * 80;
+  if (nums.length === 0) return [62, 62, 62];
+  if (nums.length === 1) {
+    const y = yForLevel(nums[0]);
+    return [y, y, y];
+  }
+  if (nums.length === 2) {
+    const y0 = yForLevel(nums[0]);
+    const y2 = yForLevel(nums[1]);
+    return [y0, (y0 + y2) * 0.5, y2];
+  }
+  return [yForLevel(nums[0]), yForLevel(nums[1]), yForLevel(nums[nums.length - 1])];
+}
+
+/** Map SVG Chao canvas Y (`22..102`, corresponding to 5..1) to Hz using speaker range or default 115..300 Hz. */
+export function chaoYToHz(y: number, range?: SpeakerPitchRange | null): number {
+  const safeY = clampChaoY(y);
+  const norm = Math.max(0, Math.min(1, 1 - (safeY - 22) / 80));
+  if (range && isValidSpeakerPitchRange(range)) {
+    const logMin = Math.log(range.minHz);
+    const logMax = Math.log(range.maxHz);
+    return Math.round(Math.exp(logMin + norm * (logMax - logMin)));
+  }
+  return Math.round(115 + norm * 185);
+}
+
+/** Shape-preserving monotone PCHIP spline segments across three Chao pitch points. */
+export function computeChaoPchip(pts: readonly number[]): ChaoPchipSegments {
+  const y0 = clampChaoY(pts[0] ?? 62);
+  const y1 = clampChaoY(pts[1] ?? 62);
+  const y2 = clampChaoY(pts[2] ?? 62);
+  const d0 = y1 - y0;
+  const d1 = y2 - y1;
+  // Monotone-preserving PCHIP interior slope at midpoint (zero at local extremum -> bottoms/peaks right on y1!)
+  const m1 = d0 * d1 <= 0 ? 0 : (2 * d0 * d1) / (d0 + d1);
+  // Shape-preserving non-overshooting endpoint slopes
+  let m0 = 0.5 * (3 * d0 - m1);
+  if (m0 * d0 <= 0) m0 = 0;
+  else if (Math.abs(m0) > 3 * Math.abs(d0)) m0 = 3 * d0;
+  let m2 = 0.5 * (3 * d1 - m1);
+  if (m2 * d1 <= 0) m2 = 0;
+  else if (Math.abs(m2) > 3 * Math.abs(d1)) m2 = 3 * d1;
+
+  return {
+    y0,
+    y1,
+    y2,
+    c1y: clampChaoY(y0 + m0 / 3),
+    c2y: clampChaoY(y1 - m1 / 3),
+    c3y: clampChaoY(y1 + m1 / 3),
+    c4y: clampChaoY(y2 - m2 / 3),
+  };
+}
+
+export function evalChaoPchipY(seg: ChaoPchipSegments, u: number): number {
+  const clampedU = Number.isFinite(u) ? Math.max(0, Math.min(1, u)) : 0;
+  if (clampedU <= 0.5) {
+    const t = clampedU * 2;
+    const v = 1 - t;
+    return v * v * v * seg.y0 + 3 * v * v * t * seg.c1y + 3 * v * t * t * seg.c2y + t * t * t * seg.y1;
+  }
+  const t = (clampedU - 0.5) * 2;
+  const v = 1 - t;
+  return v * v * v * seg.y1 + 3 * v * v * t * seg.c3y + 3 * v * t * t * seg.c4y + t * t * t * seg.y2;
+}

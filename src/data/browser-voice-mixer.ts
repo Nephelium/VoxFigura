@@ -189,11 +189,6 @@ function computeWaveformPeaks(pcm: Float32Array, bins = 240): number[] {
   return out.map((v) => Number((v / maxVal).toFixed(4)));
 }
 
-function sigmoid(x: number): number {
-  const clamped = Math.max(-30, Math.min(30, x));
-  return 1 / (1 + Math.exp(-clamped));
-}
-
 function smoothCurveAntiClick(values: readonly number[], smoothMs = 25, fps = 50): number[] {
   const n = values.length;
   if (n <= 2 || smoothMs <= 0.5) return values.map((v) => Math.max(0, Math.min(1, v)));
@@ -219,11 +214,59 @@ function smoothCurveAntiClick(values: readonly number[], smoothMs = 25, fps = 50
   return out;
 }
 
+function linearPercentile(values: readonly number[], q: number): number {
+  if (values.length === 0) return 0;
+  const sorted = [...values].sort((a, b) => a - b);
+  if (sorted.length === 1) return sorted[0];
+  const pos = Math.max(0, Math.min(1, q / 100)) * (sorted.length - 1);
+  const lo = Math.floor(pos);
+  const hi = Math.min(sorted.length - 1, lo + 1);
+  const frac = pos - lo;
+  return sorted[lo] * (1 - frac) + sorted[hi] * frac;
+}
+
+export function computeAudioEnergyGate50Hz(
+  pcm16k: Float32Array,
+  nFrames: number,
+  hopSamples = 320,
+): number[] {
+  const n = Number.isFinite(nFrames) ? Math.max(0, Math.floor(nFrames)) : 0;
+  if (n <= 0) return [];
+  const hop = Number.isFinite(hopSamples) && hopSamples >= 1 ? Math.floor(hopSamples) : 320;
+  const rms = new Array<number>(n);
+  for (let i = 0; i < n; i++) {
+    const start = i * hop;
+    const end = Math.min(pcm16k.length, start + hop);
+    let acc = 0;
+    for (let j = start; j < end; j++) {
+      const s = pcm16k[j];
+      acc += s * s;
+    }
+    rms[i] = Math.sqrt(acc / hop + 1e-12);
+  }
+  const rmsEff = n >= 3 ? [...rms] : rms;
+  if (n >= 3) {
+    for (let i = 1; i < n - 1; i++) {
+      rmsEff[i] = Math.max(rms[i], 0.85 * Math.min(rms[i - 1], rms[i + 1]));
+    }
+  }
+  const rmsP95 = n >= 5 ? linearPercentile(rmsEff, 95) : Math.max(...rmsEff);
+  if (rmsP95 <= 1e-4) return new Array<number>(n).fill(0);
+  const p15 = n >= 10 ? linearPercentile(rmsEff, 15) : 0;
+  const noiseFloor = p15 < 0.15 * rmsP95 ? p15 : 0;
+  const loThr = Math.max(1.5e-3, noiseFloor * 2.0, rmsP95 * 0.032);
+  const hiThr = Math.max(loThr * 2.2, rmsP95 * 0.085);
+  const denom = Math.max(hiThr - loThr, 1e-5);
+  return rmsEff.map((v) => Math.max(0, Math.min(1, (v - loThr) / denom)));
+}
+
 function computeGates(
   m33Rows: number[][],
   f0Track: number[],
   f0Raw: (number | null)[],
+  pcm16k?: Float32Array,
 ): { voiced: number[]; speech: number[]; medianF0: number } {
+  const energyGate = pcm16k ? computeAudioEnergyGate50Hz(pcm16k, m33Rows.length) : undefined;
   const voicedF0: number[] = [];
   const rawVoiced: number[] = [];
   const rawSpeech: number[] = [];
@@ -231,15 +274,19 @@ function computeGates(
     const r = m33Rows[i];
     const pr = r[20];
     const ra = r[25];
-    const prGate = sigmoid((pr - 95) / 32);
-    const raGate = sigmoid((ra - 0.22) / 0.08);
-    const periodicity = f0Raw[i] !== null ? Math.max(raGate, 0.75) : raGate;
-    rawVoiced.push(prGate * periodicity);
+    const eg = energyGate ? energyGate[i] : 1;
+    const prGate = Math.max(0, Math.min(1, (pr - 80) / 220)) * eg;
+    const raGate = Math.max(0, Math.min(1, (ra - 0.12) / 0.30));
+    const raSupport = Math.max(0, Math.min(1, (ra - 0.02) / 0.16));
+    const vF0 = f0Raw[i] != null ? 1 : 0;
+    rawVoiced.push(Math.max(0, Math.min(1, prGate * (0.75 * vF0 * raSupport + 0.25 * raGate))));
     rawSpeech.push(prGate);
-    if (pr > 120 && ra > 0.12 && f0Raw[i] !== null && f0Track[i] > 20) voicedF0.push(f0Track[i]);
+    if (pr > 120 && ra > 0.12 && f0Raw[i] != null && f0Track[i] > 20 && (!energyGate || eg > 0.3)) {
+      voicedF0.push(f0Track[i]);
+    }
   }
-  const voiced = smoothCurveAntiClick(rawVoiced, 24, 50).map((v) => Number(v.toFixed(3)));
-  const speech = smoothCurveAntiClick(rawSpeech, 24, 50).map((v) => Number(v.toFixed(3)));
+  const voiced = smoothCurveAntiClick(rawVoiced, 18, 50).map((v) => Number(v.toFixed(3)));
+  const speech = smoothCurveAntiClick(rawSpeech, 18, 50).map((v) => Number(v.toFixed(3)));
   voicedF0.sort((a, b) => a - b);
   const medianF0 = voicedF0.length ? voicedF0[Math.floor(voicedF0.length / 2)] : 165;
   return { voiced, speech, medianF0 };
@@ -603,19 +650,21 @@ export async function browserMixerRequest<T>(body?: Record<string, unknown>, sig
       ...analysis.values.subarray(i * 27, (i + 1) * 27),
     ]);
     const hasNativeM33 = Boolean(analysis.m33Values && analysis.m33Values.length === analysis.frames * M33_WIDTH);
-    const fallbackM33 = hasNativeM33 ? undefined : m27PaToM33Phys(rows27);
+    const hasNativeF0 = Boolean(analysis.m33F0 && analysis.m33F0.length === analysis.frames);
+    const hasNativeVoiced = Boolean(analysis.m33Voiced && analysis.m33Voiced.length === analysis.frames);
+    const fallbackM33 = hasNativeM33 && hasNativeF0 && hasNativeVoiced ? undefined : m27PaToM33Phys(rows27);
     const m33Rows = hasNativeM33
       ? Array.from({ length: analysis.frames }, (_, i) => [
           ...analysis.m33Values.subarray(i * M33_WIDTH, (i + 1) * M33_WIDTH),
         ])
       : fallbackM33!.m33Phys;
-    const m33F0 = analysis.m33F0 && analysis.m33F0.length === analysis.frames
+    const m33F0 = hasNativeF0
       ? Array.from(analysis.m33F0)
       : Array.from(fallbackM33!.f0Hz);
-    const m33Voiced = analysis.m33Voiced && analysis.m33Voiced.length === analysis.frames
+    const m33Voiced = hasNativeVoiced
       ? Array.from(analysis.m33Voiced)
       : Array.from(fallbackM33!.voiced);
-    const { voiced, speech, medianF0 } = computeGates(m33Rows, m33F0, analysis.f0Hz);
+    const { voiced, speech, medianF0 } = computeGates(m33Rows, m33F0, analysis.f0Hz, pcm16k);
     const clipId = crypto.randomUUID();
     const durSec = Number((pcm16k.length / ANALYSIS_SAMPLE_RATE_HZ).toFixed(3));
     const peaks = computeWaveformPeaks(pcm16k);

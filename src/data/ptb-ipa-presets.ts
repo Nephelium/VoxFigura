@@ -1,4 +1,4 @@
-import { normalizedPhone, phoneTraits, resolveVoicingCounterpart } from './ipa-segments';
+import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, phoneTraits, resolveVoicingCounterpart } from './ipa-segments';
 import modifierData from './jd2-ipa-modifiers.json';
 import { ref } from 'vue';
 import type { TractParamName } from '../../packages/core-ts/src/types';
@@ -91,6 +91,14 @@ const MODIFIER_BASE_ALIASES: Record<string, string> = {
   ȶɕ: 'tɕ',
   dʑ: 'ȡʑ',
   ȡʑ: 'dʑ',
+  pf: 'p̪f',
+  p̪f: 'pf',
+  bv: 'b̪v',
+  b̪v: 'bv',
+  tθ: 't̪θ',
+  t̪θ: 'tθ',
+  dð: 'd̪ð',
+  d̪ð: 'dð',
 };
 
 const ROUNDED_VOWELS = new Set(Array.from('yʏʉuʊøɵoœɞɔɶɒʮʯ'));
@@ -111,16 +119,17 @@ type FallbackPlace =
 
 function classifyFallbackPlace(base: string, isVowel: boolean): FallbackPlace {
   if (isVowel) return 'vowel';
-  if (/^[hɦʔ]$/u.test(base)) return 'glottal';
-  if (/^(?:[ħʕʜʢʡ]|ʡħ|ʡʕ)$/u.test(base)) return 'pharyngeal';
-  if (/^(?:[qɢɴχʁʀʛ]|qχ|ɢʁ)$/u.test(base)) return 'uvular';
-  if (/^(?:[pbmʙɸβɓʘ]|pɸ|bβ)$/u.test(base)) return 'bilabial';
-  if (/^(?:[fvɱⱱʋ]|pf|bv|p̪f|b̪v)$/u.test(base)) return 'labiodental';
-  if (/^(?:[ɕʑȶȡȵ]|tɕ|dʑ|ȶɕ|ȡʑ)$/u.test(base)) return 'alveolopalatal';
-  if (/^(?:[cɟɲçʝjʎʄǂɥ]|cç|ɟʝ)$/u.test(base)) return 'palatal';
-  if (/^(?:[ʈɖɳʂʐɻɭɽᶑ]|tʂ|dʐ|ʈʂ|ɖʐ)$/u.test(base)) return 'retroflex';
-  if (/^(?:[kɡŋxɣɰʟɠwʍɧ]|kx|ɡɣ)$/u.test(base)) return 'velar';
-  if (/^(?:[tdnszθðɬɮlɫɾrɹɺʃʒɗǀǃǁ]|ts|dz|tʃ|dʒ|tθ|dð|tɬ|dɮ)$/u.test(base)) return 'coronal';
+  const b = canonicalizeAffricateIpa(base);
+  if (/^[hɦʔ]$/u.test(b)) return 'glottal';
+  if (/^(?:[ħʕʜʢʡ]|ʡħ|ʡʕ)$/u.test(b)) return 'pharyngeal';
+  if (/^(?:[qɢɴχʁʀʛ]|qχ|ɢʁ)$/u.test(b)) return 'uvular';
+  if (/^(?:[pbmʙɸβɓʘ]|pɸ|bβ)$/u.test(b)) return 'bilabial';
+  if (/^(?:[fvɱⱱʋ]|pf|bv|p̪f|b̪v|p͆f͆|b͆v͆)$/u.test(b)) return 'labiodental';
+  if (/^(?:[ɕʑȶȡȵ]|tɕ|dʑ|ȶɕ|ȡʑ)$/u.test(b)) return 'alveolopalatal';
+  if (/^(?:[cɟɲçʝjʎʄǂɥ]|cç|ɟʝ)$/u.test(b)) return 'palatal';
+  if (/^(?:[ʈɖɳʂʐɻɭɽᶑ]|tʂ|dʐ|ʈʂ|ɖʐ|ʈꞎ|ɖ𝼅)$/u.test(b)) return 'retroflex';
+  if (/^(?:[kɡŋxɣɰʟɠwʍɧ]|kx|ɡɣ)$/u.test(b)) return 'velar';
+  if (/^(?:[tdnszθðɬɮlɫɾrɹɺʃʒɗǀǃǁ]|ts|dz|tʃ|dʒ|t̪s̪|d̪z̪|t̠s̠|d̠z̠|t͇s͇|d͇z͇|t̪θ|d̪ð|t̼θ̼|d̼ð̼|tθ|dð|tɬ|dɮ)$/u.test(b)) return 'coronal';
   return 'other';
 }
 
@@ -128,23 +137,55 @@ function classifyFallbackPlace(base: string, isVowel: boolean): FallbackPlace {
  * Apply JD2 experimentally calibrated diacritic deltas (`src/data/jd2-ipa-modifiers.json` +
  * Place x Manner DAC rules) onto any base 19-D VTL pose.
  */
-export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly number[]): number[] {
+export function applyJd2DiacriticModifiers(
+  symbol: string,
+  baseVec19: readonly number[],
+  matchedBaseName?: string,
+): number[] {
   const vec = baseVec19.slice(0, 19);
-  const stripped = stripSuprasegmentals(symbol);
+  const stripped = canonicalizeAffricateIpa(stripSuprasegmentals(symbol));
   const canonical = normalizedPhone(stripped);
-  const traits = phoneTraits(normalizedPhone(symbol));
-  const base = traits.base.replace(/[͜͡]/gu, '').replaceAll('g', 'ɡ');
+  const traits = phoneTraits(canonical);
+  const base = traits.base.replace(/[͜͢͡]/gu, '').replaceAll('g', 'ɡ');
   const hasReleaseDiac = /[ⁿˡ]/u.test(symbol);
   if (!base || (canonical === base && !hasReleaseDiac)) return vec;
 
   const rules = jd2Deltas[base] ?? (MODIFIER_BASE_ALIASES[base] ? jd2Deltas[MODIFIER_BASE_ALIASES[base]] : undefined);
   const signs = new Set(Array.from(canonical));
+  if (matchedBaseName) {
+    const matchedSigns = normalizedPhone(canonicalizeAffricateIpa(stripSuprasegmentals(matchedBaseName)));
+    for (const ch of matchedSigns) {
+      if (/[\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡ˔˕˖˗˓˒˘˚ˬ˭]/u.test(ch)) {
+        signs.delete(ch);
+      }
+    }
+  }
   if (symbol.includes('ⁿ') && !symbol.includes('\u031a') && !symbol.includes('̚')) signs.add('ⁿ');
   if (symbol.includes('ˡ') && !symbol.includes('\u031a') && !symbol.includes('̚')) signs.add('ˡ');
   for (const pair of ['̟̠', '̝̞', '̹̜', '̘̙', '̺̻']) {
     if (Array.from(pair).every((mark) => signs.has(mark))) {
       for (const mark of pair) signs.delete(mark);
     }
+  }
+  if (signs.has('ⁿ') && signs.has('ˡ')) {
+    signs.delete('ⁿ');
+    signs.delete('ˡ');
+  }
+  if (signs.has('\u031c') && (signs.has('ʷ') || signs.has('ꟹ') || signs.has('ᵝ') || signs.has('ᶣ'))) {
+    signs.delete('\u031c');
+    signs.delete('ʷ');
+    signs.delete('ꟹ');
+    signs.delete('ᵝ');
+    signs.delete('ᶣ');
+  }
+  if ((signs.has('ʲ') || signs.has('ᶨ') || signs.has('ᶣ')) && (signs.has('ˠ') || signs.has('ˤ') || signs.has('ˁ') || signs.has('\u0334'))) {
+    signs.delete('ʲ');
+    signs.delete('ᶨ');
+    signs.delete('ᶣ');
+    signs.delete('ˠ');
+    signs.delete('ˤ');
+    signs.delete('ˁ');
+    signs.delete('\u0334');
   }
 
   const place = classifyFallbackPlace(base, traits.vowel);
@@ -164,7 +205,7 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
 
   const orderedSigns = [...signs].sort();
   for (const mark of orderedSigns) {
-    const ruleDeltas = rules?.[mark];
+    const ruleDeltas = rules?.[mark === 'ᶨ' ? 'ʲ' : mark];
     if (ruleDeltas?.length) {
       for (const [column, delta] of ruleDeltas) {
         vec[column] += delta;
@@ -277,8 +318,8 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[5] = Math.max(0.24, Math.min(vec[5] - 0.32, 0.42));
         touch(4, 5);
       }
-    } else if (mark === 'ʲ') {
-      // Palatalized (ʲ)
+    } else if (mark === 'ʲ' || mark === 'ᶨ') {
+      // Palatalized (ʲ / ᶨ)
       if (isVowel) {
         vec[8] += 0.45; vec[9] += 0.35; vec[12] += 0.35; vec[13] += 0.30;
         touch(8, 9, 12, 13);
@@ -310,6 +351,22 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[9] = Math.max(vec[9] + 0.95, -0.95);
         vec[12] = Math.max(vec[12] + 0.70, 3.35);
         vec[13] = Math.max(vec[13] + 0.80, 0.80);
+        touch(8, 9, 12, 13);
+      }
+    } else if (mark === 'ᶣ') {
+      // Labiopalatalized (ᶣ): simultaneous palatal fronting + open lip rounding
+      vec[4] = Math.max(vec[4] + 0.50, 0.52);
+      if (vec[5] > -0.15) {
+        vec[5] = Math.max(0.22, Math.min(vec[5] - 0.30, 0.45));
+        touch(4, 5);
+      } else {
+        touch(4);
+      }
+      if (!isVowel && place !== 'palatal' && place !== 'alveolopalatal') {
+        vec[8] = Math.max(vec[8] + 0.45, 1.50);
+        vec[9] = Math.max(vec[9] + 0.65, -1.05);
+        vec[12] = Math.max(vec[12] + 0.45, 3.00);
+        vec[13] = Math.max(vec[13] + 0.55, 0.55);
         touch(8, 9, 12, 13);
       }
     } else if (mark === 'ᶤ') {
@@ -407,11 +464,11 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
       // Nasalized (̃) — skip plosives/affricates/glottal stop
       if (!isStopOrAffric && !isGlottalStop) {
         if (isObstruent) {
-          vec[7] = Math.max(vec[7], 0.28);
-          vec[6] = Math.min(vec[6], 0.82);
+          vec[7] = Math.max(vec[7], 0.35);
+          vec[6] = Math.max(vec[6], 0.85);
         } else {
           vec[7] = Math.max(vec[7], 0.62);
-          vec[6] = Math.min(vec[6], 0.72);
+          vec[6] = Math.max(vec[6], 0.98);
         }
         touch(6, 7);
       }
@@ -539,18 +596,29 @@ export function applyJd2DiacriticModifiers(symbol: string, baseVec19: readonly n
         vec[3] = Math.min(vec[3], -4.10);
         touch(3, 10, 11, 12);
       }
+    } else if (mark === '\u0346') {
+      // extIPA dentolabial (͆): upper lip to lower teeth
+      vec[2] = Math.min(0.0, vec[2] + 0.20);
+      vec[4] = Math.max(-1.0, vec[4] - 0.15);
+      vec[3] = Math.max(vec[3], -2.50);
+      touch(2, 3, 4);
+    } else if (mark === '\u0347') {
+      // extIPA alveolar (͇)
+      vec[10] = vec[10] + 0.35 * (4.65 - vec[10]);
+      vec[11] += 0.12;
+      touch(10, 11);
     } else if (mark === 'ⁿ') {
-      // Nasal release (ⁿ): keep oral closure while preparing velic opening (VO)
+      // Nasal release (ⁿ): keep oral closure while preparing velic opening (VO+, VS+)
       if (isStopOrAffric && !isGlottalStop) {
         vec[7] = Math.max(vec[7], 0.55);
-        vec[6] = Math.min(vec[6], 0.78);
+        vec[6] = Math.max(vec[6], 0.85);
         touch(6, 7);
       }
     } else if (mark === 'ˡ') {
       // Lateral release (ˡ): keep alveolar tip seal while dropping lateral tongue margins (TS2/TS3, matching tɬ/dɮ)
       if (isStopOrAffric && !isGlottalStop) {
         vec[18] = Math.min(vec[18], -0.82);
-        vec[17] = Math.min(vec[17], -0.15);
+        vec[17] = Math.min(vec[17], 0.0);
         touch(17, 18);
       }
     }
@@ -633,7 +701,7 @@ function normalizeSymbolKey(raw: string): string {
 }
 
 function stripTieBars(s: string): string {
-  return s.replace(/[\u0361\u035C]/gu, '');
+  return s.replace(/[\u0361\u035C\u0362]/gu, '');
 }
 
 function array19ToRecord(vec: readonly number[]): Record<TractParamName, number> {
@@ -800,6 +868,13 @@ function lookupDirect(index: Map<string, RawPtbEntry>, sym: string): RawPtbEntry
     if (hit) return hit;
   }
 
+  // Equivalent affricate variants (dʑ <-> ȡʑ <-> ʥ, tɕ <-> ȶɕ <-> ʨ, tʂ <-> ʈʂ, pf <-> p̪f, etc.)
+  for (const variant of affricateEquivalenceVariants(nfc)) {
+    const vNfc = normalizeSymbolKey(variant);
+    const vHit = index.get(vNfc) ?? index.get(stripTieBars(vNfc));
+    if (vHit) return vHit;
+  }
+
   // Historical / Sinological base aliases (stabilized against fallback [ə])
   const ptbAliasMap: Record<string, string> = {
     'ȶ': 'c',
@@ -818,11 +893,13 @@ function lookupDirect(index: Map<string, RawPtbEntry>, sym: string): RawPtbEntry
   return null;
 }
 
-function stripSuprasegmentals(sym: string): string {
+function stripSuprasegmentals(sym: string, keepRelease = false): string {
+  const re = keepRelease ? /[ˈˌːˑʰʱ̚ʼ˘\u0306\u031A]/gu : /[ˈˌːˑʰʱ̚ⁿˡʼ˘\u0306\u031A]/gu;
   return normalizeSymbolKey(sym)
     .replaceAll('\u25cc', '')
+    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '')
     .replace(/[0-9⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖]+/gu, '')
-    .replace(/[ˈˌːˑʰʱ̚ⁿˡʼ˘\u0306\u031A]/gu, '')
+    .replace(re, '')
     .trim()
     .normalize('NFC');
 }
@@ -873,8 +950,9 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
     };
   }
 
-  // (b) Strip tones, stress, length, aspiration, unreleased, brackets
-  const stripped = stripSuprasegmentals(lookupKey);
+  // (b) Strip tones, stress, length, aspiration, unreleased, brackets (preserve ⁿ/ˡ for release modifiers unless unreleased wins)
+  const hasUnreleased = lookupKey.includes('\u031a') || lookupKey.includes('̚');
+  const stripped = stripSuprasegmentals(lookupKey, !hasUnreleased);
   const strippedHit = lookupDirect(index, stripped);
   if (strippedHit) {
     const vec = strippedHit.params.slice(0, 19);
@@ -893,7 +971,8 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
 
   // Canonical equivalents share lookups while the displayed transcription retains its spelling.
   const effectiveStripped = stripped.replaceAll('ᴇ', 'e\u031e');
-  const canonical = normalizedPhone(effectiveStripped);
+  const canonStripped = canonicalizeAffricateIpa(effectiveStripped);
+  const canonical = normalizedPhone(canonStripped);
   const base = phoneTraits(canonical).base;
   const known = lookupDirect(index, canonical.normalize('NFC'));
   let baseEntry = known ?? lookupDirect(index, base);
@@ -906,8 +985,8 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
     const baseVec = baseEntry.params.slice(0, 19);
     const source: PtbSourceHints | undefined = baseEntry.source ? { ...baseEntry.source } : undefined;
     const vec =
-      !known && (spk === 'JD2' || spk === 'JD2-2D')
-        ? applyJd2DiacriticModifiers(effectiveStripped, baseVec)
+      !known && (spk === 'JD2' || spk === 'JD2-2D' || spk === 'W02' || spk === 'W02-2D')
+        ? applyJd2DiacriticModifiers(canonStripped, baseVec, baseEntry.name)
         : baseVec;
     const hasVoicing = canonical.includes('̥') !== canonical.includes('̬');
     return {

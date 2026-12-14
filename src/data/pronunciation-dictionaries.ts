@@ -225,7 +225,7 @@ export function ipaUnitKey(ipa: string): string {
 export function isDictionaryIpa(ipa: string): boolean {
   const clean = bareIpa(ipa);
   const units = dictionaryIpaUnits(clean);
-  return /^[\p{L}\p{M}\p{Nd} ͜͡ꜛꜜ\-().'˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹⁻‿·˞˔˕˖˗˓˒ʶˀˁᵚᶤ]+$/u.test(clean)
+  return /^[\p{L}\p{M}\p{Nd} ͜͡ꜛꜜ\-().'˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹⁻‿·˞˔˕˖˗˓˒˘˚ˬ˭ʶˀˁᵚᶤ]+$/u.test(clean)
     && units.length > 0 && units.every(unit => ipaUnitPhones(unit).length > 0);
 }
 

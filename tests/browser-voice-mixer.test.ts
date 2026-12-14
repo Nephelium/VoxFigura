@@ -12,16 +12,33 @@ const capturedSynthPayloads: Array<{
   speaker_embedding?: Float32Array;
 }> = [];
 
-let queuedAnalysisRows: Array<{ rows27: number[][]; f0Hz: Array<number | null> }> = [];
+let queuedAnalysisRows: Array<{ rows27: number[][]; f0Hz: Array<number | null>; pcm16k?: Float32Array }> = [];
 let queuedSpeakerEmbeddings: Float32Array[] = [];
 let mockCatalogHasVox2Spk = false;
+
+function buildMockPcmForRows(rows27: number[][]): Float32Array {
+  const hop = 320;
+  const pcm = new Float32Array(rows27.length * hop);
+  for (let f = 0; f < rows27.length; f++) {
+    const pr = rows27[f]?.[18] ?? 0;
+    if (pr <= 0) continue;
+    for (let j = 0; j < hop; j++) {
+      pcm[f * hop + j] = 0.2 * Math.sin((2 * Math.PI * 160 * (f * hop + j)) / 16000);
+    }
+  }
+  return pcm;
+}
 
 vi.mock('@/data/browser-models', () => ({
   browserModelCatalog: vi.fn(async () => (mockCatalogHasVox2Spk ? { 'Vox2Spk-Lite': { path: 'x', bytes: 1, sha256: '0' } } : {})),
 }));
 
 vi.mock('@/data/browser-audio-analysis', () => ({
-  decodeBrowserAnalysisAudio: vi.fn(async () => new Float32Array(1600)),
+  decodeBrowserAnalysisAudio: vi.fn(async () => {
+    const head = queuedAnalysisRows[0];
+    if (head?.pcm16k) return head.pcm16k;
+    return head ? buildMockPcmForRows(head.rows27) : new Float32Array(1600);
+  }),
   extractBrowserSpeakerEmbedding: vi.fn(async () => {
     const next = queuedSpeakerEmbeddings.shift();
     if (!next) throw new Error('No queued mock speaker embedding');
@@ -340,5 +357,51 @@ describe('browser voice mixer physics and preset sync', () => {
     // Voiced vowel frame 7 is fully silenced (RA=-0.85) with whisper PR
     expect(morphed.glottis_frames[7][4]).toBeLessThan(-0.7);
     expect(morphed.pressure_pa[7]).toBeLessThan(950);
+  });
+
+  it('suppresses voiced_gate and speech_gate on noisy silence and voiceless consonants even with high inverted PR', async () => {
+    const { browserMixerRequest } = await import('@/data/browser-voice-mixer');
+    const nFrames = 24;
+    const hop = 320;
+    const pcm = new Float32Array(nFrames * hop);
+    // Low-level room noise (~0.004 RMS) on silence frames 0..7 and 18..23
+    for (let i = 0; i < pcm.length; i++) {
+      pcm[i] = 0.0056 * Math.sin((2 * Math.PI * 53 * i) / 16000);
+    }
+    // Speech energy on frames 8..17
+    for (let i = 8 * hop; i < 18 * hop; i++) {
+      pcm[i] += 0.2 * Math.sin((2 * Math.PI * 165 * i) / 16000);
+    }
+    const rows27 = Array.from({ length: nFrames }, (_, idx) => {
+      if (idx < 8 || idx >= 18) return makeFrame({ pr: 850, f0: 60, ra: -0.05 }); // false inverted PR + low f0 on silence
+      if (idx < 12) return makeFrame({ pr: 1200, f0: 65, ra: 0.02 }); // voiceless consonant with low RA
+      return makeFrame({ pr: 1100, f0: 165, ra: 0.72 }); // voiced vowel
+    });
+    const f0Hz = rows27.map((_, idx) => (idx < 8 || idx >= 18 ? 60 : idx < 12 ? 65 : 165));
+    queuedAnalysisRows.push({ rows27, f0Hz, pcm16k: pcm });
+
+    const analyzed = await browserMixerRequest<MixerAnalysis & { ok: boolean }>({
+      action: 'analyze',
+      wav_base64: btoa('RIFF'),
+    });
+    expect(analyzed.ok).toBe(true);
+    // Pure silence frames must stay near 0 in both voiced_gate and speech_gate
+    for (const idx of [0, 1, 2, 3, 4, 5, 20, 21, 22, 23]) {
+      expect(analyzed.voiced_gate[idx]).toBeLessThan(0.05);
+      expect(analyzed.speech_gate[idx]).toBeLessThan(0.05);
+    }
+    // Voiceless consonant core: speech_gate open, voiced_gate suppressed by raSupport
+    expect(analyzed.speech_gate[9]).toBeGreaterThan(0.85);
+    expect(analyzed.voiced_gate[9]).toBeLessThan(0.08);
+    // Voiced vowel core stays open
+    expect(analyzed.voiced_gate[14]).toBeGreaterThan(0.85);
+  });
+
+  it('guards computeAudioEnergyGate50Hz against zero hopSamples and NaN nFrames', async () => {
+    const { computeAudioEnergyGate50Hz } = await import('@/data/browser-voice-mixer');
+    expect(computeAudioEnergyGate50Hz(new Float32Array(320), Number.NaN)).toEqual([]);
+    const hopZero = computeAudioEnergyGate50Hz(new Float32Array(320), 2, 0);
+    expect(hopZero).toHaveLength(2);
+    expect(hopZero.every((v) => Number.isFinite(v))).toBe(true);
   });
 });

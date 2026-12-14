@@ -194,15 +194,31 @@ function splitByToneContours(syl: string): string[] {
  *    combining diacritics on phonetic bases, tie bars, stress/length/step marks.
  */
 const BARE_IPA_MARKER_RE =
-  /[ɐ-ʯᴀ-ᶿ⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖ˈˌːˑʰʱʷʲˠˤʶˀˁᵚᶤ˞̚ʼⁿˡ˔˕˖˗˓˒˘͜͡‿ꜛꜜθðβɸχʁħʕʡʢʘǀǃǂǁɓɗʄɠʛɱɳȵɲɴȶȡɬɮʋɹɻɰɭʎʟɾɽʀʙɚɝɪʏʊɛœøɯɤʌɑɒɔəɨʉɶɘɵɜɞɿʅ]|[\u0300-\u036F\u1DC0-\u1DFF]/u;
+  /[ɐ-ʯᴀ-ᶿꟹꭧꭦꞎ𝼅⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖ˈˌːˑʰʱʷᵝʲᶨᶣᶹˠˤʶˀˁᵚᶤ˞̚ʼⁿˡ˔˕˖˗˓˒˚ˬ˭˘͜͡‿ꜛꜜθðβɸχʁħʕʡʢʘǀǃǂǁɓɗʄɠʛɱɳȵɲɴȶȡɬɮʋɹɻɰɭʎʟɾɽʀʙɚɝɪʏʊɛœøɯɤʌɑɒɔəɨʉɶɘɵɜɞɿʅ]|[\u0300-\u036F\u1DC0-\u1DFF]/u;
 
+const PHONETIC_PRECOMPOSED_RE = /[ḁḛḭṵṳȃȇȋȏȗ]/u;
+const PRECOMPOSED_NASAL_VOWEL_RE = /[ãẽĩõũ]/u;
+const EURO_ORTHO_ACCENT_RE = /[áéíóúýàèìòùâêîôûäëïöüÿñçå]/iu;
+const PORTUGUESE_NASAL_DIPHTHONG_RE = /ão|ães|ões|ãe|õe/u;
 const PAREN_TONE_BAR_RE = /\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹]+\)/u;
 
 export function looksLikeBareIpaToken(token: string): boolean {
   if (!token || pauseMark.test(token)) return false;
   if (/^\d+$/u.test(token)) return false;
   if (!hasPhoneticSegmentBase(token)) return false;
-  return BARE_IPA_MARKER_RE.test(token) || PAREN_TONE_BAR_RE.test(token);
+  if (BARE_IPA_MARKER_RE.test(token) || PAREN_TONE_BAR_RE.test(token) || PHONETIC_PRECOMPOSED_RE.test(token)) {
+    return true;
+  }
+  if (
+    PRECOMPOSED_NASAL_VOWEL_RE.test(token)
+    && !/[A-Z]/u.test(token)
+    && !EURO_ORTHO_ACCENT_RE.test(token)
+    && !PORTUGUESE_NASAL_DIPHTHONG_RE.test(token)
+    && Array.from(token).length <= 4
+  ) {
+    return true;
+  }
+  return false;
 }
 
 /** Return the last recognized `【...】` language directive inside a text chunk, if any. */
@@ -234,7 +250,7 @@ export function splitIpaSpanTokens(
   // Strip dotted-circle placeholder `◌` (U+25CC) copied from IPA charts when attached after a base
   const trimmed = rawInner
     .trim()
-    .replace(/(?<=[^\s,，、：:;；·!?。！？….\u25cc])\u25cc(?=[\p{M}ʰʱʷʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒])/gu, '');
+    .replace(/(?<=[^\s,，、：:;；·!?。！？….\u25cc])\u25cc(?=[\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ])/gu, '');
   if (!trimmed) return out;
 
   const ipaPiecesRe = new RegExp(
@@ -279,7 +295,7 @@ export function splitIpaSpanTokens(
       pendingPrefix += piece;
       continue;
     }
-    const orphanDiacritic = /^(?:\u25cc)?([\p{M}ʰʱʷʲˠˤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒]+)$/u.exec(piece);
+    const orphanDiacritic = /^(?:\u25cc)?([\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ]+)$/u.exec(piece);
     if (orphanDiacritic) {
       pendingSpace = false;
       const prev = out.at(-1);

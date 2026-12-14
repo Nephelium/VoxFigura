@@ -1,17 +1,33 @@
 import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
 import {
+  affricateEquivalenceVariants,
+  canonicalizeAffricateIpa,
+  classifyContinuumPhone,
   combineIpaDiacritic,
+  nasalPoseIpa,
   normalizedPhone,
   parseIpaSuprasegmentals,
   phoneTraits,
   poseLookupIpa,
+  recordedConsonantKey,
   resolveVoicingCounterpart,
   splitDiphthongParts,
   splitPhoneNotation,
+  stripIpaToneDiacritics,
   usesTrialReferenceTrajectory,
   writtenToneLevels,
 } from '../src/data/ipa-segments';
+import { quickIpaAliases, quickIpaKey } from '../src/components/research/quick-ipa';
+import {
+  createIpaPoseSet,
+  deleteIpaPoseSet,
+  getProtectedIpaPose,
+  getSelectedIpaPoseMatch,
+  setIpaPoseProtected,
+} from '../src/data/ipa-pose-sets';
+import { matchingIpaReferences, type IpaReference } from '../src/data/ipa-reference-library';
 import { speechDurationScale, speechPhoneDurations, speechStopTiming } from '../src/data/speech-timing';
 import {
   applyJd2DiacriticModifiers,
@@ -22,7 +38,8 @@ import { mixedSpeechTokens, planReading, speechTokens } from '@vocalcut/g2p';
 import { msToSamples } from '@vocalcut/core';
 import { useWorkbenchStore } from '../src/stores/workbench';
 import { buildAnnotationSynthesis } from '../src/components/research/annotation-audio';
-import { buildSegmentsForSyllable } from '../src/components/research/research-utils';
+import { buildSegmentsForSyllable, findSyllableNucleusIndex } from '../src/components/research/research-utils';
+import { lookupVfpackPose } from '../src/data/browser-ipa2tract';
 
 describe('narrow IPA from user dictionaries', () => {
   it('retains the interval scope of combining marks, tie bars and release letters', () => {
@@ -476,5 +493,242 @@ describe('JD2 conditioned posture', () => {
       expect(res.value.articulation_spans[aSpanIdx + 1]?.phase).toBe('normal');
       expect(res.value.articulation_spans.every((sp) => sp.lang === 'ja')).toBe(true);
     }
+  });
+
+  it('protects all equivalent affricate spellings while leaving English clusters and non-affricates split cleanly', () => {
+    const groups = [
+      ['dʑ', 'ȡʑ', 'd͡ʑ', 'ȡ͡ʑ', 'd̠ʑ', 'ʥ'],
+      ['tɕ', 'ȶɕ', 't͡ɕ', 'ȶ͡ɕ', 't̠ɕ', 'ʨ'],
+      ['tɕʰ', 'ȶɕʰ', 'ʨʰ'],
+      ['tʂ', 'ʈʂ', 't͡ʂ', 'ʈ͡ʂ', 't̠ʂ', 'ꭧ'],
+      ['dʐ', 'ɖʐ', 'd͡ʐ', 'ɖ͡ʐ', 'd̠ʐ', 'ꭦ'],
+      ['pf', 'p͡f', 'p̪f', 'p̪͡f'],
+      ['b̪v', 'b̪͡v', 'bv', 'b͡v'],
+      ['t̪θ', 't̪͡θ', 'tθ', 't͡θ'],
+      ['d̪ð', 'd̪͡ð', 'dð', 'd͡ð'],
+      ['ɡɣ', 'gɣ', 'ɡ͡ɣ', 'g͡ɣ'],
+      ['ts', 't͡s', 'ʦ'],
+      ['dz', 'd͡z', 'ʣ'],
+      ['tʃ', 't͡ʃ', 't̠ʃ', 'ʧ'],
+      ['dʒ', 'd͡ʒ', 'd̠ʒ', 'ʤ'],
+      ['pɸ', 'p͡ɸ'],
+      ['tɬ', 't͡ɬ'],
+      ['dɮ', 'd͡ɮ'],
+    ];
+
+    for (const [canon, ...variants] of groups) {
+      expect(canonicalizeAffricateIpa(canon)).toBe(canon);
+      const refPose = poseLookupIpa(canon);
+      const refTraits = phoneTraits(canon);
+      const { base: _refBase, ...refTraitFlags } = refTraits;
+      const refQuick = quickIpaKey(canon);
+      const refRec = recordedConsonantKey(canon);
+      const aliases = quickIpaAliases(canon);
+      for (const variant of variants) {
+        expect(canonicalizeAffricateIpa(variant)).toBe(canon);
+        expect(poseLookupIpa(variant)).toBe(refPose);
+        const { base: _varBase, ...varTraitFlags } = phoneTraits(variant);
+        expect(varTraitFlags).toEqual(refTraitFlags);
+        expect(phoneTraits(canonicalizeAffricateIpa(variant))).toEqual(refTraits);
+        expect(quickIpaKey(variant)).toBe(refQuick);
+        expect(recordedConsonantKey(variant)).toBe(refRec);
+        expect(aliases).toContain(variant);
+      }
+      expect(affricateEquivalenceVariants(canon).length).toBeGreaterThanOrEqual(variants.length);
+    }
+
+    // Non-affricates & conflicting places remain untouched
+    for (const solo of ['ȶ', 'ȡ', 'ȵ', 'a', 't̠͡s̟']) {
+      expect(canonicalizeAffricateIpa(solo)).toBe(solo);
+    }
+
+    // Bare untied English clusters stay split while explicit affricate pairs stay together
+    expect(splitPhoneNotation('hɛlpfəl')).toEqual(['h', 'ɛ', 'l', 'p', 'f', 'ə', 'l']);
+    expect(splitPhoneNotation('sʌbvɜːt')).toEqual(['s', 'ʌ', 'b', 'v', 'ɜː', 't']);
+    expect(splitPhoneNotation('[p͡fa p̪fa]')).toEqual(['p͡f', 'a', 'p̪f', 'a']);
+    expect(splitPhoneNotation('aȡʑa')).toEqual(['a', 'ȡʑ', 'a']);
+
+    // Bidirectional pose-set lookup & protection across affricate spellings
+    const mockPose = Array.from({ length: 19 }, (_, idx) => idx * 0.05);
+    const setId = createIpaPoseSet('affricate-equiv-test', {});
+    expect(setId).toBeDefined();
+    try {
+      expect(setId).toBeTruthy();
+      expect(getProtectedIpaPose('ȡʑ', setId)).toBeUndefined();
+      // Save under dʑ and verify lookup + protect under ȡʑ / ʥ and vice versa
+      const savedPose = mockPose.map((v, idx) => (idx === 0 ? 0.42 : v));
+      expect(getSelectedIpaPoseMatch('dʑ', setId)).toBeUndefined();
+      expect(matchingIpaReferences([
+        {
+          id: 'ref_dq',
+          title: '[ȡʑa]',
+          prompt: '',
+          group: '塞擦音',
+          file: 'dq.mp3',
+          exists: true,
+          excluded: false,
+          animation: true,
+          phones: [{ start_s: 0.1, end_s: 0.25, label: 'ȡʑ' }],
+          issue: '',
+        } satisfies IpaReference,
+      ], ['dʑ'], false).map((r) => r.id)).toEqual(['ref_dq']);
+      expect(setIpaPoseProtected('dʑ', false, setId)).toBe(true);
+      const setId2 = createIpaPoseSet('affricate-equiv-protect', { 'dʑ': savedPose }, ['dʑ']);
+      expect(setId2).toBeDefined();
+      try {
+        expect(getProtectedIpaPose('ȡʑ', setId2)).toEqual(savedPose);
+        expect(getProtectedIpaPose('ʥ', setId2)).toEqual(savedPose);
+        expect(getSelectedIpaPoseMatch('ȡʑ', setId2)?.params).toEqual(savedPose);
+        expect(getSelectedIpaPoseMatch('ȶɕ', setId2)).toBeUndefined();
+      } finally {
+        if (setId2) deleteIpaPoseSet(setId2);
+      }
+    } finally {
+      if (setId) deleteIpaPoseSet(setId);
+    }
+  });
+
+  it('covers Plan A & Round 2 diacritic normalization, rounding variants, voicing counterparts, release modes, W02 & vfpack parity', () => {
+    // Rounding spacing variants match Unicode standard: ˒ (U+02D2 right half ring) = more rounded, ˓ (U+02D3) = less rounded
+    expect(normalizedPhone('o˒')).toContain('\u0339');
+    expect(normalizedPhone('o˓')).toContain('\u031c');
+
+    // NFC precomposed vowels & precomposed non-syllabic inverted breve (ȋ/ȗ/ȏ) stay intact in falling & rising diphthongs
+    expect(splitPhoneNotation('ãɪ̯')).toEqual(['ãɪ̯']);
+    expect(splitPhoneNotation('aȋ')).toEqual(['aȋ']);
+    expect(splitPhoneNotation('eȗ')).toEqual(['eȗ']);
+    expect(splitDiphthongParts('äɪ̯')).toEqual(['ä', 'ɪ̯']);
+    expect(splitPhoneNotation('t͡ɕʰj͗ȏ̜ʊ˧˥')).toEqual(['t͡ɕʰ', 'j͗', 'ȏ̜ʊ']);
+
+    // Upper non-syllabic inverted breve U+0311 works symmetrically with U+032F
+    expect(phoneTraits('e\u0311ɪ\u0311').nonSyllabic).toBe(true);
+    expect(phoneTraits('aː̆').lengthScale).toBe(1.0);
+    expect(phoneTraits('t̬˥').base).toBe('t');
+
+    // stripIpaToneDiacritics returns canonical NFC so Suzhou ã matches Hub & vfpack
+    expect(stripIpaToneDiacritics('ȵiã')).toBe('ȵiã');
+    expect(stripIpaToneDiacritics('ȵia\u0303')).toBe('ȵiã');
+
+    // resolveVoicingCounterpart handles Chao tone bars & parenthesized sandhi cleanly
+    expect(resolveVoicingCounterpart('t̬˥')).toBe('d˥');
+    expect(resolveVoicingCounterpart('t̬(˥)')).toBe('d(˥)');
+    expect(resolvePtbIpaPose('t̬(˥)').isFallback).toBe(false);
+    expect(poseLookupIpa('t̬͢s')).toBe('dz');
+    expect(nasalPoseIpa('ŋ˚')).toBe('ŋ');
+    expect(poseLookupIpa('m˚')).toBe('m');
+    expect(combineIpaDiacritic('tᶣ', '\u031c')).toBe('t̜');
+
+    // Release modifiers (ⁿ / ˡ) respect conflict resolution (dⁿ̚ unreleased wins, dⁿˡ cancels) on JD2 & W02
+    const dPlain = resolvePtbIpaPose('d');
+    const dNasalRel = resolvePtbIpaPose('dⁿ');
+    const dLatRel = resolvePtbIpaPose('dˡ');
+    const dUnrelConf = resolvePtbIpaPose('dⁿ̚');
+    const dRelCancel = resolvePtbIpaPose('dⁿˡ');
+    expect(dNasalRel.params.VO).toBeGreaterThan(dPlain.params.VO);
+    expect(dNasalRel.params.VS).toBeGreaterThanOrEqual(0.85);
+    expect(dLatRel.params.TS3).toBeLessThan(dPlain.params.TS3);
+    expect(dLatRel.params.TS2).toBeGreaterThanOrEqual(0);
+    expect(dUnrelConf.params.VO).toBeCloseTo(dPlain.params.VO, 4);
+    expect(dRelCancel.params19).toEqual(dPlain.params19);
+
+    const w02A = resolvePtbIpaPose('a', 'W02');
+    const w02ARound = resolvePtbIpaPose('a̹', 'W02');
+    const w02Dn = resolvePtbIpaPose('dⁿ', 'W02');
+    const w02Tl = resolvePtbIpaPose('tˡ', 'W02');
+    const w02P = resolvePtbIpaPose('p', 'W02');
+    const w02Pf = resolvePtbIpaPose('p͆', 'W02');
+    expect(w02ARound.params.LP).toBeGreaterThan(w02A.params.LP);
+    expect(w02Dn.params.VO).toBeGreaterThanOrEqual(0.55);
+    expect(w02Dn.params.VS).toBeGreaterThanOrEqual(0.85);
+    expect(w02Tl.params.TS2).toBeGreaterThanOrEqual(0);
+    expect(w02Tl.params.TS3).toBeLessThanOrEqual(-0.8);
+    expect(w02Pf.params.LP).toBeLessThan(w02P.params.LP);
+    expect(w02Pf.params.JX).toBeLessThanOrEqual(0);
+
+    // Palatalized crossed-tail ᶨ stays attached; dentolabial/alveolar/labiopalatalized JD2 modifiers mutate directionally & in bounds
+    expect(splitPhoneNotation('iᶨ˥˩')).toEqual(['iᶨ']);
+    const pBase = resolvePtbIpaPose('p').params19;
+    const pDentoLab = applyJd2DiacriticModifiers('p͆', pBase);
+    expect(pDentoLab[3]).toBeGreaterThan(pBase[3]);
+    expect(pDentoLab[4]).toBeLessThan(pBase[4]);
+    expect(pDentoLab[2]).toBeLessThanOrEqual(0.0);
+    const tBase = resolvePtbIpaPose('t').params19;
+    const tAlveolar = applyJd2DiacriticModifiers('t͇', tBase);
+    expect(tAlveolar[10]).toBeGreaterThan(tBase[10]);
+    expect(tAlveolar[11]).toBeGreaterThan(tBase[11]);
+    const tLabPal = applyJd2DiacriticModifiers('tᶣ', tBase);
+    expect(tLabPal[4]).toBeGreaterThan(tBase[4]);
+    expect(tLabPal[8]).toBeGreaterThan(tBase[8]);
+
+    // Nucleus selection includes ø & ɤ at mid sonority rank
+    expect(findSyllableNucleusIndex(['k', 'u', 'ɤ'])).toBe(2);
+    expect(findSyllableNucleusIndex(['tɕ', 'i', 'ø'])).toBe(2);
+    const segKuo = buildSegmentsForSyllable('s_kuo', ['k', 'u', 'ɤ'], 0, msToSamples(240));
+    expect(segKuo.map((s) => `${s.ipa}:${s.role}`)).toEqual(['k:onset', 'u:onset', 'ɤ:nucleus']);
+
+    // Refreshed jd2-ipa-modifiers.json includes Sinological ȵ
+    const modifiersJson = JSON.parse(readFileSync('src/data/jd2-ipa-modifiers.json', 'utf8')) as { bases: Record<string, unknown> };
+    expect(Object.hasOwn(modifiersJson.bases, 'ȵ')).toBe(true);
+
+    // Browser default-ipa-poses.vfpack lookup covers spacing/ring/breve variants & matches fresh ã/dⁿ/tˡ calibration
+    const vfRaw = JSON.parse(gunzipSync(readFileSync('assets/web-synthesis/default-ipa-poses.vfpack')).toString('utf8')) as Record<string, [number[], number[]]>;
+    const vfTable = new Map(Object.entries(vfRaw));
+    expect(lookupVfpackPose(vfTable, 'm̊')?.[0]).toEqual(vfRaw['m̥'][0]);
+    expect(lookupVfpackPose(vfTable, 'ŋ̥')?.[0]).toEqual(vfRaw['ŋ̊'][0]);
+    expect(lookupVfpackPose(vfTable, 'e˔')?.[0]).toEqual(vfRaw['e̝'][0]);
+    expect(lookupVfpackPose(vfTable, 'e˕')?.[0]).toEqual(vfRaw['e̞'][0]);
+    expect(lookupVfpackPose(vfTable, 'ɔ˒')?.[0]).toEqual(vfRaw['ɔ̹'][0]);
+    expect(lookupVfpackPose(vfTable, 'ɔ˓')?.[0]).toEqual(vfRaw['ɔ̜'][0]);
+    expect(lookupVfpackPose(vfTable, 'a˘')?.[0]).toEqual(vfRaw['a'][0]);
+    expect(vfRaw['ã'][0][7]).toBeGreaterThanOrEqual(0.49);
+    expect(vfRaw['ã'][0][6]).toBeGreaterThanOrEqual(0.89);
+    expect(vfRaw['dⁿ'][0][7]).toBeGreaterThanOrEqual(0.54);
+    expect(vfRaw['tˡ'][0][18]).toBeLessThanOrEqual(-0.8);
+
+    // Retroflex lateral fricatives/affricates `ꞎ` / `𝼅`, NFD c+cedilla canonicalization, and fortis+voiced neutralization
+    const voicelessLatAffr = phoneTraits('ʈꞎ');
+    const voicedLatAffr = phoneTraits('ɖ𝼅');
+    const voicelessLatFric = phoneTraits('ꞎ');
+    expect(voicelessLatAffr.affricate).toBe(true);
+    expect(voicedLatAffr.affricate).toBe(true);
+    expect(voicelessLatFric.fricative).toBe(true);
+    expect(voicelessLatFric.voiced).toBe(false);
+    expect(classifyContinuumPhone('ʈꞎ').manner).toBe('affricate');
+    expect(resolveVoicingCounterpart('ꞎ̬')).toBe('𝼅');
+    expect(canonicalizeAffricateIpa('c\u0361c\u0327')).toBe('cç');
+    expect(resolveVoicingCounterpart('t͈̬')).toBe('t');
+    expect(poseLookupIpa('t͈̬')).toBe('t');
+    expect(combineIpaDiacritic('t͈', 'ʰ')).toBe('tʰ');
+    expect(combineIpaDiacritic('t͈', '̬')).toBe('t̬');
+
+    // Modified affricate equivalents in PTB presets avoid double-applying inherent dental/postalveolar deltas
+    for (const [modSym, canonSym] of [
+      ['c̟ɕʷ', 'tɕʷ'],
+      ['t̠ʃʷ', 'tʃʷ'],
+      ['t̪θʷ', 'tθʷ'],
+      ['d̪ðʷ', 'dðʷ'],
+      ['t̠ɕʷ', 'tɕʷ'],
+      ['t̠ʂʷ', 'tʂʷ'],
+    ] as const) {
+      const a = resolvePtbIpaPose(modSym, 'JD2');
+      const b = resolvePtbIpaPose(canonSym, 'JD2');
+      expect(a.matchedName).toBe(b.matchedName);
+      expect(a.matchedName).not.toBe('ə');
+      expect(a.params19).toEqual(b.params19);
+    }
+
+    // Symmetric setIpaPoseProtected across affricate aliases (e.g. `ȡʑ` vs `dʑ`)
+    const poseVec = resolvePtbIpaPose('a').params19;
+    const asymId1 = createIpaPoseSet('test_asym_unprotect', { 'ȡʑ': poseVec }, ['ȡʑ']);
+    expect(asymId1).toBeDefined();
+    expect(Boolean(getProtectedIpaPose('ȡʑ', asymId1!))).toBe(true);
+    expect(setIpaPoseProtected('dʑ', false, asymId1!)).toBe(true);
+    expect(getProtectedIpaPose('ȡʑ', asymId1!)).toBeUndefined();
+    deleteIpaPoseSet(asymId1!);
+    const asymId2 = createIpaPoseSet('test_asym_protect', { dʑ: poseVec }, []);
+    expect(asymId2).toBeDefined();
+    expect(setIpaPoseProtected('ȡʑ', true, asymId2!)).toBe(true);
+    expect(Boolean(getProtectedIpaPose('ȡʑ', asymId2!))).toBe(true);
+    deleteIpaPoseSet(asymId2!);
   });
 });
