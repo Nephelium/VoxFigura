@@ -33,6 +33,7 @@ import {
   transposeClipF0Semitones,
 } from '@/components/explore/prosody-edit-helpers';
 import { rankMediaWikiHits, validatePublicHttpsUrl } from '@/components/explore/wiki-search';
+import { speechPhoneDurations } from '@/data/speech-timing';
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { isForbiddenIpAddress, validatePublicExploreUrl } from '../server/explore-fetch.mjs';
 
@@ -213,6 +214,10 @@ describe('Phonetic Explore multi-format importers & security guards', () => {
     const ocRow = sheet!.rows.find((r) => r[0] === '关（關）');
     expect(ocRow?.[2]).toBe('kˤron');
     expect(ocRow?.[3]).toContain('*kˤron');
+    expect(ocRow?.[3]).not.toContain('二等');
+    expect(speechPhoneDurations(['kˤ', 'r', 'o', 'n'])[1]).toBeGreaterThanOrEqual(180);
+    expect(speechPhoneDurations(['a', 'r\u0306', 'a'])[1]).toBeLessThanOrEqual(45);
+    expect(speechPhoneDurations(['a', 'r\u031e', 'a'])[1]).toBe(126);
     expect(sheet!.rows.some((r) => r[0].includes('看（上古拟音）') || r[0] === 'merci')).toBe(false);
     expect(doc4?.plainText).not.toContain('半波导');
     expect(doc4?.plainText).not.toContain('前中圆唇序列');

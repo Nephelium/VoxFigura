@@ -303,10 +303,10 @@ export function speechPhoneDurations(
       durationMs = phone.voiced ? (sibilant ? 148 : 128) : (sibilant ? 195 : 174);
     } else if (phone.nonSyllabic || glides.includes(phone.base)) {
       durationMs = 88;
-    } else if (/^[ɾɽⱱ]/u.test(first)) {
+    } else if (/^[ɾɽⱱ]/u.test(first) || (/^[rʀʙ]/u.test(first) && phones[index].normalize('NFD').includes('\u0306'))) {
       durationMs = 37;
-    } else if (/^[rʀʙ]/u.test(first)) {
-      durationMs = 136;
+    } else if (/^[rʀʙ]/u.test(first) && !phones[index].normalize('NFD').includes('\u031e')) {
+      durationMs = 195;
     } else if (phone.sonorant) {
       durationMs = 126;
     }

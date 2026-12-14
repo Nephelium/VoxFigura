@@ -23,6 +23,7 @@ from prosody_timeline import (
     _TONE_NONE,
     _TONE_ZH_2,
     _TONE_ZH_3,
+    _is_trill_phone,
     prosody_inference_steps,
 )
 
@@ -226,6 +227,48 @@ class TestProsodyJapaneseM33(unittest.TestCase):
             ],
         })
         self.assertEqual([s["accent_phrase_end"] for s in captured["ipa_syllables"]], [True, False])
+
+    def test_trill_phones_receive_physiological_duration_floor(self) -> None:
+        for ph in ("r", "r̥", "r̪", "ʀ", "ʙ"):
+            self.assertTrue(_is_trill_phone(ph), f"expected trill for {ph}")
+        for ph in ("r\u0306", "r\u031e", "ɹ", "ɻ", "ɾ", "ʁ", "kˤ"):
+            self.assertFalse(_is_trill_phone(ph), f"expected non-trill for {ph}")
+
+        def run_with_speed(speed_scale: float) -> dict[str, int]:
+            steps = prosody_inference_steps(
+                "",
+                lang="ipa",
+                ipa_syllables=[{"text": "kˤron", "phones": ["kˤ", "r", "o", "n"], "lang_hint": "ipa"}],
+                speed_scale=speed_scale,
+                phon_feat_dim=32,
+                model_file="text2prosody_m33_fp16s.onnx",
+            )
+            _, feeds = next(steps)
+            n = feeds["phon_feat"].shape[1]
+            # Simulate short ONNX prediction (~48 ms for r, ~96/119/148 ms for kˤ/o/n at 1x)
+            log_dur = np.log(np.array([[96 / 80, 48 / 80, 119 / 80, 148 / 80]], dtype=np.float32) * speed_scale)
+            outputs = [
+                log_dur,
+                np.zeros((1, n, 3), dtype=np.float32),
+                np.full((1, n), 3.0, dtype=np.float32),
+                np.full((1, n), -4.0, dtype=np.float32),
+                np.zeros((1, n), dtype=np.float32),
+            ]
+            try:
+                steps.send(outputs)
+            except StopIteration as done:
+                kfs = [kf for kf in done.value["keyframes_neural"] if kf["role"] != "silence"]
+                return {kf["ipa"]: kf["duration_ms"] for kf in kfs}
+            raise AssertionError("prosody generator did not finish")
+
+        durs_1x = run_with_speed(1.0)
+        self.assertEqual(durs_1x["kˤ"], 96)
+        self.assertGreaterEqual(durs_1x["r"], 135)
+        self.assertEqual(durs_1x["o"], 119)
+        self.assertEqual(durs_1x["n"], 148)
+
+        durs_fast = run_with_speed(1.5)
+        self.assertLess(durs_fast["r"], durs_1x["r"])
 
 
 if __name__ == "__main__":

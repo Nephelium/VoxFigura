@@ -25,6 +25,19 @@ def _is_vowel_or_syllabic(ph: str) -> bool:
     return any(ch in _VOWEL_CHARS for ch in nfd) or ("\u0329" in nfd) or ("\u030d" in nfd)
 
 
+_NON_TRILL_MODIFIERS = ("\u0306", "\u031e")  # extra-short tap (r̆/ʀ̆) or lowered approximant (r̞)
+
+
+def _is_trill_phone(ph: str) -> bool:
+    if not ph or ph in ("sil", "sp", "pau"):
+        return False
+    nfd = unicodedata.normalize("NFD", ph.strip())
+    if not nfd or any(m in nfd for m in _NON_TRILL_MODIFIERS):
+        return False
+    lead = nfd.lstrip("ˈˌ")
+    return bool(lead) and lead[0] in ("r", "ʀ", "ʙ")
+
+
 def _pair_ja_yoon_phones(phones: List[str]) -> List[List[str]]:
     groups: List[List[str]] = []
     i = 0
@@ -609,6 +622,10 @@ def prosody_inference_steps(
 
     for li, lp in enumerate(logical_phones):
         total_d = float(pred_dur_ms[li])
+        if _is_trill_phone(lp["ipa"]):
+            has_long = ("\u02d0" in lp["ipa"]) or ("\u02d1" in lp["ipa"])
+            trill_base_ms = (185.0 if has_long else 140.0) / max(0.4, float(speed_scale))
+            total_d = min(750.0, max(total_d, trill_base_ms + max(0.0, total_d - 45.0) * 0.4))
         hz3 = _semitone_rel_to_hz(pred_st3[li], base_f0)
         ipa_voiced = bool(is_ipa_voiced(lp["ipa"]))
         is_v = bool(ipa_voiced and (pred_voi[li] >= 0.40 or lp["is_vowel"]))
