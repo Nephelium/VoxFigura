@@ -207,6 +207,19 @@ describe('Phonetic Explore multi-format importers & security guards', () => {
     expect(sheet).toBeDefined();
     expect(detectCandidateIpaColumns(sheet!.headers, sheet!.rows, sheet!.ipaColumnIndices)).toEqual([2]);
 
+    for (const row of sheet!.rows) {
+      expect(validIpa(row[2]), `curated table IPA cell ${row[2]}`).toBe(true);
+    }
+    const ocRow = sheet!.rows.find((r) => r[0] === '关（關）');
+    expect(ocRow?.[2]).toBe('kˤron');
+    expect(ocRow?.[3]).toContain('*kˤron');
+    expect(sheet!.rows.some((r) => r[0].includes('看（上古拟音）') || r[0] === 'merci')).toBe(false);
+    expect(doc4?.plainText).not.toContain('半波导');
+    expect(doc4?.plainText).not.toContain('前中圆唇序列');
+    for (const ipa of ['toŋ⁵³', 'tʰoŋ⁵³', 'do̤ŋ²³', 'sɹ̩³⁴', 'zɹ̩̤²³', 'pi⁴⁴', 'pĩ⁴⁴', 'tɕiaʔ³² pŋ̍³³', 'si³³ kan⁴⁴', 'e ø ɛ œ', 'paʁi']) {
+      expect(validIpa(ipa), `updated curated IPA ${ipa}`).toBe(true);
+    }
+
     expect(
       detectCandidateIpaColumns(
         ['Word', 'Col2', 'Col3', 'Note'],
