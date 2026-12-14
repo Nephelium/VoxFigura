@@ -30,11 +30,11 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
-      - name: Build website landing page and Zhihu web app for GitHub Pages
+      - name: Build website landing page and public web app for GitHub Pages
         env:
           VITE_BASE_URL: /VoxFigura/app/
         run: |
-          npm run build:hackathon:web
+          npm run build
           rm -rf dist-pages
           mkdir -p dist-pages/app dist-pages/editions dist-pages/media/tour
           cp website/index.html dist-pages/index.html
@@ -43,7 +43,7 @@ jobs:
           cp -r website/media/fonts dist-pages/media/fonts
           cp -r website/media/examples dist-pages/media/examples
           cp -r website/media/tour/swan-steps dist-pages/media/tour/swan-steps
-          cp -r dist-hackathon-web/* dist-pages/app/
+          cp -r dist-public/* dist-pages/app/
           touch dist-pages/.nojekyll
 
       - name: Upload Pages artifact
