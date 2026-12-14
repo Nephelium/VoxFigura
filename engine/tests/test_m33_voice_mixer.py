@@ -13,12 +13,15 @@ ENGINE = Path(__file__).resolve().parents[1]
 if str(ENGINE) not in sys.path:
     sys.path.insert(0, str(ENGINE))
 
-from m33_onnx_runtime import M33_INDEX, M33_NEUTRAL, normalize_m33
+from m33_onnx_runtime import HOP_16K, M33_INDEX, M33_NEUTRAL, extract_m33_wide_f0_np, normalize_m33, run_vox2tract_m33_onnx
 from m33_voice_morph import (
     M33CustomPresetStore,
     M33PresetMorphConfig,
     M33_SOURCE14_SPECS,
+    apply_m33_dual_speaker_morph,
     apply_m33_preset_phonation_morph,
+    compute_audio_energy_gate_50hz,
+    compute_m33_gates,
     extract_m33_source14_from_phys,
     load_m33_builtin_presets,
 )
@@ -313,6 +316,145 @@ class M33VoiceMixerTest(unittest.TestCase):
         self.assertAlmostEqual(float(res["spk_seq"][0, 0]), 1.0, places=4)
         self.assertAlmostEqual(float(res["spk_seq"][-1, 1]), 1.0, places=4)
         self.assertAlmostEqual(float(res["out_dur_sec"]), nb / 50.0, places=2)
+
+    def test_m33_energy_gate_and_ra_support_suppress_silence_and_voiceless_spikes(self):
+        sr = 16000
+        hop = HOP_16K
+        n_frames = 30
+        rng = np.random.default_rng(123)
+        wav = rng.normal(0.0, 0.004, size=n_frames * hop).astype(np.float32)
+        t = np.arange(12 * hop, dtype=np.float32) / float(sr)
+        # Frames 10..21 carry speech energy (RMS ~ 0.14); frames 0..9 & 22..29 carry room noise
+        wav[10 * hop : 22 * hop] += 0.20 * np.sin(2.0 * np.pi * 180.0 * t)
+        # Single-frame creak pulse dip at frame 15 should be bridged, while silence edges stay 0
+        wav[15 * hop : 16 * hop] *= 0.02
+
+        e_gate = compute_audio_energy_gate_50hz(wav, n_frames)
+        self.assertEqual(e_gate.shape, (n_frames,))
+        self.assertLess(float(np.max(e_gate[:9])), 0.05)
+        self.assertLess(float(np.max(e_gate[23:])), 0.05)
+        self.assertGreater(float(e_gate[12]), 0.95)
+        self.assertGreater(float(e_gate[15]), 0.80)
+
+        # Pure-speech slice without silence must not falsely treat speech as noise floor
+        pure_speech = 0.18 * np.sin(2.0 * np.pi * 160.0 * np.arange(15 * hop, dtype=np.float32) / float(sr))
+        pure_gate = compute_audio_energy_gate_50hz(pure_speech, 15)
+        self.assertGreater(float(np.min(pure_gate)), 0.95)
+
+        # Even if Vox2Tract predicts high PR + false f0_voiced on silence, energy_gate + ra_support suppress it
+        phys = np.tile(M33_NEUTRAL, (n_frames, 1)).astype(np.float32)
+        phys[:, M33_INDEX["PR"]] = 950.0
+        phys[:10, M33_INDEX["RA"]] = -0.05
+        phys[10:14, M33_INDEX["RA"]] = 0.01  # voiceless fricative/aspiration
+        phys[14:22, M33_INDEX["RA"]] = 0.55  # voiced breathy/modal vowel
+        phys[22:, M33_INDEX["RA"]] = -0.05
+        f0_v = np.ones(n_frames, dtype=np.float32)
+
+        vg, sg = compute_m33_gates(phys, f0_voiced=f0_v, energy_gate=e_gate, fps=50.0)
+        self.assertLess(float(np.max(vg[:8])), 0.05)
+        self.assertLess(float(np.max(sg[:8])), 0.05)
+        self.assertLess(float(np.max(vg[24:])), 0.05)
+        self.assertLess(float(np.max(sg[24:])), 0.05)
+        # Voiceless speech (frames 11..12): speech_gate high, voiced_gate suppressed by ra_support
+        self.assertGreater(float(sg[11]), 0.85)
+        self.assertLess(float(vg[11]), 0.08)
+        # Voiced vowel core (frames 16..20) stays open
+        self.assertGreater(float(np.min(vg[16:21])), 0.85)
+
+        # Verify preset & dual morph forward energy_gate identically to w_eff
+        preset = load_m33_builtin_presets()["breathy"]
+        cfg = M33PresetMorphConfig(
+            preset_id="breathy",
+            knots=[{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
+            enable_voicing_gate=True,
+            smooth_ms=0.0,
+        )
+        res_p = apply_m33_preset_phonation_morph(
+            normalize_m33(phys),
+            np.full(n_frames, 150.0, dtype=np.float32),
+            f0_v,
+            cfg,
+            preset_dict=preset,
+            energy_gate=e_gate,
+        )
+        np.testing.assert_allclose(res_p["w_eff"], vg, atol=1e-5)
+
+        spk = np.zeros(512, dtype=np.float32)
+        spk[0] = 1.0
+        res_d = apply_m33_dual_speaker_morph(
+            normalize_m33(phys),
+            np.full(n_frames, 150.0, dtype=np.float32),
+            f0_v,
+            normalize_m33(phys),
+            np.full(n_frames, 180.0, dtype=np.float32),
+            f0_v,
+            spk_emb_a=spk,
+            spk_emb_b=spk,
+            anchors_sec=[{"t_a": 0.20, "t_b": 0.20}],
+            group_curves={
+                "timing": [{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
+                "glottis": [{"t": 0.0, "v": 1.0}, {"t": 1.0, "v": 1.0}],
+            },
+            enable_voicing_gate=True,
+            smooth_ms=0.0,
+            energy_gate_a=e_gate,
+            energy_gate_b=e_gate,
+        )
+        self.assertLess(float(np.max(res_d["applied_curves"]["glottis"][:8])), 0.05)
+        self.assertGreater(float(np.min(res_d["applied_curves"]["glottis"][16:21])), 0.85)
+
+    def test_wide_f0_local_guard_rejects_silence_and_fricative_bleed_while_preserving_creak(self):
+        sr = 16000
+        hop = HOP_16K
+        n_frames = 70  # 1.40 s
+        rng = np.random.default_rng(7)
+        wav = rng.normal(0.0, 0.004, size=n_frames * hop).astype(np.float32)
+        # Frames 20..27 (0.40..0.56 s): high-frequency voiceless fricative noise
+        fric_len = 8 * hop
+        raw_fric = rng.normal(0.0, 0.08, size=fric_len).astype(np.float32)
+        wav[20 * hop : 28 * hop] += np.diff(raw_fric, prepend=raw_fric[0])
+        # Frames 28..49 (0.56..1.00 s): strong 140 Hz vowel next door
+        t_v = np.arange(22 * hop, dtype=np.float32) / float(sr)
+        wav[28 * hop : 50 * hop] += 0.25 * np.sin(2.0 * np.pi * 140.0 * t_v)
+
+        _, voiced = extract_m33_wide_f0_np(wav)
+        # Silence boundary frames near the vowel (16..19 and 51..54) and fricative (20..26) must stay unvoiced
+        self.assertEqual(int(np.sum(voiced[:19])), 0)
+        self.assertEqual(int(np.sum(voiced[20:27])), 0)
+        self.assertEqual(int(np.sum(voiced[52:])), 0)
+
+        demo_path = ENGINE.parent / "public" / "onboarding" / "demo_zh_spkA.mp3"
+        if demo_path.is_file():
+            from math import gcd
+            from scipy.signal import resample_poly
+            import soundfile as sf
+
+            audio, orig_sr = sf.read(demo_path, dtype="float32")
+            if audio.ndim > 1:
+                audio = audio.mean(axis=1)
+            g = gcd(orig_sr, sr)
+            w16 = resample_poly(audio, sr // g, orig_sr // g).astype(np.float32)
+            nf = len(w16) // hop
+            w16 = w16[: nf * hop]
+            _, m33_phys, _, voiced_b = run_vox2tract_m33_onnx(w16, device="cpu")
+            e_gate = compute_audio_energy_gate_50hz(w16, nf)
+            vg, sg = compute_m33_gates(m33_phys, f0_voiced=voiced_b.astype(np.float32), energy_gate=e_gate)
+
+            # Leading silence (0.00..0.24s), pause (2.34..2.62s), trailing silence (4.66..4.84s)
+            sil_indices = list(range(0, 12)) + list(range(118, 132)) + list(range(233, min(nf, 242)))
+            self.assertLess(float(np.max(vg[sil_indices])), 0.15)
+            self.assertLess(float(np.max(sg[sil_indices])), 0.15)
+            # Authentic creaky tail on '月' (3.60..3.66 s -> frames 180..183) remains voiced
+            self.assertGreater(float(np.min(vg[180:184])), 0.50)
+
+        # Empty energy_gate array must not crash compute_m33_gates when len(pr) > 0
+        phys_empty = np.tile(M33_NEUTRAL, (n_frames, 1)).astype(np.float32)
+        phys_empty[:, M33_INDEX["PR"]] = 950.0
+        f0_v_empty = np.ones(n_frames, dtype=np.float32)
+        empty_eg = np.zeros(0, dtype=np.float32)
+        vg_empty, sg_empty = compute_m33_gates(phys_empty, f0_voiced=f0_v_empty, energy_gate=empty_eg, fps=50.0)
+        self.assertEqual(vg_empty.shape, (n_frames,))
+        self.assertEqual(sg_empty.shape, (n_frames,))
 
 
 if __name__ == "__main__":

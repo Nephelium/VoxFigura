@@ -16,10 +16,12 @@ import json
 import math
 import os
 from pathlib import Path
+import re
 import shutil
 import tempfile
 import threading
 from typing import Any, Dict, List, Optional, Sequence, Tuple
+import unicodedata as _unicodedata
 import xml.etree.ElementTree as ET
 
 import numpy as np
@@ -734,6 +736,14 @@ def extract_m33_wide_f0_np(wav_16k: np.ndarray) -> Tuple[np.ndarray, np.ndarray]
             v_sw = v_sw | confirm_hi
 
     # Inspect low / unvoiced frames with 200 ms LP residual (matches upgraded wide_f0_frontend.py)
+    frames20 = wav.reshape(n_frames, HOP_16K)
+    rms20 = np.sqrt(np.mean(frames20 * frames20, axis=1) + np.float32(1e-12))
+    rms_p95 = float(np.percentile(rms20, 95)) if n_frames >= 5 else float(np.max(rms20))
+    p15 = float(np.percentile(rms20, 15)) if n_frames >= 10 else 0.0
+    noise_floor = p15 if p15 < 0.15 * rms_p95 else 0.0
+    local_rms_floor = max(0.005, noise_floor * 2.0, rms_p95 * 0.045)
+    core_rms_floor = max(0.0035, noise_floor * 1.6, rms_p95 * 0.030)
+
     low_proposals = np.zeros(n_frames, dtype=np.float32)
     low_is_dp = np.zeros(n_frames, dtype=bool)
     dp_pulse_hz = np.zeros(n_frames, dtype=np.float32)
@@ -744,12 +754,32 @@ def extract_m33_wide_f0_np(wav_16k: np.ndarray) -> Tuple[np.ndarray, np.ndarray]
         blk = wav[max(0, centre - 1600) : min(len(wav), centre + 1600)].astype(np.float64)
         if len(blk) < 2400 or float(np.mean(blk * blk)) < 1e-8:
             continue
-        ac = _norm_autocorr_lags(blk, max_lag=802)
-        peaks = find_peaks(ac)[0]
-        if not len(peaks):
-            continue
         blk_rms = float(np.sqrt(np.mean(blk * blk) + 1e-12))
         if (not v_sw[t]) and blk_rms >= 0.005:
+            # Local 40/60 ms window guard: prevent 200 ms wide-window boundary leakage and mains hum false positives
+            blk60 = wav[max(0, centre - 480) : min(len(wav), centre + 480)].astype(np.float64)
+            blk40 = wav[max(0, centre - 320) : min(len(wav), centre + 320)].astype(np.float64)
+            r60 = float(np.sqrt(np.mean(blk60 * blk60) + 1e-12)) if len(blk60) else 0.0
+            r40 = float(np.sqrt(np.mean(blk40 * blk40) + 1e-12)) if len(blk40) else 0.0
+            if r60 < local_rms_floor or r40 < core_rms_floor:
+                continue
+            if r60 < 0.25 * blk_rms or r40 < 0.20 * blk_rms:
+                continue
+            spec60 = np.abs(np.fft.rfft((blk60 - blk60.mean()) * np.hanning(len(blk60)), 1024)) ** 2
+            e60_tot = float(spec60.sum()) + 1e-12
+            lo500_60 = float(spec60[:33].sum()) / e60_tot
+            mid_formant_60 = float(spec60[33:257].sum()) / e60_tot  # 500..4000 Hz vocal tract formants
+            res60 = _lp_residual(blk60, order=14)
+            res60_crest = float(np.percentile(np.abs(res60), 99) / (np.sqrt(np.mean(res60 * res60)) + 1e-12))
+            if lo500_60 < 0.22 and res60_crest < 3.6:
+                continue
+            if mid_formant_60 < 0.015 and res60_crest < 3.0:
+                continue
+
+            ac = _norm_autocorr_lags(blk, max_lag=802)
+            peaks = find_peaks(ac)[0]
+            if not len(peaks):
+                continue
             spec_b = np.abs(np.fft.rfft((blk - blk.mean()) * np.hanning(len(blk)), 4096)) ** 2
             e_tot = float(spec_b.sum()) + 1e-12
             e_lo500 = float(spec_b[:129].sum())
@@ -2869,31 +2899,127 @@ _M33_COLLISION_FORCE_REF_DYN = frozenset({
     "ɸ", "β", "β̞", "χ", "ʁ", "ħ", "ʕ", "ʡ",
     "ʙ", "ʀ", "m̥", "ŋ̊",
 })
-_PHONATION_DIACRITICS_NFD = frozenset({"\u0324", "\u0330", "\u0325", "\u030a", "\u032c", "\u0348", "ʱ"})
+# Symbols in `_M33_COLLISION_FORCE_REF_DYN` whose 2-take `ref_dynamic_m33_bank.json` trajectory
+# exhibits an anomalous low-body/pharyngeal cavity trough (`χ`: TCY=-2.41, A_vel=3.21 cm², A_pha=0.34 cm²)
+# causing a stop-like closure gap and release burst in `Tract2Vox-Lite`, while their verified canonical
+# teacher pose in `canonical_m33_poses_narrow.json` yields steady in-manifold uvular frication.
+_M33_FORCE_REF_USE_CANONICAL_POSE = frozenset({"χ"})
+_PHONATION_DIACRITICS_NFD = frozenset({"\u0324", "\u0330", "\u0325", "\u030a", "\u032c", "\u0348", "ʱ", "ʼ", "ˀ"})
+_DIRECT_CAL_CHARS_NFD = frozenset({"\u0348", "ⁿ", "ˡ", "\u0303", "\u0324", "ʱ", "ʰ", "\u0330"})
+_PHONETICS_API: Optional[Dict[str, Any]] = None
+
+_SPACING_CLEAN_TRANS = str.maketrans({
+    "˔": "\u031d",
+    "˕": "\u031e",
+    "˖": "\u031f",
+    "˗": "\u0320",
+    "˒": "\u0339",
+    "˓": "\u031c",
+    "\u0357": "\u0339",
+    "\u0351": "\u031c",
+    "˚": "\u0325",
+    "ˬ": "\u032c",
+    "˘": "",
+    "\u0306": "",
+    "͡": "",
+    "͜": "",
+    "͢": "",
+    "ː": "",
+    "ˑ": "",
+    "ˈ": "",
+    "ˌ": "",
+})
+
+
+def _get_phonetics_api() -> Dict[str, Any]:
+    global _PHONETICS_API
+    if _PHONETICS_API is not None:
+        return _PHONETICS_API
+    from onnx_inference import ensure_pure_numpy_imports
+    ensure_pure_numpy_imports()
+    from kf_ipa_synth.phonetics import (
+        _IPA_DIACRITIC_RE,
+        _canonicalize_ipa_input,
+        _classify_ipa_for_diacritics,
+        apply_diacritics_to_phys27,
+        canonicalize_affricate_ipa,
+        canonicalize_ipa_lookup,
+        default_organ_mask,
+        ipa_to_phon_features_32,
+        ipa_to_phon_features_32_checked,
+        strip_ipa_diacritics,
+        validate_ipa_diacritics,
+    )
+    _PHONETICS_API = {
+        "_IPA_DIACRITIC_RE": _IPA_DIACRITIC_RE,
+        "_canonicalize_ipa_input": _canonicalize_ipa_input,
+        "_classify_ipa_for_diacritics": _classify_ipa_for_diacritics,
+        "apply_diacritics_to_phys27": apply_diacritics_to_phys27,
+        "canonicalize_affricate_ipa": canonicalize_affricate_ipa,
+        "canonicalize_ipa_lookup": canonicalize_ipa_lookup,
+        "default_organ_mask": default_organ_mask,
+        "ipa_to_phon_features_32": ipa_to_phon_features_32,
+        "ipa_to_phon_features_32_checked": ipa_to_phon_features_32_checked,
+        "strip_ipa_diacritics": strip_ipa_diacritics,
+        "validate_ipa_diacritics": validate_ipa_diacritics,
+    }
+    return _PHONETICS_API
+
+
+def _clean_m33_lookup_key(s_raw: str) -> str:
+    if not s_raw:
+        return ""
+    has_cedilla = "ç" in s_raw
+    work = s_raw.replace("ç", "\ue000") if has_cedilla else s_raw
+    work = _unicodedata.normalize("NFD", work).translate(_SPACING_CLEAN_TRANS)
+    if has_cedilla:
+        work = work.replace("\ue000", "ç")
+    return _unicodedata.normalize("NFC", work)
+
+
+def _strip_ignored_diacritics_nfc(s_clean: str, ignored: Sequence[str]) -> str:
+    if not ignored:
+        return s_clean
+    ign = set(ignored)
+    has_cedilla = "ç" in s_clean
+    work = s_clean.replace("ç", "\ue000") if has_cedilla else s_clean
+    kept = "".join(ch for ch in _unicodedata.normalize("NFD", work) if ch not in ign)
+    if has_cedilla:
+        kept = kept.replace("\ue000", "ç")
+    return _clean_m33_lookup_key(kept)
 
 
 def has_phonation_diacritics(symbol: str) -> bool:
-    """Return True when an IPA symbol carries explicit segment-level phonation/voicing diacritics."""
-    import unicodedata
-    s = unicodedata.normalize("NFD", (symbol or "").strip())
-    return any(ch in _PHONATION_DIACRITICS_NFD for ch in s)
+    """Return True when an IPA symbol carries explicit active phonation/voicing diacritics."""
+    api = _get_phonetics_api()
+    s_raw = api["canonicalize_ipa_lookup"]((symbol or "").strip())
+    if not s_raw:
+        return False
+    s = _unicodedata.normalize("NFD", s_raw)
+    if not any(ch in _PHONATION_DIACRITICS_NFD for ch in s) and "ʰ" not in s:
+        return False
+    val = api["validate_ipa_diacritics"](s)
+    ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
+    if any((ch in _PHONATION_DIACRITICS_NFD and ch not in ignored) for ch in s):
+        return True
+    if "ʰ" in s and "ʰ" not in ignored:
+        base_info = api["_classify_ipa_for_diacritics"](str(val["base"]))
+        if bool(base_info.get("voiced")) and bool(base_info.get("is_plosive_or_affric")):
+            return True
+    return False
 
 
 def compute_m33_organ_mask_20(symbol: str) -> np.ndarray:
     """Compute Recasens (1997) DAC 20-dim supraglottal organ constraint weights in [0, 1] for M33."""
-    import unicodedata
-    from onnx_inference import ensure_pure_numpy_imports
-    ensure_pure_numpy_imports()
-    from kf_ipa_synth.phonetics import default_organ_mask, ipa_to_phon_features_32_checked
-
+    api = _get_phonetics_api()
     w20 = np.zeros(20, dtype=np.float32)
-    s = (symbol or "").strip()
+    s = api["canonicalize_ipa_lookup"]((symbol or "").strip())
     if not s or s.lower() in ("<blank>", "sil", "sp", "pau"):
         return w20
-    w26 = default_organ_mask(s)
+    w26 = api["default_organ_mask"](s)
     w20[:17] = np.clip(np.asarray(w26[:17], dtype=np.float32), 0.0, 1.0)
-    f32, ok = ipa_to_phon_features_32_checked(s)
-    s_nfd = unicodedata.normalize("NFD", s)
+    f32, ok = api["ipa_to_phon_features_32_checked"](s)
+    s_nfd = _unicodedata.normalize("NFD", s)
     is_root = (
         (ok and (float(f32[25]) >= 0.35 or float(f32[24]) >= 0.5))
         or any(ch in s_nfd for ch in ("ˤ", "ˁ", "ʶ", "\u0318", "\u0319", "\u0334", "ħ", "ʕ", "ʡ", "ʜ", "ʢ"))
@@ -2911,46 +3037,62 @@ def compute_m33_organ_mask_20(symbol: str) -> np.ndarray:
     return w20
 
 
+_M33_DYN_BANK_ALIASES: Dict[str, str] = {
+    "pfʰ": "p̪fʰ",
+}
+
+
 def lookup_ref_dynamic_m33_template(dyn_bank: Optional[Dict[str, Any]], symbol: str) -> Optional[Dict[str, Any]]:
     """Lookup exact/NFC/tie-stripped dynamic 16x33 prototype from `ref_dynamic_m33_bank.json`."""
     if not dyn_bank:
         return None
-    import unicodedata
-    s_raw = (symbol or "").strip()
+    api = _get_phonetics_api()
+    s_raw = api["canonicalize_ipa_lookup"]((symbol or "").strip())
     if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
         return None
     tmpls = dyn_bank["templates"]
     if s_raw in tmpls:
         return tmpls[s_raw]
-    s_nfc = unicodedata.normalize("NFC", s_raw)
+    s_nfc = _unicodedata.normalize("NFC", s_raw)
     if s_nfc in tmpls:
         return tmpls[s_nfc]
-    s_clean = s_nfc.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+    s_clean = _clean_m33_lookup_key(s_raw)
     if s_clean in tmpls:
         return tmpls[s_clean]
+    aliased = _M33_DYN_BANK_ALIASES.get(s_clean)
+    if aliased and aliased in tmpls:
+        return tmpls[aliased]
     return None
 
 
 def is_exact_canonical_m33_symbol(bank: Dict[str, Any], symbol: str) -> bool:
     """Return True when `symbol` hits a trained in-vocab entry in `canonical_m33_poses_narrow.json`."""
-    import unicodedata
-    s_raw = (symbol or "").strip()
+    api = _get_phonetics_api()
+    s_raw = api["canonicalize_ipa_lookup"]((symbol or "").strip())
     if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
         return True
     poses = bank["poses_norm"]
     if s_raw in poses:
         return True
-    s_nfc = unicodedata.normalize("NFC", s_raw)
+    s_nfc = _unicodedata.normalize("NFC", s_raw)
     if s_nfc in poses:
         return True
-    s_clean = s_nfc.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+    s_clean = _clean_m33_lookup_key(s_raw)
     if s_clean in poses:
         return True
     aliased = _M33_LOOKUP_ALIASES.get(s_clean)
-    return bool(aliased and aliased in poses)
+    if aliased and aliased in poses:
+        return True
+    val = api["validate_ipa_diacritics"](s_clean)
+    if val["ignored_diacritics"]:
+        s_valid = _strip_ignored_diacritics_nfc(s_clean, val["ignored_diacritics"])  # type: ignore[arg-type]
+        if s_valid in poses:
+            return True
+        aliased_v = _M33_LOOKUP_ALIASES.get(s_valid)
+        if aliased_v and aliased_v in poses:
+            return True
+    return False
 
-
-import unicodedata as _unicodedata
 
 _M33_LOOKUP_ALIASES_RAW: Dict[str, str] = {
     "g": "ɡ", "gʲ": "ɡʲ", "gʷ": "ɡʷ", "gʰ": "ɡʰ", "g̚": "ɡ̚", "g̥": "ɡ̥",
@@ -2963,13 +3105,44 @@ _M33_LOOKUP_ALIASES_RAW: Dict[str, str] = {
     "ʃ̹": "ʃꟹ", "ʒ̹": "ʒꟹ", "tʃ̹": "tʃꟹ", "tʃʰ̹": "tʃꟹʰ", "tʃ̹ʰ": "tʃꟹʰ", "tʃʰꟹ": "tʃꟹʰ", "dʒ̹": "dʒꟹ",
     "tʃʰ̺": "tʃ̺ʰ",
     "ȶ": "tʲ", "ȶʰ": "tʲʰ", "ȡ": "dʲ", "ȵ": "ɲ",
-    "ȶɕ": "tɕ", "ȶɕʰ": "tɕʰ", "ȡʑ": "dʑ",
+    "ȶɕ": "tɕ", "ȶɕʰ": "tɕʰ", "ȡʑ": "dʑ", "p̪f": "pf",
+    "ʦ": "ts", "ʦʰ": "tsʰ", "ʣ": "dz",
+    "ʧ": "tʃ", "ʧʰ": "tʃʰ", "ʧꟹʰ": "tʃꟹʰ", "ʤ": "dʒ",
+    "ʨ": "tɕ", "ʨʰ": "tɕʰ", "ʨ͈": "tɕ͈", "ʥ": "dʑ",
+    "ꭧ": "tʂ", "ꭧʰ": "tʂʰ", "ꭦ": "dʐ",
     "ᴇ": "e̞",
+    "m̊": "m̥", "n̊": "n̥", "l̊": "l̥", "r̊": "r̥", "ŋ̥": "ŋ̊",
 }
 _M33_LOOKUP_ALIASES: Dict[str, str] = {
     _unicodedata.normalize("NFC", k): _unicodedata.normalize("NFC", v)
     for k, v in _M33_LOOKUP_ALIASES_RAW.items()
 }
+
+_M33_RECOMPOSE_FROM_VOICED = frozenset({
+    _unicodedata.normalize("NFC", s)
+    for s in ("ɯ̥̈ᵝ", "ɯ̟̥ᵝ", "ɹ̠̊ꟹ")
+})
+
+_M33_RECOMPOSE_FROM_BASE = frozenset({
+    _unicodedata.normalize("NFC", s)
+    for s in (
+        "õ", "œ̃", "ɡʷ", "kʷ", "qʷ", "χʷ",
+        "e̞", "o̞", "tʃ̺", "ʃ̺",
+        "m̥", "n̥", "ŋ̊",
+        "i̥", "ɯ̥̈ᵝ", "ɯ̟̥ᵝ", "ɹ̠̊ꟹ",
+    )
+})
+
+
+def needs_m33_recompose_pin(symbol: str) -> bool:
+    """Return True when an in-vocab canonical symbol has corrupted median geometry and needs runtime pinning."""
+    api = _get_phonetics_api()
+    s_raw = api["canonicalize_ipa_lookup"]((symbol or "").strip())
+    if not s_raw:
+        return False
+    s_clean = _clean_m33_lookup_key(s_raw)
+    aliased = _M33_LOOKUP_ALIASES.get(s_clean, "")
+    return (s_clean in _M33_RECOMPOSE_FROM_BASE) or (aliased in _M33_RECOMPOSE_FROM_BASE)
 
 # Calibrated V5-Hybrid-TD-FIR creaky voice (V̰ / ◌̰) 13D G2019 source vector
 # [PR(Pa), XB, XT, CA, LAG, RA, FL(%), DP, SKEW, REG, ASP_G, ASP_TILT, SHIM(%)],
@@ -2981,39 +3154,27 @@ _CALIBRATED_CREAKY_SOURCE13 = np.array(
 
 
 def _has_active_creaky_diacritic(ipa_sym: str) -> bool:
-    import unicodedata
-    s = unicodedata.normalize("NFD", (ipa_sym or "").strip())
+    api = _get_phonetics_api()
+    s = _unicodedata.normalize("NFD", api["canonicalize_affricate_ipa"]((ipa_sym or "").strip()))
     if "\u0330" not in s or "\u0324" in s:
         return False
-    from onnx_inference import ensure_pure_numpy_imports
-    ensure_pure_numpy_imports()
-    from kf_ipa_synth.phonetics import validate_ipa_diacritics
-    val = validate_ipa_diacritics(s)
+    val = api["validate_ipa_diacritics"](s)
     ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
     return "\u0330" not in ignored
 
 
 def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
     """Apply Place x Manner x DAC 27D articulatory diacritic rules plus native M33 TRX/TRY/LH & 13D glottis rules."""
-    import unicodedata
-
-    from onnx_inference import ensure_pure_numpy_imports
-
-    ensure_pure_numpy_imports()
-    from kf_ipa_synth.phonetics import (
-        _classify_ipa_for_diacritics,
-        apply_diacritics_to_phys27,
-        validate_ipa_diacritics,
-    )
+    api = _get_phonetics_api()
 
     out = np.asarray(phys33, dtype=np.float32).copy()
-    s = unicodedata.normalize("NFD", (ipa_sym or "").strip())
+    s = _unicodedata.normalize("NFD", api["canonicalize_affricate_ipa"]((ipa_sym or "").strip()))
     if not s:
         return out
 
-    val = validate_ipa_diacritics(s)
+    val = api["validate_ipa_diacritics"](s)
     ignored = set(val["ignored_diacritics"])  # type: ignore[arg-type]
-    base_info = _classify_ipa_for_diacritics(str(val["base"]))
+    base_info = api["_classify_ipa_for_diacritics"](str(val["base"]))
 
     def _active(ch: str) -> bool:
         return (ch in s) and (ch not in ignored)
@@ -3032,6 +3193,7 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
     m27[24] = 0.0             # PS (M27 only)
     m27[25] = float(out[26])  # FL
     m27[26] = float(out[32])  # SHIM
+    apply_diacritics_to_phys27 = api["apply_diacritics_to_phys27"]
     m27_base_clipped = apply_diacritics_to_phys27(m27, str(val["base"]))
     m27_mod = apply_diacritics_to_phys27(m27, s)
     out[:17] = out[:17] + (m27_mod[:17] - m27_base_clipped[:17])
@@ -3135,24 +3297,12 @@ def lookup_canonical_m33_pose_norm(
     Order: closure bank (when is_closure) -> aspiration bank (when is_aspiration) -> exact/NFC/alias ->
     tie/len-stripped -> base + `apply_diacritics_to_phys33()` -> tie-bar limb blend -> 32D cosine nearest neighbor.
     """
-    import re
-    import unicodedata
-
-    from onnx_inference import ensure_pure_numpy_imports
-    ensure_pure_numpy_imports()
-    from kf_ipa_synth.phonetics import (
-        _IPA_DIACRITIC_RE,
-        _canonicalize_ipa_input,
-        ipa_to_phon_features_32,
-        resolve_voicing_counterpart,
-        strip_ipa_diacritics,
-    )
-
-    s_raw = resolve_voicing_counterpart((symbol or "").strip())
+    api = _get_phonetics_api()
+    s_raw = api["canonicalize_ipa_lookup"](symbol)
     if not s_raw or s_raw.lower() in ("sil", "sp", "pau", "<blank>"):
         return bank["sil_pose"].copy()
-    s_nfc = unicodedata.normalize("NFC", s_raw)
-    s_clean = s_nfc.replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+    s_nfc = _unicodedata.normalize("NFC", s_raw)
+    s_clean = _clean_m33_lookup_key(s_raw)
     if is_closure:
         closures = bank.get("closure_poses_norm") or {}
         for cand in (s_raw, s_nfc, s_clean, _M33_LOOKUP_ALIASES.get(s_clean, "")):
@@ -3164,6 +3314,42 @@ def lookup_canonical_m33_pose_norm(
             if cand and cand in aspirations:
                 return aspirations[cand].copy()
     poses = bank["poses_norm"]
+    canonical_key = _M33_LOOKUP_ALIASES.get(s_clean, s_clean)
+    recompose_sym = (
+        canonical_key
+        if canonical_key in _M33_RECOMPOSE_FROM_BASE
+        else (s_clean if s_clean in _M33_RECOMPOSE_FROM_BASE else "")
+    )
+    if recompose_sym and not is_closure and not is_aspiration:
+        seed_hit: Optional[np.ndarray] = None
+        from_voiced = False
+        if recompose_sym in _M33_RECOMPOSE_FROM_VOICED:
+            voiced_src = _unicodedata.normalize(
+                "NFC",
+                "".join(ch for ch in _unicodedata.normalize("NFD", recompose_sym) if ch not in ("\u0325", "\u030a")),
+            )
+            seed_hit = poses.get(voiced_src)
+            if seed_hit is None:
+                seed_hit = poses.get(_M33_LOOKUP_ALIASES.get(voiced_src, ""))
+            from_voiced = seed_hit is not None
+        if seed_hit is None:
+            r_base = api["strip_ipa_diacritics"](recompose_sym)
+            seed_hit = poses.get(r_base)
+            if seed_hit is None:
+                seed_hit = poses.get(_M33_LOOKUP_ALIASES.get(r_base, ""))
+        if seed_hit is not None:
+            # _M33_RECOMPOSE_FROM_VOICED seeds already contain supraglottal diacritics; only apply devoicing.
+            apply_sym = (api["strip_ipa_diacritics"](recompose_sym) + "\u0325") if from_voiced else recompose_sym
+            phys33 = apply_diacritics_to_phys33(denormalize_m33(seed_hit), apply_sym)
+            r_base_info = api["_classify_ipa_for_diacritics"](api["strip_ipa_diacritics"](recompose_sym))
+            if bool(r_base_info.get("is_nasal")) and ("\u0325" in _unicodedata.normalize("NFD", recompose_sym) or "\u030a" in _unicodedata.normalize("NFD", recompose_sym)):
+                phys33[6] = max(float(phys33[6]), 0.78)
+                phys33[7] = max(float(phys33[7]), 0.30)
+                phys33[25] = -0.40
+                phys33[30] = max(float(phys33[30]), 0.32)
+            elif recompose_sym in ("tʃ̺", "ʃ̺"):
+                phys33[25] = min(float(phys33[25]), -0.04)
+            return normalize_m33(phys33)
     direct_hit: Optional[np.ndarray] = None
     if s_raw in poses:
         direct_hit = poses[s_raw].copy()
@@ -3175,22 +3361,94 @@ def lookup_canonical_m33_pose_norm(
         aliased = _M33_LOOKUP_ALIASES.get(s_clean)
         if aliased and aliased in poses:
             direct_hit = poses[aliased].copy()
-    if direct_hit is not None:
-        # Canonical bank entries for creaky vowels (e.g. a̰, ḛ, o̰) carry near-modal DP (~0.01) from corpus medians;
-        # keep their 20D supraglottal tract geometry while aligning the 13D glottal source with calibrated VoiceMixer `creaky`.
-        if not is_closure and not is_aspiration and _has_active_creaky_diacritic(s_clean):
+    if direct_hit is not None and not is_closure:
+        if not is_aspiration:
+            s_nfd = _unicodedata.normalize("NFD", api["canonicalize_affricate_ipa"](s_clean))
+            if not any(ch in _DIRECT_CAL_CHARS_NFD for ch in s_nfd):
+                return direct_hit
+            val_d = api["validate_ipa_diacritics"](s_nfd)
+            ignored_d = set(val_d["ignored_diacritics"])  # type: ignore[arg-type]
+            base_info_d = api["_classify_ipa_for_diacritics"](str(val_d["base"]))
+
+            def _act_d(ch: str) -> bool:
+                return (ch in s_nfd) and (ch not in ignored_d)
+
             phys33 = denormalize_m33(direct_hit)
-            phys33[20:33] = _CALIBRATED_CREAKY_SOURCE13
-            return normalize_m33(phys33)
+            calibrated = False
+            needs_full_cal = (
+                _act_d("\u0348")
+                or (_act_d("ⁿ") and not _act_d("\u031a") and not _act_d("ˡ"))
+                or (_act_d("ˡ") and not _act_d("\u031a") and not _act_d("ⁿ"))
+            )
+            if needs_full_cal:
+                phys33 = apply_diacritics_to_phys33(phys33, s_nfd)
+                calibrated = True
+            if _act_d("\u0303") and str(base_info_d.get("kind")) == "vowel":
+                phys33[6] = max(float(phys33[6]), 0.90)
+                phys33[7] = max(float(phys33[7]), 0.50)
+                calibrated = True
+            is_voiced_asp = _act_d("ʰ") and bool(base_info_d.get("voiced")) and bool(base_info_d.get("is_plosive_or_affric"))
+            if (_act_d("\u0324") or _act_d("ʱ") or is_voiced_asp) and not needs_full_cal:
+                src_cal = apply_diacritics_to_phys33(phys33, s_nfd)
+                phys33[20:33] = src_cal[20:33]
+                calibrated = True
+            if _act_d("\u0330") and not _act_d("\u0324"):
+                # Canonical bank entries for creaky vowels (e.g. a̰, ḛ, o̰) carry near-modal DP (~0.01) from corpus medians;
+                # keep their 20D supraglottal tract geometry while aligning the 13D glottal source with calibrated VoiceMixer `creaky`.
+                phys33[20:33] = _CALIBRATED_CREAKY_SOURCE13
+                calibrated = True
+            if calibrated:
+                return normalize_m33(phys33)
         return direct_hit
 
     # Strip diacritics to locate base pose, then apply full 33D physical diacritic rules!
+    strip_ipa_diacritics = api["strip_ipa_diacritics"]
     base = strip_ipa_diacritics(s_clean)
-    base_hit = poses.get(base) if base else None
-    if base_hit is None and base:
-        base_alias = _M33_LOOKUP_ALIASES.get(base)
-        if base_alias:
-            base_hit = poses.get(base_alias)
+    base_hit = None
+    if base:
+        s_nfd_fb = _unicodedata.normalize("NFD", api["canonicalize_affricate_ipa"](s_clean))
+        val_fb = api["validate_ipa_diacritics"](s_nfd_fb)
+        ignored_fb = set(val_fb["ignored_diacritics"])  # type: ignore[arg-type]
+        base_info_fb = api["_classify_ipa_for_diacritics"](base)
+        has_voiceless_asp = (
+            ("ʰ" in s_nfd_fb)
+            and ("ʰ" not in ignored_fb)
+            and (not bool(base_info_fb.get("voiced")))
+        )
+        asp_cand = (base + "ʰ") if has_voiceless_asp else ""
+        asp_alias = _M33_LOOKUP_ALIASES.get(asp_cand, "") if asp_cand else ""
+
+        if is_closure:
+            closures = bank.get("closure_poses_norm") or {}
+            if asp_cand:
+                base_hit = closures.get(asp_cand)
+                if base_hit is None and asp_alias:
+                    base_hit = closures.get(asp_alias)
+            if base_hit is None:
+                base_hit = closures.get(base)
+            if base_hit is None:
+                base_alias = _M33_LOOKUP_ALIASES.get(base)
+                if base_alias:
+                    base_hit = closures.get(base_alias)
+            if base_hit is None and direct_hit is not None:
+                return direct_hit
+        elif is_aspiration and asp_cand:
+            aspirations = bank.get("aspiration_poses_norm") or {}
+            base_hit = aspirations.get(asp_cand)
+            if base_hit is None and asp_alias:
+                base_hit = aspirations.get(asp_alias)
+        if base_hit is None and asp_cand:
+            base_hit = poses.get(asp_cand)
+            if base_hit is None and asp_alias:
+                base_hit = poses.get(asp_alias)
+        if base_hit is None:
+            base_hit = poses.get(base)
+        if base_hit is None:
+            base_alias = _M33_LOOKUP_ALIASES.get(base)
+            if base_alias:
+                base_hit = poses.get(base_alias)
+    elif is_closure and direct_hit is not None:
+        return direct_hit
     if base_hit is not None:
         if base != s_clean:
             phys33 = denormalize_m33(base_hit)
@@ -3202,21 +3460,23 @@ def lookup_canonical_m33_pose_norm(
     if "͡" in s_nfc or "͜" in s_nfc:
         limbs = [p.strip() for p in re.split(r"[͜͡]", s_nfc) if p.strip()]
         if len(limbs) == 2:
-            p1 = lookup_canonical_m33_pose_norm(bank, limbs[0])
-            p2 = lookup_canonical_m33_pose_norm(bank, limbs[1])
+            p1 = lookup_canonical_m33_pose_norm(bank, limbs[0], is_closure=is_closure, is_aspiration=is_aspiration)
+            p2 = lookup_canonical_m33_pose_norm(bank, limbs[1], is_closure=is_closure, is_aspiration=is_aspiration)
             return np.clip(0.5 * (p1 + p2), -1.0, 1.0).astype(np.float32)
 
     # Nearest neighbor in 32-dim articulatory/phonatory feature space
-    q = np.asarray(ipa_to_phon_features_32(s_nfc), dtype=np.float32)
+    q = np.asarray(api["ipa_to_phon_features_32"](s_nfc), dtype=np.float32)
     qn = float(np.linalg.norm(q))
     if qn > 1e-5 and len(bank["syms"]) > 0:
         sims = bank["feats_unit"] @ (q / qn)
         best_sym = bank["syms"][int(np.argmax(sims))]
         best_pose = poses[best_sym].copy()
         if best_sym != s_clean and strip_ipa_diacritics(s_clean) != s_clean:
-            best_diacs = set(_IPA_DIACRITIC_RE.findall(_canonicalize_ipa_input(best_sym)))
+            _ipa_re = api["_IPA_DIACRITIC_RE"]
+            _canon_inp = api["_canonicalize_ipa_input"]
+            best_diacs = set(_ipa_re.findall(_canon_inp(best_sym)))
             missing_diacs = [
-                ch for ch in _IPA_DIACRITIC_RE.findall(_canonicalize_ipa_input(s_clean))
+                ch for ch in _ipa_re.findall(_canon_inp(s_clean))
                 if ch not in best_diacs
             ]
             if missing_diacs:

@@ -101,10 +101,17 @@ def enforce_release_modes_50hz(
     role_by_idx: Sequence[str],
     frame_t: np.ndarray,
 ) -> np.ndarray:
+    from kf_ipa_synth.phonetics import validate_ipa_diacritics
+
     arr = np.asarray(m27_50, dtype=np.float32).copy()
     for idx_s, seg in enumerate(segments):
         role = role_by_idx[idx_s] if idx_s < len(role_by_idx) else "normal"
-        if role not in ("nasal_release", "lateral_release"):
+        seg_ipa = str(getattr(seg, "ipa", "") or "")
+        is_normal_lat = False
+        if role == "normal" and "ˡ" in seg_ipa and "\u031a" not in seg_ipa and "ⁿ" not in seg_ipa:
+            ignored = validate_ipa_diacritics(seg_ipa)["ignored_diacritics"]
+            is_normal_lat = "ˡ" not in ignored
+        if role not in ("nasal_release", "lateral_release") and not is_normal_lat:
             continue
         idxs = np.flatnonzero((frame_t >= seg.start_sec) & (frame_t < seg.end_sec))
         if idxs.size == 0:
@@ -112,16 +119,17 @@ def enforce_release_modes_50hz(
             idxs = np.array([nearest], dtype=np.int64)
         if role == "nasal_release":
             arr[idxs, 7] = np.maximum(arr[idxs, 7], 0.70)
-            arr[idxs, 6] = np.minimum(arr[idxs, 6], 0.75)
+            arr[idxs, 6] = np.maximum(arr[idxs, 6], 0.85)
             if idx_s > 0 and role_by_idx[idx_s - 1] == "closure":
                 p_seg = segments[idx_s - 1]
                 p_idx = np.flatnonzero((frame_t >= p_seg.start_sec) & (frame_t < p_seg.end_sec))
                 if p_idx.size:
                     arr[p_idx, 7] = np.minimum(arr[p_idx, 7], -0.05)
-        elif role == "lateral_release":
-            arr[idxs, 16] = np.minimum(arr[idxs, 16], -0.90)
-            arr[idxs, 15] = np.minimum(arr[idxs, 15], -0.18)
-            if idx_s > 0 and role_by_idx[idx_s - 1] == "closure":
+        elif role == "lateral_release" or is_normal_lat:
+            target_ts3 = -0.90 if role == "lateral_release" else -0.85
+            arr[idxs, 16] = np.minimum(arr[idxs, 16], target_ts3)
+            arr[idxs, 15] = 0.0
+            if role == "lateral_release" and idx_s > 0 and role_by_idx[idx_s - 1] == "closure":
                 p_seg = segments[idx_s - 1]
                 p_idx = np.flatnonzero((frame_t >= p_seg.start_sec) & (frame_t < p_seg.end_sec))
                 if p_idx.size:

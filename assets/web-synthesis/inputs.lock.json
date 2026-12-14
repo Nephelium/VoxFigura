@@ -61,8 +61,8 @@
   },
   "default-ipa-poses": {
     "extension": "vfpack",
-    "bytes": 29707,
-    "sha256": "2eb2a583b4829d02c743b26db3f869f826ecb3e6d3b51735143fe5ff5c3f2762"
+    "bytes": 29777,
+    "sha256": "f7b1a74158f2175165dfef8f1463356c027bd74a0519e84c1e88fc092d7e55c4"
   },
   "phonetic-lexicon-mandarin": {
     "extension": "vfpack",

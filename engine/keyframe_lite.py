@@ -5,6 +5,7 @@ import math
 import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
+import unicodedata
 
 import numpy as np
 
@@ -54,6 +55,7 @@ _CACHED_BANK = None
 _CACHED_BANK_KEY = None
 _CACHED_BUILTIN_M33_BANK = None
 _CACHED_BUILTIN_M33_CHECKED = False
+_VOWELS_CH = frozenset("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯᴀᴇɶ")
 
 
 def _get_builtin_m33_pose_bank() -> Optional[Dict[str, Any]]:
@@ -136,7 +138,7 @@ HIGH_F0_MODAL_CAP_HZ = 200.0
 _LATERAL_TRACT_COLS = (3, *range(8, 17))
 
 _ARTICULATORY_DIACRITICS = frozenset(
-    "ʷꟹᵝʲˠˤ˞\u0303\u0308\u0318\u0319\u031c\u031d\u031e\u031f\u0320\u032a\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348"
+    "ʷꟹᵝʲᶨˠˤʶˁᵚᶤ˞ʼˀⁿˡ\u0303\u0308\u0318\u0319\u031c\u031d\u031e\u031f\u0320\u032a\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348"
 )
 # Explicit secondary-articulator diacritics that may be anchored post-hoc ONLY on 26D Web
 # when an unseen symbol is missing from the canonical narrow pose bank (never overwrite M33 or native JA/EN phones).
@@ -166,20 +168,24 @@ def _secondary_diacritic_dims(active_diacs: set[str], features: np.ndarray) -> T
         dims.add(4)  # LP
         if not is_primary_labial:
             dims.add(5)  # LD is secondary open rounding aperture on non-labial consonants
-    if "ʲ" in active_diacs and not is_primary_palatal:
+    if ("ʲ" in active_diacs or "ᶨ" in active_diacs) and not is_primary_palatal:
         dims.update((12, 13))
         if not is_primary_velar:
             dims.update((8, 9))
-    if ("ˠ" in active_diacs or "\u0334" in active_diacs) and not is_primary_velar:
+    if "ᶤ" in active_diacs:
+        dims.update((8, 9, 12, 13))
+    if ("ˠ" in active_diacs or "\u0334" in active_diacs or "ᵚ" in active_diacs) and not is_primary_velar:
         dims.update((8, 9))
         if "\u0334" in active_diacs:
             dims.add(0)
-    if "ˤ" in active_diacs or "\u0318" in active_diacs or "\u0319" in active_diacs:
+    if "ˤ" in active_diacs or "ˁ" in active_diacs or "ʶ" in active_diacs or "\u0318" in active_diacs or "\u0319" in active_diacs:
         dims.update((0, 1))
         if not is_primary_velar and not is_primary_palatal:
             dims.update((8, 9))
-    if "\u0303" in active_diacs:
+    if "\u0303" in active_diacs or "ⁿ" in active_diacs:
         dims.update((6, 7))
+    if "ˡ" in active_diacs:
+        dims.update((15, 16))
     return tuple(sorted(dims))
 
 
@@ -736,7 +742,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         kf26_and_f0_to_m27,
     )
     from kf_ipa_synth.m27_contract import denormalize_m27, normalize_m27
-    from kf_ipa_synth.phonetics import SegmentEvent, ipa_to_phon_features_32_checked, ipa_to_phon_features_checked
+    from kf_ipa_synth.phonetics import (
+        SegmentEvent,
+        canonicalize_affricate_ipa,
+        canonicalize_ipa_lookup,
+        ipa_to_phon_features_32_checked,
+        ipa_to_phon_features_checked,
+        validate_ipa_diacritics,
+    )
     from kf_ipa_synth.schema import KeyframeSpec
     from kf_ipa_synth.tract_backend import qta_filter_m27_50_to_200
     feat_checked_fn = ipa_to_phon_features_32_checked if ipa_phon_dim == 32 else ipa_to_phon_features_checked
@@ -820,7 +833,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if idx_s < 0 or idx_s >= len(spans) or _span_is_silent(idx_s):
             return False
         sym_s = str(spans[idx_s].get("ipa", ""))
-        if "\u0303" in sym_s:
+        if "\u0303" in unicodedata.normalize("NFD", sym_s):
             return True
         feat_s, ok_s = feat_checked_fn(sym_s)
         return bool(ok_s and feat_s[2] >= 0.5 and feat_s[13] >= 0.5)
@@ -834,12 +847,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         req_lang_s: str,
         prev_sil_or_start: bool,
     ) -> bool:
-        import unicodedata as _ud
-
         if role_s == "silence" or sym_s == "sil" or role_s == "nasal_release":
             return False
-        s_nfd = _ud.normalize("NFD", sym_s)
-        if "\u0303" in s_nfd or "ⁿ" in sym_s:
+        s_nfd = unicodedata.normalize("NFD", sym_s)
+        if "\u0303" in s_nfd or ("ⁿ" in sym_s and role_s != "closure"):
             return False
         if ok_s and float(feat_s[13]) >= 0.5:
             return False
@@ -873,6 +884,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             raise ValueError("音素采样区间须有序且不能重叠")
         previous_sample = end
         symbol = str(span["ipa"])
+        canon_symbol = symbol if symbol == "sil" else canonicalize_affricate_ipa(symbol)
         role = span.get("phase", "normal")
         if role not in ("normal", "silence", "closure", "release", "aspiration", "nasal_release", "lateral_release"):
             raise ValueError("无法识别音素相位")
@@ -916,29 +928,30 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 if 7 in parsed_edit["m27_target"] or 7 in parsed_edit["m27_delta"]:
                     bell_vo_override_200[a:b] = True
 
-        active_diacs = set() if silent else _active_articulatory_diacritics(symbol)
-        features, matched = feat_checked_fn(symbol) if not silent else (np.zeros(ipa_phon_dim, dtype=np.float32), False)
+        active_diacs = set() if silent else _active_articulatory_diacritics(canon_symbol)
+        features, matched = feat_checked_fn(canon_symbol) if not silent else (np.zeros(ipa_phon_dim, dtype=np.float32), False)
         default_voiced = (bool(features[17] >= 0.5) if (matched and ipa_phon_dim >= 18) else True)
         seg = SegmentEvent(
             start / 48000.0,
             end / 48000.0,
-            "sil" if silent else symbol,
+            "sil" if silent else canon_symbol,
             is_sil=silent,
             is_closure=role in ("closure", "nasal_release", "lateral_release"),
             is_release=role in ("release", "aspiration", "nasal_release", "lateral_release"),
-            is_aspiration=role == "aspiration" or (role == "release" and "ʰ" in symbol),
+            is_aspiration=role == "aspiration" or (role == "release" and "ʰ" in canon_symbol),
             is_voiced=not silent and bool(span.get("voiced", default_voiced)),
             phonation_pinned=voice_locked,
         )
-        trill_place = None if (silent or seg.is_aspiration or role == "closure") else resolve_trill_place(span.get("trill") or symbol)
+        raw_trill_src = span.get("trill") or canon_symbol
+        trill_place = None if (silent or seg.is_aspiration or role == "closure") else resolve_trill_place(raw_trill_src)
         if trill_place is not None and end > start:
-            trill_spans.append((seg.start_sec, seg.end_sec, trill_place))
+            trill_spans.append((seg.start_sec, seg.end_sec, str(raw_trill_src)))
 
         mid = min(size - 1, (start + end) // (2 * samples_per_frame))
         kf_role = "silence" if silent else role
         kf_phonation = "silence" if silent else ("auto" if not voice_locked else "modal")
         spec = KeyframeSpec(
-            ipa="sil" if silent else symbol,
+            ipa="sil" if silent else canon_symbol,
             duration_ms=max(20.0, (end - start) / 48.0),
             f0_hz=max(1e-3, float(raw[mid, 17])),
             phonation=kf_phonation,
@@ -960,7 +973,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         span_uses_custom = use_custom_pose and ("pose_target_19" in span or not has_pose_targets)
         prev_lateral_hold = (
             span_idx > 0
-            and str(spans[span_idx - 1].get("ipa", "")) == symbol
+            and canonicalize_affricate_ipa(str(spans[span_idx - 1].get("ipa", ""))) == canon_symbol
             and spans[span_idx - 1].get("lateral_ending") == "hold"
         )
         # In M33 neural model-default mode, keep IPA2Tract-Lite's in-manifold lateral trajectory
@@ -984,10 +997,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         sec_dims = _secondary_diacritic_dims(active_diacs, features) if matched else ()
         prev_silent = _span_is_silent(span_idx - 1)
         next_silent = _span_is_silent(span_idx + 1)
-        same_prev = (span_idx > 0) and (str(spans[span_idx - 1].get("ipa", "")) == symbol)
-        same_next = (span_idx + 1 < len(spans)) and (str(spans[span_idx + 1].get("ipa", "")) == symbol)
+        same_prev = (span_idx > 0) and (canonicalize_affricate_ipa(str(spans[span_idx - 1].get("ipa", ""))) == canon_symbol)
+        same_next = (span_idx + 1 < len(spans)) and (canonicalize_affricate_ipa(str(spans[span_idx + 1].get("ipa", ""))) == canon_symbol)
         prev_non_same_idx = span_idx - 1
-        while prev_non_same_idx >= 0 and str(spans[prev_non_same_idx].get("ipa", "")) == symbol:
+        while prev_non_same_idx >= 0 and canonicalize_affricate_ipa(str(spans[prev_non_same_idx].get("ipa", ""))) == canon_symbol:
             prev_non_same_idx -= 1
         prev_sil_or_start = prev_non_same_idx < 0 or _span_is_silent(prev_non_same_idx)
         span_lang = str(span.get("lang") or "")
@@ -996,11 +1009,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             and not pose_locked
             and not is_ref_anchor
             and a < b
-            and _is_oral_stop_requiring_velic_seal(symbol, role, features, matched, span_lang, req_lang, prev_sil_or_start)
+            and _is_oral_stop_requiring_velic_seal(canon_symbol, role, features, matched, span_lang, req_lang, prev_sil_or_start)
         ):
             oral_stop_velic_200[a:b] = True
         if not silent and a < b and (
-            "\u0303" in symbol or (matched and float(features[13]) >= 0.5)
+            "\u0303" in unicodedata.normalize("NFD", canon_symbol)
+            or ("ⁿ" in canon_symbol and "\u031a" not in unicodedata.normalize("NFD", canon_symbol) and role != "closure")
+            or (matched and float(features[13]) >= 0.5)
         ):
             nasal_mask_200[a:b] = True
         allow_onset_nasal = (
@@ -1071,9 +1086,9 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     native_lat = kf26_target[:17].copy()
                     phase_target = 0.30 * selected + 0.70 * native_lat
                 if role in ("closure", "release", "aspiration"):
-                    key = (symbol, zone)
+                    key = (canon_symbol, zone)
                     if key not in recorded_phases:
-                        recorded_phases[key] = recorded_stop_poses(symbol, zone, predict_area)
+                        recorded_phases[key] = recorded_stop_poses(canon_symbol, zone, predict_area)
                     pair = recorded_phases[key]
                     native_target = pair[0 if role == "closure" else 1] if pair else kf26_target[:17]
                     phase_target = 0.35 * selected + 0.65 * native_target
@@ -1138,12 +1153,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                 ramp_right=1 if same_next else 4,
                                 trapezoid=True,
                             ))
-                        if secondary_runs and secondary_runs[-1]["symbol"] == symbol and secondary_runs[-1]["end"] == a:
+                        if secondary_runs and secondary_runs[-1]["symbol"] == canon_symbol and secondary_runs[-1]["end"] == a:
                             secondary_runs[-1]["end"] = b
                             secondary_runs[-1]["hold_right"] = next_silent
                         else:
                             secondary_runs.append({
-                                "symbol": symbol,
+                                "symbol": canon_symbol,
                                 "start": a,
                                 "end": b,
                                 "pose": phase_target.copy(),
@@ -1174,12 +1189,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     sec_weights = np.zeros(17, dtype=np.float64)
                     for d_sec in sec_dims:
                         sec_weights[d_sec] = max(0.92, float(weights[d_sec]))
-                    if secondary_runs and secondary_runs[-1]["symbol"] == symbol and secondary_runs[-1]["end"] == a:
+                    if secondary_runs and secondary_runs[-1]["symbol"] == canon_symbol and secondary_runs[-1]["end"] == a:
                         secondary_runs[-1]["end"] = b
                         secondary_runs[-1]["hold_right"] = next_silent
                     else:
                         secondary_runs.append({
-                            "symbol": symbol,
+                            "symbol": canon_symbol,
                             "start": a,
                             "end": b,
                             "pose": kf26_target[:17].copy(),
@@ -1254,9 +1269,12 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     m33_unv_clean_50: Optional[np.ndarray] = None
     if ipa_cond_dim in (104, 108):
         from chunked_synthesis import predict_ipa2tract_m33_chunked
-        from kf_ipa_synth.phonetics import ipa_to_phon_features_32, resolve_voicing_counterpart
+        from kf_ipa_synth.phonetics import ipa_to_phon_features_32
         from m33_onnx_runtime import (
+            M33_MAX,
+            M33_MIN,
             _M33_COLLISION_FORCE_REF_DYN,
+            _M33_FORCE_REF_USE_CANONICAL_POSE,
             _has_active_creaky_diacritic,
             compute_m33_organ_mask_20,
             denormalize_m33,
@@ -1268,6 +1286,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             lookup_ref_dynamic_m33_template,
             m27_dpa_to_m33_phys,
             m33_phys_to_m27_dpa,
+            needs_m33_recompose_pin,
             normalize_m33,
         )
         from m33_qta_baseline import compute_m33_qta_baseline_50hz
@@ -1367,7 +1386,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 same_stop_phone = (
                     (not prev_seg.is_sil)
                     and (not seg.is_sil)
-                    and (prev_seg.ipa == seg.ipa)
+                    and (canonicalize_affricate_ipa(prev_seg.ipa) == canonicalize_affricate_ipa(seg.ipa))
                     and (prev_role in STOP_PHASES and role in STOP_PHASES)
                     and not (prev_role in ("release", "aspiration", "nasal_release", "lateral_release") and role == "closure")
                 )
@@ -1397,13 +1416,14 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             pos4[g_s1 - 1, 3] = 1.0
 
             if not rep_seg.is_sil:
-                pf32[g_s0:g_s1] = ipa_to_phon_features_32(rep_seg.ipa)
+                pf32[g_s0:g_s1] = ipa_to_phon_features_32(canonicalize_ipa_lookup(rep_seg.ipa))
             g_voiced = any(s.is_voiced for s, _, _ in group) and (not rep_seg.is_sil)
             seg_voiced_50[g_s0:g_s1] = 1.0 if g_voiced else 0.0
             phase4[g_s0:g_s1, 3] = 1.0 if g_voiced else 0.0
 
             last_cl_end = g_s0
             for seg, role, allow_onset_nas in group:
+                eff_ipa = "sil" if seg.is_sil else canonicalize_ipa_lookup(seg.ipa)
                 idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
                 if idxs.size > 0:
                     s0, s1 = int(idxs[0]), int(idxs[-1]) + 1
@@ -1414,27 +1434,27 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     if role == "closure":
                         phase4[s0:s1, 0] = 1.0
                         last_cl_end = max(last_cl_end, s1)
-                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=True)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, eff_ipa, is_closure=True)
                     elif role in ("nasal_release", "lateral_release"):
                         phase4[s0:s1, 0] = 1.0
                         phase4[s1 - 1, 1] = 1.0
                         last_cl_end = max(last_cl_end, s1)
-                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=True)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, eff_ipa, is_closure=True)
                     elif role == "release":
                         phase4[s0:s1, 1] = 1.0
                         if seg.is_aspiration:
                             phase4[s0:s1, 2] = 1.0
                         pose_n = lookup_canonical_m33_pose_norm(
-                            m33_bank, seg.ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
+                            m33_bank, eff_ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
                         )
                     elif role == "aspiration":
                         phase4[s0:s1, 2] = 1.0
                         if not np.any(phase4[g_s0:g_s1, 1] > 0.5):
                             phase4[s0, 1] = 1.0
-                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=False, is_aspiration=True)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, eff_ipa, is_closure=False, is_aspiration=True)
                     else:
                         pose_n = lookup_canonical_m33_pose_norm(
-                            m33_bank, "sil" if seg.is_sil else seg.ipa, is_closure=bool(seg.is_closure),
+                            m33_bank, "sil" if seg.is_sil else eff_ipa, is_closure=bool(seg.is_closure),
                         )
                     raw_base_33[s0:s1] = pose_n
                 else:
@@ -1443,7 +1463,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         s0, s1 = g_s0, g_s0 + 1
                         phase4[s0, 0] = 1.0
                         last_cl_end = max(last_cl_end, s1)
-                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=True)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, eff_ipa, is_closure=True)
                         raw_base_33[s0] = pose_n
                     elif role in ("release", "nasal_release", "lateral_release"):
                         rel_idx = min(last_cl_end, g_s1 - 1)
@@ -1452,7 +1472,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         if seg.is_aspiration:
                             phase4[rel_idx, 2] = 1.0
                         pose_n = lookup_canonical_m33_pose_norm(
-                            m33_bank, seg.ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
+                            m33_bank, eff_ipa, is_closure=False, is_aspiration=bool(seg.is_aspiration),
                         )
                         if rel_idx >= last_cl_end:
                             raw_base_33[rel_idx] = pose_n
@@ -1462,22 +1482,26 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         phase4[asp_idx, 2] = 1.0
                         if not np.any(phase4[g_s0:g_s1, 1] > 0.5):
                             phase4[asp_idx, 1] = 1.0
-                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, seg.ipa, is_closure=False, is_aspiration=True)
+                        pose_n = lookup_canonical_m33_pose_norm(m33_bank, eff_ipa, is_closure=False, is_aspiration=True)
                         if asp_idx >= last_cl_end:
                             raw_base_33[asp_idx] = pose_n
                     else:
                         s0, s1 = g_s0, g_s1
                         pose_n = lookup_canonical_m33_pose_norm(
-                            m33_bank, "sil" if seg.is_sil else seg.ipa, is_closure=bool(seg.is_closure),
+                            m33_bank, "sil" if seg.is_sil else eff_ipa, is_closure=bool(seg.is_closure),
                         )
                         raw_base_33[s0:s1] = pose_n
                     span = max(1, s1 - s0)
 
                 # Rare/OOV IPA+ dynamic prototype injection & unseen stacked-diacritic DAC organ-selective bell pinning
                 if not seg.is_sil:
-                    eff_ipa = resolve_voicing_counterpart(seg.ipa)
+                    eff_nfd = unicodedata.normalize("NFD", canonicalize_affricate_ipa(eff_ipa))
+                    eff_ignored = set(validate_ipa_diacritics(eff_nfd)["ignored_diacritics"])  # type: ignore[arg-type]
+                    recompose_pin = (not seg.is_closure) and needs_m33_recompose_pin(eff_ipa)
                     exact_in_vocab = is_exact_canonical_m33_symbol(m33_bank, eff_ipa)
-                    tmpl = lookup_ref_dynamic_m33_template(dyn_bank, eff_ipa)
+                    if recompose_pin:
+                        exact_in_vocab = False
+                    tmpl = None if recompose_pin else lookup_ref_dynamic_m33_template(dyn_bank, eff_ipa)
                     use_dyn_ref = tmpl is not None and (
                         (tmpl.get("vocab_id") is None)
                         or (not exact_in_vocab)
@@ -1485,25 +1509,29 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     )
                     if use_dyn_ref and tmpl is not None:
                         org20 = tmpl["organ_mask_20"]
-                        traj16 = tmpl["traj_16x33_norm"]
-                        half_n = max(2, len(traj16) // 2)
-                        if seg.is_closure and not seg.is_release:
-                            traj_part = traj16[:half_n]
-                        elif seg.is_release and not seg.is_closure:
-                            traj_part = traj16[len(traj16) - half_n :]
-                        else:
-                            traj_part = traj16
-                        t_src = np.linspace(0.0, 1.0, len(traj_part), dtype=np.float32)
-                        t_dst = np.linspace(0.0, 1.0, span, dtype=np.float32) if span > 1 else np.array([0.5], dtype=np.float32)
-                        dyn_20 = np.stack([np.interp(t_dst, t_src, traj_part[:, d]) for d in range(20)], axis=-1).astype(np.float32)
                         pin_edge = 0.14 if span >= 3 else 0.28
+                        if (not seg.is_closure) and (str(tmpl.get("symbol", "")) in _M33_FORCE_REF_USE_CANONICAL_POSE):
+                            dyn_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                            dyn_src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
+                        else:
+                            traj16 = tmpl["traj_16x33_norm"]
+                            half_n = max(2, len(traj16) // 2)
+                            if seg.is_closure and not seg.is_release:
+                                traj_part = traj16[:half_n]
+                            elif seg.is_release and not seg.is_closure:
+                                traj_part = traj16[len(traj16) - half_n :]
+                            else:
+                                traj_part = traj16
+                            t_src = np.linspace(0.0, 1.0, len(traj_part), dtype=np.float32)
+                            t_dst = np.linspace(0.0, 1.0, span, dtype=np.float32) if span > 1 else np.array([0.5], dtype=np.float32)
+                            dyn_20 = np.stack([np.interp(t_dst, t_src, traj_part[:, d]) for d in range(20)], axis=-1).astype(np.float32)
+                            dyn_src_13 = np.stack([np.interp(t_dst, t_src, traj_part[:, 20 + d]) for d in range(13)], axis=-1).astype(np.float32)
                         bell = _bell_env(span, peak=0.95, edge=pin_edge)[:, None]
                         pin_2d = bell * org20[None, :]
                         deferred_pins.append((s0, s1, dyn_20, pin_2d))
                         # Also gently anchor aerodynamic/glottal source channels (PR, XB, XT, CA, RA, ASP_G, ASP_TILT)
                         # from the human 33D template when no outer VoQS lock is present, so rare fricatives like `ɬ`
                         # retain authentic airflow instead of collapsing into a silent stop.
-                        dyn_src_13 = np.stack([np.interp(t_dst, t_src, traj_part[:, 20 + d]) for d in range(13)], axis=-1).astype(np.float32)
                         if not seg.is_voiced:
                             dyn_src_13[:, 5] = np.minimum(dyn_src_13[:, 5], np.float32(-0.04))  # signed RA <= -0.04
                         src_mask_13 = np.zeros((1, 13), dtype=np.float32)
@@ -1511,11 +1539,91 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         bell_src = _bell_env(span, peak=0.82, edge=pin_edge)[:, None] * src_mask_13
                         deferred_src_pins.append((s0, s1, dyn_src_13, bell_src))
                     elif not exact_in_vocab and not seg.is_closure:
-                        org20 = compute_m33_organ_mask_20(seg.ipa)
+                        org20 = compute_m33_organ_mask_20(eff_ipa)
                         bell = _bell_env(span, peak=0.88, edge=0.14 if span >= 3 else 0.25)[:, None]
                         pin_2d = bell * org20[None, :]
                         static_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
                         deferred_pins.append((s0, s1, static_20, pin_2d))
+
+                    # Pure velum opening (VO/VS) bell pin for nasalized vowels/continuants (\u0303) and nasal release (ⁿ),
+                    # keeping oral articulators free while guaranteeing open velopharyngeal coupling without alveolar [n] closure.
+                    if not seg.is_closure and "\u0303" in eff_nfd and "\u0303" not in eff_ignored:
+                        vel_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        vel_mask = np.zeros((span, 20), dtype=np.float32)
+                        vel_mask[:, 6] = _bell_env(span, peak=0.88, edge=0.35)
+                        vel_mask[:, 7] = _bell_env(span, peak=0.92, edge=0.35)
+                        deferred_pins.append((s0, s1, vel_20, vel_mask))
+                    elif (role == "nasal_release") or (not seg.is_closure and "ⁿ" in eff_nfd and "ⁿ" not in eff_ignored and "\u031a" not in eff_nfd and "ˡ" not in eff_nfd):
+                        vel_rel_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        target_vo_phys = 0.70 if role == "nasal_release" else 0.55
+                        target_vo_norm = float(2.0 * (target_vo_phys - M33_MIN[7]) / (M33_MAX[7] - M33_MIN[7]) - 1.0)
+                        vel_rel_20[:, 7] = np.maximum(vel_rel_20[:, 7], np.float32(target_vo_norm))
+                        vel_rel_mask = np.zeros((span, 20), dtype=np.float32)
+                        vel_rel_mask[:, 6] = _bell_env(span, peak=0.85, edge=0.40)
+                        vel_rel_mask[:, 7] = _bell_env(span, peak=0.95, edge=0.45)
+                        deferred_pins.append((s0, s1, vel_rel_20, vel_rel_mask))
+                    elif not seg.is_closure and "ˡ" in eff_nfd and "ˡ" not in eff_ignored and "\u031a" not in eff_nfd and "ⁿ" not in eff_nfd:
+                        lat_rel_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        ts2_norm = float(2.0 * (0.0 - M33_MIN[15]) / (M33_MAX[15] - M33_MIN[15]) - 1.0)
+                        ts3_norm = float(2.0 * (-0.90 - M33_MIN[16]) / (M33_MAX[16] - M33_MIN[16]) - 1.0)
+                        lat_rel_20[:, 15] = np.minimum(lat_rel_20[:, 15], np.float32(ts2_norm))
+                        lat_rel_20[:, 16] = np.minimum(lat_rel_20[:, 16], np.float32(ts3_norm))
+                        lat_rel_mask = np.zeros((span, 20), dtype=np.float32)
+                        lat_rel_mask[:, 15] = _bell_env(span, peak=0.90, edge=0.40)
+                        lat_rel_mask[:, 16] = _bell_env(span, peak=0.98, edge=0.55)
+                        deferred_pins.append((s0, s1, lat_rel_20, lat_rel_mask))
+
+                    # Restore sibilant frication release on voiced affricates `dʑ` (also `ȡʑ`/`ʥ`) and `dz` (`ʣ`)
+                    # whose short release spans otherwise smooth into plain stop+vowel under IPA2Tract-Lite.
+                    if (
+                        not seg.is_closure
+                        and not seg.is_aspiration
+                        and seg.is_voiced
+                        and role in ("release", "normal")
+                        and not has_phonation_diacritics(eff_ipa)
+                    ):
+                        affric_clean = "".join(
+                            ch
+                            for ch in canonicalize_affricate_ipa(canonicalize_ipa_lookup(eff_ipa)).strip()
+                            if ch not in "ːˑˈˌ˘"
+                        )
+                        if affric_clean in ("dʑ", "dz"):
+                            if affric_clean == "dʑ":
+                                tmpl_sib = (dyn_bank or {}).get("templates", {}).get("ʑ") if isinstance(dyn_bank, dict) else None
+                                if tmpl_sib is not None and "traj_16x33_norm" in tmpl_sib:
+                                    sib_pose_n = np.asarray(tmpl_sib["traj_16x33_norm"][4:12], dtype=np.float32).mean(axis=0).astype(np.float32)
+                                else:
+                                    sib_pose_n = m33_bank["poses_norm"].get("ʑ")
+                                sib_pr_min, sib_ra_tgt = 1110.0, 0.58
+                                sib_dims = ((8, 0.45), (10, 0.90), (11, 1.00), (12, 0.90), (13, 0.95), (15, 0.85), (16, 1.00))
+                                sib_wt, sib_ws = 0.68, 0.45
+                            else:
+                                sib_pose_n = m33_bank["poses_norm"].get("z")
+                                sib_pr_min, sib_ra_tgt = 1150.0, 0.54
+                                sib_dims = ((10, 0.95), (11, 1.00), (12, 0.85), (13, 0.85), (15, 0.85), (16, 1.00))
+                                sib_wt, sib_ws = 0.72, 0.50
+                            if sib_pose_n is not None:
+                                if span == 1:
+                                    sib_env = np.array([1.0], dtype=np.float32)
+                                elif role == "release":
+                                    sib_env = np.linspace(1.0, 0.78, span, dtype=np.float32)
+                                else:
+                                    sib_env = _bell_env(span, peak=0.90, edge=0.30)
+                                sib_20 = np.broadcast_to(sib_pose_n[None, :20], (span, 20)).copy()
+                                sib_mask_20 = np.zeros((span, 20), dtype=np.float32)
+                                for dim_i, dim_w in sib_dims:
+                                    sib_mask_20[:, dim_i] = sib_env * np.float32(sib_wt * dim_w)
+                                deferred_pins.append((s0, s1, sib_20, sib_mask_20))
+
+                                sib_src_phys = denormalize_m33(sib_pose_n)
+                                sib_src_phys[20] = max(float(sib_src_phys[20]), sib_pr_min)
+                                sib_src_phys[25] = sib_ra_tgt
+                                sib_src_n = normalize_m33(sib_src_phys)[20:33]
+                                sib_src_13 = np.broadcast_to(sib_src_n[None, :], (span, 13)).copy()
+                                sib_src_mask = np.zeros((span, 13), dtype=np.float32)
+                                sib_src_mask[:, 0] = sib_env * np.float32(sib_ws)
+                                sib_src_mask[:, 5] = sib_env * np.float32(sib_ws)
+                                deferred_src_pins.append((s0, s1, sib_src_13, sib_src_mask))
 
                     if allow_onset_nas:
                         nas_cfg = _onset_nasal_closure_dims_and_zone(pf32[s0])
@@ -1547,11 +1655,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                                 bell_n = np.array([[1.0]], dtype=np.float32)
                             onset_nasal_pins.append((s0, s1, nas_dims, nas_zone, closed_pose[:20].copy(), bell_n))
 
-                    if not seg.is_closure and has_phonation_diacritics(seg.ipa):
+                    if not seg.is_closure and has_phonation_diacritics(eff_ipa):
                         bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
                         src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
                         deferred_src_pins.append((s0, s1, src_13, np.broadcast_to(bell_s, (span, 13)).copy()))
-                        if seg.is_voiced and _has_active_creaky_diacritic(seg.ipa):
+                        if seg.is_voiced and _has_active_creaky_diacritic(eff_ipa):
                             creak_diac_50[s0:s1] = True
 
                     # Protect voiceless aspirated stop/affricate release when NOT followed by a vowel
@@ -1559,11 +1667,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     # anticipation of the next closure never chokes the burst.
                     if seg.is_aspiration and not seg.is_voiced and not seg.is_closure:
                         nxt_seg = phone_groups[g_idx + 1][0][0] if (g_idx + 1) < len(phone_groups) else None
-                        _vowels_ch = set("aeiouyɑæɐɒɔəɚɛɜɝɤɨɪɵøœʉʊʌɿʅʮʯɯ")
                         nxt_is_vowel = bool(
                             nxt_seg is not None
                             and not nxt_seg.is_sil
-                            and any(ch in _vowels_ch for ch in nxt_seg.ipa)
+                            and any(ch in _VOWELS_CH for ch in unicodedata.normalize("NFD", nxt_seg.ipa))
                         )
                         if not nxt_is_vowel:
                             asp_src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
@@ -1817,8 +1924,13 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     else:
         from m33_qta_baseline import qta_filter_m27_anim_50_to_200
         rows_200 = qta_filter_m27_anim_50_to_200(generated, target_n200=size)
+    rows_200_pre_unrel = _apply_soft_onset_200hz(rows_200, leading_sil_sec)
     rows_200 = _apply_unreleased_zero_pressure_200hz(
-        _apply_soft_onset_200hz(rows_200, leading_sil_sec), segments, roles,
+        rows_200_pre_unrel, segments, roles,
+    )
+    unrel_mod_200 = (
+        (np.abs(rows_200[:, 18] - rows_200_pre_unrel[:, 18]) > 1e-3)
+        | (np.abs(rows_200[:, 23] - rows_200_pre_unrel[:, 23]) > 1e-3)
     )
     rows_200 = _apply_locks(rows_200, raw, locks)
     apply_articulator_targets(rows_200, articulation_targets, raised_cosine_bell, predict_area)
@@ -1935,6 +2047,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     edge_50_sync = (edge_taper_200[sample]) & (~zero_pr_50)
     if np.any(edge_50_sync):
         rows_50[edge_50_sync, 18] = rows_200[sample[edge_50_sync], 18]
+    unrel_50_sync = (unrel_mod_200[sample]) & (~zero_pr_50)
+    if np.any(unrel_50_sync):
+        rows_50[unrel_50_sync, 18] = rows_200[sample[unrel_50_sync], 18]
+        rows_50[unrel_50_sync, 23] = rows_200[sample[unrel_50_sync], 23]
 
     if req_flutter > 0.0:
         rows_200[~zero_pr_200, 25] = np.maximum(rows_200[~zero_pr_200, 25], raw[~zero_pr_200, 25])
@@ -2051,6 +2167,42 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         rows_200[:, 7] = rows_200[:, 7] + seal_w_200 * (np.minimum(rows_200[:, 7], -0.09) - rows_200[:, 7])
     if np.any(seal_w_50 > 1e-4):
         rows_50[:, 7] = rows_50[:, 7] + seal_w_50 * (np.minimum(rows_50[:, 7], -0.09) - rows_50[:, 7])
+    for idx_s, seg in enumerate(segments):
+        if roles[idx_s] != "nasal_release":
+            continue
+        nr_a = max(0, min(size, int(round(seg.start_sec * hz))))
+        nr_b = max(nr_a, min(size, int(round(seg.end_sec * hz))))
+        if nr_b > nr_a:
+            nr_vo_ok = (locks[nr_a:nr_b, 7] <= 1e-3) & (~reference_covered_200[nr_a:nr_b])
+            nr_vs_ok = (locks[nr_a:nr_b, 6] <= 1e-3) & (~reference_covered_200[nr_a:nr_b])
+            rows_200[nr_a:nr_b, 7] = np.where(nr_vo_ok, np.maximum(rows_200[nr_a:nr_b, 7], 0.70), rows_200[nr_a:nr_b, 7])
+            rows_200[nr_a:nr_b, 6] = np.where(nr_vs_ok, np.maximum(rows_200[nr_a:nr_b, 6], 0.85), rows_200[nr_a:nr_b, 6])
+            nr_50_mask = (sample >= nr_a) & (sample < nr_b)
+            if np.any(nr_50_mask):
+                rows_50[nr_50_mask, 7] = np.where(
+                    (locks[sample[nr_50_mask], 7] <= 1e-3) & (~reference_covered_200[sample[nr_50_mask]]),
+                    np.maximum(rows_50[nr_50_mask, 7], 0.70),
+                    rows_50[nr_50_mask, 7],
+                )
+                rows_50[nr_50_mask, 6] = np.where(
+                    (locks[sample[nr_50_mask], 6] <= 1e-3) & (~reference_covered_200[sample[nr_50_mask]]),
+                    np.maximum(rows_50[nr_50_mask, 6], 0.85),
+                    rows_50[nr_50_mask, 6],
+                )
+        if idx_s > 0 and roles[idx_s - 1] == "closure":
+            p_seg = segments[idx_s - 1]
+            cl_a = max(0, min(size, int(round(p_seg.start_sec * hz))))
+            cl_b = max(cl_a, min(size, int(round(p_seg.end_sec * hz))))
+            if cl_b > cl_a:
+                cl_vo_ok = (locks[cl_a:cl_b, 7] <= 1e-3) & (~reference_covered_200[cl_a:cl_b])
+                rows_200[cl_a:cl_b, 7] = np.where(cl_vo_ok, np.minimum(rows_200[cl_a:cl_b, 7], -0.05), rows_200[cl_a:cl_b, 7])
+                cl_50_mask = (sample >= cl_a) & (sample < cl_b)
+                if np.any(cl_50_mask):
+                    rows_50[cl_50_mask, 7] = np.where(
+                        (locks[sample[cl_50_mask], 7] <= 1e-3) & (~reference_covered_200[sample[cl_50_mask]]),
+                        np.minimum(rows_50[cl_50_mask, 7], -0.05),
+                        rows_50[cl_50_mask, 7],
+                    )
 
     result = tract_arr.copy()
     result[:, indices] = rows_200[:, :17]
@@ -2141,6 +2293,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             m33_final[:, 20] = (1.0 - pr_lk_final) * m33_final[:, 20] + pr_lk_final * pr_auth
         m33_final[zero_pr_50, 20] = 0.0
         m33_final[zero_pr_50, 30] = 0.0
+        unrel_zero_50 = unrel_50_sync & (m33_final[:, 20] <= 30.0)
+        if np.any(unrel_zero_50):
+            m33_final[unrel_zero_50, 30] = 0.0
+            voiced_50_final[unrel_zero_50] = 0.0
         if m33_unv_clean_50 is not None and np.any(m33_unv_clean_50):
             # Honor voiceless segment gating on unpinned voiceless consonants (prevents stop RA leakage)
             voiced_50_final[m33_unv_clean_50] = 0.0

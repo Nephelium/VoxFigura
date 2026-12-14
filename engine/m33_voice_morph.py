@@ -662,10 +662,56 @@ class M33CustomPresetStore:
 # Gating, Extraction & Time-Varying M33 Modulation
 # ---------------------------------------------------------------------------
 
+def compute_audio_energy_gate_50hz(
+    wav_16k: np.ndarray,
+    n_frames: Optional[int] = None,
+    *,
+    hop_samples: int = 320,
+) -> np.ndarray:
+    """Compute a soft `[0, 1]` acoustic energy gate at 50 Hz with adaptive noise-floor tracking."""
+    w = np.asarray(wav_16k, dtype=np.float32).reshape(-1)
+    n = int(n_frames) if n_frames is not None else (len(w) // hop_samples)
+    if n <= 0:
+        return np.zeros(0, dtype=np.float32)
+    need = n * hop_samples
+    if len(w) < need:
+        w = np.pad(w, (0, need - len(w)), mode="constant")
+    frames = w[:need].reshape(n, hop_samples)
+    rms = np.sqrt(np.mean(frames * frames, axis=1) + np.float32(1e-12)).astype(np.float32)
+    # Bridge isolated 1-frame low-F0 creak inter-pulse dips without dilating silence boundaries
+    if n >= 3:
+        rms_eff = rms.copy()
+        rms_eff[1:-1] = np.maximum(rms[1:-1], np.float32(0.85) * np.minimum(rms[:-2], rms[2:]))
+    else:
+        rms_eff = rms
+    rms_p95 = float(np.percentile(rms_eff, 95)) if n >= 5 else float(np.max(rms_eff))
+    if rms_p95 <= 1e-4:
+        return np.zeros(n, dtype=np.float32)
+    p15 = float(np.percentile(rms_eff, 15)) if n >= 10 else 0.0
+    noise_floor = p15 if p15 < 0.15 * rms_p95 else 0.0
+    lo_thr = max(1.5e-3, noise_floor * 2.0, rms_p95 * 0.032)
+    hi_thr = max(lo_thr * 2.2, rms_p95 * 0.085)
+    return np.clip((rms_eff - lo_thr) / max(hi_thr - lo_thr, 1e-5), 0.0, 1.0).astype(np.float32)
+
+
+def _resample_gate_by_map(gate: Optional[np.ndarray], frame_map: np.ndarray, orig_len: int) -> Optional[np.ndarray]:
+    if gate is None or orig_len <= 0:
+        return None
+    arr = np.asarray(gate, dtype=np.float64).reshape(-1)
+    if len(arr) == 0:
+        return None
+    if len(arr) < orig_len:
+        arr = np.pad(arr, (0, orig_len - len(arr)), mode="edge")
+    else:
+        arr = arr[:orig_len]
+    return np.clip(np.interp(frame_map, np.arange(orig_len, dtype=np.float64), arr), 0.0, 1.0).astype(np.float32)
+
+
 def compute_m33_gates(
     m33_phys: np.ndarray,
     f0_voiced: Optional[np.ndarray] = None,
     *,
+    energy_gate: Optional[np.ndarray] = None,
     fps: float = 50.0,
 ) -> Tuple[np.ndarray, np.ndarray]:
     """Compute smooth `(voiced_gate, speech_gate)` in `[0, 1]` from 50 Hz M33 trajectories (PR in Pa)."""
@@ -673,12 +719,20 @@ def compute_m33_gates(
     ra = m33_phys[:, M33_INDEX["RA"]].astype(np.float32)
 
     pr_gate = np.clip((pr - 80.0) / 220.0, 0.0, 1.0)
+    if energy_gate is not None and len(pr) > 0:
+        eg = np.asarray(energy_gate, dtype=np.float32).reshape(-1)
+        if len(eg) > 0:
+            if len(eg) < len(pr):
+                eg = np.pad(eg, (0, len(pr) - len(eg)), mode="edge")
+            pr_gate = pr_gate * np.clip(eg[: len(pr)], 0.0, 1.0)
+
     ra_gate = np.clip((ra - 0.12) / 0.30, 0.0, 1.0)
+    ra_support = np.clip((ra - 0.02) / 0.16, 0.0, 1.0)
     speech_gate = smooth_curve_anti_click(pr_gate, smooth_ms=18.0, fps=fps)
 
     if f0_voiced is not None:
         v_f0 = np.asarray(f0_voiced, dtype=np.float32).reshape(-1)[: len(pr)]
-        v_raw = np.clip(pr_gate * (0.75 * v_f0 + 0.25 * ra_gate), 0.0, 1.0)
+        v_raw = np.clip(pr_gate * (0.75 * v_f0 * ra_support + 0.25 * ra_gate), 0.0, 1.0)
     else:
         v_raw = np.clip(pr_gate * ra_gate, 0.0, 1.0)
     voiced_gate = smooth_curve_anti_click(v_raw, smooth_ms=18.0, fps=fps)
@@ -900,6 +954,7 @@ def apply_m33_preset_phonation_morph(
     preset_dict: Dict[str, Any],
     custom_source14_pa: Optional[Sequence[float]] = None,
     is_voiceless_override: Optional[bool] = None,
+    energy_gate: Optional[np.ndarray] = None,
 ) -> Dict[str, Any]:
     """Time-varying 14-dim M33 phonation modulation with optional real-time custom slider override."""
     norm_in = np.asarray(m33_norm, dtype=np.float32)
@@ -928,7 +983,9 @@ def apply_m33_preset_phonation_morph(
         config.knots, n_frames, fps=config.fps, default_value=0.0, interp_mode=config.interp_mode
     )
     w_smooth = smooth_curve_anti_click(w_raw, smooth_ms=config.smooth_ms, fps=config.fps)
-    voiced_gate, speech_gate = compute_m33_gates(phys_in, f0_voiced=v_in, fps=config.fps)
+    voiced_gate, speech_gate = compute_m33_gates(
+        phys_in, f0_voiced=v_in, energy_gate=energy_gate, fps=config.fps
+    )
 
     if config.enable_voicing_gate:
         active_gate = speech_gate if use_speech_gate else voiced_gate
@@ -1136,6 +1193,8 @@ def apply_m33_dual_speaker_morph(
     enable_voicing_gate: bool = True,
     enable_f0_coupling: bool = False,
     output_f0_range_hz: Optional[Tuple[float, float]] = None,
+    energy_gate_a: Optional[np.ndarray] = None,
+    energy_gate_b: Optional[np.ndarray] = None,
     fps: float = 50.0,
 ) -> Dict[str, Any]:
     """Dual-speaker M33 time-varying organ & speaker transplantation."""
@@ -1153,6 +1212,7 @@ def apply_m33_dual_speaker_morph(
         b_al_phys = denormalize_m33(b_al_norm)
         f0_b_al = np.interp(map_b, np.arange(t_b, dtype=np.float64), f0_b.astype(np.float64)).astype(np.float32)
         v_b_al = np.interp(map_b, np.arange(t_b, dtype=np.float64), voiced_b.astype(np.float64)).astype(np.float32)
+        e_b_al = _resample_gate_by_map(energy_gate_b, map_b, t_b)
         _ = b_aligned_norm
     else:
         _, map_b, align_info = align_m27_dtw(a_norm[:, :17], b_norm[:, :17])
@@ -1160,6 +1220,7 @@ def apply_m33_dual_speaker_morph(
         b_al_phys = denormalize_m33(b_al_norm)
         f0_b_al = np.interp(map_b, np.arange(t_b, dtype=np.float64), f0_b.astype(np.float64)).astype(np.float32)
         v_b_al = np.interp(map_b, np.arange(t_b, dtype=np.float64), voiced_b.astype(np.float64)).astype(np.float32)
+        e_b_al = _resample_gate_by_map(energy_gate_b, map_b, t_b)
 
     # Optional timing & rhythm warping when anchors + timing curve are enabled
     timing_knots = group_curves.get("timing")
@@ -1172,24 +1233,28 @@ def apply_m33_dual_speaker_morph(
         b_phys_work = denormalize_m33(_interp_trajectory_by_map(b_norm, map_b_out))
         f0_a_work = np.interp(map_a_out, np.arange(t_a, dtype=np.float64), f0_a.astype(np.float64)).astype(np.float32)
         v_a_work = np.interp(map_a_out, np.arange(t_a, dtype=np.float64), voiced_a.astype(np.float64)).astype(np.float32)
+        e_a_work = _resample_gate_by_map(energy_gate_a, map_a_out, t_a)
         f0_b_work = np.interp(map_b_out, np.arange(t_b, dtype=np.float64), f0_b.astype(np.float64)).astype(np.float32)
         v_b_work = np.interp(map_b_out, np.arange(t_b, dtype=np.float64), voiced_b.astype(np.float64)).astype(np.float32)
+        e_b_work = _resample_gate_by_map(energy_gate_b, map_b_out, t_b)
         n_out = int(len(map_a_out))
         align_info = timing_info
     else:
         a_phys_work, b_phys_work = a_phys, b_al_phys
         f0_a_work, v_a_work = f0_a.copy(), voiced_a.astype(np.float32).copy()
+        e_a_work = np.clip(np.asarray(energy_gate_a, dtype=np.float32), 0.0, 1.0) if energy_gate_a is not None else None
         f0_b_work, v_b_work = f0_b_al, v_b_al
+        e_b_work = e_b_al
         n_out = t_a
 
-    voiced_gate, speech_gate = compute_m33_gates(a_phys_work, f0_voiced=v_a_work, fps=fps)
+    voiced_gate, speech_gate = compute_m33_gates(a_phys_work, f0_voiced=v_a_work, energy_gate=e_a_work, fps=fps)
     phys_out = a_phys_work.copy()
     f0_out = f0_a_work.copy()
     applied_curves: Dict[str, np.ndarray] = {}
     delta_set = set(delta_groups)
 
     # Active speech medians for delta-mode relative offsets
-    _, speech_gate_b = compute_m33_gates(b_phys_work, f0_voiced=v_b_work, fps=fps)
+    _, speech_gate_b = compute_m33_gates(b_phys_work, f0_voiced=v_b_work, energy_gate=e_b_work, fps=fps)
     active_a = speech_gate > 0.35
     active_b = speech_gate_b > 0.35
     med_a = np.median(a_phys_work[active_a], axis=0) if np.any(active_a) else M33_NEUTRAL

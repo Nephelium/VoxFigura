@@ -2,6 +2,8 @@
 from dataclasses import dataclass
 import json
 import math
+from pathlib import Path
+import sys
 import unicodedata
 
 import numpy as np
@@ -10,6 +12,11 @@ from ipa_articulation import _release_sample
 from ipa_reference_library import LIBRARY, index, recording_path
 from validation import CONTROL_TOL, M27_MAX_PA, M27_MIN_PA, SAMPLE_RATE_HZ
 
+_KF_PKG_ROOT = Path(__file__).resolve().parent / "model_bundle" / "packages" / "kf_ipa_synth"
+if _KF_PKG_ROOT.is_dir() and str(_KF_PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(_KF_PKG_ROOT))
+from kf_ipa_synth.phonetics import canonicalize_affricate_ipa
+
 
 _VOWELS = frozenset("aeiouyɑɒɔəɛɤɪʊʌæɐøœɨʉɯɶɞɘɵɜɚɝɩʏɿʅᴀᴇ")
 _CONTROL_HZ = 50
@@ -17,7 +24,7 @@ _TRACT = slice(0, 17)
 
 
 def _key(ipa):
-    return unicodedata.normalize("NFD", ipa).translate(str.maketrans({"͡": "", "͜": "", "g": "ɡ", "̊": "̥"}))
+    return unicodedata.normalize("NFD", canonicalize_affricate_ipa(ipa)).translate(str.maketrans({"͡": "", "͜": "", "g": "ɡ", "̊": "̥"}))
 
 
 def _vowel(ipa):

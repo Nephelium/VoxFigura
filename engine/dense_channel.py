@@ -1380,12 +1380,13 @@ class DenseEngineManager:
                 if isinstance(item, (list, tuple)) and len(item) == 3:
                     pl = resolve_trill_place(str(item[2]))
                     if pl and is_finite_number(item[0]) and is_finite_number(item[1]) and float(item[1]) > float(item[0]):
-                        active_trill_spans.append((float(item[0]), float(item[1]), pl))
+                        active_trill_spans.append((float(item[0]), float(item[1]), str(item[2])))
                 elif isinstance(item, dict):
-                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
+                    raw_tr = item.get("trill") or item.get("ipa") or item.get("place")
+                    pl = resolve_trill_place(raw_tr)
                     s_t, e_t = item.get("start_s"), item.get("end_s")
                     if pl and is_finite_number(s_t) and is_finite_number(e_t) and float(e_t) > float(s_t):
-                        active_trill_spans.append((float(s_t), float(e_t), pl))
+                        active_trill_spans.append((float(s_t), float(e_t), str(raw_tr)))
             if not active_trill_spans and isinstance(payload.get("articulation_spans"), list):
                 for sp in payload["articulation_spans"]:
                     if not isinstance(sp, dict):
@@ -1393,10 +1394,11 @@ class DenseEngineManager:
                     phase = sp.get("phase", "normal")
                     if phase in ("silence", "closure", "aspiration"):
                         continue
-                    pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
+                    raw_tr = sp.get("trill") or sp.get("ipa")
+                    pl = resolve_trill_place(raw_tr)
                     a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
                     if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= n_frames:
-                        active_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+                        active_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), str(raw_tr)))
             if active_trill_spans and step_hz >= 200:
                 tract_arr = apply_trill_to_tract19(
                     tract_arr, active_trill_spans, float(step_hz),
@@ -2022,20 +2024,22 @@ class DenseEngineManager:
                 if isinstance(item, (list, tuple)) and len(item) == 3:
                     pl = resolve_trill_place(str(item[2]))
                     if pl and is_finite_number(item[0]) and is_finite_number(item[1]) and float(item[1]) > float(item[0]):
-                        active_trill_spans.append((float(item[0]), float(item[1]), pl))
+                        active_trill_spans.append((float(item[0]), float(item[1]), str(item[2])))
                 elif isinstance(item, dict):
-                    pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
+                    raw_tr = item.get("trill") or item.get("ipa") or item.get("place")
+                    pl = resolve_trill_place(raw_tr)
                     s_t, e_t = item.get("start_s"), item.get("end_s")
                     if pl and is_finite_number(s_t) and is_finite_number(e_t) and float(e_t) > float(s_t):
-                        active_trill_spans.append((float(s_t), float(e_t), pl))
+                        active_trill_spans.append((float(s_t), float(e_t), str(raw_tr)))
             if not active_trill_spans and isinstance(payload.get("articulation_spans"), list):
                 for sp in payload["articulation_spans"]:
                     if not isinstance(sp, dict) or sp.get("phase", "normal") in ("silence", "closure", "aspiration"):
                         continue
-                    pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
+                    raw_tr = sp.get("trill") or sp.get("ipa")
+                    pl = resolve_trill_place(raw_tr)
                     a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
                     if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= n_frames:
-                        active_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+                        active_trill_spans.append((a_f / float(step_hz), b_f / float(step_hz), str(raw_tr)))
             if active_trill_spans and step_hz >= 200:
                 tract_arr = apply_trill_to_tract19(
                     tract_arr, active_trill_spans, float(step_hz),

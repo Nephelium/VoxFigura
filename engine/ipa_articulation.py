@@ -3,12 +3,19 @@
 from dataclasses import dataclass
 from functools import lru_cache
 import json
+from pathlib import Path
+import sys
 import unicodedata
 
 import numpy as np
 
 from ipa_reference_library import LIBRARY, index, recording_path
 from validation import M27_MAX_PA, M27_MIN_PA
+
+_KF_PKG_ROOT = Path(__file__).resolve().parent / "model_bundle" / "packages" / "kf_ipa_synth"
+if _KF_PKG_ROOT.is_dir() and str(_KF_PKG_ROOT) not in sys.path:
+    sys.path.insert(0, str(_KF_PKG_ROOT))
+from kf_ipa_synth.phonetics import canonicalize_affricate_ipa
 
 
 TRACT_MIN = M27_MIN_PA[:17]
@@ -22,6 +29,7 @@ def normalize_tract(tract):
 
 
 def _phone_key(symbol):
+    symbol = canonicalize_affricate_ipa(symbol)
     symbol = unicodedata.normalize("NFC", symbol).translate(str.maketrans({"͡": "", "͜": "", "g": "ɡ"}))
     base = symbol.rstrip("ʰʱ")
     return _SYMBOL_ALIASES.get(base, base) + symbol[len(base):]

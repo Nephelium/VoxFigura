@@ -54,7 +54,6 @@ _PUNCT_NONE, _PUNCT_COMMA, _PUNCT_PERIOD, _PUNCT_QUESTION, _PUNCT_EXCLAIM = 0, 1
 _ROLE_NORMAL = 0
 _DUR_REF_MS, _PAUSE_REF_MS = 80.0, 120.0
 _JA_MODIFIERS = set("ʰʱʲʷꟹᵝˠˤːˑ̥̬̩̯̍̃̚˞")
-_JA_AFFRICATE_PREFIXES = ("t͡", "d͡", "t͜", "d͜")
 _CHAO_CHAR_TO_DIGIT = str.maketrans({
     "˥": "5", "˦": "4", "˧": "3", "˨": "2", "˩": "1",
     "꜒": "5", "꜓": "4", "꜔": "3", "꜕": "2", "꜖": "1",
@@ -121,15 +120,19 @@ def _split_ipa_phones_simple(ipa_text: str) -> List[str]:
     i = 0
     n = len(text)
     while i < n:
-        if i + 2 < n and text[i : i + 2] in _JA_AFFRICATE_PREFIXES:
-            tok = text[i : i + 3]
-            i += 3
-        else:
-            tok = text[i]
-            i += 1
-        while i < n and (text[i] in _JA_MODIFIERS or (0x0300 <= ord(text[i]) <= 0x036F)):
-            tok += text[i]
-            i += 1
+        tok = text[i]
+        i += 1
+        while i < n:
+            ch = text[i]
+            if ch in ("͡", "͜") and i + 1 < n:
+                tok += ch + text[i + 1]
+                i += 2
+                continue
+            if ch in _JA_MODIFIERS or (0x0300 <= ord(ch) <= 0x036F):
+                tok += ch
+                i += 1
+                continue
+            break
         if tok.strip():
             out.append(tok)
     return out

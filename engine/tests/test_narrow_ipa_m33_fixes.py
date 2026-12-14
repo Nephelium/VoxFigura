@@ -18,6 +18,10 @@ for p in (str(ENGINE), str(BUNDLE_PKG), str(M33_DIR)):
 from kf_ipa_synth.phonetics import (  # noqa: E402
     PHON_FEAT_NAMES_32,
     apply_diacritics_to_phys27,
+    canonicalize_affricate_ipa,
+    canonicalize_ipa_lookup,
+    ipa_to_phon_features,
+    ipa_to_phon_features_32,
     ipa_to_phon_features_32_checked,
     validate_ipa_diacritics,
 )
@@ -25,8 +29,13 @@ from m33_onnx_runtime import (  # noqa: E402
     M33_INDEX,
     M33_NEUTRAL,
     apply_diacritics_to_phys33,
+    compute_m33_organ_mask_20,
     denormalize_m33,
+    is_exact_canonical_m33_symbol,
+    load_canonical_m33_poses,
+    load_ref_dynamic_m33_bank,
     lookup_canonical_m33_pose_norm,
+    lookup_ref_dynamic_m33_template,
     normalize_m33,
 )
 from prosody_timeline import (  # noqa: E402
@@ -732,8 +741,11 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
             {"ipa": "dⁿ", "phase": "nasal_release", "start_frame": 16, "end_frame": 20, "voiced": True},
             {"ipa": "a", "phase": "normal", "start_frame": 20, "end_frame": 44, "voiced": True},
         ]
-        out_dn, _, _ = _run_traj(dn_spans, 44)
-        self.assertGreater(float(np.max(np.asarray(out_dn["tract_frames"], dtype=np.float32)[:20, 7])), -0.09)
+        out_dn, _, m33_dn = _run_traj(dn_spans, 44)
+        dn_t19 = np.asarray(out_dn["tract_frames"], dtype=np.float32)
+        self.assertLessEqual(float(np.max(dn_t19[:16, 7])), -0.049)
+        self.assertGreaterEqual(float(np.min(dn_t19[16:20, 7])), 0.65)
+        self.assertLessEqual(float(np.max(np.asarray(m33_dn, dtype=np.float32)[:4, 7])), -0.049)
 
         n_unrel_spans = [
             {"ipa": "n̚", "phase": "normal", "start_frame": 0, "end_frame": 20, "voiced": True},
@@ -1081,6 +1093,695 @@ class NarrowIpaM33FixesTest(unittest.TestCase):
                 if devoiced_card["start_s"] < pt["t"] < devoiced_card["end_s"]
             ]
             self.assertEqual(knots_in_devoiced, [])
+
+    def test_affricate_equivalence_protection_rules(self) -> None:
+        import json
+        import keyframe_lite as kl
+
+        bank = load_canonical_m33_poses()
+        dyn_bank = load_ref_dynamic_m33_bank()
+        pose_bank = kl.default_pose_bank()
+
+        equiv_groups = [
+            ("dʑ", "ȡʑ", "d͡ʑ", "ȡ͡ʑ", "d̠ʑ", "d̠͡ʑ", "ʥ"),
+            ("tɕ", "ȶɕ", "t͡ɕ", "ȶ͡ɕ", "t̠ɕ", "t̠͡ɕ", "ʨ"),
+            ("tɕʰ", "ȶɕʰ", "ʨʰ"),
+            ("tɕ͈", "ȶɕ͈", "ʨ͈"),
+            ("tʂ", "ʈʂ", "t͡ʂ", "ʈ͡ʂ", "t̠ʂ", "ꭧ"),
+            ("tʂʰ", "ʈʂʰ", "ꭧʰ"),
+            ("dʐ", "ɖʐ", "d͡ʐ", "ɖ͡ʐ", "d̠ʐ", "ꭦ"),
+            ("ts", "t͡s", "ʦ"),
+            ("tsʰ", "ʦʰ"),
+            ("dz", "d͡z", "ʣ"),
+            ("tʃ", "t͡ʃ", "t̠ʃ", "ʧ"),
+            ("tʃʰ", "ʧʰ"),
+            ("tʃꟹʰ", "ʧꟹʰ", "t̠ʃꟹʰ"),
+            ("dʒ", "d͡ʒ", "d̠ʒ", "ʤ"),
+            ("pf", "p͡f", "p̪f", "p̪͡f"),
+            ("pfʰ", "p̪fʰ"),
+            ("b̪v", "b̪͡v", "bv", "b͡v"),
+            ("t̪θ", "t̪͡θ", "tθ", "t͡θ"),
+            ("t̪θʰ", "tθʰ"),
+            ("d̪ð", "d̪͡ð", "dð", "d͡ð"),
+            ("ɡɣ", "gɣ", "ɡ͡ɣ", "g͡ɣ"),
+            ("pɸ", "p͡ɸ"),
+            ("bβ", "b͡β"),
+            ("cç", "c͡ç"),
+            ("ɟʝ", "ɟ͡ʝ"),
+            ("kx", "k͡x"),
+            ("qχ", "q͡χ"),
+            ("ɢʁ", "ɢ͡ʁ"),
+            ("ʡħ", "ʡ͡ħ"),
+            ("ʡʕ", "ʡ͡ʕ"),
+            ("tɬ", "t͡ɬ"),
+            ("dɮ", "d͡ɮ"),
+            ("ʈꞎ", "tꞎ", "ʈ͡ꞎ"),
+            ("ɖ𝼅", "d𝼅", "ɖ͡𝼅"),
+            ("t̪s̪", "t̪͡s̪", "t̪s", "ts̪"),
+            ("d̪z̪", "d̪͡z̪", "d̪z", "dz̪"),
+            ("t̠s̠", "t̠͡s̠", "t̠s", "ts̠"),
+            ("d̠z̠", "d̠͡z̠", "d̠z", "dz̠"),
+            ("t͇s͇", "t͇s", "ts͇"),
+            ("d͇z͇", "d͇z", "dz͇"),
+            ("p͆f͆", "p͆f", "pf͆"),
+            ("b͆v͆", "b͆v", "bv͆"),
+            ("t̼θ̼", "t̼θ", "tθ̼"),
+            ("d̼ð̼", "d̼ð", "dð̼"),
+            ("tɕ", "ȡʑ̥", "dʑ̥", "ʥ̥"),
+            ("dʑ", "ȶɕ̬", "tɕ̬", "ʨ̬"),
+            ("tʂ", "ɖʐ̥", "dʐ̥"),
+            ("dʐ", "ʈʂ̬", "tʂ̬"),
+        ]
+
+        for group in equiv_groups:
+            ref = group[0]
+            ref_32 = ipa_to_phon_features_32(ref)
+            ref_22 = ipa_to_phon_features(ref)
+            ref_exact = is_exact_canonical_m33_symbol(bank, ref)
+            ref_pose = lookup_canonical_m33_pose_norm(bank, ref)
+            ref_cl = lookup_canonical_m33_pose_norm(bank, ref, is_closure=True)
+            ref_asp = lookup_canonical_m33_pose_norm(bank, ref, is_aspiration=True)
+            ref_dyn = lookup_ref_dynamic_m33_template(dyn_bank, ref)
+            ref_dyn_key = ref_dyn.get("symbol") if ref_dyn else None
+            ref_mask = compute_m33_organ_mask_20(ref)
+            ref_kf26 = pose_bank.raw_lookup_kf26(ref)
+            for cand in group[1:]:
+                np.testing.assert_allclose(ipa_to_phon_features_32(cand), ref_32, atol=0.0, err_msg=f"32D mismatch: {ref} vs {cand}")
+                np.testing.assert_allclose(ipa_to_phon_features(cand), ref_22, atol=0.0, err_msg=f"22D mismatch: {ref} vs {cand}")
+                self.assertEqual(is_exact_canonical_m33_symbol(bank, cand), ref_exact, f"in-vocab mismatch: {ref} vs {cand}")
+                np.testing.assert_allclose(lookup_canonical_m33_pose_norm(bank, cand), ref_pose, atol=0.0, err_msg=f"M33 pose mismatch: {ref} vs {cand}")
+                np.testing.assert_allclose(lookup_canonical_m33_pose_norm(bank, cand, is_closure=True), ref_cl, atol=0.0, err_msg=f"M33 closure mismatch: {ref} vs {cand}")
+                np.testing.assert_allclose(lookup_canonical_m33_pose_norm(bank, cand, is_aspiration=True), ref_asp, atol=0.0, err_msg=f"M33 aspiration mismatch: {ref} vs {cand}")
+                cand_dyn = lookup_ref_dynamic_m33_template(dyn_bank, cand)
+                cand_dyn_key = cand_dyn.get("symbol") if cand_dyn else None
+                self.assertEqual(cand_dyn_key, ref_dyn_key, f"dyn bank mismatch: {ref} vs {cand}")
+                np.testing.assert_allclose(compute_m33_organ_mask_20(cand), ref_mask, atol=0.0, err_msg=f"organ mask mismatch: {ref} vs {cand}")
+                np.testing.assert_allclose(pose_bank.raw_lookup_kf26(cand), ref_kf26, atol=0.0, err_msg=f"kf26 pose mismatch: {ref} vs {cand}")
+
+        # End-to-end trajectory parity when M33 IPA2Tract-Lite ONNX is available
+        tract_frame = [0.28, -4.87, -0.07, -4.03, 0.20, 0.23, 0.56, -0.10, 0.08, -2.16, 4.17, -0.29, 2.08, -0.78, -1.80, -2.40, 0.18, 0.13, 0.03]
+
+        def _run_e2e_pair(a: str, b: str, voiced: bool) -> None:
+            def _make(sym: str) -> dict:
+                spans = [
+                    {"start_frame": 0, "end_frame": 10, "ipa": "sil", "phase": "silence", "voiced": False},
+                    {"start_frame": 10, "end_frame": 22, "ipa": sym, "phase": "closure", "voiced": voiced},
+                    {"start_frame": 22, "end_frame": 25, "ipa": sym, "phase": "release", "voiced": voiced},
+                    {"start_frame": 25, "end_frame": 34, "ipa": sym, "phase": "aspiration", "voiced": voiced},
+                    {"start_frame": 34, "end_frame": 50, "ipa": "a", "phase": "normal", "voiced": True},
+                ]
+                return {
+                    "step_hz": 200,
+                    "speaker": "JD2",
+                    "synth_mode": "neural",
+                    "f0_hz": [165.0] * 50,
+                    "pressure_pa": [0.0] * 10 + [850.0] * 40,
+                    "tract_frames": [tract_frame] * 50,
+                    "glottis_frames": [[0.04, 0.04, 0.02, 1.22, 0.8, 0.5, 10.0, 0.0]] * 50,
+                    "articulation_spans": spans,
+                }
+
+            ra, rows_a, _ = kl.apply_annotation_trajectory(_make(a))
+            rb, rows_b, _ = kl.apply_annotation_trajectory(_make(b))
+            np.testing.assert_allclose(ra["_m33_50hz_phys"], rb["_m33_50hz_phys"], atol=0.0, err_msg=f"e2e M33 mismatch: {a} vs {b}")
+            np.testing.assert_allclose(rows_a, rows_b, atol=0.0, err_msg=f"e2e M27 rows mismatch: {a} vs {b}")
+            np.testing.assert_allclose(np.asarray(ra["tract_frames"], dtype=np.float32), np.asarray(rb["tract_frames"], dtype=np.float32), atol=0.0, err_msg=f"e2e tract_frames mismatch: {a} vs {b}")
+
+        for a, b, voiced in (
+            ("dʑ", "ȡʑ", True),
+            ("dʑ", "ʥ", True),
+            ("tɕ", "ȶɕ", False),
+            ("tɕ", "ʨ", False),
+            ("tʂ", "ʈʂ", False),
+            ("dʐ", "ɖʐ", True),
+            ("pf", "p̪f", False),
+            ("ɡɣ", "gɣ", True),
+            ("pɸ", "p͡ɸ", False),
+            ("t̪θ", "tθ", False),
+            ("b̪v", "bv", True),
+        ):
+            _run_e2e_pair(a, b, voiced)
+
+        # Non-collision protection guards
+        validate_ipa_diacritics("t̠͡s̟")  # valid mixed-place affricate must NOT raise
+        self.assertNotEqual(canonicalize_affricate_ipa("t̠͡s̟"), canonicalize_affricate_ipa("t̠s̠"))
+        self.assertNotEqual(canonicalize_affricate_ipa("t̠s̟"), canonicalize_affricate_ipa("t̠s̠"))
+        for solo in ("ȶ", "ȡ", "ȵ"):
+            self.assertEqual(canonicalize_affricate_ipa(solo), solo)
+            self.assertEqual(canonicalize_ipa_lookup(solo), solo)
+            if dyn_bank and solo in (dyn_bank.get("templates") or {}):
+                tmpl = lookup_ref_dynamic_m33_template(dyn_bank, solo)
+                self.assertIsNotNone(tmpl)
+                self.assertEqual(tmpl.get("symbol"), solo)
+        self.assertGreater(float(np.max(np.abs(ipa_to_phon_features_32("tʃ") - ipa_to_phon_features_32("tɕ")))), 0.1)
+        self.assertGreater(float(np.max(np.abs(ipa_to_phon_features_32("tʃ") - ipa_to_phon_features_32("tʂ")))), 0.1)
+        self.assertGreater(float(np.max(np.abs(ipa_to_phon_features_32("tɕ") - ipa_to_phon_features_32("tʂ")))), 0.1)
+        self.assertGreater(float(np.max(np.abs(ipa_to_phon_features_32("tʃ̺") - ipa_to_phon_features_32("tʂ")))), 0.05)
+
+        vocab_path = ENGINE / "model_bundle" / "models" / "Vox2Align-Lite" / "vox2align_m33_vocab.json"
+        if vocab_path.is_file():
+            vocab_list = json.loads(vocab_path.read_text(encoding="utf-8"))["vocab"]
+            for sym in vocab_list:
+                self.assertEqual(canonicalize_affricate_ipa(sym), sym, f"ALIGN_M33_VOCAB entry mutated: {sym}")
+
+    def test_plan_a_nasalized_vowels_and_all_diacritic_fixes(self) -> None:
+        import keyframe_lite as kl
+        from m27_bridge import _parse_neural_trill_spans
+        from m33_onnx_runtime import (
+            denormalize_m33,
+            load_canonical_m33_poses,
+            lookup_canonical_m33_pose_norm,
+            normalize_m33,
+        )
+        from onnx_inference import predict_tract_area_cm2
+        from trills import _is_voiceless_trill
+        from validation import validate_tract19_frames
+
+        from kf_ipa_synth.phonetics import PHON_FEAT_NAMES_32, ipa_to_phon_features_32
+
+        tract_frame = [float(x) for x in (0.5 * (kl.TRACT19_JD2_MIN + kl.TRACT19_JD2_MAX))]
+
+        def _run_seq(phones, *, mode: str = "neural"):
+            spans = [{"start_frame": 0, "end_frame": 16, "ipa": "sil", "phase": "silence", "voiced": False}]
+            cur = 16
+            for item in phones:
+                ipa, n_f = item[0], item[1]
+                ph = item[2] if len(item) > 2 else "normal"
+                v = item[3] if len(item) > 3 else True
+                spans.append({"start_frame": cur, "end_frame": cur + n_f, "ipa": ipa, "phase": ph, "voiced": v})
+                cur += n_f
+            spans.append({"start_frame": cur, "end_frame": cur + 16, "ipa": "sil", "phase": "silence", "voiced": False})
+            tot = cur + 16
+            res, rows200, _ = kl.apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": mode,
+                "pose_source": "model",
+                "f0_hz": [180.0] * tot,
+                "pressure_pa": [0.0] * 16 + [800.0] * (tot - 32) + [0.0] * 16,
+                "tract_frames": [tract_frame] * tot,
+                "glottis_frames": [[0.04, 0.04, 0.02, 1.22, 0.8, 0.5, 10.0, 0.0]] * tot,
+                "articulation_spans": spans,
+            })
+            return res, rows200
+
+        # 1. Suzhou ȵiã (NFC & NFD) stays open in oral tract + open velum, never collapses into alveolar [n]
+        res_nfc, _ = _run_seq([("ȵ", 16), ("i", 16), ("ã", 52)])
+        res_nfd, _ = _run_seq([("ȵ", 16), ("i", 16), ("a\u0303", 52)])
+        m33_nfc = np.asarray(res_nfc["_m33_50hz_phys"], dtype=np.float32)
+        m33_nfd = np.asarray(res_nfd["_m33_50hz_phys"], dtype=np.float32)
+        np.testing.assert_allclose(m33_nfc, m33_nfd, atol=1e-4)
+        areas_nia = predict_tract_area_cm2(normalize_m33(m33_nfc)[:, :20])
+        self.assertGreater(float(np.min(areas_nia[14:23, 2])), 1.0)
+        self.assertGreater(float(np.median(m33_nfc[14:23, 7])), 0.35)
+        self.assertGreater(float(np.median(areas_nia[14:23, 5])), 0.30)
+
+        # Standalone non-high & high nasalized vowels retain open oral tract + open velum
+        for sym in ("ã", "ẽ", "õ", "ũ", "ɑ̃", "ɛ̃", "ɔ̃", "ə̃", "æ̃", "ɐ̃", "œ̃", "ṵ̃", "ø̃", "ɯ̃", "ɤ̃", "ʌ̃"):
+            r_v, _ = _run_seq([(sym, 40)])
+            m_v = np.asarray(r_v["_m33_50hz_phys"], dtype=np.float32)
+            a_v = predict_tract_area_cm2(normalize_m33(m_v)[:, :20])
+            self.assertGreater(float(np.median(a_v[6:12, 2])), 0.30, f"Oral closure leak on {sym!r}")
+            self.assertGreater(float(np.median(m_v[6:12, 7])), 0.30, f"Velum closure on {sym!r}")
+        for sym in ("ĩ", "ɪ̃", "ỹ"):
+            r_v, _ = _run_seq([(sym, 40)])
+            m_v = np.asarray(r_v["_m33_50hz_phys"], dtype=np.float32)
+            a_v = predict_tract_area_cm2(normalize_m33(m_v)[:, :20])
+            self.assertGreater(float(np.median(a_v[6:12, 2])), 0.08, f"Nasal alveolar closure on {sym!r}")
+            self.assertGreater(float(np.median(m_v[6:12, 7])), 0.30, f"Velum closure on {sym!r}")
+
+        # 2. Bank calibrations: õ vs œ̃, p͈, i̤, bʰ, e̞, ɡʷ, m̥/n̥/ŋ̊
+        bank = load_canonical_m33_poses()
+        p_o = denormalize_m33(lookup_canonical_m33_pose_norm(bank, "õ"))
+        p_oe = denormalize_m33(lookup_canonical_m33_pose_norm(bank, "œ̃"))
+        self.assertGreater(abs(float(p_o[8]) - float(p_oe[8])), 1.0)
+        self.assertGreater(float(p_o[7]), 0.45)
+        self.assertGreater(float(p_oe[7]), 0.45)
+
+        p_f = denormalize_m33(lookup_canonical_m33_pose_norm(bank, "p͈"))
+        p_l = denormalize_m33(lookup_canonical_m33_pose_norm(bank, "p"))
+        self.assertGreater(float(np.max(np.abs(p_f - p_l))), 1.0)
+        self.assertLess(float(p_f[21]), float(p_l[21]))
+        self.assertGreater(float(p_f[24]), float(p_l[24]))
+        self.assertGreater(float(p_f[28]), float(p_l[28]))
+        self.assertGreaterEqual(float(denormalize_m33(lookup_canonical_m33_pose_norm(bank, "i̤"))[30]), 0.45)
+        self.assertGreaterEqual(float(denormalize_m33(lookup_canonical_m33_pose_norm(bank, "bʰ"))[30]), 0.45)
+        self.assertLess(
+            float(denormalize_m33(lookup_canonical_m33_pose_norm(bank, "e̞"))[3]),
+            float(denormalize_m33(lookup_canonical_m33_pose_norm(bank, "e"))[3]),
+        )
+        p_gw = denormalize_m33(lookup_canonical_m33_pose_norm(bank, "ɡʷ"))
+        self.assertGreater(float(p_gw[25]), 0.5)
+        self.assertGreater(float(p_gw[4]), 0.7)
+
+        for sym in ("m̥", "n̥", "ŋ̊"):
+            r_vn, _ = _run_seq([("a", 16), (sym, 24, "normal", False), ("a", 16)])
+            m_vn = np.asarray(r_vn["_m33_50hz_phys"], dtype=np.float32)
+            self.assertGreater(float(np.median(m_vn[9:13, 7])), 0.10, f"Low VO on {sym!r}")
+            self.assertGreater(float(np.median(m_vn[9:13, 30])), 0.25, f"Low ASP_G on {sym!r}")
+
+        # 3. Release modes & unreleased stop sync: tˡ validation/neural/normal, dⁿ cl+nr (neural & physical), p̚/b̚ normal decay
+        for tl_mode in ("neural", "physical"):
+            res_tl, _ = _run_seq([("a", 16), ("tˡ", 12, "closure", False), ("tˡ", 12, "lateral_release", False), ("a", 16)], mode=tl_mode)
+            _, err_tl = validate_tract19_frames(res_tl["tract_frames"], kl.TRACT19_JD2_NAMES, kl.TRACT19_JD2_MIN, kl.TRACT19_JD2_MAX)
+            self.assertIsNone(err_tl)
+            res_tl_norm, _ = _run_seq([("a", 16), ("tˡ", 16, "normal", False), ("a", 16)], mode=tl_mode)
+            t19_tln = np.asarray(res_tl_norm["tract_frames"], dtype=np.float32)
+            m33_tln = np.asarray(res_tl_norm["_m33_50hz_phys"], dtype=np.float32)
+            self.assertLessEqual(float(np.min(m33_tln[8:12, 16])), -0.80)
+            self.assertLessEqual(float(np.min(t19_tln[32:48, 18])), -0.65)
+            self.assertGreaterEqual(float(np.min(t19_tln[:, 17])), 0.0)
+            self.assertIsNone(validate_tract19_frames(t19_tln, kl.TRACT19_JD2_NAMES, kl.TRACT19_JD2_MIN, kl.TRACT19_JD2_MAX)[1])
+
+        res_dn, _ = _run_seq([("a", 16), ("dⁿ", 16, "normal", True), ("a", 16)])
+        self.assertGreater(float(np.max(np.asarray(res_dn["_m33_50hz_phys"], dtype=np.float32)[8:12, 7])), 0.35)
+
+        for dn_mode in ("neural", "physical"):
+            res_dn_cl, _ = _run_seq([("a", 32), ("dⁿ", 16, "closure", True), ("dⁿ", 16, "nasal_release", True), ("a", 32)], mode=dn_mode)
+            t19_dn = np.asarray(res_dn_cl["tract_frames"], dtype=np.float32)
+            m33_dn2 = np.asarray(res_dn_cl["_m33_50hz_phys"], dtype=np.float32)
+            self.assertLessEqual(float(np.max(t19_dn[48:64, 7])), -0.049)
+            self.assertLessEqual(float(np.max(m33_dn2[12:16, 7])), -0.049)
+            self.assertGreaterEqual(float(np.min(t19_dn[64:80, 7])), 0.65)
+            self.assertGreaterEqual(float(np.min(m33_dn2[16:20, 7])), 0.65)
+
+        res_pu, _ = _run_seq([("a", 16), ("p̚", 24, "closure", False)])
+        m_pu = np.asarray(res_pu["_m33_50hz_phys"], dtype=np.float32)
+        self.assertLess(float(m_pu[13, 20]), 50.0)
+        res_du, _ = _run_seq([("a", 16), ("d̚", 24, "closure", True)])
+        m_du = np.asarray(res_du["_m33_50hz_phys"], dtype=np.float32)
+        self.assertLess(float(m_du[13, 20]), 50.0)
+        self.assertLess(float(m_du[13, 25]), 0.05)
+
+        for unrel_s, unrel_v in (("p̚", False), ("b̚", True)):
+            res_un_n, _ = _run_seq([("a", 16), (unrel_s, 24, "normal", unrel_v)])
+            pr_n = np.asarray(res_un_n["_m33_50hz_phys"], dtype=np.float32)[8:14, 20]
+            self.assertLess(float(np.max(pr_n)), 1050.0)
+            self.assertLess(float(pr_n[-1]), 50.0)
+
+        # 4. Feature & validator fixes: ˒ vs ˓, s̺ non-retroflex, illegal diacritics suppressed, r̥ trill preserved
+        idx_rnd = PHON_FEAT_NAMES_32.index("rounded")
+        idx_ret = PHON_FEAT_NAMES_32.index("place_retroflex")
+        self.assertGreater(float(ipa_to_phon_features_32("i˒")[idx_rnd]), 0.5)
+        self.assertLess(float(ipa_to_phon_features_32("o˓")[idx_rnd]), 0.8)
+        self.assertLess(float(ipa_to_phon_features_32("s̺")[idx_ret]), 0.2)
+        self.assertEqual(float(ipa_to_phon_features_32("pˡ")[PHON_FEAT_NAMES_32.index("manner_lateral")]), 0.0)
+        self.assertEqual(float(ipa_to_phon_features_32("p̤")[PHON_FEAT_NAMES_32.index("phonation_breathy")]), 0.0)
+        self.assertEqual(float(ipa_to_phon_features_32("m̚")[PHON_FEAT_NAMES_32.index("is_unreleased")]), 0.0)
+        self.assertEqual(float(ipa_to_phon_features_32("k̪")[PHON_FEAT_NAMES_32.index("place_dental")]), 0.0)
+        self.assertEqual(float(ipa_to_phon_features_32("ʔ̩")[PHON_FEAT_NAMES_32.index("is_syllabic")]), 0.0)
+
+        trill_spans = _parse_neural_trill_spans(
+            {"articulation_spans": [{"ipa": "r̥", "phase": "normal", "start_frame": 4, "end_frame": 20}]},
+            30,
+            200,
+        )
+        self.assertEqual(len(trill_spans), 1)
+        self.assertTrue(_is_voiceless_trill(trill_spans[0][2]))
+
+        # 5. Round 2 parity & edge regressions: t̬͈ mutual exclusion, ă/iʷ̜ exact lookup, e˕ recompose,
+        # closure OOV stops (b̤/pʼ), PoseBank ȵ/ȶ/ȡ & NFD ḛ/ṳ, default_organ_mask NFD/p͆/t͇, custom ȵiã,
+        # w̃/õ VTL clearance, and static-web default-ipa-poses.vfpack lock parity.
+        import gzip
+        import hashlib
+        import json as _json
+        from kf_ipa_synth.phonetics import default_organ_mask, resolve_voicing_counterpart
+        from kf_ipa_synth.pose_bank import PoseBank
+        from kf_ipa_synth.schema import KeyframeSpec
+        from dense_channel import DenseEngineManager
+        from m33_onnx_runtime import (
+            M33_TO_VTL19,
+            has_phonation_diacritics,
+            is_exact_canonical_m33_symbol,
+            load_canonical_m33_poses,
+            needs_m33_recompose_pin,
+        )
+
+        self.assertEqual(resolve_voicing_counterpart("t̬͈"), "t̬͈")
+        self.assertFalse(has_phonation_diacritics("t̬͈"))
+        self.assertFalse(has_phonation_diacritics("p̚"))
+        self.assertEqual(float(ipa_to_phon_features_32("t̬͈")[PHON_FEAT_NAMES_32.index("phonation_creaky")]), 0.0)
+
+        can_path = ENGINE / "model_bundle" / "models" / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json"
+        can_bank = load_canonical_m33_poses(can_path)
+        for short_v in ("a\u0306", "e\u0306", "i\u0306", "o\u0306", "u\u0306"):
+            self.assertTrue(is_exact_canonical_m33_symbol(can_bank, short_v))
+        self.assertTrue(is_exact_canonical_m33_symbol(can_bank, "iʷ̜"))
+        self.assertTrue(needs_m33_recompose_pin("e˕"))
+
+        for oov_cl in ("b̤", "pʼ", "tʼ", "kʼ"):
+            cl_p = lookup_canonical_m33_pose_norm(can_bank, oov_cl, is_closure=True)
+            cl_ar = predict_tract_area_cm2(cl_p[None, :20])[0]
+            self.assertLess(float(np.min(cl_ar)), 0.05, f"Closure leaked on {oov_cl!r}")
+
+        pb = PoseBank(can_path)
+        for sino_sym in ("ȵ", "ȶ", "ȡ"):
+            self.assertGreater(float(np.max(np.abs(pb.raw_lookup_kf26(sino_sym)))), 0.05)
+        self.assertTrue(pb.build_segment_event(KeyframeSpec(ipa="ḛ", duration_ms=100), 0.0, 0)[0].phonation_pinned)
+        self.assertTrue(pb.build_segment_event(KeyframeSpec(ipa="ṳ", duration_ms=100), 0.0, 0)[0].phonation_pinned)
+
+        np.testing.assert_allclose(default_organ_mask("ã"), default_organ_mask("a\u0303"), atol=1e-5)
+        np.testing.assert_allclose(default_organ_mask("ḛ"), default_organ_mask("e\u0330"), atol=1e-5)
+        self.assertGreater(float(np.max(default_organ_mask("p͆"))), 0.1)
+        self.assertGreater(float(np.max(default_organ_mask("t͇"))), 0.1)
+
+        custom_pose_19 = np.asarray(tract_frame, dtype=np.float32).tolist()
+        custom_pose_19[6] = 0.90
+        custom_pose_19[7] = 0.62
+        for cust_mode in ("neural", "physical"):
+            res_cust, _, _ = kl.apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": cust_mode,
+                "pose_source": "custom",
+                "f0_hz": [180.0] * 40,
+                "pressure_pa": [800.0] * 40,
+                "tract_frames": [custom_pose_19] * 40,
+                "glottis_frames": [[0.037, 0.037, 0.013, 1.22, 0.90, 0.0, 0.0, 0.0]] * 40,
+                "articulation_spans": [
+                    {"start_frame": 0, "end_frame": 16, "ipa": "ȵ", "phase": "normal", "voiced": True},
+                    {"start_frame": 16, "end_frame": 28, "ipa": "i", "phase": "normal", "voiced": True},
+                    {"start_frame": 28, "end_frame": 40, "ipa": "ã", "phase": "normal", "voiced": True},
+                ],
+            })
+            a_cust = predict_tract_area_cm2(normalize_m33(np.asarray(res_cust["_m33_50hz_phys"], dtype=np.float32))[:, :20])
+            self.assertGreater(float(np.min(a_cust[7:10, 2])), 0.80)
+            self.assertGreater(float(np.median(np.asarray(res_cust["_m33_50hz_phys"], dtype=np.float32)[7:10, 7])), 0.45)
+
+        vtl_mgr = DenseEngineManager()
+        with vtl_mgr.lease("JD2") as vtl_eng:
+            for nas_s in ("w̃", "õ"):
+                p_nas = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, nas_s))
+                t19_nas = np.clip(p_nas[M33_TO_VTL19], kl.TRACT19_JD2_MIN, kl.TRACT19_JD2_MAX)
+                tb_nas = vtl_eng.prepare_tube(t19_nas)
+                self.assertGreaterEqual(float(min(tb_nas["areas"][:34])), 0.12)
+
+        def _synth_dense_trill(tr_sym: str) -> bytes:
+            nf_tr = 28
+            out_tr = vtl_mgr.synthesize_dense({
+                "speaker": "JD2",
+                "step_hz": 200,
+                "include_geometry": False,
+                "f0_hz": [160.0] * nf_tr,
+                "pressure_pa": [800.0] * nf_tr,
+                "tract_frames": [tract_frame] * nf_tr,
+                "glottis_frames": [[0.037, 0.037, 0.013, 1.22, 0.90, 0.0, 0.0, 0.0]] * nf_tr,
+                "trill_spans": [{"start_s": 0.02, "end_s": 0.12, "ipa": tr_sym}],
+            })
+            self.assertTrue(out_tr.get("ok"), out_tr)
+            return str(out_tr["wav_base64"]).encode("ascii")
+
+        self.assertNotEqual(_synth_dense_trill("r̥"), _synth_dense_trill("r"))
+
+        vf_path = REPO_ROOT / "assets" / "web-synthesis" / "default-ipa-poses.vfpack"
+        lock_path = REPO_ROOT / "assets" / "web-synthesis" / "inputs.lock.json"
+        vf_bytes = vf_path.read_bytes()
+        lock_json = _json.loads(lock_path.read_text(encoding="utf-8"))
+        self.assertEqual(hashlib.sha256(vf_bytes).hexdigest(), lock_json["default-ipa-poses"]["sha256"])
+        vf_map = _json.loads(gzip.decompress(vf_bytes).decode("utf-8"))
+        for k_vf in ("ã", "dⁿ", "tˡ", "e̞", "o̞", "õ", "œ̃", "ɡʷ", "m̥", "n̥", "ŋ̊", "ʃ̺"):
+            phys_k = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, k_vf))
+            t19_k = np.clip(phys_k[M33_TO_VTL19].astype(np.float64), kl.TRACT19_JD2_MIN, kl.TRACT19_JD2_MAX)
+            np.testing.assert_allclose(np.asarray(vf_map[k_vf][0], dtype=np.float64), t19_k, atol=1e-5)
+
+    def test_uvular_fricative_chi_after_nasal_avoids_stop_burst(self) -> None:
+        import keyframe_lite as kl
+        from m33_onnx_runtime import normalize_m33, synthesize_tract2vox_m33_24k_onnx
+        from onnx_inference import load_speaker_profile_embedding, predict_tract_area_cm2
+
+        tract_frame = [float(x) for x in (0.5 * (kl.TRACT19_JD2_MIN + kl.TRACT19_JD2_MAX))]
+        spk_path = ENGINE / "model_bundle" / "speakers" / "default-female.spk.json"
+        spk_emb = load_speaker_profile_embedding(spk_path)
+
+        def _synth(phones_ms):
+            spans = []
+            cur_f = 0
+            f0 = []
+            for ipa, dur_ms, voiced, hz in phones_ms:
+                nf = max(1, int(round(dur_ms * 200 / 1000.0)))
+                spans.append({
+                    "start_frame": cur_f,
+                    "end_frame": cur_f + nf,
+                    "ipa": ipa,
+                    "phase": "normal",
+                    "voiced": voiced,
+                })
+                f0.extend([float(hz)] * nf)
+                cur_f += nf
+            res, _, _ = kl.apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "f0_hz": f0,
+                "pressure_pa": [800.0] * cur_f,
+                "tract_frames": [tract_frame] * cur_f,
+                "glottis_frames": [[0.037, 0.037, 0.013, 1.22, 0.90, 0.0, 0.0, 0.0]] * cur_f,
+                "articulation_spans": spans,
+            })
+            m33_50 = np.asarray(res["_m33_50hz_phys"], dtype=np.float32)
+            f0_50 = np.asarray(res["_m33_50hz_f0"], dtype=np.float32)
+            v_50 = np.asarray(res["_m33_50hz_voiced"], dtype=np.float32)
+            m33_n = normalize_m33(m33_50)
+            areas = predict_tract_area_cm2(m33_n[:, :20])
+            wav, sr = synthesize_tract2vox_m33_24k_onnx(m33_n, f0_50, v_50, spk_emb)
+            return spans, areas, wav, sr
+
+        # unt Qieyun `连海` (`n -> χ`)
+        spans_lh, areas_lh, wav_lh, sr_lh = _synth([
+            ("l", 65, True, 240),
+            ("e", 96, True, 240),
+            ("n", 88, True, 220),
+            ("χ", 111, False, 200),
+            ("ə", 83, True, 210),
+            ("j", 56, True, 240),
+        ])
+        chi_sp = spans_lh[3]
+        fs = int(round(chi_sp["start_frame"] / 4))
+        fe = int(round(chi_sp["end_frame"] / 4))
+        mid_av = areas_lh[fs + 1 : fe - 1, 3]
+        self.assertGreaterEqual(float(np.min(mid_av)), 0.25)
+        self.assertLessEqual(float(np.max(mid_av)), 1.40)
+
+        hop20 = int(sr_lh * 0.02)
+        mid_rms = [float(np.sqrt(np.mean(wav_lh[k * hop20 : (k + 1) * hop20] ** 2) + 1e-12)) for k in range(fs + 1, fe - 1)]
+        self.assertGreaterEqual(min(mid_rms), 0.020)
+        seg_lh = wav_lh[fs * hop20 : fe * hop20]
+        hop5 = int(sr_lh * 0.005)
+        r5_lh = [float(np.sqrt(np.mean(seg_lh[j * hop5 : (j + 1) * hop5] ** 2) + 1e-12)) for j in range(len(seg_lh) // hop5)]
+        self.assertLess(max(r5_lh) / (float(np.median(r5_lh)) + 1e-6), 4.0)
+
+        # Intervocalic [aχa]
+        spans_axa, areas_axa, wav_axa, sr_axa = _synth([
+            ("a", 120, True, 180),
+            ("χ", 120, False, 180),
+            ("a", 120, True, 180),
+        ])
+        fs_a = int(round(spans_axa[1]["start_frame"] / 4))
+        fe_a = int(round(spans_axa[1]["end_frame"] / 4))
+        mid_av_a = areas_axa[fs_a + 1 : fe_a - 1, 3]
+        self.assertGreaterEqual(float(np.min(mid_av_a)), 0.25)
+        self.assertLessEqual(float(np.max(mid_av_a)), 1.40)
+        seg_a = wav_axa[fs_a * int(sr_axa * 0.02) : fe_a * int(sr_axa * 0.02)]
+        h5_a = int(sr_axa * 0.005)
+        r5_a = [float(np.sqrt(np.mean(seg_a[j * h5_a : (j + 1) * h5_a] ** 2) + 1e-12)) for j in range(len(seg_a) // h5_a)]
+        self.assertLess(max(r5_a) / (float(np.median(r5_a)) + 1e-6), 3.5)
+
+    def test_voiced_sibilant_affricates_dz_and_d_alveolopalatal_release(self) -> None:
+        import keyframe_lite as kl
+        from m33_onnx_runtime import normalize_m33, synthesize_tract2vox_m33_24k_onnx
+        from onnx_inference import load_speaker_profile_embedding
+
+        tract_frame = [float(x) for x in (0.5 * (kl.TRACT19_JD2_MIN + kl.TRACT19_JD2_MAX))]
+        spk_path = ENGINE / "model_bundle" / "speakers" / "default-female.spk.json"
+        spk_emb = load_speaker_profile_embedding(spk_path)
+
+        def _synth_affric(phases_ms):
+            spans = []
+            cur_f = 0
+            f0 = []
+            for ipa, dur_ms, phase, voiced, hz in phases_ms:
+                nf = max(1, int(round(dur_ms * 200 / 1000.0)))
+                spans.append({
+                    "start_frame": cur_f,
+                    "end_frame": cur_f + nf,
+                    "ipa": ipa,
+                    "phase": phase,
+                    "voiced": voiced,
+                })
+                f0.extend([float(hz)] * nf)
+                cur_f += nf
+            res, _, _ = kl.apply_annotation_trajectory({
+                "step_hz": 200,
+                "speaker": "JD2",
+                "synth_mode": "neural",
+                "pose_source": "model",
+                "f0_hz": f0,
+                "pressure_pa": [800.0] * cur_f,
+                "tract_frames": [tract_frame] * cur_f,
+                "glottis_frames": [[0.037, 0.037, 0.013, 1.22, 0.90, 0.0, 0.0, 0.0]] * cur_f,
+                "articulation_spans": spans,
+            })
+            m33_50 = np.asarray(res["_m33_50hz_phys"], dtype=np.float32)
+            f0_50 = np.asarray(res["_m33_50hz_f0"], dtype=np.float32)
+            v_50 = np.asarray(res["_m33_50hz_voiced"], dtype=np.float32)
+            wav, sr = synthesize_tract2vox_m33_24k_onnx(normalize_m33(m33_50), f0_50, v_50, spk_emb)
+            return spans, m33_50, wav, sr
+
+        def _hf_ratio(wav: np.ndarray, sr: int, f_start_50: int, f_end_50: int) -> float:
+            hop = int(round(sr * 0.02))
+            seg = wav[f_start_50 * hop : max(f_start_50 + 1, f_end_50) * hop]
+            spec = np.abs(np.fft.rfft(seg)) ** 2
+            freqs = np.fft.rfftfreq(len(seg), 1.0 / sr)
+            tot = float(np.sum(spec) + 1e-12)
+            return float(np.sum(spec[(freqs >= 2500.0) & (freqs <= 10000.0)]) / tot)
+
+        def _peak_frame_hf(wav: np.ndarray, sr: int, f_start_50: int, f_end_50: int) -> float:
+            return max(_hf_ratio(wav, sr, k, k + 1) for k in range(f_start_50, max(f_start_50 + 1, f_end_50)))
+
+        def _frame_rms(wav: np.ndarray, sr: int, f_start_50: int, f_end_50: int) -> float:
+            hop = int(round(sr * 0.02))
+            seg = wav[f_start_50 * hop : max(f_start_50 + 1, f_end_50) * hop]
+            return float(np.sqrt(np.mean(seg ** 2) + 1e-12))
+
+        # Short connected-speech `dʑiɛ` (32ms closure + 20ms release) as in Suzhou `傑`
+        spans_short, m33_short, wav_short, sr_short = _synth_affric([
+            ("sil", 40, "normal", False, 200),
+            ("dʑ", 32, "closure", True, 180),
+            ("dʑ", 20, "release", True, 180),
+            ("iɛ", 140, "normal", True, 180),
+            ("sil", 40, "normal", False, 180),
+        ])
+        rel_s0 = int(spans_short[2]["start_frame"] // 4)
+        rel_s1 = max(rel_s0 + 1, int((spans_short[2]["end_frame"] + 3) // 4))
+        cl_s0 = int(spans_short[1]["start_frame"] // 4)
+        cl_s1 = max(cl_s0 + 1, int(spans_short[1]["end_frame"] // 4))
+        self.assertGreaterEqual(float(np.max(m33_short[rel_s0:rel_s1, M33_INDEX["TS3"]])), 0.35)
+        self.assertGreaterEqual(float(np.max(m33_short[rel_s0:rel_s1, M33_INDEX["PR"]])), 900.0)
+        rel_hf_short = _peak_frame_hf(wav_short, sr_short, rel_s0, rel_s1)
+        cl_hf_short = _hf_ratio(wav_short, sr_short, cl_s0, cl_s1)
+        cl_rms_short = _frame_rms(wav_short, sr_short, cl_s0, cl_s1)
+        rel_rms_short = _frame_rms(wav_short, sr_short, rel_s0, rel_s0 + 1)
+        vw_hf_short = _hf_ratio(wav_short, sr_short, spans_short[3]["start_frame"] // 4 + 1, spans_short[3]["end_frame"] // 4 - 1)
+        self.assertGreaterEqual(rel_hf_short, 0.30)
+        self.assertLess(cl_rms_short, rel_rms_short * 0.65)
+        self.assertGreater(rel_hf_short, cl_hf_short * 2.5)
+        self.assertLess(vw_hf_short, 0.06)
+
+        # Canonical `dʑa`, ligature `ʥa`, alveolar `dza`, and breathy `dʑʱa` (excluded from modal override)
+        for sym, min_ts3, min_hf in (("dʑ", 0.35, 0.35), ("ʥ", 0.35, 0.35), ("ȡʑ", 0.35, 0.35), ("dz", 0.30, 0.25)):
+            spans_c, m33_c, wav_c, sr_c = _synth_affric([
+                ("sil", 40, "normal", False, 180),
+                (sym, 65, "closure", True, 175),
+                (sym, 45, "release", True, 175),
+                ("a", 150, "normal", True, 175),
+                ("sil", 40, "normal", False, 175),
+            ])
+            r0 = int(spans_c[2]["start_frame"] // 4)
+            r1 = max(r0 + 1, int((spans_c[2]["end_frame"] + 3) // 4))
+            self.assertGreaterEqual(float(np.max(m33_c[r0:r1, M33_INDEX["TS3"]])), min_ts3, sym)
+            self.assertGreaterEqual(float(np.max(m33_c[r0:r1, M33_INDEX["PR"]])), 900.0, sym)
+            self.assertGreaterEqual(float(np.min(m33_c[r0:r1, M33_INDEX["RA"]])), 0.25, sym)
+            self.assertLessEqual(float(np.max(m33_c[r0:r1, M33_INDEX["RA"]])), 0.90, sym)
+            self.assertGreaterEqual(_peak_frame_hf(wav_c, sr_c, r0, r1), min_hf, sym)
+
+        spans_bh, m33_bh, _, _ = _synth_affric([
+            ("sil", 40, "normal", False, 180),
+            ("dʑʱ", 65, "closure", True, 175),
+            ("dʑʱ", 45, "release", True, 175),
+            ("a", 140, "normal", True, 175),
+        ])
+        bh_r0 = int(spans_bh[2]["start_frame"] // 4)
+        bh_r1 = max(bh_r0 + 1, int((spans_bh[2]["end_frame"] + 3) // 4))
+        self.assertGreaterEqual(float(np.max(m33_bh[bh_r0:bh_r1, M33_INDEX["ASP_G"]])), 0.30)
+
+    def test_oov_aspirated_stops_with_secondary_diacritics_preserve_aspiration(self) -> None:
+        can_bank = load_canonical_m33_poses(ENGINE / "model_bundle" / "models" / "IPA2Tract-Lite" / "ipa2tract_lite.onnx")
+        p_plain = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "pʰ", is_aspiration=True))
+        for sym in ("pʰʷ", "kʰʷ", "pʲʰ", "t̪ʰ", "ts̪ʰ"):
+            p_asp = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, sym, is_aspiration=True))
+            self.assertGreaterEqual(float(p_asp[M33_INDEX["PR"]]), 1100.0, sym)
+            self.assertLessEqual(float(p_asp[M33_INDEX["RA"]]), -0.02, sym)
+            self.assertGreaterEqual(float(p_asp[M33_INDEX["ASP_G"]]), 0.07, sym)
+            p_cls = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, sym, is_closure=True))
+            self.assertGreaterEqual(float(p_cls[M33_INDEX["PR"]]), 850.0, sym)
+
+        pw = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "pʰʷ", is_aspiration=True))
+        self.assertGreater(float(pw[M33_INDEX["LP"]]), float(p_plain[M33_INDEX["LP"]]) + 0.35)
+        pj = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "pʲʰ", is_aspiration=True))
+        self.assertGreater(float(pj[M33_INDEX["TCX"]]), float(p_plain[M33_INDEX["TCX"]]) + 0.25)
+
+        # Voiced aspirated / murmured `bʰʷ` must stay voiced breathy rather than voiceless aspirated
+        bhw = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "bʰʷ", is_aspiration=True))
+        self.assertGreaterEqual(float(bhw[M33_INDEX["ASP_G"]]), 0.45)
+        self.assertGreater(float(bhw[M33_INDEX["RA"]]), 0.0)
+
+    def test_audit_regressions_recompose_palatal_closure_nonpulmonic_align(self) -> None:
+        import subprocess
+        from m33_onnx_runtime import denormalize_m33, load_canonical_m33_poses, lookup_canonical_m33_pose_norm
+        from kf_ipa_synth.phonetics import apply_diacritics_to_phys27, validate_ipa_diacritics
+
+        can_bank = load_canonical_m33_poses(ENGINE / "model_bundle" / "models" / "IPA2Tract-Lite" / "ipa2tract_lite.onnx")
+
+        # 1. _M33_RECOMPOSE_FROM_VOICED must NOT double-apply supraglottal rounding/centralization on top of voiced seed
+        for voiced_sym, voiceless_sym in (("ɯ̈ᵝ", "ɯ̥̈ᵝ"), ("ɯ̟ᵝ", "ɯ̟̥ᵝ"), ("ɹ̠ꟹ", "ɹ̠̊ꟹ")):
+            p_v = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, voiced_sym))
+            p_vl = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, voiceless_sym))
+            self.assertLess(float(np.max(np.abs(p_v[:20] - p_vl[:20]))), 1e-3, f"Supraglottal drifted on {voiceless_sym}")
+            self.assertLess(float(p_vl[M33_INDEX["RA"]]), 0.0)
+
+        # 2. Crossed-tail palatalization modifier `ᶨ` must NOT collapse to sil_pose and must raise tongue blade/body
+        t_plain = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, "t"))
+        for sym in ("pᶨ", "tᶨ", "kᶨ"):
+            p_pal = denormalize_m33(lookup_canonical_m33_pose_norm(can_bank, sym))
+            self.assertGreater(float(p_pal[M33_INDEX["PR"]]), 100.0, sym)
+            if sym == "tᶨ":
+                self.assertGreater(float(p_pal[M33_INDEX["TCX"]]), float(t_plain[M33_INDEX["TCX"]]))
+        dummy27 = np.zeros(27, dtype=np.float32)
+        dummy27[18] = 800.0
+        p27_pal = apply_diacritics_to_phys27(dummy27, "tᶨ")
+        self.assertGreater(float(p27_pal[8]), 1.5)
+
+        # 3. is_closure=True uses exact closure hit when present (`qʷ`, `tʃ̺`, `tʃ̺ʰ`, `tʃʷ`) and resolves unlisted modified stops (`ɡʷ`, `pʰʷ`) from base closures rather than open poses
+        from m33_onnx_runtime import apply_diacritics_to_phys33, normalize_m33
+
+        for exact_cl in ("qʷ", "tʃ̺", "tʃ̺ʰ", "tʃʷ"):
+            cl_exact = lookup_canonical_m33_pose_norm(can_bank, exact_cl, is_closure=True)
+            self.assertLess(float(np.max(np.abs(cl_exact - can_bank["closure_poses_norm"][exact_cl]))), 1e-5, exact_cl)
+        for closed_sym, base_sym in (("ɡʷ", "ɡ"), ("pʰʷ", "pʰ")):
+            cl_mod = lookup_canonical_m33_pose_norm(can_bank, closed_sym, is_closure=True)
+            cl_base = can_bank["closure_poses_norm"][base_sym]
+            expected_cl = normalize_m33(apply_diacritics_to_phys33(denormalize_m33(cl_base), closed_sym))
+            self.assertLess(float(np.max(np.abs(cl_mod - expected_cl))), 1e-5, closed_sym)
+            if closed_sym in can_bank["poses_norm"]:
+                self.assertGreater(float(np.max(np.abs(cl_mod - can_bank["poses_norm"][closed_sym]))), 1e-2, closed_sym)
+
+        # 4. Bare non-pulmonic consonants emit warning, and fortis+aspirated emits single consolidated error
+        bare_impl = validate_ipa_diacritics("ɓ")
+        self.assertTrue(bare_impl["valid"])
+        self.assertTrue(any("非肺部气流音" in w for w in bare_impl["warnings"]))
+        fortis_asp = validate_ipa_diacritics("t͈ʰ")
+        self.assertFalse(fortis_asp["valid"])
+        self.assertEqual(len(fortis_asp["errors"]), 1)
+
+        # 5. _load_m33_align_vocab() succeeds in a fresh subprocess without pre-populating kf_ipa_synth on sys.path
+        proc = subprocess.run(
+            [
+                sys.executable,
+                "-B",
+                "-c",
+                (
+                    f"import sys; sys.path.insert(0, {str(ENGINE)!r}); "
+                    "import onnx_guided_alignment as oga; "
+                    "vocab, norm_fn = oga._load_m33_align_vocab(); "
+                    "assert vocab and norm_fn('ȶɕ') == norm_fn('tɕ')"
+                ),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr or proc.stdout)
 
 
 if __name__ == "__main__":

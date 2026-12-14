@@ -53,6 +53,7 @@ from m33_voice_morph import (
     M33_SOURCE14_SPECS,
     apply_m33_dual_speaker_morph,
     apply_m33_preset_phonation_morph,
+    compute_audio_energy_gate_50hz,
     compute_m33_gates,
     extract_m33_source14_from_phys,
 )
@@ -110,6 +111,7 @@ class AnalyzedClip:
     voiced_m33: Optional[np.ndarray] = None
     spk_emb_v3: Optional[np.ndarray] = None
     steady_source14_pa: Optional[List[float]] = None
+    energy_gate: Optional[np.ndarray] = None
 
     def to_public_meta(self) -> Dict[str, Any]:
         is_m33 = self.m33_norm is not None and self.m33_phys is not None
@@ -314,7 +316,10 @@ class VoiceMorphBridge:
             m33_norm, m33_phys, f0_hz_m33, voiced_b = run_vox2tract_m33_onnx(wav_16k, device=device)
             spk_emb_v3 = extract_vox2spk_v3_onnx(wav_16k, device=device)
             voiced_f = voiced_b.astype(np.float32)
-            voiced_gate, speech_gate = compute_m33_gates(m33_phys, f0_voiced=voiced_f)
+            energy_gate = compute_audio_energy_gate_50hz(wav_16k, n_frames)
+            voiced_gate, speech_gate = compute_m33_gates(
+                m33_phys, f0_voiced=voiced_f, energy_gate=energy_gate
+            )
             steady = extract_m33_source14_from_phys(
                 m33_phys,
                 f0_hz_m33,
@@ -344,6 +349,7 @@ class VoiceMorphBridge:
                 voiced_m33=voiced_f,
                 spk_emb_v3=spk_emb_v3,
                 steady_source14_pa=steady["source14_phys_pa"],
+                energy_gate=energy_gate,
             )
 
         from kf_ipa_synth.m27_contract import denormalize_m27, normalize_f0_m27
@@ -763,6 +769,7 @@ class VoiceMorphBridge:
                 preset_dict=preset,
                 custom_source14_pa=custom_src14,
                 is_voiceless_override=voiceless_override,
+                energy_gate=clip.energy_gate,
             )
             extra: Dict[str, Any] = {
                 "engine_mode": "m33",
@@ -809,6 +816,8 @@ class VoiceMorphBridge:
                 enable_voicing_gate=gate,
                 enable_f0_coupling=f0,
                 output_f0_range_hz=out_f0_range,
+                energy_gate_a=clip.energy_gate,
+                energy_gate_b=source.energy_gate,
             )
             if "speaker" in result["applied_curves"]:
                 spk_b_mix = source.spk_emb_v3

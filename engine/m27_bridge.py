@@ -147,19 +147,21 @@ def _parse_neural_trill_spans(payload: Dict[str, Any], count: int, step_hz: int)
         if isinstance(item, (list, tuple)) and len(item) == 3:
             pl = resolve_trill_place(str(item[2]))
             if pl and is_finite_number(item[0]) and is_finite_number(item[1]) and float(item[1]) > float(item[0]):
-                spans_out.append((float(item[0]), float(item[1]), pl))
+                spans_out.append((float(item[0]), float(item[1]), str(item[2])))
         elif isinstance(item, dict):
-            pl = resolve_trill_place(item.get("place") or item.get("trill") or item.get("ipa"))
+            raw_tr = item.get("trill") or item.get("ipa") or item.get("place")
+            pl = resolve_trill_place(raw_tr)
             s_t, e_t = item.get("start_s"), item.get("end_s")
             if pl and is_finite_number(s_t) and is_finite_number(e_t) and float(e_t) > float(s_t):
-                spans_out.append((float(s_t), float(e_t), pl))
+                spans_out.append((float(s_t), float(e_t), str(raw_tr)))
     if not spans_out and isinstance(payload.get("articulation_spans"), list):
         for sp in payload["articulation_spans"]:
             if isinstance(sp, dict) and sp.get("phase", "normal") not in ("silence", "closure", "aspiration"):
-                pl = resolve_trill_place(sp.get("trill") or sp.get("ipa"))
+                raw_tr = sp.get("trill") or sp.get("ipa")
+                pl = resolve_trill_place(raw_tr)
                 a_f, b_f = sp.get("start_frame"), sp.get("end_frame")
                 if pl and type(a_f) is int and type(b_f) is int and 0 <= a_f < b_f <= count:
-                    spans_out.append((a_f / float(step_hz), b_f / float(step_hz), pl))
+                    spans_out.append((a_f / float(step_hz), b_f / float(step_hz), str(raw_tr)))
     return spans_out
 
 

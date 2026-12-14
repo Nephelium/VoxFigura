@@ -48,6 +48,7 @@
 5. **通用简谱与音标切分**：
    - 简谱支持通用键盘记号（`1-7`、`0` 休止、`'`/`+` 高八度、`,`/`-` 低八度、`/`/`_` 减时、`.` 附点、`*`/独立 `-` 增时、`(3//5//)` 多音连奏、`p/pp/ppp/f/ff/fff` 及 `(1p23)ff`），序列化优先输出标准时值符号与无竖线连奏括号，从语音导入时量化至 1/4 拍网格（非标准时值最多保留 2 位小数）。
    - IPA 音标切分（`splitPhoneNotation`）仅合并双字符塞擦音对，不将双元音强行合并为单符号；录音构型查表在别名与剥离附加符回退时不泄露 PTB 工厂非默认 `tongue_shape`/`lip_shape` 通道。
+   - **塞擦音等价保护规则**：同调音部位的塞擦音记写变体（含 `dʑ ≡ ȡʑ ≡ ʥ`、`tɕ ≡ ȶɕ ≡ ʨ`、`tʂ ≡ ʈʂ ≡ ꭧ`、`dʐ ≡ ɖʐ ≡ ꭦ`、`pf ≡ p̪f`、`b̪v ≡ bv`、`t̪θ ≡ tθ`、`d̪ð ≡ dð`、`ɡɣ ≡ gɣ`、连字符/去连字符、单侧/双侧附加位标如 `t̪s̪ ≡ t̪s ≡ ts̪`，以及对应带气/紧喉/清浊变体）在特征提取、构型查表、动态模板、参考库匹配、对齐词表与声道合成中保持唯一真源规范化等价（Python 侧 `kf_ipa_synth.phonetics.canonicalize_affricate_ipa`、TS 侧 `src/data/ipa-segments.ts` `canonicalizeAffricateIpa`），同时保留用户标注界面上的原始拼写。
 6. **长曲编曲窗口化合成与钢琴卷帘虚拟化（`src/components/studio/`）**：
    - 长曲人声合成须经 `arranger-audio.ts` 分段重叠窗口（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗，内部接缝采用 80 ms 余弦交叉淡入淡出 `applyRaisedCosineTaper`）与有界窗口级 LRU 缓存（`computeArrangementWindowKey`，上限 48 窗 / 360 s 采样），由 `windowHasVoiceContent` 跳过纯器乐或静音间奏窗，并支持任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染，严禁为单音符微调或短选区试听触发全曲重算。
    - 长曲钢琴卷帘与曲线渲染须经 `piano-roll-window.ts` 滞回横向渲染窗口（`computeHorizontalRenderWindow`）、恒速网格合并（`coalesceGridSections`）与二分切片（`sliceSortedBySampleRange`），禁止全量挂载长曲 DOM。

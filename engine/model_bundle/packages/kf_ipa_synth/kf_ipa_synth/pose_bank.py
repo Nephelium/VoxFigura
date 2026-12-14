@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
+import unicodedata
 
 import numpy as np
 
@@ -32,13 +33,25 @@ from .phonetics import (
     KF26_NAMES,
     SegmentEvent,
     apply_diacritics_to_phys27,
+    canonicalize_ipa_lookup,
     default_organ_mask,
     is_ipa_voiced,
-    resolve_voicing_counterpart,
     strip_ipa_diacritics,
     validate_ipa_diacritics,
 )
 from .schema import KeyframeSpec, M27_PARAM_SPECS, PHONATION_PRESETS_PHYS
+
+_FALLBACK_POSE_ALIASES: Dict[str, str] = {
+    "dʐ": "ɖʐ",
+    "tʂ": "ʈʂ",
+    "tʂʼ": "ʈʂʼ",
+    "pf": "p̪f",
+    "ȵ": "ɲ",
+    "ȶ": "tʲ",
+    "ȡ": "dʲ",
+    "ȶɕ": "tɕ",
+    "ȡʑ": "dʑ",
+}
 
 
 class PoseBank:
@@ -107,8 +120,8 @@ class PoseBank:
             m27_sil[18:27] = np.asarray(PHONATION_PRESETS_PHYS["silence"], dtype=np.float32)
             self.fallback_poses["sil"] = m27_to_kf26(normalize_m27(m27_sil)).astype(np.float32)
 
-    def raw_lookup_kf26(self, ipa_sym: str, is_closure: bool = False) -> np.ndarray:
-        ipa_sym = resolve_voicing_counterpart(ipa_sym)
+    def raw_lookup_kf26(self, ipa_sym: str, is_closure: bool = False, _depth: int = 0) -> np.ndarray:
+        ipa_sym = canonicalize_ipa_lookup(ipa_sym)
         if ipa_sym == "sil":
             return self.poses.get("sil", self.fallback_poses["sil"]).copy()
         if is_closure and ipa_sym in self.closure_poses:
@@ -117,6 +130,12 @@ class PoseBank:
             return self.poses[ipa_sym].copy()
         if ipa_sym in self.fallback_poses:
             return self.fallback_poses[ipa_sym].copy()
+        fb_alias = _FALLBACK_POSE_ALIASES.get(ipa_sym)
+        if fb_alias:
+            if fb_alias in self.fallback_poses:
+                return self.fallback_poses[fb_alias].copy()
+            if _depth < 2 and fb_alias != ipa_sym:
+                return self.raw_lookup_kf26(fb_alias, is_closure=is_closure, _depth=_depth + 1)
 
         base = strip_ipa_diacritics(ipa_sym)
         base_kf26: Optional[np.ndarray] = None
@@ -127,6 +146,13 @@ class PoseBank:
                 base_kf26 = self.poses[base].copy()
             elif base in self.fallback_poses:
                 base_kf26 = self.fallback_poses[base].copy()
+            else:
+                base_fb_alias = _FALLBACK_POSE_ALIASES.get(base)
+                if base_fb_alias:
+                    if base_fb_alias in self.fallback_poses:
+                        base_kf26 = self.fallback_poses[base_fb_alias].copy()
+                    elif _depth < 2 and base_fb_alias != base:
+                        base_kf26 = self.raw_lookup_kf26(base_fb_alias, is_closure=is_closure, _depth=_depth + 1)
         if base_kf26 is not None:
             if base != ipa_sym:
                 phys27 = denormalize_m27(kf26_and_f0_to_m27(base_kf26, np.array(0.0, dtype=np.float32)))
@@ -187,8 +213,9 @@ class PoseBank:
             voiced = not is_sil
         elif phon in ("whisper", "voiceless", "silence"):
             voiced = False
-        has_active_vq_diac = (("\u0324" in kf.ipa) and ("\u0324" not in ignored_d)) or (
-            ("\u0330" in kf.ipa) and ("\u0330" not in ignored_d)
+        ipa_nfd = unicodedata.normalize("NFD", kf.ipa)
+        has_active_vq_diac = (("\u0324" in ipa_nfd) and ("\u0324" not in ignored_d)) or (
+            ("\u0330" in ipa_nfd) and ("\u0330" not in ignored_d)
         )
         phon_pinned = (phon in ("modal", "breathy", "pressed", "creaky", "falsetto", "whisper")) or has_active_vq_diac
         dur_s = max(0.02, float(kf.duration_ms) / 1000.0)
@@ -232,10 +259,10 @@ class PoseBank:
         # Release-mode physical geometry overrides
         if kf.role == "nasal_release":
             phys27[7] = max(float(phys27[7]), 0.75)
-            phys27[6] = min(float(phys27[6]), 0.75)
+            phys27[6] = max(float(phys27[6]), 0.85)
         elif kf.role == "lateral_release":
             phys27[16] = -0.95
-            phys27[15] = min(float(phys27[15]), -0.20)
+            phys27[15] = min(float(phys27[15]), 0.0)
         elif kf.role == "closure" and "ⁿ" in seg.ipa:
             phys27[7] = min(float(phys27[7]), -0.08)
         elif kf.role == "closure" and "ˡ" in seg.ipa:

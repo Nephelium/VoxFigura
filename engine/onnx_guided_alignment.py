@@ -634,7 +634,14 @@ def _split_aligned_english_word(phones: List[Dict[str, Any]]) -> List[List[Dict[
 def _load_m33_align_vocab() -> Optional[Tuple[Tuple[str, ...], Any]]:
     """Load expanded M33 narrow-IPA vocabulary (works in both workspace and portable bundles)."""
     try:
+        from pathlib import Path
+        import sys
         import unicodedata
+
+        kf_pkg_root = str(Path(__file__).resolve().parent / "model_bundle" / "packages" / "kf_ipa_synth")
+        if kf_pkg_root not in sys.path:
+            sys.path.insert(0, kf_pkg_root)
+        from kf_ipa_synth.phonetics import canonicalize_affricate_ipa
         from m33_onnx_runtime import _M33_LOOKUP_ALIASES, load_vox2align_m33_vocab
         from model_registry_runtime import LOCAL_MODEL_MANAGER
 
@@ -645,7 +652,7 @@ def _load_m33_align_vocab() -> Optional[Tuple[Tuple[str, ...], Any]]:
         nfc_to_id = {unicodedata.normalize("NFC", str(s)): i for i, s in enumerate(vocab)}
 
         def _norm_from_json(raw_sym: str) -> Optional[int]:
-            s = (raw_sym or "").strip().replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
+            s = canonicalize_affricate_ipa((raw_sym or "").strip()).replace("͡", "").replace("͜", "").replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", "")
             if not s:
                 return V2_SIL_ID
             hit = sym_to_id.get(s)

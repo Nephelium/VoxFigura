@@ -13,8 +13,8 @@ from pathlib import Path
 
 import numpy as np
 
-# All 21 static articulatory IPA 2020 diacritics (temporal, release & glottal source gestures are handled dynamically).
-ARTICULATORY_MARKS = "̹̜̟̠̼̈̽ʷʲˠˤ̴˞̝̞̘̙̪̺̻̃"
+# All 21 static articulatory IPA 2020 diacritics + dentolabial/alveolar extIPA marks.
+ARTICULATORY_MARKS = "̹̜̟̠̼̈̽ʷʲˠˤ̴˞̝̞̘̙̪̺̻̃\u0346\u0347"
 
 # Canonical affricate aliases stored under narrow symbols in poses.json.
 POSE_ALIASES = {
