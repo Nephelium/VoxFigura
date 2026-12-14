@@ -1003,7 +1003,7 @@ a { color: inherit; }
  * CHAPTER 08: VERMILION DOWNLOAD FINALE + BONE FAQ + FOOTER
  * ========================================================================== */
 .dl-columns {
-  display: grid; grid-template-columns: repeat(3, 1fr); gap: 22px;
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 18px;
 }
 .dl-col {
   padding: 26px 24px; border-top: 2px solid var(--ink);
@@ -1055,6 +1055,12 @@ a { color: inherit; }
   }
   .glottis-canvas { max-width: 560px; margin: 0 auto; }
   .glottis-sliders { max-width: 560px; width: 100%; margin: 0 auto; }
+}
+
+@media (max-width: 1280px) {
+  .dl-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
 }
 
 @media (max-width: 1080px) {
