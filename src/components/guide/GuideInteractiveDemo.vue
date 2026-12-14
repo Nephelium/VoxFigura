@@ -96,8 +96,14 @@ const activeSandhiIdx = ref(0);
 const exploreViewMode = ref<'side' | 'overlay'>('side');
 
 // Interactive Canvas 2D sandbox state for Studio (`stage-cinema`)
-const stageLook = ref<StageLookId>('aurora');
-const stageGridFloor = ref(true);
+const stageLook = ref<StageLookId>(DEFAULT_STAGE_CINEMA.look);
+const stageGridFloor = ref(DEFAULT_STAGE_CINEMA.gridFloor);
+
+function rangeFillStyle(value: number, min: number, max: number): Record<string, string> {
+  const span = max - min;
+  const pct = span > 0 ? Math.max(0, Math.min(100, ((value - min) / span) * 100)) : 0;
+  return { '--fill': `${pct.toFixed(1)}%` };
+}
 const stageCamera = ref<CameraPresetId>('slow-push-in');
 const stageTransition = ref<TransitionPresetId>('whip-pan');
 const stageRhythm = ref<RhythmFxId>('beat-pump');
@@ -615,8 +621,8 @@ const stagePayload = computed(() =>
 );
 
 function formatStageVocalNotice(note: string): string {
-  if (note.includes('重新演一遍') || note.includes('默认女声')) return note;
-  return `${note}；连上本机声学引擎后点右上角「重新演一遍」即可加入默认女声神经歌唱合成。`;
+  if (note.includes('重新演一遍') || note.includes('歌唱合成')) return note;
+  return `${note}；连上本机声学引擎后点右上角「重新演一遍」即可加入本地声道歌唱合成。`;
 }
 
 const stageBeatGrid = computed<StageBeatGrid | null>(() => {
@@ -691,8 +697,8 @@ function drawStageDemoCanvas(): void {
     outroSec: 1.15,
     outroTitle: 'VoxFigura Studio',
     outroSubtitle: p.hasVocal
-      ? '《长恨歌》默认女声演唱 · 声道与字幕同核预览'
-      : '《长恨歌》钢琴伴奏 · 声道与字幕同核预览',
+      ? '《长恨歌》声道歌唱 · 舞台同核预览'
+      : '《长恨歌》原谱伴奏 · 舞台同核预览',
   };
 
   ctx.save();
@@ -803,12 +809,36 @@ function drawStageDemoCanvas(): void {
       ctx.fillStyle = colText;
       ctx.font = '700 22px "JetBrains Mono", monospace';
       ctx.textAlign = 'left';
-      ctx.fillText(
-        `声道实时轮廓 · 音高 ${curFrame?.f0 ?? 0} Hz · 气压 ${curFrame?.prPa ?? 0} Pa`,
-        cx - cardW / 2 + 28,
-        cy - cardH / 2 + 44,
-        Math.max(120, cardW - 270),
-      );
+      if (curFrame?.contours) {
+        const pitchLabel = curFrame.f0 !== null && curFrame.f0 !== undefined ? `${curFrame.f0} Hz` : '无周期基频';
+        ctx.fillText(
+          `声道实时轮廓 · 音高 ${pitchLabel} · 气压 ${curFrame.prPa ?? 0} Pa`,
+          cx - cardW / 2 + 28,
+          cy - cardH / 2 + 44,
+          Math.max(120, cardW - 270),
+        );
+      } else {
+        ctx.fillText(
+          p.hasVocal ? '声道实时轮廓 · 当前模式未返回逐帧轨迹' : '声道实时轮廓 · 尚未合成人声轨迹',
+          cx - cardW / 2 + 28,
+          cy - cardH / 2 + 44,
+          Math.max(120, cardW - 270),
+        );
+        ctx.save();
+        ctx.globalAlpha = 0.72;
+        ctx.fillStyle = colMuted;
+        ctx.font = '500 22px "Noto Sans SC", sans-serif';
+        ctx.textAlign = 'center';
+        ctx.fillText(
+          p.hasVocal
+            ? '人声与伴奏已合成就绪，当前引擎模式未返回逐帧声道轮廓'
+            : '未连接声学引擎 · 连接后点「重新演一遍」生成同步声道轮廓',
+          cx,
+          cy + 16,
+          cardW - 96,
+        );
+        ctx.restore();
+      }
       ctx.globalAlpha = 0.78;
       ctx.fillStyle = colMuted;
       ctx.font = '500 20px "JetBrains Mono", monospace';
@@ -1379,7 +1409,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="demo-svg-panel">
           <div class="demo-scrub-row">
             <span class="mono">
-              {{ activeVoqsClip.label }} · 时间 {{ activeVoqsFrame.t }}s · 音高 {{ activeVoqsFrame.f0 }} Hz · 声带间距 {{ activeVoqsClip.xbCm }} cm · 后裂隙 {{ activeVoqsClip.caCm2 }} cm² · 振动强度 {{ activeVoqsClip.raPct }}%
+              {{ activeVoqsClip.label }} · 时间 {{ activeVoqsFrame.t }}s · 音高 {{ activeVoqsFrame.f0 !== null ? `${activeVoqsFrame.f0} Hz` : '无周期基频' }} · 声带间距 {{ activeVoqsFrame.xbCm ?? activeVoqsClip.xbCm }} cm · 后裂隙 {{ activeVoqsFrame.caCm2 ?? activeVoqsClip.caCm2 }} cm² · 振动强度 {{ activeVoqsFrame.raPct ?? activeVoqsClip.raPct }}%
             </span>
             <input
               v-model.number="activeVoqsFrameIdx"
@@ -1387,6 +1417,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
               min="0"
               :max="Math.max(0, activeVoqsClip.frames.length - 1)"
               step="1"
+              :style="rangeFillStyle(activeVoqsFrameIdx, 0, Math.max(0, activeVoqsClip.frames.length - 1))"
             />
           </div>
           <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg" aria-label="动态声道矢状面轮廓">
@@ -1497,13 +1528,14 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
         <div class="demo-body-grid">
           <div v-if="activeM27Frame" class="demo-svg-panel">
             <div class="demo-scrub-row">
-              <span class="mono">回放时间 {{ activeM27Frame.t }}s · 音高 {{ activeM27Frame.f0 }} Hz</span>
+              <span class="mono">回放时间 {{ activeM27Frame.t }}s · 音高 {{ activeM27Frame.f0 !== null ? `${activeM27Frame.f0} Hz` : '无周期基频' }}</span>
               <input
                 v-model.number="activeM27FrameIdx"
                 type="range"
                 min="0"
                 :max="Math.max(0, m27Payload.frames.length - 1)"
                 step="1"
+                :style="rangeFillStyle(activeM27FrameIdx, 0, Math.max(0, m27Payload.frames.length - 1))"
               />
             </div>
             <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg">
@@ -1631,6 +1663,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                 min="0"
                 :max="Math.max(0, activeContStep.frames.length - 1)"
                 step="1"
+                :style="rangeFillStyle(activeContinuumFrameIdx, 0, Math.max(0, activeContStep.frames.length - 1))"
               />
             </div>
             <svg viewBox="-4.2 -2.6 11.8 10.2" class="demo-tract-svg">
@@ -1879,7 +1912,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
           </span>
           <button type="button" class="btn sm primary" @click="toggleStagePlayback">
             <IconSvg :name="stagePlaying ? 'stop' : 'play'" :size="12" />
-            <span>{{ stagePlaying ? '暂停音画播放' : (stagePayload.hasVocal ? '播放女声演唱与舞台预览' : '播放伴奏与舞台预览') }}</span>
+            <span>{{ stagePlaying ? '暂停音画播放' : (stagePayload.hasVocal ? '播放演唱与舞台预览' : '播放伴奏与舞台预览') }}</span>
           </button>
           <button type="button" class="btn xs" @click="seekStageTime(0.28)">看入场转场</button>
           <button type="button" class="btn xs" @click="seekStageTime(stagePayload.durationSec * 0.5)">看中段运镜</button>
@@ -1903,6 +1936,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                 min="0"
                 :max="stagePayload.durationSec"
                 step="0.02"
+                :style="rangeFillStyle(stageTimeSec, 0, stagePayload.durationSec)"
                 @input="seekStageTime(Number(($event.target as HTMLInputElement).value))"
               />
             </div>

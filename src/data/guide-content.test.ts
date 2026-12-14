@@ -6,6 +6,8 @@ import { analyzeLyrics, applyMandarinReadingOverrides, midiHz, readingStandard }
 import { parseScoreToEvents } from '@/components/studio/arranger-notation-sync';
 import { compileArrangement } from '@/components/studio/arranger-compile';
 import { everlastingRegretExample } from '@/components/studio/arranger-examples';
+import { buildQuickIpaGroups, type QuickIpaCatalog } from '@/components/research/quick-ipa';
+import { compileRuleSentenceSync } from '@/components/research/rule-sentence-compiler';
 import {
   ALL_GUIDE_MODULES,
   GUIDE_OVERVIEW_GOALS,
@@ -307,7 +309,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
   });
 
   it('computes real production-pipeline manual charts and dialect sandhi cases without synthetic shortcuts', () => {
-    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v9');
+    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v10');
 
     const phys = computeMainSynthesisPhysicsData();
     expect(phys.msSteps.length).toBeGreaterThanOrEqual(45);
@@ -378,8 +380,8 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(publicOnlySerialized).not.toMatch(/知乎|刘看山|kanshan|zhida[-_]|\bzhihu\b/i);
   });
 
-  it('uses Tract2Vox-Lite neural prewarms and bumped demo cache schema v9', () => {
-    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v9');
+  it('uses Tract2Vox-Lite neural prewarms and bumped demo cache schema v10', () => {
+    expect(DEMO_CACHE_SCHEMA_VERSION).toBe('v10');
 
     const rootDir = resolve(__dirname, '../..');
     const prewarmSamples = ALL_GUIDE_MODULES.flatMap((mod) =>
@@ -418,6 +420,74 @@ describe('Modular Guide & Technical Report Integrity', () => {
         readFileSync(resolve(rootDir, 'public/prewarm', humanFile), 'utf8'),
       ) as { source_badge?: string };
       expect(payload.source_badge).toContain('Vox2Tract-Lite');
+    }
+  });
+
+  it('builds tone and prosody symbol groups from ipa-plus-catalog.json', () => {
+    const rootDir = resolve(__dirname, '../..');
+    const catalog = JSON.parse(
+      readFileSync(resolve(rootDir, 'public/data/ipa-plus-catalog.json'), 'utf8'),
+    ) as QuickIpaCatalog;
+    const groups = buildQuickIpaGroups(catalog);
+
+    const toneItems = groups.filter((g) => g.category === 'tone').flatMap((g) => g.items);
+    const toneSymbols = new Set(toneItems.map((it) => it.symbol));
+    const toneDisplays = new Set(toneItems.map((it) => it.display ?? it.symbol));
+    expect(toneSymbols).toContain('˥');
+    expect(toneSymbols).toContain('⁵');
+    expect(toneSymbols).toContain('ꜜ');
+    expect(toneDisplays).toContain('◌́');
+
+    const prosodyItems = groups.filter((g) => g.category === 'prosody').flatMap((g) => g.items);
+    const prosodySymbols = new Set(prosodyItems.map((it) => it.symbol));
+    expect(prosodySymbols).toContain('ˈ');
+    expect(prosodySymbols).toContain('ː');
+    expect(prosodySymbols).toContain('‿');
+    expect(prosodySymbols).toContain('(.)');
+    expect(prosodySymbols).toContain('(0.5s)');
+  });
+
+  it('compiles main VoQS demo phrases with natural durations and VoQS phonation anchors', () => {
+    const emptyLex = new Map<string, string[]>();
+    const opts = {
+      activeZhStd: 'Standard Chinese (Beijing)' as const,
+      personalByLang: {
+        zh: emptyLex,
+        en: emptyLex,
+        ja: emptyLex,
+        ko: emptyLex,
+        yue: emptyLex,
+        ltc: emptyLex,
+        ipa: emptyLex,
+      },
+      cmuLexicon: emptyLex,
+      speaker: 'JD2',
+      rateScale: 1,
+      fRef: 165,
+      poseSetId: 'model',
+      clipId: 'voqs_test_clip',
+    };
+
+    const cases = [
+      { notation: '[ma˥˥]', expectedRegime: null },
+      { notation: '{3V̤ [ma˧˥] 3V̤}', expectedRegime: 'breathy' as const },
+      { notation: '{3V͈ [ma˥˩] 3V͈}', expectedRegime: 'pressed' as const },
+      { notation: '{3W [ma˥˥] 3W}', expectedRegime: 'whisper' as const },
+    ];
+
+    for (const c of cases) {
+      const compiled = compileRuleSentenceSync(c.notation, opts);
+      expect(compiled).not.toBeNull();
+      expect(compiled!.syllableOrder).toHaveLength(1);
+      expect(compiled!.totalSmp).toBeGreaterThan(0);
+      expect(compiled!.totalSmp).toBeLessThanOrEqual(msToSamples(600));
+      const syl = compiled!.syllables[compiled!.syllableOrder[0]];
+      expect(syl.segments.map((s) => s.ipa)).toEqual(['m', 'a']);
+      if (c.expectedRegime) {
+        expect(compiled!.voqsAnchors.some((a) => a.regime === c.expectedRegime)).toBe(true);
+      } else {
+        expect(compiled!.voqsAnchors).toHaveLength(0);
+      }
     }
   });
 });

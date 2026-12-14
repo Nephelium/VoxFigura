@@ -10,18 +10,14 @@
 import {
   SAMPLE_RATE_HZ,
   evalQtaSegmentAt,
-  msToSamples,
   samplesToMs,
   type Clip,
-  type Syllable,
 } from '@vocalcut/core';
 import { buildAnnotationSynthesis } from '@/components/research/annotation-audio';
 import { stopPhaseBoundaries } from '@/components/research/annotation-edit';
-import { buildSegmentsForSyllable, estimateSyllableNaturalDurationMs } from '@/components/research/research-utils';
+import { compileRuleSentenceSync } from '@/components/research/rule-sentence-compiler';
 import { bellSuperimposedRow, type RecordingKeyframe, type RecordingParameter } from '@/data/ipa-recording-edits';
-import { buildSyllableQtaTargets } from '@/data/ipa-segments';
 import { resolvePtbIpaPose } from '@/data/ptb-ipa-presets';
-import { connectedRuleDurationScale, speechPhoneDurations, speechStopTiming } from '@/data/speech-timing';
 import { createInitialProject, defaultTractParams, tractRecordToArray19 } from '@/stores/workbench';
 
 export interface MainSynthesisPhysicsSeries {
@@ -46,70 +42,59 @@ const JD2_FACTORY_CALIBRATED_19: Record<'pʰ' | 'a' | 's' | 'n', readonly number
   n: [0.2273, -4.6458, 0, -3.2692, 0.0718, 0.9937, 0.8, 0.5, 1.6893, -2.4763, 4.7519398, -0.2297915, 4.6010994, 0.0014736, -1.8289209, -2.4763, 0.2064, 0.0384, 0],
 };
 
-function resolveCalibratedJd2(symbol: 'pʰ' | 'a' | 's' | 'n'): number[] {
+function resolveCalibratedJd2(symbol: string): number[] | null {
   const resolved = resolvePtbIpaPose(symbol, 'JD2');
-  return resolved.isFallback ? [...JD2_FACTORY_CALIBRATED_19[symbol]] : [...resolved.params19];
+  if (!resolved.isFallback) return [...resolved.params19];
+  if (symbol in JD2_FACTORY_CALIBRATED_19) {
+    return [...JD2_FACTORY_CALIBRATED_19[symbol as keyof typeof JD2_FACTORY_CALIBRATED_19]];
+  }
+  return null;
 }
 
 /**
  * Compile a real aspirated bilabial stop + low vowel (high-level tone) syllable `[pʰa˥˥]`
- * through the exact production rule pipeline (`speechPhoneDurations`, `connectedRuleDurationScale`,
- * `buildSegmentsForSyllable`, `speechStopTiming`, `buildSyllableQtaTargets`,
- * `buildAnnotationSynthesis`, and `stopPhaseBoundaries`) at 200 Hz (5 ms).
+ * through the exact production rule compiler (`compileRuleSentenceSync`), `buildAnnotationSynthesis`,
+ * and `stopPhaseBoundaries` at 200 Hz (5 ms).
  */
 export function computeMainSynthesisPhysicsData(): MainSynthesisPhysicsSeries {
   const project = createInitialProject();
   const voiceId = project.voice_order[0];
   const refHz = project.voices[voiceId]?.f0_ref_hz ?? 165;
-  const posePh = resolveCalibratedJd2('pʰ');
-  const poseA = resolveCalibratedJd2('a');
   const neutralTract = tractRecordToArray19(defaultTractParams());
 
-  const phonemes = ['pʰ', 'a'];
-  const phoneMs = speechPhoneDurations(phonemes);
-  const totalMs = estimateSyllableNaturalDurationMs(phonemes, connectedRuleDurationScale(phonemes, 1.0, 'zh'), 1.0, phoneMs);
-  const totalSmp = msToSamples(totalMs);
-
-  const segments = buildSegmentsForSyllable('guide_syl_pha', phonemes, 0, totalSmp, 'JD2', undefined, {
-    speechPhoneMs: phoneMs,
+  const emptyLexicon = new Map<string, string[]>();
+  const compiled = compileRuleSentenceSync('[pʰa˥˥]', {
+    activeZhStd: 'UntPhesoca宽',
+    personalByLang: {
+      zh: emptyLexicon,
+      en: emptyLexicon,
+      ja: emptyLexicon,
+      ko: emptyLexicon,
+      yue: emptyLexicon,
+      ltc: emptyLexicon,
+      ipa: emptyLexicon,
+    },
+    speaker: 'JD2',
+    rateScale: 1,
+    fRef: refHz,
+    poseSetId: 'default',
+    clipId: 'guide_clip_pha',
   });
-  segments[0].params = [...posePh];
-  segments[1].params = [...poseA];
+  if (!compiled || compiled.syllableOrder.length === 0) {
+    throw new Error('无法通过主合成规则编译器生成 [pʰa˥˥]');
+  }
 
-  const stopSeg = segments[0];
-  const stopDurMs = Math.max(12, samplesToMs(stopSeg.end_smp - stopSeg.start_smp));
-  stopSeg.stop_timing = speechStopTiming('pʰ', stopDurMs);
+  const syllable = compiled.syllables[compiled.syllableOrder[0]];
+  for (const seg of syllable.segments) {
+    const calibrated = resolveCalibratedJd2(seg.ipa);
+    if (calibrated) seg.params = calibrated;
+  }
+
+  const stopSeg = syllable.segments[0];
   const onsetEndSmp = stopSeg.end_smp;
   const onsetEndMs = Math.round(samplesToMs(onsetEndSmp));
-
-  const targets = buildSyllableQtaTargets('guide_syl_pha', 0, totalSmp, {
-    effectiveTone: '55',
-    fRefHz: refHz,
-    voiced: true,
-  });
-
-  const syllable: Syllable = {
-    id: 'guide_syl_pha',
-    text: '趴',
-    ipa: phonemes,
-    start_smp: 0,
-    end_smp: totalSmp,
-    nucleus_index: 1,
-    anchor: { policy: 'nucleus_on_beat', lead_ms: 70, bias_ms: 0 },
-    segments,
-    targets,
-    overrides: {
-      poses: [],
-      f0_resid: [],
-      pressure: [
-        { u: 0, pressure_pa: 640 },
-        { u: 0.35, pressure_pa: 840 },
-        { u: 0.85, pressure_pa: 760 },
-        { u: 1, pressure_pa: 500 },
-      ],
-      glottis: [{ u0: 0, u1: 1, preset: 'modal', blend: 1 }],
-    },
-  };
+  const totalSmp = compiled.totalSmp;
+  const totalMs = Math.round(samplesToMs(totalSmp));
 
   const clip: Clip = {
     id: 'guide_clip_pha',
@@ -117,20 +102,22 @@ export function computeMainSynthesisPhysicsData(): MainSynthesisPhysicsSeries {
     voice_id: voiceId,
     start_smp: 0,
     end_smp: totalSmp,
-    syllable_order: [syllable.id],
-    syllables: { [syllable.id]: syllable },
+    syllable_order: compiled.syllableOrder,
+    syllables: compiled.syllables,
   };
 
   const stopBounds = stopPhaseBoundaries(stopSeg);
-  const closureEndMs = stopBounds ? Math.round(samplesToMs(stopBounds.releaseStart)) : Math.round(stopSeg.stop_timing.closure_ms);
+  const closureEndMs = stopBounds
+    ? Math.round(samplesToMs(stopBounds.releaseStart))
+    : Math.round(stopSeg.stop_timing?.closure_ms ?? 0);
   const releaseEndMs = stopBounds
     ? Math.round(samplesToMs(stopBounds.releaseEnd))
-    : Math.round(stopSeg.stop_timing.closure_ms + stopSeg.stop_timing.release_ms);
+    : Math.round((stopSeg.stop_timing?.closure_ms ?? 0) + (stopSeg.stop_timing?.release_ms ?? 0));
 
   const built = buildAnnotationSynthesis(
     project,
     clip,
-    [],
+    compiled.voqsAnchors,
     0,
     totalSmp,
     {
@@ -140,6 +127,10 @@ export function computeMainSynthesisPhysicsData(): MainSynthesisPhysicsSeries {
       lipWidth: 1,
       larynxHeight: 0,
     },
+    undefined,
+    'model',
+    undefined,
+    'neural',
   );
 
   if (!built.ok) {
@@ -283,9 +274,9 @@ export function computeCoarticulationBellFromFrames(
  * async fetch of `public/prewarm/suan_mandarin.json` resolves (or in headless tests).
  */
 export function computeCoarticulationBellBaseline(): CoarticulationBellSeries {
-  const poseS = resolveCalibratedJd2('s');
-  const poseA = resolveCalibratedJd2('a');
-  const poseN = resolveCalibratedJd2('n');
+  const poseS = resolveCalibratedJd2('s') ?? [...JD2_FACTORY_CALIBRATED_19.s];
+  const poseA = resolveCalibratedJd2('a') ?? [...JD2_FACTORY_CALIBRATED_19.a];
+  const poseN = resolveCalibratedJd2('n') ?? [...JD2_FACTORY_CALIBRATED_19.n];
   const count = 41; // 0..800 ms at 20 ms (50 Hz)
   const frames: Array<{ t_s: number; params: number[] }> = [];
 

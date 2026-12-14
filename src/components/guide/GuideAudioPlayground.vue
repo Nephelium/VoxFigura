@@ -383,6 +383,7 @@ onBeforeUnmount(() => {
             max="1"
             step="0.01"
             :value="progress"
+            :style="{ '--fill': `${Math.round(progress * 100)}%` }"
             aria-label="发音进度"
             @input="onScrub"
           />
