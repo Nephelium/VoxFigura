@@ -279,12 +279,20 @@ def check_exports(address: str, ffmpeg: Path, audio: bytes) -> None:
                                      "image2pipe", "pipe:1"])
     for fmt, signature in (("gif", b"GIF"), ("mp4", b"ftyp")):
         card_job = json.loads(get_http(address, f"/api/explore/card-job?format={fmt}&fps=15", b"", status=201))
+        finished = False
         try:
             get_http(address, f"/api/explore/card-job/{card_job['id']}/frames", frame * 3)
             card_out = get_http(address, f"/api/explore/card-job/{card_job['id']}/finish", b"")
+            finished = True
             require(signature in card_out[:24], f"Invalid card {fmt} export")
         finally:
-            get_http(address, f"/api/explore/card-job/{card_job['id']}", method="DELETE")
+            if not finished:
+                try:
+                    get_http(address, f"/api/explore/card-job/{card_job['id']}", method="DELETE")
+                except Exception:
+                    pass
+    cancelled_card_job = json.loads(get_http(address, "/api/explore/card-job?format=gif&fps=15", b"", status=201))
+    get_http(address, f"/api/explore/card-job/{cancelled_card_job['id']}", method="DELETE")
     job = json.loads(get_http(address, "/api/studio/movie?fps=30", b"", status=201))
     try:
         require(job["encoder"] == "libx264", "Movie did not select CPU H.264")
