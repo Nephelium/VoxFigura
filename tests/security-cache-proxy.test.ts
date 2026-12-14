@@ -1130,4 +1130,37 @@ describe('Phase 3 hardening: explore-fetch IPv6/MIME/HTML/413, repo-knowledge al
       ),
     ).rejects.toThrow(/redirect/i);
   });
+
+  it('reads TENSORTRACT_API_URL dynamically on /api/health and engine proxy requests after import', async () => {
+    const mockEngine = http.createServer((req, res) => {
+      res.writeHead(200, { 'Content-Type': 'application/json' });
+      res.end(JSON.stringify({ ok: true, proxied_path: req.url }));
+    });
+    activeServers.push(mockEngine);
+    await new Promise<void>((r) => mockEngine.listen(0, '127.0.0.1', r));
+    const engineAddr = mockEngine.address();
+    if (!engineAddr || typeof engineAddr === 'string') throw new Error('Bad engine address');
+
+    const { port } = await startTestServer();
+    const prevEngineUrl = process.env.TENSORTRACT_API_URL;
+    try {
+      process.env.TENSORTRACT_API_URL = `http://127.0.0.1:${engineAddr.port}/`;
+      const health = await rawRequest(port, {
+        path: '/api/health',
+        headers: { Host: `127.0.0.1:${port}` },
+      });
+      expect(health.status).toBe(200);
+      expect(health.json.engine_url).toBe(`http://127.0.0.1:${engineAddr.port}`);
+
+      const forwarded = await rawRequest(port, {
+        path: '/api/models/local',
+        headers: { Host: `127.0.0.1:${port}` },
+      });
+      expect(forwarded.status).toBe(200);
+      expect(forwarded.json).toEqual({ ok: true, proxied_path: '/models/local' });
+    } finally {
+      if (prevEngineUrl === undefined) delete process.env.TENSORTRACT_API_URL;
+      else process.env.TENSORTRACT_API_URL = prevEngineUrl;
+    }
+  });
 });

@@ -20,7 +20,10 @@ import {
 
 const REPO_ROOT = fileURLToPath(new URL('../', import.meta.url));
 const DEV_ENGINE_TOKEN_PATH = join(REPO_ROOT, '.cache', 'local-engine.token');
-const ENGINE_BASE_URL = (process.env.TENSORTRACT_API_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
+
+function getEngineBaseUrl() {
+  return (process.env.TENSORTRACT_API_URL || 'http://127.0.0.1:8765').replace(/\/+$/, '');
+}
 const MAX_BODY_BYTES = 64 * 1024 * 1024;
 const MAX_MOUNT_BINARY_BYTES = 256 * 1024 * 1024;
 const MAX_AI_CHAT_BYTES = 20 * 1024 * 1024;
@@ -798,7 +801,8 @@ async function handleEngineProxy(req, res, urlObj) {
     cancel.abort(new Error('Upstream engine timeout'));
   }, timeoutMs);
   const targetPath = urlObj.pathname.replace(/^\/api/, '') + urlObj.search;
-  const targetUrl = `${ENGINE_BASE_URL}${targetPath}`;
+  const engineBaseUrl = getEngineBaseUrl();
+  const targetUrl = `${engineBaseUrl}${targetPath}`;
   const maxBodyBytes = urlObj.pathname === '/api/models/local/mount-binary' ? MAX_MOUNT_BINARY_BYTES : MAX_BODY_BYTES;
   try {
     const body = req.method === 'GET' || req.method === 'HEAD' ? undefined : await readBody(req, maxBodyBytes);
@@ -854,7 +858,7 @@ async function handleEngineProxy(req, res, urlObj) {
     return sendJson(res, 503, {
       ok: false,
       code: 'ENGINE_OFFLINE',
-      hint: `本地 Python VTL/M27 引擎 (${ENGINE_BASE_URL}) 未启动: ${err instanceof Error ? err.message : 'unreachable'}`,
+      hint: `本地 Python VTL/M27 引擎 (${engineBaseUrl}) 未启动: ${err instanceof Error ? err.message : 'unreachable'}`,
     });
   } finally {
     if (timeout) clearTimeout(timeout);
@@ -1212,7 +1216,7 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
         });
       }
       if (serveStatic && !path.startsWith('/api/')) return await serveStatic(req, res, url);
-      if (path === '/api/health') return sendJson(res, 200, { ok: true, service: 'vocalcut-node-proxy', engine_url: ENGINE_BASE_URL });
+      if (path === '/api/health') return sendJson(res, 200, { ok: true, service: 'vocalcut-node-proxy', engine_url: getEngineBaseUrl() });
       if (req.method === 'GET' && path === '/api/app/update-check') return await handleUpdateCheck(req, res, url);
       if (req.method === 'GET' && path === '/api/app/announcements') return await handleAnnouncementsCheck(req, res);
       if (path.startsWith('/api/portable/cache') && await handlePortableCacheRequest(req, res, url)) return;
