@@ -124,7 +124,7 @@ import {
 import { downloadTextFile } from './research-utils';
 import { exportDialectDictionary, parseDialectDictionary } from './dialect-dictionary-io';
 
-interface DictionarySource {
+export interface DictionarySource {
   id: string;
   name: string;
   kind: 'personal' | 'dialect' | 'preset' | 'mcpdict' | BuiltinDictionary['kind'];
@@ -157,7 +157,6 @@ const initialSource = () => {
   try {
     const raw = localStorage.getItem(selectedKey) ?? localStorage.getItem('vocalcut.dialect.active');
     if (!raw) return null;
-    if (raw === 'yue') return BUILTIN_FULL_CANTONESE_ID;
     return resolveLegacyDictionaryId(raw) ?? raw;
   } catch {
     return null;
@@ -213,15 +212,25 @@ function storedDialectProfile(id: string): SavedDialect | undefined {
   };
 }
 
+export function buildDialectGroupSources(
+  saved: readonly SavedDialect[],
+  hasLegacyDraft: boolean,
+): DictionarySource[] {
+  return [
+    ...saved.map(pack => ({ id: pack.id, name: pack.name, kind: 'dialect' as const })),
+    { id: 'yue', name: DIALECT_PACKS.yue.name, kind: 'preset' as const, keywords: '粤语 广州话 测试示例 自建方言 示例' },
+    ...(hasLegacyDraft ? [{ id: 'new', name: '旧版方言草稿', kind: 'preset' as const }] : []),
+  ];
+}
+
 export function usePronunciationDictionaries() {
   const store = useWorkbenchStore();
   const isStaticWeb = isStaticWebMode();
   const libraryQuery = ref('');
 
-  const allDialectGroupSources = computed<DictionarySource[]>(() => [
-    ...savedDialects.value.map(pack => ({ id: pack.id, name: pack.name, kind: 'dialect' as const })),
-    ...(readDialectDraft('new').tones?.length ? [{ id: 'new', name: '旧版方言草稿', kind: 'preset' as const }] : []),
-  ]);
+  const allDialectGroupSources = computed<DictionarySource[]>(() =>
+    buildDialectGroupSources(savedDialects.value, Boolean(readDialectDraft('new').tones?.length)),
+  );
 
   const historicalSourcesAll = computed<DictionarySource[]>(() =>
     HISTORICAL_CHINESE_SCHEMES.map((scheme): DictionarySource => ({

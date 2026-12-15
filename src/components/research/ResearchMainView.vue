@@ -6155,6 +6155,30 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
     const alignmentTextForTarget = isMixerTarget
       ? (g2pText.value.trim() || clip.source?.lyrics?.trim() || undefined)
       : undefined;
+    const resolvedM27Rows = synthesis?.m27RowsPa
+      ?? store.synthesisInfo(buffer)?.m27RowsPa
+      ?? (preserveRecording ? source?.rows : undefined);
+    const activeSchemeName = (() => {
+      if (selectedDictionary.value?.name) return selectedDictionary.value.name.trim();
+      if (selectedGlobalSiniticDictId.value) {
+        return (findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? '').trim();
+      }
+      const lang = clip.source?.lang;
+      if (lang === 'en') return '英语朗读';
+      if (lang === 'ja') return '日语朗读';
+      if (lang === 'ipa') return '国际音标';
+      const zhName = routedLanguageDictionaryName('zh');
+      return zhName ? zhName.replace(/\s*[（(].*[）)]$/, '').trim() : '普通话';
+    })();
+    const speechMeta = target === 'studio'
+      ? {
+        title: activeSchemeName.slice(0, 10) || undefined,
+        subtitle: activeSchemeName ? `${activeSchemeName} · 朗读声形` : undefined,
+        equalDurationMs: equalSyllableDuration.value.enabled ? effectiveEqualSyllableTargetMs.value : undefined,
+        consonantFloorPct: speechConsonantFloor.value.mode === 'min_ratio' ? speechConsonantFloor.value.minRatioPct : undefined,
+        consonantFloorMs: speechConsonantFloor.value.mode === 'min_ms' ? speechConsonantFloor.value.minMs : undefined,
+      }
+      : undefined;
     sendWorkspaceAudio(target, {
       file: audioBufferFile(buffer, label),
       label,
@@ -6162,13 +6186,14 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       frames,
       textGrid: textGridForTarget,
       alignmentText: alignmentTextForTarget,
-      m27RowsPa: synthesis?.m27RowsPa ?? (preserveRecording ? source?.rows : undefined),
+      m27RowsPa: resolvedM27Rows,
       m33Rows: !synthesis && preserveRecording ? source?.m33Rows : undefined,
       m33F0: !synthesis && preserveRecording ? source?.m33F0 : undefined,
       m33Voiced: !synthesis && preserveRecording ? source?.m33Voiced : undefined,
       sourceKind: chosenSynthesis ? 'ipa-synth' : 'audio-reconstruct',
       stageOrigin: target === 'studio' ? source?.origin : undefined,
       stageAudioTrack: target === 'studio' ? source?.target : undefined,
+      speechMeta,
     });
   } catch (error) {
     store.pushToast(error instanceof Error ? error.message : '无法发送标注音频', 'warning');

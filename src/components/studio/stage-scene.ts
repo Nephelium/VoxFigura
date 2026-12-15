@@ -12,6 +12,7 @@ import { duetScenes } from './legacy-duet';
 import { drawDuetScene, prepareDuetScene } from './duet-scene';
 import { drawStageCaption, stageLyricTokens, type StageCaptionBounds } from './stage-caption';
 import { stageClipAnatomy, stagePhraseId } from './stage-tract-renderer';
+import { visualSynthesisMotion } from './stage-audio';
 import { parseKeyframeEasing, resolveEasing } from './stage-motion';
 import { readStageBeatGrid } from './stage-beat-sync';
 import {
@@ -27,6 +28,7 @@ import {
   renderWithCanvasTransition,
 } from './stage-transitions';
 import { drawFiguraOverview, drawFiguraPianoRoll, drawFiguraTitle, figuraKeyColumnWidth, figuraRollNotes, figuraTitleFor, FIGURA_2D_VIEWBOX, FIGURA_NOSE_X, type FiguraRollNote } from './stage-figura';
+import { drawFiguraSpeechStage, resolveFiguraStageMode } from './stage-figura-speech';
 
 const figuraNotesCache = new WeakMap<object, FiguraRollNote[]>();
 function cachedFiguraNotes(phrase: VcProject['clips'][string] | undefined): FiguraRollNote[] {
@@ -147,6 +149,7 @@ function ensureStageFontsReady(): Promise<unknown> | void {
   return Promise.all([
     document.fonts.load('700 40px "VC Noto Serif SC"', '声形').catch(() => []),
     document.fonts.load('900 40px "VC Noto Serif SC"', '声形').catch(() => []),
+    document.fonts.load('700 20px "VC Noto Sans SC"', '声形').catch(() => []),
     document.fonts.load('400 24px "VC Chao Tone"', '˥˧').catch(() => []),
   ]).then(() => document.fonts.ready).then(() => { fontsReadyResolved = true; });
 }
@@ -433,13 +436,27 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   const bgTransform = bg?.keys?.transform?.[0];
   const bgOpacity = bgTransform?.opacity ?? 1;
   const bgScale = bgTransform?.scale ?? 1;
+  const activeFiguraSource = v1Clips[0] ?? (sub?.visible ? playing('v3')[0] : undefined);
+  const activeFiguraPhraseId = activeFiguraSource ? stagePhraseId(activeFiguraSource, clips, clipId) : undefined;
+  const activeFiguraPhrase = activeFiguraPhraseId ? project.clips[activeFiguraPhraseId] : undefined;
+  const activeFiguraNotes = activeFiguraSource ? cachedFiguraNotes(activeFiguraPhrase) : [];
+  const figuraMode = options.overlay
+    ? 'none'
+    : resolveFiguraStageMode(cinema, activeFiguraPhrase, Boolean(v0VideoUrl), activeFiguraNotes.length);
+
   if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Clip)) {
     drawStageLookBackdrop(ctx, w, h, cinema, v0VideoUrl ? 1 : bgOpacity, v0VideoUrl ? 1 : bgScale, tSec);
     if (cinema.look === 'figura' && !v0VideoUrl) {
       const fallbackClip = v1Clips[0]
         ?? playing('v3')[0]
         ?? clips.find(c => c.track === 'v1' || c.track === 'v3' || c.track === 'a1' || c.track === 'a2');
-      drawFiguraTitle(ctx, w, h, figuraTitleFor(project, cinema.lookTitle, fallbackClip?.label ?? ''));
+      const speechMeta = activeFiguraSource?.speechMeta ?? fallbackClip?.speechMeta;
+      const resolvedTitle = figuraTitleFor(project, cinema.lookTitle, speechMeta?.title || fallbackClip?.label || '');
+      drawFiguraTitle(ctx, w, h, resolvedTitle, {
+        seal: cinema.lookSeal || speechMeta?.seal || '',
+        category: speechMeta?.category || '',
+        speechLayout: figuraMode === 'speech',
+      });
     }
     if (v0VideoUrl) {
       const videoSource = options.videoFrame ?? offlineVideo;
@@ -465,6 +482,12 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
 
   const v1TransCfg = readLayerTransition(tract);
   const tractBounds: StageCaptionBounds[] = [];
+  const v1Untouched = Boolean(
+    tract
+    && !overrides?.v1
+    && !tract.keys?.transform?.length
+    && !tract.keys?.base_transform?.length,
+  );
   if (tract) tissue.forEach(({ clip, art: { image, bounds } }, index) => {
     const lane = clip.visualLane ?? 0;
     const trans = computeClipTransitionState(t, clip.startSmp, clip.endSmp, v1TransCfg);
@@ -472,26 +495,48 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       ctx.save();
       const customLane = hasLaneTransformOverride(tract, lane) || Boolean(options.laneOverrides?.v1?.[lane]);
       const multiple = tissue.length > 1 && !customLane;
-      if (multiple) ctx.translate(w * ((index + .5) / tissue.length - .5), 0);
-      position('v1', tract, lane);
       const ratio = bounds.width / bounds.height;
-      const width = Math.min(.62 * w, .74 * h * ratio) * (multiple ? Math.min(1, 1.6 / tissue.length) : 1);
-      const height = width / ratio;
-      ctx.drawImage(image, -width / 2, -height / 2, width, height);
-      const m = ctx.getTransform();
-      const corners = [
-        new DOMPoint(-width / 2, -height / 2),
-        new DOMPoint(width / 2, -height / 2),
-        new DOMPoint(-width / 2, height / 2),
-        new DOMPoint(width / 2, height / 2),
-      ].map(pt => pt.matrixTransform(m));
-      tractBounds.push({
-        left: Math.min(...corners.map(pt => pt.x)) / ctx.canvas.width,
-        right: Math.max(...corners.map(pt => pt.x)) / ctx.canvas.width,
-        top: Math.min(...corners.map(pt => pt.y)) / ctx.canvas.height,
-        bottom: Math.max(...corners.map(pt => pt.y)) / ctx.canvas.height,
-        clipId: clip.id,
-      });
+      const autoSpeechPortrait = figuraMode === 'speech' && !multiple && !customLane && v1Untouched;
+      if (autoSpeechPortrait) {
+        const height = h;
+        const width = height * ratio;
+        ctx.translate(width / 2, h / 2);
+        ctx.drawImage(image, -width / 2, -height / 2, width, height);
+        const m = ctx.getTransform();
+        const corners = [
+          new DOMPoint(-width / 2, -height / 2),
+          new DOMPoint(width / 2, -height / 2),
+          new DOMPoint(-width / 2, height / 2),
+          new DOMPoint(width / 2, height / 2),
+        ].map(pt => pt.matrixTransform(m));
+        tractBounds.push({
+          left: Math.min(...corners.map(pt => pt.x)) / ctx.canvas.width,
+          right: Math.max(...corners.map(pt => pt.x)) / ctx.canvas.width,
+          top: Math.min(...corners.map(pt => pt.y)) / ctx.canvas.height,
+          bottom: Math.max(...corners.map(pt => pt.y)) / ctx.canvas.height,
+          clipId: clip.id,
+        });
+      } else {
+        if (multiple) ctx.translate(w * ((index + .5) / tissue.length - .5), 0);
+        position('v1', tract, lane);
+        const width = Math.min(.62 * w, .74 * h * ratio) * (multiple ? Math.min(1, 1.6 / tissue.length) : 1);
+        const height = width / ratio;
+        ctx.drawImage(image, -width / 2, -height / 2, width, height);
+        const m = ctx.getTransform();
+        const corners = [
+          new DOMPoint(-width / 2, -height / 2),
+          new DOMPoint(width / 2, -height / 2),
+          new DOMPoint(-width / 2, height / 2),
+          new DOMPoint(width / 2, height / 2),
+        ].map(pt => pt.matrixTransform(m));
+        tractBounds.push({
+          left: Math.min(...corners.map(pt => pt.x)) / ctx.canvas.width,
+          right: Math.max(...corners.map(pt => pt.x)) / ctx.canvas.width,
+          top: Math.min(...corners.map(pt => pt.y)) / ctx.canvas.height,
+          bottom: Math.max(...corners.map(pt => pt.y)) / ctx.canvas.height,
+          clipId: clip.id,
+        });
+      }
       ctx.restore();
     }, 101 + index * 31);
   });
@@ -515,12 +560,9 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   }
   ctx.restore(); // End global camera group (keeps V3 subtitles anchored cleanly inside safe margin)
 
-  // Figura look: live piano roll of the sung phrase between the head and the title column
-  if (!options.overlay && cinema.look === 'figura' && cinema.pianoRoll && !v0VideoUrl) {
-    const source = v1Clips[0] ?? (sub?.visible ? playing('v3')[0] : undefined);
-    const phraseId = source ? stagePhraseId(source, clips, clipId) : undefined;
-    const notes = source ? cachedFiguraNotes(project.clips[phraseId ?? '']) : [];
-    if (source && notes.length > 1) {
+  // Figura look: automatic middle band — piano roll for sung phrases, five-level tone/F0 & IPA poster for speech
+  if (!options.overlay && activeFiguraSource && activeFiguraPhrase) {
+    if (figuraMode === 'singing' && activeFiguraNotes.length > 1) {
       // Start the band just in front of the face (nose tip), wherever the head has been moved.
       const noseFrac = (FIGURA_NOSE_X - FIGURA_2D_VIEWBOX.x) / FIGURA_2D_VIEWBOX.w;
       const faceRight = tractBounds.length
@@ -529,18 +571,38 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       const right = w * .885 - h * .19 - 24;
       const left = Math.min(right - 560, Math.max(w * .18, faceRight + 24));
       const rollW = right - left;
-      const phrase = project.clips[phraseId ?? ''];
-      const tonic = phrase?.source?.score_tonic;
+      const tonic = activeFiguraPhrase.source?.score_tonic;
       const pitch = {
-        refHz: project.voices[phrase?.voice_id ?? '']?.f0_ref_hz ?? 220,
+        refHz: project.voices[activeFiguraPhrase.voice_id ?? '']?.f0_ref_hz ?? 220,
         tonicMidi: tonic && tonic in TONIC_MIDI ? TONIC_MIDI[tonic as keyof typeof TONIC_MIDI] : TONIC_MIDI.C3,
         keyLabel: cinema.rollKeyLabel,
       };
-      const local = sourceTime(source, t);
-      drawFiguraPianoRoll(ctx, notes, local, SAMPLE_RATE_HZ, { x: left, y: h * .05, w: rollW, h: h * .53 }, 6, pitch);
+      const local = sourceTime(activeFiguraSource, t);
+      drawFiguraPianoRoll(ctx, activeFiguraNotes, local, SAMPLE_RATE_HZ, { x: left, y: h * .05, w: rollW, h: h * .53 }, 6, pitch);
       // Whole-phrase overview along the bottom edge, aligned to the piano roll grid below the subtitle band
       const keyCol = figuraKeyColumnWidth(rollW, pitch) + 6;
-      drawFiguraOverview(ctx, notes, local, SAMPLE_RATE_HZ, { x: left + keyCol, y: h * .91, w: rollW - keyCol, h: h * .042 }, 6);
+      drawFiguraOverview(ctx, activeFiguraNotes, local, SAMPLE_RATE_HZ, { x: left + keyCol, y: h * .91, w: rollW - keyCol, h: h * .042 }, 6);
+    } else if (figuraMode === 'speech') {
+      const faceRight = tractBounds.length
+        ? Math.max(...tractBounds.map(b => b.right)) * w
+        : w * .36;
+      const hasCategory = Boolean(activeFiguraSource.speechMeta?.category);
+      const right = Math.round(w * .908 - h * .125 - (hasCategory ? 48 : 26));
+      const left = Math.round(Math.min(right - 640, Math.max(w * .36, faceRight + 14)));
+      const motion = visualSynthesisMotion(project, clips, activeFiguraSource, clipId);
+      const linkedAudio = clips.find(c => c.id === activeFiguraSource.linkedAudioId);
+      const transferredRows = linkedAudio?.assetId ? sessionMedia.get(linkedAudio.assetId)?.transferred?.rowsPa : undefined;
+      const m27RowsPa = motion?.m27RowsPa ?? activeFiguraSource.m27RowsPa ?? linkedAudio?.m27RowsPa ?? transferredRows;
+      drawFiguraSpeechStage(ctx, {
+        project,
+        phrase: activeFiguraPhrase,
+        clip: activeFiguraSource,
+        localSmp: sourceTime(activeFiguraSource, t),
+        box: { x: left, y: 40, w: Math.max(560, right - left), h: h - 76 },
+        cinema,
+        m27RowsPa,
+        sourceLengthSmp: motion?.sourceLengthSmp ?? activeFiguraSource.sourceLength ?? linkedAudio?.sourceLength,
+      });
     }
   }
 
@@ -560,6 +622,10 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     const untouchedStockColors = (rawTextHex === '#eef2ff' && rawHiHex === '#79aaff')
       || (rawTextHex === '#f8fafc' && rawHiHex === '#5eead4');
     const untouchedCaptionFx = !sub.keys?.caption_fx?.length;
+    const untouchedV3Transform = !overrides?.v3 && !sub.keys?.transform?.length && !sub.keys?.base_transform?.length;
+    // In speech poster mode, the center card + sentence progress strip already show live lyrics;
+    // suppress duplicate untouched stock V3 captions automatically (user-edited V3 still renders).
+    const suppressStockV3ForSpeech = figuraMode === 'speech' && untouchedCaptionFx && untouchedStockColors && untouchedV3Transform;
     const figuraAuto = cinema.look === 'figura' && !v0VideoUrl
       && (!captionFx.customColors || (untouchedCaptionFx && untouchedStockColors));
     const resolvedTextColor = autoLight || figuraAuto ? lookSpec.ink : (rawStyle?.text_color ?? '#eef2ff');
@@ -581,7 +647,9 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       ? (autoLight ? 'rgba(255,255,255,0.45)' : figuraAuto && untouchedCaptionFx ? 'rgba(6,10,22,0.48)' : 'rgba(4,8,16,0.75)')
       : undefined;
     const captionLanes = new Map<number, NleClip>();
-    for (const clip of playing('v3')) captionLanes.set(clip.visualLane ?? 0, clip);
+    if (!suppressStockV3ForSpeech) {
+      for (const clip of playing('v3')) captionLanes.set(clip.visualLane ?? 0, clip);
+    }
     const v3 = [...captionLanes].sort(([a], [b]) => a - b);
     v3.forEach(([lane, clip], index) => {
       const tokens = stageLyricTokens(project.clips[stagePhraseId(clip, clips, clipId)!], sourceTime(clip, t), style?.reveal_mode, {

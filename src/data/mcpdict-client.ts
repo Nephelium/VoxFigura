@@ -86,6 +86,7 @@ export interface McpDictCatalogResponse {
 
 export interface McpDictReading {
   ipa: string;
+  displayIpa?: string;
   raw: string;
   toneClass: string;
   toneName: string;

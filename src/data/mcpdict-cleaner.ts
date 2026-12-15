@@ -11,7 +11,7 @@ import type {
   McpDictReading,
 } from './mcpdict-client';
 
-export const MCPDICT_CLEANER_VERSION = 2;
+export const MCPDICT_CLEANER_VERSION = 3;
 
 export const NON_IPA_INFO_RE =
   /漢字|字典|字書|康熙|說文|漢大|匯纂|集韻|反切|音韻地位|地位|倉頡|五筆|鄭碼|四角|筆畫|總筆畫|異體|檢字|兩分|山人|部件|拼音|羅馬字|注音|粵拼|台羅|教羅|白話字|平話字|假名|諺文|國語字|喃字|八思巴/u;
@@ -207,9 +207,21 @@ const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3347f}]/u;
 const NON_IPA_SCRIPT_RE =
   /[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]/u;
 const SUPER_GLIDE_MAP: Record<string, string> = { '\u1d58': 'ʷ', '\u2071': 'ʲ', '\u02b8': 'ᶣ' };
-const UNREGISTERED_SUPER_RE = /[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵃᵉᵒᵋᵓ]/gu;
+const SUPER_GLIDE_POST_VOWEL_MAP: Record<string, string> = { '\u1d58': 'u̯', '\u2071': 'i̯', '\u02b8': 'y̯' };
+const UNREGISTERED_SUPER_RE = /[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵑᵐᵇᵊⱼᶶᵃᵉᵒᵋᵓ]/gu;
+const SOLE_SUPER_VOWEL_MAP: ReadonlyArray<readonly [string, string]> = [
+  ['ᵃ', 'a'],
+  ['ᵉ', 'e'],
+  ['ᵒ', 'o'],
+  ['ᵋ', 'ɛ'],
+  ['ᵓ', 'ɔ'],
+];
+const VOWEL_CHAR_CLASS = 'aeiouɑɔəɛɪʊɯʌæøœyɿʅʮʯɨʉɜɞɐɒɘɵɶɤᴀᴇɚɝ';
+const HAS_ORDINARY_VOWEL_RE = new RegExp(`[${VOWEL_CHAR_CLASS}]`, 'u');
+const POST_VOWEL_SUPER_GLIDE_RE = new RegExp(`([${VOWEL_CHAR_CLASS}][\\u0300-\\u036fːˑ]*)([\\u1d58\\u2071\\u02b8])`, 'gu');
+const VOWEL_SUPER_NASAL_RE = new RegExp(`([${VOWEL_CHAR_CLASS}][\\u0300-\\u036fːˑ]*)ⁿ`, 'gu');
 const MURMUR_STOP_RE = /([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ]|d͡?[zʑʐʒ]|t͡?[sɕʂʃ])ɦ/gu;
-const STOP_FINAL_RE = /([ptk])(?=$|[˩˨˧˦˥⁰]+$)/u;
+const STOP_FINAL_RE = /([ptkq])(?=$|[˩˨˧˦˥⁰]+$)/u;
 const OUTER_PAREN_RE = /(\{[^}]*\}|\([^)]*\)|（[^）]*）|\[[^\]]*\]|〚[^〛]*〛)/gu;
 const PURE_CHAO_PAREN_RE = /^[(（]([1-5˩˨˧˦˥⁰\-~/]+)[)）]$/u;
 const TONE_CHARS_TAIL_RE = /([˩˨˧˦˥⁰]+)$/u;
@@ -316,11 +328,13 @@ export function fillHistoricalEmptyTones(
 }
 
 function digitsToChao(rawVal: string): { chao: string; clamped6: boolean } {
+  const trimmed = rawVal.trim();
+  if (trimmed === '0') return { chao: '⁰', clamped6: false };
   let clamped6 = false;
   let out = '';
-  for (const ch of rawVal) {
+  for (const ch of trimmed) {
     if (Object.hasOwn(CHAO_MAP, ch)) out += CHAO_MAP[ch];
-    else if (ch === '0') out += '⁰';
+    else if (ch === '0') out += '˩';
     else if (ch === '6') {
       out += '˥';
       clamped6 = true;
@@ -329,6 +343,49 @@ function digitsToChao(rawVal: string): { chao: string; clamped6: boolean } {
     }
   }
   return { chao: out, clamped6 };
+}
+
+function normalizeHomoglyphs(text: string): string {
+  return text
+    .replace(/g/gu, 'ɡ')
+    .replace(/ǝ/gu, 'ə')
+    .replace(/ɂ/gu, 'ʔ')
+    .replace(/ş/gu, 'ʂ')
+    .replace(/ł/gu, 'ɬ')
+    .replace(/ǳ/gu, 'dz');
+}
+
+function applyVowelNasalSuper(body: string): string {
+  return body.replace(VOWEL_SUPER_NASAL_RE, (_m, seg: string) => {
+    if (seg.normalize('NFD').includes('\u0303')) return seg;
+    return `${seg}\u0303`.normalize('NFC');
+  });
+}
+
+function applySuperGlides(body: string): string {
+  let out = body.replace(
+    POST_VOWEL_SUPER_GLIDE_RE,
+    (_m, v: string, sup: string) => `${v}${SUPER_GLIDE_POST_VOWEL_MAP[sup] ?? sup}`,
+  );
+  for (const [supCh, glideCh] of Object.entries(SUPER_GLIDE_MAP)) {
+    out = out.split(supCh).join(glideCh);
+  }
+  return out;
+}
+
+function stripOrPromoteUnregisteredSupers(body: string): string {
+  UNREGISTERED_SUPER_RE.lastIndex = 0;
+  if (!UNREGISTERED_SUPER_RE.test(body)) return body;
+  let out = body;
+  if (!HAS_ORDINARY_VOWEL_RE.test(out)) {
+    for (const [supV, fullV] of SOLE_SUPER_VOWEL_MAP) {
+      if (out.includes(supV)) {
+        out = out.replace(supV, fullV);
+        break;
+      }
+    }
+  }
+  return out.replace(UNREGISTERED_SUPER_RE, '');
 }
 
 function isValidSynthIpa(ipa: string): boolean {
@@ -415,12 +472,14 @@ function replaceSuperscriptDigits(text: string): string {
 
 function applySinologicalPhonemeNormalization(rawBody: string): {
   body: string;
+  displayBody: string;
   mutatedNotice: boolean;
 } {
-  let body = rawBody
-    .replace(/g/gu, 'ɡ')
+  const displayBody = normalizeHomoglyphs(rawBody)
     .replace(/ʻ/gu, 'ʰ')
-    .replace(/(tɕ|tʂ|tʃ|ts|dʑ|dʐ|dʒ|dz|pf|kx|[pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'/gu, '$1ʰ')
+    .replace(/(tɕ|tʂ|tʃ|ts|dʑ|dʐ|dʒ|dz|pf|kx|[pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'/gu, '$1ʰ');
+
+  let body = displayBody
     .replace(/z[\u0329\u030d]/gu, 'ɿ')
     .replace(/ʐ[\u0329\u030d]/gu, 'ʅ')
     .replace(/([mnŋlv])\u030d/gu, '$1\u0329')
@@ -433,21 +492,26 @@ function applySinologicalPhonemeNormalization(rawBody: string): {
     mutatedNotice = true;
     body = body.replace(MURMUR_STOP_RE, '$1ʱ');
   }
-  for (const [supCh, glideCh] of Object.entries(SUPER_GLIDE_MAP)) {
-    if (body.includes(supCh)) {
-      mutatedNotice = true;
-      body = body.split(supCh).join(glideCh);
-    }
+  const afterGlides = applySuperGlides(body);
+  if (afterGlides !== body) {
+    mutatedNotice = true;
+    body = afterGlides;
+  }
+  const afterNasal = applyVowelNasalSuper(body);
+  if (afterNasal !== body) {
+    mutatedNotice = true;
+    body = afterNasal;
   }
   if (body.includes('·') || body.includes('・')) {
     mutatedNotice = true;
     body = body.replace(/[·・]/gu, '');
   }
+  UNREGISTERED_SUPER_RE.lastIndex = 0;
   if (UNREGISTERED_SUPER_RE.test(body)) {
     mutatedNotice = true;
-    body = body.replace(UNREGISTERED_SUPER_RE, '');
+    body = stripOrPromoteUnregisteredSupers(body);
   }
-  return { body, mutatedNotice };
+  return { body, displayBody, mutatedNotice };
 }
 
 export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): McpDictReading[] {
@@ -497,6 +561,7 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
     const mTkey = TRAILING_TONE_RUN_RE.exec(body);
     if (mTkey) {
       const candKey = mTkey[1].toLowerCase();
+      const hasToneTable = Object.keys(tones).length > 0;
       if (Object.hasOwn(tones, candKey)) {
         toneClass = candKey;
         const [tVal, tName] = tones[candKey];
@@ -517,7 +582,10 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
           toneBars = conv.chao;
           if (conv.clamped6) notes.push(`原调值:${tVal}`);
         }
-      } else if (/^(?:[1-6]{1,4}|0)$/u.test(candKey)) {
+      } else if (
+        (!hasToneTable && /^(?:[1-6]{1,4}|0)$/u.test(candKey)) ||
+        (hasToneTable && /^(?:[1-6]{2,4}|0)$/u.test(candKey))
+      ) {
         body = body.slice(0, body.length - candKey.length);
         if (candKey === '0') {
           toneBars = '⁰';
@@ -526,6 +594,11 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
           toneBars = conv.chao;
           if (conv.clamped6) notes.push(`原调值:${candKey}`);
         }
+      } else if (hasToneTable && /^[1-9][a-z]?$/u.test(candKey)) {
+        // Unmapped tone-class key when tonesMap exists: strip key without fabricating a fake Chao pitch
+        body = body.slice(0, body.length - candKey.length);
+        toneClass = candKey;
+        notes.push(`未定义调类:${candKey}`);
       }
     } else {
       const mExistingTone = TONE_CHARS_TAIL_RE.exec(body);
@@ -541,6 +614,7 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
 
     const normRes = applySinologicalPhonemeNormalization(body);
     body = normRes.body;
+    const displayIpa = (normRes.displayBody + toneBars).normalize('NFC').trim();
     if (normRes.mutatedNotice) notes.push(`原式:${rawTok}`);
 
     const ipa = (body + toneBars).normalize('NFC').trim();
@@ -553,6 +627,7 @@ export function normalizeMcpDictCell(rawCell: string, tonesMap?: McpTonesMap): M
     }
     normalizedItems.push({
       ipa,
+      displayIpa,
       raw: rawTok,
       toneClass,
       toneName,
@@ -592,6 +667,7 @@ export function normalizeGyPackedCell(rawCell: string, slot: number): McpDictRea
     let toneBar = GY_FOUR_TONE_CHAO[toneChar] ?? '';
 
     let body = slotRaw.replace(/\*/gu, '');
+    const displayIpa = normalizeHomoglyphs(body).replace(/ʻ/gu, 'ʰ').normalize('NFC').trim();
     const mChao = TONE_CHARS_TAIL_RE.exec(body);
     if (mChao) {
       if (!toneBar) toneBar = mChao[1];
@@ -608,8 +684,6 @@ export function normalizeGyPackedCell(rawCell: string, slot: number): McpDictRea
         (body.endsWith('h') || (body.endsWith('d') && (slot === 14 || slot === 15 || slot === 16 || slot === 17)))
       ) {
         body = body.slice(0, -1);
-      } else if (toneChar === '入' && body.endsWith('q')) {
-        body = `${body.slice(0, -1)}ʔ`;
       } else if (!toneBar && (body.endsWith('q') || body.endsWith('h')) && (slot >= 14 && slot <= 17)) {
         if (body.endsWith('q')) {
           toneBar = '˧˥';
@@ -621,16 +695,15 @@ export function normalizeGyPackedCell(rawCell: string, slot: number): McpDictRea
       }
     }
 
-    body = body.replace(/g/gu, 'ɡ').replace(/[ʻ'ʼ]/gu, 'ʰ');
-    for (const [supCh, glideCh] of Object.entries(SUPER_GLIDE_MAP)) {
-      body = body.split(supCh).join(glideCh);
-    }
+    body = normalizeHomoglyphs(body).replace(/[ʻ']/gu, 'ʰ');
+    body = applySuperGlides(body);
+    body = applyVowelNasalSuper(body);
     body = body
       .replace(/z[\u0329\u030d]/gu, 'ɿ')
       .replace(/ʐ[\u0329\u030d]/gu, 'ʅ')
       .replace(/([mnŋlv])\u030d/gu, '$1\u0329')
-      .replace(MURMUR_STOP_RE, '$1ʱ')
-      .replace(UNREGISTERED_SUPER_RE, '')
+      .replace(MURMUR_STOP_RE, '$1ʱ');
+    body = stripOrPromoteUnregisteredSupers(body)
       .replace(STOP_FINAL_RE, '$1̚')
       .replace(/ʔ̚/gu, 'ʔ')
       .replace(/ʔʰ/gu, 'ʔ');
@@ -642,6 +715,7 @@ export function normalizeGyPackedCell(rawCell: string, slot: number): McpDictRea
     const noteParts = [desc, fanqieLabel, `原式:${slotRaw}`].filter(Boolean);
     out.push({
       ipa,
+      displayIpa,
       raw: slotRaw,
       toneClass: toneChar,
       toneName: toneChar ? `${toneChar}聲` : '',
@@ -742,14 +816,22 @@ export function normalizeHistoricalOcCell(rawCell: string, ocKind: 'baisha' | 'o
 
     body = body.replace(OUTER_PAREN_RE, (seg) => {
       if (seg.startsWith('[')) return seg;
+      if (ocKind === 'baisha' && seg.startsWith('(') && !HAN_RE.test(seg)) return seg;
       const inner = seg.slice(1, -1).trim();
       if (inner) notes.push(inner);
       return '';
     });
+    let dispRaw = body.replace(/[*~]/gu, '').trim();
+    if (ocKind === 'baisha') {
+      dispRaw = dispRaw.replace(/G/gu, 'ɢ').replace(/ˁ/gu, 'ˤ').replace(/@/gu, 'ə');
+    }
+    const displayIpa = normalizeHomoglyphs(dispRaw).normalize('NFC').trim();
+
     body = body.replace(/[*~·・]/gu, '');
 
     if (ocKind === 'baisha') {
       body = body
+        .replace(/\([^)]*\)/gu, '')
         .replace(/[\[\]<>]/gu, '')
         .replace(/G/gu, 'ɢ')
         .replace(/ˁ/gu, 'ˤ')
@@ -760,23 +842,22 @@ export function normalizeHistoricalOcCell(rawCell: string, ocKind: 'baisha' | 'o
         .replace(/([ptkq])h/gu, '$1ʰ')
         .replace(/ng/gu, 'ŋ');
     } else {
-      body = body.replace(/[\[\]<>.\-]/gu, '').replace(/([ptk])h/gu, '$1ʰ');
+      body = body
+        .replace(/(?:^|\b)C(?:ə[.-]?|[.-])/gu, '')
+        .replace(/[\[\]<>.\-]/gu, '')
+        .replace(/([ptk])h/gu, '$1ʰ');
       body = convertOcVoicelessOnset(body)
         .replace(/ng/gu, 'ŋ')
         .replace(/q$/u, 'ʔ');
     }
 
-    body = replaceSuperscriptDigits(body)
-      .replace(/g/gu, 'ɡ')
-      .replace(/[ʻ'ʼ]/gu, 'ʰ')
+    body = normalizeHomoglyphs(replaceSuperscriptDigits(body))
+      .replace(/ʻ/gu, 'ʰ')
+      .replace(/'/gu, '')
       .replace(/ẘ/gu, 'w̥');
-    for (const [supCh, glideCh] of Object.entries(SUPER_GLIDE_MAP)) {
-      body = body.split(supCh).join(glideCh);
-    }
-    body = body
-      .replace(MURMUR_STOP_RE, '$1ʱ')
-      .replace(UNREGISTERED_SUPER_RE, '')
-      .replace(STOP_FINAL_RE, '$1̚')
+    body = applySuperGlides(body);
+    body = applyVowelNasalSuper(body);
+    body = stripOrPromoteUnregisteredSupers(body.replace(MURMUR_STOP_RE, '$1ʱ'))
       .replace(/ʔ̚/gu, 'ʔ')
       .replace(/ʔʰ/gu, 'ʔ');
 
@@ -785,6 +866,7 @@ export function normalizeHistoricalOcCell(rawCell: string, ocKind: 'baisha' | 'o
     seen.add(ipa);
     out.push({
       ipa,
+      displayIpa: displayIpa || ipa,
       raw: tok,
       toneClass: '',
       toneName: '',

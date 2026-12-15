@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Clip, VcProject } from '@vocalcut/core';
 import { figuraKeyLabel, figuraRollNotes, figuraTitleFor } from '../src/components/studio/stage-figura';
+import { hasSpokenSyllables, resolveFiguraStageMode } from '../src/components/studio/stage-figura-speech';
 import { DEFAULT_STAGE_CINEMA, STAGE_LOOK_OPTIONS, readStageCinemaConfig } from '../src/components/studio/stage-fx';
 
 function phrase(): Clip {
@@ -22,11 +23,58 @@ function phrase(): Clip {
   } as unknown as Clip;
 }
 
+function speechPhrase(): Clip {
+  const syl = (id: string, text: string, start: number, end: number, tone: string, segs: Array<[string, number, number]>) => ({
+    id,
+    text,
+    ipa: segs.map(s => s[0]),
+    nucleus_index: segs.length - 1,
+    start_smp: start,
+    end_smp: end,
+    tone_levels: tone,
+    anchor: {} as never,
+    segments: segs.map(([ipa, s, e], idx) => ({
+      id: `${id}_${idx}`,
+      ipa,
+      start_smp: s,
+      end_smp: e,
+      role: idx === segs.length - 1 ? 'nucleus' : 'onset',
+      elastic: true,
+      voiced: true,
+    })),
+    targets: [{
+      id: `t_${id}`,
+      span_id: id,
+      start_smp: start,
+      end_smp: end,
+      voiced: true,
+      candidates: { default: { source: 'default' as const, b_end_st: -1, m_st_per_s: 0, lambda_per_s: 45 } },
+    }],
+    overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+  });
+  return {
+    id: 'sp1',
+    kind: 'phrase',
+    start_smp: 0,
+    end_smp: 28800,
+    source: { lyrics: '路漫' },
+    syllable_order: ['s1', 's2'],
+    syllables: {
+      s1: syl('s1', '路', 0, 14400, '51', [['l', 0, 4800], ['u', 4800, 14400]]),
+      s2: syl('s2', '漫', 14400, 28800, '51', [['m', 14400, 19200], ['a', 19200, 25000], ['n', 25000, 28800]]),
+    },
+  } as unknown as Clip;
+}
+
 describe('Figura stage look', () => {
   it('is the default stage look and listed first', () => {
     expect(DEFAULT_STAGE_CINEMA.look).toBe('figura');
     expect(STAGE_LOOK_OPTIONS[0].value).toBe('figura');
     expect(DEFAULT_STAGE_CINEMA.pianoRoll).toBe(true);
+    expect(DEFAULT_STAGE_CINEMA.speechStage).toBe(true);
+    expect(DEFAULT_STAGE_CINEMA.velumBadge).toBe(true);
+    expect(DEFAULT_STAGE_CINEMA.lookSeal).toBe('');
+    expect(DEFAULT_STAGE_CINEMA.speechFootnote).toBe('');
   });
 
   it('keeps explicitly saved looks and fills the new fields for older saved configs', () => {
@@ -38,7 +86,26 @@ describe('Figura stage look', () => {
     const cfg = readStageCinemaConfig(project);
     expect(cfg.look).toBe('paper');
     expect(cfg.lookTitle).toBe('');
+    expect(cfg.lookSeal).toBe('');
     expect(cfg.pianoRoll).toBe(true);
+    expect(cfg.speechStage).toBe(true);
+    expect(cfg.speechFootnote).toBe('');
+    expect(cfg.velumBadge).toBe(true);
+  });
+
+  it('automatically distinguishes singing mode from speech mode under the Figura look', () => {
+    const sung = phrase();
+    const spoken = speechPhrase();
+    expect(hasSpokenSyllables(spoken)).toBe(true);
+    expect(hasSpokenSyllables(undefined)).toBe(false);
+    expect(figuraRollNotes(spoken)).toEqual([]);
+
+    expect(resolveFiguraStageMode(DEFAULT_STAGE_CINEMA, sung, false, figuraRollNotes(sung).length)).toBe('singing');
+    expect(resolveFiguraStageMode(DEFAULT_STAGE_CINEMA, spoken, false, figuraRollNotes(spoken).length)).toBe('speech');
+    expect(resolveFiguraStageMode({ ...DEFAULT_STAGE_CINEMA, speechStage: false }, spoken, false, 0)).toBe('title-only');
+    expect(resolveFiguraStageMode({ ...DEFAULT_STAGE_CINEMA, pianoRoll: false }, sung, false, 3)).toBe('title-only');
+    expect(resolveFiguraStageMode(DEFAULT_STAGE_CINEMA, spoken, true, 0)).toBe('none');
+    expect(resolveFiguraStageMode({ ...DEFAULT_STAGE_CINEMA, look: 'midnight' }, spoken, false, 0)).toBe('none');
   });
 
   it('extracts score-pitched notes in time order with the syllable text on the first note only', () => {

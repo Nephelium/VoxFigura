@@ -1353,9 +1353,9 @@ async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
     project.clip_order.push(phrase.id);
   }
   const placement: NleClip = existing
-    ? { ...existing, arranged: transfer.arrangement ? true : existing.arranged, endSmp: start + length, assetId: asset.id, phraseId: phrase?.id, sourceKind: resolvedKind, sourceStartSmp: 0, sourceLength: length }
+    ? { ...existing, arranged: transfer.arrangement ? true : existing.arranged, endSmp: start + length, assetId: asset.id, phraseId: phrase?.id, sourceKind: resolvedKind, sourceStartSmp: 0, sourceLength: length, speechMeta: transfer.speechMeta ?? existing.speechMeta }
     : { id: crypto.randomUUID(), track: target, label, arranged: transfer.arrangement ? true : undefined, assetId: asset.id, phraseId: phrase?.id, sourceKind: resolvedKind,
-        startSmp: start, endSmp: start + length, sourceStartSmp: 0, sourceLength: asset.duration_smp };
+        startSmp: start, endSmp: start + length, sourceStartSmp: 0, sourceLength: asset.duration_smp, speechMeta: transfer.speechMeta };
   if (transfer.arrangement) {
     placement.arrangerOrigin=transfer.arrangement.origin;
     placement.arrangementInstrument = { instrument: transfer.arrangement.instrument, regions: transfer.arrangement.regions };
@@ -1366,7 +1366,7 @@ async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
     final = sequence.map(clip => {
       if (clip.id === existing.id) return placement;
       if (!companions.includes(clip)) return clip;
-      const timing = { startSmp: start, endSmp: start + length, sourceStartSmp: phrase?.start_smp ?? 0, sourceKind: resolvedKind };
+      const timing = { startSmp: start, endSmp: start + length, sourceStartSmp: phrase?.start_smp ?? 0, sourceKind: resolvedKind, speechMeta: transfer.speechMeta ?? clip.speechMeta };
       if (clip.track === 'v3') return { ...clip, ...timing, phraseId: phrase?.id, linkedAudioId: placement.id };
       if (!frames.length && length === existing.endSmp - existing.startSmp && (clip.assetId || clip.poseFrames?.length)) {
         return { ...clip, phraseId: phrase?.id, linkedAudioId: placement.id, sourceKind: resolvedKind };
@@ -4911,9 +4911,47 @@ onBeforeUnmount(() => {
                       <input
                         class="inp"
                         maxlength="10"
-                        placeholder="留空时自动取工程/片段名"
+                        placeholder="留空时自动取工程/方言方案名"
                         :value="cinemaFx.lookTitle"
                         @change="e => commitCinemaFx({ lookTitle: (e.target as HTMLInputElement).value }, '编辑声形海报标题')"
+                      />
+                    </label>
+                    <label class="stage-track-setting">右侧方案印章
+                      <input
+                        class="inp"
+                        maxlength="16"
+                        placeholder="可选（如：广韵 · 潘悟云）"
+                        :value="cinemaFx.lookSeal"
+                        @change="e => commitCinemaFx({ lookSeal: (e.target as HTMLInputElement).value }, '编辑声形海报印章')"
+                      />
+                    </label>
+                    <div class="ss-check-row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          :checked="cinemaFx.speechStage"
+                          @change="e => commitCinemaFx({ speechStage: (e.target as HTMLInputElement).checked }, '切换朗读声形海报')"
+                        />
+                        朗读声形海报（自动区分朗读与歌唱）
+                      </label>
+                    </div>
+                    <div v-if="cinemaFx.speechStage" class="ss-check-row">
+                      <label>
+                        <input
+                          type="checkbox"
+                          :checked="cinemaFx.velumBadge"
+                          @change="e => commitCinemaFx({ velumBadge: (e.target as HTMLInputElement).checked }, '切换腭咽开闭徽章')"
+                        />
+                        左下角腭咽开闭状态徽章
+                      </label>
+                    </div>
+                    <label v-if="cinemaFx.speechStage" class="stage-track-setting">朗读底部注释
+                      <input
+                        class="inp"
+                        maxlength="120"
+                        placeholder="可选（如：注：仅考虑单字读音与单字调值）"
+                        :value="cinemaFx.speechFootnote"
+                        @change="e => commitCinemaFx({ speechFootnote: (e.target as HTMLInputElement).value }, '编辑朗读底部注释')"
                       />
                     </label>
                     <div class="ss-check-row">

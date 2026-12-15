@@ -572,6 +572,9 @@ onBeforeUnmount(() => {
             <p v-if="group.kind === 'personal' && !group.sources.length" class="muted pd-empty-inline">
               暂无未固定的个人词典
             </p>
+            <p v-else-if="group.kind === 'dialect' && !group.sources.length" class="muted pd-empty-inline">
+              暂无自建方言，点上方「+ 方言词典」新建
+            </p>
             <div v-for="item in group.sources" :key="item.id" class="pd-source-wrap">
               <button type="button" class="pd-source"
                 :data-tour="item.kind === 'mcpdict' ? 'dialect-mcpdict-entry' : undefined"

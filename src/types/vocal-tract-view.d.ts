@@ -87,6 +87,7 @@ declare module '*packages/vocal-tract-view/geometry.mjs' {
   };
   export function nasalOutlet(nose: Record<string, any>): Record<string, any>;
   export function airwayReferencePaths(airData: Record<string, any>): number[][][];
+  export function oralSectionBoundary(state: { contours: Record<string, number[][]> }): number[][];
   export function displayLips(
     state: Record<string, any>,
     opts?: { surface?: boolean; sectionPreview?: boolean },

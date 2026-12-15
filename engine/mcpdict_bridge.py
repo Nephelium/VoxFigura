@@ -18,7 +18,7 @@ import zipfile
 from typing import Any
 
 
-CLEANER_VERSION = 2
+CLEANER_VERSION = 3
 APK_DB_MEMBER = "assets/databases/mcpdict.db"
 MAX_APK_DB_UNCOMPRESSED_BYTES = 1_500_000_000  # 1.5 GB anti-zip-bomb cap
 SQLITE_MAGIC = b"SQLite format 3\x00"
@@ -155,9 +155,16 @@ IPA_EXCLUSIVE_RE = re.compile(r"[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿ�
 HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003347f]")
 NON_IPA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]")
 SUPER_GLIDE_MAP = {"\u1d58": "ʷ", "\u2071": "ʲ", "\u02b8": "ᶣ"}
-UNREGISTERED_SUPER_RE = re.compile(r"[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵃᵉᵒᵋᵓ]")
+SUPER_GLIDE_POST_VOWEL_MAP = {"\u1d58": "u̯", "\u2071": "i̯", "\u02b8": "y̯"}
+HOMOGLYPH_MAP = str.maketrans({"g": "ɡ", "ǝ": "ə", "ɂ": "ʔ", "ş": "ʂ", "ł": "ɬ"})
+UNREGISTERED_SUPER_RE = re.compile(r"[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵑᵐᵇᵊⱼᶶᵃᵉᵒᵋᵓ]")
+SOLE_SUPER_VOWEL_MAP = {"ᵃ": "a", "ᵉ": "e", "ᵒ": "o", "ᵋ": "ɛ", "ᵓ": "ɔ"}
+VOWEL_CHAR_CLASS = r"aeiouɑɔəɛɪʊɯʌæøœyɿʅʮʯɨʉɜɞɐɒɘɵɶɤᴀᴇɚɝ"
+HAS_ORDINARY_VOWEL_RE = re.compile(f"[{VOWEL_CHAR_CLASS}]")
+POST_VOWEL_SUPER_GLIDE_RE = re.compile(f"([{VOWEL_CHAR_CLASS}][\u0300-\u036fːˑ]*)([\u1d58\u2071\u02b8])")
+VOWEL_SUPER_NASAL_RE = re.compile(f"([{VOWEL_CHAR_CLASS}][\u0300-\u036fːˑ]*)ⁿ")
 MURMUR_STOP_RE = re.compile(r"([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ]|d͡?[zʑʐʒ]|t͡?[sɕʂʃ])ɦ")
-STOP_FINAL_RE = re.compile(r"([ptk])(?=$|[˩˨˧˦˥⁰]+$)")
+STOP_FINAL_RE = re.compile(r"([ptkq])(?=$|[˩˨˧˦˥⁰]+$)")
 OUTER_PAREN_RE = re.compile(r"(\{[^}]*\}|\([^)]*\)|（[^）]*）|\[[^\]]*\]|〚[^〛]*〛)")
 PURE_CHAO_PAREN_RE = re.compile(r"^[(\（]([1-5˩˨˧˦˥⁰\-~/]+)[)\）]$")
 TONE_CHARS_TAIL_RE = re.compile(r"([˩˨˧˦˥⁰]+)$")
@@ -356,20 +363,61 @@ def _fill_historical_empty_tones(
 
 
 def _digits_to_chao(raw_val: str) -> tuple[str, bool]:
-    """Convert tone digits (1..5, 0, 6) into Chao tone bars; returns (chao, clamped_6)."""
+    """Convert tone digits (1..5, 0, 6) into Chao tone bars; returns (chao, clamped_6).
+
+    Standalone `"0"` maps to neutral tone `"⁰"`; mid-contour `"0"` (e.g. `3204`, `034`, `104`)
+    marks an ultra-low / glottalized dip and maps to low `"˩"` so it never warps to mid level 3.
+    """
+    trimmed = raw_val.strip()
+    if trimmed == "0":
+        return "⁰", False
     clamped = False
     out: list[str] = []
-    for ch in raw_val:
+    for ch in trimmed:
         if ch in CHAO_MAP:
             out.append(CHAO_MAP[ch])
         elif ch == "0":
-            out.append("⁰")
+            out.append("˩")
         elif ch == "6":
             out.append("˥")
             clamped = True
         elif ch in CHAO_CHARS:
             out.append(ch)
     return "".join(out), clamped
+
+
+def _normalize_homoglyphs(text: str) -> str:
+    return text.translate(HOMOGLYPH_MAP).replace("ǳ", "dz")
+
+
+def _apply_vowel_nasal_super(body: str) -> str:
+    def _repl(match: re.Match[str]) -> str:
+        seg = match.group(1)
+        if "\u0303" in unicodedata.normalize("NFD", seg):
+            return seg
+        return unicodedata.normalize("NFC", seg + "\u0303")
+    return VOWEL_SUPER_NASAL_RE.sub(_repl, body)
+
+
+def _apply_super_glides(body: str) -> str:
+    body = POST_VOWEL_SUPER_GLIDE_RE.sub(
+        lambda m: m.group(1) + SUPER_GLIDE_POST_VOWEL_MAP.get(m.group(2), m.group(2)),
+        body,
+    )
+    for sup_ch, glide_ch in SUPER_GLIDE_MAP.items():
+        body = body.replace(sup_ch, glide_ch)
+    return body
+
+
+def _strip_or_promote_unregistered_supers(body: str) -> str:
+    if not UNREGISTERED_SUPER_RE.search(body):
+        return body
+    if not HAS_ORDINARY_VOWEL_RE.search(body):
+        for sup_v, full_v in SOLE_SUPER_VOWEL_MAP.items():
+            if sup_v in body:
+                body = body.replace(sup_v, full_v, 1)
+                break
+    return UNREGISTERED_SUPER_RE.sub("", body)
 
 
 def _is_valid_synth_ipa(ipa: str) -> bool:
@@ -502,7 +550,9 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
                     tone_bars, clamped6 = _digits_to_chao(primary_val)
                     if clamped6:
                         notes.append(f"原调值:{t_val}")
-            elif re.fullmatch(r"[1-6]{1,4}|0", cand_key):
+            elif (not tones and re.fullmatch(r"[1-6]{1,4}|0", cand_key)) or (
+                tones and re.fullmatch(r"[1-6]{2,4}|0", cand_key)
+            ):
                 body = body[: len(body) - len(cand_key)]
                 if cand_key == "0":
                     tone_bars = "⁰"
@@ -510,6 +560,11 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
                     tone_bars, clamped6 = _digits_to_chao(cand_key)
                     if clamped6:
                         notes.append(f"原调值:{cand_key}")
+            elif tones and re.fullmatch(r"[1-9][a-z]?", cand_key):
+                # Unmapped tone-class key when tonesMap exists: strip key without fabricating a fake Chao pitch
+                body = body[: len(body) - len(cand_key)]
+                tone_class = cand_key
+                notes.append(f"未定义调类:{cand_key}")
         else:
             m_existing_tone = TONE_CHARS_TAIL_RE.search(body)
             if m_existing_tone:
@@ -519,14 +574,18 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
         if sandhi_suffix and tone_bars:
             notes.append(f"变调:({sandhi_suffix})")
 
-        # Step 5: Sinological symbol normalization
-        body = body.replace("g", "ɡ").replace("ʻ", "ʰ")
-        body = re.sub(r"(tɕ|tʂ|tʃ|ts|dʑ|dʐ|dʒ|dz|pf|kx|[pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'", r"\1ʰ", body)
+        # Faithful scholarly display IPA (before acoustic synthesis adaptations)
+        display_body = _normalize_homoglyphs(body).replace("ʻ", "ʰ")
+        display_body = re.sub(r"(tɕ|tʂ|tʃ|ts|dʑ|dʐ|dʒ|dz|pf|kx|[pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'", r"\1ʰ", display_body)
+        display_ipa = unicodedata.normalize("NFC", display_body + tone_bars).strip()
+
+        # Step 5: Sinological symbol normalization for acoustic synthesis
+        body = display_body
         body = re.sub(r"z[\u0329\u030d]", "ɿ", body)
         body = re.sub(r"ʐ[\u0329\u030d]", "ʅ", body)
         body = re.sub(r"([mnŋlv])\u030d", "\\1\u0329", body)
 
-        # Step 6: Unreleased oral stop codas
+        # Step 6: Unreleased oral stop codas (synthesis only)
         body = STOP_FINAL_RE.sub(r"\1̚", body)
         body = body.replace("ʔ̚", "ʔ").replace("ʔʰ", "ʔ")
 
@@ -535,20 +594,26 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
             notes.append(f"原式:{raw_tok}")
             body = MURMUR_STOP_RE.sub(r"\1ʱ", body)
 
-        # Map superscript glide vowels (ᵘ→ʷ, ⁱ→ʲ, ʸ→ᶣ) before stripping other transition letters
-        for sup_ch, glide_ch in SUPER_GLIDE_MAP.items():
-            if sup_ch in body:
-                notes.append(f"原式:{raw_tok}")
-                body = body.replace(sup_ch, glide_ch)
+        # Map superscript glide vowels (post-vocalic -> diphthong glide, post-consonantal -> secondary articulation)
+        prev_body = body
+        body = _apply_super_glides(body)
+        if body != prev_body:
+            notes.append(f"原式:{raw_tok}")
+
+        # Map vowel superscript nasal `Vⁿ` -> `Ṽ`
+        prev_body = body
+        body = _apply_vowel_nasal_super(body)
+        if body != prev_body:
+            notes.append(f"原式:{raw_tok}")
 
         if "·" in body or "・" in body:
             notes.append(f"原式:{raw_tok}")
             body = body.replace("·", "").replace("・", "")
 
-        # Step 8: Strip unregistered superscript fricativization letters
+        # Step 8: Strip unregistered superscript fricativization letters (promoting sole superscript vowel first)
         if UNREGISTERED_SUPER_RE.search(body):
             notes.append(f"原式:{raw_tok}")
-            body = UNREGISTERED_SUPER_RE.sub("", body)
+            body = _strip_or_promote_unregistered_supers(body)
 
         # Step 9: Unicode NFC + validity gate
         ipa = unicodedata.normalize("NFC", body + tone_bars).strip()
@@ -565,6 +630,7 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
         normalized_items.append(
             {
                 "ipa": ipa,
+                "displayIpa": display_ipa,
                 "raw": raw_tok,
                 "toneClass": tone_class,
                 "toneName": tone_name,
@@ -628,6 +694,7 @@ def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, str]]:
         tone_bar = GY_FOUR_TONE_CHAO.get(tone_char, "")
 
         body = slot_raw.replace("*", "")
+        display_ipa = unicodedata.normalize("NFC", _normalize_homoglyphs(body).replace("ʻ", "ʰ")).strip()
         # Extract existing tone bars if any
         m_chao = TONE_CHARS_TAIL_RE.search(body)
         if m_chao:
@@ -637,6 +704,7 @@ def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, str]]:
         else:
             body = _strip_combining_tone_accents(body)
             # Strip Middle Chinese tone suffix letters (X/H; or q/h/d for msoeg/unt in 上/去)
+            # NOTE: entering-tone `-q` in msoeg (slot 17) is a genuine IPA uvular plosive [q], NEVER glottal ʔ!
             if body.endswith(("X", "H")):
                 if not tone_bar:
                     tone_bar = "˧˥" if body.endswith("X") else "˥˩"
@@ -645,8 +713,6 @@ def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, str]]:
                 body = body[:-1]
             elif tone_char == "去" and (body.endswith("h") or (body.endswith("d") and slot in (14, 15, 16, 17))):
                 body = body[:-1]
-            elif tone_char == "入" and body.endswith("q"):
-                body = body[:-1] + "ʔ"
             elif not tone_bar and body.endswith(("q", "h")) and slot in (14, 15, 16, 17):
                 if body.endswith("q"):
                     tone_bar = "˧˥"
@@ -655,14 +721,14 @@ def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, str]]:
                     tone_bar = "˥˩"
                     body = body[:-1]
 
-        body = body.replace("g", "ɡ").replace("ʻ", "ʰ").replace("'", "ʰ").replace("ʼ", "ʰ")
-        for sup_ch, glide_ch in SUPER_GLIDE_MAP.items():
-            body = body.replace(sup_ch, glide_ch)
+        body = _normalize_homoglyphs(body).replace("ʻ", "ʰ").replace("'", "ʰ")
+        body = _apply_super_glides(body)
+        body = _apply_vowel_nasal_super(body)
         body = re.sub(r"z[\u0329\u030d]", "ɿ", body)
         body = re.sub(r"ʐ[\u0329\u030d]", "ʅ", body)
         body = re.sub(r"([mnŋlv])\u030d", "\\1\u0329", body)
         body = MURMUR_STOP_RE.sub(r"\1ʱ", body)
-        body = UNREGISTERED_SUPER_RE.sub("", body)
+        body = _strip_or_promote_unregistered_supers(body)
         body = STOP_FINAL_RE.sub(r"\1̚", body)
         body = body.replace("ʔ̚", "ʔ").replace("ʔʰ", "ʔ")
 
@@ -674,6 +740,7 @@ def _normalize_gy_packed_cell(raw_cell: str, slot: int) -> list[dict[str, str]]:
         out.append(
             {
                 "ipa": ipa,
+                "displayIpa": display_ipa,
                 "raw": slot_raw,
                 "toneClass": tone_char,
                 "toneName": f"{tone_char}聲" if tone_char else "",
@@ -775,15 +842,25 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
             seg = match.group(0)
             if seg.startswith("["):
                 return seg
+            # Preserve Baxter-Sagart phonetic uncertainty parens like `(r)` or `(s)`; strip only glosses/annotations
+            if oc_kind == "baisha" and seg.startswith("(") and not HAN_RE.search(seg):
+                return seg
             inner = seg[1:-1].strip()
             if inner:
                 notes.append(inner)
             return ""
 
         body = OUTER_PAREN_RE.sub(_strip_oc_meta, body)
+        # Preserve faithful scholarly display form (normalize fullwidth/homoglyphs, keep Cə./C./[x]/(r)/· intact, NO forced ̚)
+        disp_raw = body.replace("*", "").replace("~", "").strip()
+        if oc_kind == "baisha":
+            disp_raw = disp_raw.replace("G", "ɢ").replace("ˁ", "ˤ").replace("@", "ə")
+        display_ipa = unicodedata.normalize("NFC", _normalize_homoglyphs(disp_raw)).strip()
+
         body = body.replace("*", "").replace("~", "").replace("·", "").replace("・", "")
         if oc_kind == "baisha":
-            # Map G->ɢ before g->ɡ, unwrap Baxter-Sagart `[x]`/`<x>`, assimilate `N-`, and clean `Cə-` / `C.`
+            # Map G->ɢ before g->ɡ, drop uncertain `(r)` for synthesis, unwrap `[x]`/`<x>`, assimilate `N-`, drop `Cə.`/`C.`
+            body = re.sub(r"\([^)]*\)", "", body)
             body = body.replace("[", "").replace("]", "").replace("<", "").replace(">", "")
             body = body.replace("G", "ɢ").replace("ˁ", "ˤ").replace("@", "ə")
             body = re.sub(r"(?:^|\b)C(?:ə[.-]?|[.-])", "", body)
@@ -792,6 +869,8 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
             body = re.sub(r"([ptkq])h", r"\1ʰ", body)
             body = body.replace("ng", "ŋ")
         else:
+            # Drop PBOC/OC unknown pre-initial placeholder `C.` (e.g. `C.rˤah` -> `rˤah`) for synthesis
+            body = re.sub(r"(?:^|\b)C(?:ə[.-]?|[.-])", "", body)
             body = body.replace("[", "").replace("]", "").replace("<", "").replace(">", "").replace("-", "").replace(".", "")
             body = re.sub(r"([ptk])h", r"\1ʰ", body)
             body = _convert_oc_voiceless_onset(body)
@@ -801,13 +880,14 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
         body = SUPERSCRIPT_DIGITS_RE.sub(
             lambda m: "".join(SUPER_CHAO_MAP.get(c, c) for c in m.group(0)), body
         )
-        body = body.replace("g", "ɡ").replace("ʻ", "ʰ").replace("'", "ʰ").replace("ʼ", "ʰ")
+        # Never convert `ʼ` (ejective) to `ʰ`; in Zhengzhang OC `'` is NOT aspiration (strip cleanly in synth)
+        body = _normalize_homoglyphs(body).replace("ʻ", "ʰ").replace("'", "")
         body = body.replace("ẘ", "w̥")
-        for sup_ch, glide_ch in SUPER_GLIDE_MAP.items():
-            body = body.replace(sup_ch, glide_ch)
+        body = _apply_super_glides(body)
+        body = _apply_vowel_nasal_super(body)
         body = MURMUR_STOP_RE.sub(r"\1ʱ", body)
-        body = UNREGISTERED_SUPER_RE.sub("", body)
-        body = STOP_FINAL_RE.sub(r"\1̚", body)
+        body = _strip_or_promote_unregistered_supers(body)
+        # Old Chinese reconstructions do NOT force unreleased `̚` on final -p/-t/-k
         body = body.replace("ʔ̚", "ʔ").replace("ʔʰ", "ʔ")
 
         ipa = unicodedata.normalize("NFC", body).strip()
@@ -817,6 +897,7 @@ def _normalize_historical_oc_cell(raw_cell: str, oc_kind: str) -> list[dict[str,
         out.append(
             {
                 "ipa": ipa,
+                "displayIpa": display_ipa or ipa,
                 "raw": tok,
                 "toneClass": "",
                 "toneName": "",

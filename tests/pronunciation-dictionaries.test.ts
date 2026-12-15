@@ -2,6 +2,8 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reviewText } from '@vocalcut/g2p';
 import { predictSpeechProsody } from '../src/data/prosody-model';
 import { coreDialect } from '../src/data/dialect-user-library';
+import { DIALECT_PACKS } from '../src/data/dialect-packs';
+import { buildDialectGroupSources } from '../src/components/research/use-pronunciation-dictionaries';
 import {
   builtInDialectProfile, builtInReadingScope, dictionaryIpaUnits, effectiveBuiltinRow, ipaUnitKey, isDictionaryIpa, loadDictionaryCatalog,
   personalEntryForReading, replaceDictionaryUnits,
@@ -98,5 +100,14 @@ describe('pronunciation dictionary management', () => {
   it('allows splitting a single-unit IPA into multiple units when replacing without prosody preservation', () => {
     expect(replaceDictionaryUnits('ma˥pa˧', [0], 'ma˥ pa˧', false)).toBe('ma˥ pa˧');
     expect(dictionaryIpaUnits(replaceDictionaryUnits('ma˥pa˧', [0], 'ma˥ pa˧', false))).toEqual(['ma˥', 'pa˧']);
+  });
+
+  it('keeps the built-in Guangzhou Cantonese example preset visible in the custom dialect group', () => {
+    const sources = buildDialectGroupSources([], false);
+    expect(sources).toEqual([
+      expect.objectContaining({ id: 'yue', name: DIALECT_PACKS.yue.name, kind: 'preset' }),
+    ]);
+    const withLegacy = buildDialectGroupSources([], true);
+    expect(withLegacy.map((item) => item.id)).toEqual(['yue', 'new']);
   });
 });

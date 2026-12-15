@@ -12,7 +12,8 @@ import { stageAudioSettings, stageLayer, type NleClip } from './nle-timeline';
 import { visualSynthesisMotion } from './stage-audio';
 import { renderStageTract3DSnapshot, type StageTract3DViewAngle } from './stage-tract-3d';
 import { readStageCinemaConfig } from './stage-fx';
-import { paintFiguraTract, FIGURA_2D_VIEWBOX } from './stage-figura';
+import { figuraRollNotes, paintFiguraTract, FIGURA_2D_VIEWBOX, FIGURA_SPEECH_2D_VIEWBOX } from './stage-figura';
+import { hasSpokenSyllables } from './stage-figura-speech';
 
 export type StageTractDimension = '2d' | '3d';
 export type StageTractHeadMode = 'head' | 'none';
@@ -139,8 +140,12 @@ export interface StageAnatomy2DOptions {
   showHead?: boolean;
   bustBase?: boolean;
   monitor?: boolean;
-  /** Figura stage look: pale head silhouette, ink walls and an accent tongue (always shows the head). */
+  /** Figura stage look: Figure-2 pale head silhouette with accurate sagittal anatomy. */
   figura?: boolean;
+  /** Figura speech mode: enlarged portrait crop filling the left column. */
+  figuraSpeech?: boolean;
+  /** Figura speech mode: show velopharyngeal open/closed status badge in the lower-left neck. */
+  velumBadge?: boolean;
 }
 
 export function stageAnatomy(
@@ -152,9 +157,18 @@ export function stageAnatomy(
   const showHead = opts.showHead !== false;
   const bustBase = opts.bustBase !== false;
   const figura = opts.figura === true;
+  const figuraSpeech = figura && opts.figuraSpeech === true;
+  const velumBadge = figura && opts.velumBadge === true;
   const rasterWidth = opts.monitor ? 540 : 1000;
   const appearance = readAnatomyDisplay().key;
-  const key = JSON.stringify([id, figura ? 'figura' : style, appearance, showHead ? 'head' : 'none', bustBase ? 'bust' : 'raw', rasterWidth]);
+  const key = JSON.stringify([
+    id,
+    figura ? (figuraSpeech ? (velumBadge ? 'figura-speech-vb' : 'figura-speech') : 'figura') : style,
+    appearance,
+    showHead ? 'head' : 'none',
+    bustBase ? 'bust' : 'raw',
+    rasterWidth,
+  ]);
   const reused = cache.get(key);
   if (reused) return reused;
   const pending = (async (): Promise<StageAnatomy> => {
@@ -165,7 +179,9 @@ export function stageAnatomy(
     }
     const svg = document.createElementNS(SVG, 'svg');
     if (figura) {
-      paintFiguraTract(svg, resolved, FIGURA_2D_VIEWBOX);
+      paintFiguraTract(svg, resolved, figuraSpeech ? FIGURA_SPEECH_2D_VIEWBOX : FIGURA_2D_VIEWBOX, {
+        showVelumBadge: velumBadge,
+      });
     } else {
       const viewBox = showHead ? STAGE_HEAD_2D_VIEWBOX : STAGE_ORAL_2D_VIEWBOX;
       paintReferenceFrame(svg, resolved, { controls: false, showHead, bustBase, viewBox });
@@ -308,6 +324,8 @@ function prefetchMonitorWindow(
   phraseFallback?: string,
   warmRaster = false,
   figura = false,
+  figuraSpeech = false,
+  velumBadge = false,
 ): Promise<Map<string, PaintableTractFrame>> | null {
   const quantizedStart = Math.max(clip.startSmp, Math.floor(startSample / MONITOR_STEP_SMP) * MONITOR_STEP_SMP);
   const toFetch: ClipPoseSample[] = [];
@@ -340,7 +358,9 @@ function prefetchMonitorWindow(
     monitorContourInflight.set(entry.poseKey, single);
     if (warmRaster) {
       // Pre-rasterize upcoming frames asynchronously while the previous frames play.
-      void single.then(frame => stageAnatomy(frame, style, 'contour/' + entry.poseKey, { showHead, bustBase: true, monitor: true, figura })).catch(() => {});
+      void single.then(frame => stageAnatomy(frame, style, 'contour/' + entry.poseKey, {
+        showHead, bustBase: true, monitor: true, figura, figuraSpeech, velumBadge,
+      })).catch(() => {});
     }
   }
   return batchPromise;
@@ -369,7 +389,16 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
 
   const viewCfg = readStageTractViewConfig(stageLayer(project, 'v1'));
   const showHead = viewCfg.headMode !== 'none';
-  const figura = readStageCinemaConfig(project).look === 'figura';
+  const cinema = readStageCinemaConfig(project);
+  const figura = cinema.look === 'figura';
+  const phrase = project.clips[stagePhraseId(clip, clips, phraseFallback) ?? ''];
+  const hasV0Video = Boolean(
+    stageLayer(project, 'v0')?.visible
+    && clips.some(c => c.track === 'v0' && c.startSmp <= sample && sample < c.endSmp && c.assetId),
+  );
+  const figuraSpeech = figura && !hasV0Video && cinema.speechStage
+    && figuraRollNotes(phrase).length <= 1 && hasSpokenSyllables(phrase);
+  const velumBadge = figuraSpeech && cinema.velumBadge;
 
   // 3D spatial vocal tract + Synth head model (requires non-planar 3D speaker & VTL pose meshes)
   if (viewCfg.dimension === '3d' && !speaker.endsWith('-2D')) {
@@ -440,17 +469,19 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
 
   if (monitor) {
     if (!monitorContourCache.has(poseKey) && !monitorContourInflight.has(poseKey)) {
-      void prefetchMonitorWindow(project, clip, clips, sample, style, showHead, draft, phraseFallback, true, figura);
+      void prefetchMonitorWindow(project, clip, clips, sample, style, showHead, draft, phraseFallback, true, figura, figuraSpeech, velumBadge);
     } else {
       const lookaheadSample = sample + MONITOR_LOOKAHEAD_TRIGGER * MONITOR_STEP_SMP;
       if (lookaheadSample < clip.endSmp) {
         const ahead = resolveClipPoseAt(project, clip, clips, lookaheadSample, draft, phraseFallback).pose;
         if (!monitorContourCache.has(ahead.poseKey) && !monitorContourInflight.has(ahead.poseKey)) {
-          void prefetchMonitorWindow(project, clip, clips, lookaheadSample, style, showHead, draft, phraseFallback, true, figura);
+          void prefetchMonitorWindow(project, clip, clips, lookaheadSample, style, showHead, draft, phraseFallback, true, figura, figuraSpeech, velumBadge);
         }
       }
     }
-    return stageAnatomy(() => monitorContour(input, local, poseKey), style, 'contour/' + poseKey, { showHead, bustBase: true, monitor: true, figura });
+    return stageAnatomy(() => monitorContour(input, local, poseKey), style, 'contour/' + poseKey, {
+      showHead, bustBase: true, monitor: true, figura, figuraSpeech, velumBadge,
+    });
   }
   return stageAnatomy(async () => {
     const source = await resolveVtlPose(input);
@@ -458,5 +489,5 @@ export async function stageClipAnatomy(project: VcProject, clip: NleClip, clips:
     return { t_s: local / SAMPLE_RATE_HZ, params: (source.limited ?? input.params) as number[],
       contours: source.contours as PaintableTractFrame['contours'],
       nasal_area_cm2: Number((source.nasal as { port_area?: number } | undefined)?.port_area ?? source.nasal_area ?? 0) };
-  }, style, 'vtl/' + poseKey, { showHead, bustBase: true, monitor: false, figura });
+  }, style, 'vtl/' + poseKey, { showHead, bustBase: true, monitor: false, figura, figuraSpeech, velumBadge });
 }

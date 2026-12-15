@@ -32,6 +32,15 @@ export interface StageAudioTrackSettings {
   solo?: boolean;
   removed?: boolean;
 }
+export interface SpeechClipMeta {
+  title?: string;
+  subtitle?: string;
+  seal?: string;
+  category?: string;
+  equalDurationMs?: number;
+  consonantFloorPct?: number;
+  consonantFloorMs?: number;
+}
 export interface NleClip {
   id: string;
   track: StageTargetId;
@@ -56,6 +65,7 @@ export interface NleClip {
   muted?: boolean;
   duetVoice?: number;
   duetLayer?: string;
+  speechMeta?: SpeechClipMeta;
 }
 const isTrack = (id: string): id is StageTargetId => isStageVisualTrack(id) || isStageAudioTrack(id);
 const isInstrument = (value: unknown): value is Instrument => instruments.some(option => option.value === value);
@@ -305,6 +315,15 @@ export function readTimeline(project: VcProject, clipId: string): NleClip[] {
         } : undefined,
         gain: typeof data.gain === 'number' && Number.isFinite(data.gain) && data.gain >= 0 ? data.gain : undefined,
         gainPoints: isStageAudioTrack(data.track) ? readStageGainPoints(data.gainPoints) : undefined,
+        speechMeta: data.speechMeta && typeof data.speechMeta === 'object' ? {
+          title: typeof data.speechMeta.title === 'string' ? data.speechMeta.title.slice(0, 24) : undefined,
+          subtitle: typeof data.speechMeta.subtitle === 'string' ? data.speechMeta.subtitle.slice(0, 60) : undefined,
+          seal: typeof data.speechMeta.seal === 'string' ? data.speechMeta.seal.slice(0, 20) : undefined,
+          category: typeof data.speechMeta.category === 'string' ? data.speechMeta.category.slice(0, 24) : undefined,
+          equalDurationMs: typeof data.speechMeta.equalDurationMs === 'number' && Number.isFinite(data.speechMeta.equalDurationMs) ? data.speechMeta.equalDurationMs : undefined,
+          consonantFloorPct: typeof data.speechMeta.consonantFloorPct === 'number' && Number.isFinite(data.speechMeta.consonantFloorPct) ? data.speechMeta.consonantFloorPct : undefined,
+          consonantFloorMs: typeof data.speechMeta.consonantFloorMs === 'number' && Number.isFinite(data.speechMeta.consonantFloorMs) ? data.speechMeta.consonantFloorMs : undefined,
+        } : undefined,
         startSmp: t_smp!,
       },
       poseFramesFrom, rowsFrom,

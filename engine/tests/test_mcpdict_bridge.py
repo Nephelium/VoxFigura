@@ -220,7 +220,48 @@ class McpDictBridgeTest(unittest.TestCase):
                 self.assertEqual(by_key["中原音韻::0"]["readings"][0]["ipa"], "pai˨˩˦")
                 self.assertIn("入派三聲", by_key["中原音韻::0"]["readings"][0]["note"])
                 self.assertEqual(by_key["鄭張上古"]["readings"][0]["ipa"], "praːɡ")
-                self.assertEqual(by_key["白－沙上古"]["readings"][0]["ipa"], "pˤrak̚")
+                self.assertEqual(by_key["白－沙上古"]["readings"][0]["ipa"], "pˤrak")
+                self.assertEqual(by_key["白－沙上古"]["readings"][0]["displayIpa"], "pˤrak")
+
+                # Regression checks for CLEANER_VERSION=3:
+                # 1. msoeg entering-tone uvular `-q` preserved (never corrupted to `ʔ`)
+                gy_msoeg_slots = ["/".join(["x"] * 17 + ["sɑq", "心開一唐入", "宕", "開一宕心", "鐸", "鐸", "蘇各"])][0]
+                msoeg_res = normalize_mcpdict_item_cell(
+                    {"packedKind": "gy", "packedSlot": 17, "historicalKind": "", "tonesMap": {}},
+                    gy_msoeg_slots,
+                )
+                self.assertEqual(msoeg_res[0]["displayIpa"], "sɑq")
+                self.assertEqual(msoeg_res[0]["ipa"], "sɑq̚˧")
+
+                # 2. Baxter-Sagart phonetic `(r)` preserved in displayIpa, `Cə.` kept in displayIpa
+                bs_lu = normalize_mcpdict_item_cell(
+                    {"packedKind": "", "packedSlot": 0, "historicalKind": "baisha", "tonesMap": {}},
+                    "Cə．rˤak－s",
+                )
+                self.assertEqual(bs_lu[0]["displayIpa"], "Cə.rˤak-s")
+                self.assertEqual(bs_lu[0]["ipa"], "rˤaks")
+                bs_qiu = normalize_mcpdict_item_cell(
+                    {"packedKind": "", "packedSlot": 0, "historicalKind": "baisha", "tonesMap": {}},
+                    "［g］（r）u",
+                )
+                self.assertEqual(bs_qiu[0]["displayIpa"], "[ɡ](r)u")
+                self.assertEqual(bs_qiu[0]["ipa"], "ɡu")
+
+                # 3. Sole superscript vowel promoted, vowel nasal Vⁿ -> Ṽ, homoglyphs fixed, mid-contour 0 -> ˩
+                dial_fix = normalize_mcpdict_cell(
+                    "tɕʰʑᵉ1, mæⁿ1, łau1, siǝu1",
+                    {"1": ("3204", "阴平")},
+                )
+                by_disp = {r["displayIpa"]: r["ipa"] for r in dial_fix}
+                self.assertEqual(by_disp["tɕʰʑᵉ˧˨˩˦"], "tɕʰʑe˧˨˩˦")
+                self.assertEqual(by_disp["mæⁿ˧˨˩˦"], "mæ̃˧˨˩˦")
+                self.assertEqual(by_disp["ɬau˧˨˩˦"], "ɬau˧˨˩˦")
+                self.assertEqual(by_disp["siəu˧˨˩˦"], "siəu˧˨˩˦")
+
+                # 4. Single-digit unmatched tone key does NOT fabricate flat Chao pitch `˦` when tonesMap is non-empty
+                unmatched = normalize_mcpdict_cell("nu4", {"1": ("35", "阴平"), "5": ("24", "去")})
+                self.assertEqual(unmatched[0]["ipa"], "nu")
+                self.assertIn("未定义调类:4", unmatched[0]["note"])
 
                 # Export Zhengzhang OC & verify CLEANER_VERSION
                 exported = bridge.export_dialect("鄭張上古")
@@ -613,7 +654,8 @@ class McpDictBridgeTest(unittest.TestCase):
                 self.assertEqual(oc_glottal["readings"][0]["ipa"], "kloːmʔ")
 
                 hz = bridge.lookup_char(chr(0x4E00), ipa_only=False, lang_keys=["杭州"])["items"][0]
-                self.assertEqual(hz["readings"][0]["ipa"], "koʷ˧˧")
+                self.assertEqual(hz["readings"][0]["ipa"], "kou̯˧˧")
+                self.assertEqual(hz["readings"][0]["displayIpa"], "koᵘ˧˧")
             finally:
                 bridge.unmount(delete_cache=True)
 

@@ -117,7 +117,35 @@ describe('MCPDict direct official-repository mode and pure TS phonological clean
     expect(normalizeMcpDictItemCell(zzOcItem, '*hljwiʔ〚書脂合〛')[0]?.ipa).toBe('l̥jwiʔ');
 
     const bsOcItem = { packedKind: '' as const, packedSlot: 0, historicalKind: 'baisha' as const, tonesMap: {} };
-    expect(normalizeMcpDictItemCell(bsOcItem, '*N-pˤrak')[0]?.ipa).toBe('mpˤrak̚');
+    expect(normalizeMcpDictItemCell(bsOcItem, '*N-pˤrak')[0]).toMatchObject({
+      ipa: 'mpˤrak',
+      displayIpa: 'N-pˤrak',
+    });
+    expect(normalizeMcpDictItemCell(bsOcItem, '［g］（r）u')[0]).toMatchObject({
+      ipa: 'ɡu',
+      displayIpa: '[ɡ](r)u',
+    });
+
+    const msoegItem = { packedKind: 'gy' as const, packedSlot: 17, historicalKind: '' as const, tonesMap: {} };
+    const msoegRow = [...Array(17).fill('x'), 'sɑq', '心開一唐入', '宕', '開一宕心', '鐸', '鐸', '蘇各'].join('/');
+    expect(normalizeMcpDictItemCell(msoegItem, msoegRow)[0]).toMatchObject({
+      ipa: 'sɑq̚˧',
+      displayIpa: 'sɑq',
+    });
+
+    const fixItem = {
+      packedKind: '' as const,
+      packedSlot: 0,
+      historicalKind: '' as const,
+      tonesMap: parseMcpTonesJson({ '1': ['3204', '1', '1a', '阴平'] }),
+    };
+    const fixed = normalizeMcpDictItemCell(fixItem, 'tɕʰʑᵉ1, mæⁿ1, łau1, nu4');
+    expect(fixed.map((r) => [r.displayIpa, r.ipa])).toEqual([
+      ['tɕʰʑᵉ˧˨˩˦', 'tɕʰʑe˧˨˩˦'],
+      ['mæⁿ˧˨˩˦', 'mæ̃˧˨˩˦'],
+      ['ɬau˧˨˩˦', 'ɬau˧˨˩˦'],
+      ['nu', 'nu'],
+    ]);
 
     const gy14Item = { packedKind: 'gy' as const, packedSlot: 14, historicalKind: '' as const, tonesMap: {} };
     const gySlots = [

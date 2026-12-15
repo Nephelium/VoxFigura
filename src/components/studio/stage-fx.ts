@@ -66,10 +66,18 @@ export interface StageCinemaConfig {
   outroSubtitle: string;
   /** Figura look: vertical title on the right (empty = project name). */
   lookTitle: string;
+  /** Figura look: optional edition / dialect seal badge beneath the right vertical title. */
+  lookSeal: string;
   /** Figura look: live piano roll of the current sung phrase in the middle band. */
   pianoRoll: boolean;
   /** Figura look: labels on the piano roll keys. */
   rollKeyLabel: 'note' | 'jianpu' | 'hz' | 'none';
+  /** Figura look: automatic speech poster layout (five-level tone / F0 roll & IPA card) for spoken clips. */
+  speechStage: boolean;
+  /** Figura look: optional red Serif footnote line below the reading progress strip in speech mode. */
+  speechFootnote: string;
+  /** Figura look: show velopharyngeal open/closed status badge in the lower-left neck in speech mode. */
+  velumBadge: boolean;
 }
 
 export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
@@ -88,8 +96,12 @@ export const DEFAULT_STAGE_CINEMA: Readonly<StageCinemaConfig> = {
   outroTitle: 'VoxFigura',
   outroSubtitle: '声道可见 · 声音可塑',
   lookTitle: '',
+  lookSeal: '',
   pianoRoll: true,
   rollKeyLabel: 'note',
+  speechStage: true,
+  speechFootnote: '',
+  velumBadge: true,
 };
 
 export const ROLL_KEY_LABEL_OPTIONS: ReadonlyArray<{ value: StageCinemaConfig['rollKeyLabel']; label: string }> = [
@@ -190,8 +202,12 @@ export function readStageCinemaConfig(project: VcProject): StageCinemaConfig {
       outroTitle: typeof parsed.outroTitle === 'string' ? parsed.outroTitle.slice(0, 60) : DEFAULT_STAGE_CINEMA.outroTitle,
       outroSubtitle: typeof parsed.outroSubtitle === 'string' ? parsed.outroSubtitle.slice(0, 80) : DEFAULT_STAGE_CINEMA.outroSubtitle,
       lookTitle: typeof parsed.lookTitle === 'string' ? parsed.lookTitle.slice(0, 10) : DEFAULT_STAGE_CINEMA.lookTitle,
+      lookSeal: typeof parsed.lookSeal === 'string' ? parsed.lookSeal.slice(0, 16) : DEFAULT_STAGE_CINEMA.lookSeal,
       pianoRoll: typeof parsed.pianoRoll === 'boolean' ? parsed.pianoRoll : DEFAULT_STAGE_CINEMA.pianoRoll,
       rollKeyLabel: ROLL_KEY_LABEL_OPTIONS.some(o => o.value === parsed.rollKeyLabel) ? parsed.rollKeyLabel! : DEFAULT_STAGE_CINEMA.rollKeyLabel,
+      speechStage: typeof parsed.speechStage === 'boolean' ? parsed.speechStage : DEFAULT_STAGE_CINEMA.speechStage,
+      speechFootnote: typeof parsed.speechFootnote === 'string' ? parsed.speechFootnote.slice(0, 120) : DEFAULT_STAGE_CINEMA.speechFootnote,
+      velumBadge: typeof parsed.velumBadge === 'boolean' ? parsed.velumBadge : DEFAULT_STAGE_CINEMA.velumBadge,
     };
   } catch {
     return { ...DEFAULT_STAGE_CINEMA };

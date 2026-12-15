@@ -779,7 +779,7 @@ export function convertMcpDictSingleTableCell(raw: string): string | null {
   body = body
     .replace(/g/gu, 'ɡ')
     .replace(/ʻ/gu, 'ʰ')
-    .replace(/([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])['ʼ]/gu, '$1ʰ')
+    .replace(/([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'/gu, '$1ʰ')
     .replace(/z[\u0329\u030d]/gu, 'ɿ')
     .replace(/ʐ[\u0329\u030d]/gu, 'ʅ')
     .replace(/([mnŋlv])\u030d/gu, '$1\u0329')

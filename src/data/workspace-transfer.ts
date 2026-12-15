@@ -137,6 +137,15 @@ export interface WorkspaceAudio {
   stageAutoplay?: boolean;
   sourceKind?: 'ipa-synth' | 'audio-reconstruct';
   stageOrigin?: { projectId: string; clipId: string; referenceClipId?: string; referenceVoiceId?: string };
+  speechMeta?: {
+    title?: string;
+    subtitle?: string;
+    seal?: string;
+    category?: string;
+    equalDurationMs?: number;
+    consonantFloorPct?: number;
+    consonantFloorMs?: number;
+  };
 }
 
 const pending = new Map<AudioDestination, WorkspaceAudio>();
