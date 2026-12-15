@@ -1,4 +1,4 @@
-import { normalizedPhone } from '@/data/ipa-segments';
+import { normalizedPhone, stripIpaToneDiacritics } from '@/data/ipa-segments';
 
 export type VowelReferenceMode = 'transfer' | 'recorded';
 export interface RecordedVowelFormants {
@@ -43,7 +43,7 @@ function stripCentralAliasSuffix(raw: string): string {
 }
 
 export const vowelSymbolKey = (symbol: string): string => {
-  const cleaned = normalizedPhone(stripCentralAliasSuffix(symbol)).normalize('NFD');
+  const cleaned = normalizedPhone(stripIpaToneDiacritics(stripCentralAliasSuffix(symbol))).normalize('NFD');
   const hasNasal = cleaned.includes('\u0303');
   const withoutNasal = cleaned.replaceAll('\u0303', '');
   if (withoutNasal === 'ᴀ' || withoutNasal === 'a\u0308') {

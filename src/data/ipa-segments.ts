@@ -760,7 +760,10 @@ export function resolveVoicingCounterpart(raw: string): string {
 
 /** Canonical symbol used for pose and synthesis lookup while keeping written annotation spelling intact. */
 export function poseLookupIpa(ipa: string): string {
-  return canonicalizeAffricateIpa(nasalPoseIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(ipa))));
+  const withoutTones = stripIpaToneDiacritics(ipa)
+    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
+    .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘]/gu, '');
+  return canonicalizeAffricateIpa(nasalPoseIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(withoutTones))));
 }
 
 const toneSigns: Record<string, string> = {
@@ -773,11 +776,19 @@ const toneSigns: Record<string, string> = {
   '̂': '51',
   '᷄': '35',
   '᷅': '13',
+  '\u1dc6': '31',
+  '\u1dc7': '53',
   '᷈': '342',
+  '\u1dc9': '424',
 };
 
 export function stripIpaToneDiacritics(raw: string): string {
-  return [...raw.normalize('NFD')].filter(mark => !Object.hasOwn(toneSigns, mark)).join('').normalize('NFC');
+  const hasCedilla = raw.includes('ç');
+  const protectedSrc = hasCedilla ? raw.replaceAll('ç', '\ue000') : raw;
+  const stripped = [...protectedSrc.normalize('NFD')]
+    .filter((mark) => !Object.hasOwn(toneSigns, mark))
+    .join('');
+  return (hasCedilla ? stripped.replaceAll('\ue000', 'ç') : stripped).normalize('NFC');
 }
 
 function parseChaoOrSuperscriptDigits(seq: string): {

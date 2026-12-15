@@ -8,6 +8,7 @@ import { synthesisWorkerCall } from './browser-synthesis-worker';
 import { loadBrowserPython, type BrowserPython, type BrowserPythonPackage } from './browser-python';
 import bridge from './browser-ipa2tract-bridge.py?raw';
 import keyframeLite from '../../engine/keyframe_lite.py?raw';
+import bellOverlay from '../../engine/bell_overlay.py?raw';
 import m33OnnxRuntime from '../../engine/m33_onnx_runtime.py?raw';
 import m33QtaBaseline from '../../engine/m33_qta_baseline.py?raw';
 import onnxInference from '../../engine/onnx_inference.py?raw';
@@ -132,6 +133,7 @@ async function initializeTrajectory(): Promise<PythonRuntime> {
   ]);
   for (const [name, source] of Object.entries({
     keyframe_lite: keyframeLite,
+    bell_overlay: bellOverlay,
     m33_onnx_runtime: m33OnnxRuntime,
     m33_qta_baseline: m33QtaBaseline,
     onnx_inference: onnxInference,

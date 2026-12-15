@@ -19,7 +19,7 @@ import {
   usesTrialReferenceTrajectory,
   writtenToneLevels,
 } from '../src/data/ipa-segments';
-import { quickIpaAliases, quickIpaKey } from '../src/components/research/quick-ipa';
+import { FALLBACK_TONE_GROUPS, quickIpaAliases, quickIpaKey } from '../src/components/research/quick-ipa';
 import {
   createIpaPoseSet,
   deleteIpaPoseSet,
@@ -38,8 +38,9 @@ import { mixedSpeechTokens, planReading, speechTokens } from '@vocalcut/g2p';
 import { msToSamples } from '@vocalcut/core';
 import { useWorkbenchStore } from '../src/stores/workbench';
 import { buildAnnotationSynthesis } from '../src/components/research/annotation-audio';
-import { buildSegmentsForSyllable, findSyllableNucleusIndex } from '../src/components/research/research-utils';
+import { buildSegmentsForSyllable, findSyllableNucleusIndex, ipaFavoriteKey } from '../src/components/research/research-utils';
 import { lookupVfpackPose } from '../src/data/browser-ipa2tract';
+import { vowelSymbolKey } from '../src/data/ipa-vowel-measurements';
 
 describe('narrow IPA from user dictionaries', () => {
   it('retains the interval scope of combining marks, tie bars and release letters', () => {
@@ -730,5 +731,53 @@ describe('JD2 conditioned posture', () => {
     expect(setIpaPoseProtected('ȡʑ', true, asymId2!)).toBe(true);
     expect(Boolean(getProtectedIpaPose('ȡʑ', asymId2!))).toBe(true);
     deleteIpaPoseSet(asymId2!);
+  });
+
+  it('strips all 13 combining tone diacritics from pose/vowel lookups without breaking pitch parsing or favorite keys', () => {
+    const toneMarks: ReadonlyArray<readonly [string, string]> = [
+      ['\u030b', '5'],
+      ['\u0301', '4'],
+      ['\u0304', '3'],
+      ['\u0300', '2'],
+      ['\u030f', '1'],
+      ['\u030c', '15'],
+      ['\u0302', '51'],
+      ['\u1dc4', '35'],
+      ['\u1dc5', '13'],
+      ['\u1dc6', '31'],
+      ['\u1dc7', '53'],
+      ['\u1dc8', '342'],
+      ['\u1dc9', '424'],
+    ];
+    const vfRaw = JSON.parse(gunzipSync(readFileSync('assets/web-synthesis/default-ipa-poses.vfpack')).toString('utf8')) as Record<string, [number[], number[]]>;
+    const vfTable = new Map(Object.entries(vfRaw));
+    const poseA = resolvePtbIpaPose('a', 'JD2');
+    const poseNasalA = resolvePtbIpaPose('ã', 'JD2');
+
+    for (const [mark, digits] of toneMarks) {
+      expect(writtenToneLevels(`a${mark}`)).toBe(digits);
+      for (const base of ['a', 'i', 'u', 'ã', 'a̰', 'a̤', 'ç'] as const) {
+        expect(poseLookupIpa(`${base}${mark}`)).toBe(poseLookupIpa(base));
+      }
+      expect(lookupVfpackPose(vfTable, `a${mark}`)?.[0]).toEqual(vfRaw['a'][0]);
+      expect(lookupVfpackPose(vfTable, `ã${mark}`)?.[0]).toEqual(vfRaw['ã'][0]);
+      expect(vowelSymbolKey(`a${mark}`)).toBe('a');
+      expect(resolvePtbIpaPose(`a${mark}`, 'JD2').params19).toEqual(poseA.params19);
+      expect(resolvePtbIpaPose(`ã${mark}`, 'JD2').params19).toEqual(poseNasalA.params19);
+    }
+
+    expect(poseLookupIpa('a˥')).toBe('a');
+    expect(poseLookupIpa('ç\u0301')).toBe('ç');
+    expect(stripIpaToneDiacritics('ç\u1dc8')).toBe('ç');
+
+    const poseSetId = createIpaPoseSet('test_tone_pose_key', { 'a\u1dc8': poseA.params19 }, []);
+    expect(poseSetId).toBeDefined();
+    expect(getSelectedIpaPoseMatch('a', poseSetId!)?.exact).toBe(true);
+    expect(getSelectedIpaPoseMatch('a\u1dc4', poseSetId!)?.exact).toBe(true);
+    deleteIpaPoseSet(poseSetId!);
+
+    const toneButtons = FALLBACK_TONE_GROUPS[1].items;
+    const favKeys = new Set(toneButtons.map((item) => ipaFavoriteKey(item)));
+    expect(favKeys.size).toBe(toneButtons.length);
   });
 });

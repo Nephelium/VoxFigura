@@ -1363,7 +1363,7 @@ class DenseEngineManager:
         # T-21: Apply raised-cosine bell overlays when editing a reference trajectory without IPA2Tract-Lite
         raw_spans = payload.get("segment_edits") or (payload.get("articulation_spans") if not payload.get("bell_modulated") else None)
         if isinstance(raw_spans, list) and speaker in ("JD2", "JD2-2D"):
-            from keyframe_lite import apply_keyframe_bell_overlays_tract19
+            from bell_overlay import apply_keyframe_bell_overlays_tract19
 
             tract_mod, bell_err = apply_keyframe_bell_overlays_tract19(
                 tract_arr, raw_spans, field_prefix="segment_edits" if "segment_edits" in payload else "articulation_spans",
@@ -2008,7 +2008,7 @@ class DenseEngineManager:
 
         raw_spans = payload.get("segment_edits") or (payload.get("articulation_spans") if not payload.get("bell_modulated") else None)
         if isinstance(raw_spans, list) and speaker in ("JD2", "JD2-2D"):
-            from keyframe_lite import apply_keyframe_bell_overlays_tract19
+            from bell_overlay import apply_keyframe_bell_overlays_tract19
             tract_mod, bell_err = apply_keyframe_bell_overlays_tract19(
                 tract_arr, raw_spans, field_prefix="segment_edits" if "segment_edits" in payload else "articulation_spans",
             )

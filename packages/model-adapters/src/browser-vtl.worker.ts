@@ -32,10 +32,7 @@ const files = import.meta.glob<string>([
   '../../../engine/vtl_native/phonetic_core/**/*.py',
   '../../../engine/dense_channel.py',
   '../../../engine/audio_transitions.py',
-  '../../../engine/keyframe_lite.py',
-  '../../../engine/ipa_articulation.py',
-  '../../../engine/ipa_reference_trajectory.py',
-  '../../../engine/ipa_reference_library.py',
+  '../../../engine/bell_overlay.py',
   '../../../engine/trills.py',
   '../../../engine/validation.py',
 ], { query: '?raw', import: 'default', eager: true });

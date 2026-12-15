@@ -392,8 +392,29 @@ _AFFRICATE_CANON_PREFIX_RULES: Tuple[Tuple[str, str, bool], ...] = (
     ("d𝼅", "ɖ𝼅", False),
 )
 
-# Combining tone/accent marks stripped only if attached to precomposed Latin vowels (e.g. ā, ă, á)
-_NFD_EXTRA_STRIP_RE = re.compile(r"[\u0300\u0301\u0302\u0304\u030b\u030c\u030f]")
+# Combining IPA tone diacritics (U+0300..U+030F + Combining Diacritical Marks Supplement U+1DC4..U+1DC9)
+_COMBINING_TONE_MARKS_RE = re.compile(r"[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9]")
+# Full suprasegmental tone/intonation marks stripped during segmental articulation/pose/feature lookup
+_SUPRASEGMENTAL_TONE_MARKS_RE = re.compile(
+    r"[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9"
+    r"\u02e5-\u02e9\ua712-\ua716\u2070\u00b9\u00b2\u00b3\u2074\u2075\ua71b\ua71c\u2197\u2198]"
+)
+_NFD_EXTRA_STRIP_RE = _COMBINING_TONE_MARKS_RE
+
+
+def strip_ipa_tone_marks(sym: str) -> str:
+    """Strip combining tone diacritics and suprasegmental tone/step marks while preserving `ç` and segmental diacritics."""
+    s = (sym or "").strip()
+    if not s:
+        return ""
+    has_cedilla = "ç" in s
+    if has_cedilla:
+        s = s.replace("ç", "\uE000")
+    s = unicodedata.normalize("NFD", s)
+    s = _SUPRASEGMENTAL_TONE_MARKS_RE.sub("", s)
+    if has_cedilla:
+        s = s.replace("\uE000", "ç")
+    return unicodedata.normalize("NFC", s)
 
 
 def _canonicalize_ipa_input(sym: str) -> str:
@@ -419,6 +440,7 @@ def _canonicalize_ipa_input(sym: str) -> str:
     if has_cedilla:
         s = s.replace("ç", "\uE000")
     s = unicodedata.normalize("NFD", s)
+    s = _SUPRASEGMENTAL_TONE_MARKS_RE.sub("", s)
     if has_cedilla:
         s = s.replace("\uE000", "ç")
     for k, v in _SPACING_DIACRITIC_EQUIV.items():
@@ -480,7 +502,8 @@ def canonicalize_affricate_ipa(sym: str) -> str:
 
 def canonicalize_ipa_lookup(sym: str) -> str:
     """Canonicalize affricate variants and obstruent voicing counterparts for synthesis/pose lookup."""
-    s1 = canonicalize_affricate_ipa((sym or "").strip())
+    s0 = strip_ipa_tone_marks(sym)
+    s1 = canonicalize_affricate_ipa(s0)
     s2 = resolve_voicing_counterpart(s1)
     return canonicalize_affricate_ipa(s2)
 

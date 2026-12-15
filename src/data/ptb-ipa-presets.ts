@@ -1,4 +1,4 @@
-import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, phoneTraits, resolveVoicingCounterpart } from './ipa-segments';
+import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, phoneTraits, resolveVoicingCounterpart, stripIpaToneDiacritics } from './ipa-segments';
 import modifierData from './jd2-ipa-modifiers.json';
 import { ref } from 'vue';
 import type { TractParamName } from '../../packages/core-ts/src/types';
@@ -895,7 +895,7 @@ function lookupDirect(index: Map<string, RawPtbEntry>, sym: string): RawPtbEntry
 
 function stripSuprasegmentals(sym: string, keepRelease = false): string {
   const re = keepRelease ? /[ˈˌːˑʰʱ̚ʼ˘\u0306\u031A]/gu : /[ˈˌːˑʰʱ̚ⁿˡʼ˘\u0306\u031A]/gu;
-  return normalizeSymbolKey(sym)
+  return stripIpaToneDiacritics(normalizeSymbolKey(sym))
     .replaceAll('\u25cc', '')
     .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '')
     .replace(/[0-9⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖]+/gu, '')

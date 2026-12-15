@@ -904,7 +904,7 @@ class M27Bridge:
 
         raw_spans = payload.get("segment_edits") or (payload.get("articulation_spans") if predicted_rows is None else None)
         if isinstance(raw_spans, list):
-            from keyframe_lite import apply_keyframe_bell_overlays_tract19
+            from bell_overlay import apply_keyframe_bell_overlays_tract19
 
             tract_mod, bell_err = apply_keyframe_bell_overlays_tract19(
                 tract, raw_spans, field_prefix="segment_edits" if "segment_edits" in payload else "articulation_spans",
@@ -1151,7 +1151,7 @@ class M27Bridge:
 
         raw_spans = payload.get("segment_edits") or (payload.get("articulation_spans") if predicted_rows is None else None)
         if isinstance(raw_spans, list):
-            from keyframe_lite import apply_keyframe_bell_overlays_tract19
+            from bell_overlay import apply_keyframe_bell_overlays_tract19
 
             tract_mod, bell_err = apply_keyframe_bell_overlays_tract19(
                 tract, raw_spans, field_prefix="segment_edits" if "segment_edits" in payload else "articulation_spans",

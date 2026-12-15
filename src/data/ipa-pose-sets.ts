@@ -1,4 +1,4 @@
-import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone } from './ipa-segments';
+import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, stripIpaToneDiacritics } from './ipa-segments';
 import { ref, shallowRef } from 'vue';
 
 export const RECORDED_IPA_SET_ID = 'recorded-default';
@@ -14,7 +14,10 @@ type StoredSets = { selected: string; sets: IpaPoseSet[] };
 const defaults: StoredSets = { selected: RECORDED_IPA_SET_ID, sets: [] };
 
 export function ipaPoseKey(symbol: string): string {
-  return normalizedPhone(symbol).replace(/[\s͜͢͡]/gu, '').replaceAll('g', 'ɡ').replaceAll('̊', '̥');
+  return stripIpaToneDiacritics(normalizedPhone(symbol))
+    .replace(/[\s͜͢͡]/gu, '')
+    .replaceAll('g', 'ɡ')
+    .replaceAll('̊', '̥');
 }
 function validPose(params: unknown): params is number[] {
   return Array.isArray(params) && params.length === 19 && params.every(value => Number.isFinite(value));
