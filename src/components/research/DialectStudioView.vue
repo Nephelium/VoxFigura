@@ -1440,8 +1440,9 @@ watchEffect(() => {
         </div>
 
         <div v-if="allowRules" class="editorial-card">
-          <strong>变调规则的优先级</strong>
-          <p>内核按 <code>lexical</code>（词项特例）→ <code>word_pattern</code>（吴语广用式整词调型）→ <code>pair</code>（邻接双字变调）顺序单次扫描，每个音节最多改写一次，保证确定性收敛不死循环。</p>
+          <strong>变调规则的写法、优先级与实时校验</strong>
+          <p>内核按 <code>lexical</code>（词项特例，单字用 <code>/</code> 分隔，可选 <code>+ 后字调</code>）→ <code>word_pattern</code>（整词广用式，<code>首字调 + X + Y</code>）→ <code>pair</code>（邻接双字，<code>左调 + 右调</code>）顺序单次扫描，每个音节最多改写一次。</p>
+          <p>第 3 栏「连读变调规则」内置写法规范表与一键模板，每条规则都会实时回显「脚本可执行」语义或报错原因，点「代入沙盒」可一键验证命中结果。</p>
         </div>
 
         <div class="editorial-card">
