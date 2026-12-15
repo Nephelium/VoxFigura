@@ -13,7 +13,7 @@ VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggr
      In combination with VoxFigura source code (`GPL-3.0-or-later`), both are compatible under GPL v3;
      downstream redistributors wishing to redistribute the collection under a version strictly later than
      GPL-3.0 must remove or replace `cmn-cd.tsv.gz`.
-   - `nan-tw-itaigi.tsv.gz` uses GPL-3.0-or-later-compatible `CC0-1.0`.
+   - `nan-tw-itaigi.tsv.gz` (`CC0-1.0`) and `beida-18.tsv.gz` (`CC-BY-4.0`) use GPL-3.0-or-later-compatible open licenses.
 
 2. Per-Source Attributions, Pinned Commits & Modifications:
    - ChhoeTaigi #7 (iTaigi 華台對照典): CC0-1.0 (`nan-tw-itaigi.tsv.gz`).
@@ -28,3 +28,5 @@ VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggr
      Authors: English Wiktionary contributors (https://en.wiktionary.org/, including community revisions derived from Module:zh/data/dial-pron) & Jackson L. Lee, Lucas F.E. Ashby, M. Elizabeth Garza, Yeonju Lee-Sikka, Sean Miller, Alan Wong, Arya D. McCarthy, & Kyle Gorman (LREC 2020, "Massively Multilingual Pronunciation Modeling with WikiPron").
    - Chengdu Shupin Dialect Lexicon (四川话通用拼音 · 成都词表): GPL-3.0 (`cmn-cd.tsv.gz`).
      Authors: Papnas, Ciphotis, & Shupin contributors (Papnas/shupin @ fad8ebe464effbc12466d218b81afbce047b3b5b).
+   - Beida Sinitic Dialect Vocabularies CLDF (北大漢語方言詞彙): CC BY 4.0 (`beida-18.tsv.gz`).
+     Derived from Peking University (1964) 《汉语方言词汇》; curated by Lexibank / Cross-Linguistic Data Formats (lexibank/beidasinitic @ 6bb8f57330f3b28c126a633f2c2adc6d01d0f555).

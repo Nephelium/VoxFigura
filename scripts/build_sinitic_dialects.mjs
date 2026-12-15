@@ -1644,11 +1644,12 @@ async function main() {
   const { t2s, s2t } = loadOpenCcCharMaps();
 
   console.log('[1/4] Fetching curated upstream license texts...');
-  const [cc0Text, syndictLicData, wikipronApache, shupinGpl] = await Promise.all([
+  const [cc0Text, syndictLicData, wikipronApache, shupinGpl, beidaLic] = await Promise.all([
     fetchPinned('chhoetaigi', 'LICENSE').catch(() => ''),
     fetchPinned('hakka', 'LICENSE-DATA'),
     fetchPinned('wikipron', 'LICENSE.txt'),
     fetchPinned('shupin', 'LICENSE.md'),
+    fetchPinned('beida', 'LICENSE'),
   ]);
 
   // Verify syndict/hakka README Zenodo DOI
@@ -1668,6 +1669,7 @@ async function main() {
   fs.writeFileSync(path.join(LIC_DIR, 'cc-by-sa-4.0.txt'), ccBySaBody, 'utf8');
   fs.writeFileSync(path.join(LIC_DIR, 'wikipron-apache-2.0.txt'), wikipronApache, 'utf8');
   fs.writeFileSync(path.join(LIC_DIR, 'shupin-gpl-3.0.txt'), shupinGpl, 'utf8');
+  fs.writeFileSync(path.join(LIC_DIR, 'beidasinitic-cc-by-4.0.txt'), beidaLic, 'utf8');
 
   const manifestShards = {};
 
@@ -1762,6 +1764,26 @@ async function main() {
   };
   console.log(`  cmn-cd: ${shupinBuilt.outLines.length} rows (raw=${shupinBuilt.totalRows}, unmapped=${shupinBuilt.unmappedCount})`);
 
+  // 6. Beida 18-Dialect CLDF (`lexibank/beidasinitic`, CC BY 4.0, catalogOnly)
+  console.log('[6/6] Building Beida 18-Dialect CLDF (`lexibank/beidasinitic`, CC BY 4.0)...');
+  const [bLang, bParam, bForms] = await Promise.all([
+    fetchPinned('beida', 'cldf/languages.csv'),
+    fetchPinned('beida', 'cldf/parameters.csv'),
+    fetchPinned('beida', 'cldf/forms.csv'),
+  ]);
+  const beidaLines = buildBeida18Shard(bLang, bParam, bForms);
+  manifestShards['beida-18.tsv.gz'] = {
+    ...writeGzipShard('beida-18.tsv.gz', beidaLines),
+    dialectId: 'beida-18',
+    license: 'CC-BY-4.0',
+    licenseFile: 'public/licenses/beidasinitic-cc-by-4.0.txt',
+    upstreamRepo: UPSTREAM.beida.repo,
+    commit: UPSTREAM.beida.commit,
+    sourceFiles: ['cldf/languages.csv', 'cldf/parameters.csv', 'cldf/forms.csv'],
+    modifications: 'Converted curated CLDF Segments (+ syllable boundaries) using explicit slash whitelist (preserving erhua vowels and Hefei/Yangzhou iĩ medial), merged bare-glide splits, added affricate tie-bars and -p/-t/-k unreleased marks, converted sandhi/citation tones to Chao citation(sandhi) while preserving neutral ⁰. Catalog-only comparative sandbox.',
+  };
+  console.log(`  beida-18: ${beidaLines.length} rows`);
+
   // Write comprehensive attribution file
   const attributionText = `VoxFigura Built-in Sinitic Dialect Dictionaries — Attribution & GPLv3 §5 Aggregation Notice
 ===============================================================================================
@@ -1778,7 +1800,7 @@ async function main() {
      In combination with VoxFigura source code (\`GPL-3.0-or-later\`), both are compatible under GPL v3;
      downstream redistributors wishing to redistribute the collection under a version strictly later than
      GPL-3.0 must remove or replace \`cmn-cd.tsv.gz\`.
-   - \`nan-tw-itaigi.tsv.gz\` uses GPL-3.0-or-later-compatible \`CC0-1.0\`.
+   - \`nan-tw-itaigi.tsv.gz\` (\`CC0-1.0\`) and \`beida-18.tsv.gz\` (\`CC-BY-4.0\`) use GPL-3.0-or-later-compatible open licenses.
 
 2. Per-Source Attributions, Pinned Commits & Modifications:
    - ChhoeTaigi #7 (iTaigi 華台對照典): CC0-1.0 (\`nan-tw-itaigi.tsv.gz\`).
@@ -1793,6 +1815,8 @@ async function main() {
      Authors: English Wiktionary contributors (https://en.wiktionary.org/, including community revisions derived from Module:zh/data/dial-pron) & Jackson L. Lee, Lucas F.E. Ashby, M. Elizabeth Garza, Yeonju Lee-Sikka, Sean Miller, Alan Wong, Arya D. McCarthy, & Kyle Gorman (LREC 2020, "Massively Multilingual Pronunciation Modeling with WikiPron").
    - Chengdu Shupin Dialect Lexicon (四川话通用拼音 · 成都词表): GPL-3.0 (\`cmn-cd.tsv.gz\`).
      Authors: Papnas, Ciphotis, & Shupin contributors (${UPSTREAM.shupin.repo} @ ${UPSTREAM.shupin.commit}).
+   - Beida Sinitic Dialect Vocabularies CLDF (北大漢語方言詞彙): CC BY 4.0 (\`beida-18.tsv.gz\`).
+     Derived from Peking University (1964) 《汉语方言词汇》; curated by Lexibank / Cross-Linguistic Data Formats (${UPSTREAM.beida.repo} @ ${UPSTREAM.beida.commit}).
 `;
   fs.writeFileSync(path.join(LIC_DIR, 'sinitic-dialects-attribution.txt'), attributionText, 'utf8');
 

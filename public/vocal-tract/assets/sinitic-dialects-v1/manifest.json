@@ -2,8 +2,8 @@
   "version": "1.0.0",
   "generatedAt": "2026-12-14T05:26:09.226Z",
   "aggregationNotice": "VoxFigura source code is licensed under GPL-3.0-or-later. Runtime dictionary shards in this directory labeled CC-BY-SA-4.0 are independent GPLv3 Section 5 aggregate data assets governed solely by CC BY-SA 4.0 (not relicensed to GPL-3.0-or-later), shipped without DRM and freely extractable under CC BY-SA 4.0.",
-  "totalBytes": 3674837,
-  "totalShards": 5,
+  "totalBytes": 3913920,
+  "totalShards": 6,
   "files": {
     "nan-tw-itaigi.tsv.gz": {
       "fileName": "nan-tw-itaigi.tsv.gz",
@@ -98,6 +98,23 @@
         "shupin.dict.yaml"
       ],
       "modifications": "Converted Shupin dictionary following shupin_cendu.schema.yaml Chengdu algebra (入派阳平 5->2, 平翘合并 zh/ch/sh->z/c/s, hu->fu, r+i->ʐʅ, -e->ɛ, jqx+u5->io), restored primary-first weight ordering and simplified archaic collisions, converted Chengdu tones (55/21/53/213/33) to IPA, and added OpenCC simplified lookup keys."
+    },
+    "beida-18.tsv.gz": {
+      "fileName": "beida-18.tsv.gz",
+      "entries": 17543,
+      "bytes": 239083,
+      "sha256": "a743a535f48a740bc191ca403c2f5821a4ba398b7704927ba25511754f54cf93",
+      "dialectId": "beida-18",
+      "license": "CC-BY-4.0",
+      "licenseFile": "public/licenses/beidasinitic-cc-by-4.0.txt",
+      "upstreamRepo": "lexibank/beidasinitic",
+      "commit": "6bb8f57330f3b28c126a633f2c2adc6d01d0f555",
+      "sourceFiles": [
+        "cldf/languages.csv",
+        "cldf/parameters.csv",
+        "cldf/forms.csv"
+      ],
+      "modifications": "Converted curated CLDF Segments (+ syllable boundaries) using explicit slash whitelist (preserving erhua vowels and Hefei/Yangzhou iĩ medial), merged bare-glide splits, added affricate tie-bars and -p/-t/-k unreleased marks, converted sandhi/citation tones to Chao citation(sandhi) while preserving neutral ⁰. Catalog-only comparative sandbox."
     }
   }
 }

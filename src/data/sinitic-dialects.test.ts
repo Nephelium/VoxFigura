@@ -44,8 +44,8 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
       files: Record<string, { bytes: number; sha256: string; licenseFile: string; dialectId: string }>;
     };
     const fileEntries = Object.entries(manifest.files);
-    expect(fileEntries.length).toBe(5);
-    expect(manifest.totalShards).toBe(5);
+    expect(fileEntries.length).toBe(6);
+    expect(manifest.totalShards).toBe(6);
 
     const forbiddenPattern = /Taijit|Maryknoll|Embree|Kauiokpoo|KamJitian|CikLinBekIn\.md|詞表\.tsv|dist\/|現代漢語|hokkien|nanning\.tsv/i;
     for (const [fname, meta] of fileEntries) {
@@ -62,11 +62,12 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
     }
   });
 
-  it('loads all 4 built-in flagship dialect schemes cleanly with normalized IPA and resolves legacy dialect migrations', async () => {
-    expect(SINITIC_DIALECT_SCHEMES.length).toBe(4);
-    expect(Object.keys(LEGACY_SINITIC_DIALECT_FALLBACKS)).toHaveLength(16);
+  it('loads all 5 built-in flagship dialect schemes cleanly with normalized IPA and resolves legacy dialect migrations', async () => {
+    expect(SINITIC_DIALECT_SCHEMES.length).toBe(5);
+    expect(Object.keys(LEGACY_SINITIC_DIALECT_FALLBACKS)).toHaveLength(15);
     expect(resolveLegacySiniticDialectId('hak-mx')).toBe('hak-mh');
     expect(resolveLegacySiniticDialectId('builtin:dia-hak-mx')).toBe('hak-mh');
+    expect(resolveLegacySiniticDialectId('beida-18')).toBe('beida-18');
     expect(resolveLegacySiniticDialectId('yue-nn')).toBeNull();
     expect(resolveLegacySiniticDialectId('nan-tw')).toBe('nan-tw');
 
@@ -113,6 +114,11 @@ describe('Sinitic dialect dictionaries (Tier 1 & Tier 2) and Tier 3 clean-room B
     const wuuSh = await loadSiniticDialectDictionary('wuu-sh');
     expect(wuuSh.catalogOnly).toBeFalsy();
     expect(wuuSh.orderedKeys.length).toBeGreaterThan(500);
+
+    const beida = await loadSiniticDialectDictionary('beida-18');
+    expect(beida.catalogOnly).toBe(true);
+    expect(beida.orderedKeys.length).toBeGreaterThan(15000);
+    expect(lookupSiniticDialectHanRun('北京上海', beida)).toEqual([[], [], [], []]);
   });
 
   it('has zero canonical alias collisions across language routes, historical schemes, and sinitic schemes', () => {

@@ -136,6 +136,7 @@ const SINITIC_CITATION_IDS: Readonly<Record<SiniticDialectId, readonly string[]>
   'hak-mh': ['DATA-SYNDICT-HAKKA', 'DATA-OPENCC'],
   'cmn-cd': ['DATA-SHUPIN-CD', 'DATA-OPENCC'],
   'wuu-sh': ['DATA-WIKIPRON-SINITIC', 'DATA-OPENCC'],
+  'beida-18': ['DATA-BEIDASINITIC'],
 };
 
 function resolveBuiltinBaseCitations(params: {

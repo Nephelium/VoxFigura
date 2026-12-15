@@ -12,13 +12,13 @@ export type SiniticDialectId =
   | 'nan-tw'
   | 'hak-mh'
   | 'cmn-cd'
-  | 'wuu-sh';
+  | 'wuu-sh'
+  | 'beida-18';
 
 export const LEGACY_SINITIC_DIALECT_FALLBACKS: Readonly<Record<string, SiniticDialectId | null>> = {
   'hak-mx': 'hak-mh',
   'yue-nn': null,
   'csp-nn': null,
-  'beida-18': null,
   'wuu-nb': null,
   'cdo-fz-1929': null,
   'nan-tc': null,
@@ -36,7 +36,13 @@ export const LEGACY_SINITIC_DIALECT_FALLBACKS: Readonly<Record<string, SiniticDi
 export function resolveLegacySiniticDialectId(rawId: string | undefined): SiniticDialectId | null {
   if (!rawId) return null;
   const trimmed = rawId.startsWith('builtin:dia-') ? rawId.slice('builtin:dia-'.length) : rawId;
-  if (trimmed === 'nan-tw' || trimmed === 'hak-mh' || trimmed === 'cmn-cd' || trimmed === 'wuu-sh') {
+  if (
+    trimmed === 'nan-tw' ||
+    trimmed === 'hak-mh' ||
+    trimmed === 'cmn-cd' ||
+    trimmed === 'wuu-sh' ||
+    trimmed === 'beida-18'
+  ) {
     return trimmed;
   }
   return Object.hasOwn(LEGACY_SINITIC_DIALECT_FALLBACKS, trimmed)
@@ -110,6 +116,19 @@ export const SINITIC_DIALECT_SCHEMES: readonly SiniticDialectMeta[] = [
     phonologyNote: '成都主流音系：全浊入声与古清入合并派入阳平 21，保留见系细音腭化与舌尖元音 [ɿ]。',
     defaultAliases: ['四川话', '成都话'],
     shards: ['cmn-cd.tsv.gz'],
+  },
+  {
+    id: 'beida-18',
+    dictId: 'builtin:dia-beida-18',
+    name: '十八方言对比 · 北大汉语方言词汇',
+    shortLabel: '北大18方言',
+    tier: 1,
+    license: 'CC BY 4.0',
+    catalogOnly: true,
+    description: '源自北京大学 (1964)《汉语方言词汇》CLDF 数据集（lexibank/beidasinitic，CC BY 4.0），收录北京、成都、苏州、温州、长沙、南昌、梅县、广州、厦门、潮州、福州等 18 点 905 核心词 IPA。',
+    phonologyNote: '多方言对比研究沙盒（仅限词典管理页检索对比、单条试听与发送至合成，不参与自由整句自动转写）。',
+    defaultAliases: [],
+    shards: ['beida-18.tsv.gz'],
   },
 ] as const;
 

@@ -1350,6 +1350,21 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "reference_note": "依 shupin_cendu.schema.yaml 成都音系代数规则（入派阳平、平翘合流、hu→fu 等）转换为带五度调值 IPA（阴平 55 / 阳平 21 / 上声 53 / 去声 213）并附 OpenCC 简体扩展索引。"
   },
   {
+    "id": "DATA-BEIDASINITIC",
+    "title": "北京大学《汉语方言词汇》18 点方言 CLDF 数据集 (lexibank/beidasinitic)",
+    "modules": ["发音词典管理"],
+    "importance": 69.92,
+    "acknowledgement_group": "academic",
+    "authors": "北京大学中国语言文学系语言学教研室（1964）；Johann-Mattis List 等（CLDF 数字化整理）",
+    "license": "CC BY 4.0",
+    "urls": {
+      "repo": "https://github.com/lexibank/beidasinitic",
+      "license_local": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/beidasinitic-cc-by-4.0.txt`
+    },
+    "citation": "北京大学中国语言文学系语言学教研室. 汉语方言词汇[M]. 北京: 文字改革出版社, 1964.\nLIST J M, et al. CLDF dataset derived from Beijing University's \"Hànyǔ fāngyán cíhuì\" (lexibank/beidasinitic)[DS/OL]. commit 6bb8f57. https://github.com/lexibank/beidasinitic.",
+    "reference_note": "覆盖北京、济南、沈阳、西安、成都、昆明、合肥、扬州、苏州、温州、长沙、双峰、南昌、梅县、广州、阳江、厦门、潮州、福州共 18 点（实载 20 地点条目）方言对比参考库，设为浏览对比与单条试听沙盒，不参与整句自动转写。"
+  },
+  {
     "id": "DATA-WIKIPRON-SINITIC",
     "title": "WikiPron / English Wiktionary 上海吴语 IPA 词表 (wuu-sh 独立分片)",
     "modules": ["发音词典管理", "语音合成", "编曲"],
