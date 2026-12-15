@@ -89,7 +89,7 @@ const { columnStyles, splitters, setPosition } = usePronunciationColumns(layoutH
 const ruleHost = ref<HTMLElement | null>(null);
 const editorTab = ref<'entry' | 'sandhi'>('entry');
 const hasSandhiEditor = computed(() => dialect.value !== undefined && dialect.value.base !== 'cmn');
-watch(() => source.value.id, () => { editorTab.value = 'entry'; });
+watch(() => source.value.id, () => { if (!hasSandhiEditor.value) editorTab.value = 'entry'; });
 const isEditable = computed(() => source.value.kind === 'personal' || source.value.kind === 'dialect');
 const isCurrent = computed(() => Boolean(book.value && isPersonalOverrideBook(book.value) && book.value.id === currentPersonal.value.id));
 const MCP_HOT_DIALECTS = ['廣州', '蘇州', '武漢', '長沙', '南昌', '太原', '福州', '潮州', '溫州', '南京', '西安', '哈爾濱'] as const;

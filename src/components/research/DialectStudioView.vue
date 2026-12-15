@@ -26,7 +26,14 @@ import {
 } from '@/data/dialect-exchange';
 import { RECORDED_IPA_SET_ID, ipaPoseSets } from '@/data/ipa-pose-sets';
 import { DIALECT_PACKS, type DialectSandhiRule, type DialectTone } from '@/data/dialect-packs';
-import { coreDialect, toneDigits, type SavedDialect } from '@/data/dialect-user-library';
+import {
+  coreDialect,
+  inspectSandhiRule,
+  SANDHI_RULE_TEMPLATES,
+  toneDigits,
+  type SandhiRuleInspection,
+  type SavedDialect,
+} from '@/data/dialect-user-library';
 import { dialectDraftKey, readDialectDraft, validatedDialectPitchRange } from '@/data/pronunciation-dictionaries';
 import { useWorkbenchStore } from '@/stores/workbench';
 import type { SelectOption } from '@/components/common/CustomSelect.vue';
@@ -92,7 +99,7 @@ let recordReqToken = 0;
 const sandboxInput = ref('');
 const sandboxWord = ref('');
 const sandboxNotice = ref('');
-const sandboxTrace = ref<SandhiSyllableOutput[]>([]);
+const sandboxTrace = ref<Array<SandhiSyllableOutput & { original_levels: string }>>([]);
 
 const linkedSet = ref(RECORDED_IPA_SET_ID);
 const recordText = ref('');
@@ -275,7 +282,17 @@ function loadDialectPack(key: string): void {
     toneNameDraft.value = editableTones.value[0]?.name ?? '';
     isPreviewingRecordingF0.value = false;
     rebuildF0OverlayFromActiveTone();
-    sandboxInput.value = editableTones.value.slice(0, 2).map(tone => tone.chao).join(' + ');
+    const firstSample = editableSandhi.value
+      .filter(r => r.en)
+      .map(r => inspectSandhiRule(r, editableTones.value))
+      .find(info => info.ok && info.sampleTest)?.sampleTest;
+    if (firstSample) {
+      sandboxInput.value = firstSample.tones;
+      sandboxWord.value = firstSample.word;
+    } else {
+      sandboxInput.value = editableTones.value.slice(0, 2).map(tone => tone.chao).join(' + ');
+      sandboxWord.value = '';
+    }
     runSandhiSimulation();
   } finally {
     loadingPack = false;
@@ -684,16 +701,58 @@ const sandhiTypeOptions: ReadonlyArray<SelectOption<'pair' | 'lexical' | 'word_p
   { value: 'word_pattern', label: 'word_pattern · 整词广用式' },
 ];
 
-function addSandhiRule(): void {
+const sandhiInspections = computed<SandhiRuleInspection[]>(() =>
+  editableSandhi.value.map(rule => inspectSandhiRule(rule, editableTones.value)),
+);
+
+const sandboxHasRewrite = computed(() => sandboxTrace.value.some(item => Boolean(item.rewritten_by)));
+
+function sandhiPlaceholders(type: DialectSandhiRule['type']): { trig: string; out: string } {
+  if (type === 'lexical') return { trig: '如 袋/盒/妹 或 一/不 + 51', out: '如 35' };
+  if (type === 'word_pattern') return { trig: '如 44 + X + Y（首字调 + 任意调）', out: '如 44 + 33 + 21' };
+  return { trig: '如 53 + 55 或 213 + X', out: '如 55 + 55 或 53 + X' };
+}
+
+function addSandhiRule(type: DialectSandhiRule['type'] = 'pair'): void {
   if (!props.editable) return;
+  const tpl = SANDHI_RULE_TEMPLATES[type];
   editableSandhi.value.push({
     en: true,
-    type: 'pair',
-    trig: '214 + 214',
-    out: '35 + 214',
-    note: '新建连读变调规则',
+    type: tpl.type,
+    trig: tpl.trig,
+    out: tpl.out,
+    note: tpl.note,
   });
   runSandhiSimulation();
+}
+
+function onSandhiTypeChange(rule: DialectSandhiRule): void {
+  if (!props.editable) return;
+  const matchesAnyTemplate = Object.values(SANDHI_RULE_TEMPLATES).some(
+    tpl => tpl.trig === rule.trig.trim() && tpl.out === rule.out.trim(),
+  );
+  if (matchesAnyTemplate || (!rule.trig.trim() && !rule.out.trim())) {
+    const next = SANDHI_RULE_TEMPLATES[rule.type];
+    rule.trig = next.trig;
+    rule.out = next.out;
+    rule.note = next.note;
+  }
+  runSandhiSimulation();
+}
+
+function testRuleInSandbox(idx: number): void {
+  const info = sandhiInspections.value[idx];
+  if (!info?.ok || !info.sampleTest) return;
+  sandboxInput.value = info.sampleTest.tones;
+  sandboxWord.value = info.sampleTest.word;
+  runSandhiSimulation();
+}
+
+function formatRewriteTag(raw: string): string {
+  if (raw.startsWith('lexical:')) return '词项特例';
+  if (raw.startsWith('word_pattern:')) return '整词广用式';
+  if (raw.startsWith('pair:')) return '邻接双字';
+  return raw;
 }
 
 function removeSandhiRule(idx: number): void {
@@ -718,6 +777,7 @@ function runSandhiSimulation(): void {
   const missing = tokens.filter(t => !resolveCategory(t));
   if(missing.length){sandboxNotice.value='当前词典没有调类 '+missing.join('、');sandboxTrace.value=[];return;}
   const example = [...sandboxWord.value.trim()];
+  const catById = new Map(categories.map(c => [c.id, c]));
   const testSylls = tokens.map((token, idx) => ({
     text: example[idx] ?? token,
     tone_id: resolveCategory(token)!.id,
@@ -725,7 +785,12 @@ function runSandhiSimulation(): void {
     is_prepausal: idx === tokens.length - 1,
   }));
   const res = applyDialectSandhi(pack, testSylls);
-  sandboxTrace.value = res.ok ? res.value : [];
+  sandboxTrace.value = res.ok
+    ? res.value.map(row => ({
+        ...row,
+        original_levels: catById.get(row.original_tone_id)?.levels ?? row.levels,
+      }))
+    : [];
 }
 
 async function auditionActiveTone(): Promise<void> {
@@ -1073,9 +1138,9 @@ watchEffect(() => {
 
     <Teleport v-if="allowRules && ruleHost" :to="ruleHost">
       <section class="dia-sandhi-panel" aria-label="连读变调规则">
-        <div v-if="!editable" class="dia-readonly-banner">
-          <span>内置方言变调规则为只读，可直接在下方沙盒试算。</span>
-          <button type="button" class="btn xs" @click="emit('copy')">
+        <div v-if="!editable" class="dia-readonly-banner is-sticky">
+          <span>出厂示例为只读，无法直接修改；点「复制后编辑」即可创建可编辑自建方言并自由增改规则。</span>
+          <button type="button" class="btn xs primary" @click="emit('copy')">
             <IconSvg name="copy" :size="11" /> 复制后编辑
           </button>
         </div>
@@ -1084,7 +1149,7 @@ watchEffect(() => {
             <IconSvg name="refresh" :size="11" />
             <span>运行沙盒校验</span>
           </button>
-          <button v-if="editable" type="button" class="btn xs primary" @click="addSandhiRule">
+          <button v-if="editable" type="button" class="btn xs primary" @click="addSandhiRule('pair')">
             <IconSvg name="plus" :size="11" />
             <span>新增规则</span>
           </button>
@@ -1099,8 +1164,56 @@ watchEffect(() => {
             <span>{{ hasUnsavedChanges ? '保存规则' : '已保存' }}</span>
           </button>
         </div>
+        <details class="dia-syntax-guide">
+          <summary>连读变调写法规范（3 类规则 · 脚本严格按此解析）</summary>
+          <div class="dia-syntax-body">
+            <table class="mini-tbl dia-syntax-tbl">
+              <thead>
+                <tr>
+                  <th>优先级与类型</th>
+                  <th>触发写法</th>
+                  <th>输出写法</th>
+                </tr>
+              </thead>
+              <tbody>
+                <tr>
+                  <td><strong>1. 词项特例</strong> <span class="mono muted">lexical</span></td>
+                  <td>单字或多字用 <code>/</code> 分隔，可选 <code>+ 后字调</code>，如 <code>袋/盒/妹</code>、<code>一/不 + 51</code></td>
+                  <td>目标五度数字，如 <code>35</code></td>
+                </tr>
+                <tr>
+                  <td><strong>2. 整词广用式</strong> <span class="mono muted">word_pattern</span></td>
+                  <td>首字调加任意位通配 <code>X/Y/*</code>，如吴语 <code>44 + X + Y</code></td>
+                  <td>等长五度调序，如 <code>44 + 33 + 21</code></td>
+                </tr>
+                <tr>
+                  <td><strong>3. 邻接双字</strong> <span class="mono muted">pair</span></td>
+                  <td><code>左调 + 右调</code>，可填五度、调名或 <code>X/*</code>，如 <code>53 + 55</code>、<code>213 + X</code></td>
+                  <td><code>左输出 + 右输出</code>（不变填 <code>X</code>），如 <code>55 + 55</code>、<code>53 + X</code></td>
+                </tr>
+              </tbody>
+            </table>
+            <p class="dia-syntax-note muted">
+              按 <code>lexical → word_pattern → pair</code> 单次扫描，每音节最多改写一次；入声无声除阻 <span class="ipa">[◌̚]</span> 请在右侧「调型」页勾选，不写在此处。
+            </p>
+            <div v-if="editable" class="dia-head-ctrls">
+              <span class="muted">快速插入模板：</span>
+              <button type="button" class="btn xs" @click="addSandhiRule('lexical')">+ 词项特例</button>
+              <button type="button" class="btn xs" @click="addSandhiRule('word_pattern')">+ 整词广用式</button>
+              <button type="button" class="btn xs" @click="addSandhiRule('pair')">+ 邻接双字</button>
+            </div>
+          </div>
+        </details>
         <div class="dia-sandhi-body">
-          <article v-for="(rule, idx) in editableSandhi" :key="ruleRenderKey(rule)" class="dia-rule">
+          <article
+            v-for="(rule, idx) in editableSandhi"
+            :key="ruleRenderKey(rule)"
+            class="dia-rule"
+            :class="{
+              'is-invalid': rule.en && !sandhiInspections[idx]?.ok,
+              'is-warning': rule.en && sandhiInspections[idx]?.ok && Boolean(sandhiInspections[idx]?.warning),
+            }"
+          >
             <div class="dia-rule-head">
               <label><input v-model="rule.en" type="checkbox" :disabled="!editable" @change="runSandhiSimulation" /> 启用</label>
               <CustomSelect
@@ -1109,24 +1222,67 @@ watchEffect(() => {
                 :disabled="!editable"
                 size="xs"
                 aria-label="规则类型"
-                @change="runSandhiSimulation"
+                @change="onSandhiTypeChange(rule)"
               />
-              <button v-if="editable" type="button" class="btn xs icon-only" aria-label="删除该规则" @click="removeSandhiRule(idx)">
-                <IconSvg name="trash" :size="11" />
-              </button>
+              <div class="dia-rule-head-acts">
+                <button
+                  type="button"
+                  class="btn xs"
+                  :disabled="!sandhiInspections[idx]?.ok || !sandhiInspections[idx]?.sampleTest"
+                  title="将匹配本条规则的示例调序与例词填入下方沙盒并立即试算"
+                  @click="testRuleInSandbox(idx)"
+                >
+                  代入沙盒
+                </button>
+                <button v-if="editable" type="button" class="btn xs icon-only" aria-label="删除该规则" @click="removeSandhiRule(idx)">
+                  <IconSvg name="trash" :size="11" />
+                </button>
+              </div>
             </div>
             <label class="dia-rule-field">
               <span>触发</span>
-              <input v-model="rule.trig" type="text" class="inp dia-cell-inp dia-ipa-inp" :readonly="!editable" @change="runSandhiSimulation" />
+              <input
+                v-model="rule.trig"
+                type="text"
+                class="inp dia-cell-inp dia-ipa-inp"
+                :placeholder="sandhiPlaceholders(rule.type).trig"
+                :readonly="!editable"
+                @input="runSandhiSimulation"
+              />
             </label>
             <label class="dia-rule-field">
               <span>输出</span>
-              <input v-model="rule.out" type="text" class="inp dia-cell-inp dia-ipa-inp" :readonly="!editable" @change="runSandhiSimulation" />
+              <input
+                v-model="rule.out"
+                type="text"
+                class="inp dia-cell-inp dia-ipa-inp"
+                :placeholder="sandhiPlaceholders(rule.type).out"
+                :readonly="!editable"
+                @input="runSandhiSimulation"
+              />
             </label>
             <label class="dia-rule-field dia-rule-note">
               <span>备注</span>
-              <input v-model="rule.note" type="text" class="inp dia-cell-inp" :readonly="!editable" />
+              <input v-model="rule.note" type="text" class="inp dia-cell-inp" placeholder="说明语音学来源或适用范围（仅展示，不参与解析）" :readonly="!editable" />
             </label>
+            <div class="dia-rule-status" role="status">
+              <template v-if="!rule.en">
+                <span class="dia-rule-pill is-muted">已停用</span>
+                <span class="muted">勾选「启用」后参与连读变调计算</span>
+              </template>
+              <template v-else-if="!sandhiInspections[idx]?.ok">
+                <span class="dia-rule-pill is-error">语法未识别</span>
+                <span class="dia-rule-msg is-error">{{ sandhiInspections[idx]?.error }}</span>
+              </template>
+              <template v-else-if="sandhiInspections[idx]?.warning">
+                <span class="dia-rule-pill is-warn">注意</span>
+                <span class="dia-rule-msg is-warn">{{ sandhiInspections[idx]?.warning }}</span>
+              </template>
+              <template v-else>
+                <span class="dia-rule-pill is-ok">脚本可执行</span>
+                <span class="dia-rule-msg">{{ sandhiInspections[idx]?.summary }}</span>
+              </template>
+            </div>
           </article>
           <p v-if="!editableSandhi.length" class="muted dia-rule-empty">当前词典没有自定义变调规则。</p>
           <div class="sandbox-box">
@@ -1145,7 +1301,7 @@ watchEffect(() => {
                 <input
                   v-model="sandboxWord"
                   class="inp"
-                  placeholder="测 lexical 特例时填写"
+                  placeholder="测 lexical 特例时填写，如 胶袋"
                   @keyup.enter="runSandhiSimulation"
                 />
               </label>
@@ -1159,11 +1315,14 @@ watchEffect(() => {
           <div v-if="sandboxTrace.length > 0" class="dia-trace-bar">
             <strong>变调试算</strong>
             <button type="button" class="btn xs" @click="sandboxTrace = []">清除结果</button>
-            <span v-for="item in sandboxTrace" :key="item.index" class="metric-chip">
+            <span v-for="item in sandboxTrace" :key="item.index" class="metric-chip" :title="item.rewritten_by || '未触发改写，保持原调'">
               <span>{{ item.text }}</span>
-              <span :class="item.checked ? 'ipa dia-chao-ipa' : 'mono'">{{ item.levels }}{{ item.checked ? '̚' : '' }}</span>
-              <span v-if="item.rewritten_by" class="tree-tag">{{ item.rewritten_by }}</span>
+              <span :class="item.checked ? 'ipa dia-chao-ipa' : 'mono'">
+                <template v-if="item.rewritten_by">{{ item.original_levels }}→</template>{{ item.levels }}{{ item.checked ? '̚' : '' }}
+              </span>
+              <span v-if="item.rewritten_by" class="tree-tag">{{ formatRewriteTag(item.rewritten_by) }}</span>
             </span>
+            <span v-if="!sandboxHasRewrite" class="muted">未命中启用规则（保持原调）</span>
           </div>
         </div>
       </section>
@@ -1332,6 +1491,13 @@ watchEffect(() => {
   background: var(--ctrl-bg);
   color: var(--muted);
   font-size: 0.85rem;
+}
+.dia-readonly-banner.is-sticky {
+  position: sticky;
+  top: 0;
+  z-index: var(--z-sticky);
+  background: var(--panel);
+  border-color: color-mix(in srgb, var(--accent) 36%, var(--panel-border));
 }
 .dia-guide, .dia-left-body, .dia-center { min-width: 0; min-height: 0; }
 .dia-left-body,
@@ -1628,12 +1794,101 @@ watchEffect(() => {
   font-size: 0.85rem;
 }
 
-.dia-rule { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 5px; padding: 6px; border: 1px solid var(--panel-border); border-radius: var(--r-ctrl); }
+.dia-syntax-guide {
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-ctrl);
+  background: var(--ctrl-bg);
+  padding: 6px 8px;
+  font-size: 0.83rem;
+}
+.dia-syntax-guide > summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--text);
+  user-select: none;
+}
+.dia-syntax-body {
+  display: grid;
+  gap: 6px;
+  margin-top: 6px;
+}
+.dia-syntax-tbl {
+  width: 100%;
+  font-size: 0.8rem;
+}
+.dia-syntax-tbl code,
+.dia-syntax-note code {
+  font-family: var(--font-mono);
+  font-size: 0.78rem;
+  color: var(--accent);
+}
+.dia-syntax-note {
+  margin: 0;
+  line-height: 1.45;
+  font-size: 0.8rem;
+}
+.dia-rule {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 5px;
+  padding: 7px;
+  border: 1px solid var(--panel-border);
+  border-radius: var(--r-ctrl);
+  background: color-mix(in srgb, var(--ctrl-bg) 45%, transparent);
+}
+.dia-rule.is-invalid {
+  border-color: color-mix(in srgb, var(--danger) 55%, var(--panel-border));
+}
+.dia-rule.is-warning {
+  border-color: color-mix(in srgb, var(--warning) 55%, var(--panel-border));
+}
 .dia-rule-head { grid-column: 1 / -1; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: 5px; align-items: center; }
 .dia-rule-head label { white-space: nowrap; }
+.dia-rule-head-acts { display: flex; align-items: center; gap: 4px; }
 .dia-rule-field { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px; align-items: center; }
 .dia-rule-field .inp { min-width: 0; }
 .dia-rule-note { grid-column: 1 / -1; }
+.dia-rule-status {
+  grid-column: 1 / -1;
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  padding-top: 4px;
+  border-top: 1px dashed var(--panel-border);
+  font-size: 0.8rem;
+  line-height: 1.35;
+}
+.dia-rule-pill {
+  flex: none;
+  padding: 1px 6px;
+  border-radius: var(--r-pill);
+  font-size: 0.74rem;
+  font-weight: 600;
+  border: 1px solid var(--panel-border);
+}
+.dia-rule-pill.is-ok {
+  color: var(--success);
+  border-color: color-mix(in srgb, var(--success) 45%, transparent);
+  background: color-mix(in srgb, var(--success) 10%, transparent);
+}
+.dia-rule-pill.is-warn {
+  color: var(--warning);
+  border-color: color-mix(in srgb, var(--warning) 45%, transparent);
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+}
+.dia-rule-pill.is-error {
+  color: var(--danger);
+  border-color: color-mix(in srgb, var(--danger) 45%, transparent);
+  background: color-mix(in srgb, var(--danger) 10%, transparent);
+}
+.dia-rule-pill.is-muted {
+  color: var(--muted);
+  background: var(--ctrl-bg);
+}
+.dia-rule-msg { color: var(--muted); }
+.dia-rule-msg.is-warn { color: var(--warning); }
+.dia-rule-msg.is-error { color: var(--danger); }
 .dia-rule-empty { margin: 4px 0; }
 
 .dia-left-body .param-sec { display: grid; gap: 9px; align-content: start; }

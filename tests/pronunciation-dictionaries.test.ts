@@ -1,7 +1,8 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { reviewText } from '@vocalcut/g2p';
 import { predictSpeechProsody } from '../src/data/prosody-model';
-import { coreDialect } from '../src/data/dialect-user-library';
+import { applyDialectSandhi } from '@vocalcut/core';
+import { coreDialect, inspectSandhiRule, toneDigits } from '../src/data/dialect-user-library';
 import { DIALECT_PACKS } from '../src/data/dialect-packs';
 import { buildDialectGroupSources } from '../src/components/research/use-pronunciation-dictionaries';
 import {
@@ -105,9 +106,48 @@ describe('pronunciation dictionary management', () => {
   it('keeps the built-in Guangzhou Cantonese example preset visible in the custom dialect group', () => {
     const sources = buildDialectGroupSources([], false);
     expect(sources).toEqual([
-      expect.objectContaining({ id: 'yue', name: DIALECT_PACKS.yue.name, kind: 'preset' }),
+      expect.objectContaining({ id: 'yue', name: DIALECT_PACKS.yue.name, kind: 'preset', roleBadge: '调型示例' }),
     ]);
     const withLegacy = buildDialectGroupSources([], true);
     expect(withLegacy.map((item) => item.id)).toEqual(['yue', 'new']);
+  });
+
+  it('validates all built-in dialect sandhi rules cleanly and provides executable sandbox samples', () => {
+    for (const key of ['yue', 'nan', 'wuu'] as const) {
+      const profile = builtInDialectProfile(key);
+      const pack = coreDialect(profile);
+      expect(profile.sandhi.length, key).toBeGreaterThan(0);
+      for (const rule of profile.sandhi) {
+        const info = inspectSandhiRule(rule, profile.tones);
+        expect(info.ok, `${key}: ${rule.trig} -> ${rule.out}`).toBe(true);
+        expect(info.warning, `${key}: ${rule.trig}`).toBeUndefined();
+        expect(info.sampleTest).toBeDefined();
+        const tokens = info.sampleTest!.tones.split('+').map(s => s.trim());
+        const wordChars = [...info.sampleTest!.word];
+        const sylls = tokens.map((tok, idx) => {
+          const digits = toneDigits(tok);
+          const cat = pack.categories.find(c => c.label === tok || c.id === tok || c.levels === digits);
+          expect(cat, `${key} sample tone ${tok}`).toBeDefined();
+          return { text: wordChars[idx] ?? tok, tone_id: cat!.id, domain_id: 'w1', is_prepausal: idx === tokens.length - 1 };
+        });
+        const res = applyDialectSandhi(pack, sylls);
+        expect(res.ok).toBe(true);
+        if (res.ok) {
+          expect(res.value.some(row => Boolean(row.rewritten_by)), `${key} sample triggers ${rule.trig}`).toBe(true);
+        }
+      }
+    }
+
+    const yueTones = builtInDialectProfile('yue').tones;
+    const legacyCoda = inspectSandhiRule({ en: true, type: 'word_pattern', trig: '-p/-t/-k', out: '[p̚/t̚/k̚]', note: '' }, yueTones);
+    expect(legacyCoda.ok).toBe(false);
+    expect(legacyCoda.legacySkipped).toBe(true);
+
+    const multiCharLex = inspectSandhiRule({ en: true, type: 'lexical', trig: '小称调', out: '[35] 升调', note: '' }, yueTones);
+    expect(multiCharLex.ok).toBe(true);
+    expect(multiCharLex.warning).toContain('多个汉字');
+
+    const badPair = inspectSandhiRule({ en: true, type: 'pair', trig: '53 + 55', out: '55 + 胡写', note: '' }, yueTones);
+    expect(badPair.ok).toBe(false);
   });
 });

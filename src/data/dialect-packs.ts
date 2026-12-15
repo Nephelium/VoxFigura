@@ -159,21 +159,14 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
         "type": "pair",
         "trig": "53 + 55",
         "out": "55 + 55",
-        "note": "高降并入高平连读"
+        "note": "老派高降 53 在高平 55 前并入高平连读"
       },
       {
         "en": true,
         "type": "lexical",
-        "trig": "小称调",
-        "out": "[35] 升调",
-        "note": "口语名词小称变调"
-      },
-      {
-        "en": true,
-        "type": "word_pattern",
-        "trig": "-p/-t/-k",
-        "out": "[p̚/t̚/k̚]",
-        "note": "仅闭塞无声除阻 [◌̚]"
+        "trig": "袋/盒/妹",
+        "out": "35",
+        "note": "口语常见单字小称变 35 升调（按单字字面匹配，复制后可按需增删字表）"
       }
     ],
     "phrases": {
@@ -184,6 +177,10 @@ export const DIALECT_PACKS: Record<string, DialectPack> = {
       "粤语研究": [
         "[jyːt̚² jyː²³ jiːn²¹ kɐu³³]",
         "阳入+阳上"
+      ],
+      "胶袋": [
+        "[kaːu⁵⁵ tɔːi²²]",
+        "单字小称变调示范（袋 22→35）"
       ]
     }
   },

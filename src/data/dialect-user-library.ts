@@ -60,17 +60,63 @@ export function toneDigits(value: string): string {
 }
 const levels = (text: string) => /^([0-5]{1,3})$/u.test(toneDigits(text)) ? toneDigits(text) : '';
 const wildcard = (text?: string) => !text || /^(?:[XYZ]|\*)$/iu.test(text);
+const outLevel = (value = '') => levels(value) || value.match(/\[([0-5]{1,3})\]/u)?.[1];
+const isLegacyCheckedCodaRow = (rule: Pick<DialectSandhiRule, 'type' | 'trig' | 'out'>) =>
+  rule.type === 'word_pattern' && /^-?[ptk](?:\/-?[ptk])+$/u.test(rule.trig.trim()) && rule.out.includes('̚');
 
-export function coreDialect(profile: Pick<SavedDialect, 'id' | 'name' | 'tones' | 'sandhi'> & Partial<Pick<SavedDialect, 'base'>>): DialectTonePack {
-  const categories = profile.tones.map((tone, index) => ({
-    id: tone.id || `T${index + 1}`, label: tone.name, levels: levels(tone.chao) || '33',
-    dur_scale: tone.checked ? .55 : 1, checked: tone.checked,
+export interface SandhiRuleInspection {
+  ok: boolean;
+  disabled?: boolean;
+  legacySkipped?: boolean;
+  compiled: SandhiRule[];
+  summary: string;
+  error?: string;
+  warning?: string;
+  sampleTest?: { tones: string; word: string };
+}
+
+export const SANDHI_RULE_TEMPLATES: Readonly<Record<DialectSandhiRule['type'], Omit<DialectSandhiRule, 'en'>>> = {
+  pair: {
+    type: 'pair',
+    trig: '53 + 55',
+    out: '55 + 55',
+    note: '邻接双字变调：前字按右邻声调改写（不变位置可填 X）',
+  },
+  lexical: {
+    type: 'lexical',
+    trig: '袋/盒/妹',
+    out: '35',
+    note: '词项特例变调：按单字字面匹配，多字用 / 分隔，可加 + 后字调',
+  },
+  word_pattern: {
+    type: 'word_pattern',
+    trig: '44 + X + Y',
+    out: '44 + 33 + 21',
+    note: '整词广用式变调：按首字调类与词长统一展开整词调型',
+  },
+};
+
+function buildBaseCategories(tones: readonly DialectTone[]) {
+  return tones.map((tone, index) => ({
+    id: tone.id || `T${index + 1}`,
+    label: tone.name,
+    levels: levels(tone.chao) || '33',
+    dur_scale: tone.checked ? 0.55 : 1,
+    checked: tone.checked,
     coda_release: tone.checked ? 'unreleased' as const : 'released' as const,
   }));
-  const cat = (token: string) => {
-    const raw = levels(token);
-    const named = categories.find(item => item.id === token || item.label === token);
+}
+
+function compileSingleSandhiRule(
+  rule: DialectSandhiRule,
+  categories: ReturnType<typeof buildBaseCategories>,
+): SandhiRuleInspection {
+  const resolveCat = (token: string): string | undefined => {
+    const trimmed = token.trim();
+    if (!trimmed) return undefined;
+    const named = categories.find(item => item.id === trimmed || item.label === trimmed);
     if (named) return named.id;
+    const raw = levels(trimmed);
     if (!raw) return undefined;
     const match = categories.find(item => item.levels === raw);
     if (match) return match.id;
@@ -78,33 +124,222 @@ export function coreDialect(profile: Pick<SavedDialect, 'id' | 'name' | 'tones' 
     categories.push({ id, label: raw, levels: raw, dur_scale: 1, checked: false, coda_release: 'released' });
     return id;
   };
+  const describeCat = (id: string): string => {
+    if (id === '*') return '任意调';
+    const found = categories.find(item => item.id === id);
+    if (!found) return id;
+    return found.id.startsWith('level:') ? found.levels : `${found.label}(${found.levels})`;
+  };
+  const sampleLevel = (id: string, fallbackIdx = 0): string => {
+    if (id === '*') return categories[fallbackIdx]?.levels ?? categories[0]?.levels ?? '55';
+    const found = categories.find(item => item.id === id);
+    return found?.levels ?? '55';
+  };
+
+  const trig = rule.trig.trim();
+  const outRaw = rule.out.trim();
+  const input = trig ? trig.split('+').map(s => s.trim()) : [];
+  const output = outRaw ? outRaw.split('+').map(s => s.trim()) : [];
+
+  if (rule.type === 'pair') {
+    if (input.length !== 2 || !input[0] || !input[1]) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        compiled: [],
+        summary: '',
+        error: '邻接双字触发须写成「左调 + 右调」（如 53 + 55 或 213 + X）',
+      };
+    }
+    const left = wildcard(input[0]) ? '*' : resolveCat(input[0]);
+    const right = wildcard(input[1]) ? '*' : resolveCat(input[1]);
+    if (!left) {
+      return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: `左侧触发「${input[0]}」不是合法五度值、调类名称或通配符 X` };
+    }
+    if (!right) {
+      return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: `右侧触发「${input[1]}」不是合法五度值、调类名称或通配符 X` };
+    }
+    if (!output.length || output.length > 2) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        compiled: [],
+        summary: '',
+        error: '邻接双字输出须写成「左输出 + 右输出」（不变位置可填 X，如 55 + 55 或 53 + X）',
+      };
+    }
+    for (let k = 0; k < output.length; k++) {
+      if (output[k] && !wildcard(output[k]) && !outLevel(output[k])) {
+        return {
+          ok: false,
+          disabled: !rule.en,
+          compiled: [],
+          summary: '',
+          error: `输出第 ${k + 1} 项「${output[k]}」不是合法五度值（0–5 数字）或通配符 X`,
+        };
+      }
+    }
+    const leftOut = wildcard(output[0]) ? undefined : outLevel(output[0]);
+    const rightOut = wildcard(output[1]) ? undefined : outLevel(output[1]);
+    if (!leftOut && !rightOut) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        compiled: [],
+        summary: '',
+        error: '输出至少需改写左字或右字之一（如 55 + 55 或 53 + X）',
+      };
+    }
+    const changeParts = [
+      leftOut ? `左改 ${leftOut}` : '左不变',
+      rightOut ? `右改 ${rightOut}` : '右不变',
+    ];
+    return {
+      ok: true,
+      disabled: !rule.en,
+      compiled: [{ type: 'pair', left, right, domain: 'word', left_out: leftOut, right_out: rightOut }],
+      summary: `相邻 ${describeCat(left)} + ${describeCat(right)} → ${changeParts.join('、')}`,
+      sampleTest: {
+        tones: `${sampleLevel(left, 0)} + ${sampleLevel(right, 1)}`,
+        word: '',
+      },
+    };
+  }
+
+  if (rule.type === 'word_pattern') {
+    if (isLegacyCheckedCodaRow(rule)) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        legacySkipped: true,
+        compiled: [],
+        summary: '',
+        error: '入声无声除阻 [◌̚] 请在右侧「调型」页勾选，整词变调仅填写五度调序（如 44 + X + Y → 44 + 33 + 21）',
+      };
+    }
+    if (input.length < 2 || !input[0]) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        compiled: [],
+        summary: '',
+        error: '整词广用式触发须写「首字调 + X (+ Y)」（至少 2 字，如 44 + X + Y）',
+      };
+    }
+    const head = wildcard(input[0]) ? '*' : resolveCat(input[0]);
+    if (!head) {
+      return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: `首字触发「${input[0]}」不是合法五度值、调类名称或通配符 X` };
+    }
+    const out = output.map(val => outLevel(val));
+    if (out.length < 2 || !out.every((val): val is string => Boolean(val))) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        compiled: [],
+        summary: '',
+        error: '整词广用式输出须给出每一位目标五度调值（如 44 + 33 + 21）',
+      };
+    }
+    if (input.length !== out.length) {
+      return {
+        ok: false,
+        disabled: !rule.en,
+        compiled: [],
+        summary: '',
+        error: `触发字数（${input.length}）与输出字数（${out.length}）不一致`,
+      };
+    }
+    const nonWildTail = input.slice(1).some(tok => !wildcard(tok));
+    const suggested = [input[0], ...input.slice(1).map((_, i) => ['X', 'Y', 'Z'][i] ?? '*')].join(' + ');
+    const fillers = Array.from({ length: out.length - 1 }, (_, i) => sampleLevel('*', (i + 1) % Math.max(1, categories.length)));
+    return {
+      ok: true,
+      disabled: !rule.en,
+      compiled: [{ type: 'word_pattern', head, length: out.length, out }],
+      summary: `${out.length} 字词且首字 ${describeCat(head)} → 整词改 ${out.join(' + ')}`,
+      warning: nonWildTail
+        ? `整词广用式仅按首字调类与总字数匹配，后续位置按任意调处理，建议写作「${suggested}」`
+        : undefined,
+      sampleTest: {
+        tones: [sampleLevel(head, 0), ...fillers].join(' + '),
+        word: '',
+      },
+    };
+  }
+
+  // lexical
+  if (!input.length || !input[0] || input.length > 2) {
+    return {
+      ok: false,
+      disabled: !rule.en,
+      compiled: [],
+      summary: '',
+      error: '词项特例触发须写「单字」或「字1/字2 + 后字调」（如 袋/盒/妹 或 一/不 + 51）',
+    };
+  }
+  const words = input[0].split('/').map(part => part.trim()).filter(Boolean);
+  if (!words.length) {
+    return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: '请填写至少一个触发单字（多字用 / 分隔，如 袋/盒/妹）' };
+  }
+  const before = input[1] && !wildcard(input[1]) ? resolveCat(input[1]) : undefined;
+  if (input[1] && !wildcard(input[1]) && !before) {
+    return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: `未知后接调类「${input[1]}」，请填五度值、调类名称或 X` };
+  }
+  const changed = outLevel(output[0]);
+  if (!changed) {
+    return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: '词项特例输出须填目标五度调值（如 35 或 35 + 51）' };
+  }
+  if (output[1] && !wildcard(output[1]) && !outLevel(output[1])) {
+    return { ok: false, disabled: !rule.en, compiled: [], summary: '', error: `输出后项「${output[1]}」不是合法五度值或通配符 X` };
+  }
+  const multiCharHan = words.find(w => [...w].length > 1 && /^\p{Script=Han}+$/u.test(w));
+  const extraProseInOut = output[0] && !levels(output[0]) && !/^\[[0-5]{1,3}\]$/u.test(output[0]);
+  let warning: string | undefined;
+  if (multiCharHan) {
+    warning = `「${multiCharHan}」含多个汉字；逐字切分音节时仅匹配单字，多字请用 / 分隔（如 袋/盒/妹）`;
+  } else if (extraProseInOut) {
+    warning = `脚本仅提取五度数字「${changed}」，建议输出直接写 ${changed}`;
+  }
+  const firstTone = categories[0]?.levels ?? '55';
+  const altTone =
+    (words[0] === '袋' ? categories.find(c => c.levels === '22')?.levels : undefined) ??
+    categories.find((c, i) => i > 0 && c.levels !== changed && !c.checked)?.levels ??
+    categories.find(c => c.levels !== changed)?.levels ??
+    '22';
+  const sampleWord = before
+    ? `${words[0]}个`
+    : (words[0] === '袋' ? '胶袋' : `阿${words[0]}`);
+  const sampleTones = before
+    ? `${altTone} + ${sampleLevel(before, 1)}`
+    : `${firstTone} + ${altTone}`;
+  return {
+    ok: true,
+    disabled: !rule.en,
+    compiled: words.map(text => ({ type: 'lexical' as const, text, out: changed, before: before ? [before] : undefined })),
+    summary: `遇到「${words.join(' / ')}」${before ? `且后接 ${describeCat(before)}` : ''} → 改 ${changed}`,
+    warning,
+    sampleTest: {
+      tones: sampleTones,
+      word: sampleWord,
+    },
+  };
+}
+
+export function inspectSandhiRule(rule: DialectSandhiRule, tones: readonly DialectTone[]): SandhiRuleInspection {
+  const categories = buildBaseCategories(tones);
+  return compileSingleSandhiRule(rule, categories);
+}
+
+export function coreDialect(profile: Pick<SavedDialect, 'id' | 'name' | 'tones' | 'sandhi'> & Partial<Pick<SavedDialect, 'base'>>): DialectTonePack {
+  const categories = buildBaseCategories(profile.tones);
   const rules: SandhiRule[] = [];
   const dialectRules = profile.base === 'cmn' || profile.id === 'cmn' ? [] : profile.sandhi;
   for (const rule of dialectRules) {
     if (!rule.en) continue;
-    const input = rule.trig.split('+').map(s => s.trim());
-    const output = rule.out.split('+').map(s => s.trim());
-    const outLevel = (value = '') => levels(value) || value.match(/\[([0-5]{1,3})\]/u)?.[1];
-    if (rule.type === 'pair') {
-      const left = wildcard(input[0]) ? '*' : cat(input[0]);
-      const right = wildcard(input[1]) ? '*' : cat(input[1]);
-      if (!left || !right || !outLevel(output[0]) && !outLevel(output[1])) throw new Error(`未识别变调规则 ${rule.trig} → ${rule.out}`);
-      rules.push({ type: 'pair', left, right, domain: 'word', left_out: outLevel(output[0]), right_out: outLevel(output[1]) });
-    } else if (rule.type === 'word_pattern') {
-      if (/^-?[ptk](?:\/-?[ptk])+$/u.test(rule.trig) && rule.out.includes('̚')) continue; // Stored illustrative checked-coda row; release is carried by the tone category.
-      const head = wildcard(input[0]) ? '*' : cat(input[0]);
-      const out = output.map(outLevel);
-      if (!head || out.length < 2 || !out.every((val): val is string => !!val)) throw new Error(`未识别整词变调 ${rule.trig} → ${rule.out}`);
-      rules.push({ type: 'word_pattern', head, length: out.length, out });
-    } else {
-      const changed = outLevel(output[0]);
-      if (!input[0] || !changed) throw new Error(`未识别词项特例 ${rule.trig} → ${rule.out}`);
-      const before = wildcard(input[1]) ? undefined : cat(input[1]);
-      if (input[1] && !wildcard(input[1]) && !before) throw new Error(`未知相邻调类 ${input[1]}`);
-      for (const text of input[0].split('/').map(part => part.trim()).filter(Boolean)) {
-        rules.push({ type: 'lexical', text, out: changed, before: before ? [before] : undefined });
-      }
-    }
+    const inspected = compileSingleSandhiRule(rule, categories);
+    if (inspected.legacySkipped) continue;
+    if (!inspected.ok) throw new Error(inspected.error || `未识别变调规则 ${rule.trig} → ${rule.out}`);
+    rules.push(...inspected.compiled);
   }
   return { id: profile.id, name: profile.name, categories, sandhi: rules };
 }
