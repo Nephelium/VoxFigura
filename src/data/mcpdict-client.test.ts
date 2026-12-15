@@ -69,9 +69,28 @@ describe('MCPDict pin superseding, lazy lexicon storage, and universal dictionar
     expect(map2.get('海')).toEqual(['hɛ˧˦']);
   });
 
+  it('never folds away the `yue` dialect tone/sandhi example even when a legacy pinned MCPDict book lists it in supersedesDictIds', () => {
+    const legacyBook = importUserLexiconBook({
+      name: '廣州話（旧版固定）',
+      baseDictionaryId: 'external:mcpdict',
+      sourceMeta: {
+        provider: 'mcpdict',
+        langId: 'gz',
+        pinned: true,
+        supersedesDictIds: ['yue', 'builtin:dia-wuu-sh'],
+      },
+      entries: {},
+    });
+    expect(legacyBook).not.toBeNull();
+    createdBookIds.push(legacyBook!.id);
+    expect(supersededBuiltinDictIds.value.has('yue')).toBe(false);
+    expect(supersededBuiltinDictIds.value.has('builtin:dia-wuu-sh')).toBe(true);
+  });
+
   it('matches both modern dialects and historical schemes for superseding, and treats Zhengzhang OC as an upgrade over builtin derived rule table', () => {
     expect(matchSupersededBuiltinDialects('上海話', '上海市')).toContain('builtin:dia-wuu-sh');
-    expect(matchSupersededBuiltinDialects('廣州白話', '廣東省 廣州市')).toContain('yue');
+    // Pinning MCPDict Guangzhou must NOT hide either the full Jyutping built-in or the `yue` DialectStudioView tone/sandhi example
+    expect(matchSupersededBuiltinDialects('廣州白話', '廣東省 廣州市')).not.toContain('yue');
     expect(matchSupersededBuiltinDialects('廣州白話', '廣東省 廣州市')).not.toContain('builtin:yue-full');
     expect(matchSupersededBuiltinDialects('白－沙上古', '上古漢語')).toContain('builtin:ltc-sagart2019-oc');
     expect(matchSupersededBuiltinDialects('鄭張上古', '上古漢語')).toContain('builtin:ltc-zhengzhang-oc');

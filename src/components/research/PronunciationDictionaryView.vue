@@ -486,17 +486,94 @@ function mcpAuditionRowId(item: McpDictDialectMeta, reading: McpDictReading): st
   return `mcp:${item.langKey}:${reading.ipa}`;
 }
 
-function handleDialectTourAction(event: Event): void {
+async function handleDialectTourAction(event: Event): Promise<void> {
   const detail = (event as CustomEvent<{
     actionId?: string;
     pageId?: string;
     done?: (patch?: { label?: string; disabled?: boolean; note?: string }) => void;
   }>).detail;
   if (!detail || (detail.pageId && detail.pageId !== 'dialect')) return;
+  const finish = (patch?: { label?: string; disabled?: boolean; note?: string }) => {
+    void nextTick().then(() => {
+      requestAnimationFrame(() => detail.done?.(patch));
+    });
+  };
   if (detail.actionId === 'dialect-open-mcpdict') {
     importOpen.value = false;
     selectDictionary(MCPDICT_HUB_ID);
-    detail.done?.({ label: '已切到汉字音典挂载台' });
+    finish({ label: '已切到汉字音典词库' });
+    return;
+  }
+  if (detail.actionId === 'dialect-tour-show-default') {
+    importOpen.value = false;
+    if (isMcpDictHub.value) {
+      selectDictionary('mandarin:UntPhesoca宽');
+      await nextTick();
+    }
+    editorTab.value = 'entry';
+    if (libraryBody.value) libraryBody.value.scrollTop = 0;
+    finish();
+    return;
+  }
+  if (detail.actionId === 'dialect-tour-show-entry') {
+    importOpen.value = false;
+    if (isMcpDictHub.value || source.value.id === 'yue') {
+      selectDictionary('mandarin:UntPhesoca宽');
+      await nextTick();
+    }
+    editorTab.value = 'entry';
+    if (!draft.value) {
+      for (let i = 0; i < 6 && !visibleRows.value.length; i++) {
+        await new Promise((r) => setTimeout(r, 35));
+      }
+      if (visibleRows.value[0]) {
+        openEntry(visibleRows.value[0]);
+      }
+    }
+    finish();
+    return;
+  }
+  if (detail.actionId === 'dialect-tour-show-tools') {
+    importOpen.value = false;
+    if (isMcpDictHub.value || source.value.id === 'yue') {
+      selectDictionary('mandarin:UntPhesoca宽');
+      await nextTick();
+    }
+    editorTab.value = 'entry';
+    await nextTick();
+    const aliasEl = layoutHost.value?.querySelector<HTMLElement>('[data-tour="dialect-call-aliases"]');
+    aliasEl?.scrollIntoView({ block: 'center', behavior: 'instant' });
+    finish();
+    return;
+  }
+  if (detail.actionId === 'dialect-tour-open-yue-sandhi') {
+    importOpen.value = false;
+    selectDictionary('yue');
+    await nextTick();
+    editorTab.value = 'sandhi';
+    const exampleEl = libraryBody.value?.querySelector<HTMLElement>('[data-tour="dialect-example-entry"]');
+    exampleEl?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    finish();
+    return;
+  }
+  if (detail.actionId === 'dialect-tour-open-yue-tone') {
+    importOpen.value = false;
+    selectDictionary('yue');
+    await nextTick();
+    editorTab.value = 'entry';
+    tool.value?.setToolTab('tone');
+    await nextTick();
+    const boardEl = layoutHost.value?.querySelector<HTMLElement>('[data-tour="dialect-studio-panel"], [data-tour="dialect-tone-board"]');
+    boardEl?.scrollIntoView({ block: 'start', behavior: 'instant' });
+    finish();
+    return;
+  }
+  if (detail.actionId === 'dialect-tour-show-mcpdict') {
+    importOpen.value = false;
+    if (libraryBody.value) libraryBody.value.scrollTop = 0;
+    const mcpEl = libraryBody.value?.querySelector<HTMLElement>('[data-tour="dialect-mcpdict-entry"]');
+    mcpEl?.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+    finish();
   }
 }
 
@@ -577,7 +654,8 @@ onBeforeUnmount(() => {
             </p>
             <div v-for="item in group.sources" :key="item.id" class="pd-source-wrap">
               <button type="button" class="pd-source"
-                :data-tour="item.kind === 'mcpdict' ? 'dialect-mcpdict-entry' : undefined"
+                :data-tour="item.id === 'yue' ? 'dialect-example-entry' : (item.kind === 'mcpdict' ? 'dialect-mcpdict-entry' : undefined)"
+                :title="item.id === 'yue' ? '内置方言调型与连读变调示范案例，点「复制词典」可派生自建副本' : undefined"
                 :class="{ selected: source.id === item.id }" :aria-pressed="source.id === item.id"
                 @click="selectDictionary(item.id)">
                 <IconSvg :name="item.kind === 'mcpdict' ? 'dialect' : 'book'" :size="13" />
@@ -1639,6 +1717,19 @@ onBeforeUnmount(() => {
           </p>
         </section>
 
+        <template v-if="dialect">
+          <p v-if="source.kind === 'dialect'" class="pd-target muted">可在语音合成和编曲的词典菜单选用。</p>
+          <DialectStudioView
+            :key="dialect.id"
+            ref="tool"
+            :profile="dialect"
+            :editable="source.kind === 'dialect'"
+            :rule-host="ruleHost"
+            @save="saveDialectTools"
+            @copy="copyDictionary(currentDialectDraft())"
+          />
+        </template>
+
         <section class="pd-inline pd-citation-box" role="note" aria-label="词典来源与文献引用">
           <div class="pd-alias-head">
             <strong>来源与文献引用</strong>
@@ -1662,19 +1753,7 @@ onBeforeUnmount(() => {
           </div>
         </section>
 
-        <template v-if="dialect">
-          <p v-if="source.kind === 'dialect'" class="pd-target muted">可在语音合成和编曲的词典菜单选用。</p>
-          <DialectStudioView
-            :key="dialect.id"
-            ref="tool"
-            :profile="dialect"
-            :editable="source.kind === 'dialect'"
-            :rule-host="ruleHost"
-            @save="saveDialectTools"
-            @copy="copyDictionary(currentDialectDraft())"
-          />
-        </template>
-        <div v-else class="pd-inline pd-tips">
+        <div v-if="!dialect" class="pd-inline pd-tips">
           <template v-if="source.builtin">
             <strong>个人读音</strong>
             <p>选择词条后直接编辑 IPA。副本继承内置词条，保存的修改可在「个人词条」查看。</p>

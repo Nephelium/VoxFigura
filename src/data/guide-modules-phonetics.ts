@@ -1244,7 +1244,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'library',
         label: '第 1 栏 · 词典库、常用固定与导入导出',
         area: '最左侧第 1 栏',
-        what: '顶部支持关键词秒搜词典与【…】标签，常驻「常用 / 已固定」区（已固定项不会重复堆在下方个人词典）；下方分列个人改音词典、内置多语、20 套古汉语拟音（含 Nulll PBOC）、4 套旗舰内置方言与自建方言，顶栏可新建词典或导入 JSON/CSV/TSV/XLSX/Rime/CLDF。',
+        what: '顶部支持关键词秒搜词典与【…】标签，常驻「常用 / 已固定」区（已固定项不会重复堆在下方个人词典）；下方依次分列个人改音词典、自建方言（常驻「广州粤语 (yue-GZ) · 测试示例」供参考调型与变调）、9 套内置多语、20 套古汉语拟音（含 Nulll PBOC）与 5 套内置方言，顶栏可新建词典或导入 JSON/CSV/TSV/XLSX/Rime/CLDF。',
         example: '在左侧搜索框敲「nulll」或「成都」秒找方案，点右侧图钉就能固定到顶部「常用 / 已固定」区。',
       },
       {
@@ -1328,7 +1328,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         id: 'dialect-goal-historical-dialect',
-        goal: '开箱使用 20 套古汉语（含 Nulll PBOC / 郑张）与 20 套内置方言',
+        goal: '开箱使用 20 套古汉语（含 Nulll PBOC / 郑张）与 5 套内置方言',
         badge: '开箱即用',
         steps: [
           {
@@ -1468,7 +1468,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
       },
       {
         title: '找 Nulll PBOC 与 20 套古汉语直接搜关键词',
-        detail: '左栏顶部搜索框支持搜方案名和【…】标签（如搜「nulll」「成都」「上海」「广韵」）；出厂「广州粤语」与 20 套内置方言均为只读，想改规则点「复制词典」派生自建副本后再点「保存修改」。',
+        detail: '左栏顶部搜索框支持搜方案名和【…】标签（如搜「nulll」「成都」「上海」「广韵」）；左栏「自建方言」常驻的「广州粤语」示例与 5 套内置方言均为只读，想改调型与变调规则点「复制词典」派生自建副本后再点「保存修改」。',
       },
       {
         title: '删除调类前会自动查引用，Excel 导表请存 UTF-8',

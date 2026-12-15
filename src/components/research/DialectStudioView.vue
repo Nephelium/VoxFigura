@@ -143,7 +143,11 @@ const currentSnapshot = computed(() => JSON.stringify({
 }));
 const hasUnsavedChanges = computed(() => props.editable && currentSnapshot.value !== savedSnapshot.value);
 
-defineExpose({ getDraft, hasUnsavedChanges });
+function setToolTab(tab: 'tone' | 'record' | 'guide'): void {
+  toolTab.value = tab;
+}
+
+defineExpose({ getDraft, hasUnsavedChanges, setToolTab });
 
 function toneId(tone: DialectTone, index: number): string {
   return tone.id || `T${index + 1}`;
@@ -814,7 +818,7 @@ watchEffect(() => {
 </script>
 
 <template>
-  <div class="dia-tools">
+  <div class="dia-tools" data-tour="dialect-studio-panel">
     <div class="dia-tool-bar" data-tour="dialect-tool-tabs">
       <div class="dia-tool-tabs seg" aria-label="方言工具">
         <button type="button" :class="{ active: toolTab === 'tone' }" @click="toolTab = 'tone'">调型</button>
@@ -1303,11 +1307,10 @@ watchEffect(() => {
 <style scoped>
 .dia-tools {
   display: flex;
-  flex: 1;
+  flex: none;
   flex-direction: column;
   gap: 6px;
   min-width: 0;
-  min-height: 0;
 }
 .dia-tool-bar {
   display: flex;
@@ -1382,7 +1385,7 @@ watchEffect(() => {
 .dia-tone-delete { color: var(--danger); }
 
 .dia-center {
-  flex: 1;
+  flex: none;
   display: flex;
   flex-direction: column;
   gap: 6px;
@@ -1639,7 +1642,7 @@ watchEffect(() => {
 .dia-library { display: grid; gap: 5px; color: var(--muted); }
 .dia-left-body .param-sec > label.btn { justify-self: start; }
 
-.chao-board { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
+.chao-board { display: flex; flex-direction: column; min-height: clamp(180px, 25vh, 252px); min-width: 0; }
 .graph-legend, .field-pitch .graph-legend {
   display: flex;
   gap: 6px;
@@ -1661,7 +1664,7 @@ watchEffect(() => {
   margin: 0;
   padding: 0;
   min-width: 0;
-  min-height: 0;
+  min-height: clamp(180px, 25vh, 252px);
 }
 .field-pitch svg {
   position: absolute;

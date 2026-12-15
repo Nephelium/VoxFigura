@@ -179,7 +179,6 @@ const SUPERSEDE_DIALECT_RULES: ReadonlyArray<{ pattern: RegExp; excludePattern?:
   { pattern: /^成都(?:話|话)?$/u, excludePattern: /土廣東|土广东|客家/u, dictIds: ['builtin:dia-cmn-cd'] },
   { pattern: /^(?:臺北|台北|臺南|台南|高雄|臺灣閩南|台湾闽南|廈門|厦门|厦門)/u, dictIds: ['builtin:dia-nan-tw'] },
   { pattern: /^(?:梅縣|梅县|梅州)/u, dictIds: ['builtin:dia-hak-mh'] },
-  { pattern: /^(?:廣州|广州|香港)/u, dictIds: ['yue'] },
 ];
 
 const SUPERSEDE_HISTORICAL_RULES: ReadonlyArray<{ pattern: RegExp; excludePattern?: RegExp; dictIds: readonly string[] }> = [
@@ -250,6 +249,9 @@ export const supersededBuiltinDictIds = computed<ReadonlySet<string>>(() => {
   for (const book of userLexiconBooks.value) {
     if (book.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false) {
       for (const id of book.sourceMeta.supersedesDictIds ?? []) {
+        // Never fold away the standalone `yue` DialectStudioView tone/sandhi template example
+        // even for legacy pinned MCPDict books that persisted `yue` in `supersedesDictIds`.
+        if (id === 'yue') continue;
         set.add(id);
       }
     }

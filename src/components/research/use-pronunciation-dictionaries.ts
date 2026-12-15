@@ -218,7 +218,13 @@ export function buildDialectGroupSources(
 ): DictionarySource[] {
   return [
     ...saved.map(pack => ({ id: pack.id, name: pack.name, kind: 'dialect' as const })),
-    { id: 'yue', name: DIALECT_PACKS.yue.name, kind: 'preset' as const, keywords: '粤语 广州话 测试示例 自建方言 示例' },
+    {
+      id: 'yue',
+      name: DIALECT_PACKS.yue.name,
+      kind: 'preset' as const,
+      roleBadge: '调型示例',
+      keywords: '粤语 广州话 测试示例 自建方言 调型 变调 示例',
+    },
     ...(hasLegacyDraft ? [{ id: 'new', name: '旧版方言草稿', kind: 'preset' as const }] : []),
   ];
 }
@@ -351,6 +357,12 @@ export function usePronunciationDictionaries() {
             roleBadge: personalRoleBadge(book),
           })),
       },
+      {
+        kind: 'dialect' as const,
+        title: '自建方言',
+        collapsible: false,
+        sources: allDialectGroupSources.value,
+      },
       { kind: 'builtin' as const, title: '内置词典', collapsible: false, sources: defaultBuiltinSources },
       {
         kind: 'historical' as const,
@@ -363,12 +375,6 @@ export function usePronunciationDictionaries() {
         title: '内置方言词典',
         collapsible: true,
         sources: siniticSourcesAll.value.filter((item) => !sup.has(item.id)),
-      },
-      {
-        kind: 'dialect' as const,
-        title: '自建方言',
-        collapsible: false,
-        sources: allDialectGroupSources.value.filter((item) => !sup.has(item.id)),
       },
     ];
   });
