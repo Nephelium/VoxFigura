@@ -795,7 +795,7 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
             ignored.update(chars)
 
     if "\u031a" in s and any(x in s for x in ("ʰ", "ⁿ", "ˡ")):
-        errors.append(f"[{s}] 非法冲突：无声除阻(̚)不能与送气(ʰ)/鼻除阻(ⁿ)/边除阻(ˡ)同时使用")
+        errors.append(f"[{s}] 非法冲突：无闻除阻(̚)不能与送气(ʰ)/鼻除阻(ⁿ)/边除阻(ˡ)同时使用")
         ignored.update({"ʰ", "ⁿ", "ˡ"})
 
     # --- B. Manner x Diacritic physiological illegals ---
@@ -810,7 +810,7 @@ def validate_ipa_diacritics(ipa_sym: str) -> Dict[str, object]:
             warnings.append(f"[{s}] 冗余提示：鼻音 [{base}] 本身软腭已打开，无需重复加鼻化(̃)")
             ignored.add("\u0303")
 
-    for rel_ch, rel_name in (("\u031a", "无声除阻(̚)"), ("ⁿ", "鼻除阻(ⁿ)"), ("ˡ", "边除阻(ˡ)")):
+    for rel_ch, rel_name in (("\u031a", "无闻除阻(̚)"), ("ⁿ", "鼻除阻(ⁿ)"), ("ˡ", "边除阻(ˡ)")):
         if rel_ch in s:
             if is_glottal_stop or not is_plosive_or_affric:
                 errors.append(f"[{s}] 非法组合：{rel_name}仅适用于口腔塞音/塞擦音，[{base}] 无口腔闭塞阶段")

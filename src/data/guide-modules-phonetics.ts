@@ -1272,7 +1272,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'sandhi',
         label: '第 3 栏 · 连读变调规则、写法规范与实时校验',
         area: '第 3 栏「连读变调规则」页',
-        what: '顶部可展开「连读变调写法规范」速查三类合法格式并一键插入模板；每条规则实时显示「脚本可执行 / 注意 / 语法未识别」机读回显与「代入沙盒」按钮，内置示例点吸顶「复制后编辑」可原地解锁编辑。每个音节最多改一次，入声无声除阻则在右侧「调型」页勾选。',
+        what: '顶部可展开「连读变调写法规范」速查三类合法格式并一键插入模板；每条规则实时显示「脚本可执行 / 注意 / 语法未识别」机读回显与「代入沙盒」按钮，内置示例点吸顶「复制后编辑」可原地解锁编辑。每个音节最多改一次，入声无闻除阻则在右侧「调型」页勾选。',
         example: '点广州粤语示例的「代入沙盒」，立刻看到「53 + 55 → 55 + 55」与「胶袋（22→35）」的实时命中结果。',
       },
       {
@@ -1286,7 +1286,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
         id: 'tone-canvas',
         label: '双画布调型手绘板与入声开关',
         area: '第 4 栏「调型」页',
-        what: '上画布拖三个点画赵氏五度调值，下画布自动换算成 Hz 音高曲线也支持直接手绘精修；勾「入声无声除阻」自动收短时长并成阻持阻不除阻；点「试听」现听，点「写入主轨」送进语音合成。',
+        what: '上画布拖三个点画赵氏五度调值，下画布自动换算成 Hz 音高曲线也支持直接手绘精修；勾「入声无闻除阻」自动收短时长并成阻持阻不除阻；点「试听」现听，点「写入主轨」送进语音合成。',
         example: '把阴平调型三点都拖到 5 度高平，点一下「试听」马上能听出高平调对不对味。',
       },
       {
@@ -1373,7 +1373,7 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
             buttons: ['方言词典', '复制后编辑', '复制词典'],
           },
           {
-            action: '在第 4 栏「调型」页画好五度曲线（短促入声勾「入声无声除阻」），再切第 3 栏「连读变调规则」展开「写法规范」一键插模板，核对每条「脚本可执行」提示并点「代入沙盒」验算。',
+            action: '在第 4 栏「调型」页画好五度曲线（短促入声勾「入声无闻除阻」），再切第 3 栏「连读变调规则」展开「写法规范」一键插模板，核对每条「脚本可执行」提示并点「代入沙盒」验算。',
             inputExample: '触发: 53 + 55  →  输出: 55 + 55',
             buttons: ['调型', '连读变调规则', '代入沙盒'],
           },
@@ -1406,13 +1406,13 @@ export const PHONETICS_GUIDE_MODULES: readonly GuideModuleDoc[] = [
     audioSamples: [
       {
         id: 'dialect-samples-checked',
-        title: '听听粤语入声：短促无声除阻是什么感觉？',
+        title: '听听粤语入声：短促无闻除阻是什么感觉？',
         subtitle: '点播放并试试 0.55× 慢放，看舌尖顶住上齿龈把声音干净截停、不爆破也不送气。',
         allowSlowRate: true,
         clips: [
           {
             id: 'dialect-cantonese-checked',
-            label: '粤语入声 [sɐt̚⁵]（短促塞尾无声除阻）',
+            label: '粤语入声 [sɐt̚⁵]（短促塞尾无闻除阻）',
             src: 'prewarm/cantonese_checked.mp3',
             tractJson: 'prewarm/cantonese_checked.json',
             note: '入声时长明显收短，尾音 [t̚] 舌尖抵住上齿龈成阻不除阻；在「调型」页勾上入声开关就能复现这种收尾',

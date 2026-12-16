@@ -258,7 +258,7 @@ function submitRules() {
             <div class="oc-rule-checks">
               <label><input v-model="draftRules.medials.applyHekouVelar" type="checkbox" /> 牙喉音启用合口唇化</label>
               <label><input v-model="draftRules.medials.applyHekouOther" type="checkbox" /> 端精知章等启用合口介音</label>
-              <label><input v-model="draftRules.tones.ruUnreleased" type="checkbox" /> 入声 p/t/k 自动标无声除阻 ̚</label>
+              <label><input v-model="draftRules.tones.ruUnreleased" type="checkbox" /> 入声 p/t/k 自动标无闻除阻 ̚</label>
               <label><input v-model="draftRules.voicelessSonorants.enabled" type="checkbox" /> 曉母谐声派生清鼻流音（m̥/n̥/ŋ̥/l̥）</label>
             </div>
             <div class="oc-rule-top-grid">

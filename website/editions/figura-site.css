@@ -682,12 +682,12 @@ a { color: inherit; }
   display: block; height: 100%; width: 0%; background: var(--vermilion-bright);
   transition: width 0.06s linear;
 }
-.zh-kanshan-strip {
+.explore-note-strip {
   padding: 13px 16px; border-left: 3px solid var(--vermilion-bright);
   background: rgba(11, 18, 34, 0.72); backdrop-filter: blur(10px);
   font-size: 13.5px; line-height: 1.7; color: rgba(244, 234, 216, 0.90);
 }
-.zh-kanshan-strip strong { color: #ffb3a1; }
+.explore-note-strip strong { color: #ffb3a1; }
 
 /* ==========================================================================
  * CHAPTER 05: DEEP-INDIGO REAL-SPEECH POSTER THEATER (#lab)

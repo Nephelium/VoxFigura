@@ -1,5 +1,4 @@
 import { ref } from 'vue';
-import { hostedAiFallbackPaths } from '@vocalcut/edition';
 import { publicAssetUrl } from '@/utils/asset-url';
 
 export const HOSTED_AI_LIMIT_EXCEEDED = 'HOSTED_AI_LIMIT_EXCEEDED';
@@ -89,21 +88,14 @@ async function probeEndpoint(
 
 export async function refreshHostedAiStatus(
   force = false,
-  fallbackOverride?: { status: string; chat: string } | null,
 ): Promise<HostedAiStatus> {
   if (!force && hostedAiStatus.value.checked) {
     return hostedAiStatus.value;
   }
   if (inflightProbe) return inflightProbe;
-  const fallbackPaths = fallbackOverride !== undefined ? fallbackOverride : hostedAiFallbackPaths;
   inflightProbe = (async () => {
     const primary = await probeEndpoint('/api/ai/status', '/api/ai/chat');
     if (primary.matched && primary.status) return primary.status;
-
-    if (fallbackPaths) {
-      const fallback = await probeEndpoint(fallbackPaths.status, fallbackPaths.chat);
-      if (fallback.matched && fallback.status) return fallback.status;
-    }
 
     hostedAiStatus.value = {
       ...hostedAiStatus.value,

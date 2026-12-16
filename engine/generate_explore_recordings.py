@@ -95,7 +95,7 @@ def fit_recordings(bridge: M27Bridge, dense: DenseEngineManager, directory: Path
 
 
 def main(method: str) -> None:
-    directory = Path(__file__).resolve().parents[1] / "src" / "editions" / "hackathon" / "recordings"
+    directory = Path(__file__).resolve().parents[1] / "src" / "components" / "phonetic-card" / "recordings"
     dense = DenseEngineManager()
     bridge = M27Bridge(dense)
     physical = fit_recordings(bridge, dense, directory) if method == "physical" else None

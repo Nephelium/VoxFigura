@@ -1332,7 +1332,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
       "aggregation_notice": `${(import.meta.env?.BASE_URL ?? '/').replace(/\/?$/, '/')}licenses/sinitic-dialects-attribution.txt`
     },
     "citation": "SYNDICT HAKKA CONTRIBUTORS. Meihui Hakka Character Table & Lexical Forms (syndict/hakka)[DS/OL]. Zenodo (commit c2fc8fd). https://zenodo.org/records/24754884.",
-    "reference_note": "仅提取 `data/meihui_char_table.tsv` 与 `data/meihui_forms.tsv` 并压缩为独立 CC BY-SA 4.0 数据分片（排除 `dist/` 下混合 LGPL 产物），区分 6 调单字表与 8 调槽词条并转为带入声无声除阻的客家话 IPA。"
+    "reference_note": "仅提取 `data/meihui_char_table.tsv` 与 `data/meihui_forms.tsv` 并压缩为独立 CC BY-SA 4.0 数据分片（排除 `dist/` 下混合 LGPL 产物），区分 6 调单字表与 8 调槽词条并转为带入声无闻除阻的客家话 IPA。"
   },
   {
     "id": "DATA-SHUPIN-CD",
@@ -1513,7 +1513,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "license": "",
     "urls": {},
     "citation": "KARLGREN B. Compendium of Phonetics in Ancient and Archaic Chinese[J]. Bulletin of the Museum of Far Eastern Antiquities, 1954, 26: 211–367.\nKARLGREN B. Grammata Serica Recensa[J]. Bulletin of the Museum of Far Eastern Antiquities, 1957, 29: 1–332.",
-    "reference_note": "内置高本汉后期中古拟音依据 GSR 体系与当代中国通用国际音标整理（参考李荣 1956、潘悟云 2000 音标对照表），配合全浊送气 ʱ 与入声无声除阻合成。"
+    "reference_note": "内置高本汉后期中古拟音依据 GSR 体系与当代中国通用国际音标整理（参考李荣 1956、潘悟云 2000 音标对照表），配合全浊送气 ʱ 与入声无闻除阻合成。"
   },
   {
     "id": "REF-MSOEG-POLYHEDRON-MC",

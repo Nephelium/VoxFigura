@@ -34,7 +34,7 @@ from build import (
 )
 
 
-PORTS = {"public": 26751, "hackathon": 26753}
+PORTS = {"public": 26751}
 HTTP = build_opener(ProxyHandler({}))
 _MPEG1_L3_BITRATES = (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320, -1)
 _MPEG1_SAMPLE_RATES = (44100, 48000, 32000, -1)
@@ -212,7 +212,7 @@ def verify_files(stage: Path, repo_root: Path | None = REPO_ROOT) -> dict:
         require(not PRIVATE_PATH.search(name) or name == "runtime/python/python311._pth",
                 f"Forbidden runtime file: {name}")
         require(Path(name).name != "direct_url.json", f"Leaked direct_url.json metadata: {name}")
-        require(manifest["edition"] == "hackathon" or name not in FORBIDDEN_CONTEST_SERVER_FILES, f"Contest server module leaked into portable bundle: {name}")
+        require(name not in FORBIDDEN_CONTEST_SERVER_FILES, f"Hosted/legacy server module leaked into portable bundle: {name}")
         require(path.suffix.lower() != ".wav" or not name.startswith(("public/", "engine/reference_library/")),
                 f"Unexpected uncompressed example WAV: {name}")
         size = path.stat().st_size
@@ -326,15 +326,8 @@ def check_features(address: str, stage: Path, speech: dict[str, tuple[Path, str]
         hdr = parse_mp3_frame_header(mp3)
         require(url.endswith(".mp3") and hdr["bitrate_kbps"] == 192,
                 f"Example is missing a 192 kbps MP3 stream: {url}")
-    for route in ("/api/explore/repo-search", "/api/zhihu/search"):
-        status = 400 if edition == "hackathon" else 404
-        body = get_http(address, route, status=status)
-        if edition == "hackathon":
-            require(json.loads(body)["code"] == "INVALID_QUERY", f"Missing contest handler: {route}")
-    oauth_status = 200 if edition == "hackathon" else 404
-    oauth_body = get_http(address, "/api/zhihu/oauth/status", status=oauth_status)
-    if edition == "hackathon":
-        require(json.loads(oauth_body).get("ok") is True, "Missing Zhihu OAuth status handler")
+    for route in ("/api/explore/repo-search", "/api/zhihu/search", "/api/zhihu/oauth/status"):
+        get_http(address, route, status=404)
     get_http(address, "/api/health", status=403, headers={"Origin": "https://example.org"})
     get_http(address, "/bundle-manifest.json", status=404)
 

@@ -74,11 +74,11 @@
 
 ## 发音探索文献阅读器与互动使用说明
 
-v1.1.0 起将原本仅限参赛变体的探索模块全面重构为面向全版本（官网在线工作台、GitHub Pages、Windows 单文件桌面版、Android 端）开放的通用**「发音探索」多格式文献阅读器**：
+v1.1.0 起全面推出面向全端（官网在线工作台、GitHub Pages、Windows 单文件桌面版、Android 端）开放的通用**「发音探索」多格式文献阅读器**：
 - **多格式本地文献直读**：支持拖入本地 **PDF**（内置 `pdf.js` 文本提取与 IPA 附加符粘合，单次最多提取 200 页）、**Word (`.docx`)**、**Excel (`.xlsx`)**（自动识别表头裸音标列并提供「音标列」一键开关）、**CSV / TSV**、**Markdown**、**HTML** 与纯文本，自动保护 `*kˤron` 等历史构拟星号不被误渲染为斜体。
 - **中英文维基词典 / 维基百科内置检索**：默认定位「维基词典（英文）」，检索时将精确匹配的标准词条高亮并置顶显示，正文中的 `[IPA]` 与 `/IPA/` 自动转为可点击试听的音标按钮（同时提示维基词典记音多属宽式音位转写，如 `/ɹ/` 与严式语音实现存在差异）。遇到未加括号的裸音标时，鼠标划选即可触发「转为音标按钮并试听」（支持随时撤销）。
 - **右侧常驻声道微调与 A/B 双音对比台**：左键点击任意音标即在右侧联动 2D / 3D 声道动画并试听，支持当场手绘 F0 曲线、拖拽调节单个音素时长或整体移调；右键可将音标快速填入 **A/B 双音对比台**，进行单音 / 双音对照 / 重叠对照、连续过渡滑杆调节、`0.5×` 慢放与 `H(f)` 共振峰谱对比。
-- **实算交互导览**：内嵌基于真实本地引擎 / 浏览器 WASM 管线实算的「你想做什么？」场景导航卡、工作台蓝图热区图解与互动微演示（注：面向知乎黑客松的「知乎探索实验室」与刘看山伴读仍在 `hackathon` 构建变体中独立维护）。
+- **实算交互导览**：内嵌基于真实本地引擎 / 浏览器 WASM 管线实算的「你想做什么？」场景导航卡、工作台蓝图热区图解与互动微演示。
 
 | 探索工作区与双声道对照界面示例 | 交互式使用说明与工作流导航 |
 | :---: | :---: |
@@ -163,7 +163,7 @@ VoxFigura 由**三大能力集群、九大公共工作区**协同构成，任意
 
 - **三层词典优先级与多语历时底座**：普通话默认标音切为通用的 **UntPhesoca 宽式**，支持常用词典置顶、单音节/语流双模式试听，并将大体积个人词典与音典固定库全面迁入 **IndexedDB** 离线持久化。统一管理「个人词典（最高优先级）」「内置多语与历时词典（10 套汉语注音、英语 CMUdict、日语假名与声调分片 `ja-accent-v1`、韩语 43 音素 `ko-mfa-v2`、**20 套历时古汉语拟音 `mc-qieyun-v1`**，贯通上古至民国老国音，严守核心词源字表缺字边界而不混拼）」与「方言词典（`sinitic-dialects-v1`、自建方言及外部导入）」。内置**上古规则生成器**，预置王力 1985、李方桂 1971 与通用六元音模板，可自定义声母、韵部、二三等/合口介音与声调模式动态推导约 **2.1 万字**个人上古词典。
 - **《汉字音典》（osfans/MCPDict）零内置合规双通道与 BYOD 转换**：出于版权与开源协议合规原则，**VoxFigura 零内置、不托管也不代理分发《汉字音典》及 BS2014 等受版权约束原表**，提供完全运行于用户本机的双通道入口（受版权保护词表仅限个人学习研究）：① **在线按点搜索拉取**（网页端与桌面端通用，由本机直连官方仓库 jsDelivr / GitHub raw，按需拉取几十 KB 单表经实时 IPA 校验与清洗存入 IndexedDB，无需下载整包即可解锁 **3,000+ 方言与古音点**）；② **本地整包只读挂载**（桌面端与 Android 端可自行前往官方发布页下载 `MCPDict.APK` 或 `mcpdict.db` 本机只读挂载并支持扫描下载目录）；③ **自备单表 BYOD 纯前端转换**（古汉语自动识别 / BS2014 / 郑张 ASCII / Starostin 与蜀拼、武汉汉腔、邵东湘语、台湾大埔客语、兴化平话字、音典单表规则转换）。
-- **双画布手绘调型与确定性连读变调**：上画布采用保单调 **PCHIP** 三点插值编辑赵氏五度调值（1–5 度），下画布按说话人参考调域（石锋 T 值对数标度）在宽音域 `> 0 Hz` 上精修基频（支持采录拟合）；连读变调按 `lexical` → `word_pattern` → `pair` 单次扫描改写，并支持入声无声除阻 `[◌̚]`。
+- **双画布手绘调型与确定性连读变调**：上画布采用保单调 **PCHIP** 三点插值编辑赵氏五度调值（1–5 度），下画布按说话人参考调域（石锋 T 值对数标度）在宽音域 `> 0 Hz` 上精修基频（支持采录拟合）；连读变调按 `lexical` → `word_pattern` → `pair` 单次扫描改写，并支持入声无闻除阻 `[◌̚]`。
 
 ![发音词典管理与方言调型工作室](./docs/media/screenshots/06c-dictionary.webp)
 
@@ -377,7 +377,7 @@ VoxFigura/
 │   ├── assets/surface-art/      # 八套设计风格专属材质与导览纹理图谱
 │   ├── components/              # 科研模块、14D M33 高级声门面板、编曲剪辑、发音卡工坊、AI 助手
 │   ├── data/                    # 33D/27D 与 32D IPA 契约、浏览器推理 Worker、146 条 GB/T 7714 致谢
-│   ├── editions/                # 构建时版本隔离 (@vocalcut/edition: public / hackathon)
+│   ├── editions/                # 单一开源版入口 (@vocalcut/edition: public)
 │   ├── styles/                  # CSS Token 真源、8 套皮肤、30 套色板、明暗主题与壁纸系统
 │   └── views/                   # 首页、发音探索、关于、使用说明、技术报告与设置中心
 ├── packages/
@@ -404,9 +404,9 @@ VoxFigura/
 - [packages/vocal-tract-view/README.md](./packages/vocal-tract-view/README.md) — `@vocalcut/vocal-tract-view`：零框架耦合 2D/3D 声道几何视口组件（附 `demo.html` 与 `manifest.json`）
 - [packages/model-adapters/README.md](./packages/model-adapters/README.md) — `@vocalcut/model-adapters`：`VocalEngineTransport` 与 `M27Adapter` 双传输适配及量纲守卫
 - [engine/README.md](./engine/README.md) — Python 3.11 本地 VTL 2.4 + VoxFigura Core 2.2（M33 · V5-Hybrid-TD-FIR 24 kHz）九模 ONNX 推理服务
-- [server/README.md](./server/README.md) — Node.js 代理、FFmpeg 音视频编码、便携服务与知乎公网连接器 (`hosted-zhihu.mjs`)
+- [server/README.md](./server/README.md) — Node.js 代理、FFmpeg 音视频编码、便携服务与托管 AI 代理 (`hosted-ai.mjs`)
 - [src-tauri/README.md](./src-tauri/README.md) — Tauri 2 (WebView2) Windows x64 单文件自解压桌面启动壳
-- [scripts/README.md](./scripts/README.md) — 多版本构建、隔离审计、网页模型锁校验与便携 EXE 打包验收脚本
+- [scripts/README.md](./scripts/README.md) — 开源版构建、产物校验、网页模型锁校验与便携 EXE 打包验收脚本
 
 ### 工程规范与合规文档
 - 系统架构与接口契约：[docs/ARCHITECTURE.md](./docs/ARCHITECTURE.md) · [docs/CODING_STANDARDS.md](./docs/CODING_STANDARDS.md) · [docs/MODEL_INTERFACE_SPEC.md](./docs/MODEL_INTERFACE_SPEC.md)
@@ -472,11 +472,8 @@ npm test
 # 本地体验纯浏览器推理，无须启动 Node 代理或 Python 引擎
 npm run dev:web
 
-# 构建官网与 GitHub Pages 当前自动部署的开源标准静态网页版（输出至 dist-public/，含版本与模型校验）
+# 构建官网与 GitHub Pages 自动部署的开源标准静态网页版（输出至 dist-public/，含产物与模型校验）
 npm run build
-
-# 独立构建知乎社区探索网页变体（输出至 dist-hackathon-web/）
-npm run build:hackathon:web
 
 # 如需用静态前端连接自托管引擎，使用 npm run build:engine（输出至 dist-public-engine/）
 

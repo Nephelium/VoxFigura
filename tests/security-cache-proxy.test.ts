@@ -11,11 +11,7 @@ import { CACHE_ROOT_MARKER, DEDICATED_SUBDIR_NAME, buildPickFolderScript, isLock
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { DEFAULT_UPDATE_MANIFEST_URLS, createProxyServer, detectIpRegion, getEngineTimeoutMs, githubReleaseToManifest, isAllowedUpdateUrl, pickGithubReleaseAssetUrl, sanitizeUpdateManifest } from '../server/proxy.mjs';
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
-import { handleContestRequest } from '../server/contest-routes.mjs';
-// @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { fetchPublicExplorePage, isForbiddenIpAddress, pinnedFetch } from '../server/explore-fetch.mjs';
-// @ts-expect-error The Node proxy server modules ship as untyped ESM.
-import { handleRepoRead, isPathAllowed } from '../server/repo-knowledge.mjs';
 // @ts-expect-error The Node proxy server modules ship as untyped ESM.
 import { resetHostedQuotasForTest } from '../server/hosted-quota.mjs';
 
@@ -683,9 +679,7 @@ describe('D-04, D-09 & D-13: HTTPS-only update manifest, route timeouts, and con
     expect(ghManifest?.channels.public.download_url).toBe(
       'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.0/VoxFigura-0.3.0-public.exe',
     );
-    expect(ghManifest?.channels.friends.download_url).toBe(
-      'https://github.com/Nephelium/VoxFigura/releases/download/v0.3.0/VoxFigura-0.3.0-friends.exe',
-    );
+    expect(ghManifest?.channels.hackathon).toBeUndefined();
     expect(pickGithubReleaseAssetUrl([], 'public')).toBe('');
   });
 
@@ -823,45 +817,9 @@ describe('D-04, D-09 & D-13: HTTPS-only update manifest, route timeouts, and con
     expect(getEngineTimeoutMs('/api/m27/reconstruct')).toBeGreaterThanOrEqual(180_000);
     expect(getEngineTimeoutMs('/api/vtl/pose')).toBe(120_000);
   });
-
-  it('sanitizes NaN and fractional count on /api/zhihu/recommendations (D-13)', async () => {
-    const { port } = await startTestServer(handleContestRequest);
-    const originalFetch = globalThis.fetch;
-    const requestedUrls: string[] = [];
-    globalThis.fetch = (async (input: any) => {
-      requestedUrls.push(String(input));
-      return new Response(JSON.stringify({ code: 0, data: [] }), {
-        status: 200,
-        headers: { 'Content-Type': 'application/json' },
-      });
-    }) as typeof fetch;
-
-    try {
-      const resNan = await rawRequest(port, {
-        method: 'GET',
-        path: '/api/zhihu/recommendations?q=phonetics&count=abc',
-        headers: { Host: `127.0.0.1:${port}`, 'X-Zhihu-BYOK-Secret': 'unit-test-placeholder' },
-      });
-      expect(resNan.status).toBe(200);
-
-      const resFrac = await rawRequest(port, {
-        method: 'GET',
-        path: '/api/zhihu/recommendations?q=phonetics&count=3.9',
-        headers: { Host: `127.0.0.1:${port}`, 'X-Zhihu-BYOK-Secret': 'unit-test-placeholder' },
-      });
-      expect(resFrac.status).toBe(200);
-
-      expect(requestedUrls[0]).toContain('Count=10');
-      expect(requestedUrls[0]).not.toContain('NaN');
-      expect(requestedUrls[1]).toContain('Count=3');
-      expect(requestedUrls[1]).not.toContain('3.9');
-    } finally {
-      globalThis.fetch = originalFetch;
-    }
-  });
 });
 
-describe('Phase 3 hardening: explore-fetch IPv6/MIME/HTML/413, repo-knowledge allowlist, UTF-8 picker, OAuth state default', () => {
+describe('Phase 3 hardening: explore-fetch IPv6/MIME/HTML/413, UTF-8 picker, pinnedFetch', () => {
   it('blocks non-canonical IPv6, NAT64, SIIT, 6to4, IPv4-compatible, and reserved IPv4 ranges in isForbiddenIpAddress', () => {
     const blocked = [
       '::',
@@ -1020,76 +978,9 @@ describe('Phase 3 hardening: explore-fetch IPv6/MIME/HTML/413, repo-knowledge al
     await Promise.all(inflight);
   });
 
-  it('blocks restricted docs/segments in repo-knowledge and prepends UTF-8 encoding in buildPickFolderScript', async () => {
-    expect(isPathAllowed('docs/HANDOFF.md')).toBe(false);
-    expect(isPathAllowed('docs/PROGRESS.md')).toBe(false);
-    expect(isPathAllowed('docs/OPEN_QUESTIONS.md')).toBe(false);
-    expect(isPathAllowed('docs/ipa-reference-audit.md')).toBe(false);
-    expect(isPathAllowed('engine/model_bundle/models/manifest.json')).toBe(false);
-    expect(isPathAllowed('src/data/speaker.spk.json')).toBe(false);
-    expect(isPathAllowed('docs/plans/something.md')).toBe(false);
-    expect(isPathAllowed('AGENTS.md')).toBe(true);
-
-    const { port } = await startTestServer(handleContestRequest);
-    const forbiddenRead = await rawRequest(port, {
-      path: '/api/explore/repo-read?path=docs/HANDOFF.md',
-      headers: { Host: `127.0.0.1:${port}` },
-    });
-    expect(forbiddenRead.status).toBe(400);
-
+  it('prepends UTF-8 encoding in buildPickFolderScript', () => {
     const script = buildPickFolderScript();
     expect(script.startsWith('[Console]::OutputEncoding = [System.Text.Encoding]::UTF8;')).toBe(true);
-  });
-
-  it('requires OAuth state by default unless ZHIHU_OAUTH_ALLOW_STATELESS=1 is set', async () => {
-    process.env.ZHIHU_OAUTH_APP_ID = '1143';
-    process.env.ZHIHU_OAUTH_APP_KEY = 'example_oauth_app_key_value';
-    process.env.ZHIHU_OAUTH_REDIRECT_URI = 'https://www.phonetictoolbox.com/voxfigura/app/api/zhihu/oauth/callback';
-    process.env.ZHIHU_OAUTH_POST_LOGIN_URL = 'https://www.phonetictoolbox.com/voxfigura/app/';
-    delete process.env.ZHIHU_OAUTH_ALLOW_STATELESS;
-
-    const { port } = await startTestServer(handleContestRequest);
-    const login = await rawRequest(port, {
-      path: '/api/zhihu/oauth/login',
-      headers: { Host: `127.0.0.1:${port}` },
-    });
-    expect(login.status).toBe(302);
-    const setCookie = login.headers['set-cookie'];
-    const list = Array.isArray(setCookie) ? setCookie : setCookie ? [setCookie] : [];
-    const pendingCookie = (list.find((c) => c.startsWith('voxfigura_zhihu_oauth_pending=')) || '').split(';', 1)[0];
-
-    const missingState = await rawRequest(port, {
-      path: '/api/zhihu/oauth/callback?authorization_code=code_no_state',
-      headers: { Host: `127.0.0.1:${port}`, Cookie: pendingCookie },
-    });
-    expect(missingState.status).toBe(302);
-    expect(String(missingState.headers.location)).toContain('reason=STATE_MISSING');
-
-    // Explicit ZHIHU_OAUTH_ALLOW_STATELESS=1 permits missing state
-    process.env.ZHIHU_OAUTH_ALLOW_STATELESS = '1';
-    globalThis.fetch = (async (input: any) => {
-      const u = String(input);
-      if (u === 'https://openapi.zhihu.com/access_token') {
-        return new Response(JSON.stringify({ access_token: 'stateless_tok', expires_in: 3600 }), { status: 200 });
-      }
-      if (u === 'https://openapi.zhihu.com/user') {
-        return new Response(JSON.stringify({ Data: { name: '测试用户' } }), { status: 200 });
-      }
-      return new Response('{}', { status: 200 });
-    }) as typeof fetch;
-    const login2 = await rawRequest(port, {
-      path: '/api/zhihu/oauth/login',
-      headers: { Host: `127.0.0.1:${port}` },
-    });
-    const setCookie2 = login2.headers['set-cookie'];
-    const list2 = Array.isArray(setCookie2) ? setCookie2 : setCookie2 ? [setCookie2] : [];
-    const pendingCookie2 = (list2.find((c) => c.startsWith('voxfigura_zhihu_oauth_pending=')) || '').split(';', 1)[0];
-    const statelessOk = await rawRequest(port, {
-      path: '/api/zhihu/oauth/callback?authorization_code=code_stateless',
-      headers: { Host: `127.0.0.1:${port}`, Cookie: pendingCookie2 },
-    });
-    expect(statelessOk.status).toBe(302);
-    expect(String(statelessOk.headers.location)).toContain('zhihu_oauth=ok');
   });
 
   it('pinnedFetch connects directly to pre-verified IP without second DNS lookup and decompresses gzip', async () => {

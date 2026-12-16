@@ -4,8 +4,7 @@ import type { CardSignaturePlatformOption } from '@/components/phonetic-card/car
 export const AUTHOR_PLATFORM_NONE = '__none__';
 export const AUTHOR_PLATFORM_CUSTOM = '__custom__';
 
-const DEFAULT_PLATFORM_PRESET =
-  typeof __APP_EDITION__ !== 'undefined' && __APP_EDITION__ === 'hackathon' ? '知乎' : AUTHOR_PLATFORM_NONE;
+const DEFAULT_PLATFORM_PRESET = AUTHOR_PLATFORM_NONE;
 const NICKNAME_STORAGE_KEY = 'vocalcut.card.authorNickname';
 const SHOW_SIG_STORAGE_KEY = 'vocalcut.card.showSignature';
 const PLATFORM_PRESET_STORAGE_KEY = 'vocalcut.card.authorPlatform';
@@ -74,10 +73,7 @@ function readStoredCustomPlatform(): string {
 function readStoredNickname(): string {
   if (typeof localStorage === 'undefined') return '';
   try {
-    let raw = localStorage.getItem(NICKNAME_STORAGE_KEY);
-    if (raw == null && typeof __APP_EDITION__ !== 'undefined' && __APP_EDITION__ === 'hackathon') {
-      raw = localStorage.getItem('vocalcut.hackathon.zhihuNickname');
-    }
+    const raw = localStorage.getItem(NICKNAME_STORAGE_KEY);
     return cleanNickname(raw ?? '');
   } catch {
     return '';
@@ -87,10 +83,7 @@ function readStoredNickname(): string {
 function readStoredShowSig(): boolean {
   if (typeof localStorage === 'undefined') return true;
   try {
-    let raw = localStorage.getItem(SHOW_SIG_STORAGE_KEY);
-    if (raw == null && typeof __APP_EDITION__ !== 'undefined' && __APP_EDITION__ === 'hackathon') {
-      raw = localStorage.getItem('vocalcut.hackathon.showSignature');
-    }
+    const raw = localStorage.getItem(SHOW_SIG_STORAGE_KEY);
     return raw !== '0';
   } catch {
     return true;
@@ -148,12 +141,7 @@ watch(authorNickname, (val) => {
   if (typeof localStorage === 'undefined') return;
   try {
     if (cleaned) localStorage.setItem(NICKNAME_STORAGE_KEY, cleaned);
-    else {
-      localStorage.removeItem(NICKNAME_STORAGE_KEY);
-      if (typeof __APP_EDITION__ !== 'undefined' && __APP_EDITION__ === 'hackathon') {
-        localStorage.removeItem('vocalcut.hackathon.zhihuNickname');
-      }
-    }
+    else localStorage.removeItem(NICKNAME_STORAGE_KEY);
   } catch {
     // Ignore storage quota issues in private browsing
   }
@@ -177,7 +165,3 @@ export const formattedAuthorSignature = computed<string>(() => {
   const nick = cleanNickname(authorNickname.value, activePlatformName.value);
   return nick ? `${authorSignaturePrefix.value}${nick}` : '';
 });
-
-export const zhihuAuthorNickname = authorNickname;
-export const showZhihuSignature = showAuthorSignature;
-export const formattedZhihuSignature = formattedAuthorSignature;

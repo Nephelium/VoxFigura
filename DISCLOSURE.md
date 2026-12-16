@@ -1,6 +1,6 @@
 # 开源基线复用与创新披露表（DISCLOSURE）
 
-本文件按照知乎黑客松 S3 参赛规则（“核心功能与主要创新必须由团队独立形成，并如实披露参考和引用情况”）及 GPL-3.0-or-later 开源合规要求，逐项登记本项目沿用、移植、改造及全新独立开发的内容。
+本文件按照 GPL-3.0-or-later 开源合规与学术可溯源要求，逐项登记本项目沿用、移植、改造及全新独立开发的内容。
 
 ## 1. 严禁修改约定
 
@@ -10,8 +10,7 @@
 
 | 序号 | 原路径 | 本仓库新路径 | 原许可 | 是否改动 | 说明 |
 | --- | --- | --- | --- | --- | --- |
-| 1 | `assets/kanshan/刘看山动态/*.gif`、`看山三视图/*.jpg` | `src/editions/hackathon/assets/{idle,greet,sway,computer,sleepy,dribble}.gif`、`sheet-{1,2,3}.jpg`、`manifest.json` | 知乎黑客松 S3 官方赛题授权（非商用参赛展示） | 仅重命名为稳定 ASCII 文件名，图像内容未改 | 仅参赛构建提供探索实验室伴读与立绘素材 |
-| 2 | `D:\PhoneticToolbox\PhoneticToolbox_v3\frontend\src\assets\{DoulosSIL-Regular.ttf,Doulos-OFL.txt,JetBrainsMono-Regular.woff2,JetBrainsMono-OFL.txt}` | `public/fonts/` | SIL OFL 1.1 | 否 | IPA 音标与等宽数字字体 |
+| 1 | `D:\PhoneticToolbox\PhoneticToolbox_v3\frontend\src\assets\{DoulosSIL-Regular.ttf,Doulos-OFL.txt,JetBrainsMono-Regular.woff2,JetBrainsMono-OFL.txt}` | `public/fonts/` | SIL OFL 1.1 | 否 | IPA 音标与等宽数字字体 |
 | 3 | `D:\PhoneticToolbox\PhoneticToolbox_v3\frontend\src\assets\ipa-plus\{PTBIPAPlus-Regular.ttf,OFL-PTBIPAPlus.txt}` | `public/fonts/` | SIL OFL 1.1 | 否 | IPA Plus / extIPA / VoQS 专用字体 |
 | 4 | `D:\PhoneticToolbox\PhoneticToolbox_v3\frontend\public\vocal-tract\{embed.mjs,embed.css,scene.js,anatomy.mjs,head-model.mjs,face-model.mjs,geometry.mjs,jd2-jaw.mjs,airway-mesh.mjs,controls.mjs,stage-reference.mjs,model-pinch.mjs,floor-contact.mjs,rigid-contact.mjs,surface-contact.mjs,theme.js,i18n.mjs,locales/*,vendor/*,assets/head.json,assets/nasal.json,assets/nasal-section.mjs,factory/{JD2,JD2-2D,W02,W02-2D}/*,default-presets.json,presentation-metadata.json}` | `public/vocal-tract/` 与 `packages/vocal-tract-view/` | GPL-3.0-or-later（`vendor/three*` 为 MIT） | `public/vocal-tract/` 原样复制；`packages/vocal-tract-view/` 附加 `manifest.json`、`README.md`、`demo.html` | 零框架耦合 2D/3D 声道几何可视化独立组件包 |
 | 5 | `D:\PhoneticToolbox\PhoneticToolbox_v3\frontend\public\vocal-tract\assets\{cmudict.dict,ja-mfa-v3/*}` | `public/vocal-tract/assets/` | BSD-2-Clause (CMUdict) / CC BY 4.0（Japanese MFA dictionary v3.0.0 数据） | 否 | 英语与日语假名离线 G2P 词典；日语词典按假名筛选并分片，许可和源版本见本地 manifest 与上游 model card |
@@ -40,9 +39,9 @@
 
 ## 3. 本项目独立新创部分
 
-1. **路线 B 三工作区产品架构**：知乎发音探索实验室（首屏双声道对比 + 连续滑块 + 自定义像素尺寸发音卡片导出）与科研工作台、剪辑工作室共享同一 `.vcproj` 底座。
+1. **统一工作台架构**：通用多格式「发音探索」（PDF / Word / Excel / 维基阅读、实时试听、A/B 双声道对比与自定义像素尺寸发音卡片导出）与科研工作台、编曲剪辑工作室共享同一 `.vcproj` 底座。
 2. **48 kHz 整数采样与统一内核（`packages/core-ts/`）**：Prom-on et al. (2009) 3 阶临界阻尼 qTA 基频层（统一 `b_end`、歌唱重置、零声母预滑）、韵核踩拍辅音抢拍调度器、VoQS 实录锚点与 10 维声门参数、锚点联动重定时 `retime()`、RFC 6902 正逆补丁命令总线与单步撤销、TextGrid 双向读写、生理连续统与非递归方言变调引擎。
-3. **本地代理与助手**。公开和参赛入口均接受用户选择的助手服务，通过命令总线执行工作台编辑。参赛入口单独挂载知乎搜索及创作内容接口。
+3. **本地代理与助手**。统一开源入口接受用户自配或托管的 AI 助手服务，通过命令总线执行工作台编辑。
 4. **工作台外观**。八种表面风格、日夜背景与配色共用一组变量。切换风格时可以延续当前设置，或应用按原有风格示意卡取色的配色与材质初值。头部解剖外观独立配置。七组日夜工作台壁纸由 Codex 内置 ImageGen 生成，运行资源位于 `public/workspace-art/`，生成提示词见 [工作台壁纸生成记录](./docs/WORKSPACE_WALLPAPERS.md)。
 
 ### 本地录音处理和声道交互

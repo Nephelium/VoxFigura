@@ -859,13 +859,6 @@ export function resolveStartupWorkspace(
     }
   }
   if (!staticWeb) return fallback;
-  const rawSearch = options.search ?? (typeof window !== 'undefined' ? window.location.search : '');
-  if (hasExplore && rawSearch) {
-    const params = new URLSearchParams(rawSearch);
-    if (params.has('zhihu_oauth')) {
-      return 'explore';
-    }
-  }
   return 'home';
 }
 

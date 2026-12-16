@@ -8,7 +8,7 @@ import {
   authorSignaturePrefix,
   formattedAuthorSignature,
   showAuthorSignature,
-} from './card/author-profile';
+} from './author-profile';
 
 const recordingModules = import.meta.glob('./recordings/*.mp3', {
   eager: true,

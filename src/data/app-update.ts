@@ -23,7 +23,7 @@ export interface UpdateManifest {
   schema: string;
   schema_version?: number;
   updated_at?: string;
-  channels: Partial<Record<'public' | 'hackathon', UpdateChannelInfo>>;
+  channels: Partial<Record<'public', UpdateChannelInfo>>;
 }
 
 export interface ParsedSemver {
@@ -204,7 +204,6 @@ interface GithubReleasePayload {
 
 function pickGithubAssetUrl(
   assets: GithubReleasePayload['assets'],
-  edition: 'public' | 'hackathon',
 ): string {
   if (!Array.isArray(assets) || assets.length === 0) return '';
   const valid = assets.filter((item) => {
@@ -216,11 +215,6 @@ function pickGithubAssetUrl(
   const findBy = (pred: (lower: string) => boolean) =>
     sanitizeExternalHttpUrl(valid.find((a) => pred(String(a.name).toLowerCase()))?.browser_download_url);
 
-  if (edition === 'hackathon') {
-    return findBy((n) => n.includes('hackathon') || n.includes('知乎社区') || n.includes('社区') || n.includes('参赛'))
-      || findBy((n) => n.includes('public') || n.includes('公开'))
-      || findBy((n) => !n.includes('friends') && !n.includes('群友'));
-  }
   return findBy((n) => n.includes('public') || n.includes('公开'))
     || findBy((n) => !n.includes('friends') && !n.includes('群友') && !n.includes('hackathon') && !n.includes('参赛') && !n.includes('社区'));
 }
@@ -236,8 +230,8 @@ function convertGithubReleaseToManifest(release: GithubReleasePayload): UpdateMa
     ? notesMarkdown.split(/\r?\n/).map((line) => line.replace(/^[-*•#\s]+/, '').trim()).filter(Boolean).slice(0, 8)
     : undefined;
   const pageUrl = sanitizeExternalHttpUrl(release.html_url) || buildGithubTagOrReleasesUrl(version);
-  const mkChannel = (edition: 'public' | 'hackathon'): UpdateChannelInfo => {
-    const assetUrl = pickGithubAssetUrl(release.assets, edition);
+  const mkChannel = (): UpdateChannelInfo => {
+    const assetUrl = pickGithubAssetUrl(release.assets);
     return {
       version,
       ...(releasedAt ? { released_at: releasedAt } : {}),
@@ -254,8 +248,7 @@ function convertGithubReleaseToManifest(release: GithubReleasePayload): UpdateMa
     schema: 'voxfigura/update-manifest',
     updated_at: release.published_at,
     channels: {
-      public: mkChannel('public'),
-      hackathon: mkChannel('hackathon'),
+      public: mkChannel(),
     },
   };
 }

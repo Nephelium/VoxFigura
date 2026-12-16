@@ -137,7 +137,6 @@ function isJsonWriteRoute(method, pathname) {
   if (method === 'GET' || method === 'HEAD' || method === 'OPTIONS') return false;
   if (pathname.startsWith('/api/portable/cache/')) return true;
   if (pathname === '/api/ai/chat' || pathname === '/api/explore/fetch-url') return true;
-  if (pathname === '/api/zhihu/random' || pathname === '/api/zhihu/zhida' || pathname === '/api/zhihu/oauth/logout') return true;
   if (/^\/api\/(vtl|m27|models|lexicons)\//.test(pathname)) {
     return !BINARY_ENGINE_ROUTES.has(pathname);
   }
@@ -158,18 +157,10 @@ export function validateProxyRequest(req, pathname, { expectedOrigin, listenPort
   const isApi = pathname.startsWith('/api/');
   const isStateChanging = method !== 'GET' && method !== 'HEAD' && method !== 'OPTIONS';
 
-  // Local proxy only exempts Zhihu's cross-site redirect back to /oauth/callback (top-level document navigation);
-  // /oauth/login is initiated from our own local workbench (same-origin / same-site).
-  const isOAuthNavigation =
-    method === 'GET' &&
-    pathname === '/api/zhihu/oauth/callback' &&
-    (!secFetchMode || secFetchMode === 'navigate') &&
-    (!secFetchDest || secFetchDest === 'document');
-
   if (expectedOrigin) {
     if ('http://' + hostHeader !== expectedOrigin ||
         (origin && origin !== expectedOrigin) ||
-        (isApi && !isOAuthNavigation && secFetchSite === 'cross-site')) {
+        (isApi && secFetchSite === 'cross-site')) {
       return { ok: false, status: 403, code: 'forbidden_origin', hint: '请求须来自本机工作台' };
     }
   } else {
@@ -181,7 +172,7 @@ export function validateProxyRequest(req, pathname, { expectedOrigin, listenPort
       return { ok: false, status: 403, code: 'forbidden_host', hint: '请求 Host 不在本地允许白名单内' };
     }
     if (isApi) {
-      if (!isOAuthNavigation && secFetchSite === 'cross-site') {
+      if (secFetchSite === 'cross-site') {
         return { ok: false, status: 403, code: 'forbidden_cross_site', hint: '禁止跨站访问本地工作台接口' };
       }
       if (origin !== undefined && !isAllowedDevOrigin(origin, effectivePort)) {
@@ -904,15 +895,6 @@ export function pickGithubReleaseAssetUrl(assets, channelKey) {
     return found ? new URL(found.browser_download_url.trim()).toString() : '';
   };
 
-  if (channelKey === 'friends') {
-    return pickByMatcher((n) => n.includes('friends') || n.includes('群友'))
-      || pickByMatcher((n) => !n.includes('hackathon') && !n.includes('参赛'));
-  }
-  if (channelKey === 'hackathon') {
-    return pickByMatcher((n) => n.includes('hackathon') || n.includes('参赛'))
-      || pickByMatcher((n) => n.includes('public') || n.includes('公开'))
-      || pickByMatcher((n) => !n.includes('friends') && !n.includes('群友'));
-  }
   return pickByMatcher((n) => n.includes('public') || n.includes('公开'))
     || pickByMatcher((n) => !n.includes('friends') && !n.includes('群友') && !n.includes('hackathon') && !n.includes('参赛'));
 }
@@ -960,8 +942,6 @@ export function githubReleaseToManifest(release) {
     updated_at: typeof release.published_at === 'string' ? release.published_at : undefined,
     channels: {
       public: buildChannel('public'),
-      friends: buildChannel('friends'),
-      hackathon: buildChannel('hackathon'),
     },
   });
 }
@@ -1087,8 +1067,7 @@ async function handleUpdateCheck(req, res, url) {
 
   const rawMode = (url?.searchParams?.get('source') || 'auto').trim().toLowerCase();
   const sourceMode = rawMode === 'server' || rawMode === 'github' ? rawMode : 'auto';
-  const editionParam = (url?.searchParams?.get('edition') || 'public').trim().toLowerCase();
-  const edition = editionParam === 'friends' || editionParam === 'hackathon' ? editionParam : 'public';
+  const edition = 'public';
   let region = 'unknown';
 
   if (sourceMode === 'server' || sourceMode === 'github') {

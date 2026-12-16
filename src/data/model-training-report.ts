@@ -505,7 +505,7 @@ export const IPA32_FEATURE_SPECS: readonly Ipa32FeatureSpec[] = [
   { idx: 24, key: 'place_uvular', group: '调音部位 (10)', range: '0 / 1', examples: '[q, ɢ, ɴ, ʀ, χ, ʁ]', meaning: '严式扩展：区分小舌音与软腭音' },
   { idx: 25, key: 'place_pharyngeal', group: '调音部位 (10)', range: '0..1', examples: '[ħ, ʕ, ʜ, ʢ, ʡ, tˤ]', meaning: '严式扩展：咽音、会厌音与咽化 ◌ˤ 次要调音（连续权重 0.35..1.0）' },
   { idx: 26, key: 'is_syllabic', group: '严式扩展 (6)', range: '0 / 1', examples: '[n̩, l̩, m̩, ɫ̩, ɹ̩, ɻ̍]', meaning: '成音节辅音标记（含以 [ɹ̩, ɻ̍] 表记的舌尖元音）' },
-  { idx: 27, key: 'is_unreleased', group: '严式扩展 (6)', range: '0 / 1', examples: '[p̚, t̚, k̚, b̚, d̚, ɡ̚]', meaning: '无声除阻（唯闭音）标记，含汉语方言入声塞音韵尾' },
+  { idx: 27, key: 'is_unreleased', group: '严式扩展 (6)', range: '0 / 1', examples: '[p̚, t̚, k̚, b̚, d̚, ɡ̚]', meaning: '无闻除阻（唯闭音）标记，含汉语方言入声塞音韵尾' },
   { idx: 28, key: 'phonation_breathy', group: '严式扩展 (6)', range: '0..1', examples: '[ɦ, h(0.6), bʱ, dʱ, ɡʱ, a̤]', meaning: '音段级气声发声态（含气声浊擦音、[h]、浊送气塞音及气声化元音）' },
   { idx: 29, key: 'phonation_creaky', group: '严式扩展 (6)', range: '0..1', examples: '[ʔ, ʡ, ˀ(0.70), a̰, ɤ̰, ɹ̩̰]', meaning: '音段级嘎裂声与喉塞音特征（含喉塞音、声门化 ˀ 与嘎裂化音段；32D 下 U+0348 曾占 0.35）' },
   { idx: 30, key: 'airstream_glottalic', group: '严式扩展 (6)', range: '-1 / 0 / +1', examples: '内爆 [ɓ, ɗ, ɠ]=-1 · 喷音 [pʼ, tʼ]=+1', meaning: '声门气流机制特征编码（仅限符号与分类层，VTL 2.4 物理求解器限定于肺部呼气气流）' },
@@ -648,7 +648,7 @@ export const FULL_CORPUS_INVENTORY: readonly CorpusRow[] = [
     scale: '原始 5,000 句东京日语朗读 → 长句切分后协同发音保留 5,509 条',
     durationOrSpk: '48 kHz 录音室单女声（主池离线汇总标注 9.91 h；在 Core 2.2 跨库切分中核验与 JVS 重名 0 处）',
     usedBy: '全部 6 项语音训练模型',
-    notes: 'CC BY-SA 4.0；结合 SwiftF0 校核日语清化元音（[i̥, ɯ̥̈ᵝ]）、鼻音同化及无声除阻（[p̚, t̚, k̚]），并与 JVS 联合提供东京日语 HTS 高低重音标注',
+    notes: 'CC BY-SA 4.0；结合 SwiftF0 校核日语清化元音（[i̥, ɯ̥̈ᵝ]）、鼻音同化及无闻除阻（[p̚, t̚, k̚]），并与 JVS 联合提供东京日语 HTS 高低重音标注',
     sources: [
       { label: 'JSUT 官网', url: 'https://sites.google.com/site/shinnosuketakamichi/publication/jsut' },
       { label: 'arXiv 论文', url: 'https://arxiv.org/abs/1711.00354' },

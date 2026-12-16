@@ -15,6 +15,6 @@ export default defineConfig({
   },
   test: {
     environment: 'node',
-    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts', 'src/data/**/*.test.ts', 'src/editions/hackathon/**/*.test.ts'],
+    include: ['tests/**/*.test.ts', 'packages/**/*.test.ts', 'src/data/**/*.test.ts'],
   },
 });

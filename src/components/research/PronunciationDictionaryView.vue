@@ -151,14 +151,14 @@ const prosodyModeBadge = computed<{ label: string; highlight: boolean; title: st
     return {
       label: '古汉语拟音 · 声调规则',
       highlight: false,
-      title: '未进入 Text2Prosody-Lite 训练集，按历史音韵地位 / 上古词表与对应五度调值及入声无声除阻合成',
+      title: '未进入 Text2Prosody-Lite 训练集，按历史音韵地位 / 上古词表与对应五度调值及入声无闻除阻合成',
     };
   }
   if (k === 'personal' && book.value?.baseDictionaryId === 'external:mcpdict') {
     return {
       label: '音典固定 · 规则调型',
       highlight: false,
-      title: '从本地汉字音典固定为离线词典（存储于 IndexedDB），按清洗后五度调值与入声无声除阻合成',
+      title: '从本地汉字音典固定为离线词典（存储于 IndexedDB），按清洗后五度调值与入声无闻除阻合成',
     };
   }
   if (k === 'cantonese' || k === 'dialect' || k === 'preset') {

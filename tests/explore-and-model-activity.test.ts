@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CURATED_NARROW_IPA_DEMO_ID, CURATED_ZHIHU_SHOWCASE } from '@/editions/hackathon/curated-zhihu-showcase';
-import { findSourceSounds, validIpa } from '@/editions/hackathon/zhihu-content';
-import { buildSourcePronunciation, formatSourceIpaForSynthesis } from '@/editions/hackathon/source-pronunciation';
+import { CURATED_NARROW_IPA_DEMO_ID, buildCuratedExploreDocuments } from '@/components/explore/curated-showcase';
+import { findSourceSounds, validIpa } from '@/components/explore/explore-content';
+import { buildSourcePronunciation, formatSourceIpaForSynthesis } from '@/components/explore/source-pronunciation';
 import { buildClipTextGridForHandoff } from '@/data/workspace-transfer';
 import {
   resolveEffectiveAnnotationSpeakerWav,
@@ -23,27 +23,29 @@ import {
   trackForegroundModelAction,
 } from '@/data/browser-model-activity';
 
-describe('ExploreZhihu pre-login default showcase, VoQS parsing & showcase expansion', () => {
+describe('Phonetic Explore curated showcase, VoQS parsing & showcase expansion', () => {
+  const curatedDocs = buildCuratedExploreDocuments();
+
   it('provides the narrow-IPA sample article first with auto-detected bracketed tokens', () => {
-    const demo = CURATED_ZHIHU_SHOWCASE[0];
+    const demo = curatedDocs[0];
     expect(demo).toBeDefined();
     expect(demo.id).toBe(CURATED_NARROW_IPA_DEMO_ID);
-    expect(demo.summary).toContain('内置默认示例');
+    expect(demo.plainText).toContain('发音探索');
 
-    const detected = findSourceSounds(demo.summary);
+    const detected = findSourceSounds(demo.plainText);
     const detectedTokens = detected.map((s) => s.ipa);
-    for (const expected of ['swan⁵¹', 'w', 'swɒn', 'tsʰa̠⁵⁵', 'tɕʰi⁵⁵', 'i', 'y', 'ɬaːm⁵⁵', 'saːm⁵⁵', 'ɹ', 'sɹ̩⁵⁵']) {
+    for (const expected of ['swan⁵¹', 'w', 'swɒn', 'tsʰa̠⁵⁵', 'tɕʰi⁵⁵', 'i', 'y', 'ɬaːm⁵⁵', 'saːm⁵⁵']) {
       expect(detectedTokens).toContain(expected);
       expect(validIpa(expected)).toBe(true);
     }
   });
 
   it('leaves bare drag-select IPA tokens unbracketed while keeping them valid and synthesizable', () => {
-    const demo = CURATED_ZHIHU_SHOWCASE[0];
-    const detectedTokens = new Set(findSourceSounds(demo.summary).map((s) => s.ipa));
+    const demo = curatedDocs[0];
+    const detectedTokens = new Set(findSourceSounds(demo.plainText).map((s) => s.ipa));
 
     for (const bareTarget of ['tɕʰy̯ɛn³⁵', 'tʂʰwən⁵⁵']) {
-      expect(demo.summary).toContain(bareTarget);
+      expect(demo.plainText).toContain(bareTarget);
       expect(detectedTokens.has(bareTarget)).toBe(false);
       expect(validIpa(bareTarget)).toBe(true);
       expect(formatSourceIpaForSynthesis(bareTarget)).toBe(bareTarget);
@@ -68,17 +70,24 @@ describe('ExploreZhihu pre-login default showcase, VoQS parsing & showcase expan
     expect(validIpa('{INVALID test INVALID}')).toBe(false);
   });
 
-  it('ships >= 5 rich showcase articles whose detected IPA tokens all compile cleanly', () => {
-    expect(CURATED_ZHIHU_SHOWCASE.length).toBeGreaterThanOrEqual(5);
-    for (const hit of CURATED_ZHIHU_SHOWCASE) {
-      const sounds = findSourceSounds(hit.summary);
-      expect(sounds.length).toBeGreaterThanOrEqual(3);
-      for (const s of sounds) {
-        expect(validIpa(s.ipa), `${hit.id}: invalid IPA "${s.ipa}"`).toBe(true);
-        const synthInput = formatSourceIpaForSynthesis(s.ipa);
-        expect(canSynthesizeQuickIpa(synthInput), `${hit.id}: non-pulmonic "${s.ipa}"`).toBe(true);
+  it('ships >= 5 rich showcase articles whose detected IPA tokens and table IPA columns all compile cleanly', () => {
+    expect(curatedDocs.length).toBeGreaterThanOrEqual(5);
+    for (const doc of curatedDocs) {
+      const sheetTokens = (doc.sheets ?? []).flatMap((sheet) =>
+        sheet.rows.flatMap((row) =>
+          sheet.ipaColumnIndices.map((idx) => (row[idx] ?? '').trim()).filter(Boolean),
+        ),
+      );
+      const tokens = doc.format === 'table' && sheetTokens.length
+        ? sheetTokens
+        : findSourceSounds(doc.plainText).map((s) => s.ipa);
+      expect(tokens.length, `${doc.id}: expected >= 3 IPA tokens`).toBeGreaterThanOrEqual(3);
+      for (const ipa of tokens) {
+        expect(validIpa(ipa), `${doc.id}: invalid IPA "${ipa}"`).toBe(true);
+        const synthInput = formatSourceIpaForSynthesis(ipa);
+        expect(canSynthesizeQuickIpa(synthInput), `${doc.id}: non-pulmonic "${ipa}"`).toBe(true);
         const clip = buildSourcePronunciation(synthInput, 'JD2', 'v0', 165);
-        expect(clip.syllable_order.length, `${hit.id}: empty syllables for "${s.ipa}"`).toBeGreaterThan(0);
+        expect(clip.syllable_order.length, `${doc.id}: empty syllables for "${ipa}"`).toBeGreaterThan(0);
       }
     }
   });

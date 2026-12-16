@@ -25,7 +25,7 @@ launcher-config.json
 /docs/ipa-reference-inventory.csv
 /engine/model_bundle/speakers/
 /engine/model_bundle/**/*.spk.json
-/src/editions/hackathon/recordings/
+/src/components/phonetic-card/recordings/
 /assets/source-audio/onboarding/
 /refs/
 

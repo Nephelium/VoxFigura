@@ -174,7 +174,7 @@
     "(^|/)docs/submission(/|$)",
     "(^|/)docs/(plans|devlog|review|reviews|试听)(/|$)",
     "(^|/)website/(media/(hd|v1)(/|$)|web-locations\\.conf$|voxfigura-web\\.service$|index-v1-backup\\.html$|build_.*\\.py$|site\\.(css|js)$)",
-    "^(experiments|refs|deliverables|exports|recordings|captures|dist|dist-[^/]+|build|src/editions/hackathon/recordings)(/|$)",
+    "^(experiments|refs|deliverables|exports|recordings|captures|dist|dist-[^/]+|build|src/components/phonetic-card/recordings|src/editions/hackathon/recordings)(/|$)",
     "(^|/)(\\.cache|\\.venv|venv|node_modules)(/|$)",
     "(^|/)(AGENTS|CLAUDE|GEMINI)\\.md$",
     "(^|/)\\.(agents|codex|claude|gemini|stabledge)(/|$)",

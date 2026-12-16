@@ -88,21 +88,19 @@ flowchart TD
 2. **链路 B · 文字与标注协同构音合成**：
    前端歌词/TextGrid → `Text2Prosody-Lite` v3（8 语种含长音对比，保留显式 `sil` 与 F0 knots）+ `@vocalcut/g2p` → `buildAnnotationSynthesis`（`200 Hz` 控制轨、显式静音、构型目标与手动锁定）→ `/api/vtl/synthesize` → `keyframe_lite.apply_annotation_trajectory`（3 阶临界阻尼 qTA 基线与 `PoseBank` 相位目标）→ `IPA2Tract-Lite` v4 → VTL 2.4（48 kHz）或 `Tract2Vox-Lite` V5-Hybrid-TD-FIR（24 kHz 升采样至 48 kHz）。
 3. **链路 C · 单构型、连续统与持音试听**：
-   IPA / extIPA / VoQS 构型 → `resolveVtlPose` → `/api/vtl/pose`（VTL `lease`）；连续统网格 → `/api/vtl/batch-contours` + `/api/vtl/synthesize` 或 `/api/m27/resynthesize`；参赛版持音试听 → `/api/m27/hold-preview`（补齐高通与斜坡）。
+   IPA / extIPA / VoQS 构型 → `resolveVtlPose` → `/api/vtl/pose`（VTL `lease`）；连续统网格 → `/api/vtl/batch-contours` + `/api/vtl/synthesize` 或 `/api/m27/resynthesize`；发音探索持音试听 → `/api/m27/hold-preview`（补齐高通与斜坡）。
 4. **链路 D · 编曲简谱与舞台成片**：
    歌词 + 通用文本简谱 / 多轨 MIDI（默认多轨示范曲目为《琵琶行》`pipa-xing-example.ts`，支持按音符 `tremolo` 轮指/摇指与分段器乐伴奏；《长恨歌》与纯 MIDI 示范保留于示例列表）→ `parseNumberedScore`（`@vocalcut/core`）→ `compileArrangement`（48 kHz 整数采样与辅音抢拍，钢琴卷帘由 `piano-roll-window.ts` 执行滞回横向视口虚拟化与恒速网格合并）→ `arranger-audio.ts` 分段窗口合成（默认首窗 `8 s` 起播 + 后续 `<= 20 s` 窗、80 ms 余弦交叉淡入淡出接缝、跳过纯器乐/静音间奏窗、48 窗 / 360 s 上限的按窗哈希 LRU 缓存，以及任意 `[rangeStartSmp, rangeEndSmp)` 局部选区渲染与 `AbortController` 单飞取消）→ 舞台合成视频导出（默认「声形海报 `figura`」风格，经 `stage-figura.ts` / `stage-fx.ts` / `stage-scene.ts` / `stage-caption.ts` 以纯 Canvas 2D + 序列化 SVG 与固定导出色表保证预览与成片一致；桌面支持 FFmpeg MP4 / WebM，静态网页自动选用原生 WebM 与 WAV）。
 5. **链路 E · 方言提取、降噪与双人声音迁移**：
    方言音频 → `SwiftF0` → 词条变调；降噪 → `DPDFNet`；双人迁移 → `M33VoiceMorphEngine` / `VoiceMorphBridge`（复用 `M27Bridge` 共享池，基于 33 维声道声源与 512 维音色向量平滑调制与跨人移植）。
 
-## 4. 版本入口、静态网页、hosted-zhihu 与免安装服务
+## 4. 版本入口、静态网页、托管 AI 代理与免安装服务
 
-- 开源版入口：`src/editions/public.ts`（`npm run dev` 5173 + `npm run server` 3001；静态构建 `npm run build` → `dist-public/`，本地引擎构建 `npm run build:engine` → `dist-public-engine/`）。默认进入首页，保留通用科研导出（`check-edition.mjs` 显式白名单仅允许 `./hackathon/branded-card`）。
-- 参赛版入口：`src/editions/hackathon/index.ts`（`npm run dev:hackathon` 5174 + `npm run server:hackathon` 3002；纯静态参赛构建 `npm run build:hackathon:web` → `dist-hackathon-web/`，同步部署到 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/`），挂载知乎内容路由（`server/contest-routes.mjs`）与刘看山伴读。
-- **公网静态站知乎托管连接器与共享配额层（`server/hosted-zhihu.mjs` + `server/hosted-quota.mjs`）**：`server/hosted-zhihu.mjs` 部署于官网 Nginx `/voxfigura/app/api/zhihu/` 与 `/voxfigura/app/api/ai/` 反代后（默认监听 `127.0.0.1:26763`）；`server/hosted-quota.mjs` 为 `server/proxy.mjs`、`server/contest-routes.mjs` 与 `server/hosted-zhihu.mjs` 共用的无状态内存配额模块（单 IP 每日限流、北京时间 00:00 重置、单 IP 最大并发 `3`、工具调用续轮令牌 TTL `2 min` 且最多 `5` 次续轮，仅在 `HOSTED_TRUST_PROXY=1` 时采信 `X-Real-Ip` / `X-Forwarded-For`），保护免登录知乎公开检索（默认 50 次/IP/日）、知乎直答（默认 5 次/IP/日）、默认 DeepSeek 对话（默认 10 次/IP/日，经 `/api/ai/status`、`/api/ai/chat` 及 `/api/zhihu/ai-chat` 兼容路由）及知乎 OAuth（`server/zhihu-oauth.mjs`，参赛版独占）；用户自带 BYOK 密钥直通不扣减配额，单 IP 免费额度用尽后前端引导填写个人 API Key 或 Access Secret，未接入后端时展示离线精选语音学问答与科普示例。
-- **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（开源版 `26751`，参赛版 `26753`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
-- 两版共用 `src/components/phonetic-card/` 的卡片组件。桌面与本地代理端支持浏览器 PNG 与代理 FFmpeg 编码 MP4/GIF；静态网页端同时具备零后端纯浏览器动画编码器 `src/components/phonetic-card/card/browser-card-encoder.ts`（GIF89a 与 WebCodecs ISO-BMFF H.264/AAC MP4）。开源版在本地含演示音频时优先使用演示音频，云端构建或未随仓附带时回退 `public/prewarm/` 资源。
+- 单一开源标准版入口：`src/editions/public.ts`（`npm run dev` 5173 + `npm run server` 3001；静态构建 `npm run build` → `dist-public/`，同时部署至 GitHub Pages 与 `https://www.phonetictoolbox.com/voxfigura/app/`；本地引擎构建 `npm run build:engine` → `dist-public-engine/`）。默认进入首页，内置通用多格式「发音探索」工作区与发音卡工坊。
+- **公网静态站托管 AI 代理与共享配额层（`server/hosted-ai.mjs` + `server/hosted-quota.mjs`）**：`server/hosted-ai.mjs` 部署于官网 Nginx `/voxfigura/app/api/ai/` 反代后（默认监听 `127.0.0.1:26763`）；`server/hosted-quota.mjs` 为 `server/proxy.mjs` 与 `server/hosted-ai.mjs` 共用的无状态内存配额模块（单 IP 每日限流、北京时间 00:00 重置、单 IP 最大并发 `3`、工具调用续轮令牌 TTL `2 min` 且最多 `5` 次续轮，仅在 `HOSTED_TRUST_PROXY=1` 时采信 `X-Real-Ip` / `X-Forwarded-For`），保护默认 DeepSeek 对话（默认 10 次/IP/日，经 `/api/ai/status` 与 `/api/ai/chat`）；用户自带 BYOK 密钥直通不扣减配额，单 IP 免费额度用尽后前端引导填写个人 API Key。
+- **免安装桌面版入口（`server/portable.mjs` + `server/portable-cache.mjs`）**：由 Tauri 2 原生壳（`src-tauri/`）隐藏控制台拉起；按 `bundle-manifest.json` 监听固定回环端口（`26751`）并同时托管静态网页与 `/api/*` 代理；自动以 `ENGINE_PORT=0`、`VOCALCUT_CPU_ONLY=1`、`VOCALCUT_ENGINE_TOKEN`、`VOCALCUT_ENGINE_PARENT_PIPE=1` 启动包内嵌入式 Python 引擎，并设置 `VOCALCUT_ASR_CACHE_DIR` 保存用户按需下载的 SenseVoice-Small 权重。发音卡与剪辑媒体编码分别由 `server/card-encoding.mjs`、`server/studio-encoding.mjs` 提供。`server/portable-cache.mjs` 仅在便携态开放 `/api/portable/cache*`（非便携态返回 404），执行白名单清理、`.voxfigura-cache-root` 专属子目录保护与 `.lock` 持锁检测。
+- 发音卡组件位于 `src/components/phonetic-card/`。桌面与本地代理端支持浏览器 PNG 与代理 FFmpeg 编码 MP4/GIF；静态网页端同时具备零后端纯浏览器动画编码器 `src/components/phonetic-card/card/browser-card-encoder.ts`（GIF89a 与 WebCodecs ISO-BMFF H.264/AAC MP4）。本地含演示音频时优先使用演示音频，云端构建或未随仓附带时回退 `public/prewarm/` 资源。
 - 自定义工作区背景和应用图标按应用地址保存在浏览器 IndexedDB，上次选中项由本地偏好恢复。切回预设背景或默认图标后，已保存图片仍可在设置中选取。
-- 公共代码（`src/` 其余目录、`packages/`、`server/index.mjs`、`server/proxy.mjs`、`server/portable.mjs`）严禁直接导入 `src/editions/hackathon/`，统一经 `@vocalcut/edition` 别名解析。
 
 ## 5. 目录与运行缓存边界
 
@@ -113,10 +111,10 @@ flowchart TD
 
 | 环境变量 | 适用模块 | 默认值 | 说明 |
 | --- | --- | --- | --- |
-| `PORT` | `server/{index,hackathon}.mjs` | `3001` / `3002` | 开发态 Node 代理监听端口（免安装版固定开源版 `26751`） |
+| `PORT` | `server/index.mjs` | `3001` | 开发态 Node 代理监听端口（免安装版固定 `26751`） |
 | `HOST` | `server/proxy.mjs` | `127.0.0.1` | 代理监听地址；非回环绑定须同时设置 `VOCALCUT_ALLOW_NON_LOOPBACK=1` |
 | `VOCALCUT_ALLOW_NON_LOOPBACK` | `server/proxy.mjs` | 未设置（禁用） | 设为 `1` 允许代理绑定非回环地址 |
-| `VOCALCUT_PROXY_URL` | `vite.config.ts` | 按版本对应 `3001/3002` | 前端开发服务器 `/api` 反向代理目标 |
+| `VOCALCUT_PROXY_URL` | `vite.config.ts` | `http://127.0.0.1:3001` | 前端开发服务器 `/api` 反向代理目标 |
 | `TENSORTRACT_API_URL` | `server/proxy.mjs` | `http://127.0.0.1:8765` | 代理转发本地 Python 推理引擎的基础地址 |
 | `ENGINE_HOST` / `ENGINE_PORT` | `engine/server.py`、`server/portable.mjs` | `127.0.0.1` / `8765` | Python 引擎监听地址与端口；免安装版设为 `0` 分配动态端口 |
 | `VOCALCUT_PYTHON` | `scripts/start-engine.mjs` | 未设置 | 最高优先级指定 `npm run engine` 所用 Python 解释器路径 |
@@ -130,7 +128,6 @@ flowchart TD
 | `VOCALCUT_FFMPEG` | `server/{portable,card-encoding,studio-encoding}.mjs`、`engine/` | 系统 `ffmpeg` | 指定锁定的 FFmpeg 可执行文件路径 |
 | `VOCALCUT_PORTABLE` / `VOCALCUT_PORTABLE_ROOT` / `VOCALCUT_PORTABLE_ACTIVE` / `VOCALCUT_LAUNCHER_CONFIG` | `src-tauri/`、`server/portable.mjs`、`server/portable-cache.mjs` | 便携态自动注入 | 标识便携模式、用户缓存根目录、活动版本目录与启动器配置文件路径 |
 | `VOXFIGURA_UPDATE_URL` / `VOXFIGURA_ANNOUNCEMENTS_URL` | `server/proxy.mjs` | 官方 HTTPS `latest.json` / `announcements.json` | 覆盖更新或公告清单 URL（仅接受白名单域名的 HTTPS 地址） |
-| `ZHIHU_ACCESS_SECRET` / `ZHIHU_RANDOM_BLOCKED_AUTHORS` / `VOCALCUT_ZHIHU_CLI` | `server/contest-routes.mjs`（仅参赛版） | `.env.local` 加载 | 参赛版知乎接口凭据与过滤配置（严禁写入日志、公开版或群友版） |
-| `DEEPSEEK_API_KEY` / `HOSTED_LLM_BASE_URL` / `HOSTED_LLM_MODEL` | `server/proxy.mjs`、`server/hosted-zhihu.mjs` | DeepSeek / `deepseek-flash` | 托管默认 DeepSeek 密钥与模型锁定配置（仅服务端环境变量注入，不进入前端） |
-| `HOSTED_AI_DAILY_LIMIT` / `HOSTED_ZHIHU_SEARCH_DAILY_LIMIT` / `HOSTED_ZHIHU_ZHIDA_DAILY_LIMIT` | `server/hosted-quota.mjs` | `10` / `50` / `5` | 官网免登录体验单 IP 每日限额（北京时间 00:00 重置；用户自带 BYOK 密钥不受限） |
-| `HOSTED_TRUST_PROXY` / `HOSTED_ORIGINS` | `server/hosted-quota.mjs`、`server/hosted-zhihu.mjs` | 未设置 / 官方静态站白名单 | 设为 `1` 时信任反代传入的 `X-Real-Ip` / `X-Forwarded-For` 解析客户端 IP；`HOSTED_ORIGINS` 指定公网托管允许的前端 Origin 白名单 |
+| `DEEPSEEK_API_KEY` / `HOSTED_LLM_BASE_URL` / `HOSTED_LLM_MODEL` | `server/proxy.mjs`、`server/hosted-ai.mjs` | DeepSeek / `deepseek-flash` | 托管默认 DeepSeek 密钥与模型锁定配置（仅服务端环境变量注入，不进入前端） |
+| `HOSTED_AI_DAILY_LIMIT` | `server/hosted-quota.mjs` | `10` | 官网免登录体验单 IP 每日限额（北京时间 00:00 重置；用户自带 BYOK 密钥不受限） |
+| `HOSTED_TRUST_PROXY` / `HOSTED_ORIGINS` | `server/hosted-quota.mjs`、`server/hosted-ai.mjs` | 未设置 / 官方静态站白名单 | 设为 `1` 时信任反代传入的 `X-Real-Ip` / `X-Forwarded-For` 解析客户端 IP；`HOSTED_ORIGINS` 指定公网托管允许的前端 Origin 白名单 |

@@ -18,7 +18,7 @@ installVitePreloadErrorGuard({
 });
 
 async function startWorkbench() {
-  if (import.meta.env.MODE === 'web' || import.meta.env.MODE === 'hackathon-web') {
+  if (import.meta.env.MODE === 'web') {
     const { reloadForBrowserSynthesis } = await import('./data/browser-page-isolation');
     if (await reloadForBrowserSynthesis()) return;
   }

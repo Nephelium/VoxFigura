@@ -6,27 +6,20 @@
   "license": "GPL-3.0-or-later",
   "scripts": {
     "dev": "vite",
-    "dev:hackathon": "vite --mode hackathon",
-    "edit:showcase": "node scripts/open-showcase-editor.mjs",
     "build:web:local": "node scripts/build-edition.mjs web-local",
     "dev:web:local": "vite --mode web-local",
     "dev:web": "vite --mode web",
     "build:engine": "node scripts/build-edition.mjs public",
     "build": "node scripts/build-edition.mjs web",
-    "build:hackathon": "node scripts/build-edition.mjs hackathon",
-    "build:hackathon:web": "node scripts/build-edition.mjs hackathon-web",
-    "preview:hackathon": "vite preview --mode hackathon",
     "preview": "vite preview",
     "typecheck": "vue-tsc --noEmit",
     "test": "vitest run",
     "check:publish-guard": "node scripts/check-git-publish-guard.mjs --all",
     "setup:hooks": "git config core.hooksPath .githooks",
     "server": "node server/index.mjs",
-    "server:hackathon": "node server/hackathon.mjs",
     "engine": "node scripts/start-engine.mjs",
     "setup:asr": "node scripts/start-engine.mjs --setup-asr",
-    "portable:public": "py -3.11 -B -X utf8 scripts/portable/build.py --edition public",
-    "portable:hackathon": "py -3.11 -B -X utf8 scripts/portable/build.py --edition hackathon"
+    "portable:public": "py -3.11 -B -X utf8 scripts/portable/build.py --edition public"
   },
   "dependencies": {
     "echarts": "^6.1.0",

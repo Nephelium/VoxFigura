@@ -70,14 +70,15 @@ ALLOWED_SERVER_FILES = frozenset({
 FORBIDDEN_CONTEST_SERVER_FILES = frozenset({
     "server/contest-routes.mjs",
     "server/hosted-zhihu.mjs",
+    "server/hosted-ai.mjs",
     "server/repo-knowledge.mjs",
     "server/zhihu-cli.mjs",
     "server/zhihu-author-defaults.mjs",
     "server/zhihu-oauth.mjs",
 })
 def server_files(edition: str) -> frozenset[str]:
-    if edition == "hackathon":
-        return ALLOWED_SERVER_FILES | FORBIDDEN_CONTEST_SERVER_FILES
+    if edition != "public":
+        raise ValueError(f"Unsupported edition: {edition}")
     return ALLOWED_SERVER_FILES
 
 
@@ -397,10 +398,6 @@ def stage_application(stage: Path, web: Path, lock: dict, edition: str = "public
     stage_file(stage, "licenses/PDFJS-APACHE-2.0.txt", ROOT / "public/licenses/pdfjs-apache-2.0.txt")
     for name in server_files(edition):
         stage_file(stage, name)
-    if edition == "hackathon":
-        for name in ("zhihu-author-identity", "zhihu-keyword-preferences", "zhihu-keyword-pool"):
-            stage_file(stage, f"src/editions/hackathon/{name}.mjs")
-        stage_file(stage, "README.md")
     for name in ENGINE_FILES:
         stage_file(stage, f"engine/{name}.py")
     stage_file(stage, "engine/m33_voqs_presets.json")
@@ -678,7 +675,7 @@ def build(edition: str, offline: bool, stage_only: bool) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--edition", choices=("public", "hackathon"), default="public")
+    parser.add_argument("--edition", choices=("public",), default="public")
     parser.add_argument("--offline", action="store_true", help="require all pinned downloads in the local build cache")
     parser.add_argument("--stage-only", action="store_true", help="assemble a directory without creating an EXE")
     args = parser.parse_args()

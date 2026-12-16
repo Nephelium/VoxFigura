@@ -1,7 +1,7 @@
 # VoxFigura 模型接入与接口规范（MODEL_INTERFACE_SPEC）
 
 > 版本 2.2 · 更新于 2026-12-07（v1.0.1 · Core 1.0.0 M33 · V5-Hybrid-TD-FIR 24 kHz）
-> 适用范围：`packages/model-adapters/`、`engine/`、公共代理 `server/proxy.mjs`、开源版及参赛版入口（`server/index.mjs`、`server/hackathon.mjs`）、便携入口 `server/portable.mjs`、公网知乎入口 `server/hosted-zhihu.mjs` 与 VoxFigura Core 本地推理
+> 适用范围：`packages/model-adapters/`、`engine/`、公共代理 `server/proxy.mjs`、开源版入口 `server/index.mjs`、便携入口 `server/portable.mjs`、公网托管 AI 入口 `server/hosted-ai.mjs` 与 VoxFigura Core 本地推理
 
 ## 0. 全局单位、时间网格、物理边界与安全契约
 
@@ -189,7 +189,7 @@
    - MFA / CTC 强制对齐常将句首或停顿后清塞音的静音持阻闭塞切入前导 `sil` 末尾；构建训练相位缓存时必须回看前导 `sil` 末尾（主区截面积 `<= 0.14 cm²`）并将真闭塞帧归还该塞音，且严禁将 Teacher 张嘴帧（主区截面积 `> 0.18 cm²`）标入 `BIT_CLOSURE` 污染闭塞监督。
    - 许毅 qTA 基线在塞音闭塞期须使用高刚度闭塞时间常数（`M33_CLOSURE_TAU_SEC`，如舌背 `8.5 ms`、唇/舌尖 `6 ms`），防止普通元音 `26 ms` 滤波把 40–60 ms 闭塞抹开。
 6. **构型来源透传全入口统一**：
-   - 任何神经 IPA 合成入口（包括语音合成页、知乎探索页、发音卡、编曲台）均须显式透传 `ipaPoseSource`（默认 `'model'`）与 `voiceAutoGain`，禁止省略参数导致 `resolveSyllablePoseSource(undefined)` 静默回退到 `'current'` 并用静态 JD2 构型覆写模型流形。
+   - 任何神经 IPA 合成入口（包括语音合成页、发音探索页、发音卡、编曲台）均须显式透传 `ipaPoseSource`（默认 `'model'`）与 `voiceAutoGain`，禁止省略参数导致 `resolveSyllablePoseSource(undefined)` 静默回退到 `'current'` 并用静态 JD2 构型覆写模型流形。
 
 ### 7.2 `Tract2Vox-Lite` 24 kHz 与发声调音台（训练端 + 推理端）
 7. **双流 HNM `noise_mag_head` 必须受物理清浊与高频滚降约束，严禁放任 6–12 kHz 白噪爆炸**：

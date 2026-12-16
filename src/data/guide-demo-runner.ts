@@ -1953,7 +1953,7 @@ export function computeDialectSandhiCases(): DialectSandhiCase[] {
     },
     {
       id: 'yue-checked',
-      title: '粤语九声 · 入声短促压缩与无声除阻塞尾',
+      title: '粤语九声 · 入声短促压缩与无闻除阻塞尾',
       phrase: '一杯白水 [jɐt̚ + pui + paːk̚ + sɵy]',
       pack: CANTONESE_DIALECT_PACK,
       syllables: [
@@ -1995,7 +1995,7 @@ export function computeDialectSandhiCases(): DialectSandhiCase[] {
         return `${o.text}：${tag}（${rawTone} → ${o.levels}）`;
       }
       if (o.checked) {
-        return `${o.text}：入声短促（时长 ${Math.round(o.dur_scale * 100)}%，塞尾无声除阻）`;
+        return `${o.text}：入声短促（时长 ${Math.round(o.dur_scale * 100)}%，塞尾无闻除阻）`;
       }
       return `${o.text}：保留本调 ${o.levels}`;
     });
@@ -2005,7 +2005,7 @@ export function computeDialectSandhiCases(): DialectSandhiCase[] {
       .filter((item): item is string => Boolean(item));
 
     const ruleSummary = sp.compareDurationBaseline
-      ? `方言包「${sp.pack.name}」实算：入声「一」「白」自动触发短促压缩（时长 50%、塞尾无声除阻），与未缩短的等长基线直观对比时程变化`
+      ? `方言包「${sp.pack.name}」实算：入声「一」「白」自动触发短促压缩（时长 50%、塞尾无闻除阻），与未缩短的等长基线直观对比时程变化`
       : `方言包「${sp.pack.name}」实算：调值由 ${rawTones.join(' + ')} 变为 ${sandhiTones.join(' + ')}（改写：${changedNotes.join('、') || '保留本调'}）`;
 
     const rawEval = evalToneContourWithDurations(

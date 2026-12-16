@@ -7,7 +7,6 @@ import {
   TOUR_DEFINITIONS,
   type TourPageId,
 } from '../src/data/onboarding-tours';
-import { EXPLORE_TOUR_DEFINITION as HACKATHON_EXPLORE_TOUR } from '../src/editions/hackathon/tour-explore';
 import { EXPLORE_TOUR_DEFINITION as PUBLIC_EXPLORE_TOUR } from '../src/data/tour-explore';
 import { isLikelyAudioBuffer } from '../src/data/onboarding-samples';
 import { resetOnboardingStoreForTests, useOnboardingStore } from '../src/stores/onboarding';
@@ -77,14 +76,6 @@ describe('onboarding spotlight tour definitions', () => {
   it('starts home with style picker, omits it from explore, and keeps concise, valid tour steps', () => {
     expect(BASE_TOUR_DEFINITIONS.home.steps[0]?.widget).toBe('appearance-picker');
     expect(PUBLIC_EXPLORE_TOUR.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
-    expect(HACKATHON_EXPLORE_TOUR.steps.some((s) => s.widget === 'appearance-picker')).toBe(false);
-    expect(HACKATHON_EXPLORE_TOUR.steps[0]?.id).toBe('explore-cases');
-    const exploreIds = HACKATHON_EXPLORE_TOUR.steps.map((s) => s.id);
-    expect(exploreIds).toContain('explore-article-pager');
-    expect(exploreIds.indexOf('explore-cases')).toBeLessThan(exploreIds.indexOf('explore-article-pager'));
-    const explorePagerStep = HACKATHON_EXPLORE_TOUR.steps.find((s) => s.id === 'explore-article-pager');
-    expect(explorePagerStep?.allowPageInteraction).toBe(true);
-    expect(explorePagerStep?.action?.id).toBe('explore-next-article');
     const publicExploreSteps = PUBLIC_EXPLORE_TOUR.steps;
     expect(publicExploreSteps.find((s) => s.id === 'explore-search')?.action?.id).toBe('explore-demo-search-help');
     const publicReaderStep = publicExploreSteps.find((s) => s.id === 'explore-reader');
@@ -102,13 +93,6 @@ describe('onboarding spotlight tour definitions', () => {
     expect(exploreReaderSrc).toContain('await openSearchHit(targetHit)');
     expect(exploreReaderSrc).toContain("actionId === 'explore-demo-local-voqs'");
     expect(exploreReaderSrc).toContain("actionId === 'explore-demo-local-french'");
-
-    const explorePanelSrc = readFileSync(
-      resolve(__dirname, '../src/editions/hackathon/ExploreZhihuPanel.vue'),
-      'utf8',
-    );
-    expect(explorePanelSrc).toContain('data-tour="explore-article-pager"');
-    expect(explorePanelSrc).toContain("detail.actionId === 'explore-next-article'");
     const homeIds = BASE_TOUR_DEFINITIONS.home.steps.map((s) => s.id);
     expect(homeIds).toContain('home-synth-speaker');
     expect(homeIds).not.toContain('home-synth-pose');

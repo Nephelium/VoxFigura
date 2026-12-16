@@ -2,7 +2,7 @@
  * VoxFigura — 「声形海报」 Unified Full-Bleed Editorial & Interactive Runtime
  * 8 cohesive poster chapters:
  *   01–03 Hero Scrollytelling ([i]/[a]/[u], 算 vs swan 6%, full 5:09 琵琶行)
- *   04    Full-Bleed Zhihu M33 Neural IPA Reader (10 synthesized long phrases)
+ *   04    Full-Bleed M33 Neural IPA Reader (10 synthesized long phrases)
  *   05    Deep-Indigo Real-Speech Theater (29 Vowels / Animated Continuum / 28 Specimens)
  *   06    Obsidian VoQS Darkroom (14 Spectrograms + Play-Gated Real-Param Glottis)
  *   07    Night-Indigo Core 2.2 M33 9-Model Blueprint
@@ -12,7 +12,7 @@
   'use strict';
 
   const SVG_NS = 'http://www.w3.org/2000/svg';
-  const ASSET_VER = '20261214v110';
+  const ASSET_VER = '20261216v111';
   const STAGE_HEAD_VB = '-14.8 -17.6 24.0 26.2';
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const lerp = (a, b, t) => a + (b - a) * t;
@@ -92,7 +92,7 @@
 
   /* ==========================================================================
    * FIGURA POSTER VOCAL TRACT SVG RENDERER (Centripetal Catmull-Rom Spline)
-   * Shared by Act I–III Hero, Zhihu Live Reader, 29 Vowels, Continuum, Specimens
+   * Shared by Act I–III Hero, Phonetic Explore Live Reader, 29 Vowels, Continuum, Specimens
    * ========================================================================== */
   const JAW_HINGE = [-6.5, 2];
   const RESTING_JAW = -3;
@@ -843,7 +843,7 @@
         ['#story-act-1', 'vermilion'],
         ['#story-act-2', 'light'],
         ['#story-act-3', 'dark'],
-        ['#zhihu-live', 'light'],
+        ['#explore-live', 'light'],
         ['#lab', 'dark'],
         ['#voice', 'dark'],
         ['#engine', 'dark'],
@@ -915,7 +915,7 @@
     // Right 8-chapter rail highlight
     let activeRail = nextAct === 1 ? 'act1' : nextAct === 2 ? 'act2' : 'act3';
     if (rect.bottom <= vh * 0.45) {
-      for (const id of ['#zhihu-live', '#lab', '#voice', '#engine', '#access']) {
+      for (const id of ['#explore-live', '#lab', '#voice', '#engine', '#access']) {
         const el = document.querySelector(id);
         if (el && el.getBoundingClientRect().top <= vh * 0.45) activeRail = id;
       }
@@ -1135,7 +1135,7 @@
   }).catch(() => {});
 
   /* ==========================================================================
-   * 2. CHAPTER 04: FULL-BLEED ZHIHU M33 NEURAL IPA READER (#zhihu-live)
+   * 2. CHAPTER 04: FULL-BLEED PHONETIC EXPLORE M33 NEURAL IPA READER (#explore-live)
    *    Uses synthesized multi-syllable / full-sentence showcase excerpts
    * ========================================================================== */
   (() => {
@@ -1180,8 +1180,8 @@
         defaultClip: 'voqs_triad',
       },
       dialect: {
-        title: '从粤语无声除阻入声到法语小舌擦音与英语《北风与太阳》',
-        html: `<p>跨方言与多语种短句同样直接由 32 维严式 IPA 特征驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无声除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
+        title: '从粤语无闻除阻入声到法语小舌擦音与英语《北风与太阳》',
+        html: `<p>跨方言与多语种短句同样直接由 32 维严式 IPA 特征驱动：例如粤语「一个人」 <button type="button" class="ipa-pill-inline" data-zh-clip="yue_yatgo">[jɐt̚⁵ kɔː³³ jɐn²¹]</button> 清晰保留上阴入无闻除阻塞尾 <code>[-t̚]</code> 与中平长元音对比。</p>
         <p>切换至法语日常句 <button type="button" class="ipa-pill-inline" data-zh-clip="fr_baguette">[ʒə vudʁɛ yn baɡɛt]</button>（浊小舌擦音 <code>[ʁ]</code> 与前圆唇 <code>[y]</code>），以及国际语音学会经典标准句《北风与太阳》开篇 <button type="button" class="ipa-pill-inline" data-zh-clip="en_northwind">[ðə ˈnɔ˞θ ˈwɪnd ənd ðə ˈsʌn]</button>，右侧声道全程同步演示舌位往复。</p>`,
         defaultClip: 'yue_yatgo',
       },
@@ -1214,7 +1214,7 @@
       if (symEl) symEl.textContent = clip.ipa;
       if (metaEl) metaEl.textContent = `${clip.title} · ${clip.duration.toFixed(2)} s`;
       if (noteEl) {
-        const cleanNote = clip.note.replace(/^(?:刘看山|语音学解析|解析)?语音学批注[：:]\s*/, '').replace(/^刘看山/, '');
+        const cleanNote = clip.note.replace(/^(?:语音学解析|解析)?(?:语音学)?批注[：:]\s*/, '');
         noteEl.innerHTML = `<strong>语音学解析批注：</strong>${cleanNote}`;
       }
       paintZhAtFrac(clip, 0.42);

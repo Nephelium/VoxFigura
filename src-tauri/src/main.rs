@@ -399,7 +399,7 @@ fn read_overlay_meta(exe: &mut File) -> Result<OverlayMeta, String> {
     let mut meta_buf = vec![0u8; meta_len as usize];
     exe.read_exact(&mut meta_buf).map_err(|e| format!("读取包头失败: {e}"))?;
     let meta: OverlayMeta = serde_json::from_slice(&meta_buf).map_err(|e| format!("解析包头 JSON 失败: {e}"))?;
-    if !matches!(meta.edition.as_str(), "public" | "hackathon") {
+    if meta.edition != "public" {
         return Err("未知的内嵌版本标识。".to_string());
     }
     let ext_end = meta

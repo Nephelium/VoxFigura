@@ -37,6 +37,7 @@ describe('publish allowlist guard', () => {
       'foo/demo.mp4',
       'engine/model_bundle/speakers/private.spk.json',
       'recordings/private-take.wav',
+      'src/components/phonetic-card/recordings/private-take.wav',
       'src/editions/hackathon/recordings/private-take.wav',
     ];
 

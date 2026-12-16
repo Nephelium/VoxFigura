@@ -15,8 +15,7 @@ export const APP_CONTACT_EMAIL = 'jinglw3@mail2.sysu.edu.cn';
 export const APP_QQ_GROUP_NAME = 'PhoneticToolbox & VoxFigura';
 export const APP_QQ_GROUP_NUMBER = '698116028';
 export const APP_VERSION = typeof __APP_VERSION__ !== 'undefined' ? __APP_VERSION__ : '1.1.0';
-export const APP_EDITION: 'public' | 'hackathon' =
-  typeof __APP_EDITION__ !== 'undefined' ? __APP_EDITION__ : 'public';
+export const APP_EDITION: 'public' = 'public';
 
 export type AppIconVariant =
   | 'yellow'

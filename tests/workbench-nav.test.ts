@@ -31,9 +31,9 @@ describe('unified workbench navigation', () => {
     expect(clipItem?.artwork).toBe('studio');
   });
 
-  it('keeps home before explore in the Zhihu community edition', () => {
-    const communityNav = buildWorkbenchNavItems('知乎探索');
-    expect(communityNav.map((item) => item.id)).toEqual([
+  it('keeps home before explore when building custom explore labels', () => {
+    const customNav = buildWorkbenchNavItems('发音探索');
+    expect(customNav.map((item) => item.id)).toEqual([
       'home',
       'explore',
       'main',
@@ -45,8 +45,8 @@ describe('unified workbench navigation', () => {
       'arranger',
       'stage',
     ]);
-    expect(communityNav[0]?.label).toBe('首页');
-    expect(communityNav[1]?.label).toBe('知乎探索');
+    expect(customNav[0]?.label).toBe('首页');
+    expect(customNav[1]?.label).toBe('发音探索');
   });
 
   it('switches workspace tabs and overlay cleanly while preserving underlying store state', () => {
@@ -91,19 +91,8 @@ describe('unified workbench navigation', () => {
     expect(store.navPlacement.value).toBe('left');
   });
 
-  it('defaults static web builds to home unless returning from Zhihu OAuth callback', () => {
+  it('defaults static web builds to home and respects fallback on local engine builds', () => {
     expect(resolveStartupWorkspace({ staticWeb: true, hasExplore: true, search: '', fallback: 'explore' })).toBe('home');
-    expect(
-      resolveStartupWorkspace({ staticWeb: true, hasExplore: true, search: '?zhihu_oauth=ok', fallback: 'explore' }),
-    ).toBe('explore');
-    expect(
-      resolveStartupWorkspace({
-        staticWeb: true,
-        hasExplore: true,
-        search: '?zhihu_oauth=error&reason=CODE_MISSING',
-        fallback: 'explore',
-      }),
-    ).toBe('explore');
     expect(resolveStartupWorkspace({ staticWeb: false, hasExplore: true, search: '', fallback: 'explore' })).toBe(
       'explore',
     );

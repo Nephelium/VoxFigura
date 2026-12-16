@@ -14,7 +14,7 @@
 | SwiftF0 | [0.3.0](https://github.com/lars76/swift-f0) | [MIT](public/licenses/swift-f0-mit.txt) | 网页和桌面端方言采录基频提取 | 共用锁定权重 |
 | ONNX Runtime Web | [1.22.0](https://github.com/microsoft/onnxruntime/tree/v1.22.0) | [MIT](public/licenses/onnxruntime-web-mit.txt)、[第三方声明](public/licenses/onnxruntime-web-third-party-notices.txt) | 浏览器端 WASM 推理 | npm 锁定版本 |
 | DPDFNet2 | [上游工程](https://github.com/ceva-ip/DPDFNet) | Apache-2.0 | 可选本地语音降噪 | 通过 PhoneticToolbox 的推理接口和本地模型使用 |
-| KaTeX | 0.19.1，[上游项目](https://github.com/KaTeX/KaTeX) | MIT | 发音探索文章与互动问答中的公式排版（按需懒加载） | 公共模块与参赛版共用 |
+| KaTeX | 0.19.1，[上游项目](https://github.com/KaTeX/KaTeX) | MIT | 发音探索文章与互动问答中的公式排版（按需懒加载） | 按需懒加载 |
 | PDF.js (`pdfjs-dist`) | [Mozilla PDF.js](https://github.com/mozilla/pdf.js) | [Apache-2.0](public/licenses/pdfjs-apache-2.0.txt) | 发音探索客户端 PDF 文本重排解析与 CMap 字符映射 | 仅客户端按需懒加载，CMap 从 `node_modules` 打包输出 |
 | Doulos SIL (`DoulosSIL-Regular.ttf`) | SIL International (`Doulos-OFL.txt`) | SIL OFL 1.1 | IPA 国际音标排版 | 保留 OFL 许可文件 |
 | PTBIPAPlus (`PTBIPAPlus-Regular.ttf`) | PhoneticToolbox (`OFL-PTBIPAPlus.txt`) | SIL OFL 1.1 | IPA / extIPA / VoQS 扩展音标显示 | 保留 OFL 许可文件 |
@@ -34,7 +34,6 @@
 | Mandarin MFA pronunciation dictionaries | [中国普通话 v3.0.0](https://mfa-models.readthedocs.io/en/latest/dictionary/Mandarin/Mandarin%20(China)%20MFA%20dictionary%20v3_0_0.html) / [普通话 v2.0.0a](https://mfa-models.readthedocs.io/en/latest/dictionary/Mandarin/Mandarin%20MFA%20dictionary%20v2_0_0a.html) | CC BY 4.0 | 引擎普通话文字转音素与对齐 | 本地两个词典的 SHA-256 与相应上游发行文件一致 |
 | TIMIT pronunciation dictionary | [TIMIT LDC93S1](https://catalog.ldc.upenn.edu/LDC93S1) | 非开放 LDC 协议（禁止未经授权再分发原始语料或词典） | 仅训练阶段研究语料背景 | 已从 Git 仓库与 Windows 免安装包严格排除 `TIMITDIC.TXT`；运行时英语词典及对齐统一使用 BSD-2-Clause 的 `CMUdict` |
 | IPA / extIPA / VoQS 数据目录 | IPA Chart 2026 / extIPA 2025 / Ball et al. (2018) / Zenodo 10206204 | 按各来源分别标注：IPA 图表 CC BY-SA 4.0，extIPA 图表 CC BY-SA 3.0，VoQS 中文译表 CC BY 4.0；论文版权另计 | 655 入口音标目录与双语释义 | 详见 `public/data/ipa-plus-catalog.json` 内 `sources` 字段；上游原图是否随包分发以各来源说明为准 |
-| 刘看山官方动态 GIF 与三视图 | 知乎黑客松 S3 官方素材包 | 赛事限定非商用展示许可 | 知乎发音探索实验室陪伴与舞台立绘 | 仅限参赛作品展示 |
 | TensorTract3 / VoxFigura Core 2.2 (`F:\TensorTract3_Train`) | Krug et al. (2026) 架构衍生自训 M33 物理声道声源模型 | 仅作本地/静态网页 ONNX 只读推理接口对接 | `Vox2Tract-Lite`（33 维 M33 Student XL）、`Tract2Vox-Lite`（V5-Hybrid-TD-FIR 24 kHz）、`IPA2Tract-Lite` v4、`Tract2Area-Proxy` v2、`Vox2Spk-Lite` v3.1 与 `Text2Prosody-Lite` v3 | 自研 7 模 FP16s ONNX 清单与 SHA-256 锁定于 `engine/model_bundle/models/manifest.json` 与 `scripts/portable/inputs.lock.json`；不随仓库分发训练底座 |
 | Vox2Align-Lite v2 | 井井提供的 VoxFigura Core 2.2 `v3_robust` 252 音标集严式导出 | 用户授权本地集成。上游未附模型单独的公开分发许可证 | 多语种音标原文引导严式对齐与静音门控 | 权重、252 音标词表 `vox2align_m33_vocab.json` 与 SHA-256 见 `engine/model_bundle/models/manifest.json` |
 | Pillow | 12.1.1，[PyPI CPython 3.11 Windows x86-64 wheel](https://pypi.org/project/pillow/12.1.1/#pillow-12.1.1-cp311-cp311-win_amd64.whl) | MIT-CMU | 国际音标资源包的声带视频离屏绘图 | 本地引擎依赖。保留 wheel 的原始许可及附带组件声明 |

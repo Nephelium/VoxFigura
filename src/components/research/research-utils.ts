@@ -111,9 +111,9 @@ export const QUICK_IPA_ITEMS: readonly QuickIpaItem[] = [
   { symbol: 'w', nameZh: '唇软腭近音', category: 'consonant' },
   // Diacritics & VoQS
   { symbol: 'ã', nameZh: '鼻化元音 (VO 开启)', category: 'diacritic' },
-  { symbol: 't̚', nameZh: '无声除阻齿龈塞音 (粤语入声)', category: 'diacritic' },
-  { symbol: 'p̚', nameZh: '无声除阻双唇塞音 (入声)', category: 'diacritic' },
-  { symbol: 'k̚', nameZh: '无声除阻软腭塞音 (入声)', category: 'diacritic' },
+  { symbol: 't̚', nameZh: '无闻除阻齿龈塞音 (粤语入声)', category: 'diacritic' },
+  { symbol: 'p̚', nameZh: '无闻除阻双唇塞音 (入声)', category: 'diacritic' },
+  { symbol: 'k̚', nameZh: '无闻除阻软腭塞音 (入声)', category: 'diacritic' },
   { symbol: 'a̤', nameZh: '气声发声态元音', category: 'diacritic' },
   { symbol: 'a̰', nameZh: '嘎裂声发声态元音', category: 'diacritic' },
   { symbol: 'ə˞', nameZh: '卷舌儿化央元音', category: 'diacritic' },

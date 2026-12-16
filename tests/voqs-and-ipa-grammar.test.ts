@@ -10,8 +10,8 @@ import {
   speechTokens,
 } from '@vocalcut/g2p';
 import { msToSamples, retime, samplesToMs, type Clip, type Syllable } from '@vocalcut/core';
-import { buildSourcePronunciation } from '../src/editions/hackathon/source-pronunciation';
-import { validIpa } from '../src/editions/hackathon/zhihu-content';
+import { buildSourcePronunciation } from '../src/components/explore/source-pronunciation';
+import { validIpa } from '../src/components/explore/explore-content';
 import {
   buildSyllableQtaTargets,
   parseIpaSuprasegmentals,

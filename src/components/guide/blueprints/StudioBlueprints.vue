@@ -393,7 +393,7 @@ function switchDialectTool(tab: 'tone' | 'record' | 'guide') {
                 写入主轨
               </span>
             </div>
-            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 入声无声除阻</span>
+            <span class="bp-check-inline"><IconSvg name="check" :size="10" /> 入声无闻除阻</span>
           </div>
 
           <!-- 上画布：赵氏五度 3 圆点曲线 + 右侧红色入声截断区 -->

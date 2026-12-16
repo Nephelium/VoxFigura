@@ -2093,7 +2093,7 @@
             ]
           },
           {
-            "label": "无声除阻",
+            "label": "无闻除阻",
             "hint": "闭塞结束时未听到独立释放爆破，不能由此断言闭塞从未解除。",
             "ids": [
               "ipa-diacritics-077",
@@ -21301,13 +21301,13 @@
       "codePoints": [
         "U+031A"
       ],
-      "nameZh": "无声除阻",
+      "nameZh": "无闻除阻",
       "nameEn": "no audible release",
       "descriptionZh": "闭塞结束时未听到独立释放爆破，不能由此断言闭塞从未解除。",
       "descriptionEn": "No separate release burst is heard at the end of closure. This does not prove that the closure was never released.",
       "usageZh": "听不到独立爆破。口腔可以稍后解除闭塞或与后一个闭塞重叠。标注可保留持阻段，不能仅凭听不到爆破推定实际除阻时刻。",
       "usageEn": "Insert after the base letter. The button inserts only the diacritic; the dotted display circle is not inserted.",
-      "contrastZh": "无声除阻指未听到独立的爆破释放。闭塞可以经鼻腔、舌侧或后续音段解除，不能据此判定从未除阻。",
+      "contrastZh": "无闻除阻指未听到独立的爆破释放。闭塞可以经鼻腔、舌侧或后续音段解除，不能据此判定从未除阻。",
       "contrastEn": "No audible release means that no separate release burst is heard. Release may occur nasally, laterally or into the next segment; the symbol does not establish that release never occurred.",
       "aliases": [
         "l",
@@ -21361,7 +21361,7 @@
         "U+0064",
         "U+031A"
       ],
-      "nameZh": "无声除阻（示例）",
+      "nameZh": "无闻除阻（示例）",
       "nameEn": "no audible release example",
       "descriptionZh": "闭塞结束时未听到独立释放爆破，不能由此断言闭塞从未解除。",
       "descriptionEn": "No separate release burst is heard at the end of closure. This does not prove that the closure was never released.",

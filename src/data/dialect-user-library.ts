@@ -214,7 +214,7 @@ function compileSingleSandhiRule(
         legacySkipped: true,
         compiled: [],
         summary: '',
-        error: '入声无声除阻 [◌̚] 请在右侧「调型」页勾选，整词变调仅填写五度调序（如 44 + X + Y → 44 + 33 + 21）',
+        error: '入声无闻除阻 [◌̚] 请在右侧「调型」页勾选，整词变调仅填写五度调序（如 44 + X + Y → 44 + 33 + 21）',
       };
     }
     if (input.length < 2 || !input[0]) {
