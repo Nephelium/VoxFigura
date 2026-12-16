@@ -11,7 +11,7 @@
 <a href="https://www.phonetictoolbox.com/voxfigura/"><img src="https://img.shields.io/badge/%E9%A1%B9%E7%9B%AE%E5%AE%98%E7%BD%91_%C2%B7_%E5%A3%B0%E5%BD%A2%E6%BC%94%E7%A4%BA_(%E5%9B%BD%E5%86%85%E9%AB%98%E9%80%9F)-d94326?style=for-the-badge&logo=googlechrome&logoColor=white" height="36" alt="项目官网（国内高速）"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/app/"><img src="https://img.shields.io/badge/%E7%AB%8B%E5%8D%B3%E4%BD%93%E9%AA%8C%E5%9C%A8%E7%BA%BF%E5%B7%A5%E4%BD%9C%E5%8F%B0_(%E5%9B%BD%E5%86%85%E9%95%9C%E5%83%8F)-059669?style=for-the-badge&logo=vercel&logoColor=white" height="36" alt="立即体验在线工作台（国内镜像）"/></a>&nbsp;
 <a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.1-win-x64-cpu-api-local.exe"><img src="https://img.shields.io/badge/Windows_%E5%8D%95%E6%96%87%E4%BB%B6%E6%A1%8C%E9%9D%A2%E7%89%88_v1.1.1-1d4ed8?style=for-the-badge&logo=windows&logoColor=white" height="36" alt="Windows 单文件桌面版 v1.1.1 下载"/></a>&nbsp;
-<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-offlineFull-release.apk"><img src="https://img.shields.io/badge/Android_%E7%A6%BB%E7%BA%BF%E5%AE%A2%E6%88%B7%E7%AB%AF_v1.1.3-0f766e?style=for-the-badge&logo=android&logoColor=white" height="36" alt="Android 离线客户端 v1.1.3 下载"/></a>&nbsp;
+<a href="https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.4-offlineFull-release.apk"><img src="https://img.shields.io/badge/Android_%E7%A6%BB%E7%BA%BF%E5%AE%A2%E6%88%B7%E7%AB%AF_v1.1.4-0f766e?style=for-the-badge&logo=android&logoColor=white" height="36" alt="Android 离线客户端 v1.1.4 下载"/></a>&nbsp;
 <a href="https://nephelium.github.io/VoxFigura/"><img src="https://img.shields.io/badge/GitHub_Pages_%E5%AE%98%E7%BD%91%E9%95%9C%E5%83%8F-4f46e5?style=for-the-badge&logo=github&logoColor=white" height="36" alt="GitHub Pages 官网镜像"/></a>
 
 <br/><br/>
@@ -431,11 +431,11 @@ VoxFigura/
 npm run portable:public
 ```
 
-### 方式二：Android 离线客户端（v1.1.3）
+### 方式二：Android 离线客户端（v1.1.4）
 
-面向移动端和平板的原生打包版（Android 8.0+，ARM64 / x86_64），与上游 v1.1.1 同源同步：全量版内置全部 9 个 Core 2.2 离线神经模型、内嵌 FTS5 原生 SQLite 与汉字音典 v3 清洗管线、十八方言对比分片、自建方言连读变调规则校验与原生 C++ VTL 2.4 几何引擎，支持手机竖横屏与平板布局、顶栏撤销重做、声道重构与内置自动更新：
+面向移动端和平板的原生打包版（Android 8.0+，ARM64 / x86_64）：全量版内置全部 9 个 Core 2.2 离线神经模型、C++ 24 kHz 声码器三段式尖峰抑制守卫、擦化元音与双部位协同辅音内核、词典四层学术分级与 `unt` 2026 切韵拟音、内嵌 FTS5 原生 SQLite 与汉字音典 v3 清洗管线及原生 C++ VTL 2.4 几何引擎，修复手机端时间轴插入音素弹窗闪退与输入法遮挡，支持竖横屏与平板适配及内置自动更新：
 
-- **直接下载（v1.1.3）**：[全量离线 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-offlineFull-release.apk) · [精简按需版 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-lite-release.apk) · [Nephelium/VoxFigura-Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases)
+- **直接下载（v1.1.4）**：[全量离线 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.4-offlineFull-release.apk) · [精简按需版 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.4-lite-release.apk) · [Nephelium/VoxFigura-Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases)
 
 ### 方式三：从源码本地全栈开发运行
 
@@ -507,7 +507,7 @@ VoxFigura 的前端（Vue 3 + Three.js + ECharts + MediaPipe WASM + ONNX Runtime
 | **官网专题与国内在线镜像** | **开源标准静态网页版**（浏览器 Pyodide VTL 2.4 WASM + 同源 9 槽位 Core 2.2 M33 24 kHz ONNX 模型链）+ 免配置限流托管 AI | 直达通用「发音探索」多格式文献阅读（PDF/Word/Excel/维基）、《汉字音典》按点搜索拉取与 2.1 万字上古规则生成器、24 kHz 流式合成（含 `600–3200 Hz` 与 `< 80 Hz` 扩展）、33D 实录反演、音标表、连续统、简谱编曲与浏览器零后端 PNG / GIF / MP4 发音卡导出 | [官网首页](https://www.phonetictoolbox.com/voxfigura/) · [国内 App](https://www.phonetictoolbox.com/voxfigura/app/) |
 | **GitHub Pages 海外镜像** | **同源开源标准静态网页版**（由 `.github/workflows/pages.yml` 自动构建 `website/` + `npm run build` 部署至 `VITE_BASE_URL=/VoxFigura/app/`） | 与国内官网 `/voxfigura/app/` 功能同源同步；首次访问自动开启多线程 WASM 与 IndexedDB 缓存，零安装开箱体验 | [GitHub Pages 官网](https://nephelium.github.io/VoxFigura/) · [GitHub Pages App](https://nephelium.github.io/VoxFigura/app/) |
 | **Windows 单文件桌面版 (v1.1.1)** | **完整端侧引擎**（Tauri 2 WebView2 + Job Object + Node + Python 3.11 + **M33 24 kHz 九模 ONNX** + FFmpeg） | 100% 全功能：24 kHz V5-Hybrid-TD-FIR 神经合成、252 严式对齐与纯音素对齐、14D VoQS 调音台、本地《汉字音典》`APK / DB` 只读挂载、按需 `SenseVoice-Small` 转写、1080p MP4/GIF/FLAC 导出 | [下载 EXE](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-public-1.1.1-win-x64-cpu-api-local.exe) · `npm run portable:public` |
-| **Android 离线客户端 (v1.1.3)** | **移动端离线客户端**（Android 8.0+ · ARM64 / x86_64 · 全量 9 模 Core 2.2 + FTS5 原生 SQLite + 原生 C++ VTL 2.4） | 离线完整推理与几何求解、本地新版《汉字音典》APK 挂载与 v3 学术标音清洗、自建方言变调校验、手机竖横屏与平板适配、顶栏撤销重做与内置自动更新 | [全量 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.3-offlineFull-release.apk) · [Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases) |
+| **Android 离线客户端 (v1.1.4)** | **移动端离线客户端**（Android 8.0+ · ARM64 / x86_64 · 全量 9 模 Core 2.2 + 24 kHz 尖峰守卫 + FTS5 原生 SQLite + 原生 C++ VTL 2.4） | 离线完整推理与几何求解、擦化元音/双部位辅音与女声 W02 同步、词典四层学术分级与汉字音典 v3 清洗、手机竖横屏与平板适配、时间轴弹层与输入法防遮挡及内置自动更新 | [全量 APK](https://www.phonetictoolbox.com/voxfigura/downloads/VoxFigura-android-1.1.4-offlineFull-release.apk) · [Android Releases](https://github.com/Nephelium/VoxFigura-Android/releases) |
 | **Linux / 自托管源码部署** | Vue 3 前端 + Node 代理 + Python ONNX 引擎 | 适合科研实验室工作站与教学课程集中部署 | [server/README.md](./server/README.md) · [engine/README.md](./engine/README.md) |
 
 ---
