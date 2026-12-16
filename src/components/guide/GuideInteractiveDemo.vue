@@ -1734,7 +1734,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
               type="button"
               :class="{ active: arrangerLeadMode === 'on' }"
               @click="arrangerLeadMode = 'on'"
-            >辅音抢拍：开（元音精准踩拍）</button>
+            >辅音抢拍：开（清音提前、浊音/介音踩拍）</button>
             <button
               type="button"
               :class="{ active: arrangerLeadMode === 'off' }"
@@ -1835,7 +1835,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
                   :width="Math.max(4, arrangerRollLayout.toX(seg.endMs) - arrangerRollLayout.toX(seg.startMs))"
                   height="19"
                   rx="3"
-                  :class="seg.role === 'onset' && syl.policy === 'nucleus_on_beat'
+                  :class="(seg.preBeat ?? (seg.role === 'onset' && seg.startMs < syl.beatStartMs))
                     ? 'r-onset'
                     : seg.role === 'nucleus'
                       ? 'r-nuc-seg'
@@ -1900,7 +1900,7 @@ function buildExploreChart(t: ChartThemeTokens): EChartsCoreOption {
 
         <p class="demo-arr-credit">
           曲谱来源：内置示例《长恨歌》（{{ arrangerPayload.credit }}）。辅音抢拍思路启发自开源物理声道歌唱合成器
-          <strong class="demo-inline-strong">CHIMERA</strong>（<code class="mono">jamesondh/chimera-vocal-synth</code>，MIT），由 VoxFigura 按塞音、擦音、鼻音等声母类别自动分配提前量，让元音精准落在节拍点上。
+          <strong class="demo-inline-strong">CHIMERA</strong>（<code class="mono">jamesondh/chimera-vocal-synth</code>，MIT），由 VoxFigura 自动将音节开头的连续清音段（清塞音、清擦音、清塞擦音及清化辅音等）排在拍点前，让介音（如「家」中的 [j]）、浊辅音与元音自拍点自然起音。
         </p>
       </div>
 

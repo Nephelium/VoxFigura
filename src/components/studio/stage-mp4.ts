@@ -12,7 +12,11 @@ export interface StageExportRange {
   endSmp: number;
 }
 
-export async function mixTimeline(sound: readonly StageAudioPart[], length: number, fromSmp = 0): Promise<Blob | undefined> {
+export async function mixTimelineBuffer(
+  sound: readonly StageAudioPart[],
+  length: number,
+  fromSmp = 0,
+): Promise<AudioBuffer | undefined> {
   if (!sound.length || length <= 0) return;
   const toSmp = fromSmp + length;
   const scoped: StageAudioPart[] = [];
@@ -44,7 +48,12 @@ export async function mixTimeline(sound: readonly StageAudioPart[], length: numb
       for (let i = 0; i < samples.length; i++) samples[i] *= scale;
     }
   }
-  return encodeWavFromAudioBuffer(rendered);
+  return rendered;
+}
+
+export async function mixTimeline(sound: readonly StageAudioPart[], length: number, fromSmp = 0): Promise<Blob | undefined> {
+  const rendered = await mixTimelineBuffer(sound, length, fromSmp);
+  return rendered ? encodeWavFromAudioBuffer(rendered) : undefined;
 }
 async function checked(url: string,signal:AbortSignal,body?:Blob) {
   const r = await fetch(url,{method:'POST',body,signal});
@@ -89,8 +98,89 @@ async function retryUpload<T>(
 function jpeg(canvas:HTMLCanvasElement):Promise<Blob> {
   return new Promise((resolve,reject)=>canvas.toBlob(b=>b ? resolve(b) : reject(new Error('画面无法编码')),'image/jpeg',.93));
 }
+export async function renderStageBrowserMp4(
+  project: VcProject,
+  clipId: string,
+  clips: NleClip[],
+  sound: StageAudioPart[],
+  fps: 30 | 60,
+  signal: AbortSignal,
+  progress: (n: number) => void,
+  onEncoder: (label: string) => void,
+  range?: StageExportRange,
+): Promise<Blob> {
+  const issue = visualLimit(project, clips);
+  if (issue) throw new Error(issue);
+  const fullEnd = Math.max(0, ...clips.map(c => c.endSmp));
+  if (!fullEnd) throw new Error('时间线没有片段');
+  const rangeStart = Math.max(0, Math.min(fullEnd, Math.round(range?.startSmp ?? 0)));
+  const rangeEnd = Math.max(rangeStart, Math.min(fullEnd, Math.round(range?.endSmp ?? fullEnd)));
+  const spanSmp = rangeEnd - rangeStart;
+  if (spanSmp <= 0) throw new Error('所选导出区间时长无效');
+
+  await prepareScene(project, clips);
+  const audioBuffer = await mixTimelineBuffer(sound, spanSmp, rangeStart);
+  signal.throwIfAborted();
+
+  const canvas = document.createElement('canvas');
+  canvas.width = MOVIE_WIDTH;
+  canvas.height = MOVIE_HEIGHT;
+  // Initialize 2D context once upfront with CPU-readback hint for fast BT.709 I420 conversion.
+  canvas.getContext('2d', { willReadFrequently: true });
+
+  const frames = Math.max(1, Math.ceil(spanSmp * fps / SAMPLE_RATE_HZ));
+  const durationSec = spanSmp / SAMPLE_RATE_HZ;
+  const PREFETCH_FRAMES = 48;
+  const { encodeBrowserMp4 } = await import('@/utils/browser-mp4-encoder');
+
+  try {
+    const encoded = await encodeBrowserMp4({
+      canvas,
+      width: MOVIE_WIDTH,
+      height: MOVIE_HEIGHT,
+      fps,
+      durationSec,
+      totalFrames: frames,
+      audioBuffer: audioBuffer ?? null,
+      allowMediaRecorderFallback: false,
+      requireAudioWhenProvided: Boolean(audioBuffer),
+      onEncoder,
+      onProgress: ratio => { progress(ratio); },
+      renderFrame: async frameIdx => {
+        signal.throwIfAborted();
+        if (frameIdx % PREFETCH_FRAMES === 0) {
+          const prefetchCount = Math.min(PREFETCH_FRAMES, frames - frameIdx);
+          const prefetchSamples: number[] = [];
+          for (let idx = 0; idx < prefetchCount; idx++) {
+            prefetchSamples.push(rangeStart + Math.round((frameIdx + idx) * SAMPLE_RATE_HZ / fps));
+          }
+          await prefetchStageExportPoses(project, clipId, clips, prefetchSamples, { signal });
+        }
+        await drawScene(
+          canvas,
+          project,
+          clipId,
+          clips,
+          rangeStart + Math.round(frameIdx * SAMPLE_RATE_HZ / fps),
+          undefined,
+          () => !signal.aborted,
+          { signal },
+        );
+      },
+      signal,
+    });
+    progress(1);
+    return encoded.blob;
+  } finally {
+    clearExportStageAnatomyCache();
+  }
+}
+
 export async function renderStageMp4(project:VcProject, clipId:string, clips:NleClip[], sound:StageAudioPart[],
   fps:30|60, signal:AbortSignal, progress:(n:number)=>void, onEncoder:(label:string)=>void, range?: StageExportRange) {
+  if (__APP_STATIC_WEB__) {
+    return await renderStageBrowserMp4(project, clipId, clips, sound, fps, signal, progress, onEncoder, range);
+  }
   const issue = visualLimit(project,clips);
   if (issue) throw new Error(issue);
   const fullEnd = Math.max(0,...clips.map(c=>c.endSmp));

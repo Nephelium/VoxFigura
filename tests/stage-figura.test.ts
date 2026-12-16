@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Clip, VcProject } from '@vocalcut/core';
 import { figuraKeyLabel, figuraRollNotes, figuraTitleFor } from '../src/components/studio/stage-figura';
-import { hasSpokenSyllables, resolveFiguraStageMode } from '../src/components/studio/stage-figura-speech';
+import {
+  buildSpeechSentenceUnits,
+  formatSentenceSegmentText,
+  hasSpokenSyllables,
+  resolveFiguraStageMode,
+  segmentSpeechSentenceUnits,
+} from '../src/components/studio/stage-figura-speech';
 import { DEFAULT_STAGE_CINEMA, STAGE_LOOK_OPTIONS, readStageCinemaConfig } from '../src/components/studio/stage-fx';
 import {
   isMandarinStandardLabel,
@@ -274,5 +280,133 @@ describe('Figura stage look', () => {
     });
     expect(dialectResolved.bannerSubtitle).toBe('中山粤语 · 朗读声形');
     expect(dialectResolved.shortTitle).toBe('中山粤语');
+  });
+
+  it('merges contiguous bracketed IPA words under one bracket pair in bottom sentences while preserving top syllable text', () => {
+    const makeSyl = (id: string, text: string, start: number, end: number) => ({
+      ...speechPhrase().syllables.s1,
+      id,
+      text,
+      start_smp: start,
+      end_smp: end,
+      tone_levels: undefined,
+    });
+    const sylList = [
+      makeSyl('s1', '[This]', 0, 10000),
+      makeSyl('s2', '[is]', 10000, 20000),
+      makeSyl('s3', '[a]', 20000, 28000),
+      makeSyl('s4', '[simple]', 28000, 44000),
+      makeSyl('s5', '[example]', 44000, 62000),
+      // 373 ms clause pause after comma
+      makeSyl('s6', '[it]', 79904, 89000),
+      makeSyl('s7', '[is]', 89000, 98000),
+      makeSyl('s8', '[so]', 98000, 108000),
+      makeSyl('s9', '[easy]', 108000, 124000),
+    ];
+    const ipaClip: Clip = {
+      ...speechPhrase(),
+      source: { lyrics: '[This is a simple example, it is so easy]' },
+      syllable_order: sylList.map(s => s.id),
+      syllables: Object.fromEntries(sylList.map(s => [s.id, s])),
+    };
+
+    const units = buildSpeechSentenceUnits(ipaClip, sylList);
+    // Original syllable texts (used by top pitch roll & spotlight card) remain bracketed
+    expect(sylList[0].text).toBe('[This]');
+    expect(sylList[8].text).toBe('[easy]');
+
+    // Wide line keeps the full sentence under a single `[...]` pair with natural spaces and no `][`
+    const single = segmentSpeechSentenceUnits(units, 900);
+    expect(single).toHaveLength(1);
+    expect(formatSentenceSegmentText(single[0])).toBe('[This is a simple example, it is so easy]');
+    expect(formatSentenceSegmentText(single[0])).not.toContain('][');
+
+    // Narrower line splits automatically by length, preferring the comma + 373 ms pause boundary
+    const split = segmentSpeechSentenceUnits(units, 560);
+    expect(split).toHaveLength(2);
+    expect(split.map(formatSentenceSegmentText)).toEqual([
+      '[This is a simple example],',
+      '[it is so easy]',
+    ]);
+  });
+
+  it('auto-segments long IPA, mixed Chinese+IPA, bare IPA, and Chinese sentences cleanly by length', () => {
+    const makeSyl = (id: string, text: string, start: number, end: number) => ({
+      ...speechPhrase().syllables.s1,
+      id,
+      text,
+      start_smp: start,
+      end_smp: end,
+      tone_levels: undefined,
+    });
+
+    // 1. Mixed Chinese + bracketed IPA only groups contiguous IPA tokens
+    const mixedSyls = [
+      makeSyl('m1', '你', 0, 8000),
+      makeSyl('m2', '好', 8000, 16000),
+      makeSyl('m3', '[pʰa˥]', 16000, 26000),
+      makeSyl('m4', '[tʰa˧˥]', 26000, 36000),
+      makeSyl('m5', '世', 52000, 60000),
+      makeSyl('m6', '界', 60000, 68000),
+    ];
+    const mixedClip: Clip = {
+      ...speechPhrase(),
+      source: { lyrics: '你好 [pʰa˥ tʰa˧˥]，世界' },
+      syllable_order: mixedSyls.map(s => s.id),
+      syllables: Object.fromEntries(mixedSyls.map(s => [s.id, s])),
+    };
+    const mixedUnits = buildSpeechSentenceUnits(mixedClip, mixedSyls);
+    expect(formatSentenceSegmentText(mixedUnits)).toBe('你好 [pʰa˥ tʰa˧˥]，世界');
+
+    // 2. Bare IPA without brackets stays unbracketed with word spacing
+    const bareSyls = [
+      makeSyl('b1', 'kʰɛ˥', 0, 10000),
+      makeSyl('b2', 'ɕin˥', 10000, 20000),
+      makeSyl('b3', 'tɕjəʊ˦˩', 20000, 32000),
+    ];
+    const bareClip: Clip = {
+      ...speechPhrase(),
+      source: { lyrics: 'kʰɛ˥ ɕin˥ tɕjəʊ˦˩' },
+      syllable_order: bareSyls.map(s => s.id),
+      syllables: Object.fromEntries(bareSyls.map(s => [s.id, s])),
+    };
+    expect(formatSentenceSegmentText(buildSpeechSentenceUnits(bareClip, bareSyls))).toBe('kʰɛ˥ ɕin˥ tɕjəʊ˦˩');
+
+    // 3. Long unpunctuated IPA sentence splits into balanced multi-word segments without orphan tail
+    const longWords = [
+      '[ðə]', '[nɔːθ]', '[wɪnd]', '[ænd]', '[ðə]', '[sʌn]', '[wɜː]', '[dɪˈspjuːtɪŋ]',
+      '[wɪtʃ]', '[wɒz]', '[ðə]', '[ˈstrɒŋɡə]', '[wɛn]', '[ə]', '[ˈtrævlə]', '[keɪm]',
+    ];
+    const longSyls = longWords.map((w, i) => makeSyl(`l${i}`, w, i * 10000, (i + 1) * 10000));
+    const longClip: Clip = {
+      ...speechPhrase(),
+      source: { lyrics: `[${longWords.map(w => w.slice(1, -1)).join(' ')}]` },
+      syllable_order: longSyls.map(s => s.id),
+      syllables: Object.fromEntries(longSyls.map(s => [s.id, s])),
+    };
+    const longSegs = segmentSpeechSentenceUnits(buildSpeechSentenceUnits(longClip, longSyls), 760);
+    expect(longSegs.length).toBeGreaterThanOrEqual(2);
+    for (const seg of longSegs) {
+      expect(seg.length).toBeGreaterThanOrEqual(2);
+      const rendered = formatSentenceSegmentText(seg);
+      expect(rendered.startsWith('[')).toBe(true);
+      expect(rendered.endsWith(']')).toBe(true);
+      expect(rendered).not.toContain('][');
+    }
+
+    // 4. Long Chinese poem prefers punctuation boundary when wrapping
+    const poemChars = [...'路漫漫其修远兮吾将上下而求索'];
+    const poemSyls = poemChars.map((ch, i) => makeSyl(`p${i}`, ch, i * 10000, (i + 1) * 10000));
+    const poemClip: Clip = {
+      ...speechPhrase(),
+      source: { lyrics: '路漫漫其修远兮，吾将上下而求索。' },
+      syllable_order: poemSyls.map(s => s.id),
+      syllables: Object.fromEntries(poemSyls.map(s => [s.id, s])),
+    };
+    const poemSegs = segmentSpeechSentenceUnits(buildSpeechSentenceUnits(poemClip, poemSyls), 360);
+    expect(poemSegs.map(formatSentenceSegmentText)).toEqual([
+      '路漫漫其修远兮，',
+      '吾将上下而求索。',
+    ]);
   });
 });

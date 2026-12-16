@@ -44,7 +44,7 @@
 4. **命令总线、静态子路径与网页守卫约定**：
    - `applyJsonPatch`（`packages/core-ts/src/command-bus.ts`）必须拒绝 `__proto__`、`constructor`、`prototype` 键路径与越界/非整数数组下标；
    - 所有指向 `public/` 与 `/api/` 的前端资源请求均须经 `publicAssetUrl()`（或 `import.meta.env.BASE_URL`）解析，确保子路径部署（`/VoxFigura/`、`/voxfigura/app/`）零 404；
-   - 依赖本地代理/FFmpeg 编码的模块（DeepSeek ASR、AI 对话代理、剪辑台 FFmpeg 转码与 FLAC/MP3 音频转码）必须在入口加 `__APP_STATIC_WEB__` 守卫，静态网页版提供清晰提示或自动选用浏览器原生编码路径（发音卡工坊已通过 `src/components/phonetic-card/card/browser-card-encoder.ts` 支持零后端 PNG / GIF / WebCodecs MP4，舞台剪辑导出自动回退浏览器 WebM 与 WAV）。
+   - 依赖本地代理/FFmpeg 编码的模块（DeepSeek ASR、AI 对话代理、剪辑台 FFmpeg 转码与 FLAC/MP3 音频转码）必须在入口加 `__APP_STATIC_WEB__` 守卫，静态网页版提供清晰提示或自动选用浏览器原生编码路径（发音卡工坊与舞台剪辑台均通过 `src/utils/browser-mp4-encoder.ts` 支持零后端 WebCodecs MP4，同时保留浏览器 WebM 与 WAV 导出）。
 5. **通用简谱与音标切分**：
    - 简谱支持通用键盘记号（`1-7`、`0` 休止、`'`/`+` 高八度、`,`/`-` 低八度、`/`/`_` 减时、`.` 附点、`*`/独立 `-` 增时、`(3//5//)` 多音连奏、`p/pp/ppp/f/ff/fff` 及 `(1p23)ff`），序列化优先输出标准时值符号与无竖线连奏括号，从语音导入时量化至 1/4 拍网格（非标准时值最多保留 2 位小数）。
    - IPA 音标切分（`splitPhoneNotation`）仅合并双字符塞擦音对，不将双元音强行合并为单符号；录音构型查表在别名与剥离附加符回退时不泄露 PTB 工厂非默认 `tongue_shape`/`lip_shape` 通道。

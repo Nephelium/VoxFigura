@@ -516,10 +516,10 @@ export function normalizedPhone(raw: string): string {
 }
 
 const vowels = 'aeiouyɑɒɔəɛɤɪʊʌæɐøœɨʉɯɶɞɘɵɜɚɝɩʏɿʅʮʯᴀᴇ';
-const stops = new Set(Array.from('pbtdʈɖȶȡcɟkɡgqɢʡʔɓɗʄɠʛ'));
-const voiceless = new Set(Array.from('ptʈȶckqʡʔɸfθsʃʂɕçxχħʜhɬʍɧꞎ'));
+const stops = new Set(Array.from('pbtdʈɖȶȡcɟkɡgqɢʡʔɓɗᶑʄɠʛ'));
+const voiceless = new Set(Array.from('ptʈȶckqʡʔɸfθsʃʂɕçxχħʜhɬʍɧꞎʘǀǃǂǁ'));
 const nasals = 'mɱnɳȵɲŋɴ';
-const sonorants = new Set(Array.from(nasals + 'lɭʎʟɹɻjɰwʋrʀʙ'));
+const sonorants = new Set(Array.from(nasals + 'lɭʎʟɹɻjɰwʋɥrʀʙɾɽⱱɺ'));
 const fricatives = new Set(Array.from('ɸβfvθðszʃʒʂʐɕʑçʝxɣχʁħʕʜʢhɦɬɮʍɧꞎ𝼅'));
 
 export type PhoneReleaseMode = 'oral' | 'unreleased' | 'nasal' | 'lateral';
@@ -529,7 +529,10 @@ export function phoneTraits(raw: string) {
   const base = text
     .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '')
     .replace(new RegExp(`[${IPA_MODIFIER_CLASS}˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-9\\u25cc]`, 'gu'), '');
-  const first = Array.from(base)[0] ?? '';
+  const baseChars = Array.from(base);
+  const first = baseChars[0] ?? '';
+  const second = baseChars[1] ?? '\0';
+  const isAffricate = stops.has(first) && fricatives.has(second);
   let lengthScale = 1.0;
   const longCount = (raw.match(/ː/gu) ?? []).length;
   const hasHalfLong = raw.includes('ˑ');
@@ -544,7 +547,7 @@ export function phoneTraits(raw: string) {
 
   const hasVoicelessMark = text.includes('̥');
   const hasVoicedMark = text.includes('̬');
-  const baseVoiced = !!first && !voiceless.has(first);
+  const baseVoiced = !!first && (isAffricate && first === 'ʡ' ? !voiceless.has(second) : !voiceless.has(first));
   const voiced =
     hasVoicelessMark && !hasVoicedMark
       ? false
@@ -557,7 +560,6 @@ export function phoneTraits(raw: string) {
   const breathy = hasBreathy && !hasCreaky;
   const creaky = hasCreaky && !hasBreathy;
 
-  const baseChars = Array.from(base);
   const vowelBaseCount = baseChars.filter((ch) => vowels.includes(ch)).length;
   const isMultiVowelDiphthong = vowelBaseCount >= 2 && vowels.includes(first);
   const hasSyllabic = text.includes('\u0329');
@@ -584,7 +586,7 @@ export function phoneTraits(raw: string) {
     base,
     vowel: !!first && vowels.includes(first),
     stop: stops.has(first),
-    affricate: stops.has(first) && fricatives.has(Array.from(base)[1] ?? '\0'),
+    affricate: isAffricate,
     fricative: !!first && fricatives.has(first),
     nasal: !!first && nasals.includes(first),
     sonorant: sonorants.has(first),

@@ -140,7 +140,7 @@ describe('Modular Guide & Technical Report Integrity', () => {
     expect(VOQS_14_LIST.length).toBe(14);
   });
 
-  it('compiles real built-in Changhenge line with CHIMERA-inspired obstruent vs sonorant pre-beat scheduling', async () => {
+  it('compiles real built-in Changhenge line with voiceless-only pre-beat scheduling and on-beat medials', async () => {
     const lyrics = '杨家有女初长成';
     const scoreText = '《6》 《5/ 6/》 《[1]》 《[2]》 | 《[3]/// [2]/// [3]/.》 《[1]/// 6:0.875》 《5 -》';
     expect(everlastingRegretExample.lyrics).toContain(lyrics);
@@ -199,15 +199,17 @@ describe('Modular Guide & Technical Report Integrity', () => {
     const sylOn = onRes.clip.syllable_order.map((id) => onRes.clip!.syllables[id]);
     const sylOff = offRes.clip.syllable_order.map((id) => offRes.clip!.syllables[id]);
     const beatSmp = (idx: number) => notes.find((n) => n.rowIdx === idx)!.startSmp;
-    expect(sylOn[0].start_smp).toBe(beatSmp(0)); // 杨 (sonorant)
+    expect(sylOn[0].start_smp).toBe(beatSmp(0)); // 杨 (voiced glide)
     expect(sylOn[0].anchor.policy).toBe('speech_timing');
-    expect(sylOn[1].start_smp).toBeLessThan(beatSmp(1)); // 家 (obstruent)
+    expect(sylOn[1].start_smp).toBeLessThan(beatSmp(1)); // 家 (voiceless tɕ before beat, medial j on beat)
     expect(sylOn[1].anchor.policy).toBe('nucleus_on_beat');
-    expect(sylOn[2].start_smp).toBe(beatSmp(2)); // 有 (sonorant)
-    expect(sylOn[3].start_smp).toBe(beatSmp(3)); // 女 (nasal)
-    expect(sylOn[4].start_smp).toBeLessThan(beatSmp(4)); // 初 (obstruent)
-    expect(sylOn[5].start_smp).toBeLessThan(beatSmp(5)); // 长 (obstruent)
-    expect(sylOn[6].start_smp).toBeLessThan(beatSmp(6)); // 成 (obstruent)
+    expect(sylOn[1].segments[0].end_smp).toBe(beatSmp(1));
+    expect(sylOn[1].segments[1].start_smp).toBe(beatSmp(1));
+    expect(sylOn[2].start_smp).toBe(beatSmp(2)); // 有 (voiced glide)
+    expect(sylOn[3].start_smp).toBe(beatSmp(3)); // 女 (voiced nasal)
+    expect(sylOn[4].start_smp).toBeLessThan(beatSmp(4)); // 初 (voiceless affricate)
+    expect(sylOn[5].start_smp).toBeLessThan(beatSmp(5)); // 长 (voiceless affricate)
+    expect(sylOn[6].start_smp).toBeLessThan(beatSmp(6)); // 成 (voiceless affricate)
     expect(sylOff.every((s, idx) => s.start_smp === beatSmp(idx) && s.anchor.policy === 'speech_timing')).toBe(true);
   });
 

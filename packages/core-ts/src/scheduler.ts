@@ -103,6 +103,8 @@ export interface ScheduleSyllableInput {
   pressure_pa?: number;   // base pressure in Pa (default 800)
   pressure_envelope?: PressurePoint[]; // optional hand-drawn non-piano PS curve
   lead_policy?: 'nucleus_on_beat' | 'onset_on_beat';
+  /** Number of leading onset segments placed before the beat (0..nucIdx). Omitted defaults to all onsets under `nucleus_on_beat`, or 0 under `onset_on_beat`. */
+  lead_onset_count?: number;
   lead_ms?: number | null;
   bias_ms?: number;
   lambda_per_s?: number;
@@ -146,7 +148,11 @@ export interface ScheduledSyllable {
   start_smp: number;
   end_smp: number;
   beat_smp: number;
+  /** Start sample of the in-beat portion (first non-pre-beat segment; equals `nucleus_start_smp` when there is no in-beat onset). */
+  beat_anchor_smp: number;
   nucleus_start_smp: number;
+  /** Number of leading onset segments scheduled before the beat anchor (`0..nucIdx`). */
+  pre_beat_count: number;
   lead_ms: number;
   compression_ratio: number;
   pressure_pa: number;
@@ -350,6 +356,31 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
         if (!r.ok) return r;
       }
     }
+    if (syl.lead_onset_count !== undefined) {
+      let nucIdxChk = syl.segments.findIndex((s) => s.role === 'nucleus');
+      if (nucIdxChk < 0) nucIdxChk = 0;
+      if (
+        typeof syl.lead_onset_count !== 'number' ||
+        !Number.isInteger(syl.lead_onset_count) ||
+        syl.lead_onset_count < 0 ||
+        syl.lead_onset_count > nucIdxChk
+      ) {
+        return fail({
+          code: 'out_of_range',
+          field: `syllables.${syl.id}.lead_onset_count`,
+          value: syl.lead_onset_count,
+          allowed: { min: 0, max: nucIdxChk, unit: 'segments' },
+          hint: `音节 ${syl.text} (${syl.id}) 拍前字头段数 lead_onset_count 须为 [0, ${nucIdxChk}] 之间的整数`,
+        });
+      }
+      if (syl.lead_policy === 'onset_on_beat' && syl.lead_onset_count > 0) {
+        return fail({
+          code: 'validation_error',
+          field: `syllables.${syl.id}.lead_onset_count`,
+          hint: `音节 ${syl.text} (${syl.id}) 在 onset_on_beat 策略下不可指定大于 0 的 lead_onset_count`,
+        });
+      }
+    }
     for (const seg of syl.segments) {
       if (seg.stop_timing) {
         const stopChk = validateStopTiming(seg.stop_timing, `syllables.${syl.id}.segments.${seg.id}.stop_timing`);
@@ -482,166 +513,240 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
       accBeats = nextAccBeats;
     }
 
-    // Partition each syllable into onset (before nucleus), nucleus, coda (after nucleus)
+    // Partition each syllable into preBeatOnset (before beat), inBeatOnset (on beat before nucleus), nucleus, coda
     const parts = sylMeta.map((m) => {
       let nucIdx = m.syl.segments.findIndex((s) => s.role === 'nucleus');
       if (nucIdx < 0) nucIdx = 0;
+      const onset = m.syl.segments.slice(0, nucIdx);
+      const policy = m.syl.lead_policy ?? 'nucleus_on_beat';
+      const preBeatCount = policy === 'onset_on_beat'
+        ? 0
+        : (m.syl.lead_onset_count ?? onset.length);
       return {
-        onset: m.syl.segments.slice(0, nucIdx),
+        onset,
+        preBeatOnset: onset.slice(0, preBeatCount),
+        inBeatOnset: onset.slice(preBeatCount),
         nucleus: m.syl.segments[nucIdx],
         coda: m.syl.segments.slice(nucIdx + 1),
       };
     });
 
-    // Compute per-boundary budgets between nucleus_i and nucleus_{i+1}
+    const assignBudgetedSegments = (segs: readonly ScheduleSegmentInput[], budgetMs: number): number => {
+      if (segs.length === 0) return 1;
+      const mins: number[] = [];
+      const prefs: number[] = [];
+      for (const seg of segs) {
+        const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
+        mins.push(minMs);
+        prefs.push(prefMs);
+      }
+      const prefSum = prefs.reduce((a, b) => a + b, 0);
+      const minSum = mins.reduce((a, b) => a + b, 0);
+      if (prefSum <= budgetMs + 1e-6) {
+        segs.forEach((seg, k) => segTimingMs.set(seg.id, prefs[k]));
+        return 1;
+      }
+      if (minSum <= budgetMs + 1e-6) {
+        const slack = prefSum - minSum;
+        const factor = slack > 0 ? Math.max(0, Math.min(1, (budgetMs - minSum) / slack)) : 0;
+        segs.forEach((seg, k) => {
+          segTimingMs.set(seg.id, mins[k] + (prefs[k] - mins[k]) * factor);
+        });
+        return budgetMs / Math.max(1e-6, prefSum);
+      }
+      segs.forEach((seg, k) => segTimingMs.set(seg.id, mins[k]));
+      return 0;
+    };
+
+    // Compute per-boundary budgets between beat anchors i and i+1
     const sylStartSmp: number[] = new Array(sylMeta.length).fill(0);
     const sylEndSmp: number[] = new Array(sylMeta.length).fill(0);
     const segTimingMs = new Map<string, number>();
     const compressionRatios: number[] = new Array(sylMeta.length).fill(1);
 
-    // Handle the initial onset before or on the first beat, according to the syllable policy.
-    if (sylMeta[0].syl.lead_policy === 'onset_on_beat') {
+    // Handle the initial pre-beat onset before or on the first beat.
+    {
+      const pre0 = parts[0].preBeatOnset;
       const bias0 = sylMeta[0].syl.bias_ms ?? 0;
-      sylStartSmp[0] = Math.max(0, beatSamples[0] + msToSamples(bias0));
-      for (const seg of parts[0].onset) segTimingMs.set(seg.id, segmentMinAndPreferredMs(seg).prefMs);
-    } else {
-      const onset0 = parts[0].onset;
-      const bias0 = sylMeta[0].syl.bias_ms ?? 0;
-      const targetNuc0 = beatSamples[0] + msToSamples(bias0);
-      let prefSum0 = 0;
-      let minSum0 = 0;
-      for (const seg of onset0) {
-        const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
-        const effPref = sylMeta[0].syl.lead_ms !== null && sylMeta[0].syl.lead_ms !== undefined && onset0.length === 1
-          ? Math.max(minMs, sylMeta[0].syl.lead_ms)
-          : prefMs;
-        prefSum0 += effPref;
-        minSum0 += minMs;
-      }
-      const avail0Ms = samplesToMs(targetNuc0);
-      if (prefSum0 <= avail0Ms + 1e-6) {
-        for (const seg of onset0) {
+      const targetAnchor0 = beatSamples[0] + msToSamples(bias0);
+      if (pre0.length === 0) {
+        sylStartSmp[0] = Math.max(0, targetAnchor0);
+      } else {
+        const mins0: number[] = [];
+        const prefs0: number[] = [];
+        for (const seg of pre0) {
           const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
-          const effPref = sylMeta[0].syl.lead_ms !== null && sylMeta[0].syl.lead_ms !== undefined && onset0.length === 1
+          const effPref = sylMeta[0].syl.lead_ms !== null && sylMeta[0].syl.lead_ms !== undefined && pre0.length === 1
             ? Math.max(minMs, sylMeta[0].syl.lead_ms)
             : prefMs;
-          segTimingMs.set(seg.id, effPref);
+          mins0.push(minMs);
+          prefs0.push(effPref);
         }
-        sylStartSmp[0] = targetNuc0 - msToSamples(prefSum0);
-      } else if (minSum0 <= avail0Ms + 1e-6) {
-        const slack = prefSum0 - minSum0;
-        const ratio = slack > 0 ? (avail0Ms - minSum0) / slack : 0;
-        for (const seg of onset0) {
-          const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
-          segTimingMs.set(seg.id, minMs + (prefMs - minMs) * ratio);
-        }
-        compressionRatios[0] = avail0Ms / Math.max(1e-6, prefSum0);
-        sylStartSmp[0] = 0;
-      } else {
-        issues.push({
-          key: 'song_short',
-          row: 1,
-          values: { required_ms: Math.round(minSum0), available_ms: Math.round(avail0Ms) },
-          message: `首音节字头最小前置需求 ${minSum0.toFixed(1)} ms 超过预留时长 ${avail0Ms.toFixed(1)} ms`,
-          options: ['delay_vowel', 'trim_coda', 'extend_prev_note'],
-        });
-        if (!input.allow_vowel_delay_on_conflict) {
-          return fail({
-            code: 'rigid_floor',
-            field: `syllables.${sylMeta[0].syl.id}`,
-            allowed: { min: minSum0, max: avail0Ms, unit: 'ms' },
-            hint: `首音节字头不可压缩至低于 ${minSum0.toFixed(1)} ms；可选择延后元音起点或加大 leading_reserve_ms`,
+        const prefSum0 = prefs0.reduce((a, b) => a + b, 0);
+        const minSum0 = mins0.reduce((a, b) => a + b, 0);
+        const avail0Ms = samplesToMs(targetAnchor0);
+        if (prefSum0 <= avail0Ms + 1e-6) {
+          pre0.forEach((seg, k) => segTimingMs.set(seg.id, prefs0[k]));
+          sylStartSmp[0] = targetAnchor0 - msToSamples(prefSum0);
+        } else if (minSum0 <= avail0Ms + 1e-6) {
+          const slack = prefSum0 - minSum0;
+          const ratio = slack > 0 ? (avail0Ms - minSum0) / slack : 0;
+          pre0.forEach((seg, k) => segTimingMs.set(seg.id, mins0[k] + (prefs0[k] - mins0[k]) * ratio));
+          compressionRatios[0] = avail0Ms / Math.max(1e-6, prefSum0);
+          sylStartSmp[0] = 0;
+        } else {
+          issues.push({
+            key: 'song_short',
+            row: 1,
+            values: { required_ms: Math.round(minSum0), available_ms: Math.round(avail0Ms) },
+            message: `首音节字头最小前置需求 ${minSum0.toFixed(1)} ms 超过预留时长 ${avail0Ms.toFixed(1)} ms`,
+            options: ['delay_vowel', 'trim_coda', 'extend_prev_note'],
           });
+          if (!input.allow_vowel_delay_on_conflict) {
+            return fail({
+              code: 'rigid_floor',
+              field: `syllables.${sylMeta[0].syl.id}`,
+              allowed: { min: minSum0, max: avail0Ms, unit: 'ms' },
+              hint: `首音节字头不可压缩至低于 ${minSum0.toFixed(1)} ms；可选择延后元音起点或加大 leading_reserve_ms`,
+            });
+          }
+          pre0.forEach((seg, k) => segTimingMs.set(seg.id, mins0[k]));
+          sylStartSmp[0] = 0;
         }
-        for (const seg of onset0) {
-          segTimingMs.set(seg.id, segmentMinAndPreferredMs(seg).minMs);
-        }
-        sylStartSmp[0] = 0;
       }
     }
 
-    // Inter-nucleus budgets (between syllable i and i+1)
+    // Inter-anchor budgets (between syllable i and i+1)
     for (let i = 0; i < sylMeta.length - 1; i++) {
       const biasI = sylMeta[i].syl.bias_ms ?? 0;
       const biasNext = sylMeta[i + 1].syl.bias_ms ?? 0;
-      const tNucI = beatSamples[i] + msToSamples(biasI);
-      const tNucNext = beatSamples[i + 1] + msToSamples(biasNext);
-      const intervalMs = samplesToMs(tNucNext - tNucI);
+      const tAnchorI = beatSamples[i] + msToSamples(biasI);
+      const tAnchorNext = beatSamples[i + 1] + msToSamples(biasNext);
+      const intervalMs = samplesToMs(tAnchorNext - tAnchorI);
       const holdMinMs = Math.max(50, samplesToMs(noteDurSamples[i]) * 0.4);
       const budgetG = intervalMs - holdMinMs;
-
-      const leadNext = sylMeta[i + 1].syl.lead_policy !== 'onset_on_beat';
-      const nextOnset = leadNext ? parts[i + 1].onset : [];
-      if (!leadNext) for (const seg of parts[i + 1].onset) {
-        segTimingMs.set(seg.id, segmentMinAndPreferredMs(seg).prefMs);
-      }
-      const edgeSegs = [...parts[i].coda, ...nextOnset];
-      const mins: number[] = [];
-      const prefs: number[] = [];
-      for (let k = 0; k < edgeSegs.length; k++) {
-        const seg = edgeSegs[k];
-        const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
-        const isSingleNextOnset =
-          k >= parts[i].coda.length &&
-          nextOnset.length === 1 &&
-          sylMeta[i + 1].syl.lead_ms !== null &&
-          sylMeta[i + 1].syl.lead_ms !== undefined;
-        mins.push(minMs);
-        prefs.push(isSingleNextOnset ? Math.max(minMs, sylMeta[i + 1].syl.lead_ms!) : prefMs);
-      }
-      const prefSum = prefs.reduce((a, b) => a + b, 0);
-      const minSum = mins.reduce((a, b) => a + b, 0);
-
-      if (prefSum <= budgetG + 1e-6) {
-        edgeSegs.forEach((seg, k) => segTimingMs.set(seg.id, prefs[k]));
-      } else if (minSum <= budgetG + 1e-6) {
-        const slack = prefSum - minSum;
-        const factor = slack > 0 ? Math.max(0, Math.min(1, (budgetG - minSum) / slack)) : 0;
-        edgeSegs.forEach((seg, k) => {
-          segTimingMs.set(seg.id, mins[k] + (prefs[k] - mins[k]) * factor);
-        });
-        compressionRatios[i + 1] = budgetG / Math.max(1e-6, prefSum);
-      } else {
-        issues.push({
-          key: 'song_short',
-          row: i + 2,
-          values: { required_ms: Math.round(minSum), available_ms: Math.round(budgetG) },
-          message: `第 ${i + 2} 音节字头与前音节韵尾最小时长合计 ${minSum.toFixed(1)} ms 超过可用预算 ${budgetG.toFixed(1)} ms`,
-          options: ['delay_vowel', 'trim_coda', 'extend_prev_note'],
-        });
-        if (!input.allow_vowel_delay_on_conflict) {
-          return fail({
-            code: 'rigid_floor',
-            field: `syllables.${sylMeta[i + 1].syl.id}`,
-            allowed: { min: minSum, max: Math.max(0, budgetG), unit: 'ms' },
-            hint: `音节 ${sylMeta[i + 1].syl.text} 前导量触碰闭塞/辅音刚性下限；可选择元音晚到、删弱韵尾或延长前一音符`,
-          });
-        }
-        edgeSegs.forEach((seg, k) => segTimingMs.set(seg.id, mins[k]));
-        compressionRatios[i + 1] = 0;
-      }
-
-      const nextOnsetMs = nextOnset.reduce((a, s) => a + (segTimingMs.get(s.id) ?? 0), 0);
-      const nextOnsetSmp = msToSamples(nextOnsetMs);
-      sylStartSmp[i + 1] = Math.max(tNucI + msToSamples(holdMinMs), tNucNext - nextOnsetSmp);
       const hasRestGap = sylMeta[i + 1].restBeforeBeats > 0;
       const noteEndI = beatSamples[i] + noteDurSamples[i];
+
+      const nextPre = parts[i + 1].preBeatOnset;
+      const nextPreMins: number[] = [];
+      const nextPrePrefs: number[] = [];
+      for (const seg of nextPre) {
+        const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
+        const effPref = nextPre.length === 1 && sylMeta[i + 1].syl.lead_ms !== null && sylMeta[i + 1].syl.lead_ms !== undefined
+          ? Math.max(minMs, sylMeta[i + 1].syl.lead_ms!)
+          : prefMs;
+        nextPreMins.push(minMs);
+        nextPrePrefs.push(effPref);
+      }
+      const nextPrePrefSum = nextPrePrefs.reduce((a, b) => a + b, 0);
+      const restGapMs = Math.max(0, samplesToMs(tAnchorNext - noteEndI));
+
+      if (hasRestGap && nextPrePrefSum <= restGapMs + 1e-6) {
+        nextPre.forEach((seg, k) => segTimingMs.set(seg.id, nextPrePrefs[k]));
+        const ownSegs = [...parts[i].inBeatOnset, ...parts[i].coda];
+        const ownBudget = Math.max(0, samplesToMs(noteEndI - tAnchorI) - holdMinMs);
+        const ownRatio = assignBudgetedSegments(ownSegs, ownBudget);
+        if (ownSegs.length > 0 && ownRatio < 1) {
+          compressionRatios[i] = Math.min(compressionRatios[i], ownRatio);
+        }
+      } else {
+        const prevInOnset = parts[i].inBeatOnset;
+        const prevCoda = parts[i].coda;
+        const edgeSegs = [...prevInOnset, ...prevCoda, ...nextPre];
+        const mins: number[] = [];
+        const prefs: number[] = [];
+        for (const seg of prevInOnset) {
+          const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
+          mins.push(minMs);
+          prefs.push(prefMs);
+        }
+        let codaMinSum = 0;
+        for (const seg of prevCoda) {
+          const { minMs, prefMs } = segmentMinAndPreferredMs(seg);
+          mins.push(minMs);
+          prefs.push(prefMs);
+          codaMinSum += minMs;
+        }
+        const nextPreMinSum = nextPreMins.reduce((a, b) => a + b, 0);
+        mins.push(...nextPreMins);
+        prefs.push(...nextPrePrefs);
+
+        const prefSum = prefs.reduce((a, b) => a + b, 0);
+        const minSum = mins.reduce((a, b) => a + b, 0);
+
+        if (prefSum <= budgetG + 1e-6) {
+          edgeSegs.forEach((seg, k) => segTimingMs.set(seg.id, prefs[k]));
+        } else if (minSum <= budgetG + 1e-6) {
+          const slack = prefSum - minSum;
+          const factor = slack > 0 ? Math.max(0, Math.min(1, (budgetG - minSum) / slack)) : 0;
+          edgeSegs.forEach((seg, k) => {
+            segTimingMs.set(seg.id, mins[k] + (prefs[k] - mins[k]) * factor);
+          });
+          const ratio = budgetG / Math.max(1e-6, prefSum);
+          if (nextPre.length > 0) compressionRatios[i + 1] = ratio;
+          if (prevInOnset.length > 0 || prevCoda.length > 0) {
+            compressionRatios[i] = Math.min(compressionRatios[i], ratio);
+          }
+        } else {
+          const hasPreConflict = nextPre.length > 0 || (codaMinSum + nextPreMinSum > budgetG + 1e-6) || (minSum > intervalMs - 20 + 1e-6);
+          if (hasPreConflict) {
+            issues.push({
+              key: 'song_short',
+              row: i + 2,
+              values: { required_ms: Math.round(minSum), available_ms: Math.round(budgetG) },
+              message: `第 ${i + 2} 音节字头与前音节韵尾最小时长合计 ${minSum.toFixed(1)} ms 超过可用预算 ${budgetG.toFixed(1)} ms`,
+              options: ['delay_vowel', 'trim_coda', 'extend_prev_note'],
+            });
+            if (!input.allow_vowel_delay_on_conflict) {
+              return fail({
+                code: 'rigid_floor',
+                field: `syllables.${sylMeta[i + 1].syl.id}`,
+                allowed: { min: minSum, max: Math.max(0, budgetG), unit: 'ms' },
+                hint: `音节 ${sylMeta[i + 1].syl.text} 前导量触碰闭塞/辅音刚性下限；可选择元音晚到、删弱韵尾或延长前一音符`,
+              });
+            }
+          }
+          edgeSegs.forEach((seg, k) => segTimingMs.set(seg.id, mins[k]));
+          if (nextPre.length > 0) compressionRatios[i + 1] = 0;
+        }
+      }
+
+      const inOnsetISmp = msToSamples(parts[i].inBeatOnset.reduce((a, s) => a + (segTimingMs.get(s.id) ?? 0), 0));
+      const nextPreSmp = msToSamples(nextPre.reduce((a, s) => a + (segTimingMs.get(s.id) ?? 0), 0));
+      const prevHoldFloor = Math.min(tAnchorNext, tAnchorI + inOnsetISmp + msToSamples(holdMinMs));
+      sylStartSmp[i + 1] = Math.max(prevHoldFloor, tAnchorNext - nextPreSmp);
       sylEndSmp[i] = hasRestGap
-        ? Math.min(sylStartSmp[i + 1], Math.max(tNucI + msToSamples(holdMinMs), noteEndI))
+        ? Math.min(sylStartSmp[i + 1], Math.max(tAnchorI + inOnsetISmp + msToSamples(20), noteEndI))
         : sylStartSmp[i + 1];
     }
 
-    // Final syllable trailing coda + end
+    // Final syllable in-beat onset + trailing coda + end
     {
       const last = sylMeta.length - 1;
-      const codaMs = parts[last].coda.reduce((a, s) => {
-        const p = segmentMinAndPreferredMs(s).prefMs;
-        segTimingMs.set(s.id, p);
-        return a + p;
-      }, 0);
+      const lastAnchor = beatSamples[last] + msToSamples(sylMeta[last].syl.bias_ms ?? 0);
       const lastBeatEnd = beatSamples[last] + noteDurSamples[last];
-      sylEndSmp[last] = Math.max(beatSamples[last] + msToSamples(50),
-        lastBeatEnd + (input.finalCodaWithinBeat ? 0 : msToSamples(codaMs)));
+      const lastHoldMinMs = Math.max(50, samplesToMs(noteDurSamples[last]) * 0.4);
+      const lastBudget = Math.max(0, samplesToMs(lastBeatEnd - lastAnchor) - lastHoldMinMs);
+      if (input.finalCodaWithinBeat) {
+        const lastSegs = [...parts[last].inBeatOnset, ...parts[last].coda];
+        const ratio = assignBudgetedSegments(lastSegs, lastBudget);
+        if (lastSegs.length > 0 && ratio < 1) {
+          compressionRatios[last] = Math.min(compressionRatios[last], ratio);
+        }
+        sylEndSmp[last] = Math.max(beatSamples[last] + msToSamples(50), lastBeatEnd);
+      } else {
+        const inRatio = assignBudgetedSegments(parts[last].inBeatOnset, lastBudget);
+        if (parts[last].inBeatOnset.length > 0 && inRatio < 1) {
+          compressionRatios[last] = Math.min(compressionRatios[last], inRatio);
+        }
+        const codaMs = parts[last].coda.reduce((a, s) => {
+          const p = segmentMinAndPreferredMs(s).prefMs;
+          segTimingMs.set(s.id, p);
+          return a + p;
+        }, 0);
+        sylEndSmp[last] = Math.max(beatSamples[last] + msToSamples(50), lastBeatEnd + msToSamples(codaMs));
+      }
     }
 
     // Build exact sample intervals for every segment & syllable (strictly non-overlapping half-open intervals)
@@ -654,24 +759,24 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
       const m = sylMeta[i];
       const part = parts[i];
       const biasSmp = msToSamples(m.syl.bias_ms ?? 0);
-      const policy = m.syl.lead_policy ?? 'nucleus_on_beat';
 
       if (i > 0 && sylStartSmp[i] < prevActualEndSmp) {
         sylStartSmp[i] = prevActualEndSmp;
       }
 
       let cur = sylStartSmp[i];
-      const onsetSegs: ScheduledSegment[] = [];
-      for (const seg of part.onset) {
+      const preBeatSegs: ScheduledSegment[] = [];
+      for (const seg of part.preBeatOnset) {
         const durMs = segTimingMs.get(seg.id) ?? segmentMinAndPreferredMs(seg).prefMs;
-        const durSmp = msToSamples(durMs);
+        const floor = seg.stop_timing ? stopFloorSmp : minCodaFloorSmp;
+        const durSmp = Math.max(floor, msToSamples(durMs));
         let st: StopTiming | undefined;
         if (seg.stop_timing) {
-          const scaled = scaleStopTimingMs(seg.stop_timing, durMs, `syllables.${m.syl.id}.segments.${seg.id}.stop_timing`);
+          const scaled = scaleStopTimingMs(seg.stop_timing, samplesToMs(durSmp), `syllables.${m.syl.id}.segments.${seg.id}.stop_timing`);
           if (!scaled.ok) return scaled;
           st = scaled.value;
         }
-        onsetSegs.push({
+        preBeatSegs.push({
           id: seg.id,
           syllable_id: m.syl.id,
           ipa: seg.ipa,
@@ -686,24 +791,52 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
         cur += durSmp;
       }
 
-      const nucStart = policy === 'nucleus_on_beat' ? Math.max(cur, beatSamples[i] + biasSmp) : cur;
-      if (onsetSegs.length > 0 && nucStart > cur) {
-        // Align final onset end right up to nucleus start so segments are contiguous
-        const delta = nucStart - cur;
-        onsetSegs[onsetSegs.length - 1].end_smp += delta;
-        const lastOnset = onsetSegs[onsetSegs.length - 1];
-        const rawLastOnset = part.onset[part.onset.length - 1];
-        if (rawLastOnset?.stop_timing) {
+      const beatAnchorSmp = part.preBeatOnset.length > 0 ? Math.max(cur, beatSamples[i] + biasSmp) : cur;
+      if (preBeatSegs.length > 0 && beatAnchorSmp > cur) {
+        // Align final pre-beat segment end right up to beat anchor so segments are contiguous
+        const delta = beatAnchorSmp - cur;
+        const lastPre = preBeatSegs[preBeatSegs.length - 1];
+        lastPre.end_smp += delta;
+        const rawLastPre = part.preBeatOnset[part.preBeatOnset.length - 1];
+        if (rawLastPre?.stop_timing) {
           const scaled = scaleStopTimingMs(
-            rawLastOnset.stop_timing,
-            samplesToMs(lastOnset.end_smp - lastOnset.start_smp),
-            `syllables.${m.syl.id}.segments.${rawLastOnset.id}.stop_timing`,
+            rawLastPre.stop_timing,
+            samplesToMs(lastPre.end_smp - lastPre.start_smp),
+            `syllables.${m.syl.id}.segments.${rawLastPre.id}.stop_timing`,
           );
           if (!scaled.ok) return scaled;
-          lastOnset.stop_timing = scaled.value;
+          lastPre.stop_timing = scaled.value;
         }
-        cur = nucStart;
+        cur = beatAnchorSmp;
       }
+
+      const inBeatSegs: ScheduledSegment[] = [];
+      for (const seg of part.inBeatOnset) {
+        const durMs = segTimingMs.get(seg.id) ?? segmentMinAndPreferredMs(seg).prefMs;
+        const floor = seg.stop_timing ? stopFloorSmp : minCodaFloorSmp;
+        const durSmp = Math.max(floor, msToSamples(durMs));
+        let st: StopTiming | undefined;
+        if (seg.stop_timing) {
+          const scaled = scaleStopTimingMs(seg.stop_timing, samplesToMs(durSmp), `syllables.${m.syl.id}.segments.${seg.id}.stop_timing`);
+          if (!scaled.ok) return scaled;
+          st = scaled.value;
+        }
+        inBeatSegs.push({
+          id: seg.id,
+          syllable_id: m.syl.id,
+          ipa: seg.ipa,
+          role: seg.role,
+          start_smp: cur,
+          end_smp: cur + durSmp,
+          voiced: seg.voiced,
+          elastic: !seg.stop_timing && seg.role !== 'aspiration',
+          stop_timing: st,
+          params: seg.params,
+        });
+        cur += durSmp;
+      }
+
+      const nucStart = cur;
 
       // Compute coda durations and derive nucleus end backwards from sylEndSmp[i].
       // If budget is insufficient, extend sylEndSmp[i] and push sylStartSmp[i + 1] forward with an issue.
@@ -784,17 +917,19 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
         });
       }
 
-      const segs = [...onsetSegs, nucSeg, ...codaSegs];
+      const segs = [...preBeatSegs, ...inBeatSegs, nucSeg, ...codaSegs];
       prevActualEndSmp = segs[segs.length - 1].end_smp;
       allSegments.push(...segs);
-      const leadMs = samplesToMs(nucStart - sylStartSmp[i]);
+      const leadMs = samplesToMs(beatAnchorSmp - segs[0].start_smp);
       scheduledSyllables.push({
         id: m.syl.id,
         text: m.syl.text,
         start_smp: segs[0].start_smp,
         end_smp: segs[segs.length - 1].end_smp,
         beat_smp: beatSamples[i],
+        beat_anchor_smp: beatAnchorSmp,
         nucleus_start_smp: nucStart,
+        pre_beat_count: part.preBeatOnset.length,
         lead_ms: leadMs,
         compression_ratio: compressionRatios[i],
         pressure_pa: m.targetPressure,
@@ -853,7 +988,9 @@ export function schedule(input: ScheduleInput): Result<ScheduleOutput> {
         start_smp: sylStart,
         end_smp: cur,
         beat_smp: sylStart,
+        beat_anchor_smp: sylStart,
         nucleus_start_smp: nucSeg.start_smp,
+        pre_beat_count: 0,
         lead_ms: samplesToMs(nucSeg.start_smp - sylStart),
         compression_ratio: 1,
         pressure_pa: m.targetPressure,

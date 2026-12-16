@@ -1,10 +1,15 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import {
   BT709_TV_COLOR_SPACE,
   encodeGif89aFromRgbaFrames,
   muxMp4FromEncodedChunks,
   rgbaToI420Bt709Tv,
 } from '@/components/phonetic-card/card/browser-card-encoder';
+import {
+  encodeBrowserMp4,
+  probeBrowserMp4Encoder,
+  selectAvcCodecCandidates,
+} from '@/utils/browser-mp4-encoder';
 
 function makeRgbaFrame(width: number, height: number, fillR: number, fillG: number, fillB: number, boxX: number): Uint8ClampedArray {
   const data = new Uint8ClampedArray(width * height * 4);
@@ -171,5 +176,166 @@ describe('browser-card-encoder', () => {
     const red = solid(255, 0, 0);
     expect(red[ySize + uvSize]).toBe(240);
     expect(red[ySize]).toBeGreaterThanOrEqual(16);
+  });
+});
+
+describe('shared browser-mp4-encoder (Studio & Card)', () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+  });
+
+  it('selects H.264 levels that satisfy macroblock rates for 1080p30, 1080p60, and 4K', () => {
+    const hd30 = selectAvcCodecCandidates(1920, 1080, 30);
+    expect(hd30[0]).toBe('avc1.640028');
+    expect(hd30).toContain('avc1.64002a');
+
+    const hd60 = selectAvcCodecCandidates(1920, 1080, 60);
+    expect(hd60[0]).toBe('avc1.64002a');
+    expect(hd60).toContain('avc1.640033');
+    expect(hd60).not.toContain('avc1.640028');
+
+    const uhd = selectAvcCodecCandidates(3840, 2160, 30);
+    expect(uhd[0]).toBe('avc1.640033');
+  });
+
+  it('reports clear unavailability when WebCodecs VideoEncoder is missing and never silently falls back when disallowed', async () => {
+    vi.stubGlobal('VideoEncoder', undefined);
+    vi.stubGlobal('VideoFrame', undefined);
+
+    const probe = await probeBrowserMp4Encoder(1920, 1080, 60);
+    expect(probe.supported).toBe(false);
+    expect(probe.reason).toContain('WebCodecs');
+
+    const fakeCanvas = { width: 16, height: 16, getContext: () => null } as unknown as HTMLCanvasElement;
+    await expect(encodeBrowserMp4({
+      canvas: fakeCanvas,
+      width: 16,
+      height: 16,
+      fps: 30,
+      durationSec: 0.1,
+      totalFrames: 3,
+      allowMediaRecorderFallback: false,
+      renderFrame: async () => {},
+    })).rejects.toThrow(/WebCodecs H\.264/);
+  });
+
+  it('encodes mocked WebCodecs H.264 + AAC frames into a fast-start MP4 Blob and rejects silent audio drop when required', async () => {
+    const avcC = new Uint8Array([0x01, 0x64, 0x00, 0x2a, 0xff, 0xe1, 0x00, 0x04, 0x67, 0x64, 0x00, 0x2a, 0x01, 0x00, 0x02, 0x68, 0xee]);
+
+    class FakeVideoFrame {
+      close(): void {}
+    }
+
+    class FakeVideoEncoder {
+      static async isConfigSupported(cfg: VideoEncoderConfig) {
+        return { supported: cfg.codec === 'avc1.64002a' || cfg.codec === 'avc1.640028', config: cfg };
+      }
+      state = 'unconfigured';
+      encodeQueueSize = 0;
+      private readonly onOutput: (chunk: { byteLength: number; type: string; copyTo: (dst: Uint8Array) => void }, meta?: { decoderConfig?: { description?: Uint8Array } }) => void;
+      private emitted = 0;
+      constructor(init: { output: FakeVideoEncoder['onOutput'] }) {
+        this.onOutput = init.output;
+      }
+      configure() { this.state = 'configured'; }
+      encode(_frame: unknown, opts?: { keyFrame?: boolean }) {
+        const bytes = new Uint8Array([0x00, 0x00, 0x00, 0x04, opts?.keyFrame ? 0x65 : 0x41, 0x88, 0x84, this.emitted + 1]);
+        const meta = this.emitted === 0 ? { decoderConfig: { description: avcC } } : undefined;
+        this.emitted++;
+        this.onOutput({ byteLength: bytes.byteLength, type: opts?.keyFrame ? 'key' : 'delta', copyTo: (dst) => dst.set(bytes) }, meta);
+      }
+      async flush() {}
+      close() { this.state = 'closed'; }
+    }
+
+    let allowAac = true;
+    class FakeAudioData {
+      close(): void {}
+    }
+    class FakeAudioEncoder {
+      static async isConfigSupported(cfg: AudioEncoderConfig) {
+        return { supported: allowAac && cfg.codec === 'mp4a.40.2', config: cfg };
+      }
+      state = 'unconfigured';
+      encodeQueueSize = 0;
+      private readonly onOutput: (chunk: { byteLength: number; duration: number; copyTo: (dst: Uint8Array) => void }, meta?: { decoderConfig?: { description?: Uint8Array } }) => void;
+      private emitted = 0;
+      constructor(init: { output: FakeAudioEncoder['onOutput'] }) {
+        this.onOutput = init.output;
+      }
+      configure() { this.state = 'configured'; }
+      encode() {
+        const bytes = new Uint8Array([0x21, 0x10, 0x04, 0x60, 0x8c, this.emitted + 1]);
+        const meta = this.emitted === 0 ? { decoderConfig: { description: new Uint8Array([0x11, 0x90]) } } : undefined;
+        this.emitted++;
+        this.onOutput({ byteLength: bytes.byteLength, duration: 21333, copyTo: (dst) => dst.set(bytes) }, meta);
+      }
+      async flush() {}
+      close() { this.state = 'closed'; }
+    }
+
+    vi.stubGlobal('VideoFrame', FakeVideoFrame);
+    vi.stubGlobal('VideoEncoder', FakeVideoEncoder);
+    vi.stubGlobal('AudioData', FakeAudioData);
+    vi.stubGlobal('AudioEncoder', FakeAudioEncoder);
+
+    const probe = await probeBrowserMp4Encoder(1920, 1080, 60);
+    expect(probe.supported).toBe(true);
+    expect(probe.audioAacSupported).toBe(true);
+    expect(probe.videoConfig?.codec).toBe('avc1.64002a');
+    expect(probe.label).toContain('WebCodecs');
+
+    const w = 8;
+    const h = 8;
+    const rgba = makeRgbaFrame(w, h, 24, 48, 96, 0);
+    const fakeCanvas = {
+      width: w,
+      height: h,
+      getContext: () => ({ getImageData: () => ({ data: rgba }) }),
+    } as unknown as HTMLCanvasElement;
+    const fakeAudio = {
+      sampleRate: 48_000,
+      numberOfChannels: 2,
+      length: 4096,
+      getChannelData: () => new Float32Array(4096),
+    } as unknown as AudioBuffer;
+
+    let reportedEncoder = '';
+    const renderedIndices: number[] = [];
+    const res = await encodeBrowserMp4({
+      canvas: fakeCanvas,
+      width: w,
+      height: h,
+      fps: 30,
+      durationSec: 0.1,
+      totalFrames: 3,
+      audioBuffer: fakeAudio,
+      allowMediaRecorderFallback: false,
+      requireAudioWhenProvided: true,
+      onEncoder: (label) => { reportedEncoder = label; },
+      renderFrame: async (idx) => { renderedIndices.push(idx); },
+    });
+
+    expect(reportedEncoder).toContain('WebCodecs');
+    expect(renderedIndices).toEqual([0, 1, 2]);
+    expect(res.extension).toBe('mp4');
+    expect(res.mimeType).toBe('video/mp4');
+    const bytes = new Uint8Array(await res.blob.arrayBuffer());
+    expect(readTopLevelMp4Boxes(bytes).map((b) => b.type)).toEqual(['ftyp', 'moov', 'mdat']);
+
+    // When AAC is unsupported and audio is required (Studio export), fail explicitly instead of producing a silent MP4.
+    allowAac = false;
+    await expect(encodeBrowserMp4({
+      canvas: fakeCanvas,
+      width: w,
+      height: h,
+      fps: 30,
+      durationSec: 0.1,
+      totalFrames: 2,
+      audioBuffer: fakeAudio,
+      allowMediaRecorderFallback: false,
+      requireAudioWhenProvided: true,
+      renderFrame: async () => {},
+    })).rejects.toThrow(/AAC/);
   });
 });

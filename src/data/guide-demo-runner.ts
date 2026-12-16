@@ -276,6 +276,7 @@ export interface ArrangerDemoPhoneSeg {
   ipa: string;
   role: 'onset' | 'nucleus' | 'coda' | 'aspiration' | 'rest';
   voiced: boolean;
+  preBeat?: boolean;
   startMs: number;
   endMs: number;
 }
@@ -2335,6 +2336,7 @@ async function runArrangerPrebeatDemo(signal?: AbortSignal): Promise<{
           ipa: seg.ipa,
           role: seg.role,
           voiced: seg.voiced,
+          preBeat: seg.role === 'onset' && seg.start_smp < beatSmp,
           startMs: Math.round(samplesToMs(seg.start_smp)),
           endMs: Math.round(samplesToMs(seg.end_smp)),
         })),

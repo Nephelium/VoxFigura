@@ -202,10 +202,12 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
     });
 
     // Aspirated affricate onset preserves ~115 ms natural duration instead of being clamped to 60 ms;
+    // medial glide `j` stays on-beat so `lead_ms` reflects only the voiceless affricate `tɕʰ` (115 ms);
     // nasal coda stays compact (~75 ms) instead of hardcoded 140 ms.
+    expect(resolved.pre_beat_count).toBe(1);
     expect(resolved.segments[0].preferred_ms).toBe(115);
     expect(resolved.segments[3].preferred_ms).toBe(75);
-    expect(resolved.lead_ms).toBeGreaterThanOrEqual(115);
+    expect(resolved.lead_ms).toBe(115);
 
     // Alignment across mismatched phone counts preserves onset/nucleus/coda budgets cleanly
     const aligned = alignPredictedPhonesToRow(
@@ -373,7 +375,8 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
     });
     expect(niTiming.segments[0].preferred_ms).toBeLessThanOrEqual(82);
 
-    // 2. Compound fricative + glide onset (`皇 x w a ŋ`) keeps total pre-beat lead crisp (<= 125 ms)
+    // 2. Voiceless fricative + voiced glide onset (`皇 x w a ŋ`): only voiceless `x` anticipates before the beat,
+    // while voiced medial `w` sits on-beat within crisp glide bounds (30..68 ms).
     const huangPoses = buildSegmentsForSyllable('s_huang', ['x', 'w', 'a', 'ŋ'], 0, 34286, 'JD2');
     const huangTiming = resolveArrangerSegmentTiming({
       poses: huangPoses,
@@ -384,9 +387,25 @@ describe('Mixed-language Text2Prosody run extraction and timeline mapping', () =
       leadMs: 60,
       rowIpa: 'xwaŋ',
     });
-    const compoundOnsetSum = huangTiming.segments[0].preferred_ms + huangTiming.segments[1].preferred_ms;
-    expect(compoundOnsetSum).toBeLessThanOrEqual(125);
+    expect(huangTiming.pre_beat_count).toBe(1);
+    expect(huangTiming.lead_ms).toBeLessThanOrEqual(108);
+    expect(huangTiming.segments[1].preferred_ms).toBeGreaterThanOrEqual(30);
+    expect(huangTiming.segments[1].preferred_ms).toBeLessThanOrEqual(68);
     expect(huangTiming.segments[3].preferred_ms).toBeLessThanOrEqual(120);
+
+    // 2b. Multi-segment voiceless cluster (`sky s k a ɪ`) still bounds total pre-beat cluster cleanly (<= 125 ms)
+    const skyPoses = buildSegmentsForSyllable('s_sky', ['s', 'k', 'a', 'ɪ'], 0, 34286, 'JD2');
+    const skyTiming = resolveArrangerSegmentTiming({
+      poses: skyPoses,
+      spanMs: 714,
+      bpm: 84,
+      breath: false,
+      anticipates: true,
+      leadMs: 60,
+      rowIpa: 'skaɪ',
+    });
+    expect(skyTiming.pre_beat_count).toBe(2);
+    expect(skyTiming.segments[0].preferred_ms + skyTiming.segments[1].preferred_ms).toBeLessThanOrEqual(125);
 
     // 3. Short note (160 ms) with consonant lead OFF compresses onset+coda so the vowel nucleus keeps room
     const shortPoses = buildSegmentsForSyllable('s_short', ['x', 'a', 'n'], 0, 7680, 'JD2');

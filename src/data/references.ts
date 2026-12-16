@@ -60,7 +60,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
     license: 'MIT',
     urls: { '歌唱调度': 'https://github.com/jamesondh/chimera-vocal-synth/blob/f795b84a6f451aae10c38882be1fbcbc93b3cdd8/crates/chimera/src/phonetics/sing.rs' },
     citation: 'JAMESONDH AND CONTRIBUTORS. CHIMERA vocal synthesizer: Singing syllables on notes[CP/OL]. https://github.com/jamesondh/chimera-vocal-synth/blob/f795b84a6f451aae10c38882be1fbcbc93b3cdd8/crates/chimera/src/phonetics/sing.rs.',
-    reference_note: '参考其拍前安排字头、主元音踩拍的做法，在本项目调度器按辅音类别决定是否抢拍。',
+    reference_note: '参考其拍前安排字头的做法，在本项目调度器仅对音节首连续清音字头执行拍前抢拍，介音与浊辅音落在拍点。',
   },
   {
     id: 'AUDIO-SALAMANDER-C5', title: 'Salamander Grand Piano v3',

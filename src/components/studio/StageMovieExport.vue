@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import { useWorkbenchStore } from '@/stores/workbench';
 import { isStageAudioTrack, mixStageTrackSettings, readTimeline } from './nle-timeline';
-import { visualLimit } from './stage-scene';
+import { MOVIE_HEIGHT, MOVIE_WIDTH, visualLimit } from './stage-scene';
 import { prepareStageAudio, stageAudioLimit } from './stage-audio';
 import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
 import { movieFormat, recordStageMovie } from './stage-movie';
@@ -27,7 +27,8 @@ const AUDIO_FORMAT_OPTIONS: ReadonlyArray<SelectOption<'wav' | 'flac' | 'mp3' | 
   { value: 'm4a', label: 'M4A · AAC' },
 ];
 
-const format = ref<'mp4' | 'webm'>(__APP_STATIC_WEB__ ? 'webm' : 'mp4');
+const isStaticWeb = __APP_STATIC_WEB__;
+const format = ref<'mp4' | 'webm'>('mp4');
 const audioFormat = ref<'wav' | 'flac' | 'mp3' | 'm4a'>('wav');
 const store = useWorkbenchStore();
 const fps = ref<30 | 60>(store.project.value.settings.fps === 30 ? 30 : 60);
@@ -35,6 +36,18 @@ const rangeMode = ref<'full' | 'custom'>('full');
 const rangeStartSec = ref(0);
 const rangeEndSec = ref(0);
 const detectedEncoderLabel = ref('');
+const browserMp4Probe = ref<{ checked: boolean; supported: boolean; audioAacSupported: boolean; reason: string }>({
+  checked: false,
+  supported: true,
+  audioAacSupported: true,
+  reason: '',
+});
+let userPickedFormat = false;
+function selectFormat(v: unknown) {
+  userPickedFormat = true;
+  format.value = v === 'webm' ? 'webm' : 'mp4';
+}
+let probeSeq = 0;
 let encoderProbeController: AbortController | undefined;
 
 const clips = computed(() => mixStageTrackSettings(store.project.value, readTimeline(store.project.value, store.activeClipId.value)));
@@ -79,8 +92,18 @@ const estimatedSizeMb = computed(() => {
 });
 
 const hasAudibleClips = computed(() => clips.value.some(c => isStageAudioTrack(c.track) && !c.muted && c.gain !== 0));
-const limit = computed(() => __APP_STATIC_WEB__ && format.value === 'mp4' ? '纯网页静态版请选用浏览器原生 WebM 导出（MP4 编码仅限桌面版）' : format.value === 'webm' && !movieFormat() ? '浏览器缺少 WebM 编码支持' : !clips.value.length ? '时间线没有片段' :
-  rangeInvalid.value || visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
+const browserMp4Limit = computed(() => {
+  if (!isStaticWeb || format.value !== 'mp4' || !browserMp4Probe.value.checked) return '';
+  if (!browserMp4Probe.value.supported) {
+    return browserMp4Probe.value.reason || '当前浏览器缺少 WebCodecs H.264 编码支持，请改选 WebM 导出';
+  }
+  if (hasAudibleClips.value && !browserMp4Probe.value.audioAacSupported) {
+    return '当前浏览器缺少 AAC 音频编码支持，含音轨成片请改选 WebM 或使用桌面版';
+  }
+  return '';
+});
+const limit = computed(() => browserMp4Limit.value || (format.value === 'webm' && !movieFormat() ? '浏览器缺少 WebM 编码支持' : !clips.value.length ? '时间线没有片段' :
+  rangeInvalid.value || visualLimit(store.project.value, clips.value) || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value)));
 const audioMixLimit = computed(() => !hasAudibleClips.value ? '时间线没有可导出的启用音轨' :
   rangeInvalid.value || stageAudioLimit(store.project.value, store.activeClipId.value, clips.value));
 
@@ -93,15 +116,36 @@ const encoderLabel = ref('');
 let controller: AbortController | undefined;
 
 async function probeEncoder() {
-  if (__APP_STATIC_WEB__ || format.value !== 'mp4') return;
+  if (format.value !== 'mp4') return;
+  const seq = ++probeSeq;
   encoderProbeController?.abort();
+  if (isStaticWeb) {
+    try {
+      const { probeBrowserMp4Encoder } = await import('@/utils/browser-mp4-encoder');
+      const result = await probeBrowserMp4Encoder(MOVIE_WIDTH, MOVIE_HEIGHT, fps.value, SAMPLE_RATE_HZ, 2);
+      if (seq !== probeSeq) return;
+      browserMp4Probe.value = {
+        checked: true,
+        supported: result.supported,
+        audioAacSupported: result.audioAacSupported,
+        reason: result.reason ?? '',
+      };
+      detectedEncoderLabel.value = result.supported ? result.label : '';
+      if ((!result.supported || (hasAudibleClips.value && !result.audioAacSupported)) && !userPickedFormat && movieFormat()) {
+        format.value = 'webm';
+      }
+    } catch {
+      // Non-fatal browser capability preflight
+    }
+    return;
+  }
   const next = new AbortController();
   encoderProbeController = next;
   try {
     const resp = await fetch('/api/studio/encoder?fps=' + fps.value, {
       signal: AbortSignal.any([next.signal, AbortSignal.timeout(8000)]),
     });
-    if (!resp.ok || next.signal.aborted) return;
+    if (!resp.ok || next.signal.aborted || seq !== probeSeq) return;
     const data = await resp.json().catch(() => ({})) as { encoderLabel?: string };
     if (typeof data.encoderLabel === 'string') detectedEncoderLabel.value = data.encoderLabel;
   } catch {
@@ -130,11 +174,15 @@ function cancel(reason?: string) {
 }
 onMounted(() => { void probeEncoder(); });
 onBeforeUnmount(() => {
+  probeSeq++;
   encoderProbeController?.abort();
   cancel();
 });
 watch([format, fps], () => {
   if (!busy.value && format.value === 'mp4') void probeEncoder();
+});
+watch([format, rangeMode], () => {
+  if (!busy.value && !audioBusy.value) message.value = '';
 });
 watch(() => store.project.value.settings.fps, projectFps => {
   if (!busy.value) fps.value = projectFps === 30 ? 30 : 60;
@@ -268,7 +316,7 @@ async function saveSequenceAudioMix() {
           :disabled="busy || audioBusy"
           size="sm"
           aria-label="成片格式"
-          @update:model-value="v => { format = v as 'mp4' | 'webm'; }"
+          @update:model-value="selectFormat"
         />
       </div>
       <div v-if="format === 'mp4'" class="movie-opt-field">
@@ -287,7 +335,7 @@ async function saveSequenceAudioMix() {
       <span class="mono">{{ format.toUpperCase() }}</span>
       <span>
         <strong>导出剪辑成片</strong>
-        <small>{{ limit || (format === 'mp4' ? '1920 × 1080 · 双缓冲逐帧渲染 · 48 kHz 序列混音' : '1920 × 1080 · 实时录制，目标 30 fps · 序列混音') }}</small>
+        <small>{{ limit || (format === 'mp4' ? (isStaticWeb ? '1920 × 1080 · 浏览器离屏逐帧编码 · 48 kHz 序列混音' : '1920 × 1080 · 双缓冲逐帧渲染 · 48 kHz 序列混音') : '1920 × 1080 · 实时录制，目标 30 fps · 序列混音') }}</small>
       </span>
       <IconSvg name="download" :size="14" />
     </button>

@@ -256,6 +256,39 @@ export interface ResolvedArrangerTiming {
     stop_timing?: StopTiming;
   }>;
   lead_ms: number | null;
+  /** Number of contiguous leading voiceless onset segments placed before the beat anchor (`0..nucIdx`). */
+  pre_beat_count: number;
+}
+
+/**
+ * Return true iff an onset segment is genuinely voiceless (zero vocal fold vibration)
+ * and therefore eligible to anticipate before the musical beat.
+ */
+export function isPreBeatOnsetSegment(phone: Pick<SegmentAnchor, 'ipa' | 'role' | 'voiced'>): boolean {
+  if (phone.role !== 'onset' && phone.role !== 'aspiration') return false;
+  const ipa = phone.ipa.trim();
+  if (!ipa || ipa === 'sil' || ipa === 'sp' || ipa === 'pau') return false;
+  if (phone.voiced) return false;
+  const traits = phoneTraits(ipa);
+  return Boolean(traits.base) && !traits.voiced;
+}
+
+/**
+ * Count the contiguous leading voiceless onset prefix (before `nucIdx`) that may anticipate
+ * before the musical beat. Stops at the first voiced segment so medials (`w/j/ɥ/i/u/y`) and
+ * voiced consonants (`b/d/ɡ/v/z/ʐ/ɦ/m/n/l/ɹ/...`) always start on the beat.
+ */
+export function countPreBeatOnsetSegments(
+  poses: readonly Pick<SegmentAnchor, 'ipa' | 'role' | 'voiced'>[],
+  leadEnabled: boolean,
+  breath = false,
+): number {
+  if (!leadEnabled || breath) return 0;
+  let nucIdx = poses.findIndex((p) => p.role === 'nucleus');
+  if (nucIdx < 0) nucIdx = 0;
+  let count = 0;
+  while (count < nucIdx && isPreBeatOnsetSegment(poses[count])) count++;
+  return count;
 }
 
 const SINGING_GLIDES = new Set(['j', 'w', 'ɥ', 'ɰ', 'ʋ']);
@@ -368,6 +401,7 @@ export function resolveArrangerSegmentTiming(params: {
   bpm: number;
   breath: boolean;
   anticipates: boolean;
+  preBeatCount?: number;
   leadMs: number;
   userRatios?: readonly number[];
   userDurationsMs?: readonly number[];
@@ -379,6 +413,12 @@ export function resolveArrangerSegmentTiming(params: {
     poses, spanMs, bpm, breath, anticipates, leadMs,
     userRatios, userDurationsMs, predictedPhoneMs, rowIpa, consonantFloor,
   } = params;
+  const nucIdx = Math.max(0, poses.findIndex((p) => p.role === 'nucleus'));
+  const effectivePreBeatCount = breath
+    ? 0
+    : typeof params.preBeatCount === 'number'
+      ? Math.max(0, Math.min(nucIdx, Math.floor(params.preBeatCount)))
+      : countPreBeatOnsetSegments(poses, anticipates, breath);
   const safeSpanMs = Math.max(60, Number.isFinite(spanMs) ? spanMs : 400);
   const floorActive = !breath && isConsonantFloorActive(consonantFloor);
   const rawSegFloorsMs = poses.map((phone) =>
@@ -391,7 +431,7 @@ export function resolveArrangerSegmentTiming(params: {
   if (floorActive) {
     const inBeatIndices = poses
       .map((p, idx) => ({ p, idx }))
-      .filter(({ p, idx }) => segFloorMs[idx] > 0 && (p.role === 'coda' || (!anticipates && p.role === 'onset')))
+      .filter(({ p, idx }) => segFloorMs[idx] > 0 && (p.role === 'coda' || (idx >= effectivePreBeatCount && idx < nucIdx)))
       .map(({ idx }) => idx);
     const inBeatSum = inBeatIndices.reduce((acc, idx) => acc + segFloorMs[idx], 0);
     const maxInBeatRoom = Math.max(20, safeSpanMs - 30);
@@ -410,8 +450,8 @@ export function resolveArrangerSegmentTiming(params: {
   );
   const hasRatios = Boolean(userRatios && userRatios.length === poses.length);
   if (hasExplicitDurations || hasRatios) {
-    let onsetPrefSum = 0;
-    let onsetFloorSum = 0;
+    let preBeatPrefSum = 0;
+    let preBeatFloorSum = 0;
     const customSegments = poses.map((phone, pIdx) => {
       const floor = segFloorMs[pIdx];
       const traits = phoneTraits(phone.ipa);
@@ -421,9 +461,9 @@ export function resolveArrangerSegmentTiming(params: {
         ? Math.round(userDurationsMs![pIdx])
         : Math.round(spanMs * userRatios![pIdx]);
       const pref = Math.max(rigidStopMin, floor, baseTarget);
-      if (phone.role === 'onset') {
-        onsetPrefSum += pref;
-        if (floor > 0) onsetFloorSum += floor;
+      if (pIdx < effectivePreBeatCount) {
+        preBeatPrefSum += pref;
+        if (floor > 0) preBeatFloorSum += floor;
       }
       const stopTiming = isStop ? speechStopTiming(phone.ipa, pref) : undefined;
       const minMs = stopTiming
@@ -440,14 +480,15 @@ export function resolveArrangerSegmentTiming(params: {
         stop_timing: stopTiming,
       };
     });
-    const effectiveLeadMs = !anticipates
+    const effectiveLeadMs = effectivePreBeatCount <= 0
       ? null
-      : onsetPrefSum > 0
-        ? Math.max(12, onsetFloorSum, Math.round(onsetPrefSum))
-        : Math.max(leadMs, onsetFloorSum);
+      : preBeatPrefSum > 0
+        ? Math.max(12, preBeatFloorSum, Math.round(preBeatPrefSum))
+        : Math.max(leadMs, preBeatFloorSum);
     return {
       segments: customSegments,
       lead_ms: effectiveLeadMs,
+      pre_beat_count: effectivePreBeatCount,
     };
   }
 
@@ -473,7 +514,8 @@ export function resolveArrangerSegmentTiming(params: {
     });
   }
 
-  const onsetIndices: number[] = [];
+  const preBeatOnsetIndices: number[] = [];
+  const inBeatOnsetIndices: number[] = [];
   const codaIndices: number[] = [];
   const segments = poses.map((phone, pIdx) => {
     const nat = naturalMs[pIdx] ?? 80;
@@ -492,8 +534,9 @@ export function resolveArrangerSegmentTiming(params: {
 
     const [lo, hi] = singingPhoneBounds(phone.ipa, phone.role);
 
-    if (phone.role === 'onset') {
-      onsetIndices.push(pIdx);
+    if (phone.role === 'onset' || phone.role === 'aspiration') {
+      if (pIdx < effectivePreBeatCount) preBeatOnsetIndices.push(pIdx);
+      else inBeatOnsetIndices.push(pIdx);
       const pref = Math.max(lo, floor, Math.min(Math.max(hi, floor), nat));
       const stopTiming = traits.stop || phone.stop_timing
         ? speechStopTiming(phone.ipa, pref)
@@ -555,7 +598,8 @@ export function resolveArrangerSegmentTiming(params: {
     };
   });
 
-  const onsetFloorSum = onsetIndices.reduce((sum, idx) => sum + segFloorMs[idx], 0);
+  const preBeatFloorSum = preBeatOnsetIndices.reduce((sum, idx) => sum + segFloorMs[idx], 0);
+  const inBeatOnsetFloorSum = inBeatOnsetIndices.reduce((sum, idx) => sum + segFloorMs[idx], 0);
   const codaFloorSum = codaIndices.reduce((sum, idx) => sum + segFloorMs[idx], 0);
 
   if (!breath) {
@@ -563,24 +607,25 @@ export function resolveArrangerSegmentTiming(params: {
     if (codaIndices.length > 0) {
       const nonFloorCodaReserve = codaIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
       const minCodaFloorBudget = codaFloorSum > 0 ? Math.min(Math.max(30, safeSpanMs - 30), codaFloorSum + nonFloorCodaReserve) : 0;
-      const maxCodaBudget = Math.max(Math.round(safeSpanMs * (anticipates ? 0.30 : 0.26)), minCodaFloorBudget);
+      const codaShare = inBeatOnsetIndices.length === 0 ? 0.30 : 0.26;
+      const maxCodaBudget = Math.max(Math.round(safeSpanMs * codaShare), minCodaFloorBudget);
       compressSegmentsToBudget(segments, codaIndices, maxCodaBudget, poses);
     }
 
-    if (anticipates) {
-      // Bound compound onsets (e.g. fricative + glide `x + w`) so pre-beat lead stays crisp
-      // and does not carve away the preceding syllable's sustained vowel.
-      if (onsetIndices.length > 1) {
-        const hasAspiratedOnset = onsetIndices.some((idx) => phoneTraits(segments[idx].ipa).aspirated);
-        const nonFloorOnsetReserve = onsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
-        const compoundCap = Math.max(leadMs, hasAspiratedOnset ? 160 : 125, onsetFloorSum + nonFloorOnsetReserve);
-        compressSegmentsToBudget(segments, onsetIndices, compoundCap, poses);
-      }
-    } else if (onsetIndices.length > 0 || codaIndices.length > 0) {
-      // When onset starts on the beat (`onset_on_beat`), onset + coda share `spanMs` with the nucleus:
-      // reserve at least ~46% of the note for the vowel so short notes stay singable.
-      const edgeIndices = [...onsetIndices, ...codaIndices];
-      const edgeFloorSum = onsetFloorSum + codaFloorSum;
+    // Bound multi-segment voiceless pre-beat clusters (e.g. `s + t`, `s + p`, `k + l̥`) so pre-beat
+    // lead stays crisp and does not carve away the preceding syllable's sustained vowel.
+    if (preBeatOnsetIndices.length > 1) {
+      const hasAspiratedPreBeat = preBeatOnsetIndices.some((idx) => phoneTraits(segments[idx].ipa).aspirated);
+      const nonFloorPreReserve = preBeatOnsetIndices.filter((idx) => segFloorMs[idx] === 0).length * 20;
+      const compoundCap = Math.max(leadMs, hasAspiratedPreBeat ? 160 : 125, preBeatFloorSum + nonFloorPreReserve);
+      compressSegmentsToBudget(segments, preBeatOnsetIndices, compoundCap, poses);
+    }
+
+    // When any onset segments start on the beat (voiced medials/glides or voiced consonants),
+    // in-beat onset + coda share `spanMs` with the nucleus: reserve ~46% of the note for the vowel.
+    if (inBeatOnsetIndices.length > 0) {
+      const edgeIndices = [...inBeatOnsetIndices, ...codaIndices];
+      const edgeFloorSum = inBeatOnsetFloorSum + codaFloorSum;
       const nonFloorEdgeReserve = edgeIndices.filter((idx) => segFloorMs[idx] === 0).length * 18;
       const minEdgeFloorBudget = edgeFloorSum > 0 ? Math.min(Math.max(30, safeSpanMs - 25), edgeFloorSum + nonFloorEdgeReserve) : 0;
       const maxEdgeBudget = Math.max(30, Math.round(safeSpanMs * 0.54), minEdgeFloorBudget);
@@ -588,16 +633,16 @@ export function resolveArrangerSegmentTiming(params: {
     }
   }
 
-  const onsetNaturalSum = onsetIndices.reduce((sum, idx) => sum + segments[idx].preferred_ms, 0);
-  const leadCap = Math.max(leadMs, 145, onsetFloorSum);
+  const preBeatNaturalSum = preBeatOnsetIndices.reduce((sum, idx) => sum + segments[idx].preferred_ms, 0);
+  const leadCap = Math.max(leadMs, 145, preBeatFloorSum);
 
-  // When natural prosody durations exist, let single-onset anticipation match the predicted onset length
-  // (bounded reasonably so long aspirated affricates get space while short unaspirated stops stay crisp).
-  const effectiveLeadMs = !anticipates
+  // When natural prosody durations exist, let single-onset anticipation match the predicted voiceless
+  // onset length (bounded reasonably so long aspirated affricates get space while short stops stay crisp).
+  const effectiveLeadMs = effectivePreBeatCount <= 0
     ? null
-    : onsetNaturalSum > 0
-      ? Math.max(20, onsetFloorSum, Math.min(leadCap, Math.round(onsetNaturalSum)))
-      : Math.max(leadMs, onsetFloorSum);
+    : preBeatNaturalSum > 0
+      ? Math.max(20, preBeatFloorSum, Math.min(leadCap, Math.round(preBeatNaturalSum)))
+      : Math.max(leadMs, preBeatFloorSum);
 
-  return { segments, lead_ms: effectiveLeadMs };
+  return { segments, lead_ms: effectiveLeadMs, pre_beat_count: effectivePreBeatCount };
 }

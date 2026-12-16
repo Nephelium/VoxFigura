@@ -7357,7 +7357,7 @@ onBeforeUnmount(() => {
               </label>
 
               <template v-if="vocalRows.length">
-                <label class="check-inline" title="塞音、擦音和塞擦音的字头提前，韵核对齐拍点；鼻音和近音的字头从拍点开始">
+                <label class="check-inline" title="仅清音字头（清塞音、清擦音、清塞擦音及清化辅音等连续清音前缀）提前排在拍点前；介音（w/j/ɥ）与浊辅音（浊阻塞音、鼻音、边音、近音）从拍点开始">
                   <input
                     type="checkbox"
                     :checked="active.consonantLead !== false"
@@ -7494,13 +7494,13 @@ onBeforeUnmount(() => {
             </label>
 
             <template v-if="vocalRows.length">
-              <label class="check-inline" title="塞音、擦音和塞擦音的字头提前，韵核对齐拍点；鼻音和近音的字头从拍点开始">
+              <label class="check-inline" title="仅清音字头（清塞音、清擦音、清塞擦音及清化辅音等连续清音前缀）提前排在拍点前；介音（w/j/ɥ）与浊辅音（浊阻塞音、鼻音、边音、近音）从拍点开始">
                 <input
                   type="checkbox"
                   :checked="active.consonantLead !== false"
                   @change="updateVoiceControl(active, 'consonantLead', ($event.target as HTMLInputElement).checked, '切换辅音抢拍')"
                 />
-                <span>辅音抢拍（阻音提前、元音踩拍）</span>
+                <span>辅音抢拍（清音字头提前、浊音/介音踩拍）</span>
               </label>
 
               <div class="roll-more-field">
@@ -8604,7 +8604,7 @@ onBeforeUnmount(() => {
           v-if="active.consonantLead !== false && batchPhoneTab === 'onset'"
           class="pbatch-note"
         >
-          提示：当前已开启「辅音抢拍」（阻音拍前起音，鼻/边音拍点起音）；做声母声学对照建议先关闭辅音抢拍。
+          提示：当前已开启「辅音抢拍」（清音字头拍前起音，介音与浊辅音拍点起音）；做声母声学对照建议先关闭辅音抢拍。
         </p>
 
         <div class="equalize-actions pbatch-actions">

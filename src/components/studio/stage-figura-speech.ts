@@ -16,6 +16,7 @@ import {
   type VcProject,
 } from '@vocalcut/core';
 import { isAspiratedOrFricativeSegment } from '@/data/consonant-timing';
+import { parseVoqsScopedText } from '@/data/voqs-parser';
 import type { NleClip } from './nle-timeline';
 import type { StageCinemaConfig } from './stage-fx';
 import { FIGURA_COLORS, type FiguraRollBox } from './stage-figura';
@@ -41,6 +42,42 @@ const IPA_FONT = '"VC Chao Tone","Doulos SIL","VC Noto Sans SC","Segoe UI",sans-
 const MONO = '"JetBrains Mono","Consolas",monospace';
 const CHAO_DIGITS = ['˩', '˨', '˧', '˦', '˥'] as const;
 const CHAO_BAR_RE = /[˩˨˧˦˥]/u;
+const OUTER_IPA_BRACKET_RE = /^[\[［]\s*(.+?)\s*[\]］]$/u;
+const CJK_SCRIPT_RE = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u;
+const EXPLICIT_IPA_GLYPH_RE = /[əɛɪʊɔɑɒæʌɜɐɘɵɤɯɨʉʏøœɶɲŋɳʈɖɟɡɢʔɸβθðʃʒʂʐçʝɣχʁħʕɦɬɮɹɻɰɾɽʙʀɫʟʎʋⱱʰʱʷʲˠˤ˞̚ʼˈˌːˑ˥˦˧˨˩꜒꜓꜔꜕꜖]/u;
+const SENTENCE_PUNCT_CHAR_RE = /[,，、.。;；:：!！?？|‖…—]/gu;
+const STRONG_BREAK_PUNCT_RE = /[.。!！?？;；‖]/u;
+const CLAUSE_BREAK_PUNCT_RE = /[,，、:：|]/u;
+const FULLWIDTH_PUNCT_RE = /[，。、；：！？…—]/u;
+
+export interface SpeechSentenceUnit {
+  syl: Syllable;
+  /** Display text for the bottom sentence line (per-syllable outer `[...]` stripped). */
+  text: string;
+  /** Original syllable text was wrapped in `[...]` IPA brackets. */
+  bracketedIpa: boolean;
+  /** Uses word-level spacing against adjacent tokens (IPA, Latin, numbers). */
+  spacedWord: boolean;
+  /** Prefers IPA_FONT for accurate phonetic glyphs and Chao tone bars. */
+  preferIpaFont: boolean;
+  /** Trailing sentence punctuation aligned from `phrase.source.lyrics`. */
+  trailingPunct: string;
+  /** Acoustic silence gap after this syllable before the next syllable (ms). */
+  pauseAfterMs: number;
+}
+
+export type SpeechSentenceDrawItem =
+  | { kind: 'bracket'; text: '[' | ']'; spaceBefore: boolean }
+  | { kind: 'syl'; unit: SpeechSentenceUnit; spaceBefore: boolean }
+  | { kind: 'punct'; text: string; fullWidth: boolean };
+
+export interface SpeechSentenceMeasure {
+  measureUnit: (unit: SpeechSentenceUnit) => number;
+  measureBracket: (bracket: '[' | ']') => number;
+  measurePunct: (punct: string, fullWidth: boolean) => number;
+  wordGapPx: number;
+  cjkGapPx: number;
+}
 
 type Pt = [number, number];
 
@@ -220,39 +257,281 @@ function chaoLevelToHz(level: number, refHz: number): number {
   return Math.max(50, refHz) * Math.pow(2, st / 12);
 }
 
-/** Build sentence display tokens preserving punctuation from `phrase.source.lyrics` when aligned. */
-function buildSentenceTokens(
+function stripOuterIpaBrackets(raw: string): { text: string; bracketedIpa: boolean } {
+  const trimmed = raw.trim();
+  const m = OUTER_IPA_BRACKET_RE.exec(trimmed);
+  if (m && m[1]) {
+    return { text: m[1], bracketedIpa: true };
+  }
+  return { text: trimmed, bracketedIpa: false };
+}
+
+function extractSentencePunct(raw: string): string {
+  const hits = raw.match(SENTENCE_PUNCT_CHAR_RE);
+  return hits ? hits.join('') : '';
+}
+
+/**
+ * Build bottom-sentence display units:
+ * - Strips redundant per-syllable `[...]` wrappers (top pitch roll & spotlight card still keep `syl.text`).
+ * - Aligns genuine sentence punctuation from `phrase.source.lyrics` while ignoring `[ ]` delimiters & `【...】` tags.
+ * - Captures inter-syllable silence gaps for natural break hints during length-based segmentation.
+ */
+export function buildSpeechSentenceUnits(
   phrase: Clip,
   syls: readonly Syllable[],
-): Array<{ type: 'syl'; syl: Syllable; text: string } | { type: 'punct'; text: string }> {
+): SpeechSentenceUnit[] {
   const norm = (s: string) => s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu, '');
-  const lyrics = (phrase.source?.lyrics ?? '').trim();
+  const stripped = syls.map(syl => stripOuterIpaBrackets(syl.text ?? ''));
+  const rawLyrics = (phrase.source?.lyrics ?? '').trim();
+  const cleanedLyrics = rawLyrics
+    ? parseVoqsScopedText(rawLyrics).plainText
+      .replace(/【[^【】]{1,24}】/gu, ' ')
+      .replace(/[\[［\]］]/gu, ' ')
+      .trim()
+    : '';
+
   const punctAfter = new Map<number, string>();
-  if (lyrics) {
-    const joined = syls.map(s => norm(s.text)).join('');
-    if (joined && norm(lyrics) === joined) {
-      let charCursor = 0;
-      const sylEndOffsets: number[] = [];
-      for (const s of syls) {
-        charCursor += norm(s.text).length;
-        sylEndOffsets.push(charCursor);
-      }
+  if (cleanedLyrics && syls.length > 0) {
+    const joined = stripped.map(s => norm(s.text)).join('');
+    const sylEndOffsets: number[] = [];
+    let charCursor = 0;
+    for (const s of stripped) {
+      charCursor += norm(s.text).length;
+      sylEndOffsets.push(charCursor);
+    }
+
+    if (joined && norm(cleanedLyrics) === joined) {
       let off = 0;
-      for (const m of lyrics.matchAll(/([^\p{P}\r\n]+)([\p{P}\r\n]*)/gu)) {
+      for (const m of cleanedLyrics.matchAll(/([^\p{P}|\r\n]+)([\p{P}|\r\n]*)/gu)) {
         off += norm(m[1]).length;
-        const p = m[2].replace(/\s+/g, '').trim();
+        const p = extractSentencePunct(m[2]);
         if (p) {
           const idx = sylEndOffsets.indexOf(off);
-          if (idx >= 0 && idx < syls.length - 1) punctAfter.set(idx, p);
+          if (idx >= 0) punctAfter.set(idx, (punctAfter.get(idx) ?? '') + p);
+        }
+      }
+    } else if (joined) {
+      // Relaxed sequential prefix matching when users tweaked single syllables or inserted pauses.
+      let cursor = 0;
+      for (const m of cleanedLyrics.matchAll(/([^\p{P}|\r\n]+)([\p{P}|\r\n]*)/gu)) {
+        const chunk = norm(m[1]);
+        if (!chunk) continue;
+        const found = joined.indexOf(chunk, cursor);
+        if (found >= 0 && found - cursor <= 8) {
+          cursor = found + chunk.length;
+          const p = extractSentencePunct(m[2]);
+          if (p) {
+            const idx = sylEndOffsets.indexOf(cursor);
+            if (idx >= 0) punctAfter.set(idx, (punctAfter.get(idx) ?? '') + p);
+          }
         }
       }
     }
   }
-  const out: Array<{ type: 'syl'; syl: Syllable; text: string } | { type: 'punct'; text: string }> = [];
-  for (let i = 0; i < syls.length; i++) {
-    out.push({ type: 'syl', syl: syls[i], text: syls[i].text });
-    const p = punctAfter.get(i);
-    if (p) out.push({ type: 'punct', text: p });
+
+  return syls.map((syl, i) => {
+    const { text, bracketedIpa } = stripped[i];
+    const next = syls[i + 1];
+    const pauseAfterMs = next
+      ? Math.max(0, Math.round(((next.start_smp - syl.end_smp) / SAMPLE_RATE_HZ) * 1000))
+      : 0;
+    const isCjk = CJK_SCRIPT_RE.test(text);
+    const spacedWord = bracketedIpa || (!isCjk && text.length > 0);
+    const preferIpaFont = bracketedIpa || EXPLICIT_IPA_GLYPH_RE.test(text);
+    return {
+      syl,
+      text,
+      bracketedIpa,
+      spacedWord,
+      preferIpaFont,
+      trailingPunct: punctAfter.get(i) ?? '',
+      pauseAfterMs,
+    };
+  });
+}
+
+/**
+ * Decorate one sentence segment into drawable items, grouping contiguous bracketed-IPA units
+ * inside a single `[...]` pair instead of bracketing every space-separated word individually.
+ */
+export function buildSentenceSegmentItems(units: readonly SpeechSentenceUnit[]): SpeechSentenceDrawItem[] {
+  const items: SpeechSentenceDrawItem[] = [];
+  let inBracketGroup = false;
+  let prevWasSpaced = false;
+  let prevWasHalfwidthPunct = false;
+
+  for (let i = 0; i < units.length; i++) {
+    const unit = units[i];
+    const next = units[i + 1];
+
+    if (unit.bracketedIpa && !inBracketGroup) {
+      const prev = items[items.length - 1];
+      const afterFullwidthPunct = prev?.kind === 'punct' && prev.fullWidth;
+      items.push({ kind: 'bracket', text: '[', spaceBefore: items.length > 0 && !afterFullwidthPunct });
+      inBracketGroup = true;
+      items.push({ kind: 'syl', unit, spaceBefore: false });
+    } else {
+      const prev = items[items.length - 1];
+      const afterFullwidthPunct = prev?.kind === 'punct' && prev.fullWidth;
+      const needsSpace = items.length > 0 && !afterFullwidthPunct && (
+        prevWasHalfwidthPunct
+        || unit.spacedWord
+        || prevWasSpaced
+      );
+      items.push({ kind: 'syl', unit, spaceBefore: needsSpace });
+    }
+
+    const closesBracketHere = inBracketGroup && (!next || !next.bracketedIpa);
+    if (closesBracketHere) {
+      items.push({ kind: 'bracket', text: ']', spaceBefore: false });
+      inBracketGroup = false;
+    }
+
+    if (unit.trailingPunct) {
+      const fullWidth = FULLWIDTH_PUNCT_RE.test(unit.trailingPunct);
+      items.push({ kind: 'punct', text: unit.trailingPunct, fullWidth });
+      prevWasSpaced = false;
+      prevWasHalfwidthPunct = !fullWidth;
+    } else {
+      prevWasSpaced = unit.spacedWord || closesBracketHere;
+      prevWasHalfwidthPunct = false;
+    }
+  }
+
+  return items;
+}
+
+/** Estimate display width in pixels for a sentence segment when a Canvas measure callback is not provided. */
+function defaultSentenceMeasure(fontPx: number): SpeechSentenceMeasure {
+  const estimateText = (text: string) => {
+    let w = 0;
+    for (const ch of text) {
+      w += CJK_SCRIPT_RE.test(ch) || FULLWIDTH_PUNCT_RE.test(ch) ? fontPx * 1.0 : fontPx * 0.58;
+    }
+    return w;
+  };
+  return {
+    measureUnit: unit => estimateText(unit.text),
+    measureBracket: () => fontPx * 0.36,
+    measurePunct: (punct, fullWidth) => (fullWidth ? fontPx * 0.92 * [...punct].length : fontPx * 0.36 * [...punct].length),
+    wordGapPx: Math.round(fontPx * 0.34),
+    cjkGapPx: Math.round(fontPx * 0.14),
+  };
+}
+
+export function measureSentenceSegmentWidth(
+  items: readonly SpeechSentenceDrawItem[],
+  measure: SpeechSentenceMeasure,
+): number {
+  let width = 0;
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    const prev = items[i - 1];
+    if (i > 0) {
+      if (item.kind === 'bracket') {
+        if (item.spaceBefore) width += measure.wordGapPx;
+      } else if (item.kind === 'syl') {
+        if (item.spaceBefore) {
+          width += measure.wordGapPx;
+        } else if (prev?.kind === 'syl') {
+          width += measure.cjkGapPx;
+        }
+      }
+    }
+    if (item.kind === 'bracket') width += measure.measureBracket(item.text);
+    else if (item.kind === 'punct') width += measure.measurePunct(item.text, item.fullWidth);
+    else width += measure.measureUnit(item.unit);
+  }
+  return width;
+}
+
+/**
+ * Automatically split bottom-sentence units into balanced single-line segments based on rendered width,
+ * preferring punctuation and acoustic pause boundaries while avoiding orphan trailing words.
+ */
+export function segmentSpeechSentenceUnits(
+  units: readonly SpeechSentenceUnit[],
+  maxLineWidth: number,
+  measure: SpeechSentenceMeasure = defaultSentenceMeasure(31),
+): SpeechSentenceUnit[][] {
+  const n = units.length;
+  if (n === 0) return [];
+  const safeMaxW = Math.max(160, maxLineWidth);
+  const fullItems = buildSentenceSegmentItems(units);
+  if (measureSentenceSegmentWidth(fullItems, measure) <= safeMaxW) {
+    return [units.slice()];
+  }
+
+  const targetW = safeMaxW * 0.84;
+  const dp = new Float64Array(n + 1);
+  const nextBreak = new Int32Array(n + 1);
+  dp.fill(Number.POSITIVE_INFINITY);
+  dp[n] = 0;
+
+  for (let i = n - 1; i >= 0; i--) {
+    let bestCost = Number.POSITIVE_INFINITY;
+    let bestEnd = i + 1;
+
+    for (let j = i; j < n; j++) {
+      const slice = units.slice(i, j + 1);
+      const segW = measureSentenceSegmentWidth(buildSentenceSegmentItems(slice), measure);
+      if (j > i && segW > safeMaxW) break;
+
+      const isLast = j === n - 1;
+      const ratio = segW / safeMaxW;
+      let cost = 1.6; // Base cost per segment to prevent unnecessary splitting
+
+      if (!isLast) {
+        const shortfall = Math.max(0, (targetW - segW) / safeMaxW);
+        cost += shortfall * shortfall * 9.5;
+        if (ratio < 0.34) cost += 3.8;
+      } else if (n >= 4 && ratio < 0.24) {
+        // Gently discourage tiny orphan trailing segments when earlier lines can share a word
+        cost += 2.2;
+      }
+
+      if (!isLast) {
+        const endUnit = units[j];
+        let boundaryBonus = 0;
+        if (STRONG_BREAK_PUNCT_RE.test(endUnit.trailingPunct)) boundaryBonus += 3.8;
+        else if (CLAUSE_BREAK_PUNCT_RE.test(endUnit.trailingPunct)) boundaryBonus += 2.6;
+        if (endUnit.pauseAfterMs >= 260) boundaryBonus += 1.6;
+        cost -= Math.min(4.6, boundaryBonus);
+      }
+
+      const total = cost + dp[j + 1];
+      if (total < bestCost) {
+        bestCost = total;
+        bestEnd = j + 1;
+      }
+    }
+
+    dp[i] = bestCost;
+    nextBreak[i] = bestEnd;
+  }
+
+  const segments: SpeechSentenceUnit[][] = [];
+  let idx = 0;
+  while (idx < n) {
+    const end = Math.max(idx + 1, nextBreak[idx]);
+    segments.push(units.slice(idx, end));
+    idx = end;
+  }
+  return segments;
+}
+
+/** Format one segment as plain text (useful for inspection and unit tests). */
+export function formatSentenceSegmentText(units: readonly SpeechSentenceUnit[]): string {
+  const items = buildSentenceSegmentItems(units);
+  let out = '';
+  for (let i = 0; i < items.length; i++) {
+    const item = items[i];
+    if (i > 0 && ((item.kind === 'bracket' && item.spaceBefore) || (item.kind === 'syl' && item.spaceBefore))) {
+      out += ' ';
+    }
+    if (item.kind === 'syl') out += item.unit.text;
+    else out += item.text;
   }
   return out;
 }
@@ -709,82 +988,116 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
     ctx.restore();
   }
 
-  /* ---- 4. Sentence Reading Progress Line (auto-windowed for long sentences) ---- */
-  const allTokens = buildSentenceTokens(phrase, syls);
-  const maxVisibleSyls = 16;
-  let visibleTokens = allTokens;
-  let clippedLeft = false;
-  let clippedRight = false;
-
-  if (syls.length > maxVisibleSyls) {
-    const focusIdx = focusSyl ? Math.max(0, syls.findIndex(s => s.id === focusSyl!.id)) : 0;
-    const winStart = clamp(focusIdx - Math.floor(maxVisibleSyls / 2), 0, Math.max(0, syls.length - maxVisibleSyls));
-    const winEnd = Math.min(syls.length - 1, winStart + maxVisibleSyls - 1);
-    const keepIds = new Set(syls.slice(winStart, winEnd + 1).map(s => s.id));
-    clippedLeft = winStart > 0;
-    clippedRight = winEnd < syls.length - 1;
-    visibleTokens = [];
-    for (let i = 0; i < allTokens.length; i++) {
-      const tk = allTokens[i];
-      if (tk.type === 'syl') {
-        if (keepIds.has(tk.syl.id)) visibleTokens.push(tk);
-      } else {
-        const prev = allTokens[i - 1];
-        const next = allTokens[i + 1];
-        if (prev?.type === 'syl' && keepIds.has(prev.syl.id) && next?.type === 'syl' && keepIds.has(next.syl.id)) {
-          visibleTokens.push(tk);
-        }
-      }
-    }
-  }
+  /* ---- 4. Sentence Reading Progress Line (length-based auto-segmentation + grouped IPA brackets) ---- */
+  const allUnits = buildSpeechSentenceUnits(phrase, syls);
+  const hasSpacedWords = allUnits.some(u => u.spacedWord);
+  const sentFontPx = hasSpacedWords
+    ? Math.round(clamp(cw * 0.036, 26, 32))
+    : Math.round(clamp(cw * 0.044, 30, 38));
 
   ctx.save();
-  const isLatinSentence = syls.some(s => /^[A-Za-z'’-]{2,}$/.test(s.text.trim()));
-  const baseStep = Math.min(54, (cw - (clippedLeft ? 30 : 0) - (clippedRight ? 30 : 0)) / Math.max(1, visibleTokens.length));
-  const sentFontPx = isLatinSentence ? Math.round(clamp(baseStep * 0.56, 20, 32)) : Math.round(clamp(baseStep * 0.72, 24, 38));
-  ctx.font = `700 ${sentFontPx}px ${SERIF}`;
+  const fontForUnit = (unit: SpeechSentenceUnit, active = false) => {
+    const px = active ? Math.round(sentFontPx * 1.12) : sentFontPx;
+    const weight = active ? 800 : (unit.preferIpaFont ? 600 : 700);
+    return `${weight} ${px}px ${unit.preferIpaFont ? IPA_FONT : SERIF}`;
+  };
+  const bracketFont = `600 ${sentFontPx}px ${IPA_FONT}`;
+  const punctFont = `700 ${sentFontPx}px ${hasSpacedWords ? IPA_FONT : SERIF}`;
 
-  const measured = visibleTokens.map(tk => {
-    const wTk = tk.type === 'punct'
-      ? Math.max(20, ctx.measureText(tk.text).width + 6)
-      : Math.max(sentFontPx * 1.12, ctx.measureText(tk.text).width + (isLatinSentence ? 16 : 12));
-    return { tk, w: wTk };
+  const widthCache = new Map<string, number>();
+  const measureCached = (fontCss: string, text: string): number => {
+    const key = `${fontCss}\0${text}`;
+    const hit = widthCache.get(key);
+    if (hit !== undefined) return hit;
+    ctx.font = fontCss;
+    const w = ctx.measureText(text).width;
+    widthCache.set(key, w);
+    return w;
+  };
+
+  const sentMeasure: SpeechSentenceMeasure = {
+    measureUnit: unit => Math.max(sentFontPx * 0.45, measureCached(fontForUnit(unit, false), unit.text) + (unit.spacedWord ? 2 : 0)),
+    measureBracket: br => Math.max(8, measureCached(bracketFont, br) + 2),
+    measurePunct: (punct, fullWidth) => Math.max(fullWidth ? sentFontPx * 0.72 : 8, measureCached(punctFont, punct) + (fullWidth ? 2 : 1)),
+    wordGapPx: Math.round(sentFontPx * 0.34),
+    cjkGapPx: Math.round(sentFontPx * 0.14),
+  };
+
+  const maxLineWidth = Math.max(240, cw - 56);
+  const segments = segmentSpeechSentenceUnits(allUnits, maxLineWidth, sentMeasure);
+  let activeSegIdx = 0;
+  if (focusSyl) {
+    const foundSeg = segments.findIndex(seg => seg.some(u => u.syl.id === focusSyl!.id));
+    if (foundSeg >= 0) activeSegIdx = foundSeg;
+  }
+  const activeUnits = segments[activeSegIdx] ?? allUnits;
+  const segItems = buildSentenceSegmentItems(activeUnits);
+  const clippedLeft = activeSegIdx > 0;
+  const clippedRight = activeSegIdx < segments.length - 1;
+
+  const measuredItems = segItems.map((item, idx) => {
+    const prev = segItems[idx - 1];
+    let gapBefore = 0;
+    if (idx > 0) {
+      if (item.kind === 'bracket') {
+        if (item.spaceBefore) gapBefore = sentMeasure.wordGapPx;
+      } else if (item.kind === 'syl') {
+        if (item.spaceBefore) gapBefore = sentMeasure.wordGapPx;
+        else if (prev?.kind === 'syl') gapBefore = sentMeasure.cjkGapPx;
+      }
+    }
+    const w = item.kind === 'bracket'
+      ? sentMeasure.measureBracket(item.text)
+      : item.kind === 'punct'
+        ? sentMeasure.measurePunct(item.text, item.fullWidth)
+        : sentMeasure.measureUnit(item.unit);
+    return { item, gapBefore, w };
   });
-  const totalTextW = measured.reduce((s, m) => s + m.w, 0);
-  const scaleX = totalTextW > cw - 24 ? (cw - 24) / totalTextW : 1;
+
+  const totalTextW = measuredItems.reduce((s, m) => s + m.gapBefore + m.w, 0);
+  const availW = Math.max(200, cw - (clippedLeft ? 28 : 12) - (clippedRight ? 28 : 12));
+  const scaleX = totalTextW > availW ? availW / totalTextW : 1;
   let tx = x0 + (cw - totalTextW * scaleX) / 2;
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   if (clippedLeft) {
+    ctx.font = `700 ${sentFontPx}px ${SERIF}`;
     ctx.fillStyle = 'rgba(244, 234, 216, 0.36)';
-    ctx.fillText('…', x0 + 10, sentY);
+    ctx.fillText('…', x0 + 12, sentY);
   }
   if (clippedRight) {
+    ctx.font = `700 ${sentFontPx}px ${SERIF}`;
     ctx.fillStyle = 'rgba(244, 234, 216, 0.36)';
-    ctx.fillText('…', x1 - 10, sentY);
+    ctx.fillText('…', x1 - 12, sentY);
   }
 
-  for (const { tk, w: rawW } of measured) {
+  for (const { item, gapBefore, w: rawW } of measuredItems) {
+    tx += gapBefore * scaleX;
     const slotW = rawW * scaleX;
     const cx = tx + slotW / 2;
-    if (tk.type === 'punct') {
-      ctx.font = `700 ${sentFontPx}px ${SERIF}`;
-      ctx.fillStyle = 'rgba(244, 234, 216, 0.42)';
-      ctx.fillText(tk.text, cx, sentY);
+    if (item.kind === 'bracket') {
+      ctx.font = bracketFont;
+      ctx.fillStyle = 'rgba(244, 234, 216, 0.62)';
+      ctx.fillText(item.text, cx, sentY, Math.max(10, slotW + 2));
+    } else if (item.kind === 'punct') {
+      ctx.font = punctFont;
+      ctx.fillStyle = 'rgba(244, 234, 216, 0.48)';
+      ctx.fillText(item.text, cx, sentY, Math.max(10, slotW + 2));
     } else {
-      const s = tk.syl;
+      const s = item.unit.syl;
       const isAct = Boolean(activeSyl && activeSyl.id === s.id);
       const isPast = s.end_smp <= localSmp;
       if (isAct) {
-        ctx.font = `900 ${Math.round(sentFontPx * 1.18)}px ${SERIF}`;
+        ctx.font = fontForUnit(item.unit, true);
         ctx.fillStyle = FIGURA_COLORS.accent;
-        ctx.fillText(tk.text, cx, sentY - 2, Math.max(24, slotW + 8));
-        ctx.fillRect(cx - Math.min(20, slotW * 0.4), sentY + sentFontPx * 0.66, Math.min(40, slotW * 0.8), 3);
+        ctx.fillText(item.unit.text, cx, sentY - 2, Math.max(20, slotW * 1.16));
+        const barLen = Math.min(Math.max(18, slotW * 0.88), Math.max(44, slotW));
+        ctx.fillRect(cx - barLen / 2, sentY + sentFontPx * 0.66, barLen, 3);
       } else {
-        ctx.font = `700 ${sentFontPx}px ${SERIF}`;
+        ctx.font = fontForUnit(item.unit, false);
         ctx.fillStyle = isPast ? 'rgba(244, 234, 216, 0.90)' : 'rgba(244, 234, 216, 0.36)';
-        ctx.fillText(tk.text, cx, sentY, Math.max(22, slotW + 4));
+        ctx.fillText(item.unit.text, cx, sentY, Math.max(18, slotW + 2));
       }
     }
     tx += slotW;

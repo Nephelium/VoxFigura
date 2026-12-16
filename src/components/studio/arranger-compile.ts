@@ -16,7 +16,7 @@ import {
   type LyricRow,
 } from './arranger-edit';
 import { resolveRowLexiconContext } from './arranger-dictionaries';
-import { resolveArrangerSegmentTiming } from './arranger-prosody';
+import { countPreBeatOnsetSegments, resolveArrangerSegmentTiming } from './arranger-prosody';
 import { resolveUserPhoneTimingInput, type ResolvedUserPhoneTiming } from './arranger-phone-timing';
 import { isConsonantFloorActive, type ConsonantFloorConfig } from '@/data/consonant-timing';
 import { speechStopTiming } from '@/data/speech-timing';
@@ -189,16 +189,15 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
         note_beats: (nextSmp - firstNote.startSmp) / samplesPerBeat,
         dynamic_level: -2,
         lead_policy: 'onset_on_beat' as const,
+        lead_onset_count: 0,
         lead_ms: 0,
         bias_ms: 0,
         lambda_per_s: dampingRate,
       };
     }
     const poses = buildSegmentsForSyllable(id, phones, 0, Math.max(msToSamples(80), nextSmp - firstNote.startSmp), speaker, lex?.poseSetId);
-    const anticipates = !breath && leadEnabled && poses.some(phone => {
-      const traits = phoneTraits(phone.ipa);
-      return phone.role === 'onset' && (traits.stop || traits.affricate || (traits.fricative && !traits.sonorant));
-    });
+    const preBeatCount = countPreBeatOnsetSegments(poses, leadEnabled, breath);
+    const anticipates = preBeatCount > 0;
     const needsLegacyRatioFallback = Boolean(
       !breath
       && row.phoneBoundaries?.ipa === row.ipa
@@ -213,6 +212,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
           bpm,
           breath,
           anticipates,
+          preBeatCount,
           leadMs,
           predictedPhoneMs: row.predictedPhoneMs,
           rowIpa: row.ipa,
@@ -236,6 +236,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       bpm,
       breath,
       anticipates,
+      preBeatCount,
       leadMs,
       userRatios: userTiming.segmentRatios,
       userDurationsMs: userTiming.durationsMs,
@@ -251,6 +252,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       note_beats: (nextSmp - firstNote.startSmp) / samplesPerBeat,
       dynamic_level: breath ? -2 : firstNote.dynamic,
       lead_policy: anticipates ? 'nucleus_on_beat' as const : 'onset_on_beat' as const,
+      lead_onset_count: preBeatCount,
       lead_ms: resolvedTiming.lead_ms,
       bias_ms: anticipates ? Math.min(0, biasMs) : 0,
       lambda_per_s: dampingRate,
@@ -273,7 +275,8 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     for (const row of result.value.syllables) {
       scheduledRows.push({
         ...row, start_smp: row.start_smp + offset, end_smp: row.end_smp + offset,
-        beat_smp: row.beat_smp + offset, nucleus_start_smp: row.nucleus_start_smp + offset,
+        beat_smp: row.beat_smp + offset, beat_anchor_smp: row.beat_anchor_smp + offset,
+        nucleus_start_smp: row.nucleus_start_smp + offset,
         segments: row.segments.map(segment => ({
           ...segment, start_smp: segment.start_smp + offset, end_smp: segment.end_smp + offset,
         })),
@@ -336,8 +339,8 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     const edit = activeRows[index];
     const userTiming = userTimingByRow[index];
     const floorActive = isConsonantFloorActive(options.consonantFloor);
-    const nucIdx = Math.max(0, segments.findIndex((phone) => phone.role === 'nucleus'));
-    const isPreempted = sylInputs[index].lead_policy === 'nucleus_on_beat' && nucIdx > 0;
+    const splitIdx = scheduled.pre_beat_count;
+    const isPreempted = splitIdx > 0;
     const syncSegmentStopTiming = (phone: SegmentAnchor) => {
       if (breath) return;
       const traits = phoneTraits(phone.ipa);
@@ -350,16 +353,16 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       }
     };
     // Scale saved proportions to this occurrence; local boundary edits take priority.
-    // When consonant preemption is active, onset segments are already placed before the beat by `schedule()`
-    // using the user-adjusted onset duration — only redistribute post-onset (nucleus..coda) proportions
-    // so nucleus-on-beat alignment is preserved verbatim.
+    // When consonant preemption is active, the leading voiceless prefix `segments[0..splitIdx)` is already
+    // placed before the beat by `schedule()` using the user-adjusted duration — redistribute the in-beat
+    // tail `segments[splitIdx..)` (in-beat voiced onset/medial + nucleus + coda) so beat alignment is preserved verbatim.
     if (isPreempted) {
       const weights = userTiming.durationsMs ?? userTiming.segmentRatios;
-      const shouldApplyTail = Boolean(weights && (userTiming.hasLocalEdit || !floorActive) && segments.length - nucIdx >= 2);
+      const shouldApplyTail = Boolean(weights && (userTiming.hasLocalEdit || !floorActive) && segments.length - splitIdx >= 2);
       if (shouldApplyTail && weights) {
-        const tailWeights = weights.slice(nucIdx);
+        const tailWeights = weights.slice(splitIdx);
         const tailSum = tailWeights.reduce((a, b) => a + b, 0);
-        const tailStart = segments[nucIdx].start_smp;
+        const tailStart = segments[splitIdx].start_smp;
         const tailEnd = scheduled.end_smp;
         const tailSpan = tailEnd - tailStart;
         if (tailSum > 0 && tailSpan > 0) {
@@ -370,7 +373,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
             tailBounds.push(Math.round(tailStart + (acc / tailSum) * tailSpan));
           }
           tailBounds.push(tailEnd);
-          const tailSegs = segments.slice(nucIdx);
+          const tailSegs = segments.slice(splitIdx);
           if (tailSegs.every((phone, k) => tailBounds[k + 1] - tailBounds[k] >= minPhoneSmp(phone))) {
             tailSegs.forEach((phone, k) => {
               phone.start_smp = tailBounds[k];

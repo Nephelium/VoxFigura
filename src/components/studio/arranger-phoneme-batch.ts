@@ -290,7 +290,7 @@ function computeOnBeatOnsetSilenceMs(
   const firstKept = hint.segments[deletedCount];
   if (!firstKept) return 0;
   // Only preserve silence for the portion of the deleted onset occurring AFTER the note beat start.
-  // When consonant preemption is active on an obstruent, firstKept.start_smp <= noteStartSmp -> 0 ms.
+  // When consonant preemption is active on a voiceless leading onset, firstKept.start_smp <= noteStartSmp -> 0 ms.
   const inNoteSmp = firstKept.start_smp - hint.noteStartSmp;
   if (inNoteSmp <= 0) return 0;
   return Math.max(0, Math.round(samplesToMs(inNoteSmp)));
