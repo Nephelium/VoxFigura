@@ -21,6 +21,7 @@ import {
   evaluateCameraPose,
   getStageLookSpec,
   readStageCinemaConfig,
+  type StageCinemaConfig,
 } from './stage-fx';
 import {
   computeClipTransitionState,
@@ -29,6 +30,7 @@ import {
 } from './stage-transitions';
 import { drawFiguraOverview, drawFiguraPianoRoll, drawFiguraTitle, figuraKeyColumnWidth, figuraRollNotes, figuraTitleFor, FIGURA_2D_VIEWBOX, FIGURA_NOSE_X, type FiguraRollNote } from './stage-figura';
 import { drawFiguraSpeechStage, resolveFiguraStageMode } from './stage-figura-speech';
+import { resolveStageSpeechDisplay } from './stage-speech-label';
 
 const figuraNotesCache = new WeakMap<object, FiguraRollNote[]>();
 function cachedFiguraNotes(phrase: VcProject['clips'][string] | undefined): FiguraRollNote[] {
@@ -61,6 +63,8 @@ export interface SceneOptions {
   tractDraft?: { segmentId: string; params: number[] };
   laneOverrides?: Partial<Record<ActorId, Record<number, Transform>>>;
   videoFrame?: CanvasImageSource | null;
+  cinemaOverride?: StageCinemaConfig;
+  signal?: AbortSignal;
   onSubtitleBounds?: (bounds: StageCaptionBounds[]) => void;
   onTractBounds?: (bounds: StageCaptionBounds[]) => void;
 }
@@ -394,7 +398,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     v1Clips.length ? Promise.all(v1Clips.map(async clip => ({
       clip,
       art: await stageClipAnatomy(project, clip, clips, t,
-        tract!.tract_render_style ?? 'natural', options.tractDraft, clipId, options.monitor),
+        tract!.tract_render_style ?? 'natural', options.tractDraft, clipId, options.monitor, options.signal),
     }))) : [],
     v2Entries.length ? Promise.all(v2Entries.map(async entry => ({
       clip: entry.clip,
@@ -411,7 +415,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
   ctx.globalAlpha = 1;
   ctx.clearRect(0, 0, w, h);
 
-  const cinema = readStageCinemaConfig(project);
+  const cinema = options.cinemaOverride ?? readStageCinemaConfig(project);
   const lookSpec = getStageLookSpec(cinema.look);
   const beatGrid = readStageBeatGrid(project);
   const totalSec = Math.max(0.5, ...clips.map(c => c.endSmp)) / SAMPLE_RATE_HZ;
@@ -432,7 +436,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     ctx.translate(-w / 2, -h / 2);
   }
 
-  const hasAnyV0Clip = clips.some(c => c.track === 'v0');
+  const hasAnyV0Video = clips.some(c => c.track === 'v0' && Boolean(c.assetId));
   const bgTransform = bg?.keys?.transform?.[0];
   const bgOpacity = bgTransform?.opacity ?? 1;
   const bgScale = bgTransform?.scale ?? 1;
@@ -444,14 +448,21 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     ? 'none'
     : resolveFiguraStageMode(cinema, activeFiguraPhrase, Boolean(v0VideoUrl), activeFiguraNotes.length);
 
-  if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Clip)) {
+  if (!options.overlay && bg?.visible && (v0Active || !hasAnyV0Video || figuraMode !== 'none')) {
     drawStageLookBackdrop(ctx, w, h, cinema, v0VideoUrl ? 1 : bgOpacity, v0VideoUrl ? 1 : bgScale, tSec);
     if (cinema.look === 'figura' && !v0VideoUrl) {
       const fallbackClip = v1Clips[0]
         ?? playing('v3')[0]
         ?? clips.find(c => c.track === 'v1' || c.track === 'v3' || c.track === 'a1' || c.track === 'a2');
       const speechMeta = activeFiguraSource?.speechMeta ?? fallbackClip?.speechMeta;
-      const resolvedTitle = figuraTitleFor(project, cinema.lookTitle, speechMeta?.title || fallbackClip?.label || '');
+      const fallbackPhraseId = fallbackClip ? stagePhraseId(fallbackClip, clips, clipId) : undefined;
+      const fallbackPhrase = activeFiguraPhrase ?? (fallbackPhraseId ? project.clips[fallbackPhraseId] : undefined);
+      const speechDisplay = resolveStageSpeechDisplay(fallbackPhrase, activeFiguraSource ?? fallbackClip);
+      const resolvedTitle = figuraTitleFor(
+        project,
+        cinema.lookTitle,
+        speechDisplay.shortTitle || fallbackClip?.label || '',
+      );
       drawFiguraTitle(ctx, w, h, resolvedTitle, {
         seal: cinema.lookSeal || speechMeta?.seal || '',
         category: speechMeta?.category || '',
@@ -622,10 +633,6 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
     const untouchedStockColors = (rawTextHex === '#eef2ff' && rawHiHex === '#79aaff')
       || (rawTextHex === '#f8fafc' && rawHiHex === '#5eead4');
     const untouchedCaptionFx = !sub.keys?.caption_fx?.length;
-    const untouchedV3Transform = !overrides?.v3 && !sub.keys?.transform?.length && !sub.keys?.base_transform?.length;
-    // In speech poster mode, the center card + sentence progress strip already show live lyrics;
-    // suppress duplicate untouched stock V3 captions automatically (user-edited V3 still renders).
-    const suppressStockV3ForSpeech = figuraMode === 'speech' && untouchedCaptionFx && untouchedStockColors && untouchedV3Transform;
     const figuraAuto = cinema.look === 'figura' && !v0VideoUrl
       && (!captionFx.customColors || (untouchedCaptionFx && untouchedStockColors));
     const resolvedTextColor = autoLight || figuraAuto ? lookSpec.ink : (rawStyle?.text_color ?? '#eef2ff');
@@ -647,9 +654,7 @@ export async function drawScene(canvas: HTMLCanvasElement, project: VcProject, c
       ? (autoLight ? 'rgba(255,255,255,0.45)' : figuraAuto && untouchedCaptionFx ? 'rgba(6,10,22,0.48)' : 'rgba(4,8,16,0.75)')
       : undefined;
     const captionLanes = new Map<number, NleClip>();
-    if (!suppressStockV3ForSpeech) {
-      for (const clip of playing('v3')) captionLanes.set(clip.visualLane ?? 0, clip);
-    }
+    for (const clip of playing('v3')) captionLanes.set(clip.visualLane ?? 0, clip);
     const v3 = [...captionLanes].sort(([a], [b]) => a - b);
     v3.forEach(([lane, clip], index) => {
       const tokens = stageLyricTokens(project.clips[stagePhraseId(clip, clips, clipId)!], sourceTime(clip, t), style?.reveal_mode, {

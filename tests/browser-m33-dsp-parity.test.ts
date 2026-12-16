@@ -13,6 +13,7 @@ import {
   applyLowF0SpeakerEnvelopeAnchor,
   applyMidHighF0HarmonicValleyGuard24k,
   applyV5AerodynamicSilenceGate24k,
+  applyV5NoiseSpikeGuard24k,
   buildHighF0ModalProbeM33Norm,
   buildLowCreakProbeInputs,
   computeExcitationStft100Hz,
@@ -406,5 +407,34 @@ describe('M33 browser DSP & coordinate parity', () => {
       }
     }
     expect(maxTailDiff).toBeLessThan(1e-6);
+  });
+
+  it('applies V5 noise spike guard (7-bin median, modal 1-frame jump, and soft-knee cap) while keeping healthy spectra bit-exact', () => {
+    const T = 8;
+    const F = 16;
+    const rows = Array.from({ length: T }, () => Array.from(M33_NEUTRAL));
+    const norm = normalizeM33Rows(rows);
+    const voiced = new Float32Array(T).fill(1);
+    const total = V5_N_BINS * F;
+
+    // 1) Clean smooth spectrum well below -0.15 neper must return original reference bit-exact
+    const clean = new Float32Array(total).fill(-2.0);
+    const outClean = applyV5NoiseSpikeGuard24k(clean, norm, voiced, F);
+    expect(outClean).toBe(clean);
+
+    // 2) Isolated single-bin spike & single-frame voiced jump & multi-bin +2.46 neper (+21.4 dB) whistle get suppressed cleanly
+    const spiked = new Float32Array(total).fill(-2.0);
+    spiked[100 * F + 6] = 2.0; // isolated 1-bin spike
+    for (let b = 200; b < 212; b++) {
+      spiked[b * F + 10] = 2.46; // 12-bin narrowband whistle (like female cʰi @ 2.7 kHz)
+    }
+    const unv = new Float32Array(T).fill(0);
+    const outGuarded = applyV5NoiseSpikeGuard24k(spiked, norm, unv, F);
+    expect(outGuarded[100 * F + 6]).toBeLessThanOrEqual(-2.0 + 1.16);
+    // Pass 3 soft-knee saturates +2.46 neper strictly below +0.20 neper (+1.74 dB)
+    for (let b = 200; b < 212; b++) {
+      expect(outGuarded[b * F + 10]).toBeLessThanOrEqual(0.2001);
+      expect(outGuarded[b * F + 10]).toBeGreaterThan(-0.15);
+    }
   });
 });

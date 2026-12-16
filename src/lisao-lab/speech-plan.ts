@@ -876,14 +876,14 @@ export function buildCustomSpeechPlan(
             ? 'lateral_release'
             : 'release';
       if (traits.aspirated && stop.releaseEnd - stop.releaseStart <= MIN_PLACEHOLDER_RELEASE_SMP) {
-        pushSpan(stop.releaseStart, phone.end_smp, 'aspiration', phone.ipa.includes('ʱ'));
+        pushSpan(stop.releaseStart, phone.end_smp, 'aspiration', phone.ipa.includes('ʱ') || phone.voiced);
       } else {
         pushSpan(stop.releaseStart, stop.releaseEnd, releasePhase, phone.voiced);
         pushSpan(
           stop.releaseEnd,
           phone.end_smp,
           traits.aspirated ? 'aspiration' : 'release',
-          traits.aspirated ? phone.ipa.includes('ʱ') : phone.voiced,
+          traits.aspirated ? (phone.ipa.includes('ʱ') || phone.voiced) : phone.voiced,
         );
       }
     }

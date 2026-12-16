@@ -1202,7 +1202,7 @@ async function handleAnnouncementsCheck(req, res) {
 }
 
 export function createProxyServer(extension, { expectedOrigin, serveStatic, listenPort } = {}) {
-  return http.createServer(async (req, res) => {
+  const server = http.createServer(async (req, res) => {
     try {
       const url = new URL(req.url, 'http://localhost');
       const path = url.pathname;
@@ -1270,6 +1270,9 @@ export function createProxyServer(extension, { expectedOrigin, serveStatic, list
       else res.end();
     }
   });
+  server.keepAliveTimeout = 65_000;
+  server.headersTimeout = 70_000;
+  return server;
 }
 
 export function startProxy(extension, defaultPort = 3001) {

@@ -9,6 +9,7 @@ import { resolveCardTheme } from '../src/components/phonetic-card/card/card-them
 import {
   LiveVowelTrailTracker,
   evaluateDynamicCardState,
+  resolvePlaybackAudioBuffer,
 } from '../src/components/phonetic-card/card/playback-sources';
 import { DEFAULT_JD2_VOWEL_REFS } from '../src/components/phonetic-card/card/vowel-ref-data';
 import { isVowelOrApproximant } from '../src/data/ipa-segments';
@@ -217,5 +218,93 @@ describe('发音卡声学元音图', () => {
     const r4 = tracker.recordAndBuild({ sourceKey: key, time_s: 2.35, symbol: 'k', f1_hz: 400, f2_hz: 1500 });
     expect(r4).toHaveLength(1);
     expect(r4[0].symbol).toBe('j');
+  });
+
+  it('语音合成卡按需合成时保留当前工程 f0_pins 语调且不误传剥离语调的 phrase 副本', async () => {
+    const store = useWorkbenchStore();
+    const activeId = store.activeClipId.value;
+    const clip: Clip = {
+      id: activeId,
+      kind: 'phrase',
+      start_smp: 0,
+      end_smp: SAMPLE_RATE_HZ,
+      syllable_order: ['s1'],
+      syllables: {
+        s1: {
+          id: 's1',
+          text: '[the]',
+          ipa: ['ð', 'ə'],
+          nucleus_index: 1,
+          start_smp: 0,
+          end_smp: SAMPLE_RATE_HZ,
+          segments: [
+            { id: 'seg1', ipa: 'ð', start_smp: 0, end_smp: SAMPLE_RATE_HZ / 3, role: 'onset', elastic: false, voiced: true },
+            { id: 'seg2', ipa: 'ə', start_smp: SAMPLE_RATE_HZ / 3, end_smp: SAMPLE_RATE_HZ, role: 'nucleus', elastic: true, voiced: true },
+          ],
+          targets: [],
+          anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+          overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+        },
+      },
+    };
+    const prevSnapshot = panelSnapshots.synthesis.value;
+    const prevAudio = store.annotationAudioBuffer.value;
+    const fakeAudio = {
+      sampleRate: SAMPLE_RATE_HZ,
+      numberOfChannels: 1,
+      length: SAMPLE_RATE_HZ,
+      duration: 1,
+      getChannelData: () => new Float32Array(SAMPLE_RATE_HZ),
+    } as unknown as AudioBuffer;
+    const prevAudioBufferCtor = globalThis.AudioBuffer;
+    globalThis.AudioBuffer = class {
+      readonly sampleRate: number;
+      readonly numberOfChannels: number;
+      readonly length: number;
+      readonly duration: number;
+      private readonly channels: Float32Array[];
+      constructor(opts: { length: number; numberOfChannels: number; sampleRate: number }) {
+        this.length = opts.length;
+        this.numberOfChannels = opts.numberOfChannels;
+        this.sampleRate = opts.sampleRate;
+        this.duration = opts.length / opts.sampleRate;
+        this.channels = Array.from({ length: opts.numberOfChannels }, () => new Float32Array(opts.length));
+      }
+      getChannelData(ch: number) {
+        return this.channels[ch];
+      }
+    } as unknown as typeof AudioBuffer;
+    const synthSpy = vi.spyOn(store, 'synthesizeRange').mockResolvedValue(fakeAudio);
+    store.annotationAudioBuffer.value = null;
+    publishPanelSnapshot('synthesis', {
+      lyrics: '[the]',
+      standardLabel: '词典管理',
+      clip,
+      startSmp: 0,
+      audioBuffer: null,
+      tractFrames: [],
+    });
+    try {
+      const out = await resolvePlaybackAudioBuffer({
+        source: 'synthesis',
+        rangeStart_s: 0,
+        rangeDuration_s: 1,
+        store,
+      });
+      expect(out).not.toBeNull();
+      expect(synthSpy).toHaveBeenCalledTimes(1);
+      const callOpts = synthSpy.mock.calls[0]?.[0];
+      expect(callOpts).toBeDefined();
+      expect(callOpts?.annotation).toBe(true);
+      expect(callOpts?.clipId).toBe(activeId);
+      // Active clip without detached annotation_controls must NOT pass `phrase` so workbench uses live project.f0_pins
+      expect(callOpts?.phrase).toBeUndefined();
+      expect(callOpts?.returnControlTrack).toBe(true);
+    } finally {
+      synthSpy.mockRestore();
+      globalThis.AudioBuffer = prevAudioBufferCtor;
+      store.annotationAudioBuffer.value = prevAudio;
+      publishPanelSnapshot('synthesis', prevSnapshot);
+    }
   });
 });

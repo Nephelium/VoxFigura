@@ -5,7 +5,7 @@ import {
   matchExtIpaPauseAt,
   stripMandarinParenAnnotations,
 } from '@vocalcut/g2p';
-import { msToSamples, type Clip } from '@vocalcut/core';
+import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
 
 export type SentenceLanguage = 'zh' | 'en' | 'ja' | 'zh_en' | 'rule';
 
@@ -18,6 +18,13 @@ export interface SentenceChunk {
 export interface SentenceSynthesisWindow {
   startSmp: number;
   endSmp: number;
+}
+
+export interface SynthesisWindowSlice {
+  startSmp: number;
+  endSmp: number;
+  coreStartSmp: number;
+  coreEndSmp: number;
 }
 
 const FRAME_50HZ_SMP = 960; // 20 ms @ 48 kHz
@@ -310,4 +317,129 @@ export function partitionClipSentenceWindows(
   }
   windows.push({ startSmp: winStart, endSmp: end });
   return windows;
+}
+
+const DEFAULT_MAX_WINDOW_SMP = MAX_SEQUENCE_SECONDS * SAMPLE_RATE_HZ;
+const SUBWINDOW_OVERLAP_SMP = msToSamples(120); // 5760 smp = 24 frames @ 200 Hz = 6 frames @ 50 Hz
+const SILENCE_CUT_MIN_GAP_SMP = msToSamples(95);
+
+function subdivideSpanToMaxWindow(
+  clip: Pick<Clip, 'start_smp' | 'end_smp' | 'syllable_order' | 'syllables'>,
+  spanStart: number,
+  spanEnd: number,
+  maxWindowSmp: number,
+): SynthesisWindowSlice[] {
+  if (spanEnd <= spanStart) return [];
+  if (spanEnd - spanStart <= maxWindowSmp) {
+    return [{ startSmp: spanStart, endSmp: spanEnd, coreStartSmp: spanStart, coreEndSmp: spanEnd }];
+  }
+
+  const syllables = clip.syllable_order
+    .map((id) => clip.syllables[id])
+    .filter((s): s is NonNullable<typeof s> => Boolean(s && s.end_smp > spanStart && s.start_smp < spanEnd))
+    .sort((a, b) => a.start_smp - b.start_smp);
+
+  const out: SynthesisWindowSlice[] = [];
+  let coreStart = spanStart;
+  let prevWasCleanGap = true;
+
+  while (coreStart < spanEnd) {
+    const startSmp =
+      coreStart === spanStart || prevWasCleanGap
+        ? coreStart
+        : Math.max(spanStart, coreStart - SUBWINDOW_OVERLAP_SMP);
+    const remaining = spanEnd - startSmp;
+    if (remaining <= maxWindowSmp) {
+      out.push({ startSmp, endSmp: spanEnd, coreStartSmp: coreStart, coreEndSmp: spanEnd });
+      break;
+    }
+
+    const latestClean = startSmp + maxWindowSmp;
+    const latestOverlap = startSmp + maxWindowSmp - SUBWINDOW_OVERLAP_SMP;
+    const lookback = Math.min(12 * SAMPLE_RATE_HZ, Math.max(2 * SAMPLE_RATE_HZ, Math.floor(maxWindowSmp * 0.25)));
+    const earliest = Math.max(coreStart + SAMPLE_RATE_HZ, latestOverlap - lookback);
+
+    // 1. Prefer cutting cleanly inside an inter-syllable silence gap (>= 95 ms): zero overlap needed.
+    let cutSmp: number | null = null;
+    let cleanGapCut = false;
+    for (let i = syllables.length - 2; i >= 0; i--) {
+      const gapLo = syllables[i].end_smp;
+      const gapHi = syllables[i + 1].start_smp;
+      if (gapLo > latestClean) continue;
+      if (gapHi < earliest) break;
+      if (gapHi - gapLo < SILENCE_CUT_MIN_GAP_SMP) continue;
+      const lo = Math.max(earliest, gapLo + FRAME_50HZ_SMP);
+      const hi = Math.min(latestClean, gapHi - FRAME_50HZ_SMP);
+      if (hi >= lo) {
+        const mid = Math.round((lo + hi) / 2);
+        const snapped = Math.round(mid / FRAME_50HZ_SMP) * FRAME_50HZ_SMP;
+        cutSmp = snapped >= lo && snapped <= hi ? snapped : hi;
+        cleanGapCut = true;
+        break;
+      }
+    }
+
+    // 2. Otherwise prefer a syllable boundary inside the lookback window with 120 ms overlap crossfade.
+    if (cutSmp === null) {
+      for (let i = syllables.length - 1; i >= 0; i--) {
+        const b = syllables[i].end_smp;
+        if (b > latestOverlap) continue;
+        if (b < earliest) break;
+        const snapped = Math.floor(b / FRAME_50HZ_SMP) * FRAME_50HZ_SMP;
+        if (snapped > coreStart && snapped <= latestOverlap) {
+          cutSmp = snapped;
+          break;
+        }
+      }
+    }
+
+    // 3. Last resort (e.g. a single > 60 s sustained syllable): cut at latest safe 50 Hz frame with overlap.
+    if (cutSmp === null) {
+      cutSmp = Math.floor(latestOverlap / FRAME_50HZ_SMP) * FRAME_50HZ_SMP;
+      if (cutSmp <= coreStart) {
+        cutSmp = Math.min(spanEnd, coreStart + Math.max(FRAME_50HZ_SMP, maxWindowSmp - SUBWINDOW_OVERLAP_SMP));
+      }
+    }
+
+    const coreEndSmp = Math.min(spanEnd, Math.max(coreStart + 1, cutSmp));
+    const endSmp = cleanGapCut
+      ? coreEndSmp
+      : Math.min(spanEnd, Math.min(startSmp + maxWindowSmp, coreEndSmp + SUBWINDOW_OVERLAP_SMP));
+    out.push({ startSmp, endSmp, coreStartSmp: coreStart, coreEndSmp });
+    coreStart = coreEndSmp;
+    prevWasCleanGap = cleanGapCut;
+  }
+
+  return out;
+}
+
+/**
+ * Partition any `[fromSmp, toSmp)` clip range into synthesis windows that each stay strictly
+ * within `maxWindowSmp` (default 60 s = 12,000 frames @ 200 Hz), allowing arbitrarily long clips
+ * (60 s, 300 s, 600 s+) to be synthesized and stitched seamlessly without hitting engine body caps.
+ */
+export function partitionClipSynthesisWindows(
+  clip: Pick<Clip, 'start_smp' | 'end_smp' | 'syllable_order' | 'syllables'>,
+  fromSmp?: number,
+  toSmp?: number,
+  options?: { splitSentences?: boolean; maxWindowSmp?: number },
+): SynthesisWindowSlice[] {
+  const start = Math.max(clip.start_smp, fromSmp ?? clip.start_smp);
+  const end = Math.min(clip.end_smp, toSmp ?? clip.end_smp);
+  if (end <= start) return [];
+
+  const maxWindowSmp = Math.max(
+    4 * SAMPLE_RATE_HZ,
+    Math.min(DEFAULT_MAX_WINDOW_SMP, Math.floor((options?.maxWindowSmp ?? DEFAULT_MAX_WINDOW_SMP) / FRAME_50HZ_SMP) * FRAME_50HZ_SMP),
+  );
+
+  const coarse = options?.splitSentences === false
+    ? [{ startSmp: start, endSmp: end }]
+    : partitionClipSentenceWindows(clip, start, end);
+
+  const out: SynthesisWindowSlice[] = [];
+  for (const w of coarse) {
+    out.push(...subdivideSpanToMaxWindow(clip, w.startSmp, w.endSmp, maxWindowSmp));
+  }
+  return out;
 }

@@ -1,6 +1,7 @@
 import { SAMPLE_RATE_HZ, type VcProject } from '@vocalcut/core';
 import type { NleClip } from './nle-timeline';
 import { drawScene, MOVIE_HEIGHT, MOVIE_WIDTH, prepareScene, visualLimit } from './stage-scene';
+import { clearExportStageAnatomyCache, prefetchStageExportPoses } from './stage-tract-renderer';
 import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
 import { encodeWavFromAudioBuffer } from '@/components/modals/download';
 import { measureAudioBufferPeak } from '@/data/voice-renderer';
@@ -108,16 +109,35 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
   if (typeof encoderLabel === 'string') onEncoder(encoderLabel);
   const base = publicAssetUrl('/api/studio/movie/' + encodeURIComponent(id));
   const BATCH_SIZE = 12;
+  const PREFETCH_FRAMES = 48;
   let pendingUpload: Promise<number> | null = null;
   try {
-    // Double-buffered pipeline: overlap rendering batch N+1 while batch N uploads & encodes in FFmpeg.
+    // Double-buffered pipeline: prefetch VTL contours in 48-frame batches and overlap
+    // rendering batch N+1 while batch N uploads & encodes in FFmpeg.
     for (let first = 0; first < frames; first += BATCH_SIZE) {
+      if (first % PREFETCH_FRAMES === 0) {
+        const prefetchCount = Math.min(PREFETCH_FRAMES, frames - first);
+        const prefetchSamples: number[] = [];
+        for (let idx = 0; idx < prefetchCount; idx++) {
+          prefetchSamples.push(rangeStart + Math.round((first + idx) * SAMPLE_RATE_HZ / fps));
+        }
+        await prefetchStageExportPoses(project, clipId, clips, prefetchSamples, { signal });
+      }
       const batch: Blob[] = [];
       const count = Math.min(BATCH_SIZE, frames - first);
       for (let offset = 0; offset < count; offset++) {
         signal.throwIfAborted();
         const frameIdx = first + offset;
-        await drawScene(canvas, project, clipId, clips, rangeStart + Math.round(frameIdx * SAMPLE_RATE_HZ / fps));
+        await drawScene(
+          canvas,
+          project,
+          clipId,
+          clips,
+          rangeStart + Math.round(frameIdx * SAMPLE_RATE_HZ / fps),
+          undefined,
+          () => !signal.aborted,
+          { signal },
+        );
         batch.push(await jpeg(canvas));
       }
       const payload = new Blob(batch);
@@ -127,7 +147,7 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
         progress(.96 * acked / frames);
       }
       const expected = first + count;
-      pendingUpload = retryUpload(
+      const nextUpload = retryUpload(
         base + '/frames?first=' + first + '&count=' + count + '&sha256=' + digest,
         signal,
         payload,
@@ -138,6 +158,9 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
           return ack.next as number;
         },
       );
+      // Prevent transient unhandled-rejection noise if batch N fails while batch N+1 renders.
+      nextUpload.catch(() => {});
+      pendingUpload = nextUpload;
     }
     if (pendingUpload) {
       const acked = await pendingUpload;
@@ -153,6 +176,7 @@ export async function renderStageMp4(project:VcProject, clipId:string, clips:Nle
     return result;
   } finally {
     if (pendingUpload) pendingUpload.catch(() => {});
+    clearExportStageAnatomyCache();
     void fetch(base,{method:'DELETE'}).catch(()=>{});
   }
 }

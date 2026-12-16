@@ -424,7 +424,7 @@ export function buildArrangerDictionaryOptions(): SelectOption<string>[] {
         value: scheme.dictId,
         label: scheme.name,
         group: '古汉语拟音（上古至近代）',
-        keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')}`,
+        keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
       })),
     ...SINITIC_DIALECT_SCHEMES
       .filter((scheme) => !scheme.catalogOnly && !isDictionarySuperseded(scheme.dictId) && !pinnedValues.has(scheme.dictId))

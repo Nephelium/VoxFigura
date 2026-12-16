@@ -72,8 +72,16 @@ function inputRows(payload: Record<string, unknown>): Controls {
   }
   const count = f0.length;
   const maxCount = 60 * stepHz;
-  if (count < 1 || count > maxCount || pressure.length !== count || tract.length !== count || glottis.length !== count) {
-    throw new Error('单次 Tract2Vox-Lite 合成需提供等长控制轨，时长上限为 60 秒。');
+  if (count < 1) {
+    throw new Error('Tract2Vox-Lite 控制轨为空（0 帧），请先编译有效文本或选择非空音段。');
+  }
+  if (count > maxCount) {
+    throw new Error(
+      `单次 Tract2Vox-Lite 合成超过 60 秒单窗上限（当前 ${count} 帧 @ ${stepHz} Hz，约 ${(count / stepHz).toFixed(1)} 秒；上限 ${maxCount} 帧）。请由工作台自动分段合成或在时间轴框选较短片段。`,
+    );
+  }
+  if (pressure.length !== count || tract.length !== count || glottis.length !== count) {
+    throw new Error(`Tract2Vox-Lite 控制轨长度不一致（f0=${count}, pressure=${pressure.length}, tract=${tract.length}, glottis=${glottis.length}）。`);
   }
   const stepSamples = SAMPLE_RATE_HZ / stepHz;
   const sampleCount = payload.sample_count ?? count * stepSamples;

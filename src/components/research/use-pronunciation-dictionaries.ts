@@ -244,7 +244,7 @@ export function usePronunciationDictionaries() {
       name: scheme.name,
       kind: 'historical',
       builtin: { kind: 'historical', schemeId: scheme.id },
-      keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.description}`,
+      keywords: `${scheme.shortLabel} ${scheme.defaultAliases.join(' ')} ${scheme.storageKind === 'qieyun' ? '切韵音系 广韵 ' : ''}${scheme.description}`,
     })),
   );
   const siniticSourcesAll = computed<DictionarySource[]>(() =>

@@ -32,6 +32,9 @@ class W02Transfer:
         self.keys = sorted(male.keys() & female.keys())
         self.male = np.array([[male[k][n] for n in engine.names] for k in self.keys])
         self.female = np.array([[female[k][n] for n in engine.names] for k in self.keys])
+        # Exclude uncalibrated `-raw` vowel variants from nearest-neighbor search so consonants
+        # (e.g. palatal/dental stops) are never mis-anchored to `a-raw` or `e-raw`.
+        self._nn_indices = [idx for idx, k in enumerate(self.keys) if not k.endswith('-raw')] or list(range(len(self.keys)))
 
     def native(self, symbol):
         key = VOWELS.get(symbol, symbol)
@@ -55,8 +58,9 @@ class W02Transfer:
         if isinstance(source_preset, str) and source_preset in self.keys:
             i = self.keys.index(source_preset)
             return self.engine.validated(self.female[i]+(values-self.male[i])).tolist()
-        distances = (self.male-values)/(self.engine.maximum-self.engine.minimum)
-        i = int(np.argmin(np.linalg.norm(distances, axis=1)))
+        cand_male = self.male[self._nn_indices]
+        distances = (cand_male-values)/(self.engine.maximum-self.engine.minimum)
+        i = self._nn_indices[int(np.argmin(np.linalg.norm(distances, axis=1)))]
         return self.engine.validated(self.female[i]+(values-self.male[i])).tolist()
 
 

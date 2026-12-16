@@ -23,6 +23,7 @@ import {
 import { panelSnapshots } from '@/data/panel-snapshots';
 import { textPoseSource } from '@/data/ipa-pose-source';
 import { m27Session } from '@/components/research/m27-session';
+import { synthesizeClipBySentences } from '@/components/research/sentence-synthesis';
 import { stageLayer } from '@/components/studio/nle-timeline';
 import { trackFrameAt } from '@/components/research/annotation-edit';
 import {
@@ -1245,18 +1246,25 @@ export async function resolvePlaybackAudioBuffer(opts: {
 
   if (source === 'synthesis') {
     const syn = panelSnapshots.synthesis.value;
-    fullBuffer = syn ? syn.audioBuffer : store.annotationAudioBuffer.value;
+    fullBuffer = syn?.audioBuffer ?? store.annotationAudioBuffer.value;
     if (!fullBuffer) {
       const clip = syn?.clip ?? store.project.value.clips[store.activeClipId.value];
       if (clip && clip.syllable_order.length > 0) {
-        fullBuffer = await store.synthesizeRange({
-          annotation: true,
-          clipId: clip.id,
-          phrase: clip,
-          ipaPoseSource: textPoseSource.value,
-          cacheWaveform: false,
-          signal,
-        });
+        const isActiveClip = clip.id === store.activeClipId.value;
+        fullBuffer = await synthesizeClipBySentences(
+          store,
+          clip,
+          {
+            annotation: true,
+            clipId: clip.id,
+            phrase: isActiveClip && !clip.annotation_controls ? undefined : clip,
+            ipaPoseSource: textPoseSource.value,
+            cacheWaveform: false,
+            returnControlTrack: true,
+            signal,
+          },
+          () => !signal?.aborted,
+        );
       }
     }
     if (!fullBuffer) {

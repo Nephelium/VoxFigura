@@ -1,9 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import type { Clip, Syllable } from '@vocalcut/core';
+import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, type Clip, type Syllable } from '@vocalcut/core';
 import { extractMixedProsodyRuns, type MixedProsodyRowInput } from './prosody-model';
 import {
   classifySentenceLanguage,
   partitionClipSentenceWindows,
+  partitionClipSynthesisWindows,
   splitTextIntoSentences,
 } from './sentence-compiler';
 
@@ -148,5 +149,81 @@ describe('sentence-compiler sentence splitting & per-language classification', (
       },
     };
     expect(partitionClipSentenceWindows(tightClip)).toEqual([{ startSmp: 0, endSmp: 20000 }]);
+  });
+
+  it('auto-subdivides long (> 60 s, e.g. 180 s / 650 s) TextGrid, continuous, and single-syllable clips into <= 60 s windows', () => {
+    const maxSmp = MAX_SEQUENCE_SECONDS * SAMPLE_RATE_HZ;
+
+    // 1. 650 s clip with NO sentence prefixes (e.g. imported TextGrid) and periodic 200 ms pauses
+    const pausedSyllables: Record<string, Syllable> = {};
+    const pausedOrder: string[] = [];
+    let cur = 0;
+    for (let i = 0; i < 650; i++) {
+      const id = `syl_${i + 1}`;
+      pausedOrder.push(id);
+      pausedSyllables[id] = makeDummySyllable(id, cur, cur + Math.round(0.8 * SAMPLE_RATE_HZ));
+      cur += SAMPLE_RATE_HZ; // 200 ms pause after every 800 ms syllable
+    }
+    const clip650: Pick<Clip, 'start_smp' | 'end_smp' | 'syllable_order' | 'syllables'> = {
+      start_smp: 0,
+      end_smp: cur,
+      syllable_order: pausedOrder,
+      syllables: pausedSyllables,
+    };
+    const wins650 = partitionClipSynthesisWindows(clip650);
+    expect(wins650.length).toBeGreaterThanOrEqual(11);
+    expect(wins650[0].coreStartSmp).toBe(0);
+    expect(wins650.at(-1)!.coreEndSmp).toBe(cur);
+    for (let i = 0; i < wins650.length; i++) {
+      const w = wins650[i];
+      expect(w.endSmp - w.startSmp).toBeLessThanOrEqual(maxSmp);
+      expect(Math.ceil((w.endSmp - w.startSmp) / 240)).toBeLessThanOrEqual(12000);
+      // Clean pause cuts -> zero overlap
+      expect(w.startSmp).toBe(w.coreStartSmp);
+      expect(w.endSmp).toBe(w.coreEndSmp);
+      if (i > 0) expect(w.coreStartSmp).toBe(wins650[i - 1].coreEndSmp);
+    }
+
+    // 2. 150 s continuous speech with ZERO pauses -> syllable-boundary cuts with 120 ms overlap
+    const contSyllables: Record<string, Syllable> = {};
+    const contOrder: string[] = [];
+    for (let i = 0; i < 300; i++) {
+      const id = `c_${i + 1}`;
+      contOrder.push(id);
+      contSyllables[id] = makeDummySyllable(id, i * (SAMPLE_RATE_HZ / 2), (i + 1) * (SAMPLE_RATE_HZ / 2));
+    }
+    const clip150: Pick<Clip, 'start_smp' | 'end_smp' | 'syllable_order' | 'syllables'> = {
+      start_smp: 0,
+      end_smp: 150 * SAMPLE_RATE_HZ,
+      syllable_order: contOrder,
+      syllables: contSyllables,
+    };
+    const wins150 = partitionClipSynthesisWindows(clip150);
+    expect(wins150.length).toBe(3);
+    expect(wins150[0].coreStartSmp).toBe(0);
+    expect(wins150.at(-1)!.coreEndSmp).toBe(150 * SAMPLE_RATE_HZ);
+    for (let i = 0; i < wins150.length; i++) {
+      const w = wins150[i];
+      expect(w.endSmp - w.startSmp).toBeLessThanOrEqual(maxSmp);
+      expect(Math.ceil((w.endSmp - w.startSmp) / 240)).toBeLessThanOrEqual(12000);
+      if (i > 0) {
+        expect(w.coreStartSmp).toBe(wins150[i - 1].coreEndSmp);
+        expect(wins150[i - 1].endSmp - w.startSmp).toBeGreaterThan(0);
+      }
+    }
+
+    // 3. Extreme 90 s single sustained syllable -> safely split into 2 <= 60 s overlapping windows
+    const longSingle: Pick<Clip, 'start_smp' | 'end_smp' | 'syllable_order' | 'syllables'> = {
+      start_smp: 0,
+      end_smp: 90 * SAMPLE_RATE_HZ,
+      syllable_order: ['solo'],
+      syllables: { solo: makeDummySyllable('solo', 0, 90 * SAMPLE_RATE_HZ) },
+    };
+    const wins90 = partitionClipSynthesisWindows(longSingle);
+    expect(wins90.length).toBe(2);
+    for (const w of wins90) {
+      expect(w.endSmp - w.startSmp).toBeLessThanOrEqual(maxSmp);
+    }
+    expect(wins90[0].coreEndSmp).toBe(wins90[1].coreStartSmp);
   });
 });

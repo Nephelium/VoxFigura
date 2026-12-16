@@ -493,6 +493,8 @@ function sendToWorkspace(target: AudioDestination): void {
     frames: tractFrames.value,
     m27RowsPa,
     sourceKind: 'ipa-synth',
+    hideSubtitlesByDefault: target === 'studio' ? true : undefined,
+    speechMeta: target === 'studio' ? { title: '国际音标', subtitle: '国际音标 · IPA' } : undefined,
   });
 }
 

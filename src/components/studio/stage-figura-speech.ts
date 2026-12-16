@@ -20,6 +20,7 @@ import type { NleClip } from './nle-timeline';
 import type { StageCinemaConfig } from './stage-fx';
 import { FIGURA_COLORS, type FiguraRollBox } from './stage-figura';
 import { LYRIC_FONT_STACK } from './stage-caption';
+import { resolveStageSpeechDisplay } from './stage-speech-label';
 
 export type FiguraStageMode = 'none' | 'singing' | 'speech' | 'title-only';
 
@@ -319,7 +320,8 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
   ctx.textBaseline = 'middle';
   ctx.fillText('VoxFigura', x0 + 32, headerY + 20);
 
-  const subtitle = (clip.speechMeta?.subtitle || clip.speechMeta?.title || phrase.source?.reading_standard || '').trim();
+  const speechDisplay = resolveStageSpeechDisplay(phrase, clip);
+  const subtitle = speechDisplay.bannerSubtitle.trim();
   if (subtitle) {
     ctx.fillStyle = FIGURA_COLORS.cream;
     ctx.font = `700 21px ${SERIF}`;
@@ -643,7 +645,7 @@ export function drawFiguraSpeechStage(ctx: CanvasRenderingContext2D, input: Figu
       ctx.fillText('自然语调朗读 · 实时声道与基频同步', infoX, tagY, infoMaxW);
     } else {
       ctx.fillStyle = 'rgba(244, 234, 216, 0.68)';
-      const schemeTag = (clip.speechMeta?.title || clip.speechMeta?.subtitle || '单字读音').trim();
+      const schemeTag = (speechDisplay.schemeTag || '单字读音').trim();
       const toneStr = digits ? `单字调值 ${digits}` : '轻声 / 过渡';
       ctx.fillText(`${schemeTag} · ${toneStr}`, infoX, tagY, infoMaxW);
     }

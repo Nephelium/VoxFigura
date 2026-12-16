@@ -275,11 +275,33 @@ _IPA_SPECS: Dict[str, Dict[str, float]] = {
     "oʊ":  {"is_vowel": 1.0, "voiced": 1.0, "rounded": 0.95, "vowel_height": 0.72, "vowel_backness": 0.92},
 }
 
-# Standard IPA 2020 (all 32 chart diacritics) + extIPA diacritics stripped when locating base symbol, then applied compositionally
+# Standard IPA 2020 (all 32 chart diacritics) + extIPA & fricative superscripts stripped when locating base symbol, then applied compositionally
 _IPA_DIACRITIC_RE = re.compile(
     r"[\u0303\u0306\u0308\u030a\u030d\u0311\u0318\u0319\u031a\u031c\u031d\u031e\u031f\u0320\u0324\u0325\u0329\u032a\u032c\u032f\u0330\u0334\u0339\u033a\u033b\u033c\u033d\u0346\u0347\u0348\u0351\u0357"
-    r"ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ːˑˈˌⁿˡ˘˔˕˖˗˓˒]"
+    r"ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤʼ˞ʴːˑˈˌⁿˡ˘˔˕˖˗˓˒"
+    r"ᶽᶝᶻˢᶼᶳᶾᶴᵛᶠᶿᵟᵠᵞˣᵡᶡ]"
 )
+
+# Superscript fricative modifiers used on vowels for fricativized vowels (e.g. iᶨ, iᶽ, yᶽ, uᵛ, iᶻ, ʅᶼ)
+_FRICATIVE_SUPERSCRIPT_MAP: Dict[str, str] = {
+    "ᶽ": "ʑ",
+    "ᶨ": "ʝ",
+    "ᶝ": "ɕ",
+    "ᶻ": "z",
+    "ˢ": "s",
+    "ᶼ": "ʐ",
+    "ᶳ": "ʂ",
+    "ᶾ": "ʒ",
+    "ᶴ": "ʃ",
+    "ᵛ": "v",
+    "ᶠ": "f",
+    "ᶿ": "θ",
+    "ᵟ": "ð",
+    "ᵠ": "ɸ",
+    "ᵞ": "ɣ",
+    "ˣ": "x",
+    "ᵡ": "χ",
+}
 
 _SPACING_DIACRITIC_EQUIV: Dict[str, str] = {
     "\u25cc": "",     # Dotted circle placeholder (◌) from IPA charts / Wikipedia
@@ -395,9 +417,11 @@ _AFFRICATE_CANON_PREFIX_RULES: Tuple[Tuple[str, str, bool], ...] = (
 # Combining IPA tone diacritics (U+0300..U+030F + Combining Diacritical Marks Supplement U+1DC4..U+1DC9)
 _COMBINING_TONE_MARKS_RE = re.compile(r"[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9]")
 # Full suprasegmental tone/intonation marks stripped during segmental articulation/pose/feature lookup
+# (includes creaky/breathy phonation diacritics attached directly to Chao tone letters such as `˨˩̰`)
 _SUPRASEGMENTAL_TONE_MARKS_RE = re.compile(
-    r"[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9"
-    r"\u02e5-\u02e9\ua712-\ua716\u2070\u00b9\u00b2\u00b3\u2074\u2075\ua71b\ua71c\u2197\u2198]"
+    r"(?:[\u02e5-\u02e9\ua712-\ua716][\u0330\u0324]*"
+    r"|[\u0300\u0301\u0302\u0304\u030b\u030c\u030f\u1dc4-\u1dc9"
+    r"\u2070\u00b9\u00b2\u00b3\u2074\u2075\ua71b\ua71c\u2197\u2198])"
 )
 _NFD_EXTRA_STRIP_RE = _COMBINING_TONE_MARKS_RE
 
@@ -1713,6 +1737,90 @@ def _apply_ipa_diacritics(base_spec: Dict[str, float], full_sym: str, *, validat
     return spec
 
 
+def _is_pure_vowel_spec(sp: Optional[Dict[str, float]]) -> bool:
+    return sp is not None and sp.get("is_vowel", 0.0) >= 0.5 and sp.get("is_consonant", 0.0) < 0.5
+
+
+def _is_pure_fricative_spec(sp: Optional[Dict[str, float]]) -> bool:
+    return (
+        sp is not None
+        and sp.get("manner_fric", 0.0) >= 0.5
+        and sp.get("manner_stop", 0.0) < 0.5
+        and sp.get("manner_affric", 0.0) < 0.5
+    )
+
+
+def parse_fricativized_vowel(sym: str) -> Optional[Tuple[str, str, float]]:
+    """Detect fricativized vowel notation (tie-bar `i͡ʝ`/`i͡ʑ` or superscript `iᶨ`/`iᶽ`/`uᵛ`/`iᶻ`).
+
+    Returns `(vowel_symbol, fricative_symbol, fric_weight)` where `fric_weight` is `0.48` for explicit
+    tie-bar co-articulations and `0.40` for superscript fricativization, or `None` for ordinary symbols.
+    Consonants carrying `ᶨ` (e.g. `tᶨ`) return `None` so consonant palatalization remains unchanged.
+    """
+    s = canonicalize_affricate_ipa((sym or "").strip())
+    if not s:
+        return None
+    s_norm = _decompose_precomposed_ipa(s)
+    if "͡" in s_norm or "͜" in s_norm:
+        parts = [p.strip() for p in re.split(r"[͜͡]", s_norm) if p.strip()]
+        if len(parts) == 2:
+            # Strip diacritics to test base vowel/fricative identity without recursion
+            b1 = _IPA_DIACRITIC_RE.sub("", parts[0]).strip()
+            b2 = _IPA_DIACRITIC_RE.sub("", parts[1]).strip()
+            sp1 = _IPA_SPECS.get(b1)
+            sp2 = _IPA_SPECS.get(b2)
+            if _is_pure_vowel_spec(sp1) and _is_pure_fricative_spec(sp2):
+                return (parts[0], parts[1], 0.48)
+            if _is_pure_fricative_spec(sp1) and _is_pure_vowel_spec(sp2):
+                return (parts[1], parts[0], 0.48)
+        return None
+
+    fric_chars = [ch for ch in s_norm if ch in _FRICATIVE_SUPERSCRIPT_MAP]
+    if not fric_chars:
+        return None
+    vowel_part = "".join(ch for ch in s_norm if ch not in _FRICATIVE_SUPERSCRIPT_MAP).strip()
+    if not vowel_part:
+        return None
+    base_v = _IPA_DIACRITIC_RE.sub("", vowel_part.replace("ː", "").replace("ˑ", "").replace("ˈ", "").replace("ˌ", ""))
+    sp_base = _IPA_SPECS.get(base_v)
+    if not _is_pure_vowel_spec(sp_base):
+        return None
+    return (vowel_part, _FRICATIVE_SUPERSCRIPT_MAP[fric_chars[-1]], 0.40)
+
+
+def _blend_fricativized_vowel_spec(
+    sp_v: Dict[str, float],
+    sp_f: Dict[str, float],
+    fric_weight: float,
+) -> Dict[str, float]:
+    """Blend vowel + homorganic/secondary fricative feature specs without erasing vowel identity."""
+    out = dict(sp_v)
+    is_tie = fric_weight >= 0.45
+    place_scale = 0.78 if is_tie else 0.68
+    out["is_vowel"] = 1.0
+    out["is_consonant"] = round(float(fric_weight), 2)
+    out["manner_fric"] = max(out.get("manner_fric", 0.0), 0.56 if is_tie else 0.46)
+    if sp_f.get("manner_sibilant", 0.0) >= 0.5:
+        out["manner_sibilant"] = max(out.get("manner_sibilant", 0.0), 0.70 if is_tie else 0.60)
+    for place_k in (
+        "place_labial",
+        "place_labiodent",
+        "place_dental",
+        "place_coronal",
+        "place_retroflex",
+        "place_palatal",
+        "place_velar",
+        "place_uvular",
+        "place_pharyngeal",
+    ):
+        fv = sp_f.get(place_k, 0.0)
+        if fv > 0.0:
+            out[place_k] = max(out.get(place_k, 0.0), round(place_scale * fv, 3))
+    # Preserve vowel voicing (devoiced vowel stays voiceless; modal vowel stays voiced even with voiceless superscript)
+    out["voiced"] = sp_v.get("voiced", 1.0)
+    return out
+
+
 def _resolve_ipa_spec(sym: str, *, _validate: bool = True) -> Optional[Dict[str, float]]:
     """Resolve an IPA string (single symbol, tie-bar affricate/co-articulation, or diacritic stack) to spec dict."""
     s = canonicalize_affricate_ipa((sym or "").strip())
@@ -1726,6 +1834,15 @@ def _resolve_ipa_spec(sym: str, *, _validate: bool = True) -> Optional[Dict[str,
     exact = _IPA_SPECS.get(s)
     if exact is not None:
         return exact
+
+    # 1b. Fricativized vowels (tie-bar `i͡ʝ`/`i͡ʑ` or fricative superscript `iᶨ`/`iᶽ`/`uᵛ`/`iᶻ`)
+    fv = parse_fricativized_vowel(s)
+    if fv is not None:
+        v_part, f_part, fw = fv
+        sp_v = _resolve_ipa_spec(v_part, _validate=_validate)
+        sp_f = _resolve_ipa_spec(f_part, _validate=_validate)
+        if sp_v is not None and sp_f is not None:
+            return _blend_fricativized_vowel_spec(sp_v, sp_f, fw)
 
     # 2. Resolve obstruent voicing/devoicing counterparts before fallback lookup
     eff_s = resolve_voicing_counterpart(s)
@@ -2135,6 +2252,14 @@ def _resolve_ipa_spec_32(sym: str, *, for_35: bool = False) -> Optional[Dict[str
     if exact is not None:
         return exact
 
+    fv32 = parse_fricativized_vowel(s)
+    if fv32 is not None:
+        v_part, f_part, fw = fv32
+        sp_v = _resolve_ipa_spec_32(v_part, for_35=for_35)
+        sp_f = _resolve_ipa_spec_32(f_part, for_35=for_35)
+        if sp_v is not None and sp_f is not None:
+            return _blend_fricativized_vowel_spec(sp_v, sp_f, fw)
+
     eff_s = resolve_voicing_counterpart(s)
     if eff_s != s:
         counterpart_spec = _resolve_ipa_spec_32(eff_s, for_35=for_35)
@@ -2296,6 +2421,20 @@ def default_organ_mask(
         set_w(("XB", "XT", "CA"), 0.75)
         set_w(("LAG", "PS", "FL", "SHIM"), 1.0 if phonation_pinned else 0.40)
         return w
+
+    fv_mask = parse_fricativized_vowel(ipa)
+    if fv_mask is not None:
+        v_part, f_part, _ = fv_mask
+        w_v = default_organ_mask(v_part, is_closure=is_closure, is_release=is_release, phonation_pinned=phonation_pinned)
+        w_f = default_organ_mask(f_part, is_closure=is_closure, is_release=is_release, phonation_pinned=phonation_pinned)
+        return np.maximum(w_v, np.float32(0.90) * w_f).astype(np.float32)
+
+    if ("͡" in ipa or "͜" in ipa) and feat[12] < 0.5:
+        limbs = [p.strip() for p in re.split(r"[͜͡]", ipa) if p.strip()]
+        if len(limbs) == 2:
+            w_1 = default_organ_mask(limbs[0], is_closure=is_closure, is_release=is_release, phonation_pinned=phonation_pinned)
+            w_2 = default_organ_mask(limbs[1], is_closure=is_closure, is_release=is_release, phonation_pinned=phonation_pinned)
+            return np.maximum(w_1, w_2).astype(np.float32)
     is_vowel = feat[1] >= 0.5
     is_cons = feat[2] >= 0.5
     labial = feat[3] >= 0.5
@@ -3338,6 +3477,7 @@ __all__ = [
     "mandarin_pinyin_to_narrow_ipa",
     "ong_iong_phone_to_narrow_ipas",
     "ong_iong_word_to_events",
+    "parse_fricativized_vowel",
     "parse_gtsinger_json_to_chunks",
     "parse_praat_textgrid_tiers",
     "parse_timit_phn",

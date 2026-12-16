@@ -32,9 +32,13 @@ const isFullPage = ref(false);
 
 const SOURCE_OPTIONS: ReadonlyArray<{ id: UpdateSourceMode; label: string }> = [
   { id: 'auto', label: '自动 (IP 检测)' },
-  { id: 'server', label: '官方服务器' },
-  { id: 'github', label: 'GitHub Releases' },
+  { id: 'server', label: '官方服务器（国内推荐）' },
+  { id: 'github', label: 'GitHub（海外 / 代理）' },
 ];
+
+const isGithubSourceActive = computed(
+  () => updateSourceMode.value === 'github' || (updateSourceMode.value === 'auto' && resolvedUpdateSource.value === 'github'),
+);
 
 const regionStatusText = computed(() => {
   if (updateSourceMode.value === 'server') {
@@ -227,6 +231,18 @@ async function copyDownloadUrl(): Promise<void> {
                   @click="setUpdateSourceMode(opt.id, true)"
                 >
                   {{ opt.label }}
+                </button>
+              </div>
+              <div v-if="isGithubSourceActive" class="vc-upd-source-hint" role="note">
+                <IconSvg name="warn" :size="13" />
+                <span>中国大陆直连 GitHub 下载易遇连接重置；如打开失败，可切回官方服务器高速下载。</span>
+                <button
+                  type="button"
+                  class="btn xs"
+                  :disabled="updateChecking"
+                  @click="setUpdateSourceMode('server', true)"
+                >
+                  改用官方服务器
                 </button>
               </div>
             </div>
@@ -456,6 +472,35 @@ async function copyDownloadUrl(): Promise<void> {
 .vc-upd-source-seg > button {
   justify-content: center;
   white-space: nowrap;
+  min-width: 0;
+  padding-inline: 6px;
+}
+
+.vc-upd-source-hint {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  padding: 6px 9px;
+  border-radius: var(--r-ctrl);
+  border: var(--border-w) solid color-mix(in srgb, var(--warning) 42%, var(--panel-border));
+  background: color-mix(in srgb, var(--warning) 10%, transparent);
+  font-size: 0.78rem;
+  line-height: 1.45;
+  color: var(--text);
+}
+
+.vc-upd-source-hint :deep(.vc-icon) {
+  color: var(--warning);
+  flex: none;
+}
+
+.vc-upd-source-hint > span {
+  flex: 1 1 220px;
+}
+
+.vc-upd-source-hint > .btn {
+  flex: none;
 }
 
 .vc-upd-banner {

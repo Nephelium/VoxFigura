@@ -1384,7 +1384,7 @@ export const METHOD_REFERENCES: MethodReference[] = [
   },
   {
     "id": "REF-UNT-QIEYUN-2026",
-    "title": "Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese（及 unt 切韵至近代衍生系列）",
+    "title": "Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese",
     "modules": ["发音词典管理", "语音合成", "编曲"],
     "importance": 69.8,
     "acknowledgement_group": "academic",
@@ -1392,11 +1392,26 @@ export const METHOD_REFERENCES: MethodReference[] = [
     "license": "",
     "urls": {
       "doi": "https://doi.org/10.1075/dia.25018.wan",
-      "high_tang_note": "https://zhuanlan.zhihu.com/p/681190661",
-      "n_song_note": "https://zhuanlan.zhihu.com/p/498778513"
+      "phesoca_377": "https://phesoca.com/aws/377/"
     },
     "citation": "WANG T, GONG X. Reconstructing pharyngealized vowels for Qieyun Division II in Middle Chinese[J]. Diachronica, 2026, 43(4): 505–553. DOI: 10.1075/dia.25018.wan.",
-    "reference_note": "为 VoxFigura 内置的 unt 切韵拟音（含二等咽化/小舌声母方案）及盛唐平水韵、中唐韵图、北宋声音唱和图、蒙古字韵与中原音韵演化推导提供直接学术文献依据。"
+    "reference_note": "为 VoxFigura 内置的 unt 切韵拟音（2026 RTR，含二等硬腭咽化与小舌声母方案）提供直接同行评议期刊依据；检索字表取自 nk2028 校订《广韵》3,893 小韵，构拟对象为隋《切韵》音系。"
+  },
+  {
+    "id": "REF-UNT-POST-QIEYUN",
+    "title": "unt 盛唐平水韵、中唐韵图与北宋声音唱和图推导专题",
+    "modules": ["发音词典管理", "语音合成", "编曲"],
+    "importance": 68.4,
+    "acknowledgement_group": "academic",
+    "authors": "Tianheng Wang (unt)",
+    "license": "MIT",
+    "urls": {
+      "high_tang_note": "https://zhuanlan.zhihu.com/p/681190661",
+      "n_song_note": "https://zhuanlan.zhihu.com/p/498778513",
+      "tshet_uinh_examples": "https://github.com/nk2028/tshet-uinh-examples"
+    },
+    "citation": "WANG T (unt). 盛唐平水韵、中唐韵图与北宋声音唱和图切韵推导方案[OL]. nk2028/tshet-uinh-examples, 2021–2026. https://github.com/nk2028/tshet-uinh-examples.",
+    "reference_note": "基于《切韵》音韵地位结合盛唐平水韵、慧琳《一切经音义》/《韵镜》与邵雍《皇极经世 · 声音唱和图》构建的社区研究推导方案，独立于 2026 Diachronica 切韵二等咽化论文。"
   },
   {
     "id": "REF-SAGART-PNAS-2019",

@@ -119,10 +119,10 @@ export const HISTORICAL_CHINESE_SCHEMES: readonly HistoricalChineseSchemeMeta[] 
   {
     id: 'unt',
     dictId: 'builtin:ltc-unt',
-    name: '中古汉语 · unt 切韵拟音',
-    shortLabel: 'unt 切韵',
-    description: '2026 Diachronica 切韵拟音（非三等 RTR / 小舌音、阴阳八调）',
-    defaultAliases: ['unt切韵', 'unt拟音'],
+    name: '中古汉语 · unt 切韵拟音（2026 RTR）',
+    shortLabel: 'unt 切韵 2026',
+    description: 'Wang & Gong (2026, Diachronica) 切韵音系拟音 RTR 方案（二等硬腭咽化 eˤ/oˤ/aˤ、非三等 RTR 与小舌声母；检索底表取自 nk2028 校订《广韵》3,893 小韵，合成改用阴阳八调五度符）',
+    defaultAliases: ['unt切韵', 'unt拟音', 'unt2026', 'unt切韵rtr'],
     storageKind: 'qieyun',
   },
   {

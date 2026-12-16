@@ -17,7 +17,9 @@ import {
 } from './arranger-edit';
 import { resolveRowLexiconContext } from './arranger-dictionaries';
 import { resolveArrangerSegmentTiming } from './arranger-prosody';
+import { resolveUserPhoneTimingInput, type ResolvedUserPhoneTiming } from './arranger-phone-timing';
 import { isConsonantFloorActive, type ConsonantFloorConfig } from '@/data/consonant-timing';
+import { speechStopTiming } from '@/data/speech-timing';
 
 export interface ReconstructedSyllableSpan {
   text: string;
@@ -35,13 +37,14 @@ export interface ReconstructedVoiceRef {
   syllableSpans: ReconstructedSyllableSpan[];
 }
 
-interface ArrangementRoll {
+export interface ArrangementRoll {
   ok: boolean;
   issueMsg: string;
   voice: {
     rows: (Pick<LyricRow, 'char' | 'ipa' | 'tone' | 'phraseEnd' | 'vibratoCents' | 'diminuendo'
       | 'phonation' | 'phonationBlend' | 'larynxHeightCm' | 'phoneBoundaries'
-      | 'predictedPhoneMs' | 'language' | 'sourceWord' | 'syllableIndex' | 'syllableCount' | 'breath' | 'clClosure'> & { readingChoices?: string[] })[];
+      | 'predictedPhoneMs' | 'language' | 'sourceWord' | 'syllableIndex' | 'syllableCount'
+      | 'breath' | 'clClosure' | 'leadingSilenceMs' | 'mutedSilence'> & { readingChoices?: string[] })[];
     lyricsText: string;
     fullScoreStr: string;
   };
@@ -75,7 +78,7 @@ interface ArrangementOptions {
   consonantFloor?: ConsonantFloorConfig;
 }
 
-const minPhoneSmp = (phone: SegmentAnchor) => phone.stop_timing
+export const minPhoneSmp = (phone: SegmentAnchor) => phone.stop_timing
   ? msToSamples(phone.stop_timing.closure_ms + phone.stop_timing.release_ms)
   : Math.min(phone.end_smp - phone.start_smp, msToSamples(12));
 
@@ -125,9 +128,11 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
   for (const note of activeNotes) groups[note.rowIdx]?.push(note);
   if (groups.some(group => !group.length)) return { issue: '简谱与歌词未逐音节对齐' };
   const isBreathRow = activeRows.map((row) => Boolean(row.breath || /^br$/iu.test(row.char.trim())));
-  const isMissingRow = activeRows.map((row, idx) => !isBreathRow[idx] && !row.ipa.trim());
+  const isMutedRow = activeRows.map((row, idx) => !isBreathRow[idx] && Boolean(row.mutedSilence));
+  const isMissingRow = activeRows.map((row, idx) => !isBreathRow[idx] && !isMutedRow[idx] && !row.ipa.trim());
   const phonesByRow = activeRows.map((row, idx) => {
     if (isBreathRow[idx]) return ['h'];
+    if (isMutedRow[idx]) return ['sil'];
     if (row.ipa.trim()) {
       const split = splitIpaToPhonemes(row.ipa);
       if (split.length) return split;
@@ -138,7 +143,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     const unread = phonesByRow.findIndex(phones => !phones.length);
     if (unread >= 0) return { issue: '请填写「' + activeRows[unread].char + '」的 IPA' };
   }
-  const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] || isMissingRow[idx] ? undefined : matchingUserLexicon(row, phonesByRow[idx], options.readingStandard)));
+  const lexByRow = activeRows.map((row, idx) => (isBreathRow[idx] || isMutedRow[idx] || isMissingRow[idx] ? undefined : matchingUserLexicon(row, phonesByRow[idx], options.readingStandard)));
   const { clipId, speakerId, speaker, bpm, tonic, language = 'cmn', referenceHz, leadEnabled, leadMs, biasMs, dampingRate, vibrato } = options;
   const targetsByRow: QtaTargetSpan[][] = activeRows.map(() => []);
   arrangementPitchTargets(activeNotes, referenceHz, dampingRate).forEach((target, index) => {
@@ -157,6 +162,7 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     }
     if (breakAfter[index - 1]) runStart = index;
   }
+  const userTimingByRow: ResolvedUserPhoneTiming[] = [];
   const sylInputs = activeRows.map((row, index) => {
     const id = `syl_${index + 1}`;
     const firstNote = groups[index][0];
@@ -165,11 +171,65 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     const phones = phonesByRow[index];
     const lex = lexByRow[index];
     const breath = isBreathRow[index];
+    const muted = isMutedRow[index];
+    if (muted) {
+      userTimingByRow.push({ hasLocalEdit: false });
+      return {
+        id,
+        text: row.char,
+        segments: [{
+          id: `${id}_sil`,
+          ipa: 'sil',
+          role: 'nucleus' as const,
+          voiced: false,
+          preferred_ms: spanMs,
+          min_ms: Math.min(40, spanMs),
+        }],
+        note_hz: firstNote.hz,
+        note_beats: (nextSmp - firstNote.startSmp) / samplesPerBeat,
+        dynamic_level: -2,
+        lead_policy: 'onset_on_beat' as const,
+        lead_ms: 0,
+        bias_ms: 0,
+        lambda_per_s: dampingRate,
+      };
+    }
     const poses = buildSegmentsForSyllable(id, phones, 0, Math.max(msToSamples(80), nextSmp - firstNote.startSmp), speaker, lex?.poseSetId);
     const anticipates = !breath && leadEnabled && poses.some(phone => {
       const traits = phoneTraits(phone.ipa);
       return phone.role === 'onset' && (traits.stop || traits.affricate || (traits.fricative && !traits.sonorant));
     });
+    const needsLegacyRatioFallback = Boolean(
+      !breath
+      && row.phoneBoundaries?.ipa === row.ipa
+      && !row.phoneBoundaries.durationsMs?.length
+      && !row.phoneBoundaries.segmentRatios?.length
+      && Object.keys(row.phoneBoundaries.ratios ?? {}).length > 0,
+    );
+    const fallbackDurationsMs = needsLegacyRatioFallback
+      ? resolveArrangerSegmentTiming({
+          poses,
+          spanMs,
+          bpm,
+          breath,
+          anticipates,
+          leadMs,
+          predictedPhoneMs: row.predictedPhoneMs,
+          rowIpa: row.ipa,
+          consonantFloor: options.consonantFloor,
+        }).segments.map((s) => s.preferred_ms)
+      : undefined;
+    const userTiming = breath
+      ? { hasLocalEdit: false }
+      : resolveUserPhoneTimingInput({
+          editBoundaries: row.phoneBoundaries,
+          rowIpa: row.ipa,
+          segmentCount: poses.length,
+          spanMs,
+          dictRatios: lex?.segmentRatios,
+          fallbackDurationsMs,
+        });
+    userTimingByRow.push(userTiming);
     const resolvedTiming = resolveArrangerSegmentTiming({
       poses,
       spanMs,
@@ -177,7 +237,8 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
       breath,
       anticipates,
       leadMs,
-      userRatios: lex?.segmentRatios,
+      userRatios: userTiming.segmentRatios,
+      userDurationsMs: userTiming.durationsMs,
       predictedPhoneMs: row.predictedPhoneMs,
       rowIpa: row.ipa,
       consonantFloor: options.consonantFloor,
@@ -227,65 +288,177 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     const group = groups[index];
     const lex = lexByRow[index];
     const breath = isBreathRow[index];
+    const muted = isMutedRow[index];
     const ipa = scheduled.segments.map((phone) => phone.ipa);
-    const poses = buildSegmentsForSyllable(scheduled.id, ipa, scheduled.start_smp, scheduled.end_smp, speaker, lex?.poseSetId);
-    const segments = scheduled.segments.map((phone, phoneIndex) => {
-      const base = poses[phoneIndex];
-      const userPose = lex?.segmentPoses?.[phoneIndex]?.ipa === phone.ipa
-        ? lex.segmentPoses[phoneIndex]
-        : lex?.segmentPoses?.find(sp => sp.ipa === phone.ipa);
-      const customParams = userPose?.params19?.length === 19 ? [...userPose.params19] : base.params;
-      const customExtras = userPose?.extras;
-      return {
-        ...base,
-        voiced: breath ? false : base.voiced,
-        params: customParams,
-        lip_width: typeof customExtras?.lip_width === 'number' ? customExtras.lip_width : base.lip_width,
-        larynx_height_cm: typeof customExtras?.larynx_height === 'number' ? customExtras.larynx_height : base.larynx_height_cm,
-        manual_root: typeof customExtras?.manual_root === 'boolean' ? customExtras.manual_root : base.manual_root,
-        tongue_shape: Array.isArray(customExtras?.tongue_shape) && customExtras.tongue_shape.length === 4
-          ? [...customExtras.tongue_shape]
-          : base.tongue_shape,
-        lip_shape: Array.isArray(customExtras?.lip_shape) && customExtras.lip_shape.length === 4
-          ? [...customExtras.lip_shape]
-          : base.lip_shape,
-        start_smp: phone.start_smp,
-        end_smp: phone.end_smp,
-        stop_timing: (() => {
-          const candidate = phone.stop_timing ?? base.stop_timing;
-          return !breath && candidate && phone.end_smp - phone.start_smp >= msToSamples(
-            candidate.closure_ms + candidate.release_ms,
-          ) ? candidate : undefined;
-        })(),
-      };
-    });
-    const edit = activeRows[index];
-    // Scale the saved proportions to this occurrence; a local boundary edit takes priority.
-    const ratios=lex?.segmentRatios;
-    const fromDictionary:number[]=[0];
-    if(ratios?.length===segments.length) {
-      let sum=0;
-      for(const ratio of ratios) {sum+=ratio;fromDictionary.push(sum);}
-      if(sum>0) for(let i=1;i<fromDictionary.length;i++) fromDictionary[i]/=sum;
-    }
-    const local=edit.phoneBoundaries?.ipa===edit.ipa ? edit.phoneBoundaries.ratios : undefined;
-    const applyDictionaryRatios = fromDictionary.length > 1 && !isConsonantFloorActive(options.consonantFloor);
-    if (local || applyDictionaryRatios) {
-      const boundaries = [...segments.map((segment, i) => {
-        const ratio = i ? local?.[i] ?? (applyDictionaryRatios ? fromDictionary[i] : undefined) : undefined;
-        return ratio === undefined ? segment.start_smp
-          : Math.round(scheduled.start_smp + ratio * (scheduled.end_smp - scheduled.start_smp));
-      }), scheduled.end_smp];
-      if (segments.every((phone, i) => boundaries[i + 1] - boundaries[i] >= minPhoneSmp(phone))) {
-        segments.forEach((phone, i) => {
-          phone.start_smp = boundaries[i];
-          phone.end_smp = boundaries[i + 1];
+    const poses = muted
+      ? buildSegmentsForSyllable(scheduled.id, ['ə'], scheduled.start_smp, scheduled.end_smp, speaker)
+      : buildSegmentsForSyllable(scheduled.id, ipa, scheduled.start_smp, scheduled.end_smp, speaker, lex?.poseSetId);
+    const segments = muted
+      ? [{
+          ...poses[0],
+          ipa: 'sil',
+          role: 'rest' as const,
+          voiced: false,
+          start_smp: scheduled.start_smp,
+          end_smp: scheduled.end_smp,
+          stop_timing: undefined,
+        }]
+      : scheduled.segments.map((phone, phoneIndex) => {
+          const base = poses[phoneIndex];
+          const userPose = lex?.segmentPoses?.[phoneIndex]?.ipa === phone.ipa
+            ? lex.segmentPoses[phoneIndex]
+            : lex?.segmentPoses?.find(sp => sp.ipa === phone.ipa);
+          const customParams = userPose?.params19?.length === 19 ? [...userPose.params19] : base.params;
+          const customExtras = userPose?.extras;
+          return {
+            ...base,
+            voiced: breath ? false : base.voiced,
+            params: customParams,
+            lip_width: typeof customExtras?.lip_width === 'number' ? customExtras.lip_width : base.lip_width,
+            larynx_height_cm: typeof customExtras?.larynx_height === 'number' ? customExtras.larynx_height : base.larynx_height_cm,
+            manual_root: typeof customExtras?.manual_root === 'boolean' ? customExtras.manual_root : base.manual_root,
+            tongue_shape: Array.isArray(customExtras?.tongue_shape) && customExtras.tongue_shape.length === 4
+              ? [...customExtras.tongue_shape]
+              : base.tongue_shape,
+            lip_shape: Array.isArray(customExtras?.lip_shape) && customExtras.lip_shape.length === 4
+              ? [...customExtras.lip_shape]
+              : base.lip_shape,
+            start_smp: phone.start_smp,
+            end_smp: phone.end_smp,
+            stop_timing: (() => {
+              const candidate = phone.stop_timing ?? base.stop_timing;
+              return !breath && candidate && phone.end_smp - phone.start_smp >= msToSamples(
+                candidate.closure_ms + candidate.release_ms,
+              ) ? candidate : undefined;
+            })(),
+          };
         });
+    const edit = activeRows[index];
+    const userTiming = userTimingByRow[index];
+    const floorActive = isConsonantFloorActive(options.consonantFloor);
+    const nucIdx = Math.max(0, segments.findIndex((phone) => phone.role === 'nucleus'));
+    const isPreempted = sylInputs[index].lead_policy === 'nucleus_on_beat' && nucIdx > 0;
+    const syncSegmentStopTiming = (phone: SegmentAnchor) => {
+      if (breath) return;
+      const traits = phoneTraits(phone.ipa);
+      if (phone.stop_timing || traits.stop) {
+        const durMs = samplesToMs(phone.end_smp - phone.start_smp);
+        const nextStop = speechStopTiming(phone.ipa, durMs);
+        phone.stop_timing = nextStop && phone.end_smp - phone.start_smp >= msToSamples(nextStop.closure_ms + nextStop.release_ms)
+          ? nextStop
+          : undefined;
+      }
+    };
+    // Scale saved proportions to this occurrence; local boundary edits take priority.
+    // When consonant preemption is active, onset segments are already placed before the beat by `schedule()`
+    // using the user-adjusted onset duration — only redistribute post-onset (nucleus..coda) proportions
+    // so nucleus-on-beat alignment is preserved verbatim.
+    if (isPreempted) {
+      const weights = userTiming.durationsMs ?? userTiming.segmentRatios;
+      const shouldApplyTail = Boolean(weights && (userTiming.hasLocalEdit || !floorActive) && segments.length - nucIdx >= 2);
+      if (shouldApplyTail && weights) {
+        const tailWeights = weights.slice(nucIdx);
+        const tailSum = tailWeights.reduce((a, b) => a + b, 0);
+        const tailStart = segments[nucIdx].start_smp;
+        const tailEnd = scheduled.end_smp;
+        const tailSpan = tailEnd - tailStart;
+        if (tailSum > 0 && tailSpan > 0) {
+          const tailBounds: number[] = [tailStart];
+          let acc = 0;
+          for (let k = 0; k < tailWeights.length - 1; k++) {
+            acc += tailWeights[k];
+            tailBounds.push(Math.round(tailStart + (acc / tailSum) * tailSpan));
+          }
+          tailBounds.push(tailEnd);
+          const tailSegs = segments.slice(nucIdx);
+          if (tailSegs.every((phone, k) => tailBounds[k + 1] - tailBounds[k] >= minPhoneSmp(phone))) {
+            tailSegs.forEach((phone, k) => {
+              phone.start_smp = tailBounds[k];
+              phone.end_smp = tailBounds[k + 1];
+              syncSegmentStopTiming(phone);
+            });
+          }
+        }
+      }
+    } else {
+      const ratios = lex?.segmentRatios;
+      const fromDictionary: number[] = [0];
+      if (ratios?.length === segments.length) {
+        let sum = 0;
+        for (const ratio of ratios) { sum += ratio; fromDictionary.push(sum); }
+        if (sum > 0) for (let i = 1; i < fromDictionary.length; i++) fromDictionary[i] /= sum;
+      }
+      const local = edit.phoneBoundaries?.ipa === edit.ipa ? edit.phoneBoundaries.ratios : undefined;
+      const fromLocalSegmentRatios: number[] | undefined =
+        userTiming.hasLocalEdit && userTiming.segmentRatios?.length === segments.length
+          ? (() => {
+              const cum = [0];
+              let acc = 0;
+              for (let i = 0; i < userTiming.segmentRatios!.length - 1; i++) {
+                acc += userTiming.segmentRatios![i];
+                cum.push(acc);
+              }
+              return cum;
+            })()
+          : undefined;
+      const applyDictionaryRatios = fromDictionary.length > 1 && !floorActive;
+      if (fromLocalSegmentRatios || local || applyDictionaryRatios) {
+        const boundaries = [...segments.map((segment, i) => {
+          const ratio = i
+            ? (fromLocalSegmentRatios?.[i] ?? local?.[i] ?? (applyDictionaryRatios ? fromDictionary[i] : undefined))
+            : undefined;
+          return ratio === undefined
+            ? segment.start_smp
+            : Math.round(scheduled.start_smp + ratio * (scheduled.end_smp - scheduled.start_smp));
+        }), scheduled.end_smp];
+        if (segments.every((phone, i) => boundaries[i + 1] - boundaries[i] >= minPhoneSmp(phone))) {
+          segments.forEach((phone, i) => {
+            phone.start_smp = boundaries[i];
+            phone.end_smp = boundaries[i + 1];
+            syncSegmentStopTiming(phone);
+          });
+        }
       }
     }
+    // Apply optional leading silence gap inside the note beat (from onset deletion in keep_silence_gap mode),
+    // leaving at least 40 ms for the remaining rime without altering EventNote beat alignment.
+    let effStartSmp = scheduled.start_smp;
+    const reqLeadSilMs = !breath && !muted && typeof edit.leadingSilenceMs === 'number' && edit.leadingSilenceMs > 0
+      ? edit.leadingSilenceMs
+      : 0;
+    if (reqLeadSilMs > 0 && segments.length > 0) {
+      const fullSpanSmp = scheduled.end_smp - scheduled.start_smp;
+      const minRimeSmp = Math.max(msToSamples(40), segments.reduce((sum, seg) => sum + minPhoneSmp(seg), 0));
+      const maxGapSmp = Math.max(0, fullSpanSmp - minRimeSmp);
+      const gapSmp = Math.min(msToSamples(reqLeadSilMs), maxGapSmp);
+      if (gapSmp > 0) {
+        effStartSmp = scheduled.start_smp + gapSmp;
+        const newSpan = scheduled.end_smp - effStartSmp;
+        const oldSpan = Math.max(1, fullSpanSmp);
+        const bounds: number[] = [effStartSmp];
+        for (let k = 0; k < segments.length - 1; k++) {
+          const frac = (segments[k].end_smp - scheduled.start_smp) / oldSpan;
+          bounds.push(Math.round(effStartSmp + frac * newSpan));
+        }
+        bounds.push(scheduled.end_smp);
+        if (segments.every((seg, k) => bounds[k + 1] - bounds[k] >= minPhoneSmp(seg))) {
+          segments.forEach((seg, k) => {
+            seg.start_smp = bounds[k];
+            seg.end_smp = bounds[k + 1];
+            syncSegmentStopTiming(seg);
+          });
+        } else {
+          effStartSmp = scheduled.start_smp;
+        }
+      }
+    }
+
     const basePressure = group[0].pressurePa;
     const pressure = new Map<number, number>();
-    if (breath) {
+    if (muted) {
+      pressure.set(0, 0);
+      pressure.set(1, 0);
+    } else if (breath) {
       // Gentle unvoiced breath envelope (soft airy inhalation/exhalation peaking ~190 Pa)
       const scale = Math.max(0.55, Math.min(1.25, basePressure / 800));
       pressure.set(0, 0);
@@ -324,9 +497,9 @@ export function compileArrangement(roll: ArrangementRoll, options: ArrangementOp
     syllables[scheduled.id] = {
       id: scheduled.id, text: scheduled.text, ipa,
       nucleus_index: Math.max(0, segments.findIndex((phone) => phone.role === 'nucleus')),
-      tone_levels: breath ? undefined : (activeRows[index].tone ?? lex?.toneLevels),
+      tone_levels: (breath || muted) ? undefined : (activeRows[index].tone ?? lex?.toneLevels),
       reading_candidates: activeRows[index].readingChoices?.map(choice => choice.startsWith('[') ? choice : '[' + choice + ']'),
-      start_smp: scheduled.start_smp, end_smp: scheduled.end_smp, segments,
+      start_smp: effStartSmp, end_smp: scheduled.end_smp, segments,
       anchor: {
         policy: sylInputs[index].lead_policy === 'nucleus_on_beat' ? 'nucleus_on_beat' : 'speech_timing',
         lead_ms: Math.round(scheduled.lead_ms), bias_ms: biasMs,

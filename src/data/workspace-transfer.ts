@@ -135,6 +135,7 @@ export interface WorkspaceAudio {
   speakerWavBase64?: string;
   stageAudioTrack?: StageAudioTrack;
   stageAutoplay?: boolean;
+  hideSubtitlesByDefault?: boolean;
   sourceKind?: 'ipa-synth' | 'audio-reconstruct';
   stageOrigin?: { projectId: string; clipId: string; referenceClipId?: string; referenceVoiceId?: string };
   speechMeta?: {

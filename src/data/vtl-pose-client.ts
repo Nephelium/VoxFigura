@@ -13,10 +13,31 @@ export type PoseRequest = TractPoseExtras & {
 const MAX_RECENT_POSES = 512;
 const MAX_BATCH_SIZE = 24;
 const FALLBACK_CONCURRENCY = 4;
+const DEFAULT_POSE_TIMEOUT_MS = 12_000;
+const DEFAULT_POSE_RETRIES = 2;
 
 const pending = new Map<string, Promise<PoseResponse | null>>();
 const recent = new Map<string, PoseResponse>();
 let batchEndpointUnsupported = false;
+
+function isRetryableVtlError(code: string | undefined): boolean {
+  return code !== 'validation_error' && code !== 'out_of_range' && code !== 'unsupported';
+}
+
+function waitWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.resolve();
+  return new Promise((resolve) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener('abort', onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      resolve();
+    };
+    signal?.addEventListener('abort', onAbort, { once: true });
+  });
+}
 
 function rememberPose(key: string, pose: PoseResponse): void {
   if (recent.has(key)) recent.delete(key);
@@ -94,7 +115,13 @@ export function hydratePoseBatchResponse(data: Record<string, unknown>): PoseRes
   });
 }
 
-export function resolveVtlPose(input: PoseRequest): Promise<PoseResponse | null> {
+export interface ResolveVtlPoseOptions {
+  signal?: AbortSignal;
+  timeoutMs?: number;
+  retries?: number;
+}
+
+export function resolveVtlPose(input: PoseRequest, options?: ResolveVtlPoseOptions): Promise<PoseResponse | null> {
   const key = vtlPoseKey(input);
   const reused = recent.get(key);
   if (reused) {
@@ -104,18 +131,34 @@ export function resolveVtlPose(input: PoseRequest): Promise<PoseResponse | null>
   }
   const working = pending.get(key);
   if (working) return working;
-  const result = defaultVtlTransport
-    .requestPoseRaw(input as unknown as Record<string, unknown>, { timeoutMs: 6000 })
-    .then((res) => {
-      if (!res.ok) return null;
-      const pose = res.value;
-      rememberPose(key, pose);
-      return pose;
-    })
-    .catch(() => null)
-    .finally(() => {
-      pending.delete(key);
-    });
+  const maxRetries = Math.max(0, Math.min(6, options?.retries ?? DEFAULT_POSE_RETRIES));
+  const timeoutMs = Math.max(2000, options?.timeoutMs ?? DEFAULT_POSE_TIMEOUT_MS);
+  const signal = options?.signal;
+  const result = (async (): Promise<PoseResponse | null> => {
+    for (let attempt = 0; attempt <= maxRetries; attempt++) {
+      if (signal?.aborted) return null;
+      try {
+        const res = await defaultVtlTransport.requestPoseRaw(input as unknown as Record<string, unknown>, {
+          signal,
+          timeoutMs,
+        });
+        if (res.ok) {
+          const pose = res.value;
+          rememberPose(key, pose);
+          return pose;
+        }
+        if (!isRetryableVtlError(res.error.code) || signal?.aborted) return null;
+      } catch {
+        if (signal?.aborted) return null;
+      }
+      if (attempt < maxRetries) {
+        await waitWithSignal(220 * 2 ** attempt, signal);
+      }
+    }
+    return null;
+  })().finally(() => {
+    if (pending.get(key) === result) pending.delete(key);
+  });
   pending.set(key, result);
   return result;
 }
@@ -127,7 +170,7 @@ export function resolveVtlPose(input: PoseRequest): Promise<PoseResponse | null>
  */
 export async function prefetchVtlPoseBatch(
   inputs: readonly PoseRequest[],
-  options?: { signal?: AbortSignal; maxBatchSize?: number },
+  options?: { signal?: AbortSignal; maxBatchSize?: number; timeoutMs?: number; retries?: number },
 ): Promise<number> {
   if (!inputs.length || options?.signal?.aborted) return 0;
 
@@ -165,6 +208,8 @@ export async function prefetchVtlPoseBatch(
   }
 
   const chunkLimit = Math.max(1, Math.min(64, options?.maxBatchSize ?? MAX_BATCH_SIZE));
+  const batchTimeoutMs = Math.max(5_000, options?.timeoutMs ?? 20_000);
+  const maxRetries = Math.max(0, Math.min(6, options?.retries ?? 2));
   let fetchedCount = 0;
 
   const fallbackConcurrent = async (chunk: Array<{ key: string; input: PoseRequest }>): Promise<number> => {
@@ -173,7 +218,11 @@ export async function prefetchVtlPoseBatch(
     const workers = Array.from({ length: Math.min(FALLBACK_CONCURRENCY, chunk.length) }, async () => {
       while (cursor < chunk.length && !options?.signal?.aborted) {
         const entry = chunk[cursor++];
-        const ans = await resolveVtlPose(entry.input);
+        const ans = await resolveVtlPose(entry.input, {
+          signal: options?.signal,
+          timeoutMs: batchTimeoutMs,
+          retries: maxRetries,
+        });
         if (ans) resolved++;
       }
     });
@@ -201,7 +250,7 @@ export async function prefetchVtlPoseBatch(
       const head = chunk[0].input;
       let usedFallback = false;
       try {
-        const res = await defaultVtlTransport.requestPoseBatchRaw(
+        let res = await defaultVtlTransport.requestPoseBatchRaw(
           {
             speaker: head.speaker,
             section_count: head.section_count,
@@ -212,8 +261,27 @@ export async function prefetchVtlPoseBatch(
             tongue_shape: head.tongue_shape,
             lip_shape: head.lip_shape,
           },
-          { signal: options?.signal, timeoutMs: 15_000 },
+          { signal: options?.signal, timeoutMs: batchTimeoutMs },
         );
+        for (let attempt = 1; !res.ok && attempt <= maxRetries && !options?.signal?.aborted; attempt++) {
+          const isHttp404 = res.error.code === 'not_found' && /HTTP 404\b/i.test(res.error.hint ?? '');
+          if (isHttp404 || !isRetryableVtlError(res.error.code)) break;
+          await waitWithSignal(250 * 2 ** (attempt - 1), options?.signal);
+          if (options?.signal?.aborted) break;
+          res = await defaultVtlTransport.requestPoseBatchRaw(
+            {
+              speaker: head.speaker,
+              section_count: head.section_count,
+              poses: chunk.map((c) => c.input.params),
+              lip_width: head.lip_width,
+              larynx_height: head.larynx_height,
+              manual_root: head.manual_root,
+              tongue_shape: head.tongue_shape,
+              lip_shape: head.lip_shape,
+            },
+            { signal: options?.signal, timeoutMs: batchTimeoutMs },
+          );
+        }
         if (res.ok) {
           const hydrated = hydratePoseBatchResponse(res.value);
           for (let idx = 0; idx < chunk.length; idx++) {
@@ -230,12 +298,17 @@ export async function prefetchVtlPoseBatch(
           for (const { key } of chunk) {
             pending.delete(key);
           }
-          if (res.error.code === 'not_found' && !options?.signal?.aborted) {
+          const isHttp404 = res.error.code === 'not_found' && /HTTP 404\b/i.test(res.error.hint ?? '');
+          if (isHttp404 && !options?.signal?.aborted) {
             batchEndpointUnsupported = true;
             usedFallback = true;
             // Resolve waiters via fallback concurrent /vtl/pose
             const promises = chunk.map(async ({ key, input }) => {
-              const snap = await resolveVtlPose(input);
+              const snap = await resolveVtlPose(input, {
+                signal: options?.signal,
+                timeoutMs: batchTimeoutMs,
+                retries: maxRetries,
+              });
               if (snap) fetchedCount++;
               resolvers.get(key)?.(snap);
             });

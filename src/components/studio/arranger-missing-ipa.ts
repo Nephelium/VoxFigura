@@ -58,7 +58,7 @@ export function collectMissingIpaSummary(
   for (const row of rows) {
     if (row.instrumental) continue;
     ordinal++;
-    if (row.breath || row.clClosure || row.ipa.trim()) continue;
+    if (row.breath || row.clClosure || row.mutedSilence || row.ipa.trim()) continue;
     const boundToNote = boundRowIds ? boundRowIds.has(row.id) : true;
     const occ: MissingIpaOccurrence = {
       rowId: row.id,

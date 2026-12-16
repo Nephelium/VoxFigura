@@ -17,6 +17,7 @@ import {
   loadHistoricalChineseDictionary,
   looksLikeBareIpaToken,
   lookupHistoricalCharDetails,
+  lookupHistoricalChineseHanRun,
   mappingStandards,
   narrowJapaneseMoraIpa,
   parseCmu,
@@ -31,6 +32,7 @@ import {
   splitIpaSpanTokens,
   type HistoricalChineseSchemeId,
 } from './index.ts';
+import { applyBeijing2075ToneSandhi, beijing2075Transcription, buildBeijing2075LexiconData } from './beijing-2075.ts';
 
 describe('@vocalcut/g2p pure runtime', () => {
   it('supports the four supported Mandarin transcription standards', () => {
@@ -425,7 +427,7 @@ describe('@vocalcut/g2p pure runtime', () => {
     expect(narrow).toEqual(['tʃ̺ɹ̠̩˥', 'tʃ̺ʰɹ̠̩˥', 'ʃ̺ɹ̠̩˥', 'ɹ̺ɹ̠̩˥˩', 'tsɹ̩˥˩', 'tsʰɹ̩˧˥', 'sɹ̩˥˩']);
   });
 
-  it('loads all 20 historical Chinese schemes (Old Chinese -> Later Han -> Qieyun -> Post-Qieyun) cleanly', async () => {
+  it('loads all 20 historical Chinese schemes cleanly and keeps dormant beijing-2075 rules intact', async () => {
     const schemeIds: HistoricalChineseSchemeId[] = [
       'pboc',
       'sagart2019-oc',
@@ -456,6 +458,17 @@ describe('@vocalcut/g2p pure runtime', () => {
       HistoricalChineseSchemeId,
       (typeof lexicons)[number]
     >;
+
+    // Dormant UntPhesoca《2075 年北京话音系（草）》rule module remains intact on disk for future use
+    const bj2075 = buildBeijing2075LexiconData();
+    expect(bj2075.chars.size).toBeGreaterThan(20000);
+    expect(beijing2075Transcription('bo', 1)).toBe('pʊ˥');
+    expect(beijing2075Transcription('ju', 1)).toBe('t͡ɕˢøʏ̯˥');
+    expect(beijing2075Transcription('ji', 1)).toBe('t͡si̞˥');
+    expect(beijing2075Transcription('zi', 1)).toBe('t͡sɘʴ˥');
+    expect(beijing2075Transcription('hua', 1, '花', true)).toBe('χwɵɻ˥');
+    expect(applyBeijing2075ToneSandhi(['n̩˨˩̰', 'χʌɔ̯˨˩̰'])).toEqual(['n̩˧˦', 'χʌɔ̯˨˩̰']);
+    expect(applyBeijing2075ToneSandhi(['sɪɹ̃˥˧', 't͡sɜɛ̯˥˧'])).toEqual(['sɪɹ̃˥', 't͡sɜɛ̯˥˧']);
 
     const qieyunIds: HistoricalChineseSchemeId[] = [
       'unt', 'msoeg', 'polyhedron', 'zhengzhang', 'panwuyun', 'wangli', 'karlgren',

@@ -675,6 +675,24 @@ class McpDictBridgeTest(unittest.TestCase):
         self.assertEqual(normalize_mcpdict_cell("tɕ'i55", tone_map)[0]["ipa"], "tɕʰi˥˥")
         self.assertEqual(normalize_mcpdict_cell("tʂ'ɨ35", tone_map)[0]["ipa"], "tʂʰɨ˧˥")
 
+    def test_normalize_post_vocalic_super_velar_nasal_and_syll_dot(self) -> None:
+        tone_map = {"1": ("53", "陰平"), "4": ("51", "陽平"), "6": ("213", "陽去")}
+        res_coda = normalize_mcpdict_cell("zaᵑ6", tone_map)[0]
+        self.assertEqual(res_coda["displayIpa"], "zaᵑ˨˩˧")
+        self.assertEqual(res_coda["ipa"], "zaŋ˨˩˧")
+        # Prenasalized onset ᵑɡ still strips ᵑ
+        res_onset = normalize_mcpdict_cell("ᵑɡa1", tone_map)[0]
+        self.assertEqual(res_onset["ipa"], "ɡa˥˧")
+        # Literal syll. notation normalizes cleanly to syllabic nasal
+        res_syll = normalize_mcpdict_cell("ŋsyll.4", tone_map)[0]
+        self.assertEqual(res_syll["displayIpa"], "ŋ̍˥˩")
+        self.assertEqual(res_syll["ipa"], "ŋ̩˥˩")
+        # NFC nasalized ẽ (U+1EBD) and ỹ (U+1EF9) must not be rejected as Vietnamese script
+        res_en = normalize_mcpdict_cell("me\u03036", tone_map)[0]
+        self.assertEqual(res_en["ipa"], "mẽ˨˩˧")
+        res_yn = normalize_mcpdict_cell("y\u03031", tone_map)[0]
+        self.assertEqual(res_yn["ipa"], "ỹ˥˧")
+
     def test_export_dialect_fts5_operational_error_fallback(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             tmp_dir = Path(tmp)

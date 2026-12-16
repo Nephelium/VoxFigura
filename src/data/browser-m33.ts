@@ -11,6 +11,12 @@ export const MID_HIGH_VALLEY_GUARD_LO = 360.0;
 export const MID_HIGH_VALLEY_GUARD_HI = 430.0;
 export const MID_HIGH_VALLEY_GUARD_MAX_ATTEN = 2.6;
 export const MID_HIGH_VALLEY_GUARD_RAD = 15;
+export const V5_NOISE_SPIKE_RAD = 3;
+export const V5_NOISE_VOICED_FREQ_CAP = 0.70;
+export const V5_NOISE_ALL_FREQ_CAP = 1.15;
+export const V5_NOISE_VOICED_TIME_CAP = 0.70;
+export const V5_NOISE_SOFT_KNEE = -0.15;
+export const V5_NOISE_SOFT_CAP = 0.20;
 
 export const M33_NAMES = [
   'HX', 'HY', 'JX', 'JA', 'LP', 'LD', 'VS', 'VO', 'TCX', 'TCY',

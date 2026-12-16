@@ -271,6 +271,7 @@ import {
   saveCurrentEntryToDictionary,
   saveCurrentSyllableToDictionary,
 } from './dictionary-save';
+import { resolveSpeechLabelsFromContext } from '@/components/studio/stage-speech-label';
 import {
   buildQuickIpaClip,
   buildQuickIpaGroups,
@@ -435,11 +436,13 @@ const yueDictionaryOptions = computed<SelectOption<string>[]>(() => [
   ...userLexiconBooks.value.filter((b) => isBookCompatibleWithLanguage(b, 'yue')).map((book) => ({ value: book.id, label: `个人词典 · ${book.name}` })),
 ]);
 const ltcDictionaryOptions = computed<SelectOption<string>[]>(() => [
-  ...HISTORICAL_CHINESE_SCHEMES.filter((s) => !isDictionarySuperseded(s.dictId)).map((s) => ({
-    value: s.dictId,
-    label: s.name,
-    keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}`,
-  })),
+  ...HISTORICAL_CHINESE_SCHEMES
+    .filter((s) => !isDictionarySuperseded(s.dictId))
+    .map((s) => ({
+      value: s.dictId,
+      label: s.name,
+      keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')} ${s.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
+    })),
   ...userLexiconBooks.value
     .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
     .map((book) => ({ value: book.id, label: `外挂 / 古音 · ${book.name}` })),
@@ -2731,14 +2734,22 @@ async function compileG2pToTrack(options?: { userInitiated?: boolean }): Promise
     }
 
     const uniqueLangs = [...new Set(compiledEntries.map((item) => item.lang))];
-    const clipLang: 'cmn' | 'en' | 'ja' | 'mixed' =
-      uniqueLangs.length === 1
-        ? uniqueLangs[0] === 'zh'
-          ? 'cmn'
-          : uniqueLangs[0] === 'en' || uniqueLangs[0] === 'ja'
-            ? uniqueLangs[0]
-            : 'mixed'
-        : 'mixed';
+    const clipLang: 'cmn' | 'en' | 'ja' | 'ipa' | 'mixed' = (() => {
+      if (uniqueLangs.length === 1) {
+        if (uniqueLangs[0] === 'zh' && !globalDialectDirective.value && !splitTextByDictionaryDirectives(plainAll).hasDirective) {
+          return 'cmn';
+        }
+        if (uniqueLangs[0] === 'en' || uniqueLangs[0] === 'ja') return uniqueLangs[0];
+      }
+      const rowLangs = [...new Set(reviewRows.value.map((r) => r.language).filter(Boolean))];
+      if (rowLangs.length === 1 && !globalDialectDirective.value) {
+        if (rowLangs[0] === 'ipa') return 'ipa';
+        if (rowLangs[0] === 'en') return 'en';
+        if (rowLangs[0] === 'ja') return 'ja';
+        if (rowLangs[0] === 'zh' && !splitTextByDictionaryDirectives(plainAll).hasDirective) return 'cmn';
+      }
+      return 'mixed';
+    })();
 
     const existing = activeClip.value;
     const clip: Clip = {
@@ -4640,7 +4651,10 @@ function handleCreateLexiconBook(): void {
 const importedDisplayedPose = shallowRef<Record<string, unknown> | null>(null);
 let trajectoryPrefetchAbort: AbortController | null = null;
 let trajectoryPrefetchBusy = false;
+let trajectoryPrefetchRetryTimer = 0;
 let trajectoryDirectSeq = 0;
+let trajectoryDirectInFlight = false;
+let lastAppliedTrajectoryIdx = -1;
 
 function buildTrajectoryPoseRequest(frame: AnnotationTractFrame, spk = speakerModel.value): PoseRequest {
   const ex = pendingExtras.value ?? store.currentTractExtras.value;
@@ -4652,28 +4666,69 @@ function buildTrajectoryPoseRequest(frame: AnnotationTractFrame, spk = speakerMo
   };
 }
 
-function applyResolvedTrajectoryPose(state: Record<string, unknown>): void {
+function quantizeTrajectoryIdx(idx: number, length: number, playing: boolean): number {
+  if (length <= 0 || idx < 0) return -1;
+  const clamped = Math.max(0, Math.min(length - 1, idx));
+  if (!playing) return clamped;
+  // 25 Hz playback stride (40 ms/frame) keeps full-3D VTL pose-batch 2x ahead of realtime.
+  return clamped & ~1;
+}
+
+function findNearestCachedTrajectoryPose(
+  frames: readonly AnnotationTractFrame[],
+  targetIdx: number,
+  spk: string,
+  maxRadius = 2,
+): { idx: number; state: Record<string, unknown> } | null {
+  for (let delta = 0; delta <= maxRadius; delta++) {
+    const candidates = delta === 0 ? [targetIdx] : [targetIdx - delta, targetIdx + delta];
+    for (const cand of candidates) {
+      if (cand < 0 || cand >= frames.length) continue;
+      const hit = getCachedVtlPose(buildTrajectoryPoseRequest(frames[cand], spk));
+      if (hit) {
+        return { idx: cand, state: (hit.state as Record<string, unknown>) ?? hit };
+      }
+    }
+  }
+  return null;
+}
+
+function applyResolvedTrajectoryPose(state: Record<string, unknown>, frameIdx?: number): void {
   const snap = state as unknown as PtbPoseSnapshot;
   if (snap?.centerline?.length && !userPinnedSection.value) {
     const summary = computeAreaReadouts(snap);
     if (summary) activeSectionIdx.value = summary.aminIdx;
   }
+  if (typeof frameIdx === 'number') {
+    lastAppliedTrajectoryIdx = frameIdx;
+  }
   importedDisplayedPose.value = state;
+}
+
+function clearTrajectoryPrefetchRetry(): void {
+  if (trajectoryPrefetchRetryTimer) {
+    window.clearTimeout(trajectoryPrefetchRetryTimer);
+    trajectoryPrefetchRetryTimer = 0;
+  }
 }
 
 function triggerTrajectoryPrefetch(startIndex: number): void {
   const frames = displayedTractFrames.value;
   if (!frames?.length || (store.engineStatus.value !== 'python-vtl' && store.engineStatus.value !== 'wasm-vtl')) return;
-  const safeStart = Math.max(0, Math.min(frames.length - 1, startIndex));
+  const playing = store.isPlaying.value;
+  const stride = playing ? 2 : 1;
+  const safeStart = quantizeTrajectoryIdx(startIndex, frames.length, playing);
+  if (safeStart < 0) return;
   const spk = speakerModel.value;
-  const winStart = store.isPlaying.value ? safeStart : Math.max(0, safeStart - 8);
-  const winEnd = Math.min(frames.length, store.isPlaying.value ? safeStart + 44 : safeStart + 16);
+  const winStart = playing ? safeStart : Math.max(0, safeStart - 8);
+  const winEnd = Math.min(frames.length, playing ? safeStart + 64 : safeStart + 16);
   const uncached: PoseRequest[] = [];
-  for (let i = winStart; i < winEnd; i++) {
+  for (let i = winStart; i < winEnd; i += stride) {
     const req = buildTrajectoryPoseRequest(frames[i], spk);
     if (!isVtlPosePendingOrCached(req)) uncached.push(req);
   }
   if (!uncached.length || trajectoryPrefetchBusy) return;
+  clearTrajectoryPrefetchRetry();
   if (!trajectoryPrefetchAbort || trajectoryPrefetchAbort.signal.aborted) {
     trajectoryPrefetchAbort = new AbortController();
   }
@@ -4682,39 +4737,63 @@ function triggerTrajectoryPrefetch(startIndex: number): void {
   const batch = uncached.slice(0, batchLimit);
   trajectoryPrefetchBusy = true;
   void prefetchVtlPoseBatch(batch, { signal, maxBatchSize: batchLimit })
-    .finally(() => {
+    .then((fetchedCount) => {
       trajectoryPrefetchBusy = false;
       if (signal.aborted) return;
-      // Refresh active frame immediately if it just landed in cache
-      const curIdx = activeTrajectoryIndex.value;
+      // Refresh active frame immediately if it (or an immediate neighbor) just landed in cache
+      const curRawIdx = activeTrajectoryIndex.value;
       const curFrames = displayedTractFrames.value;
-      if (curIdx >= 0 && curFrames?.[curIdx]) {
-        const curHit = getCachedVtlPose(buildTrajectoryPoseRequest(curFrames[curIdx]));
-        if (curHit) {
-          const resolved = (curHit.state as Record<string, unknown>) ?? curHit;
-          if (resolved !== importedDisplayedPose.value) {
-            applyResolvedTrajectoryPose(resolved);
+      if (curRawIdx >= 0 && curFrames?.length) {
+        const curIdx = quantizeTrajectoryIdx(curRawIdx, curFrames.length, store.isPlaying.value);
+        const curHit = findNearestCachedTrajectoryPose(curFrames, curIdx, speakerModel.value, 2);
+        if (curHit && curHit.state !== importedDisplayedPose.value) {
+          applyResolvedTrajectoryPose(curHit.state, curHit.idx);
+        }
+        // Keep sliding window topped up during playback (back off briefly if backend returned 0)
+        if (store.isPlaying.value) {
+          const nextLimit = Math.min(curFrames.length, curIdx + 56);
+          let nextUnfilled = -1;
+          for (let i = curIdx; i < nextLimit; i += 2) {
+            if (!isVtlPosePendingOrCached(buildTrajectoryPoseRequest(curFrames[i], speakerModel.value))) {
+              nextUnfilled = i;
+              break;
+            }
+          }
+          if (nextUnfilled >= 0) {
+            if (fetchedCount > 0) {
+              triggerTrajectoryPrefetch(nextUnfilled);
+            } else {
+              clearTrajectoryPrefetchRetry();
+              trajectoryPrefetchRetryTimer = window.setTimeout(() => {
+                trajectoryPrefetchRetryTimer = 0;
+                if (store.isPlaying.value && activeTrajectoryIndex.value >= 0) {
+                  triggerTrajectoryPrefetch(activeTrajectoryIndex.value);
+                }
+              }, 400);
+            }
           }
         }
-        // Keep sliding window topped up during playback
-        if (store.isPlaying.value) {
-          const nextUnfilled = curFrames.findIndex(
-            (f, idx) => idx >= curIdx && idx < Math.min(curFrames.length, curIdx + 36) && !isVtlPosePendingOrCached(buildTrajectoryPoseRequest(f)),
-          );
-          if (nextUnfilled >= 0) triggerTrajectoryPrefetch(nextUnfilled);
-        }
       }
+    })
+    .catch(() => {
+      trajectoryPrefetchBusy = false;
     });
 }
 
-// Warm-prefetch the opening 24 frames as soon as a trajectory is available
+// Warm-prefetch opening frames as soon as a trajectory is available or playback starts
 watch(
-  [displayedTractFrames, speakerModel, () => store.engineStatus.value],
-  ([frames, , eng], prev) => {
+  [displayedTractFrames, speakerModel, () => store.engineStatus.value, () => store.isPlaying.value],
+  ([frames, , eng, playing], prev) => {
     if (prev && (frames !== prev[0] || speakerModel.value !== prev[1])) {
+      clearTrajectoryPrefetchRetry();
       trajectoryPrefetchAbort?.abort();
       trajectoryPrefetchAbort = null;
       trajectoryPrefetchBusy = false;
+      trajectoryDirectInFlight = false;
+      lastAppliedTrajectoryIdx = -1;
+    }
+    if (prev && playing !== prev[3]) {
+      lastAppliedTrajectoryIdx = -1;
     }
     if (frames?.length && (eng === 'python-vtl' || eng === 'wasm-vtl')) {
       const idx = activeTrajectoryIndex.value >= 0 ? activeTrajectoryIndex.value : 0;
@@ -4726,27 +4805,55 @@ watch(
 // Deliver cached trajectory or pre-synthesis scrub frames synchronously (0 ms cache hit)
 watch(
   [activeTrajectoryIndex, scrubFallbackParams, displayedTractFrames, speakerModel, () => store.engineStatus.value],
-  ([idx, fallback, frames, spk, eng]) => {
-    if (idx >= 0 && frames?.[idx]) {
+  ([rawIdx, fallback, frames, spk, eng]) => {
+    if (rawIdx >= 0 && frames?.length) {
       if (eng !== 'python-vtl' && eng !== 'wasm-vtl') return;
+      const playing = store.isPlaying.value;
+      const idx = quantizeTrajectoryIdx(rawIdx, frames.length, playing);
+      if (idx < 0 || !frames[idx]) return;
       const req = buildTrajectoryPoseRequest(frames[idx], spk);
       const cached = getCachedVtlPose(req);
       if (cached) {
         const resolved = (cached.state as Record<string, unknown>) ?? cached;
         if (resolved !== importedDisplayedPose.value) {
-          applyResolvedTrajectoryPose(resolved);
+          applyResolvedTrajectoryPose(resolved, idx);
         }
-        if (store.isPlaying.value) {
-          triggerTrajectoryPrefetch(idx + 1);
+        if (playing) {
+          triggerTrajectoryPrefetch(idx + 2);
         }
         return;
       }
-      // Cache miss (cold start or sudden scrub): fetch current frame + kick lookahead batch
+      // During playback, render an adjacent cached frame if available and kick lookahead batch
+      // without flooding /vtl/pose at 50 req/sec or discarding responses on frame tick.
+      if (playing) {
+        const nearby = findNearestCachedTrajectoryPose(frames, idx, spk, 2);
+        if (nearby && nearby.state !== importedDisplayedPose.value && (nearby.idx >= lastAppliedTrajectoryIdx || !importedDisplayedPose.value)) {
+          applyResolvedTrajectoryPose(nearby.state, nearby.idx);
+        }
+        triggerTrajectoryPrefetch(idx);
+        if (!trajectoryDirectInFlight) {
+          trajectoryDirectInFlight = true;
+          const capturedFrames = frames;
+          const capturedIdx = idx;
+          void resolveVtlPose(req, { retries: 1, timeoutMs: 8000 })
+            .then((ans) => {
+              if (!ans || displayedTractFrames.value !== capturedFrames || !followingPlayheadTrajectory.value) return;
+              if (!importedDisplayedPose.value || capturedIdx >= lastAppliedTrajectoryIdx || !store.isPlaying.value) {
+                applyResolvedTrajectoryPose((ans.state as Record<string, unknown>) ?? ans, capturedIdx);
+              }
+            })
+            .finally(() => {
+              trajectoryDirectInFlight = false;
+            });
+        }
+        return;
+      }
+      // Paused scrub/step cache miss: exact frame fetch + lookahead batch
       const seq = ++trajectoryDirectSeq;
       triggerTrajectoryPrefetch(idx);
       void resolveVtlPose(req).then((ans) => {
-        if (!ans || seq !== trajectoryDirectSeq || activeTrajectoryIndex.value !== idx) return;
-        applyResolvedTrajectoryPose((ans.state as Record<string, unknown>) ?? ans);
+        if (!ans || seq !== trajectoryDirectSeq || activeTrajectoryIndex.value !== rawIdx) return;
+        applyResolvedTrajectoryPose((ans.state as Record<string, unknown>) ?? ans, idx);
       });
       return;
     }
@@ -4771,6 +4878,7 @@ watch(
       });
       return;
     }
+    lastAppliedTrajectoryIdx = -1;
     importedDisplayedPose.value = null;
   },
   { flush: 'sync' },
@@ -4786,7 +4894,9 @@ const metrics = computed(() => {
   return store.currentMetrics.value;
 });
 const liveSnapshot = computed<PtbPoseSnapshot | null>(() => {
-  const raw = activeScrubTractParams.value ? importedDisplayedPose.value : store.currentTractState.value;
+  const raw = activeScrubTractParams.value
+    ? (importedDisplayedPose.value ?? store.currentTractState.value)
+    : store.currentTractState.value;
   if (raw && typeof raw === 'object') return raw as unknown as PtbPoseSnapshot;
 
   return null;
@@ -6158,22 +6268,28 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
     const resolvedM27Rows = synthesis?.m27RowsPa
       ?? store.synthesisInfo(buffer)?.m27RowsPa
       ?? (preserveRecording ? source?.rows : undefined);
-    const activeSchemeName = (() => {
-      if (selectedDictionary.value?.name) return selectedDictionary.value.name.trim();
-      if (selectedGlobalSiniticDictId.value) {
-        return (findManagedDictionary(selectedGlobalSiniticDictId.value)?.name ?? '').trim();
-      }
-      const lang = clip.source?.lang;
-      if (lang === 'en') return '英语朗读';
-      if (lang === 'ja') return '日语朗读';
-      if (lang === 'ipa') return '国际音标';
-      const zhName = routedLanguageDictionaryName('zh');
-      return zhName ? zhName.replace(/\s*[（(].*[）)]$/, '').trim() : '普通话';
-    })();
+    const clipSyllables = clip.syllable_order
+      .map((id) => clip.syllables[id])
+      .filter((s): s is Syllable => Boolean(s));
+    const speechLabels = target === 'studio'
+      ? resolveSpeechLabelsFromContext({
+        lyrics: clip.source?.lyrics || g2pText.value,
+        syllables: clipSyllables,
+        clipLang: clip.source?.lang,
+        readingStandard: clip.source?.reading_standard,
+        transcription: clip.source?.transcription,
+        sourceKind: chosenSynthesis ? 'ipa-synth' : 'audio-reconstruct',
+        selectedDialectName: selectedDictionary.value?.name,
+        selectedDialectId: selectedDictionary.value?.id,
+        selectedGlobalSiniticDictId: selectedGlobalSiniticDictId.value || undefined,
+        initialDirective: globalDialectDirective.value,
+        reviewRows: (clip.source?.lyrics ?? '').trim() === g2pText.value.trim() ? reviewRows.value : undefined,
+      })
+      : null;
     const speechMeta = target === 'studio'
       ? {
-        title: activeSchemeName.slice(0, 10) || undefined,
-        subtitle: activeSchemeName ? `${activeSchemeName} · 朗读声形` : undefined,
+        title: speechLabels?.shortTitle ? speechLabels.shortTitle.slice(0, 24) : undefined,
+        subtitle: speechLabels?.bannerSubtitle ? speechLabels.bannerSubtitle.slice(0, 60) : undefined,
         equalDurationMs: equalSyllableDuration.value.enabled ? effectiveEqualSyllableTargetMs.value : undefined,
         consonantFloorPct: speechConsonantFloor.value.mode === 'min_ratio' ? speechConsonantFloor.value.minRatioPct : undefined,
         consonantFloorMs: speechConsonantFloor.value.mode === 'min_ms' ? speechConsonantFloor.value.minMs : undefined,
@@ -6193,6 +6309,7 @@ async function sendAnnotationAudio(target: AudioDestination): Promise<void> {
       sourceKind: chosenSynthesis ? 'ipa-synth' : 'audio-reconstruct',
       stageOrigin: target === 'studio' ? source?.origin : undefined,
       stageAudioTrack: target === 'studio' ? source?.target : undefined,
+      hideSubtitlesByDefault: target === 'studio' ? true : undefined,
       speechMeta,
     });
   } catch (error) {
@@ -6658,6 +6775,7 @@ onBeforeUnmount(() => {
   quickAuditionRequest?.abort();
   liveTractPlayer.stop();
   vowelRequest?.abort();
+  clearTrajectoryPrefetchRetry();
   trajectoryPrefetchAbort?.abort();
   vowelDragCleanup?.();
   crossPointerCleanup?.();
@@ -7101,7 +7219,7 @@ onBeforeUnmount(() => {
                   :playing="store.isPlaying.value"
                   :pause-updates="keyframeModalOpen"
                   :params="activeScrubTractParams ?? inspectorParams"
-                  :state="activeScrubTractParams ? importedDisplayedPose : null"
+                  :state="activeScrubTractParams ? (importedDisplayedPose ?? store.currentTractState.value) : null"
                   :extras="pendingExtras ?? store.currentTractExtras.value"
                   :interactive="!followImportedTract && !store.isPlaying.value"
                   :show-labels="showLabels"
@@ -8120,7 +8238,7 @@ onBeforeUnmount(() => {
             </div>
             <div class="rm-rule-item">
               <span class="rm-rule-num">3</span>
-              <span><strong>未训练语种 / 方言 / 标调 [IPA]</strong>：粤语、自建方言与带声调 <code>[IPA]</code> 严格按音标声调、连读变调与规则时长合成（无标调 <code>[IPA]</code> 在开启自然韵律时由 <code>LANG_IPA</code> 补全自然句调）。</span>
+              <span><strong>未训练语种 / 汉语方言 / 古音 / 标调 [IPA]</strong>：各类汉语方言（含内置方言词典、汉字音典导入方言与自建方言）、古汉语拟音及带声调 <code>[IPA]</code> 严格按音标声调、连读变调与规则时长合成（无标调 <code>[IPA]</code> 在开启自然韵律时由 <code>LANG_IPA</code> 补全自然句调）。</span>
             </div>
           </div>
         </div>
@@ -8137,7 +8255,7 @@ onBeforeUnmount(() => {
             <div class="rm-rule-item">
               <span class="rm-rule-num">无</span>
               <span>
-                <strong>未进训练集语种</strong>：粤语、自定义方言、显式标调 <code>[IPA]</code>（严格按词典音标声调与变调规则编译，不受普通话/英语语调覆盖）。
+                <strong>未进训练集语种</strong>：各类汉语方言（含内置方言词典、汉字音典导入方言与自建方言）、古汉语拟音、显式标调 <code>[IPA]</code>（严格按词典音标声调与变调规则编译，不受普通话/英语语调覆盖）。
               </span>
             </div>
           </div>

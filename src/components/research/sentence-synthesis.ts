@@ -1,5 +1,5 @@
-import { SAMPLE_RATE_HZ, type Clip } from '@vocalcut/core';
-import { partitionClipSentenceWindows } from '@/data/sentence-compiler';
+import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, type Clip } from '@vocalcut/core';
+import { partitionClipSynthesisWindows } from '@/data/sentence-compiler';
 import {
   synthesisGainMode,
   voiceRenderLabels,
@@ -16,10 +16,12 @@ import type { AnnotationTractFrame } from './annotation-edit';
 const FRAME_50HZ_SMP = 960; // 20 ms @ 48 kHz
 
 /**
- * Synthesize `[startSmp, endSmp)` of `clip`. When the clip contains multiple compiled
- * sentences separated by pause gaps (from sentence-ending punctuation), each sentence
- * window is synthesized independently so articulatory states do not bleed across sentences,
- * then stitched sample-accurately onto a unified 48 kHz `AudioBuffer`.
+ * Synthesize `[startSmp, endSmp)` of `clip`.
+ * - Multi-sentence clips are partitioned across inter-sentence pauses so vocal-tract states stay isolated.
+ * - Any span longer than `MAX_SEQUENCE_SECONDS` (60 s, 12,000 frames @ 200 Hz) — whether a single long
+ *   sentence, imported TextGrid/recording, or unpunctuated passage — is automatically subdivided into
+ *   <= 60 s windows (silence cuts with 0 overlap, continuous speech cuts with 120 ms raised-cosine
+ *   crossfade), streamed sequentially, and stitched sample-accurately with no hard total-duration cap.
  */
 export async function synthesizeClipBySentences(
   store: WorkbenchStore,
@@ -27,22 +29,34 @@ export async function synthesizeClipBySentences(
   options: SynthesizeRangeOptions,
   isCurrent: () => boolean,
 ): Promise<AudioBuffer | null> {
-  // Audio-reconstruction return (referenceTrack) already warps a unified real trajectory;
-  // do not split it into isolated windows.
-  if (options.referenceTrack) {
-    return store.synthesizeRange(options);
-  }
-
   const fromSmp = Math.max(clip.start_smp, options.startSmp ?? clip.start_smp);
   const toSmp = Math.min(clip.end_smp, options.endSmp ?? clip.end_smp);
   if (toSmp <= fromSmp) return null;
 
-  const windows = partitionClipSentenceWindows(clip, fromSmp, toSmp);
+  const totalDurationSmp = toSmp - fromSmp;
+  const maxSingleSmp = MAX_SEQUENCE_SECONDS * SAMPLE_RATE_HZ;
+
+  // Short audio-reconstruction return (`referenceTrack` <= 60 s) stays a single unified window;
+  // overlong `referenceTrack` (> 60 s) is subdivided without sentence breaks to stay within 60 s blocks.
+  const windows = partitionClipSynthesisWindows(clip, fromSmp, toSmp, {
+    splitSentences: !options.referenceTrack,
+    maxWindowSmp: maxSingleSmp,
+  });
   if (windows.length <= 1) {
-    return store.synthesizeRange(options);
+    return store.synthesizeRange({ ...options, _skipAutoWindow: true });
   }
 
-  const totalDurationSmp = toSmp - fromSmp;
+  const totalSeconds = totalDurationSmp / SAMPLE_RATE_HZ;
+  if (totalSeconds > 300) {
+    const mins = Math.floor(totalSeconds / 60);
+    const secs = Math.round(totalSeconds % 60);
+    store.pushToast(
+      `当前待合成片段约 ${mins} 分 ${secs} 秒，已自动切分为 ${windows.length} 段（每段 ≤ 60 秒）依次合成并流式播放。`,
+      'info',
+      5000,
+    );
+  }
+
   const effectiveMode = options.mode ?? voiceRenderMode.value;
   const effectiveGain = options.audioGain ?? synthesisGainMode.value;
 
@@ -63,6 +77,7 @@ export async function synthesizeClipBySentences(
   let totalCacheHits = 0;
   let maxWorkers = 1;
   let firstDetails: SynthesisInfo | undefined;
+  let previousEndSmp = fromSmp;
 
   const finalizeAbortedStream = (): void => {
     if (!streamChain) return;
@@ -77,28 +92,36 @@ export async function synthesizeClipBySentences(
     }
     const win = windows[wi];
     const winDurSmp = win.endSmp - win.startSmp;
+    const overlapLeft = wi > 0 ? Math.max(0, previousEndSmp - win.startSmp) : 0;
 
     if (streamChain) {
       streamChain.windowOffsetSmp = win.startSmp - fromSmp;
-      streamChain.windowOverlapSmp = 0;
+      streamChain.windowOverlapSmp = overlapLeft;
       streamChain.finalWindow = wi === windows.length - 1;
     }
 
-    // Synthesize each sentence window with `'original'` gain and normalize once across the
-    // stitched utterance below so sentence-level loudness contrasts stay natural.
+    // Synthesize each window with `'original'` gain and normalize once across the
+    // stitched utterance below so loudness stays consistent across segments.
     const audio = await store.synthesizeRange({
       ...options,
       startSmp: win.startSmp,
       endSmp: win.endSmp,
       audioGain: 'original',
       cacheWaveform: false,
+      _skipAutoWindow: true,
       streamPlay: streamChain ? options.streamPlay : undefined,
       onStreamTractFrames: options.onStreamTractFrames
         ? (winFrames) => {
-            const globalWinFrames = winFrames.map((f) => ({
-              ...f,
-              u: Math.max(0, Math.min(1, (win.startSmp + f.u * winDurSmp - fromSmp) / totalDurationSmp)),
-            }));
+            const globalWinFrames = winFrames
+              .map((f) => {
+                const sample = win.startSmp + f.u * winDurSmp;
+                return { f, sample };
+              })
+              .filter(({ sample }) => sample >= win.coreStartSmp && sample < win.coreEndSmp)
+              .map(({ f, sample }) => ({
+                ...f,
+                u: Math.max(0, Math.min(1, (sample - fromSmp) / totalDurationSmp)),
+              }));
             options.onStreamTractFrames?.([...mergedTractFrames, ...globalWinFrames]);
           }
         : undefined,
@@ -110,20 +133,36 @@ export async function synthesizeClipBySentences(
     }
 
     if (!combined) {
-      combined = new AudioBuffer({
-        numberOfChannels: audio.numberOfChannels,
-        sampleRate: SAMPLE_RATE_HZ,
-        length: totalDurationSmp,
-      });
+      try {
+        combined = new AudioBuffer({
+          numberOfChannels: audio.numberOfChannels,
+          sampleRate: SAMPLE_RATE_HZ,
+          length: totalDurationSmp,
+        });
+      } catch {
+        finalizeAbortedStream();
+        store.pushToast(
+          `浏览器无法分配约 ${(totalSeconds / 60).toFixed(1)} 分钟连续音频缓冲，请框选较短范围分段合成。`,
+          'warning',
+          6000,
+        );
+        return null;
+      }
     }
 
     const offset = win.startSmp - fromSmp;
+    const usableOverlap = Math.min(overlapLeft, audio.length, Math.max(0, totalDurationSmp - offset));
     for (let ch = 0; ch < combined.numberOfChannels; ch++) {
       const target = combined.getChannelData(ch);
       const src = audio.getChannelData(Math.min(ch, audio.numberOfChannels - 1));
       const copyLen = Math.min(src.length, winDurSmp, Math.max(0, totalDurationSmp - offset));
-      if (copyLen > 0) {
-        target.set(src.subarray(0, copyLen), offset);
+      if (copyLen <= 0) continue;
+      for (let i = 0; i < usableOverlap && i < copyLen; i++) {
+        const weight = 0.5 - 0.5 * Math.cos((Math.PI * (i + 0.5)) / usableOverlap);
+        target[offset + i] = target[offset + i] * (1 - weight) + src[i] * weight;
+      }
+      if (copyLen > usableOverlap) {
+        target.set(src.subarray(usableOverlap, copyLen), offset + usableOverlap);
       }
     }
 
@@ -143,24 +182,31 @@ export async function synthesizeClipBySentences(
       info.ignoredGeometryFields?.forEach((f) => ignoredSet.add(f));
       if (info.recordedArticulation?.length) {
         mergedRecordedArt.push(
-          ...info.recordedArticulation.map((span) => ({
-            ...span,
-            start_smp: span.start_smp + offset,
-            end_smp: span.end_smp + offset,
-          })),
+          ...info.recordedArticulation
+            .map((span) => ({
+              ...span,
+              start_smp: span.start_smp + offset,
+              end_smp: span.end_smp + offset,
+            }))
+            .filter((span) => span.end_smp > win.coreStartSmp - fromSmp && span.start_smp < win.coreEndSmp - fromSmp),
         );
       }
       info.tractFrames?.forEach((frame) => {
         const globalSmp = win.startSmp + frame.u * audio.length;
-        const u = Math.max(0, Math.min(1, (globalSmp - fromSmp) / totalDurationSmp));
-        mergedTractFrames.push({ ...frame, u });
+        if (globalSmp >= win.coreStartSmp && globalSmp < win.coreEndSmp) {
+          const u = Math.max(0, Math.min(1, (globalSmp - fromSmp) / totalDurationSmp));
+          mergedTractFrames.push({ ...frame, u });
+        }
       });
       info.m27RowsPa?.forEach((row, rowIdx) => {
         const globalSmp = win.startSmp + (rowIdx + 0.5) * FRAME_50HZ_SMP;
-        const slot = Math.floor((globalSmp - fromSmp) / FRAME_50HZ_SMP);
-        if (slot >= 0 && slot < expectedM27Rows) mergedM27Rows[slot] = row;
+        if (globalSmp >= win.coreStartSmp && globalSmp < win.coreEndSmp) {
+          const slot = Math.floor((globalSmp - fromSmp) / FRAME_50HZ_SMP);
+          if (slot >= 0 && slot < expectedM27Rows) mergedM27Rows[slot] = row;
+        }
       });
     }
+    previousEndSmp = win.endSmp;
   }
 
   if (!combined || !isCurrent()) {

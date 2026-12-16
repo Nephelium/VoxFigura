@@ -576,8 +576,17 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     hz = raw_hz
 
     tract_in = payload.get("tract_frames")
-    if not isinstance(tract_in, list) or not 1 <= len(tract_in) <= 12000:
-        raise ValueError("协同构音需要 1–12000 帧 200 Hz JD2 控制轨")
+    if not isinstance(tract_in, list) or len(tract_in) < 1:
+        raise AnnotationControlError(out_of_range_error(
+            "tract_frames.length", 0 if isinstance(tract_in, list) else -1, 1, 12000, "frames",
+            "协同构音控制轨为空（0 帧），请先编译有效文本或选择非空音段后重试",
+        ))
+    if len(tract_in) > 12000:
+        dur_s = len(tract_in) / float(hz)
+        raise AnnotationControlError(out_of_range_error(
+            "tract_frames.length", len(tract_in), 1, 12000, "frames",
+            f"单次协同构音请求超出 60 秒单窗上限（当前 {len(tract_in)} 帧 @ {hz} Hz，约 {dur_s:.1f} 秒；上限 12000 帧）。请缩短片段、在时间轴框选 60 秒以内范围，或由工作台自动分段合成。",
+        ))
     size = len(tract_in)
 
     tract_arr, err = validate_tract19_frames(
@@ -1183,7 +1192,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
     m33_unv_clean_50: Optional[np.ndarray] = None
     if ipa_cond_dim in (104, 108):
         from chunked_synthesis import predict_ipa2tract_m33_chunked
-        from kf_ipa_synth.phonetics import ipa_to_phon_features_32
+        from kf_ipa_synth.phonetics import ipa_to_phon_features_32, parse_fricativized_vowel
         from m33_onnx_runtime import (
             M33_MAX,
             M33_MIN,
@@ -1290,6 +1299,8 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         deferred_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
         deferred_src_pins: List[Tuple[int, int, np.ndarray, np.ndarray]] = []
         onset_nasal_pins: List[Tuple[int, int, Tuple[int, ...], int, np.ndarray, np.ndarray]] = []
+        unv_dyn_pr_cap_50 = np.zeros(n_50, dtype=bool)
+        fv_post_aspg_50 = np.zeros(n_50, dtype=np.float32)
 
         # Group consecutive stop/affricate micro-phases (closure -> release -> aspiration) of the SAME phoneme
         # so whole-phoneme `pos4` NEVER resets 3x and sub-20ms `release` NEVER overwrites closure frames!
@@ -1336,6 +1347,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
             phase4[g_s0:g_s1, 3] = 1.0 if g_voiced else 0.0
 
             last_cl_end = g_s0
+            has_sep_rel_and_asp = (
+                any(r == "release" for _, r, _ in group)
+                and any(r == "aspiration" for _, r, _ in group)
+            )
             for seg, role, allow_onset_nas in group:
                 eff_ipa = "sil" if seg.is_sil else canonicalize_ipa_lookup(seg.ipa)
                 idxs = np.flatnonzero((frame_t50 >= seg.start_sec) & (frame_t50 < seg.end_sec))
@@ -1422,18 +1437,33 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         or (str(tmpl.get("symbol", "")) in _M33_COLLISION_FORCE_REF_DYN)
                     )
                     if use_dyn_ref and tmpl is not None:
+                        tmpl_sym = str(tmpl.get("symbol", ""))
+                        use_canon_pose = tmpl_sym in _M33_FORCE_REF_USE_CANONICAL_POSE
+                        if seg.is_closure and use_canon_pose:
+                            # Do NOT overwrite tight IPA2Tract-Lite + canonical closure with unclosed 2-take template (e.g. cʰ)
+                            use_dyn_ref = False
+                    if use_dyn_ref and tmpl is not None:
                         org20 = tmpl["organ_mask_20"]
-                        pin_edge = 0.14 if span >= 3 else 0.28
-                        if (not seg.is_closure) and (str(tmpl.get("symbol", "")) in _M33_FORCE_REF_USE_CANONICAL_POSE):
+                        pin_edge = 0.45 if (use_canon_pose and not seg.is_closure) else (0.14 if span >= 3 else 0.28)
+                        if (not seg.is_closure) and use_canon_pose:
                             dyn_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
                             dyn_src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
                         else:
                             traj16 = tmpl["traj_16x33_norm"]
-                            half_n = max(2, len(traj16) // 2)
+                            n_tr = len(traj16)
+                            half_n = max(2, n_tr // 2)
                             if seg.is_closure and not seg.is_release:
-                                traj_part = traj16[:half_n]
+                                cl_end = max(2, (n_tr * 3) // 8) if has_sep_rel_and_asp else half_n
+                                traj_part = traj16[:cl_end]
+                            elif role == "release" and has_sep_rel_and_asp:
+                                r0 = max(2, (n_tr * 3) // 8)
+                                r1 = max(r0 + 2, (n_tr * 5) // 8)
+                                traj_part = traj16[r0:r1]
+                            elif role == "aspiration" and has_sep_rel_and_asp:
+                                a0 = max(4, (n_tr * 5) // 8)
+                                traj_part = traj16[a0:]
                             elif seg.is_release and not seg.is_closure:
-                                traj_part = traj16[len(traj16) - half_n :]
+                                traj_part = traj16[n_tr - half_n :]
                             else:
                                 traj_part = traj16
                             t_src = np.linspace(0.0, 1.0, len(traj_part), dtype=np.float32)
@@ -1448,15 +1478,71 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         # retain authentic airflow instead of collapsing into a silent stop.
                         if not seg.is_voiced:
                             dyn_src_13[:, 5] = np.minimum(dyn_src_13[:, 5], np.float32(-0.04))  # signed RA <= -0.04
+                            # Cap raw 2-take template PR <= 880 Pa (norm +0.10) so female V5 stays safely below
+                            # the nonlinear >900 Pa resonance cliff; calibrated canonical poses (χ, cʰ) keep their calibrated PR.
+                            if not use_canon_pose:
+                                dyn_src_13[:, 0] = np.minimum(dyn_src_13[:, 0], np.float32(0.10))
+                            if not seg.is_closure and (seg.is_release or seg.is_aspiration):
+                                unv_dyn_pr_cap_50[s0:min(n_50, s1 + 1)] = True
+                        if (not seg.is_closure) and tmpl_sym == "ʡ":
+                            # Epiglottal stop `ʡ` 2-take template has PR~483 Pa -> -67 dB silence; keep audible release floor (~850 Pa)
+                            dyn_src_13[:, 0] = np.maximum(dyn_src_13[:, 0], np.float32(0.0625))
                         src_mask_13 = np.zeros((1, 13), dtype=np.float32)
                         src_mask_13[0, [0, 1, 2, 3, 5, 10, 11]] = 1.0
-                        bell_src = _bell_env(span, peak=0.82, edge=pin_edge)[:, None] * src_mask_13
+                        bell_src = _bell_env(span, peak=0.86 if use_canon_pose else 0.82, edge=pin_edge)[:, None] * src_mask_13
                         deferred_src_pins.append((s0, s1, dyn_src_13, bell_src))
                     elif not exact_in_vocab and not seg.is_closure:
                         org20 = compute_m33_organ_mask_20(eff_ipa)
                         bell = _bell_env(span, peak=0.88, edge=0.14 if span >= 3 else 0.25)[:, None]
                         pin_2d = bell * org20[None, :]
-                        static_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        fv_seg = parse_fricativized_vowel(eff_ipa)
+                        pose_20_target = pose_n[:20].copy()
+                        if fv_seg is not None:
+                            v_part, f_part, fw = fv_seg
+                            if LOCAL_MODEL_MANAGER is None or LOCAL_MODEL_MANAGER.is_enabled("Tract2Area-Proxy"):
+                                try:
+                                    p_v_n = lookup_canonical_m33_pose_norm(m33_bank, v_part, is_closure=False, is_aspiration=False)
+                                    p_f_n = lookup_canonical_m33_pose_norm(m33_bank, f_part, is_closure=False, is_aspiration=False)
+                                    pv20 = denormalize_m33(p_v_n)[:20]
+                                    pf20 = denormalize_m33(p_f_n)[:20]
+                                    wf20 = compute_m33_organ_mask_20(f_part)
+                                    # Check oral minimum area (zones 0..3: labial/coronal/palatal/velar) and bisect into [0.08, 0.16] cm²
+                                    cur_a = float(np.min(predict_area(pose_20_target[None, :])[0, :4]))
+                                    if cur_a < 0.06 or cur_a > 0.22:
+                                        lo_a, hi_a = 0.18, 0.88
+                                        best_p20 = pose_20_target
+                                        best_err = abs(cur_a - 0.12)
+                                        for _ in range(6):
+                                            mid_a = 0.5 * (lo_a + hi_a)
+                                            a_vec = np.where(wf20 >= np.float32(0.70), np.float32(min(0.92, mid_a + 0.10)), np.float32(mid_a * 0.75))
+                                            cand_phys20 = (np.float32(1.0) - a_vec) * pv20 + a_vec * pf20
+                                            cand_full = denormalize_m33(pose_n)
+                                            cand_full[:20] = cand_phys20
+                                            cand_n20 = normalize_m33(np.clip(cand_full, M33_MIN, M33_MAX).astype(np.float32))[:20]
+                                            cand_a = float(np.min(predict_area(cand_n20[None, :])[0, :4]))
+                                            err = abs(cand_a - 0.12)
+                                            if err < best_err:
+                                                best_err = err
+                                                best_p20 = cand_n20
+                                            if cand_a > 0.12:
+                                                lo_a = mid_a
+                                            else:
+                                                hi_a = mid_a
+                                        pose_20_target = best_p20
+                                except Exception:
+                                    pass
+                            # Also anchor aerodynamic turbulence channels so fricativized vowels get crisp voiced frication
+                            fv_src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
+                            fv_src_mask = np.zeros((1, 13), dtype=np.float32)
+                            fv_src_mask[0, [0, 3, 5, 10, 11]] = 1.0
+                            fv_bell_src = _bell_env(span, peak=0.86 if f_part in ("v", "f") else 0.76, edge=0.25)[:, None] * fv_src_mask
+                            deferred_src_pins.append((s0, s1, fv_src_13, fv_bell_src))
+                            if f_part in ("v", "f"):
+                                fv_post_aspg_50[s0:s1] = np.maximum(
+                                    fv_post_aspg_50[s0:s1],
+                                    _bell_env(span, peak=0.58 if fw >= 0.45 else 0.52, edge=0.22),
+                                )
+                        static_20 = np.broadcast_to(pose_20_target[None, :], (span, 20)).copy()
                         deferred_pins.append((s0, s1, static_20, pin_2d))
 
                     # Pure velum opening (VO/VS) bell pin for nasalized vowels/continuants (\u0303) and nasal release (ⁿ),
@@ -1476,7 +1562,19 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         vel_rel_mask[:, 6] = _bell_env(span, peak=0.85, edge=0.40)
                         vel_rel_mask[:, 7] = _bell_env(span, peak=0.95, edge=0.45)
                         deferred_pins.append((s0, s1, vel_rel_20, vel_rel_mask))
-                    elif not seg.is_closure and "ˡ" in eff_nfd and "ˡ" not in eff_ignored and "\u031a" not in eff_nfd and "ⁿ" not in eff_nfd:
+                        if role == "nasal_release" and not seg.is_voiced:
+                            nr_phys = denormalize_m33(pose_n)
+                            nr_phys[20] = max(float(nr_phys[20]), 880.0)
+                            nr_phys[21] = max(float(nr_phys[21]), 0.088)
+                            nr_phys[22] = max(float(nr_phys[22]), 0.088)
+                            nr_phys[23] = max(float(nr_phys[23]), 0.025)
+                            nr_phys[25] = min(float(nr_phys[25]), -0.05)
+                            nr_phys[30] = max(float(nr_phys[30]), 0.08)
+                            nr_src = np.broadcast_to(normalize_m33(nr_phys)[None, 20:33], (span, 13)).copy()
+                            nr_mask = np.zeros((span, 13), dtype=np.float32)
+                            nr_mask[:, [0, 1, 2, 3, 5, 10]] = 0.78
+                            deferred_src_pins.append((s0, s1, nr_src, nr_mask))
+                    elif (role == "lateral_release") or (not seg.is_closure and "ˡ" in eff_nfd and "ˡ" not in eff_ignored and "\u031a" not in eff_nfd and "ⁿ" not in eff_nfd):
                         lat_rel_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
                         ts2_norm = float(2.0 * (0.0 - M33_MIN[15]) / (M33_MAX[15] - M33_MIN[15]) - 1.0)
                         ts3_norm = float(2.0 * (-0.90 - M33_MIN[16]) / (M33_MAX[16] - M33_MIN[16]) - 1.0)
@@ -1486,6 +1584,42 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                         lat_rel_mask[:, 15] = _bell_env(span, peak=0.90, edge=0.40)
                         lat_rel_mask[:, 16] = _bell_env(span, peak=0.98, edge=0.55)
                         deferred_pins.append((s0, s1, lat_rel_20, lat_rel_mask))
+                        if role == "lateral_release" and not seg.is_voiced:
+                            lr_phys = denormalize_m33(pose_n)
+                            lr_phys[20] = max(float(lr_phys[20]), 880.0)
+                            lr_phys[21] = max(float(lr_phys[21]), 0.088)
+                            lr_phys[22] = max(float(lr_phys[22]), 0.088)
+                            lr_phys[23] = max(float(lr_phys[23]), 0.025)
+                            lr_phys[25] = min(float(lr_phys[25]), -0.05)
+                            lr_phys[30] = max(float(lr_phys[30]), 0.08)
+                            lr_src = np.broadcast_to(normalize_m33(lr_phys)[None, 20:33], (span, 13)).copy()
+                            lr_mask = np.zeros((span, 13), dtype=np.float32)
+                            lr_mask[:, [0, 1, 2, 3, 5, 10]] = 0.78
+                            deferred_src_pins.append((s0, s1, lr_src, lr_mask))
+                    elif (not seg.is_closure) and (not seg.is_voiced) and float(pf32[s0, 13]) >= 0.5:
+                        # Voiceless nasals (`m̥, n̥, ŋ̊, ɴ̥, ɲ̊`): guarantee open velum so oral seal never chokes nasal airflow
+                        vn_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                        vn_vs_norm = float(2.0 * (0.82 - M33_MIN[6]) / (M33_MAX[6] - M33_MIN[6]) - 1.0)
+                        vn_vo_norm = float(2.0 * (0.85 - M33_MIN[7]) / (M33_MAX[7] - M33_MIN[7]) - 1.0)
+                        vn_20[:, 6] = np.maximum(vn_20[:, 6], np.float32(vn_vs_norm))
+                        vn_20[:, 7] = np.maximum(vn_20[:, 7], np.float32(vn_vo_norm))
+                        vn_mask = np.zeros((span, 20), dtype=np.float32)
+                        vn_mask[:, 6] = _bell_env(span, peak=0.88, edge=0.40)
+                        vn_mask[:, 7] = _bell_env(span, peak=0.95, edge=0.45)
+                        deferred_pins.append((s0, s1, vn_20, vn_mask))
+                    elif (not seg.is_closure) and (not seg.is_voiced) and eff_ipa in ("f", "θ"):
+                        # Protect weak non-sibilant voiceless fricatives `f`/`θ` from female high-F0 lip pinch / silence drop
+                        wk_src = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
+                        wk_mask = np.zeros((span, 13), dtype=np.float32)
+                        wk_mask[:, [0, 5, 10]] = _bell_env(span, peak=0.72, edge=0.25)[:, None]
+                        deferred_src_pins.append((s0, s1, wk_src, wk_mask))
+                        if eff_ipa == "f":
+                            f_20 = np.broadcast_to(pose_n[None, :20], (span, 20)).copy()
+                            ld_floor = float(2.0 * (0.42 - M33_MIN[5]) / (M33_MAX[5] - M33_MIN[5]) - 1.0)
+                            f_20[:, 5] = np.maximum(f_20[:, 5], np.float32(ld_floor))
+                            f_mask = np.zeros((span, 20), dtype=np.float32)
+                            f_mask[:, 5] = _bell_env(span, peak=0.75, edge=0.25)
+                            deferred_pins.append((s0, s1, f_20, f_mask))
 
                     # Restore sibilant frication release on voiced affricates `dʑ` (also `ȡʑ`/`ʥ`) and `dz` (`ʣ`)
                     # whose short release spans otherwise smooth into plain stop+vowel under IPA2Tract-Lite.
@@ -1571,7 +1705,21 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
 
                     if not seg.is_closure and has_phonation_diacritics(eff_ipa):
                         bell_s = _bell_env(span, peak=0.90, edge=0.25)[:, None]
-                        src_13 = np.broadcast_to(pose_n[None, 20:33], (span, 13)).copy()
+                        src_pose = pose_n[20:33].copy()
+                        # Korean fortis (`\u0348`) on voiceless stop/affricate release (`p͈, t͈, k͈, tɕ͈`):
+                        # keep glottis open enough for the release burst/frication (XB>=0.085, CA>=0.024)
+                        # instead of sealing it to XB=0.015/CA=0.0 which causes a -68..-96 dB silence black-hole in V5.
+                        if (not seg.is_voiced) and ("\u0348" in eff_nfd) and ("\u0348" not in eff_ignored) and seg.is_release:
+                            f_phys = denormalize_m33(pose_n)
+                            f_phys[20] = max(float(f_phys[20]), 920.0)
+                            f_phys[21] = max(float(f_phys[21]), 0.085)
+                            f_phys[22] = max(float(f_phys[22]), 0.085)
+                            f_phys[23] = max(float(f_phys[23]), 0.024)
+                            f_phys[25] = min(float(f_phys[25]), -0.06)
+                            if float(pf32[s0, 12]) >= 0.5:  # fortis affricate (e.g. tɕ͈) needs audible sibilant release
+                                f_phys[30] = max(float(f_phys[30]), 0.075)
+                            src_pose = normalize_m33(f_phys)[20:33]
+                        src_13 = np.broadcast_to(src_pose[None, :], (span, 13)).copy()
                         deferred_src_pins.append((s0, s1, src_13, np.broadcast_to(bell_s, (span, 13)).copy()))
                         if seg.is_voiced and _has_active_creaky_diacritic(eff_ipa):
                             creak_diac_50[s0:s1] = True
@@ -1757,6 +1905,16 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                     (np.float32(1.0) - w_n) * output_33_norm[s0:s1, :20] + w_n * closed_20_n[None, :]
                 )
         m33_gen_phys = denormalize_m33(output_33_norm)
+        # Keep unpinned voiceless ref-dynamic stop/affricate releases & aspirations (e.g. cʰ, kxʰ, t̪ʰ, p͆f͆ʰ)
+        # safely below the female >900 Pa V5 resonance cliff even when IPA2Tract-Lite predicts an overshoot residual.
+        unv_pr_guard = unv_dyn_pr_cap_50 & (pr_lk_50 <= 1e-3) & (vo_lk_50 <= 1e-3) & (~anchor_50)
+        if np.any(unv_pr_guard):
+            m33_gen_phys[unv_pr_guard, 20] = np.minimum(m33_gen_phys[unv_pr_guard, 20], np.float32(890.0))
+        fv_aspg_guard = (fv_post_aspg_50 > 1e-3) & (vo_lk_50 <= 1e-3) & (~anchor_50)
+        if np.any(fv_aspg_guard):
+            m33_gen_phys[fv_aspg_guard, 30] = np.maximum(m33_gen_phys[fv_aspg_guard, 30], fv_post_aspg_50[fv_aspg_guard])
+            m33_gen_phys[fv_aspg_guard, 23] = np.maximum(m33_gen_phys[fv_aspg_guard, 23], np.float32(0.062))
+            m33_gen_phys[fv_aspg_guard, 5] = np.maximum(m33_gen_phys[fv_aspg_guard, 5], np.float32(0.36))
         generated = m33_phys_to_m27_dpa(m33_gen_phys, raw[sample, 17]).astype(np.float64)
     else:
         cond, base, w_mask_50, _ = build_condition_from_segments(

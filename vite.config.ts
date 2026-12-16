@@ -1,4 +1,5 @@
 import { existsSync, readFileSync, readdirSync, createReadStream } from 'node:fs';
+import { Agent as HttpAgent } from 'node:http';
 import { fileURLToPath, URL } from 'node:url';
 import { defineConfig, type Plugin } from 'vite';
 import { browserModelPack } from './scripts/browser-model-pack';
@@ -96,6 +97,7 @@ export default defineConfig(({ mode, isPreview }) => {
     ? { name: 'hackathon', entry: './src/editions/hackathon/index.ts', devPort: 5174, previewPort: 4174, proxyPort: 3002 }
     : { name: 'public', entry: './src/editions/public.ts', devPort: 5173, previewPort: 4173, proxyPort: 3001 };
   const restrictedEditionPaths = contest ? [] : ['**/editions/hackathon/assets/**'];
+  const devProxyAgent = staticWeb ? undefined : new HttpAgent({ keepAlive: true, maxSockets: 64, keepAliveMsecs: 30_000 });
   return {
     base,
     envDir: false,
@@ -132,8 +134,8 @@ export default defineConfig(({ mode, isPreview }) => {
       headers: webHeaders,
       fs: { deny: ['.env', '.env.*', '*.{crt,pem}', '**/.git/**', '**/.zhihu-author-defaults.local.json', ...restrictedEditionPaths] },
       proxy: staticWeb ? undefined : {
-        '/api': { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true },
-        ...(base !== '/' ? { [`${base}api`]: { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true, rewrite: (p: string) => p.slice(base.length - 1) } } : {}),
+        '/api': { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true, agent: devProxyAgent },
+        ...(base !== '/' ? { [`${base}api`]: { target: process.env.VOCALCUT_PROXY_URL || `http://127.0.0.1:${edition.proxyPort}`, changeOrigin: true, agent: devProxyAgent, rewrite: (p: string) => p.slice(base.length - 1) } } : {}),
       },
     },
   };

@@ -189,7 +189,7 @@ const SUPERSEDE_HISTORICAL_RULES: ReadonlyArray<{ pattern: RegExp; excludePatter
   { pattern: /鄭張上古|郑张上古|^SG$/u, dictIds: ['builtin:ltc-zhengzhang-oc'] },
   { pattern: /鄭張尚芳|郑张尚芳|鄭張中古|郑张中古/u, excludePattern: /鄭張上古|郑张上古|^SG$/u, dictIds: ['builtin:ltc-zhengzhang'] },
   { pattern: /潘悟雲（2023）|潘悟云\(2023\)|潘悟雲2023|潘悟云2023/u, dictIds: ['builtin:ltc-panwuyun'] },
-  { pattern: /unt（2026）.*RTR|unt\(2026\).*RTR|unt切韻/iu, dictIds: ['builtin:ltc-unt'] },
+  { pattern: /unt（2026[^）]*）.*RTR|unt\(2026[^)]*\).*RTR|unt切韻RTR|unt切韵RTR/iu, excludePattern: /\bATR\b|通俗/iu, dictIds: ['builtin:ltc-unt'] },
   { pattern: /\bmsoeg\b/iu, dictIds: ['builtin:ltc-msoeg'] },
   { pattern: /古韻實用|古韵实用|polyhedron/iu, dictIds: ['builtin:ltc-polyhedron'] },
   { pattern: /中唐.*unt/iu, dictIds: ['builtin:ltc-mid-tang'] },
@@ -248,10 +248,14 @@ export const supersededBuiltinDictIds = computed<ReadonlySet<string>>(() => {
   const set = new Set<string>();
   for (const book of userLexiconBooks.value) {
     if (book.sourceMeta?.provider === 'mcpdict' && book.sourceMeta.pinned !== false) {
+      const metaText = `${book.name} ${book.sourceMeta.langName ?? ''} ${book.sourceMeta.shortName ?? ''} ${book.sourceMeta.langId ?? ''}`;
+      const isUntNonRtrVariant = /\bATR\b|通俗|廣韻::(?:15|16)\b/iu.test(metaText);
       for (const id of book.sourceMeta.supersedesDictIds ?? []) {
         // Never fold away the standalone `yue` DialectStudioView tone/sandhi template example
         // even for legacy pinned MCPDict books that persisted `yue` in `supersedesDictIds`.
         if (id === 'yue') continue;
+        // Legacy pinned MCPDict unt ATR / popular variants wrongly matched `/unt切韻/` and hid built-in unt RTR.
+        if (id === 'builtin:ltc-unt' && isUntNonRtrVariant) continue;
         set.add(id);
       }
     }

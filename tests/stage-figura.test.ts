@@ -3,6 +3,11 @@ import type { Clip, VcProject } from '@vocalcut/core';
 import { figuraKeyLabel, figuraRollNotes, figuraTitleFor } from '../src/components/studio/stage-figura';
 import { hasSpokenSyllables, resolveFiguraStageMode } from '../src/components/studio/stage-figura-speech';
 import { DEFAULT_STAGE_CINEMA, STAGE_LOOK_OPTIONS, readStageCinemaConfig } from '../src/components/studio/stage-fx';
+import {
+  isMandarinStandardLabel,
+  resolveSpeechLabelsFromContext,
+  resolveStageSpeechDisplay,
+} from '../src/components/studio/stage-speech-label';
 
 function phrase(): Clip {
   const target = (id: string, start: number, end: number, st: number, voiced = true) => ({
@@ -135,6 +140,139 @@ describe('Figura stage look', () => {
     expect(figuraTitleFor({ name: '未命名工程' } as VcProject, '', '琵琶行.wav')).toBe('琵琶行');
     expect(figuraTitleFor({ name: '未命名工程' } as VcProject, '', '琵琶行 · 洞箫伴奏 (2)')).toBe('琵琶行');
     expect(figuraTitleFor({ name: '未命名工程' } as VcProject, '', '主声部')).toBe('');
+    expect(figuraTitleFor({ name: '未命名工程' } as VcProject, '', '[the north wind and the s')).toBe('');
     expect(figuraTitleFor({ name: '未命名工程' } as VcProject, ' 长恨歌 ', '琵琶行')).toBe('长恨歌');
+  });
+
+  it('persists lookTitle up to 24 characters for English and longer Chinese titles', () => {
+    const longTitle = 'The North Wind & The Sun Extra';
+    const project = {
+      layer_order: ['bg'],
+      layers: {
+        bg: {
+          id: 'bg',
+          kind: 'background',
+          z_index: 0,
+          visible: true,
+          keys: { cinema_fx: [{ t_smp: 0, frame: JSON.stringify({ look: 'figura', lookTitle: longTitle }) }] },
+        },
+      },
+      tracks: {},
+      track_order: [],
+    } as unknown as VcProject;
+    expect(readStageCinemaConfig(project).lookTitle).toBe(longTitle.slice(0, 24));
+  });
+
+  it('adapts speech poster header labels from explicit directives and rule recognition without leaking UntPhesoca onto non-Mandarin inputs', () => {
+    expect(isMandarinStandardLabel('UntPhesoca · 宽式 · 朗读声形')).toBe(true);
+    expect(isMandarinStandardLabel('UntPhesoca')).toBe(true);
+    expect(isMandarinStandardLabel('北京官话 · 严式')).toBe(true);
+    expect(isMandarinStandardLabel('吴语 · 苏州 · 朗读声形')).toBe(false);
+
+    // 1. Pure Mandarin Hanzi keeps the Mandarin standard
+    const mandarin = resolveSpeechLabelsFromContext({
+      lyrics: '北风与太阳',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(mandarin.isMandarinStandardApplicable).toBe(true);
+    expect(mandarin.bannerSubtitle).toBe('UntPhesoca · 宽式 · 朗读声形');
+
+    // 2. Pure English omits UntPhesoca completely
+    const english = resolveSpeechLabelsFromContext({
+      lyrics: 'The north wind and the sun were disputing.',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(english.isMandarinStandardApplicable).toBe(false);
+    expect(english.bannerSubtitle).toBe('英语 · 朗读声形');
+    expect(english.bannerSubtitle).not.toContain('UntPhesoca');
+
+    // 3. Bracketed IPA (like `[the north wind and the sun]` or `[pʰa˥ tʰa˧˥]`) resolves to IPA
+    const bracketIpa = resolveSpeechLabelsFromContext({
+      lyrics: '[the north wind and the sun]',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(bracketIpa.isMandarinStandardApplicable).toBe(false);
+    expect(bracketIpa.bannerSubtitle).toBe('国际音标 · IPA');
+    expect(bracketIpa.shortTitle).toBe('国际音标');
+
+    const narrowIpa = resolveSpeechLabelsFromContext({
+      lyrics: 'kʰɛ˥ ɕin˥ tɕjəʊ˦˩',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(narrowIpa.isMandarinStandardApplicable).toBe(false);
+    expect(narrowIpa.bannerSubtitle).toBe('国际音标 · IPA');
+
+    // 4. Explicit dialect / Cantonese / historical directives override Mandarin standard
+    const yue = resolveSpeechLabelsFromContext({
+      lyrics: '【粤语】北风同太阳',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(yue.isMandarinStandardApplicable).toBe(false);
+    expect(yue.bannerSubtitle).toBe('粤语 · 朗读声形');
+
+    const dialectGlobal = resolveSpeechLabelsFromContext({
+      lyrics: '白日依山尽',
+      selectedDialectName: '吴语 · 苏州（自定义）',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(dialectGlobal.isMandarinStandardApplicable).toBe(false);
+    expect(dialectGlobal.bannerSubtitle).toBe('吴语 · 苏州 · 朗读声形');
+
+    // 5. Explicit directive + multi-language mixing
+    const mixed = resolveSpeechLabelsFromContext({
+      lyrics: '你好 hello',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(mixed.isMandarinStandardApplicable).toBe(false);
+    expect(mixed.bannerSubtitle).toBe('普通话 / 英语 · 朗读声形');
+    expect(mixed.bannerSubtitle).not.toContain('UntPhesoca');
+
+    // 6. Korean & Japanese rule detection
+    const korean = resolveSpeechLabelsFromContext({
+      lyrics: '안녕하세요',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(korean.bannerSubtitle).toBe('韩语 · 朗读声形');
+
+    const japanese = resolveSpeechLabelsFromContext({
+      lyrics: 'こんにちは世界',
+      mandarinSchemeLabel: 'UntPhesoca宽',
+    });
+    expect(japanese.bannerSubtitle).toBe('日语 · 朗读声形');
+  });
+
+  it('auto-corrects legacy stage clips that mistakenly stored UntPhesoca metadata on IPA/English clips', () => {
+    const ipaClip: Clip = {
+      ...speechPhrase(),
+      source: {
+        lyrics: '[the north wind and the sun]',
+        lang: 'mixed',
+        transcription: 'UntPhesoca宽',
+      },
+      syllable_order: ['s1', 's2'],
+      syllables: {
+        s1: { ...speechPhrase().syllables.s1, text: '[making]', tone_levels: undefined },
+        s2: { ...speechPhrase().syllables.s2, text: '[the]', tone_levels: undefined },
+      },
+    };
+    const resolved = resolveStageSpeechDisplay(ipaClip, {
+      speechMeta: {
+        title: 'UntPhesoca',
+        subtitle: 'UntPhesoca · 宽式 · 朗读声形',
+      },
+    });
+    expect(resolved.bannerSubtitle).toBe('国际音标 · IPA');
+    expect(resolved.shortTitle).toBe('国际音标');
+    expect(resolved.bannerSubtitle).not.toContain('UntPhesoca');
+
+    // Explicit custom dialect speechMeta is preserved verbatim
+    const dialectResolved = resolveStageSpeechDisplay(speechPhrase(), {
+      speechMeta: {
+        title: '中山粤语',
+        subtitle: '中山粤语 · 朗读声形',
+      },
+    });
+    expect(dialectResolved.bannerSubtitle).toBe('中山粤语 · 朗读声形');
+    expect(dialectResolved.shortTitle).toBe('中山粤语');
   });
 });

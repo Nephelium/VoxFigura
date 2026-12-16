@@ -201,7 +201,7 @@ export function readStageCinemaConfig(project: VcProject): StageCinemaConfig {
         ? Math.max(0.6, Math.min(4, parsed.outroSec)) : 1.5,
       outroTitle: typeof parsed.outroTitle === 'string' ? parsed.outroTitle.slice(0, 60) : DEFAULT_STAGE_CINEMA.outroTitle,
       outroSubtitle: typeof parsed.outroSubtitle === 'string' ? parsed.outroSubtitle.slice(0, 80) : DEFAULT_STAGE_CINEMA.outroSubtitle,
-      lookTitle: typeof parsed.lookTitle === 'string' ? parsed.lookTitle.slice(0, 10) : DEFAULT_STAGE_CINEMA.lookTitle,
+      lookTitle: typeof parsed.lookTitle === 'string' ? parsed.lookTitle.slice(0, 24) : DEFAULT_STAGE_CINEMA.lookTitle,
       lookSeal: typeof parsed.lookSeal === 'string' ? parsed.lookSeal.slice(0, 16) : DEFAULT_STAGE_CINEMA.lookSeal,
       pianoRoll: typeof parsed.pianoRoll === 'boolean' ? parsed.pianoRoll : DEFAULT_STAGE_CINEMA.pianoRoll,
       rollKeyLabel: ROLL_KEY_LABEL_OPTIONS.some(o => o.value === parsed.rollKeyLabel) ? parsed.rollKeyLabel! : DEFAULT_STAGE_CINEMA.rollKeyLabel,

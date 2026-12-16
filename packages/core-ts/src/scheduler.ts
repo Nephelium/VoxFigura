@@ -83,6 +83,8 @@ export interface ScheduleSegmentInput {
   voiced: boolean;
   preferred_ms: number;
   min_ms?: number;
+  /** When true, respect preferred_ms above the default 180 ms automatic cap (e.g. user-edited durations). */
+  preserve_preferred_ms?: boolean;
   is_stop?: boolean;
   stop_timing?: StopTiming;
   params?: number[];
@@ -203,7 +205,9 @@ function segmentMinAndPreferredMs(seg: ScheduleSegmentInput): { minMs: number; p
     return { minMs, prefMs: Math.max(minMs, seg.preferred_ms || 45) };
   }
   const minMs = seg.min_ms ?? 50;
-  const prefMs = Math.max(minMs, Math.min(Math.max(180, minMs), seg.preferred_ms));
+  const prefMs = seg.preserve_preferred_ms
+    ? Math.max(minMs, seg.preferred_ms)
+    : Math.max(minMs, Math.min(Math.max(180, minMs), seg.preferred_ms));
   return { minMs, prefMs };
 }
 

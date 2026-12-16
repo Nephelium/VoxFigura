@@ -8,6 +8,7 @@ import {
   combineIpaDiacritic,
   nasalPoseIpa,
   normalizedPhone,
+  parseFricativizedVowel,
   parseIpaSuprasegmentals,
   phoneTraits,
   poseLookupIpa,
@@ -779,5 +780,33 @@ describe('JD2 conditioned posture', () => {
     const toneButtons = FALLBACK_TONE_GROUPS[1].items;
     const favKeys = new Set(toneButtons.map((item) => ipaFavoriteKey(item)));
     expect(favKeys.size).toBe(toneButtons.length);
+
+    // Fricativized vowels (iᶨ, iᶽ, i͡ʝ, i͡ʑ, yᶽ, uᵛ) & heterorganic double articulations (k͡p, ɡ͡b) & W02 dental fronting
+    expect(splitPhoneNotation('iᶽ˥')).toEqual(['iᶽ']);
+    expect(splitPhoneNotation('yᶽ˥˩')).toEqual(['yᶽ']);
+    expect(splitPhoneNotation('i͡ʑ˥')).toEqual(['i͡ʑ']);
+    expect(parseFricativizedVowel('iᶨ')).toEqual({ vowelPart: 'i', fricativePart: 'ʝ', weight: 0.4 });
+    expect(parseFricativizedVowel('iᶽ')).toEqual({ vowelPart: 'i', fricativePart: 'ʑ', weight: 0.4 });
+    expect(parseFricativizedVowel('i͡ʑ')).toEqual({ vowelPart: 'i', fricativePart: 'ʑ', weight: 0.48 });
+
+    const poseI = resolvePtbIpaPose('i', 'JD2');
+    const poseIZ = resolvePtbIpaPose('iᶽ', 'JD2');
+    const poseITieZ = resolvePtbIpaPose('i͡ʑ', 'JD2');
+    expect(poseIZ.isFallback).toBe(false);
+    expect(poseITieZ.isFallback).toBe(false);
+    expect(poseIZ.params.TTX).not.toBeCloseTo(poseI.params.TTX, 2);
+
+    const poseKP = resolvePtbIpaPose('k͡p', 'JD2');
+    const poseP = resolvePtbIpaPose('p', 'JD2');
+    const poseK = resolvePtbIpaPose('k', 'JD2');
+    expect(poseKP.isFallback).toBe(false);
+    // Organ-salience double articulation preserves BOTH bilabial closure (LD near p) and velar dorsum (TCY near k)
+    expect(Math.abs(poseKP.params.LD - poseP.params.LD)).toBeLessThan(0.25);
+    expect(Math.abs(poseKP.params.TCY - poseK.params.TCY)).toBeLessThan(0.35);
+
+    // W02 dental diacritic avoids JD2 absolute TTX >= 4.92 leap
+    const w02T = resolvePtbIpaPose('t', 'W02').params19;
+    const w02Td = applyJd2DiacriticModifiers('t̪', w02T, 't', 'W02');
+    expect(w02Td[10]).toBeCloseTo(w02T[10] + 0.35, 3);
   });
 });

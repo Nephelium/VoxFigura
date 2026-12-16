@@ -2,6 +2,7 @@ import { SAMPLE_RATE_HZ, type VcProject } from '@vocalcut/core';
 import type { NleClip } from './nle-timeline';
 import { studioAudioContext } from './studio-media';
 import { prepareScene, drawScene, MOVIE_WIDTH, MOVIE_HEIGHT, visualLimit } from './stage-scene';
+import { clearExportStageAnatomyCache, prefetchStageExportPoses } from './stage-tract-renderer';
 import { scheduleStageAudio, type StageAudioPart } from './stage-audio';
 import type { StageExportRange } from './stage-mp4';
 
@@ -25,7 +26,13 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
   const canvas = document.createElement('canvas'); canvas.width = MOVIE_WIDTH; canvas.height = MOVIE_HEIGHT;
   await prepareScene(project,clips);
   signal.throwIfAborted();
-  await drawScene(canvas,project,clipId,clips,rangeStart);
+  const initialSamples: number[] = [];
+  const warmCount = Math.min(30, Math.max(1, Math.ceil((spanSmp / SAMPLE_RATE_HZ) * 30)));
+  for (let i = 0; i < warmCount; i++) {
+    initialSamples.push(rangeStart + Math.round(i * SAMPLE_RATE_HZ / 30));
+  }
+  await prefetchStageExportPoses(project, clipId, clips, initialSamples, { signal });
+  await drawScene(canvas,project,clipId,clips,rangeStart,undefined,() => !signal.aborted,{ signal });
   const manualFrames = typeof CanvasCaptureMediaStreamTrack !== 'undefined' && 'requestFrame' in CanvasCaptureMediaStreamTrack.prototype;
   const stream = canvas.captureStream(manualFrames ? 0 : 30);
   const videoTrack = stream.getVideoTracks()[0] as CanvasCaptureMediaStreamTrack;
@@ -91,16 +98,27 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
       const origin = context.currentTime;
       nodes.push(...scheduleStageAudio(context, limiter, scopedSound, origin, rangeStart));
       let firstTick = true;
+      let prefetchedUntilSec = warmCount / 30;
       async function tick() {
         if (failed || signal.aborted) return;
         try {
           const now = context.currentTime, elapsed = now-origin;
           if (elapsed >= durationSec) { progress(1); recorder.stop(); return; }
+          if (elapsed + 0.5 >= prefetchedUntilSec && prefetchedUntilSec < durationSec) {
+            const aheadStart = prefetchedUntilSec;
+            const aheadEnd = Math.min(durationSec, aheadStart + 1.5);
+            prefetchedUntilSec = aheadEnd;
+            const aheadSamples: number[] = [];
+            for (let s = aheadStart; s < aheadEnd; s += 1 / 30) {
+              aheadSamples.push(rangeStart + Math.round(s * SAMPLE_RATE_HZ));
+            }
+            void prefetchStageExportPoses(project, clipId, clips, aheadSamples, { signal }).catch(() => {});
+          }
           if (firstTick) {
             firstTick = false;
             if (manualFrames) videoTrack.requestFrame();
           } else {
-            await drawScene(canvas,project,clipId,clips,rangeStart + Math.round(elapsed * SAMPLE_RATE_HZ));
+            await drawScene(canvas,project,clipId,clips,rangeStart + Math.round(elapsed * SAMPLE_RATE_HZ),undefined,() => !signal.aborted && !failed,{ signal });
             if (failed) return;
             if (manualFrames) videoTrack.requestFrame();
           }
@@ -118,5 +136,6 @@ export async function recordStageMovie(project: VcProject, clipId: string, clips
     for (const track of new Set([...stream.getTracks(),...mix.stream.getTracks()])) track.stop();
     try { silence.stop(); } catch { /* not started */ }
     silence.disconnect(); limiter.disconnect(); mix.disconnect();
+    clearExportStageAnatomyCache();
   }
 }

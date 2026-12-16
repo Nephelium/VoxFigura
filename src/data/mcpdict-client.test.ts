@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { normalizeMcpDictCell } from './mcpdict-cleaner';
 import {
   BUILTIN_DICTIONARY_SOURCES,
   addDictionaryAlias,
@@ -97,6 +98,30 @@ describe('MCPDict pin superseding, lazy lexicon storage, and universal dictionar
     expect(matchSupersededBuiltinDialects('成都話', '四川省 成都市')).toContain('builtin:dia-cmn-cd');
     expect(matchSupersededBuiltinDialects('廣韻 · 鄭張尚芳擬音', '切韻音系')).toContain('builtin:ltc-zhengzhang');
     expect(matchSupersededBuiltinDialects('老國音', '近代官話')).toContain('builtin:ltc-onp');
+    expect(matchSupersededBuiltinDialects('廣韻 · unt（2026）擬音 RTR', '切韻 / 廣韻音系', ['unt切韻RTR', '廣韻::14'])).toContain('builtin:ltc-unt');
+    // Pinning unt ATR or unt 通俗 must NEVER supersede built-in unt RTR (`builtin:ltc-unt`)
+    expect(matchSupersededBuiltinDialects('廣韻 · unt（2026）擬音 ATR', '切韻 / 廣韻音系', ['unt切韻ATR', '廣韻::15'])).not.toContain('builtin:ltc-unt');
+    expect(matchSupersededBuiltinDialects('廣韻 · unt 通俗擬音', '切韻 / 廣韻音系', ['unt通俗', '廣韻::16'])).not.toContain('builtin:ltc-unt');
+  });
+
+  it('never hides built-in unt Qieyun RTR even when a legacy pinned MCPDict unt ATR book persisted builtin:ltc-unt in supersedesDictIds', () => {
+    const legacyUntAtr = importUserLexiconBook({
+      name: '廣韻 · unt（2026）擬音 ATR',
+      baseDictionaryId: 'external:mcpdict',
+      sourceMeta: {
+        provider: 'mcpdict',
+        langId: '廣韻::15',
+        langName: '廣韻 · unt（2026）擬音 ATR',
+        shortName: 'unt切韻ATR',
+        pinned: true,
+        isHistorical: true,
+        supersedesDictIds: ['builtin:ltc-unt'],
+      },
+      entries: {},
+    });
+    expect(legacyUntAtr).not.toBeNull();
+    createdBookIds.push(legacyUntAtr!.id);
+    expect(supersededBuiltinDictIds.value.has('builtin:ltc-unt')).toBe(false);
   });
 
   it('pins MCPDict dialect/historical tables, transfers aliases without permanent tombstones, and restores cleanly on unpin', async () => {
@@ -429,5 +454,21 @@ describe('MCPDict pin superseding, lazy lexicon storage, and universal dictionar
     } finally {
       updateDictionaryPrefs(prevPrefs);
     }
+  });
+
+  it('normalizes post-vocalic superscript velar nasal ᵑ to ŋ and syll. to syllabic diacritic in parity with Python', () => {
+    const toneMap = { '1': ['53', '陰平'], '4': ['51', '陽平'], '6': ['213', '陽去'] } as const;
+    const coda = normalizeMcpDictCell('zaᵑ6', toneMap)[0];
+    expect(coda.displayIpa).toBe('zaᵑ˨˩˧');
+    expect(coda.ipa).toBe('zaŋ˨˩˧');
+    const onset = normalizeMcpDictCell('ᵑɡa1', toneMap)[0];
+    expect(onset.ipa).toBe('ɡa˥˧');
+    const syll = normalizeMcpDictCell('ŋsyll.4', toneMap)[0];
+    expect(syll.displayIpa).toBe('ŋ̍˥˩');
+    expect(syll.ipa).toBe('ŋ̩˥˩');
+    const en = normalizeMcpDictCell('me\u03036', toneMap)[0];
+    expect(en.ipa).toBe('mẽ˨˩˧');
+    const yn = normalizeMcpDictCell('y\u03031', toneMap)[0];
+    expect(yn.ipa).toBe('ỹ˥˧');
   });
 });

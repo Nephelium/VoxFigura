@@ -65,7 +65,7 @@ def prepare_live_trill(engine, pose, place):
     """Cache one articulation cycle when posture changes, outside the audio callback."""
     if place is None:
         return None
-    if (getattr(engine,'speaker',None) not in ('JD2','JD2-2D') or
+    if (getattr(engine,'speaker',None) not in ('JD2','JD2-2D','W02','W02-2D') or
         not isinstance(place,str) or place not in GESTURES):
         raise ValueError('未知颤音部位或当前声道不支持颤音')
     rate=GESTURES[place][0]

@@ -121,8 +121,8 @@
   },
   "model_assets": {
     "engine/model_bundle/models/IPA2Tract-Lite/canonical_m33_poses_narrow.json": {
-      "bytes": 221560,
-      "sha256": "eefc5d47b50d74d569249376404271245cfc3098121890eb3b0022ce5741015a"
+      "bytes": 106561,
+      "sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec"
     },
     "engine/model_bundle/models/IPA2Tract-Lite/ref_dynamic_m33_bank.json": {
       "bytes": 2358629,

@@ -7,6 +7,7 @@ import {
   readTimeline,
   readVisualLaneHidden,
   removeVisualLaneFromProject,
+  resolveInitialSubtitleVisibility,
   stageAudioTrackKeys,
   stageLayer,
   timelineKeys,
@@ -14,6 +15,9 @@ import {
   visualLaneHiddenKeys,
   type NleClip,
 } from '@/components/studio/nle-timeline';
+import { defaultVtlTransport } from '@vocalcut/model-adapters';
+import { prefetchStageExportPoses } from '@/components/studio/stage-tract-renderer';
+import { clearVtlPoseClientCache, resolveVtlPose } from '@/data/vtl-pose-client';
 import {
   DEFAULT_SUBTITLE_CAPTION_FX,
   DEFAULT_TRANSFORMS,
@@ -345,6 +349,137 @@ describe('Studio stage audit fixes & upgrades', () => {
       expect(v3Companion).toBeDefined();
     } finally {
       sessionMedia.delete('aud1');
+    }
+  });
+
+  it('hides V3 subtitles by default for speech-synthesis studio transfers on fresh timelines while preserving explicit edits and singing arrangements', () => {
+    // Fresh empty timeline: speech synthesis turns V3 OFF by default
+    expect(resolveInitialSubtitleVisibility(true, [], {
+      isUpdateExisting: false,
+      hideSubtitlesByDefault: true,
+    })).toBe(false);
+
+    // Timeline with only a V0 backdrop clip still counts as fresh for voice/subtitle visibility
+    expect(resolveInitialSubtitleVisibility(true, [makeClip('bg1', 'v0', 0, 48000)], {
+      isUpdateExisting: false,
+      hideSubtitlesByDefault: true,
+    })).toBe(false);
+
+    // Updating an existing clip respects whatever the user toggled
+    expect(resolveInitialSubtitleVisibility(true, [makeClip('a1_1', 'a1', 0, 48000)], {
+      isUpdateExisting: true,
+      hideSubtitlesByDefault: true,
+    })).toBe(true);
+    expect(resolveInitialSubtitleVisibility(false, [makeClip('a1_1', 'a1', 0, 48000)], {
+      isUpdateExisting: true,
+      hideSubtitlesByDefault: false,
+      isArrangement: true,
+    })).toBe(false);
+
+    // Appending alongside existing vocal/V3 clips keeps current visibility untouched
+    expect(resolveInitialSubtitleVisibility(true, [makeClip('a1_1', 'a1', 0, 48000)], {
+      isUpdateExisting: false,
+      hideSubtitlesByDefault: true,
+    })).toBe(true);
+    expect(resolveInitialSubtitleVisibility(true, [makeClip('v3_1', 'v3', 0, 48000)], {
+      isUpdateExisting: false,
+      hideSubtitlesByDefault: true,
+    })).toBe(true);
+
+    // Fresh singing arrangement re-enables V3 even if an earlier speech clip had turned it off
+    expect(resolveInitialSubtitleVisibility(false, [], {
+      isUpdateExisting: false,
+      isArrangement: true,
+    })).toBe(true);
+  });
+
+  it('batches 2D export contour prefetch via /vtl/batch-contours with automatic retry on transient timeout', async () => {
+    const project = createInitialProject();
+    const phraseId = project.clip_order[0];
+    const basePose = Array.from({ length: 19 }, (_, idx) => Number((idx * 0.05).toFixed(3)));
+    const poseFrames = Array.from({ length: 6 }, (_, i) => ({
+      u: i / 5,
+      params: basePose.map((v, idx) => Number((v + i * 0.02 + idx * 0.001).toFixed(4))),
+    }));
+    const v1Clip = makeClip('v1_export', 'v1', 0, SAMPLE_RATE_HZ, { poseFrames });
+    const poseSpy = vi.spyOn(defaultVtlTransport, 'requestPoseRaw');
+    let attempts = 0;
+    const batchSpy = vi.spyOn(defaultVtlTransport, 'requestBatchContours').mockImplementation(async (body) => {
+      attempts++;
+      if (attempts === 1) {
+        return {
+          ok: false,
+          error: { code: 'not_found', field: 'vtl.batch-contours', hint: 'connect ETIMEDOUT 127.0.0.1:3001' },
+        };
+      }
+      return {
+        ok: true,
+        value: {
+          ok: true,
+          speaker: body.speaker,
+          parts: ['tongue'],
+          part_sizes: [2],
+          items: body.poses.map((p) => ({
+            pts: [0, 0, 1, 1],
+            nasal: 0.01,
+            lm: p.slice(8, 16),
+            amin_cm2: 0.5,
+            f1_hz: 0,
+            f2_hz: 0,
+            f3_hz: 0,
+          })),
+        } as never,
+      };
+    });
+    try {
+      const samples = [0, 8000, 16000, 24000, 32000, 40000];
+      await prefetchStageExportPoses(project, phraseId, [v1Clip], samples);
+      expect(attempts).toBe(2);
+      expect(batchSpy).toHaveBeenCalledTimes(2);
+      expect(batchSpy.mock.calls[0][0].poses.length).toBeGreaterThan(1);
+      expect(poseSpy).not.toHaveBeenCalled();
+
+      // Second call over the exact same timestamps hits memory cache with 0 extra HTTP requests
+      await prefetchStageExportPoses(project, phraseId, [v1Clip], samples);
+      expect(batchSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      batchSpy.mockRestore();
+      poseSpy.mockRestore();
+    }
+  });
+
+  it('retries resolveVtlPose on transient transport failure instead of returning null immediately', async () => {
+    clearVtlPoseClientCache();
+    let calls = 0;
+    const poseSpy = vi.spyOn(defaultVtlTransport, 'requestPoseRaw').mockImplementation(async () => {
+      calls++;
+      if (calls === 1) {
+        return {
+          ok: false,
+          error: { code: 'not_found', field: 'vtl.pose', hint: 'connect ETIMEDOUT 127.0.0.1:3001' },
+        };
+      }
+      return { ok: true, value: { ok: true, contours: { tongue: [[0, 0]] }, nasal_area: 0.01 } };
+    });
+    try {
+      const res = await resolveVtlPose(
+        {
+          speaker: 'JD2',
+          section_count: 65,
+          params: Array.from({ length: 19 }, () => 0.123),
+          lip_width: 1,
+          larynx_height: 0,
+          manual_root: false,
+          tongue_shape: [0, 0, 0, 0],
+          lip_shape: [0, 0, 0, 0],
+        },
+        { retries: 2, timeoutMs: 5000 },
+      );
+      expect(calls).toBe(2);
+      expect(res?.contours).toBeDefined();
+    } finally {
+      poseSpy.mockRestore();
+      clearVtlPoseClientCache();
     }
   });
 });

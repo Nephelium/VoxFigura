@@ -51,6 +51,7 @@ export interface RollPhone {
   endSmp: number;
   boundary?: { minSmp: number; maxSmp: number };
   missing?: boolean;
+  silent?: boolean;
 }
 
 export interface SynthF0Point {
@@ -1324,15 +1325,17 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
             v-for="phone in visiblePhones"
             :key="phone.rowId + ':' + phone.index"
             class="phone-span ipa editable-phone"
-            :class="{ 'is-missing': Boolean(phone.missing) }"
+            :class="{ 'is-missing': Boolean(phone.missing), 'is-silent': Boolean(phone.silent) }"
             :style="{ left: x(phone.startSmp) + 'px', width: Math.max(1, x(phone.endSmp - phone.startSmp)) + 'px' }"
             :title="phone.missing
               ? '缺少读音 · 点击打开补音助手（同音字替换或直接输入 IPA）'
-              : (locked ? phone.ipa : `${phone.ipa} · 单击微调发声态 · 双击修改音素`)"
+              : phone.silent
+                ? '静音占位（已消音） · 可在「音素批处理」中一键恢复原音标'
+                : (locked ? phone.ipa : `${phone.ipa} · 单击微调发声态 · 双击修改音素`)"
             translate="no"
             @click.stop="phone.missing ? emit('missingIpa', phone.rowId) : emit('phonationControls', phone.rowId, $event.currentTarget as HTMLElement)"
-            @dblclick.stop.prevent="phone.missing ? emit('missingIpa', phone.rowId) : beginPhoneEdit(phone)"
-          >{{ phone.ipa }}</div>
+            @dblclick.stop.prevent="phone.missing ? emit('missingIpa', phone.rowId) : (!phone.silent && beginPhoneEdit(phone))"
+          >{{ phone.silent ? 'sil' : phone.ipa }}</div>
           <input
             v-if="phoneEdit"
             ref="phoneEditInput"
@@ -1753,6 +1756,13 @@ defineExpose({ showRow, centerPitch, revealTransposedNotes });
 .phone-span.is-missing:hover {
   border-color: var(--warning);
   background: color-mix(in srgb, var(--warning) 28%, var(--panel));
+}
+.phone-span.is-silent {
+  border-style: dashed;
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--ctrl-bg) 50%, transparent);
+  color: var(--muted);
+  font-style: italic;
 }
 .sung-word-text {
   overflow: hidden;

@@ -72,6 +72,7 @@ import { textProsodyEnabled } from '@/data/prosody-model';
 import { absolutePianoNotes, isArrangedNote } from '@/components/research/control-pitch';
 import { INSTRUMENT_MIDI_RANGE, readArrangerScore, type ScoreMark } from './arranger-score';
 import { predictArrangerPhoneDurations, type PredictedPhoneDurations } from './arranger-prosody';
+import type { PhoneBoundaryOverrides } from './arranger-phone-timing';
 
 export const mandarinStandards = mappingStandards;
 export { visibleMandarinStandards };
@@ -122,9 +123,15 @@ export interface LyricRow {
   phonation?: ArrangerPhonationMode;
   phonationBlend?: number;
   larynxHeightCm?: number;
-  phoneBoundaries?: { ipa: string; ratios: Record<number, number> };
+  phoneBoundaries?: PhoneBoundaryOverrides;
   /** Natural per-phoneme durations (ms) predicted by Text2Prosody at the given BPM. */
   predictedPhoneMs?: PredictedPhoneDurations;
+  /** Optional leading silence gap (ms) reserved inside the note beat after deleting an on-beat onset. */
+  leadingSilenceMs?: number;
+  /** When true, compile this syllable as pure 0 Pa silence without clearing `ipa` (syllable masking experiments). */
+  mutedSilence?: boolean;
+  /** Original pre-experiment IPA snapshot captured on first phoneme-batch transform for lossless one-click restore. */
+  experimentSourceIpa?: string;
   /** True when a partial-coverage dictionary (e.g. dialect pack) had no entry for this token. */
   unresolved?: boolean;
 }
@@ -1025,16 +1032,26 @@ export function rebindLyrics(
   return mergeLyrics(previous, next, options);
 }
 
+const SILENCE_PHONE_TOKENS = new Set(['sil', 'sp', 'pau', '<sil>', '<eps>']);
+
 function sourceRow(syllable: Syllable): LyricRow {
+  const cleanPhones = syllable.ipa.filter((token) => {
+    const trimmed = token.trim();
+    return Boolean(trimmed) && !SILENCE_PHONE_TOKENS.has(trimmed.toLowerCase());
+  });
+  const isSilenceOnly =
+    cleanPhones.length === 0
+    && syllable.ipa.some((token) => SILENCE_PHONE_TOKENS.has(token.trim().toLowerCase()));
   return {
     id: syllable.id,
     char: syllable.text,
-    ipa: syllable.ipa.join(''),
+    ipa: cleanPhones.join(''),
     choices: syllable.reading_candidates?.map(cleanIpa) ?? [],
     tone: syllable.tone_levels,
     preferredSmp: syllable.end_smp - syllable.start_smp,
     score: '',
     restBefore: 0,
+    ...(isSilenceOnly ? { mutedSilence: true } : {}),
   };
 }
 

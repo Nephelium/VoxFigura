@@ -705,9 +705,9 @@ const updateSourceSelectModel = computed<UpdateSourceMode>({
   set: (mode) => setUpdateSourceMode(mode, false),
 });
 const updateSourceOptions: SelectOption[] = [
-  { value: 'auto', label: '自动检测 IP（国内服务器 / 海外 GitHub）' },
-  { value: 'server', label: '官方服务器（phonetictoolbox.com）' },
-  { value: 'github', label: 'GitHub Releases（Nephelium/VoxFigura）' },
+  { value: 'auto', label: '自动检测 IP（国内官方服务器 / 海外 GitHub）' },
+  { value: 'server', label: '官方服务器（国内推荐 · phonetictoolbox.com）' },
+  { value: 'github', label: 'GitHub Releases（海外 / 代理）' },
 ];
 
 const activeSpeaker = computed(
@@ -2038,14 +2038,14 @@ function updateBackdropColor(idx: 0 | 1 | 2, hex: string): void {
             <div class="setting-row">
               <div>
                 <div class="setting-k">应用更新下载源</div>
-                <div class="setting-desc">默认按网络 IP 自动分流（中国大陆优先官方服务器，海外优先 GitHub Releases），也可手动指定下载来源</div>
+                <div class="setting-desc">默认按网络 IP 自动分流（中国大陆优先官方服务器，海外优先 GitHub Releases）；国内直连 GitHub 易遇连接重置，建议保持自动或选择官方服务器</div>
               </div>
               <div style="display: flex; align-items: center; gap: 6px; flex: none">
                 <CustomSelect
                   v-model="updateSourceSelectModel"
                   :options="updateSourceOptions"
                   size="sm"
-                  style="width: 268px"
+                  style="width: 292px"
                   aria-label="应用更新下载源"
                 />
                 <button type="button" class="btn sm" @click="openUpdateModal(true)">

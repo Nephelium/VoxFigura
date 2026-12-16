@@ -53,9 +53,9 @@ GY_PACKED_SLOTS: tuple[tuple[int, str, str, str, str], ...] = (
     (11, "廣韻 · 潘悟雲（2000）擬音", "潘悟雲2000", "", ""),
     (12, "廣韻 · 潘悟雲（2013）擬音", "潘悟雲2013", "", ""),
     (13, "廣韻 · 潘悟雲（2023）擬音", "潘悟雲2023", "builtin:ltc-panwuyun", "exact"),
-    (14, "廣韻 · unt（2026）擬音 RTR", "unt切韻RTR", "builtin:ltc-unt", "exact"),
-    (15, "廣韻 · unt（2026）擬音 ATR", "unt切韻ATR", "", ""),
-    (16, "廣韻 · unt 通俗擬音", "unt通俗", "", ""),
+    (14, "廣韻字表 · unt（2026 切韻擬音 RTR）", "unt切韻RTR", "builtin:ltc-unt", "exact"),
+    (15, "廣韻字表 · unt（2026 切韻擬音 ATR）", "unt切韻ATR", "", ""),
+    (16, "廣韻字表 · unt（2023 切韻通俗擬音）", "unt通俗", "", ""),
     (17, "廣韻 · msoeg 擬音", "msoeg", "builtin:ltc-msoeg", "exact"),
 )
 
@@ -153,7 +153,7 @@ ROMANIZATION_DIGRAM_RE = re.compile(
 ASCII_ONLY_READING_RE = re.compile(r"^[a-z0-9\s,'\-./=\\+*?@]+$", re.I)
 IPA_EXCLUSIVE_RE = re.compile(r"[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]")
 HAN_RE = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\U00020000-\U0003347f]")
-NON_IPA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]")
+NON_IPA_SCRIPT_RE = re.compile(r"[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ebb\u1ebe-\u1ef7]")
 SUPER_GLIDE_MAP = {"\u1d58": "ʷ", "\u2071": "ʲ", "\u02b8": "ᶣ"}
 SUPER_GLIDE_POST_VOWEL_MAP = {"\u1d58": "u̯", "\u2071": "i̯", "\u02b8": "y̯"}
 HOMOGLYPH_MAP = str.maketrans({"g": "ɡ", "ǝ": "ə", "ɂ": "ʔ", "ş": "ʂ", "ł": "ɬ"})
@@ -163,6 +163,8 @@ VOWEL_CHAR_CLASS = r"aeiouɑɔəɛɪʊɯʌæøœyɿʅʮʯɨʉɜɞɐɒɘɵɶɤᴀ
 HAS_ORDINARY_VOWEL_RE = re.compile(f"[{VOWEL_CHAR_CLASS}]")
 POST_VOWEL_SUPER_GLIDE_RE = re.compile(f"([{VOWEL_CHAR_CLASS}][\u0300-\u036fːˑ]*)([\u1d58\u2071\u02b8])")
 VOWEL_SUPER_NASAL_RE = re.compile(f"([{VOWEL_CHAR_CLASS}][\u0300-\u036fːˑ]*)ⁿ")
+VOWEL_SUPER_VELAR_NASAL_RE = re.compile(f"([{VOWEL_CHAR_CLASS}][\u0300-\u036fːˑ]*)ᵑ")
+SYLL_DOT_RE = re.compile(r"([mnŋlv])syll\.")
 MURMUR_STOP_RE = re.compile(r"([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ]|d͡?[zʑʐʒ]|t͡?[sɕʂʃ])ɦ")
 STOP_FINAL_RE = re.compile(r"([ptkq])(?=$|[˩˨˧˦˥⁰]+$)")
 OUTER_PAREN_RE = re.compile(r"(\{[^}]*\}|\([^)]*\)|（[^）]*）|\[[^\]]*\]|〚[^〛]*〛)")
@@ -396,7 +398,9 @@ def _apply_vowel_nasal_super(body: str) -> str:
         if "\u0303" in unicodedata.normalize("NFD", seg):
             return seg
         return unicodedata.normalize("NFC", seg + "\u0303")
-    return VOWEL_SUPER_NASAL_RE.sub(_repl, body)
+    body = VOWEL_SUPER_NASAL_RE.sub(_repl, body)
+    body = VOWEL_SUPER_VELAR_NASAL_RE.sub(r"\1ŋ", body)
+    return body
 
 
 def _apply_super_glides(body: str) -> str:
@@ -429,7 +433,7 @@ def _is_valid_synth_ipa(ipa: str) -> bool:
         return False
     if any(ch in ipa for ch in "()（）{}[]<>/\\*`~·・"):
         return False
-    return bool(VALID_IPA_LETTER_RE.search(ipa))
+    return bool(VALID_IPA_LETTER_RE.search(unicodedata.normalize("NFD", ipa)))
 
 
 def _split_outer_tokens_with_mid_slash(text: str) -> list[str]:
@@ -576,6 +580,7 @@ def normalize_mcpdict_cell(raw_cell: str, tones_map: dict[str, tuple[str, str]] 
 
         # Faithful scholarly display IPA (before acoustic synthesis adaptations)
         display_body = _normalize_homoglyphs(body).replace("ʻ", "ʰ")
+        display_body = SYLL_DOT_RE.sub("\\1\u030d", display_body)
         display_body = re.sub(r"(tɕ|tʂ|tʃ|ts|dʑ|dʐ|dʒ|dz|pf|kx|[pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'", r"\1ʰ", display_body)
         display_ipa = unicodedata.normalize("NFC", display_body + tone_bars).strip()
 

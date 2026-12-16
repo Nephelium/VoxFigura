@@ -41,13 +41,13 @@
   },
   "canonical-m33-poses-narrow": {
     "extension": "json",
-    "bytes": 221560,
-    "sha256": "eefc5d47b50d74d569249376404271245cfc3098121890eb3b0022ce5741015a"
+    "bytes": 106561,
+    "sha256": "563653dc6af88decc9b4940e9e71c17d91b642df7bf10a52ca293b2a40a8a5ec"
   },
   "ref-dynamic-m33-bank": {
     "extension": "vfpack",
     "bytes": 310604,
-    "sha256": "f9ef1446903c13ef94487939776f17df6e49ef92ded3df2cb065d2f1e0bd90c6"
+    "sha256": "3c19109dc51f60e891ea4358885875a7a013a322dca4362582db8f675a10fb9b"
   },
   "vox2align-m33-vocab": {
     "extension": "json",
@@ -61,8 +61,8 @@
   },
   "default-ipa-poses": {
     "extension": "vfpack",
-    "bytes": 29777,
-    "sha256": "f7b1a74158f2175165dfef8f1463356c027bd74a0519e84c1e88fc092d7e55c4"
+    "bytes": 29734,
+    "sha256": "7c6a07151469330467f4ece857f848d5d62a201e4ee2f671480d55e8813dd1db"
   },
   "phonetic-lexicon-mandarin": {
     "extension": "vfpack",
@@ -77,12 +77,12 @@
   "synthesis-preview-embedding": {
     "extension": "f32",
     "bytes": 2048,
-    "sha256": "cfac2242e9237ec1df8d059afbb25727388b627bbb530fe157445d768c35dcc8"
+    "sha256": "dd8f6a8340649a50c5d941e7f8d9d860c74ef8e557f67b005154ed1d122b0b19"
   },
   "synthesis-female-embedding": {
     "extension": "f32",
     "bytes": 2048,
-    "sha256": "85534d5ced0c0b5d6cd475f0aedd8d12d4d3356187f60dc8d076ad83b7b0bda2"
+    "sha256": "752668f1288745244f6628fa11f76e422e0d2c21a6fff483235d256fc32a6829"
   },
   "ipa-recorded-poses": {
     "extension": "json",
@@ -91,8 +91,8 @@
   },
   "ipa-reference-evidence": {
     "extension": "vfpack",
-    "bytes": 2043761,
-    "sha256": "e192093ec3003d239a5ec5609ce91da475e145fd876491ad2eae0723ae91a254"
+    "bytes": 2043754,
+    "sha256": "a6d5c7a90613bd6de6eadaff476b44206bc58fce3eb3fbcf84cc10557a2ccd96"
   },
   "formants-recorded": {
     "extension": "json",

@@ -203,7 +203,7 @@ export function validatedDialectPitchRange(range: unknown): [number, number] | u
 
 const separators = /([\s.·]+)/u;
 const leadingMarks = /^[ˈˌꜛꜜ]+/u;
-const trailingTone = /(?:[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+(?:⁻[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+)?)?(?:\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹0-5]+\))?‿?$/u;
+const trailingTone = /(?:(?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹0-5])+(?:⁻(?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹0-5])+)?|(?:\((?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹0-5])+\)))*(?:\((?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹0-5])+\))?‿?$/u;
 export const bareIpa = (ipa: string) => ipa.trim().replace(/^[\[［/]+|[\]］/]+$/gu, '').trim();
 
 export function sameDictionaryIpa(left: string, right: string): boolean {

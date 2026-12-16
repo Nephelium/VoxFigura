@@ -11,7 +11,7 @@ import {
   type SongTonic,
 } from '@vocalcut/core';
 import { formatRestToken, MAX_MIDI, MIN_MIDI, midiHz, type LyricRow } from './arranger-edit';
-import { createArrangerClock, timelineOfScore, type ScoreMark } from './arranger-score';
+import { createArrangerClock, readArrangerScore, timelineOfScore, type ScoreMark } from './arranger-score';
 import { gridBeat, gridSample, type BeatChange, type EventNote, type MeterChange } from './midi-score';
 import type { InstrumentRegion } from './arranger-audio';
 import type { ConsonantFloorConfig } from '@/data/consonant-timing';
@@ -273,30 +273,71 @@ export function convertRowsToEvents(
       clock.advance(row.preferredSmp ? row.preferredSmp / samplesPerBeat : 1);
       continue;
     }
-    const parsed = timelineOfScore(row.score, tonic, bpm, false, clock.sample, undefined, notation, Boolean(row.instrumental));
+    const parsed = readArrangerScore(
+      row.score,
+      tonic,
+      bpm,
+      false,
+      undefined,
+      Boolean(row.instrumental),
+      notation,
+      true,
+    );
     if (!parsed.ok) {
       clock.advance(row.preferredSmp ? row.preferredSmp / samplesPerBeat : 1);
       continue;
     }
     clock.apply(row.marks);
-    const baseSmp = clock.sample;
-    const totalDurBeats = parsed.notes.length
-      ? Math.max(...parsed.notes.map((n) => n.startBeat + n.beats))
-      : 1;
-    const holdNote = row.marks?.includes('@hold');
-    for (const note of parsed.notes) {
-      const s = baseSmp + (note.startSmp - baseSmp);
-      const e = Math.max(s + 1, baseSmp + (note.endSmp - baseSmp));
+    const holdNote = Boolean(!row.instrumental && row.marks?.includes('@hold'));
+    const rawNotes = parsed.score.notes;
+    const hasParallelStartBeats = rawNotes.some((note, idx) =>
+      idx > 0
+      && note.startBeat !== undefined
+      && rawNotes[idx - 1].startBeat !== undefined
+      && note.startBeat < (rawNotes[idx - 1].startBeat! + rawNotes[idx - 1].beats - 1e-6));
+
+    if (hasParallelStartBeats) {
+      const rowStartBeat = clock.beat;
+      const totalDurBeats = rawNotes.reduce(
+        (max, note) => Math.max(max, (note.startBeat ?? 0) + note.beats),
+        0,
+      );
+      for (const note of rawNotes) {
+        if (note.midi === null) continue;
+        const startBeat = rowStartBeat + (note.startBeat ?? 0);
+        const startSmp = clock.sampleAtBeat(startBeat);
+        const endSmp = Math.max(startSmp + 1, clock.sampleAtBeat(startBeat + note.beats));
+        events.push({
+          id: crypto.randomUUID(),
+          midi: note.midi,
+          startSmp,
+          endSmp,
+          velocity: dynamicToVelocity(note.dynamic ?? 0),
+          lyricId: row.instrumental ? undefined : row.id,
+        });
+      }
+      clock.advance(totalDurBeats > 0 ? totalDurBeats : 1, false);
+      continue;
+    }
+
+    // Advance every note and internal rest on the single outer floating-point clock so adjacent
+    // rows share exact boundary samples without double-rounding 1-sample overlaps.
+    for (const [idx, note] of rawNotes.entries()) {
+      clock.apply(note.marks);
+      const startSmp = clock.sample;
+      const applyHold = holdNote && note.midi !== null && !rawNotes[idx + 1]?.carry;
+      clock.advance(note.beats, applyHold);
+      const endSmp = Math.max(startSmp + 1, clock.sample);
+      if (note.midi === null) continue;
       events.push({
         id: crypto.randomUUID(),
         midi: note.midi,
-        startSmp: s,
-        endSmp: e,
-        velocity: dynamicToVelocity(note.dynamic),
+        startSmp,
+        endSmp,
+        velocity: dynamicToVelocity(note.dynamic ?? 0),
         lyricId: row.instrumental ? undefined : row.id,
       });
     }
-    clock.advance(totalDurBeats, Boolean(holdNote));
   }
 
   const beatMap = rows.some((r) => r.marks?.length) && clock.beatsSmp.length > 1
@@ -332,7 +373,12 @@ export function deepCloneVoiceDraftFields<T extends {
       choices: [...row.choices],
       marks: row.marks ? [...row.marks] : undefined,
       phoneBoundaries: row.phoneBoundaries
-        ? { ipa: row.phoneBoundaries.ipa, ratios: { ...row.phoneBoundaries.ratios } }
+        ? {
+            ipa: row.phoneBoundaries.ipa,
+            ratios: { ...row.phoneBoundaries.ratios },
+            ...(row.phoneBoundaries.durationsMs ? { durationsMs: [...row.phoneBoundaries.durationsMs] } : {}),
+            ...(row.phoneBoundaries.segmentRatios ? { segmentRatios: [...row.phoneBoundaries.segmentRatios] } : {}),
+          }
         : undefined,
     })),
     beatMap: part.beatMap?.map((b) => ({ ...b })),
@@ -512,23 +558,30 @@ export function replaceSyllableEventsFromCell(
   );
   if (!parsed.ok) return { ok: false, message: parsed.issue.message };
   const prev = existingEvents.filter((n) => n.lyricId === row.id).sort((a, b) => a.startSmp - b.startSmp);
-  let at = prev[0]?.startSmp ?? Math.max(leadingSmp, cursorSmp);
+  const anchorSmp = prev[0]?.startSmp ?? Math.max(leadingSmp, cursorSmp);
+  const effectiveMap: readonly BeatChange[] = beatMap?.length
+    ? beatMap
+    : [{ beat: 0, sample: leadingSmp, samplesPerBeat: (60 * SAMPLE_RATE_HZ) / bpm }];
+  const rawBaseBeat = gridBeat(anchorSmp, effectiveMap);
+  const snappedBaseBeat = Math.round(rawBaseBeat * 64) / 64;
+  const baseBeat = Math.abs(gridSample(snappedBaseBeat, effectiveMap) - anchorSmp) <= 1
+    ? snappedBaseBeat
+    : rawBaseBeat;
   const inserted: EventNote[] = [];
   for (let i = 0; i < parsed.notes.length; i++) {
     const n = parsed.notes[i];
-    const startBeat = beatMap?.length ? gridBeat(at, beatMap) : 0;
-    const end = beatMap?.length
-      ? gridSample(startBeat + n.beats, beatMap)
-      : at + Math.round((n.beats * 60 * SAMPLE_RATE_HZ) / bpm);
+    const startSmp = i === 0 && n.startBeat === 0
+      ? anchorSmp
+      : gridSample(baseBeat + n.startBeat, effectiveMap);
+    const endSmp = Math.max(startSmp + 1, gridSample(baseBeat + n.startBeat + n.beats, effectiveMap));
     inserted.push({
       id: prev[i]?.id ?? crypto.randomUUID(),
       midi: n.midi,
-      startSmp: at,
-      endSmp: Math.max(at + 1, end),
+      startSmp,
+      endSmp,
       velocity: n.dynamic !== 0 ? dynamicToVelocity(n.dynamic) : (prev[i]?.velocity ?? 86),
       lyricId: row.id,
     });
-    at = Math.max(at + 1, end);
   }
   return {
     ok: true,

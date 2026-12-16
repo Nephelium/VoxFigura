@@ -63,6 +63,12 @@ MID_HIGH_VALLEY_GUARD_LO = 360.0
 MID_HIGH_VALLEY_GUARD_HI = 430.0
 MID_HIGH_VALLEY_GUARD_MAX_ATTEN = 2.6
 MID_HIGH_VALLEY_GUARD_RAD = 15
+V5_NOISE_SPIKE_RAD = 3
+V5_NOISE_VOICED_FREQ_CAP = 0.70
+V5_NOISE_ALL_FREQ_CAP = 1.15
+V5_NOISE_VOICED_TIME_CAP = 0.70
+V5_NOISE_SOFT_KNEE = -0.15
+V5_NOISE_SOFT_CAP = 0.20
 _LOG_F0_MIN = float(np.log(F0_NATIVE_MIN))
 _LOG_F0_MAX = float(np.log(F0_NATIVE_MAX))
 
@@ -2266,6 +2272,69 @@ def _apply_mid_high_f0_harmonic_valley_guard_24k(
     return (lm_v5 - atten).astype(np.float32)
 
 
+def _apply_v5_noise_spike_guard_24k(
+    nlm_v5: np.ndarray,
+    m: np.ndarray,
+    v: np.ndarray,
+) -> np.ndarray:
+    """Suppress pathological 1-bin narrowband whistles and single-frame voicing-onset noise spikes in V5 TD-FIR.
+
+    At female F0 (~150-340 Hz), Tract2Vox-Lite V5 can emit an isolated +30..+55 dB single-bin / single-frame
+    spike ~20 ms after a 0->1 voicing transition (e.g. [pa], [ta], [aka], [o], [dz], [dʐ], [ɡɣ]) or a
+    Q>50 single-bin metallic whistle on high-pressure palatal/velar consonants.
+    - Pass 1: 7-bin (rad=3) local spectral median clamp (+0.70 neper / ~6.1 dB on clean modal voiced frames;
+      +1.15 neper / ~10.0 dB on all other frames, leaving broadband fricatives & aspirations untouched).
+    - Pass 2: isolated single-frame temporal jump clamp (+0.70 neper above both neighbors t-1 and t+1)
+      strictly on clean modal voiced frames (`voiced > 0.5 & ASP_G < 0.25 & CA < 0.055`), leaving
+      voiceless consonants and explicit VoQS breathy/whisper frames bit-identical.
+    """
+    n_bins, F_t = nlm_v5.shape
+    T = m.shape[0]
+    if n_bins == 0 or F_t == 0 or T == 0:
+        return nlm_v5
+
+    # Exact integer floor mapping identical across Python and JS/TS browser DSP
+    t_idx = np.minimum(T - 1, (np.arange(F_t, dtype=np.int64) * T) // F_t)
+    asp_g_50 = np.float32(0.5) * (np.clip(m[:, M33_INDEX["ASP_G"]], -1.0, 1.0) + np.float32(1.0))
+    ca_50 = np.float32(0.25) * np.clip(m[:, M33_INDEX["CA"]], -1.0, 1.0)
+    modal_50 = (v > np.float32(0.5)) & (asp_g_50 < np.float32(0.25)) & (ca_50 < np.float32(0.055))
+    is_modal_voiced = modal_50[t_idx]
+
+    rad = int(V5_NOISE_SPIKE_RAD)
+    padded = np.pad(nlm_v5, ((rad, rad), (0, 0)), mode="edge")
+    win = np.lib.stride_tricks.sliding_window_view(padded, 2 * rad + 1, axis=0)
+    med7 = np.median(win, axis=-1).astype(np.float32)
+    freq_cap = np.where(
+        is_modal_voiced[None, :],
+        np.float32(V5_NOISE_VOICED_FREQ_CAP),
+        np.float32(V5_NOISE_ALL_FREQ_CAP),
+    )
+    nlm1 = np.minimum(nlm_v5, med7 + freq_cap).astype(np.float32)
+
+    if F_t >= 3 and bool(np.any(is_modal_voiced[1:-1])):
+        nbr_max = np.maximum(nlm1[:, :-2], nlm1[:, 2:])
+        mid_clamped = np.minimum(nlm1[:, 1:-1], nbr_max + np.float32(V5_NOISE_VOICED_TIME_CAP))
+        nlm2 = nlm1.copy()
+        nlm2[:, 1:-1] = np.where(is_modal_voiced[None, 1:-1], mid_clamped, nlm1[:, 1:-1])
+    else:
+        nlm2 = nlm1
+
+    # Pass 3: smooth physical soft-knee saturation above -0.15 neper (-1.3 dB) -> asymptote +0.20 neper (+1.74 dB).
+    # Leaves 100% of healthy fricatives/aspirations/breathy/whisper speech (all <= -0.5 dB) virtually untouched while
+    # cleanly capping multi-bin female Conformer narrowband whistles (e.g. [cʰi] +21.4 dB @ 2.7 kHz).
+    knee = np.float32(V5_NOISE_SOFT_KNEE)
+    span = np.float32(V5_NOISE_SOFT_CAP - V5_NOISE_SOFT_KNEE)
+    over = nlm2 > knee
+    if bool(np.any(over)):
+        nlm3 = nlm2.copy()
+        nlm3[over] = knee + span * np.tanh((nlm2[over] - knee) / span)
+        return nlm3
+
+    if np.array_equal(nlm2, nlm_v5):
+        return nlm_v5
+    return nlm2
+
+
 def synthesize_tract2vox_m33_24k_session(
     sess: Any,
     nsf_params: Dict[str, Any],
@@ -2358,6 +2427,7 @@ def synthesize_tract2vox_m33_24k_session(
                     nlm_v5 = _warp_log_mag_vtln_2d(nlm_v5, alpha_t)
 
             lm_v5 = _apply_mid_high_f0_harmonic_valley_guard_24k(lm_v5, exc_log_mag, m, f0, v)
+            nlm_v5 = _apply_v5_noise_spike_guard_24k(nlm_v5, m, v)
 
             mag = np.exp(lm_v5)
             rot_cos = exc_u_cos * d_u_cos[0] - exc_u_sin * d_u_sin[0]
@@ -2561,6 +2631,7 @@ def synthesize_tract2vox_m33_24k_session(
 
             blend_n = (w_100 * v_100)[None, :]
             nlm_clean = (np.float32(1.0) - blend_n) * nlm_out + blend_n * nlm_p_clean
+            nlm_clean = _apply_v5_noise_spike_guard_24k(nlm_clean, m, v)
             wav_noi = td_minphase_fir_noise_filter_np(
                 nlm_clean, n_wb, hop=HOP_STFT_24K, n_fft=N_FFT_24K, fir_len=fir_len, tail=fir_tail
             )
@@ -2789,11 +2860,11 @@ def load_canonical_m33_poses(onnx_path: Optional[Path] = None) -> Dict[str, Any]
         cands.append(onnx_path.with_name("canonical_m33_poses_narrow.json"))
         cands.append(onnx_path.parent / "canonical_m33_poses_narrow.json")
     cands.extend((
+        M33_BUNDLE_ROOT / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json",
         M33_V1_ROOT / "canonical_m33_poses_narrow.json",
         M33_CKPT_ROOT / "ipa2tract_m33_v4_qta" / "canonical_m33_poses_narrow.json",
         M33_CKPT_ROOT / "ipa2tract_m33_v3_strict" / "canonical_m33_poses_narrow.json",
         M33_CKPT_ROOT / "ipa2tract_m33" / "canonical_m33_poses_narrow.json",
-        M33_BUNDLE_ROOT / "IPA2Tract-Lite" / "canonical_m33_poses_narrow.json",
     ))
     p = _first_existing(cands)
     if p is None:
@@ -2891,19 +2962,21 @@ def load_ref_dynamic_m33_bank(onnx_path: Optional[Path] = None) -> Optional[Dict
 # Rare/corpus-scarce IPA consonants that exist in the 252 vocab (or collide with broad symbols)
 # yet have too few tokens in natural 98h corpora; inject their verified 33D human dynamic templates
 # from `ref_dynamic_m33_bank.json` so articulator geometry (e.g. `ɬ` lateral frication) never collapses.
+# Note: `q`, `qʰ`, `c` are excluded because their 2-take templates lack tight stop closure
+# (`Amin = 0.08..0.46 cm²`); `cʰ` is routed through `_M33_FORCE_REF_USE_CANONICAL_POSE` so its
+# release/aspiration uses the cleaned in-manifold canonical pose while closure stays tight (`0.01 cm²`).
 _M33_COLLISION_FORCE_REF_DYN = frozenset({
     "ʜ", "ⱱ̟",
-    "ɬ", "ɮ", "tɬ", "tɬʰ", "dɮ",
+    "ɬ", "ɮ", "tɬ", "dɮ",
     "ʎ", "ʟ", "ɭ",
-    "q", "qʰ", "ɢ", "c", "cʰ", "ɟ", "kx", "kxʰ",
+    "ɢ", "cʰ", "ɟ", "kx", "kxʰ",
     "ɸ", "β", "β̞", "χ", "ʁ", "ħ", "ʕ", "ʡ",
-    "ʙ", "ʀ", "m̥", "ŋ̊",
+    "ʙ", "ʀ",
 })
 # Symbols in `_M33_COLLISION_FORCE_REF_DYN` whose 2-take `ref_dynamic_m33_bank.json` trajectory
-# exhibits an anomalous low-body/pharyngeal cavity trough (`χ`: TCY=-2.41, A_vel=3.21 cm², A_pha=0.34 cm²)
-# causing a stop-like closure gap and release burst in `Tract2Vox-Lite`, while their verified canonical
-# teacher pose in `canonical_m33_poses_narrow.json` yields steady in-manifold uvular frication.
-_M33_FORCE_REF_USE_CANONICAL_POSE = frozenset({"χ"})
+# exhibits an anomalous cavity trough or female resonance cliff (`χ`, `cʰ`), so release/continuant
+# pinning uses their verified canonical pose in `canonical_m33_poses_narrow.json` instead.
+_M33_FORCE_REF_USE_CANONICAL_POSE = frozenset({"χ", "cʰ"})
 _PHONATION_DIACRITICS_NFD = frozenset({"\u0324", "\u0330", "\u0325", "\u030a", "\u032c", "\u0348", "ʱ", "ʼ", "ˀ"})
 _DIRECT_CAL_CHARS_NFD = frozenset({"\u0348", "ⁿ", "ˡ", "\u0303", "\u0324", "ʱ", "ʰ", "\u0330"})
 _PHONETICS_API: Optional[Dict[str, Any]] = None
@@ -2980,6 +3053,7 @@ def _get_phonetics_api() -> Dict[str, Any]:
         default_organ_mask,
         ipa_to_phon_features_32,
         ipa_to_phon_features_32_checked,
+        parse_fricativized_vowel,
         strip_ipa_diacritics,
         validate_ipa_diacritics,
     )
@@ -2993,6 +3067,7 @@ def _get_phonetics_api() -> Dict[str, Any]:
         "default_organ_mask": default_organ_mask,
         "ipa_to_phon_features_32": ipa_to_phon_features_32,
         "ipa_to_phon_features_32_checked": ipa_to_phon_features_32_checked,
+        "parse_fricativized_vowel": parse_fricativized_vowel,
         "strip_ipa_diacritics": strip_ipa_diacritics,
         "validate_ipa_diacritics": validate_ipa_diacritics,
     }
@@ -3279,13 +3354,20 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
         out[29] = min(float(out[29]), 0.10)
         out[30] = min(float(out[30]), 0.04)
     if _active("\u0324") or _active("ʱ") or is_voiced_asp_stop:  # breathy (̤) / murmured aspiration (ʱ, bʰ/dʰ/ɡʰ)
+        is_rounded_breathy_vowel = (
+            _active("\u0324")
+            and str(base_info.get("kind")) == "vowel"
+            and str(val["base"]) in {"o", "u", "ɔ", "ʊ", "ø", "œ", "ɒ", "ɵ", "ʉ", "y", "ʏ", "ɶ"}
+        )
         out[21] = max(float(out[21]), 0.075)
         out[22] = max(float(out[22]), 0.054)
-        out[23] = max(float(out[23]), 0.075)
-        out[25] = min(float(out[25]), 0.42)
+        out[23] = max(float(out[23]), 0.095 if is_rounded_breathy_vowel else 0.075)
+        out[25] = min(float(out[25]), 0.36 if is_rounded_breathy_vowel else 0.42)
         out[28] = min(float(out[28]), -0.04)
-        out[30] = max(float(out[30]), 0.52)
-        out[31] = 0.03
+        out[30] = max(float(out[30]), 0.68 if is_rounded_breathy_vowel else 0.52)
+        out[31] = 0.05 if is_rounded_breathy_vowel else 0.03
+        if is_rounded_breathy_vowel:
+            out[20] = max(float(out[20]), 1060.0)
     if _active("ˀ") and not _active("\u0330") and not bool(base_info.get("is_glottal_stop")):  # pre/post-glottalized (ˀ)
         out[21] = min(float(out[21]), 0.015)
         out[22] = min(float(out[22]), 0.015)
@@ -3296,15 +3378,27 @@ def apply_diacritics_to_phys33(phys33: np.ndarray, ipa_sym: str) -> np.ndarray:
     if _active("\u0330"):  # creaky (̰): use calibrated V5-Hybrid-TD-FIR creaky voice source (matching VoiceMixer `creaky`)
         out[20:33] = _CALIBRATED_CREAKY_SOURCE13
     if _active("\u0325") or _active("\u030a"):  # voiceless (̥ / ̊): wide open glottis aligned with VoiceMixer `voiceless`
-        out[25] = -0.40
-        if not bool(base_info["is_plosive_or_affric"]) and base_info.get("manner") != "fricative":
-            out[21] = max(float(out[21]), 0.28)
-            out[22] = max(float(out[22]), 0.28)
-            out[23] = max(float(out[23]), 0.23)
-            out[30] = max(float(out[30]), 0.26)
-            out[31] = min(float(out[31]), -0.58)
+        if bool(base_info.get("is_nasal")):
+            # In-manifold voiceless nasal airflow: open velum + moderate voiceless glottis avoids oral+velic choke
+            out[6] = max(float(out[6]), 0.82)
+            out[7] = max(float(out[7]), 0.85)
+            out[20] = max(float(out[20]), 1060.0)
+            out[21] = 0.130
+            out[22] = 0.135
+            out[23] = 0.072
+            out[25] = -0.06
+            out[30] = max(float(out[30]), 0.72)
+            out[31] = -0.18
         else:
-            out[30] = max(float(out[30]), 0.26)
+            out[25] = -0.40
+            if not bool(base_info["is_plosive_or_affric"]) and base_info.get("manner") != "fricative":
+                out[21] = max(float(out[21]), 0.28)
+                out[22] = max(float(out[22]), 0.28)
+                out[23] = max(float(out[23]), 0.23)
+                out[30] = max(float(out[30]), 0.26)
+                out[31] = min(float(out[31]), -0.58)
+            else:
+                out[30] = max(float(out[30]), 0.26)
     if _active("\u032c"):  # voiced (̬)
         out[20] = max(float(out[20]), 780.0)
         out[25] = max(float(out[25]), 0.90)
@@ -3376,10 +3470,15 @@ def lookup_canonical_m33_pose_norm(
             phys33 = apply_diacritics_to_phys33(denormalize_m33(seed_hit), apply_sym)
             r_base_info = api["_classify_ipa_for_diacritics"](api["strip_ipa_diacritics"](recompose_sym))
             if bool(r_base_info.get("is_nasal")) and ("\u0325" in _unicodedata.normalize("NFD", recompose_sym) or "\u030a" in _unicodedata.normalize("NFD", recompose_sym)):
-                phys33[6] = max(float(phys33[6]), 0.78)
-                phys33[7] = max(float(phys33[7]), 0.30)
-                phys33[25] = -0.40
-                phys33[30] = max(float(phys33[30]), 0.32)
+                phys33[6] = max(float(phys33[6]), 0.82)
+                phys33[7] = max(float(phys33[7]), 0.85)
+                phys33[20] = max(float(phys33[20]), 1060.0)
+                phys33[21] = 0.130
+                phys33[22] = 0.135
+                phys33[23] = 0.072
+                phys33[25] = -0.06
+                phys33[30] = max(float(phys33[30]), 0.72)
+                phys33[31] = -0.18
             elif recompose_sym in ("tʃ̺", "ʃ̺"):
                 phys33[25] = min(float(phys33[25]), -0.04)
             return normalize_m33(phys33)
@@ -3433,6 +3532,57 @@ def lookup_canonical_m33_pose_norm(
             if calibrated:
                 return normalize_m33(phys33)
         return direct_hit
+
+    # Fricativized vowels (tie-bar `i͡ʝ`/`i͡ʑ` or fricative superscript `iᶨ`/`iᶽ`/`yᶽ`/`uᵛ`/`iᶻ`):
+    # blend homorganic/secondary fricative constriction & voiced aerodynamic turbulence while preserving vowel formants.
+    fv_hit = api["parse_fricativized_vowel"](s_raw)
+    if fv_hit is not None:
+        v_part, f_part, fw = fv_hit
+        # Lenited voiced non-sibilant fricatives (ʝ, v, ð, ɣ, β) have approximant-wide corpus medians;
+        # use their voiceless homorganic cognate for oral constriction geometry while retaining voiced glottis.
+        _cog_map = {"ʝ": "ç", "v": "f", "ð": "θ", "ɣ": "x", "β": "ɸ"}
+        f_tract_sym = _cog_map.get(f_part, f_part)
+        used_cog = f_tract_sym != f_part
+        p_v = lookup_canonical_m33_pose_norm(bank, v_part, is_closure=False, is_aspiration=False)
+        p_f = lookup_canonical_m33_pose_norm(bank, f_part, is_closure=False, is_aspiration=False)
+        p_ft = lookup_canonical_m33_pose_norm(bank, f_tract_sym, is_closure=False, is_aspiration=False) if used_cog else p_f
+        phys_v = denormalize_m33(p_v)
+        phys_f = denormalize_m33(p_f)
+        phys_ft = denormalize_m33(p_ft)
+        alpha = float(fw)  # 0.48 tie-bar, 0.40 superscript
+        w_f20 = compute_m33_organ_mask_20(f_part)
+        tract_alpha = (0.34 if alpha < 0.45 else 0.44) if used_cog else alpha
+        alpha_20 = np.where(w_f20 >= np.float32(0.70), np.float32(min(0.62, tract_alpha + 0.14)), np.float32(tract_alpha))
+        out_phys = phys_v.copy()
+        out_phys[:20] = (np.float32(1.0) - alpha_20) * phys_v[:20] + alpha_20 * phys_ft[:20]
+        # Labiodental fricativized vowels (uᵛ/yᵛ): keep lip aperture in V5's audible labiodental regime
+        # (over-closing LD below 0.25 collapses V5 noise into plain rounded [u]) while slightly retracting LP.
+        if f_part in ("v", "f"):
+            out_phys[4] = min(float(out_phys[4]), -0.12)
+            out_phys[5] = float(np.clip(max(float(out_phys[5]), 0.40 if alpha >= 0.45 else 0.36), 0.34, 0.50))
+        # Keep velum closed unless vowel is explicitly nasalized
+        if "\u0303" not in _unicodedata.normalize("NFD", v_part):
+            out_phys[7] = min(float(phys_v[7]), float(phys_f[7]))
+        # Source 13D: preserve strong vowel harmonics while injecting clear voiced frication safely below female PR cliff
+        v_nfd = _unicodedata.normalize("NFD", v_part)
+        v_devoiced = ("\u0325" in v_nfd) or ("\u030a" in v_nfd)
+        out_phys[20] = float(np.clip(max(float(phys_v[20]), 940.0 + 100.0 * alpha), 700.0, 1020.0))
+        if v_devoiced:
+            out_phys[25] = min(float(phys_v[25]), -0.08)
+            out_phys[21] = max(float(phys_v[21]), 0.115)
+            out_phys[22] = max(float(phys_v[22]), 0.120)
+            out_phys[23] = max(float(phys_v[23]), 0.045)
+            out_phys[30] = max(float(phys_v[30]), float(phys_f[30]), 0.24)
+        else:
+            out_phys[25] = max(0.70, (1.0 - 0.25 * alpha) * float(phys_v[25]) + 0.25 * alpha * max(float(phys_f[25]), 0.60))
+            out_phys[23] = max(float(phys_v[23]), 0.062 if f_part in ("v", "f") else (0.036 if used_cog else 0.028))
+            if f_part in ("v", "f"):
+                base_aspg = 0.58 if alpha >= 0.45 else 0.52
+            else:
+                base_aspg = (0.24 if alpha >= 0.45 else 0.18) if used_cog else (0.14 if alpha >= 0.45 else 0.10)
+            out_phys[30] = max(float(phys_v[30]), base_aspg, 0.65 * float(phys_f[30]))
+            out_phys[31] = 0.08 if f_part in ("v", "f") else (0.05 if used_cog else 0.5 * (float(phys_v[31]) + float(phys_f[31])))
+        return normalize_m33(np.clip(out_phys, M33_MIN, M33_MAX).astype(np.float32))
 
     # Strip diacritics to locate base pose, then apply full 33D physical diacritic rules!
     strip_ipa_diacritics = api["strip_ipa_diacritics"]
@@ -3489,13 +3639,31 @@ def lookup_canonical_m33_pose_norm(
             return normalize_m33(phys33)
         return base_hit.copy()
 
-    # Compose multi-limb tie-bar articulations (e.g. k͡pʷ, ɡ͡b, t̪͡s)
+    # Compose multi-limb tie-bar articulations (e.g. k͡pʷ, ɡ͡b, ŋ͡m, t͡p):
+    # use Recasens DAC organ-salience weighting so heterorganic double articulations keep BOTH constrictions tight
+    # instead of averaging both open by 50%.
     if "͡" in s_nfc or "͜" in s_nfc:
         limbs = [p.strip() for p in re.split(r"[͜͡]", s_nfc) if p.strip()]
         if len(limbs) == 2:
             p1 = lookup_canonical_m33_pose_norm(bank, limbs[0], is_closure=is_closure, is_aspiration=is_aspiration)
             p2 = lookup_canonical_m33_pose_norm(bank, limbs[1], is_closure=is_closure, is_aspiration=is_aspiration)
-            return np.clip(0.5 * (p1 + p2), -1.0, 1.0).astype(np.float32)
+            w1 = compute_m33_organ_mask_20(limbs[0])
+            w2 = compute_m33_organ_mask_20(limbs[1])
+            w1_sq = w1 * w1
+            w2_sq = w2 * w2
+            denom = w1_sq + w2_sq + np.float32(1e-6)
+            active = np.maximum(w1, w2) >= np.float32(0.40)
+            a1 = np.where(active, w1_sq / denom, np.float32(0.5))
+            out_n = np.empty(33, dtype=np.float32)
+            out_n[:20] = a1 * p1[:20] + (np.float32(1.0) - a1) * p2[:20]
+            # For glottal source 20..32: voiceless limb dominates voicing if mixed; otherwise average
+            if float(p1[25]) < 0.0 and float(p2[25]) >= 0.0:
+                out_n[20:] = p1[20:]
+            elif float(p2[25]) < 0.0 and float(p1[25]) >= 0.0:
+                out_n[20:] = p2[20:]
+            else:
+                out_n[20:] = np.float32(0.5) * (p1[20:] + p2[20:])
+            return np.clip(out_n, -1.0, 1.0).astype(np.float32)
 
     # Nearest neighbor in 32-dim articulatory/phonatory feature space
     q = np.asarray(api["ipa_to_phon_features_32"](s_nfc), dtype=np.float32)

@@ -574,7 +574,8 @@ class Engine:
                 if adapted is None:
                     adapted = transfer.apply(pose['params'])
                 key = symbol if symbol in self.presets else '@w02:'+symbol
-                result[key] = {**resolved(pose), 'name':symbol, 'params':adapted,'f0':self.default_f0}
+                result[key] = {**resolved(pose), 'name':symbol, 'params':adapted,'f0':self.default_f0,
+                               **({'trill': TRILL_PLACES[symbol]} if symbol in TRILL_PLACES else {})}
             return vowel_defaults(self, result)
         # Keep existing configuration IDs (notably s); new built-ins stay
         # outside the ID space used by the UI for a user's saved poses.

@@ -824,8 +824,13 @@ class M27Bridge:
             return validation_error("f0_hz", "控制轨须包含 f0_hz 数值数组")
         count = len(f0_raw)
         max_frames = 60 * step_hz
-        if not 1 <= count <= max_frames:
-            return out_of_range_error("f0_hz.length", count, 1, max_frames, "frames", "单次 Tract2Vox-Lite 合成最多 60 秒")
+        if count < 1:
+            return out_of_range_error("f0_hz.length", count, 1, max_frames, "frames", "Tract2Vox-Lite 神经合成控制轨为空（0 帧），请先选择非空音段")
+        if count > max_frames:
+            return out_of_range_error(
+                "f0_hz.length", count, 1, max_frames, "frames",
+                f"单次 Tract2Vox-Lite 神经合成超出 60 秒单窗上限（当前 {count} 帧 @ {step_hz} Hz，约 {count / step_hz:.1f} 秒；上限 {max_frames} 帧）。请缩短片段、框选较短范围或由工作台自动分段合成。",
+            )
 
         f0, err = validate_positive_series("f0_hz", f0_raw, count, "Hz")
         if err:
@@ -1062,8 +1067,14 @@ class M27Bridge:
             return
         count = len(f0_raw)
         max_frames = 60 * step_hz
-        if not 1 <= count <= max_frames:
-            yield out_of_range_error("f0_hz.length", count, 1, max_frames, "frames", "单次 Tract2Vox-Lite 合成最多 60 秒")
+        if count < 1:
+            yield out_of_range_error("f0_hz.length", count, 1, max_frames, "frames", "Tract2Vox-Lite 神经合成控制轨为空（0 帧），请先选择非空音段")
+            return
+        if count > max_frames:
+            yield out_of_range_error(
+                "f0_hz.length", count, 1, max_frames, "frames",
+                f"单次 Tract2Vox-Lite 神经合成超出 60 秒单窗上限（当前 {count} 帧 @ {step_hz} Hz，约 {count / step_hz:.1f} 秒；上限 {max_frames} 帧）。请缩短片段、框选较短范围或由工作台自动分段合成。",
+            )
             return
         f0, err = validate_positive_series("f0_hz", f0_raw, count, "Hz")
         if err:

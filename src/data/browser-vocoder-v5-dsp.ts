@@ -16,6 +16,12 @@ import {
   MID_HIGH_VALLEY_GUARD_MAX_ATTEN,
   MID_HIGH_VALLEY_GUARD_RAD,
   normalizeM33Flat,
+  V5_NOISE_ALL_FREQ_CAP,
+  V5_NOISE_SOFT_CAP,
+  V5_NOISE_SOFT_KNEE,
+  V5_NOISE_SPIKE_RAD,
+  V5_NOISE_VOICED_FREQ_CAP,
+  V5_NOISE_VOICED_TIME_CAP,
 } from './browser-m33';
 
 export const V5_SR = 24_000;
@@ -910,6 +916,104 @@ export function applyV5AerodynamicSilenceGate24k(
 // Complete V5-Hybrid-TD-FIR post-ONNX synthesis
 // ---------------------------------------------------------------------------
 
+/**
+ * Exact 1:1 mirror of `engine/m33_onnx_runtime.py:_apply_v5_noise_spike_guard_24k`.
+ * Suppresses isolated 1-bin narrowband whistles and single-frame voicing-onset noise spikes
+ * in `noise_log_mag` while keeping clean broadband fricatives, aspirations, and breathy/whisper untouched.
+ */
+export function applyV5NoiseSpikeGuard24k(
+  nlmV5: Float32Array,
+  m33Norm: ArrayLike<number>,
+  voiced: ArrayLike<number>,
+  frames: number,
+): Float32Array {
+  const T = voiced.length;
+  const F = frames;
+  if (F <= 0 || T <= 0 || nlmV5.length < V5_N_BINS * F) {
+    return nlmV5;
+  }
+
+  const isModalVoiced = new Uint8Array(F);
+  let anyModalMid = false;
+  for (let f = 0; f < F; f++) {
+    const tIdx = Math.min(T - 1, Math.floor((f * T) / F));
+    const base = tIdx * M33_WIDTH;
+    const aspG = 0.5 * (clamp(m33Norm[base + 30], -1.0, 1.0) + 1.0);
+    const ca = 0.25 * clamp(m33Norm[base + 23], -1.0, 1.0);
+    if (voiced[tIdx] > 0.5 && aspG < 0.25 && ca < 0.055) {
+      isModalVoiced[f] = 1;
+      if (f >= 1 && f <= F - 2) anyModalMid = true;
+    }
+  }
+
+  const rad = V5_NOISE_SPIKE_RAD;
+  const winLen = 2 * rad + 1;
+  const win = new Float32Array(winLen);
+  const nlm1 = new Float32Array(V5_N_BINS * F);
+  let changed = false;
+
+  for (let f = 0; f < F; f++) {
+    const cap = isModalVoiced[f] ? V5_NOISE_VOICED_FREQ_CAP : V5_NOISE_ALL_FREQ_CAP;
+    for (let b = 0; b < V5_N_BINS; b++) {
+      for (let k = 0; k < winLen; k++) {
+        const bi = clamp(b + k - rad, 0, V5_N_BINS - 1);
+        win[k] = nlmV5[bi * F + f];
+      }
+      // Insertion sort for exact 7-element median
+      for (let i = 1; i < winLen; i++) {
+        const key = win[i];
+        let j = i - 1;
+        while (j >= 0 && win[j] > key) {
+          win[j + 1] = win[j];
+          j--;
+        }
+        win[j + 1] = key;
+      }
+      const med = win[rad];
+      const idx = b * F + f;
+      const orig = nlmV5[idx];
+      const clamped = orig < med + cap ? orig : Math.fround(med + cap);
+      nlm1[idx] = clamped;
+      if (clamped !== orig) changed = true;
+    }
+  }
+
+  let out = nlm1;
+  if (F >= 3 && anyModalMid) {
+    const nlm2 = new Float32Array(nlm1);
+    for (let f = 1; f < F - 1; f++) {
+      if (!isModalVoiced[f]) continue;
+      for (let b = 0; b < V5_N_BINS; b++) {
+        const rowOff = b * F;
+        const left = nlm1[rowOff + f - 1];
+        const right = nlm1[rowOff + f + 1];
+        const nbrMax = left > right ? left : right;
+        const lim = Math.fround(nbrMax + V5_NOISE_VOICED_TIME_CAP);
+        const cur = nlm1[rowOff + f];
+        if (cur > lim) {
+          nlm2[rowOff + f] = lim;
+          changed = true;
+        }
+      }
+    }
+    out = nlm2;
+  }
+
+  // Pass 3: smooth physical soft-knee saturation matching Python `_apply_v5_noise_spike_guard_24k`.
+  const knee = Math.fround(V5_NOISE_SOFT_KNEE);
+  const span = Math.fround(V5_NOISE_SOFT_CAP - V5_NOISE_SOFT_KNEE);
+  const total = V5_N_BINS * F;
+  for (let i = 0; i < total; i++) {
+    const v = out[i];
+    if (v > knee) {
+      out[i] = Math.fround(knee + span * Math.tanh((v - knee) / span));
+      changed = true;
+    }
+  }
+
+  return changed ? out : nlmV5;
+}
+
 export function synthesizeTract2VoxV5Post(
   m33Norm: ArrayLike<number>,
   voiced: ArrayLike<number>,
@@ -951,6 +1055,7 @@ export function synthesizeTract2VoxV5Post(
   if (f0Hz) {
     lmV5 = applyMidHighF0HarmonicValleyGuard24k(lmV5, excStft.excLogMag, m33Norm, f0Hz, voiced, F);
   }
+  nlmV5 = applyV5NoiseSpikeGuard24k(nlmV5, m33Norm, voiced, F);
 
   // Complex Vocos harmonic spectrum
   const totalBins = V5_N_BINS * F;
@@ -1804,7 +1909,8 @@ export function synthesizeTract2VoxV5WidePost(
       nlmClean[idx] = (1.0 - bn) * nlmOut[idx] + bn * npClean;
     }
   }
-  const wavNoi = tdMinphaseFirNoiseFilter(nlmClean, F, nWb, params);
+  const nlmGuarded = applyV5NoiseSpikeGuard24k(nlmClean, m33Norm, voiced, F);
+  const wavNoi = tdMinphaseFirNoiseFilter(nlmGuarded, F, nWb, params);
   const v24k = interp1dAlignFalse(vClip, L);
 
   const wav24k = new Float32Array(L);

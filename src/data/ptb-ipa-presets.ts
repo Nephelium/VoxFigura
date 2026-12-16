@@ -1,4 +1,4 @@
-import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, phoneTraits, resolveVoicingCounterpart, stripIpaToneDiacritics } from './ipa-segments';
+import { affricateEquivalenceVariants, canonicalizeAffricateIpa, normalizedPhone, parseFricativizedVowel, phoneTraits, resolveVoicingCounterpart, stripIpaToneDiacritics } from './ipa-segments';
 import modifierData from './jd2-ipa-modifiers.json';
 import { ref } from 'vue';
 import type { TractParamName } from '../../packages/core-ts/src/types';
@@ -141,7 +141,9 @@ export function applyJd2DiacriticModifiers(
   symbol: string,
   baseVec19: readonly number[],
   matchedBaseName?: string,
+  speaker = 'JD2',
 ): number[] {
+  const isW02 = speaker === 'W02' || speaker === 'W02-2D';
   const vec = baseVec19.slice(0, 19);
   const stripped = canonicalizeAffricateIpa(stripSuprasegmentals(symbol));
   const canonical = normalizedPhone(stripped);
@@ -205,7 +207,10 @@ export function applyJd2DiacriticModifiers(
 
   const orderedSigns = [...signs].sort();
   for (const mark of orderedSigns) {
-    const ruleDeltas = rules?.[mark === 'ᶨ' ? 'ʲ' : mark];
+    // On W02/W02-2D (shorter anterior palate), skip JD2-baked anterior-place deltas for dental/linguolabial/alveolar
+    // so the speaker-aware relative fronting rules below govern TTX/TTY cleanly.
+    const bypassBakedForW02 = isW02 && (mark === '\u032a' || mark === '\u033c' || mark === '\u0347');
+    const ruleDeltas = bypassBakedForW02 ? undefined : rules?.[mark === 'ᶨ' ? 'ʲ' : mark];
     if (ruleDeltas?.length) {
       for (const [column, delta] of ruleDeltas) {
         vec[column] += delta;
@@ -460,6 +465,18 @@ export function applyJd2DiacriticModifiers(
         vec[4] += 0.18;
         touch(4, 10, 11, 12, 13);
       }
+    } else if (mark === 'ʴ') {
+      // Alveolar-approximant / apical offglide (ʴ, e.g. 2075 Beijing [ɘʴ])
+      vec[10] = isW02 ? Math.max(vec[10] + 0.15, 4.15) : Math.max(vec[10] + 0.20, 4.45);
+      vec[11] = Math.max(vec[11] + 0.70, 0.20);
+      vec[13] += 0.18;
+      touch(10, 11, 13);
+    } else if (mark === 'ˢ' && !isVowel) {
+      // Sibilantized coronal fronting on alveolopalatal/coronal consonants (e.g. [t͡ɕˢ], [ɕˢ])
+      vec[10] += 0.22;
+      vec[11] += 0.14;
+      vec[13] += 0.12;
+      touch(10, 11, 13);
     } else if (mark === '\u0303') {
       // Nasalized (̃) — skip plosives/affricates/glottal stop
       if (!isStopOrAffric && !isGlottalStop) {
@@ -564,15 +581,15 @@ export function applyJd2DiacriticModifiers(
       vec[0] -= 0.28; vec[1] += 0.20; vec[8] -= 0.25; vec[9] -= 0.18;
       touch(0, 1, 8, 9);
     } else if (mark === '\u032a') {
-      // Dental (̪)
+      // Dental (̪): on W02/W02-2D shorter anterior palate, use relative fronting instead of JD2 absolute TTX >= 4.92
       if (isBilabial) {
         vec[2] = Math.min(vec[2], -0.35);
         vec[4] = Math.min(vec[4], -0.25);
         vec[3] = Math.max(vec[3], -2.50);
         touch(2, 3, 4);
       } else if (place === 'coronal' || place === 'retroflex') {
-        vec[10] = Math.max(vec[10] + 0.35, 4.92);
-        vec[11] -= 0.32;
+        vec[10] = isW02 ? vec[10] + 0.35 : Math.max(vec[10] + 0.35, 4.92);
+        vec[11] -= isW02 ? 0.18 : 0.32;
         touch(10, 11);
       }
     } else if (mark === '\u033a') {
@@ -590,9 +607,9 @@ export function applyJd2DiacriticModifiers(
     } else if (mark === '\u033c') {
       // Linguolabial (̼)
       if (isBilabial || place === 'coronal' || place === 'retroflex') {
-        vec[10] = Math.max(vec[10] + 1.40, 6.20);
+        vec[10] = isW02 ? Math.max(vec[10] + 1.15, 5.40) : Math.max(vec[10] + 1.40, 6.20);
         vec[11] = Math.min(vec[11], -1.10);
-        vec[12] = Math.max(vec[12] + 1.20, 4.30);
+        vec[12] = isW02 ? Math.max(vec[12] + 0.90, 3.80) : Math.max(vec[12] + 1.20, 4.30);
         vec[3] = Math.min(vec[3], -4.10);
         touch(3, 10, 11, 12);
       }
@@ -604,7 +621,7 @@ export function applyJd2DiacriticModifiers(
       touch(2, 3, 4);
     } else if (mark === '\u0347') {
       // extIPA alveolar (͇)
-      vec[10] = vec[10] + 0.35 * (4.65 - vec[10]);
+      vec[10] = vec[10] + 0.35 * ((isW02 ? 4.15 : 4.65) - vec[10]);
       vec[11] += 0.12;
       touch(10, 11);
     } else if (mark === 'ⁿ') {
@@ -820,8 +837,8 @@ export function preloadPtbIpaPresets(speaker = 'JD2'): Promise<boolean> {
       }
     }
 
-    // 3. Default preset dictionary
-    if (defaultFile && defaultFile.presets && !Array.isArray(defaultFile.presets)) {
+    // 3. Default preset dictionary (male JD2 hand-tuned fallback; do not inject male coords into W02/W02-2D)
+    if ((spk === 'JD2' || spk === 'JD2-2D') && defaultFile && defaultFile.presets && !Array.isArray(defaultFile.presets)) {
       for (const [key, item] of Object.entries(defaultFile.presets)) {
         if (!item || !Array.isArray(item.params) || item.params.length < 19) continue;
         registerEntry(index, key, { ...item, name: item.name ?? key }, false);
@@ -897,8 +914,8 @@ function stripSuprasegmentals(sym: string, keepRelease = false): string {
   const re = keepRelease ? /[ˈˌːˑʰʱ̚ʼ˘\u0306\u031A]/gu : /[ˈˌːˑʰʱ̚ⁿˡʼ˘\u0306\u031A]/gu;
   return stripIpaToneDiacritics(normalizeSymbolKey(sym))
     .replaceAll('\u25cc', '')
-    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹\s]+\)/gu, '')
-    .replace(/[0-9⁰¹²³⁴⁵⁶⁷⁸⁹˥˦˧˨˩꜒꜓꜔꜕꜖]+/gu, '')
+    .replace(/\((?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵⁶⁷⁸⁹\s])+\)/gu, '')
+    .replace(/(?:[˥˦˧˨˩꜒꜓꜔꜕꜖][\u0330\u0324]*|[0-9⁰¹²³⁴⁵⁶⁷⁸⁹])+/gu, '')
     .replace(re, '')
     .trim()
     .normalize('NFC');
@@ -969,6 +986,97 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
     };
   }
 
+  // (b2) Fricativized vowels (iᶨ, iᶽ, i͡ʝ, i͡ʑ, yᶽ, uᵛ, iᶻ): blend vowel + homorganic fricative geometry
+  const fvParsed = parseFricativizedVowel(stripped);
+  if (fvParsed) {
+    const vPose = resolvePtbIpaPose(fvParsed.vowelPart, spk);
+    const fPose = resolvePtbIpaPose(fvParsed.fricativePart, spk);
+    const fPlace = classifyFallbackPlace(phoneTraits(normalizedPhone(fvParsed.fricativePart)).base, false);
+    const activeCols = new Set<number>(
+      fPlace === 'bilabial' || fPlace === 'labiodental'
+        ? [3, 4, 5]
+        : fPlace === 'coronal' || fPlace === 'retroflex'
+          ? [10, 11, 12, 13, 17, 18]
+          : fPlace === 'alveolopalatal' || fPlace === 'palatal'
+            ? [8, 9, 10, 11, 12, 13]
+            : [8, 9],
+    );
+    const alpha = fvParsed.weight;
+    const activeAlpha = Math.min(0.64, alpha + 0.14);
+    const vec = vPose.params19.map((vv, idx) => {
+      const a = activeCols.has(idx) ? activeAlpha : alpha * 0.7;
+      return vv * (1 - a) + (fPose.params19[idx] ?? vv) * a;
+    });
+    if (!normalizedPhone(fvParsed.vowelPart).includes('\u0303')) {
+      vec[7] = Math.min(vPose.params19[7], fPose.params19[7]);
+    }
+    return {
+      symbol: rawCleaned,
+      matchedName: `${vPose.matchedName}+${fPose.matchedName}`,
+      speaker: spk,
+      params: array19ToRecord(vec),
+      params19: vec,
+      extras: cloneTractExtras(vPose.extras),
+      source: {
+        ...(vPose.source ?? {}),
+        pressure_pa: Math.max(vPose.source?.pressure_pa ?? 800, 920),
+        vibration: normalizedPhone(fvParsed.vowelPart).includes('\u0325') ? 0 : 1,
+      },
+      f0_hz: vPose.f0_hz,
+      isFallback: false,
+    };
+  }
+
+  // (b3) Heterorganic tie-bar double articulations (e.g. k͡p, ɡ͡b, ŋ͡m, t͡p): organ-salience merge
+  if (stripped.includes('͡') || stripped.includes('͜') || stripped.includes('͢')) {
+    const limbs = stripped.split(/[͜͢͡]/u).map((p) => p.trim()).filter(Boolean);
+    if (limbs.length === 2) {
+      const t1 = phoneTraits(limbs[0]);
+      const t2 = phoneTraits(limbs[1]);
+      const isAffric = t1.stop && t2.fricative;
+      if (!isAffric) {
+        const p1 = resolvePtbIpaPose(limbs[0], spk);
+        const p2 = resolvePtbIpaPose(limbs[1], spk);
+        const organWeights = (place: FallbackPlace, isNasal: boolean): number[] => {
+          const w = new Array<number>(19).fill(0.15);
+          if (place === 'bilabial' || place === 'labiodental') {
+            w[4] = 0.9; w[5] = 1.0; w[3] = 0.45;
+          } else if (place === 'coronal' || place === 'retroflex') {
+            w[10] = 1.0; w[11] = 1.0; w[12] = 0.85; w[13] = 0.85; w[17] = 0.7; w[18] = 0.7;
+          } else if (place === 'alveolopalatal' || place === 'palatal') {
+            w[8] = 0.85; w[9] = 1.0; w[12] = 1.0; w[13] = 1.0;
+          } else if (place === 'velar' || place === 'uvular') {
+            w[8] = 1.0; w[9] = 1.0; w[6] = 0.65;
+          }
+          if (isNasal) { w[6] = 1.0; w[7] = 1.0; }
+          return w;
+        };
+        const w1 = organWeights(classifyFallbackPlace(t1.base, t1.vowel), t1.nasal);
+        const w2 = organWeights(classifyFallbackPlace(t2.base, t2.vowel), t2.nasal);
+        const vec = p1.params19.map((v1, idx) => {
+          const s1 = w1[idx] * w1[idx];
+          const s2 = w2[idx] * w2[idx];
+          const a1 = Math.max(w1[idx], w2[idx]) >= 0.4 ? s1 / (s1 + s2 + 1e-6) : 0.5;
+          return a1 * v1 + (1 - a1) * (p2.params19[idx] ?? v1);
+        });
+        if (t1.nasal || t2.nasal) {
+          vec[7] = Math.max(p1.params19[7], p2.params19[7]);
+        }
+        return {
+          symbol: rawCleaned,
+          matchedName: `${p1.matchedName}͡${p2.matchedName}`,
+          speaker: spk,
+          params: array19ToRecord(vec),
+          params19: vec,
+          extras: cloneTractExtras(p1.extras),
+          source: (!t1.voiced || !t2.voiced) ? { ...(p1.source ?? {}), vibration: 0 } : p1.source,
+          f0_hz: p1.f0_hz,
+          isFallback: false,
+        };
+      }
+    }
+  }
+
   // Canonical equivalents share lookups while the displayed transcription retains its spelling.
   const effectiveStripped = stripped.replaceAll('ᴇ', 'e\u031e');
   const canonStripped = canonicalizeAffricateIpa(effectiveStripped);
@@ -986,7 +1094,7 @@ export function resolvePtbIpaPose(symbol: string, speaker = 'JD2'): ResolvedPtbI
     const source: PtbSourceHints | undefined = baseEntry.source ? { ...baseEntry.source } : undefined;
     const vec =
       !known && (spk === 'JD2' || spk === 'JD2-2D' || spk === 'W02' || spk === 'W02-2D')
-        ? applyJd2DiacriticModifiers(canonStripped, baseVec, baseEntry.name)
+        ? applyJd2DiacriticModifiers(canonStripped, baseVec, baseEntry.name, spk)
         : baseVec;
     const hasVoicing = canonical.includes('̥') !== canonical.includes('̬');
     return {

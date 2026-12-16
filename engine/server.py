@@ -1046,10 +1046,16 @@ class VocalEngineHandler(BaseHTTPRequestHandler):
             self._send_json(500, {"ok": False, "error": {"code": "validation_error", "hint": f"引擎内部错误: {exc}"}})
 
 
+class VocalEngineServer(ThreadingHTTPServer):
+    daemon_threads = True
+    allow_reuse_address = True
+    request_queue_size = 64
+
+
 def main() -> None:
     host = os.environ.get("ENGINE_HOST", "127.0.0.1")
     port = int(os.environ.get("ENGINE_PORT", "8765"))
-    server = ThreadingHTTPServer((host, port), VocalEngineHandler)
+    server = VocalEngineServer((host, port), VocalEngineHandler)
     print(f"VoxFigura Engine listening on http://{host}:{server.server_port}", flush=True)
     if os.environ.get("VOCALCUT_ENGINE_PARENT_PIPE") == "1":
         def stop_when_parent_exits() -> None:

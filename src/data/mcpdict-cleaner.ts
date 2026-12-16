@@ -37,9 +37,9 @@ export const GY_PACKED_SLOTS: ReadonlyArray<
   [11, '廣韻 · 潘悟雲（2000）擬音', '潘悟雲2000', '', ''],
   [12, '廣韻 · 潘悟雲（2013）擬音', '潘悟雲2013', '', ''],
   [13, '廣韻 · 潘悟雲（2023）擬音', '潘悟雲2023', 'builtin:ltc-panwuyun', 'exact'],
-  [14, '廣韻 · unt（2026）擬音 RTR', 'unt切韻RTR', 'builtin:ltc-unt', 'exact'],
-  [15, '廣韻 · unt（2026）擬音 ATR', 'unt切韻ATR', '', ''],
-  [16, '廣韻 · unt 通俗擬音', 'unt通俗', '', ''],
+  [14, '廣韻字表 · unt（2026 切韻擬音 RTR）', 'unt切韻RTR', 'builtin:ltc-unt', 'exact'],
+  [15, '廣韻字表 · unt（2026 切韻擬音 ATR）', 'unt切韻ATR', '', ''],
+  [16, '廣韻字表 · unt（2023 切韻通俗擬音）', 'unt通俗', '', ''],
   [17, '廣韻 · msoeg 擬音', 'msoeg', 'builtin:ltc-msoeg', 'exact'],
 ];
 
@@ -205,7 +205,7 @@ const IPA_EXCLUSIVE_RE =
   /[ŋɕʂʐʑɲɳȵɴɬɮɸβθðɣχʁħʕɦʔɿʅʮʯᴀᴇɔɛɤœøæɑɒʌəɜɞɨʉɯʊɪʏɓɗɠʄʛʰʱʷʲˠˤ˞̩̍̚]/u;
 const HAN_RE = /[\u3400-\u4dbf\u4e00-\u9fff\uf900-\ufaff\u{20000}-\u{3347f}]/u;
 const NON_IPA_SCRIPT_RE =
-  /[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ef9]/u;
+  /[\u3040-\u30ff\u3100-\u312f\uac00-\ud7af\u1100-\u11ff\u0102\u0103\u0110\u0111\u01a0\u01a1\u01af\u01b0\u1ea0-\u1ebb\u1ebe-\u1ef7]/u;
 const SUPER_GLIDE_MAP: Record<string, string> = { '\u1d58': 'ʷ', '\u2071': 'ʲ', '\u02b8': 'ᶣ' };
 const SUPER_GLIDE_POST_VOWEL_MAP: Record<string, string> = { '\u1d58': 'u̯', '\u2071': 'i̯', '\u02b8': 'y̯' };
 const UNREGISTERED_SUPER_RE = /[ᶻᵛᶾᶡᶽˢᶿˣᶠᶴᶹᵑᵐᵇᵊⱼᶶᵃᵉᵒᵋᵓ]/gu;
@@ -220,6 +220,8 @@ const VOWEL_CHAR_CLASS = 'aeiouɑɔəɛɪʊɯʌæøœyɿʅʮʯɨʉɜɞɐɒɘɵɶ
 const HAS_ORDINARY_VOWEL_RE = new RegExp(`[${VOWEL_CHAR_CLASS}]`, 'u');
 const POST_VOWEL_SUPER_GLIDE_RE = new RegExp(`([${VOWEL_CHAR_CLASS}][\\u0300-\\u036fːˑ]*)([\\u1d58\\u2071\\u02b8])`, 'gu');
 const VOWEL_SUPER_NASAL_RE = new RegExp(`([${VOWEL_CHAR_CLASS}][\\u0300-\\u036fːˑ]*)ⁿ`, 'gu');
+const VOWEL_SUPER_VELAR_NASAL_RE = new RegExp(`([${VOWEL_CHAR_CLASS}][\\u0300-\\u036fːˑ]*)ᵑ`, 'gu');
+const SYLL_DOT_RE = /([mnŋlv])syll\./gu;
 const MURMUR_STOP_RE = /([pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ]|d͡?[zʑʐʒ]|t͡?[sɕʂʃ])ɦ/gu;
 const STOP_FINAL_RE = /([ptkq])(?=$|[˩˨˧˦˥⁰]+$)/u;
 const OUTER_PAREN_RE = /(\{[^}]*\}|\([^)]*\)|（[^）]*）|\[[^\]]*\]|〚[^〛]*〛)/gu;
@@ -356,10 +358,11 @@ function normalizeHomoglyphs(text: string): string {
 }
 
 function applyVowelNasalSuper(body: string): string {
-  return body.replace(VOWEL_SUPER_NASAL_RE, (_m, seg: string) => {
+  const afterAlveolar = body.replace(VOWEL_SUPER_NASAL_RE, (_m, seg: string) => {
     if (seg.normalize('NFD').includes('\u0303')) return seg;
     return `${seg}\u0303`.normalize('NFC');
   });
+  return afterAlveolar.replace(VOWEL_SUPER_VELAR_NASAL_RE, '$1ŋ');
 }
 
 function applySuperGlides(body: string): string {
@@ -395,7 +398,7 @@ function isValidSynthIpa(ipa: string): boolean {
   for (const ch of '()（）{}[]<>/\\*`~·・') {
     if (ipa.includes(ch)) return false;
   }
-  return VALID_IPA_LETTER_RE.test(ipa);
+  return VALID_IPA_LETTER_RE.test(ipa.normalize('NFD'));
 }
 
 function splitOuterTokensWithMidSlash(text: string): string[] {
@@ -477,6 +480,7 @@ function applySinologicalPhonemeNormalization(rawBody: string): {
 } {
   const displayBody = normalizeHomoglyphs(rawBody)
     .replace(/ʻ/gu, 'ʰ')
+    .replace(SYLL_DOT_RE, '$1\u030d')
     .replace(/(tɕ|tʂ|tʃ|ts|dʑ|dʐ|dʒ|dz|pf|kx|[pbtdʈɖcɟkɡqɢʦʣʧʤʨʥ])'/gu, '$1ʰ');
 
   let body = displayBody

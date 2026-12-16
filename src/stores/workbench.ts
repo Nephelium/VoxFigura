@@ -39,6 +39,7 @@ import { consumeChunkResumeWorkspace } from '@/utils/chunk-recovery';
 import { activeWorkspaceBackground, selectWorkspaceBackground } from '@/data/workspace-images';
 import { computed, ref, shallowRef, watch, type ComputedRef, type Ref } from 'vue';
 import {
+  MAX_SEQUENCE_SECONDS,
   PRESSURE_LIMIT_PA,
   SAMPLE_RATE_HZ,
   assertInRange,
@@ -266,6 +267,8 @@ export interface SynthesizeRangeOptions {
   onStreamTractFrames?: (frames: AnnotationTractFrame[]) => void;
   /** Optional shared timeline state for multi-window gapless streaming (e.g. >60 s songs). */
   streamChain?: StreamPlaybackChain;
+  /** Internal flag set by windowed callers so `synthesizeRange` does not recursively re-window. */
+  _skipAutoWindow?: boolean;
 }
 
 interface RecordedArticulationSpan {
@@ -2957,6 +2960,30 @@ function createWorkbenchStore(): WorkbenchStore {
     const generation = isMainTrack ? ++audioGeneration : audioGeneration;
     // Non-main-track renders (cards, arranger voices, dictionary audition) are isolated from main-track generation resets.
     const isStaleGeneration = () => isMainTrack && generation !== audioGeneration;
+    // Auto-subdivide any direct annotation synthesis call longer than MAX_SEQUENCE_SECONDS (60 s)
+    // so no caller can accidentally send > 12,000 frames @ 200 Hz to a single engine request.
+    if (opts.annotation && !opts._skipAutoWindow && !opts.streamChain) {
+      const targetClip = opts.phrase ?? project.value.clips[opts.clipId ?? activeClipId.value];
+      if (targetClip) {
+        const rangeStart = Math.max(targetClip.start_smp, opts.startSmp ?? targetClip.start_smp);
+        const rangeEnd = Math.min(targetClip.end_smp, opts.endSmp ?? targetClip.end_smp);
+        if (rangeEnd - rangeStart > MAX_SEQUENCE_SECONDS * SAMPLE_RATE_HZ) {
+          const { synthesizeClipBySentences } = await import('@/components/research/sentence-synthesis');
+          const stitched = await synthesizeClipBySentences(
+            useWorkbenchStore(),
+            targetClip,
+            { ...opts, startSmp: rangeStart, endSmp: rangeEnd, _skipAutoWindow: true },
+            () => !opts.signal?.aborted && !isStaleGeneration(),
+          );
+          if (stitched && isMainTrack && !isStaleGeneration()) {
+            lastAudioBuffer.value = stitched;
+            annotationAudioOffsetSmp.value = rangeStart;
+            annotationAudioBuffer.value = stitched;
+          }
+          return stitched;
+        }
+      }
+    }
     const mode = opts.mode ?? voiceRenderMode.value;
     const audioGain = opts.audioGain ?? synthesisGainMode.value;
     const ctx = ensureAudioContext();
@@ -3042,7 +3069,7 @@ function createWorkbenchStore(): WorkbenchStore {
         if (opts.annotation && clip) {
           const endSmp = Math.min(clip.end_smp, opts.endSmp ?? clip.end_smp);
           if (endSmp <= startSmp) return null;
-          const sharedTimeline = !opts.phrase && clip.id === activeClipId.value;
+          const sharedTimeline = clip.id === activeClipId.value && (!opts.phrase || !opts.phrase.annotation_controls);
           const controls = clip.annotation_controls;
           const sourceProject = sharedTimeline ? project.value : { ...project.value, f0_pins: controls?.f0_pins ?? [], vibrato: controls?.vibrato, perturbation: controls?.perturbation };
           const sourceAnchors = sharedTimeline ? phonationAnchors.value : Object.values(controls?.phonation_anchors ?? {}).sort((a,b) => a.t_smp - b.t_smp);

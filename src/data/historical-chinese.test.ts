@@ -15,7 +15,9 @@ import {
   setDictionaryAliases,
 } from './dictionary-registry';
 import { isDictionaryIpa } from './pronunciation-dictionaries';
+import { parseIpaSuprasegmentals, splitPhoneNotation } from './ipa-segments';
 import { preloadPtbIpaPresets, resolvePtbIpaPose } from './ptb-ipa-presets';
+import { buildBeijing2075LexiconData } from '../../packages/g2p-ts/src/beijing-2075';
 import {
   activeUserLexiconBook,
   buildPersonalG2pMap,
@@ -78,6 +80,10 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
       expect(directiveProsodyHint(dir), token).toBe('ipa');
     }
 
+    // Dormant experimental schemes are not exposed as active bracket directives
+    expect(resolveBracketDirective('【不通话】')).toBeNull();
+    expect(resolveBracketDirective('【2075北京话】')).toBeNull();
+
     // 3-state byDictionary deletion: removing ALL default aliases persists `[]` and does NOT resurrect them
     expect(hasDefaultDictionaryAliases('builtin:ltc-zhengzhang')).toBe(true);
     removeDictionaryAlias('builtin:ltc-zhengzhang', '郑张中古');
@@ -137,7 +143,7 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
     }
   });
 
-  it('resolves EVERY unique phoneme emitted across all 20 schemes in JD2 without unknown [ə] fallback', async () => {
+  it('resolves EVERY unique phoneme emitted across all 20 active schemes in JD2 without unknown [ə] fallback', async () => {
     vi.stubGlobal('fetch', async (url: string | URL) => {
       const cleanRel = String(url).replace(/^\//, '');
       const filePath = path.resolve(process.cwd(), 'public', cleanRel);
@@ -158,34 +164,57 @@ describe('Middle Chinese Qieyun registry, lexicon isolation, and JD2 pose covera
       expect(pose.matchedName, `${special} should not fall back to schwa`).not.toBe('ə');
     }
 
-    // Scan every unique phoneme from all 20 compressed shards (13 Qieyun schemes + 7 char-table schemes)
+    // Scan every unique phoneme from all 20 active compressed shards listed in manifest.json (13 Qieyun + 7 char-table)
     const rootDir = path.resolve(process.cwd(), 'public/vocal-tract/assets/mc-qieyun-v1');
-    const scannedFiles = new Set<string>();
-    const scanDirs: Array<{ relDir: string; ipaCol: number }> = [
-      { relDir: 'schemes', ipaCol: 1 },
-      { relDir: 'char-schemes', ipaCol: 2 },
+    const manifest = JSON.parse(fs.readFileSync(path.join(rootDir, 'manifest.json'), 'utf8')) as {
+      qieyunSchemes: string[];
+      charSchemes: string[];
+    };
+    const activeFiles: Array<{ relDir: string; fname: string; ipaCol: number }> = [
+      ...manifest.qieyunSchemes.map((id) => ({ relDir: 'schemes', fname: `${id}.tsv.gz`, ipaCol: 1 })),
+      ...manifest.charSchemes.map((id) => ({ relDir: 'char-schemes', fname: `${id}.tsv.gz`, ipaCol: 2 })),
     ];
-    for (const { relDir, ipaCol } of scanDirs) {
-      const dir = path.join(rootDir, relDir);
-      for (const fname of fs.readdirSync(dir)) {
-        if (!fname.endsWith('.tsv.gz')) continue;
-        const tsv = zlib.gunzipSync(fs.readFileSync(path.join(dir, fname))).toString('utf8');
-        const seen = new Set<string>();
-        const lines = tsv.split(/\r?\n/).slice(1);
-        for (const line of lines) {
-          if (!line) continue;
-          const ipa = line.split('\t')[ipaCol];
-          if (ipa && !seen.has(ipa)) seen.add(ipa);
-        }
-        for (const ipa of seen) {
-          expect(isDictionaryIpa(ipa), `${relDir}/${fname}:${ipa}`).toBe(true);
-          const pose = resolvePtbIpaPose(ipa.replace(/[˥˦˧˨˩]+$/u, ''), 'JD2');
-          expect(pose.params19.every((n) => Number.isFinite(n)), `${relDir}/${fname}:${ipa}`).toBe(true);
-        }
-        scannedFiles.add(`${relDir}/${fname}`);
+    const scannedFiles = new Set<string>();
+    for (const { relDir, fname, ipaCol } of activeFiles) {
+      const tsv = zlib.gunzipSync(fs.readFileSync(path.join(rootDir, relDir, fname))).toString('utf8');
+      const seen = new Set<string>();
+      const lines = tsv.split(/\r?\n/).slice(1);
+      for (const line of lines) {
+        if (!line) continue;
+        const ipa = line.split('\t')[ipaCol];
+        if (ipa && !seen.has(ipa)) seen.add(ipa);
       }
+      for (const ipa of seen) {
+        expect(isDictionaryIpa(ipa), `${relDir}/${fname}:${ipa}`).toBe(true);
+        const pose = resolvePtbIpaPose(ipa.replace(/[˥˦˧˨˩]+$/u, ''), 'JD2');
+        expect(pose.params19.every((n) => Number.isFinite(n)), `${relDir}/${fname}:${ipa}`).toBe(true);
+      }
+      scannedFiles.add(`${relDir}/${fname}`);
     }
     expect(scannedFiles.size).toBe(20);
+
+    // Also keep creaky tone parsing & dormant 2075 Beijing IPA pose coverage verified
+    const w02Ok = await preloadPtbIpaPresets('W02');
+    expect(w02Ok).toBe(true);
+    const bj2075 = buildBeijing2075LexiconData();
+    expect(parseIpaSuprasegmentals('pɜ˨˩̰').effectiveTone).toBe('21');
+    const unique2075Phones = new Set<string>();
+    for (const rec of bj2075.readings.values()) {
+      expect(isDictionaryIpa(rec.ipa), `beijing-2075:${rec.ipa}`).toBe(true);
+      for (const phone of splitPhoneNotation(rec.ipa)) {
+        unique2075Phones.add(phone);
+      }
+    }
+    expect(unique2075Phones.size).toBeGreaterThan(50);
+    for (const phone of unique2075Phones) {
+      for (const spk of ['JD2', 'W02'] as const) {
+        const pose = resolvePtbIpaPose(phone, spk);
+        expect(pose.params19.every((n) => Number.isFinite(n)), `${spk}:${phone}`).toBe(true);
+        if (!phone.startsWith('ə') && !phone.startsWith('ɚ')) {
+          expect(pose.matchedName, `${spk}:${phone} should not fall back to unknown schwa`).not.toBe('ə');
+        }
+      }
+    }
   }, 20000);
 
   it('resolves 【nulll】 to PBOC and verifies reordered classical primary readings on disk', () => {

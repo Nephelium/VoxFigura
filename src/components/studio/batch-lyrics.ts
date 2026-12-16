@@ -9,6 +9,7 @@
  *  - Explicit `[IPA]` spans
  *  - Clean repeatable overwriting starting at any selected note index while preserving pitches & timing
  */
+import { SAMPLE_RATE_HZ } from '@vocalcut/core';
 import type { EventNote } from './midi-score';
 import {
   analyzeLyrics,
@@ -134,6 +135,8 @@ export function buildLyricsTextFromRows(rows: readonly LyricRow[]): string {
   return vocal.map((r) => r.char).join(hasLatin ? ' ' : '');
 }
 
+const AUTO_TRIM_OVERLAP_SMP = Math.round(SAMPLE_RATE_HZ * 0.03); // 30 ms micro-overlap auto-trim
+
 /**
  * Apply parsed batch lyric slots onto a track's chronological notes starting at `startEventIndex`,
  * cleanly overwriting existing lyrics on those notes while preserving all pitches, timing, and untouched notes.
@@ -143,7 +146,14 @@ export function applyBatchLyricsToEvents(
   existingRows: readonly LyricRow[],
   startEventIndex: number,
   slots: readonly BatchLyricSlot[],
-): { events: EventNote[]; rows: LyricRow[]; lyrics: string; appliedCount: number } {
+): {
+  events: EventNote[];
+  rows: LyricRow[];
+  lyrics: string;
+  appliedCount: number;
+  trimmedOverlapCount: number;
+  remainingOverlapCount: number;
+} {
   const sorted = [...events].sort((a, b) => a.startSmp - b.startSmp || a.midi - b.midi);
   const startIdx = Math.max(0, Math.min(sorted.length, Math.floor(startEventIndex)));
   const updatedEvents = sorted.map((ev) => ({ ...ev }));
@@ -201,16 +211,56 @@ export function applyBatchLyricsToEvents(
     appliedCount++;
   }
 
-  // Rebuild ordered row list strictly following chronological note order (no orphaned rows)
+  // Auto-trim <=30 ms legato edge overlaps between consecutive vocal notes and flag heavier chords/overlaps
+  let trimmedOverlapCount = 0;
+  let remainingOverlapCount = 0;
+  let prevVocal: EventNote | undefined;
+  let maxEndVocal: EventNote | undefined;
+  for (const ev of updatedEvents) {
+    if (!ev.lyricId) continue;
+    const row = rowById.get(ev.lyricId);
+    if (!row || row.instrumental) continue;
+    if (maxEndVocal && maxEndVocal.endSmp > ev.startSmp) {
+      const overlap = maxEndVocal.endSmp - ev.startSmp;
+      if (maxEndVocal === prevVocal && overlap <= AUTO_TRIM_OVERLAP_SMP && ev.startSmp > maxEndVocal.startSmp) {
+        maxEndVocal.endSmp = ev.startSmp;
+        trimmedOverlapCount++;
+      } else {
+        remainingOverlapCount++;
+      }
+    }
+    prevVocal = ev;
+    if (!maxEndVocal || ev.endSmp >= maxEndVocal.endSmp) {
+      maxEndVocal = ev;
+    }
+  }
+
+  // Rebuild ordered row list strictly following chronological note order (and split any non-contiguous melisma)
   const orderedRows: LyricRow[] = [];
   const seen = new Set<string>();
+  let lastSeenLyricId: string | undefined;
   for (const ev of updatedEvents) {
-    if (!ev.lyricId || seen.has(ev.lyricId)) continue;
+    if (!ev.lyricId) continue;
     const row = rowById.get(ev.lyricId);
-    if (row && !row.instrumental) {
-      orderedRows.push(row);
-      seen.add(ev.lyricId);
+    if (!row || row.instrumental) continue;
+    if (ev.lyricId === lastSeenLyricId) continue;
+    if (seen.has(ev.lyricId)) {
+      const splitRow: LyricRow = {
+        ...row,
+        id: crypto.randomUUID(),
+        choices: [...row.choices],
+        marks: row.marks ? [...row.marks] : undefined,
+      };
+      rowById.set(splitRow.id, splitRow);
+      ev.lyricId = splitRow.id;
+      orderedRows.push(splitRow);
+      seen.add(splitRow.id);
+      lastSeenLyricId = splitRow.id;
+      continue;
     }
+    orderedRows.push(row);
+    seen.add(ev.lyricId);
+    lastSeenLyricId = ev.lyricId;
   }
 
   return {
@@ -218,5 +268,7 @@ export function applyBatchLyricsToEvents(
     rows: orderedRows,
     lyrics: buildLyricsTextFromRows(orderedRows),
     appliedCount,
+    trimmedOverlapCount,
+    remainingOverlapCount,
   };
 }

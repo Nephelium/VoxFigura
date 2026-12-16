@@ -17,7 +17,7 @@ import {
   voqsProfile,
 } from '@/data/voqs-library';
 import { getFullPoseForIpa } from './research-utils';
-import { nasalPoseIpa, phoneTraits, poseLookupIpa, splitDiphthongParts, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
+import { nasalPoseIpa, neuralSpanLookupIpa, phoneTraits, poseLookupIpa, splitDiphthongParts, splitPhoneNotation, usesTrialReferenceTrajectory } from '@/data/ipa-segments';
 import { segmentVoicingStartSmp } from '@/data/speech-timing';
 import { absolutePianoNotes, evaluateControlPitch, isArrangedNote } from './control-pitch';
 import { interpolateTrackFrame, stopPhaseBoundaries, type AnnotationTractFrame } from './annotation-edit';
@@ -821,7 +821,7 @@ export function buildAnnotationSynthesis(
               end_frame,
               start_sample,
               end_sample,
-              ipa: ipaOverride ?? poseLookupIpa(phone.ipa),
+              ipa: ipaOverride ?? (phoneUsesModel ? neuralSpanLookupIpa(phone.ipa) : poseLookupIpa(phone.ipa)),
               phase,
               voiced,
               ...(isSyllableOnset && phase !== 'silence' ? { syllable_onset: true } : {}),
@@ -884,14 +884,14 @@ export function buildAnnotationSynthesis(
         if (aspirated && stop.releaseEnd - stop.releaseStart <= minPlaceholderReleaseSmp) {
           return [
             ...closureSpans,
-            ...makeSpan(stop.releaseStart, phone.end_smp, 'aspiration', phone.ipa.includes('ʱ')),
+            ...makeSpan(stop.releaseStart, phone.end_smp, 'aspiration', phone.ipa.includes('ʱ') || phone.voiced),
           ];
         }
         return [
           ...closureSpans,
           ...makeSpan(stop.releaseStart, stop.releaseEnd, release, phone.voiced),
           ...makeSpan(stop.releaseEnd, phone.end_smp, aspirated ? 'aspiration' : 'release',
-            aspirated ? phone.ipa.includes('ʱ') : phone.voiced),
+            aspirated ? (phone.ipa.includes('ʱ') || phone.voiced) : phone.voiced),
         ];
       });
     })

@@ -1,0 +1,644 @@
+import {
+  STOP_RIGID_FLOOR,
+  samplesToMs,
+  type SegmentAnchor,
+} from '@vocalcut/core';
+import { findSyllableNucleusIndex } from '@/components/research/research-utils';
+import {
+  normalizedPhone,
+  phoneTraits,
+  splitDiphthongParts,
+  splitPhoneNotation,
+} from '@/data/ipa-segments';
+import { resolveClClosureIpa, type LyricRow } from './arranger-edit';
+
+export interface IpaEnvelope {
+  /** Leading prosodic symbols (`ˈ`, `ˌ`, `ꜛ`, `ꜜ`) */
+  leading: string;
+  /** Segmental IPA body */
+  body: string;
+  /** Trailing tone bars, sandhi bars, superscript digits, parenthesized sandhi tones, and liaison `‿` */
+  trailing: string;
+}
+
+export interface SyllableStructure {
+  envelope: IpaEnvelope;
+  phones: string[];
+  /** `0 .. consonantOnsetEnd - 1` = true consonantal onset (excluding medials/glides) */
+  consonantOnsetEnd: number;
+  /** `0 .. nucleusIndex - 1` = all pre-nucleus phones (including medials/glides) */
+  nucleusIndex: number;
+  /** `nucleusIndex + 1 .. phones.length - 1` = post-nucleus coda phones */
+  codaStart: number;
+}
+
+export type OnsetBoundaryPolicy = 'consonant_only' | 'all_pre_nucleus';
+export type OnsetDeleteTimingMode = 'fill_note' | 'keep_silence_gap';
+
+export type PhonemeBatchOperation =
+  | {
+      kind: 'delete_onset';
+      boundary: OnsetBoundaryPolicy;
+      timingMode: OnsetDeleteTimingMode;
+    }
+  | {
+      kind: 'replace_onset';
+      replacementIpa: string;
+      boundary: OnsetBoundaryPolicy;
+      includeZeroOnset: boolean;
+      preserveEqualLengthBoundaries?: boolean;
+    }
+  | { kind: 'replace_syllable'; replacementIpa: string }
+  | { kind: 'keep_nucleus_only'; splitMergedDiphthong?: boolean }
+  | { kind: 'delete_coda'; splitMergedDiphthong?: boolean }
+  | { kind: 'replace_coda'; replacementIpa: string; splitMergedDiphthong?: boolean }
+  | { kind: 'mute_syllable' };
+
+export type BatchSkipReason = 'zero_onset' | 'no_coda' | 'unchanged' | 'control_row' | 'missing_ipa';
+
+export interface BatchTransformPreviewItem {
+  rowId: string;
+  char: string;
+  beforeIpa: string;
+  afterIpa: string;
+  changed: boolean;
+  muted?: boolean;
+  leadingSilenceMs?: number;
+  skipReason?: BatchSkipReason;
+}
+
+export type LyricRowBatchPatch = Partial<
+  Pick<
+    LyricRow,
+    | 'ipa'
+    | 'choices'
+    | 'phoneBoundaries'
+    | 'predictedPhoneMs'
+    | 'leadingSilenceMs'
+    | 'mutedSilence'
+    | 'experimentSourceIpa'
+  >
+>;
+
+export type BatchTransformPlan =
+  | {
+      ok: true;
+      changedCount: number;
+      skippedCount: number;
+      previews: BatchTransformPreviewItem[];
+      allPreviews: BatchTransformPreviewItem[];
+      patches: Map<string, LyricRowBatchPatch>;
+    }
+  | { ok: false; error: string };
+
+export interface CompiledSyllableTimingHint {
+  startSmp: number;
+  noteStartSmp: number;
+  segments: readonly SegmentAnchor[];
+}
+
+export interface PhonemeBatchPreset {
+  id: string;
+  label: string;
+  title: string;
+  tab: 'onset' | 'syllable';
+  operation: PhonemeBatchOperation;
+}
+
+export const PHONEME_BATCH_PRESETS: readonly PhonemeBatchPreset[] = [
+  {
+    id: 'strip-onset',
+    label: '去声母·纯韵母',
+    title: '删除音节首辅音声母，保留韵头介音与韵母',
+    tab: 'onset',
+    operation: { kind: 'delete_onset', boundary: 'consonant_only', timingMode: 'fill_note' },
+  },
+  {
+    id: 'onset-m',
+    label: '声母统一 [m]',
+    title: '统一替换为鼻音声母 [m]（含零声母补入），降低清塞音 CF0 微扰',
+    tab: 'onset',
+    operation: { kind: 'replace_onset', replacementIpa: 'm', boundary: 'consonant_only', includeZeroOnset: true },
+  },
+  {
+    id: 'onset-l',
+    label: '声母统一 [l]',
+    title: '统一替换为边音声母 [l]（含零声母补入），做流畅载声母对照',
+    tab: 'onset',
+    operation: { kind: 'replace_onset', replacementIpa: 'l', boundary: 'consonant_only', includeZeroOnset: true },
+  },
+  {
+    id: 'onset-p',
+    label: '清塞音 [p]',
+    title: '统一替换为清不送气塞音 [p]（可改 pʰ / b 做 VOT 与 CF0 最小对立实验）',
+    tab: 'onset',
+    operation: { kind: 'replace_onset', replacementIpa: 'p', boundary: 'consonant_only', includeZeroOnset: true },
+  },
+  {
+    id: 'delex-a',
+    label: '去词汇化 [a]',
+    title: '整音节统一替换为 [a]，剥离词段线索仅保留旋律、声调与发声态',
+    tab: 'syllable',
+    operation: { kind: 'replace_syllable', replacementIpa: 'a' },
+  },
+  {
+    id: 'nucleus-only',
+    label: '仅留韵腹',
+    title: '去除声母、介音与韵尾，仅保留各音节主元音核',
+    tab: 'syllable',
+    operation: { kind: 'keep_nucleus_only', splitMergedDiphthong: true },
+  },
+];
+
+const LEADING_SUPRA_RE = /^[ˈˌꜛꜜ]+/u;
+const TRAILING_SUPRA_RE =
+  /(?:(?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵])+(?:⁻(?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵])+)?(?:\((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵\s])+\))?|(?:\((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵\s])+\)))?‿?$/u;
+const HIGH_MEDIAL_BASES = new Set(['i', 'u', 'y', 'ɪ', 'ʏ', 'ʊ', 'ɨ', 'ʉ', 'ɯ']);
+const PURE_GLIDE_BASES = new Set(['j', 'w', 'ɥ', 'ɰ', 'ʋ']);
+const HOMORGANIC_GLIDE_FOLLOW: Readonly<Record<string, ReadonlySet<string>>> = {
+  j: new Set(['i', 'ɪ', 'y', 'ʏ']),
+  w: new Set(['u', 'ʊ', 'o']),
+  ɥ: new Set(['y', 'ʏ']),
+};
+const STOP_RIGID_MIN_MS = STOP_RIGID_FLOOR.closure_ms + STOP_RIGID_FLOOR.release_ms; // 11 ms
+
+/** Split leading stress/step and trailing tone/sandhi/liaison envelope from an IPA string. */
+export function splitIpaEnvelope(rawIpa: string): IpaEnvelope {
+  const trimmed = String(rawIpa ?? '').trim();
+  if (!trimmed) return { leading: '', body: '', trailing: '' };
+  const leadMatch = LEADING_SUPRA_RE.exec(trimmed);
+  const leading = leadMatch ? leadMatch[0] : '';
+  const afterLead = trimmed.slice(leading.length);
+  const trailMatch = TRAILING_SUPRA_RE.exec(afterLead);
+  const trailing = trailMatch && trailMatch[0] ? trailMatch[0] : '';
+  const body = trailing ? afterLead.slice(0, afterLead.length - trailing.length) : afterLead;
+  return { leading, body, trailing };
+}
+
+function isMedialOrGlidePhone(phone: string): boolean {
+  const traits = phoneTraits(phone);
+  if (traits.nonSyllabic) return true;
+  if (traits.vowel && HIGH_MEDIAL_BASES.has(traits.base)) return true;
+  if (PURE_GLIDE_BASES.has(traits.base) && !traits.fricative && !traits.stop && !traits.affricate) {
+    return true;
+  }
+  return false;
+}
+
+function isNonSyllabicPart(part: string): boolean {
+  const nfd = normalizedPhone(part);
+  return nfd.includes('\u032f') || nfd.includes('\u0311') || phoneTraits(part).nonSyllabic;
+}
+
+/**
+ * Analyze a syllable IPA string into consonantal onset, medial/pre-nucleus, nucleus, and coda spans.
+ * Returns `null` when the segmental body has no parseable phonemes.
+ */
+export function analyzeSyllableStructure(rawIpa: string): SyllableStructure | null {
+  const envelope = splitIpaEnvelope(rawIpa);
+  const phones = splitPhoneNotation(envelope.body);
+  if (!phones.length) return null;
+  const nucleusIndex = Math.max(0, Math.min(phones.length - 1, findSyllableNucleusIndex(phones)));
+  let consonantOnsetEnd = nucleusIndex;
+  while (consonantOnsetEnd > 0 && isMedialOrGlidePhone(phones[consonantOnsetEnd - 1])) {
+    consonantOnsetEnd--;
+  }
+  return {
+    envelope,
+    phones,
+    consonantOnsetEnd,
+    nucleusIndex,
+    codaStart: nucleusIndex + 1,
+  };
+}
+
+/** Validate user replacement IPA input strictly (reject empty or pure tone/punctuation inputs). */
+export function validateReplacementIpaInput(
+  raw: string,
+  kind: 'onset' | 'syllable' | 'coda',
+): { ok: true; clean: string; phones: string[] } | { ok: false; error: string } {
+  const stripped = String(raw ?? '')
+    .trim()
+    .replace(/^[\[/［]+|[\]/］]+$/gu, '')
+    .trim();
+  const label = kind === 'onset' ? '目标声母' : kind === 'coda' ? '目标韵尾' : '目标音节';
+  if (!stripped) {
+    return { ok: false, error: `请输入有效的${label} IPA 音标` };
+  }
+  const env = splitIpaEnvelope(stripped);
+  const phones = splitPhoneNotation(env.body);
+  if (!phones.length) {
+    return { ok: false, error: `${label}「${stripped}」不含有效音段，不能仅填写声调或标点` };
+  }
+  if (stripped.toLowerCase() === 'sil' || phones.some((p) => p.toLowerCase() === 'sil')) {
+    return { ok: false, error: '请勿填写 sil；如需静音占位，请使用「整音节消音」模式' };
+  }
+  return { ok: true, clean: phones.join(''), phones };
+}
+
+function isControlRow(row: LyricRow): boolean {
+  return Boolean(row.instrumental || row.breath || row.clClosure || /^br$/iu.test(row.char.trim()));
+}
+
+function stripRedundantHomorganicGlide(
+  rimePhones: readonly string[],
+  wasZeroConsonantOnset: boolean,
+  boundary: OnsetBoundaryPolicy,
+): string[] {
+  if (!wasZeroConsonantOnset || boundary !== 'consonant_only' || rimePhones.length < 2) {
+    return [...rimePhones];
+  }
+  const firstTraits = phoneTraits(rimePhones[0]);
+  const secondTraits = phoneTraits(rimePhones[1]);
+  const followSet = HOMORGANIC_GLIDE_FOLLOW[firstTraits.base];
+  if (followSet && followSet.has(secondTraits.base)) {
+    return rimePhones.slice(1);
+  }
+  return [...rimePhones];
+}
+
+function extractCoreNucleus(phone: string, splitMergedDiphthong: boolean): string {
+  if (!splitMergedDiphthong) return phone;
+  const parts = splitDiphthongParts(phone);
+  if (parts.length <= 1) return phone;
+  const syllabic = parts.filter((part) => !isNonSyllabicPart(part));
+  if (syllabic.length === 1) return syllabic[0];
+  const pool = syllabic.length > 0 ? syllabic : parts;
+  const nucIdx = findSyllableNucleusIndex(pool);
+  return pool[nucIdx] ?? pool[0] ?? phone;
+}
+
+function stripTrailingDiphthongOffglide(phone: string, splitMergedDiphthong: boolean): { head: string; hadOffglide: boolean } {
+  if (!splitMergedDiphthong) return { head: phone, hadOffglide: false };
+  const parts = splitDiphthongParts(phone);
+  if (parts.length <= 1) return { head: phone, hadOffglide: false };
+  let end = parts.length;
+  while (end > 1 && isNonSyllabicPart(parts[end - 1])) {
+    end--;
+  }
+  if (end < parts.length) {
+    return { head: parts.slice(0, end).join(''), hadOffglide: true };
+  }
+  return { head: phone, hadOffglide: false };
+}
+
+function computeOnBeatOnsetSilenceMs(
+  hint: CompiledSyllableTimingHint | undefined,
+  deletedCount: number,
+): number {
+  if (!hint || deletedCount <= 0 || hint.segments.length <= deletedCount) return 0;
+  const firstKept = hint.segments[deletedCount];
+  if (!firstKept) return 0;
+  // Only preserve silence for the portion of the deleted onset occurring AFTER the note beat start.
+  // When consonant preemption is active on an obstruent, firstKept.start_smp <= noteStartSmp -> 0 ms.
+  const inNoteSmp = firstKept.start_smp - hint.noteStartSmp;
+  if (inNoteSmp <= 0) return 0;
+  return Math.max(0, Math.round(samplesToMs(inNoteSmp)));
+}
+
+function selectRepresentativePreviews(all: readonly BatchTransformPreviewItem[], limit = 5): BatchTransformPreviewItem[] {
+  if (all.length <= limit) return [...all];
+  const picked: BatchTransformPreviewItem[] = [];
+  const used = new Set<string>();
+  const add = (item: BatchTransformPreviewItem | undefined) => {
+    if (!item || used.has(item.rowId) || picked.length >= limit) return;
+    used.add(item.rowId);
+    picked.push(item);
+  };
+  add(all.find((x) => x.changed));
+  add(all.find((x) => x.changed && /[jwɥiu]/.test(x.beforeIpa) && !used.has(x.rowId)));
+  add(all.find((x) => !x.changed && x.skipReason === 'zero_onset'));
+  add(all.find((x) => x.changed && /[ŋnmkpt̚]/.test(x.beforeIpa) && !used.has(x.rowId)));
+  for (const item of all) {
+    if (picked.length >= limit) break;
+    add(item);
+  }
+  return picked;
+}
+
+function nextChoicesForIpa(row: LyricRow, nextIpa: string): string[] {
+  const list = [nextIpa, ...(row.choices ?? []).filter((c) => c && c !== nextIpa)];
+  return list.slice(0, 8);
+}
+
+/**
+ * Pure planner for Arranger phoneme batch operations (onset delete/replace, syllable replace/nucleus/coda/mute).
+ * Never mutates input rows; also synchronizes adjacent Japanese/SVP `cl` geminate closure rows automatically.
+ */
+export function planPhonemeBatchTransform(
+  rows: readonly LyricRow[],
+  op: PhonemeBatchOperation,
+  options: {
+    targetRowIds?: ReadonlySet<string>;
+    compiledSyllables?: ReadonlyMap<string, CompiledSyllableTimingHint>;
+  } = {},
+): BatchTransformPlan {
+  let validatedPhones: string[] = [];
+  let validatedClean = '';
+  if (op.kind === 'replace_onset' || op.kind === 'replace_syllable' || op.kind === 'replace_coda') {
+    const valKind = op.kind === 'replace_onset' ? 'onset' : op.kind === 'replace_coda' ? 'coda' : 'syllable';
+    const v = validateReplacementIpaInput(op.replacementIpa, valKind);
+    if (!v.ok) return v;
+    validatedPhones = v.phones;
+    validatedClean = v.clean;
+  }
+
+  const patches = new Map<string, LyricRowBatchPatch>();
+  const allPreviews: BatchTransformPreviewItem[] = [];
+  const nextIpaByIndex = new Map<number, string>();
+  let changedCount = 0;
+  let skippedCount = 0;
+
+  for (let rowIdx = 0; rowIdx < rows.length; rowIdx++) {
+    const row = rows[rowIdx];
+    if (options.targetRowIds && !options.targetRowIds.has(row.id)) continue;
+    if (isControlRow(row)) continue;
+
+    const rawIpa = row.ipa.trim();
+    if (!rawIpa && !row.mutedSilence) {
+      skippedCount++;
+      allPreviews.push({
+        rowId: row.id,
+        char: row.char,
+        beforeIpa: '',
+        afterIpa: '',
+        changed: false,
+        skipReason: 'missing_ipa',
+      });
+      continue;
+    }
+
+    const baseBeforeIpa = row.ipa;
+    const sourceSnapshot = row.experimentSourceIpa ?? row.ipa;
+
+    if (op.kind === 'mute_syllable') {
+      if (row.mutedSilence) {
+        skippedCount++;
+        allPreviews.push({
+          rowId: row.id,
+          char: row.char,
+          beforeIpa: baseBeforeIpa,
+          afterIpa: 'sil (静音)',
+          changed: false,
+          muted: true,
+          skipReason: 'unchanged',
+        });
+        continue;
+      }
+      changedCount++;
+      patches.set(row.id, {
+        mutedSilence: true,
+        leadingSilenceMs: undefined,
+        phoneBoundaries: undefined,
+        predictedPhoneMs: undefined,
+        experimentSourceIpa: sourceSnapshot,
+      });
+      allPreviews.push({
+        rowId: row.id,
+        char: row.char,
+        beforeIpa: baseBeforeIpa,
+        afterIpa: 'sil (静音)',
+        changed: true,
+        muted: true,
+      });
+      continue;
+    }
+
+    const struct = analyzeSyllableStructure(rawIpa);
+    if (!struct) {
+      skippedCount++;
+      allPreviews.push({
+        rowId: row.id,
+        char: row.char,
+        beforeIpa: baseBeforeIpa,
+        afterIpa: baseBeforeIpa,
+        changed: false,
+        skipReason: 'missing_ipa',
+      });
+      continue;
+    }
+
+    const { envelope, phones, consonantOnsetEnd, nucleusIndex, codaStart } = struct;
+    let nextPhones: string[] = phones;
+    let nextLeadingSilenceMs: number | undefined = undefined;
+    let preserveBounds = false;
+    let skipReason: BatchSkipReason | undefined;
+
+    if (op.kind === 'delete_onset') {
+      const onsetEnd = op.boundary === 'consonant_only' ? consonantOnsetEnd : nucleusIndex;
+      if (onsetEnd <= 0 || onsetEnd >= phones.length) {
+        skipReason = 'zero_onset';
+      } else {
+        nextPhones = phones.slice(onsetEnd);
+        if (op.timingMode === 'keep_silence_gap') {
+          const ms = computeOnBeatOnsetSilenceMs(options.compiledSyllables?.get(row.id), onsetEnd);
+          nextLeadingSilenceMs = ms > 0 ? ms : undefined;
+        }
+      }
+    } else if (op.kind === 'replace_onset') {
+      const onsetEnd = op.boundary === 'consonant_only' ? consonantOnsetEnd : nucleusIndex;
+      if (onsetEnd <= 0 && !op.includeZeroOnset) {
+        skipReason = 'zero_onset';
+      } else {
+        const rawRime = phones.slice(onsetEnd);
+        const cleanRime = stripRedundantHomorganicGlide(rawRime, onsetEnd === 0, op.boundary);
+        nextPhones = [...validatedPhones, ...cleanRime];
+        if (
+          op.preserveEqualLengthBoundaries
+          && row.phoneBoundaries?.ipa === row.ipa
+          && nextPhones.length === phones.length
+        ) {
+          // Enforce rigid stop floor (10 ms closure + 1 ms release = 11 ms) strictly without silent clamping
+          const hint = options.compiledSyllables?.get(row.id);
+          const durList = row.phoneBoundaries.durationsMs;
+          for (let k = 0; k < nextPhones.length; k++) {
+            const tr = phoneTraits(nextPhones[k]);
+            if (!tr.stop) continue;
+            const segMs = durList?.[k]
+              ?? (hint?.segments[k] ? samplesToMs(hint.segments[k].end_smp - hint.segments[k].start_smp) : undefined);
+            if (segMs !== undefined && segMs < STOP_RIGID_MIN_MS - 1e-3) {
+              return {
+                ok: false,
+                error: `「${row.char}」替换后的塞音 [${nextPhones[k]}] 仅占 ${segMs.toFixed(1)} ms，低于塞音闭塞+除阻刚性下限 ${STOP_RIGID_MIN_MS} ms；请取消「保留手动时长边界」或先放宽该段时长`,
+              };
+            }
+          }
+          preserveBounds = true;
+        }
+      }
+    } else if (op.kind === 'replace_syllable') {
+      nextPhones = [...validatedPhones];
+    } else if (op.kind === 'keep_nucleus_only') {
+      const core = extractCoreNucleus(phones[nucleusIndex], op.splitMergedDiphthong !== false);
+      nextPhones = [core];
+    } else if (op.kind === 'delete_coda') {
+      const splitDiph = op.splitMergedDiphthong !== false;
+      const hasCodaPhones = codaStart < phones.length;
+      const nucSplit = stripTrailingDiphthongOffglide(phones[nucleusIndex], splitDiph);
+      if (!hasCodaPhones && !nucSplit.hadOffglide) {
+        skipReason = 'no_coda';
+      } else {
+        nextPhones = [...phones.slice(0, nucleusIndex), nucSplit.head];
+      }
+    } else if (op.kind === 'replace_coda') {
+      const splitDiph = op.splitMergedDiphthong !== false;
+      const nucSplit = stripTrailingDiphthongOffglide(phones[nucleusIndex], splitDiph);
+      nextPhones = [...phones.slice(0, nucleusIndex), nucSplit.head, ...validatedPhones];
+    }
+
+    if (skipReason) {
+      skippedCount++;
+      allPreviews.push({
+        rowId: row.id,
+        char: row.char,
+        beforeIpa: baseBeforeIpa,
+        afterIpa: baseBeforeIpa,
+        changed: false,
+        skipReason,
+      });
+      continue;
+    }
+
+    const nextBody = op.kind === 'replace_syllable' ? validatedClean : nextPhones.join('');
+    const nextIpa = `${envelope.leading}${nextBody}${envelope.trailing}`;
+    const wasMuted = Boolean(row.mutedSilence);
+    const sameSilence = (row.leadingSilenceMs ?? undefined) === nextLeadingSilenceMs;
+    if (nextIpa === row.ipa && !wasMuted && sameSilence) {
+      skippedCount++;
+      allPreviews.push({
+        rowId: row.id,
+        char: row.char,
+        beforeIpa: baseBeforeIpa,
+        afterIpa: nextIpa,
+        changed: false,
+        skipReason: 'unchanged',
+      });
+      continue;
+    }
+
+    changedCount++;
+    nextIpaByIndex.set(rowIdx, nextIpa);
+    const patch: LyricRowBatchPatch = {
+      ipa: nextIpa,
+      choices: nextChoicesForIpa(row, nextIpa),
+      mutedSilence: undefined,
+      leadingSilenceMs: nextLeadingSilenceMs,
+      experimentSourceIpa: sourceSnapshot,
+      predictedPhoneMs: undefined,
+      phoneBoundaries: preserveBounds && row.phoneBoundaries
+        ? { ...row.phoneBoundaries, ipa: nextIpa }
+        : undefined,
+    };
+    patches.set(row.id, patch);
+    allPreviews.push({
+      rowId: row.id,
+      char: row.char,
+      beforeIpa: wasMuted ? `${baseBeforeIpa} (原静音)` : baseBeforeIpa,
+      afterIpa: nextLeadingSilenceMs ? `(${nextLeadingSilenceMs}ms静音) ${nextIpa}` : nextIpa,
+      changed: true,
+      leadingSilenceMs: nextLeadingSilenceMs,
+    });
+  }
+
+  // Synchronize preceding Japanese/SVP `cl` geminate closure rows when their following vocal syllable's onset changed
+  for (let i = 0; i < rows.length - 1; i++) {
+    const clRow = rows[i];
+    if (!clRow.clClosure) continue;
+    let nextIdx = i + 1;
+    while (nextIdx < rows.length && (rows[nextIdx].instrumental || rows[nextIdx].breath || rows[nextIdx].clClosure)) {
+      nextIdx++;
+    }
+    const nextIpa = nextIpaByIndex.get(nextIdx);
+    if (!nextIpa) continue;
+    const resolvedCl = resolveClClosureIpa(nextIpa);
+    if (resolvedCl.ipa !== clRow.ipa) {
+      patches.set(clRow.id, {
+        ipa: resolvedCl.ipa,
+        choices: resolvedCl.choices,
+        experimentSourceIpa: clRow.experimentSourceIpa ?? clRow.ipa,
+        phoneBoundaries: undefined,
+        predictedPhoneMs: undefined,
+      });
+    }
+  }
+
+  return {
+    ok: true,
+    changedCount,
+    skippedCount,
+    previews: selectRepresentativePreviews(allPreviews, 5),
+    allPreviews,
+    patches,
+  };
+}
+
+/** Restore original pre-experiment IPA snapshots and clear temporary silence / mute flags cleanly. */
+export function planRestoreExperimentIpa(
+  rows: readonly LyricRow[],
+  targetRowIds?: ReadonlySet<string>,
+): BatchTransformPlan {
+  const patches = new Map<string, LyricRowBatchPatch>();
+  const allPreviews: BatchTransformPreviewItem[] = [];
+  let changedCount = 0;
+  let skippedCount = 0;
+
+  for (const row of rows) {
+    if (targetRowIds && !targetRowIds.has(row.id)) continue;
+    const hasSnapshot = typeof row.experimentSourceIpa === 'string' && row.experimentSourceIpa.length > 0;
+    const hasExpState = hasSnapshot || Boolean(row.mutedSilence) || (row.leadingSilenceMs ?? 0) > 0;
+    if (!hasExpState) {
+      skippedCount++;
+      continue;
+    }
+    const restoredIpa = hasSnapshot ? row.experimentSourceIpa! : row.ipa;
+    changedCount++;
+    patches.set(row.id, {
+      ipa: restoredIpa,
+      choices: nextChoicesForIpa(row, restoredIpa),
+      mutedSilence: undefined,
+      leadingSilenceMs: undefined,
+      experimentSourceIpa: undefined,
+      phoneBoundaries: undefined,
+      predictedPhoneMs: undefined,
+    });
+    if (!row.clClosure) {
+      allPreviews.push({
+        rowId: row.id,
+        char: row.char,
+        beforeIpa: row.mutedSilence ? 'sil (静音)' : row.ipa,
+        afterIpa: restoredIpa,
+        changed: true,
+      });
+    }
+  }
+
+  // Also restore any `cl` closure rows that only changed because a following target row changed
+  if (targetRowIds) {
+    for (let i = 0; i < rows.length - 1; i++) {
+      const clRow = rows[i];
+      if (!clRow.clClosure || patches.has(clRow.id) || !clRow.experimentSourceIpa) continue;
+      let nextIdx = i + 1;
+      while (nextIdx < rows.length && (rows[nextIdx].instrumental || rows[nextIdx].breath || rows[nextIdx].clClosure)) {
+        nextIdx++;
+      }
+      if (nextIdx < rows.length && targetRowIds.has(rows[nextIdx].id)) {
+        patches.set(clRow.id, {
+          ipa: clRow.experimentSourceIpa,
+          choices: nextChoicesForIpa(clRow, clRow.experimentSourceIpa),
+          experimentSourceIpa: undefined,
+          phoneBoundaries: undefined,
+          predictedPhoneMs: undefined,
+        });
+      }
+    }
+  }
+
+  return {
+    ok: true,
+    changedCount,
+    skippedCount,
+    previews: selectRepresentativePreviews(allPreviews, 5),
+    allPreviews,
+    patches,
+  };
+}

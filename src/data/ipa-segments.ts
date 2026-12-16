@@ -10,8 +10,28 @@ import {
 } from '@vocalcut/core';
 
 /** Unicode spelling is preserved on the annotation. Normalization is only for lookup. */
-const IPA_MODIFIER_CLASS = '\\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹ';
+const IPA_MODIFIER_CLASS = '\\p{M}ʰʱʷꟹᵝʲᶨˠˤʶˀˁᵚᶤ˞ʴʼⁿˡːˑ˘˔˕˖˗˓˒˚ˬ˭ᶿᵡᵠᵞᵟᵊᶣᶹᶽᶝᶻˢᶼᶳᶾᶴᵛᶠˣᶡ';
 const suffix = new RegExp(`[${IPA_MODIFIER_CLASS}]`, 'u');
+
+export const FRICATIVE_SUPERSCRIPT_MAP: Readonly<Record<string, string>> = {
+  'ᶽ': 'ʑ',
+  'ᶨ': 'ʝ',
+  'ᶝ': 'ɕ',
+  'ᶻ': 'z',
+  'ˢ': 's',
+  'ᶼ': 'ʐ',
+  'ᶳ': 'ʂ',
+  'ᶾ': 'ʒ',
+  'ᶴ': 'ʃ',
+  'ᵛ': 'v',
+  'ᶠ': 'f',
+  'ᶿ': 'θ',
+  'ᵟ': 'ð',
+  'ᵠ': 'ɸ',
+  'ᵞ': 'ɣ',
+  'ˣ': 'x',
+  'ᵡ': 'χ',
+};
 const boundary = /[\s.,;·|‖#‿ꜛꜜ↑↓↗↘ˈˌ/\[\]()˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵⁶⁷⁸⁹⁻0-9]/u;
 const ties = new Set(['͡', '͜', '͢']);
 const DOTTED_CIRCLE = '\u25cc';
@@ -766,6 +786,53 @@ export function poseLookupIpa(ipa: string): string {
   return canonicalizeAffricateIpa(nasalPoseIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(withoutTones))));
 }
 
+/** Neural-engine span IPA lookup that preserves nasal devoicing rings (`m̥, n̥, ŋ̊`) while normalizing tones/affricates. */
+export function neuralSpanLookupIpa(ipa: string): string {
+  const withoutTones = stripIpaToneDiacritics(ipa)
+    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
+    .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘]/gu, '');
+  return canonicalizeAffricateIpa(resolveVoicingCounterpart(canonicalizeAffricateIpa(withoutTones)));
+}
+
+/**
+ * Parse fricativized vowel notation (tie-bar `i͡ʝ`/`i͡ʑ` or fricative superscript `iᶨ`/`iᶽ`/`uᵛ`/`iᶻ`).
+ * Returns `{ vowelPart, fricativePart, weight }` or `null` for plain vowels / palatalized consonants (`tᶨ`).
+ */
+export function parseFricativizedVowel(
+  raw: string,
+): { vowelPart: string; fricativePart: string; weight: number } | null {
+  const trimmed = stripDottedCirclePlaceholders(raw).trim();
+  if (!trimmed) return null;
+  const clean = trimmed
+    .replace(/\([˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵\s]+\)/gu, '')
+    .replace(/[˥˦˧˨˩꜒꜓꜔꜕꜖⁰¹²³⁴⁵ꜛꜜ↗↘ˈˌ]/gu, '');
+  if (clean.includes('͡') || clean.includes('͜') || clean.includes('͢')) {
+    const parts = clean.split(/[͜͢͡]/u).map((p) => p.trim()).filter(Boolean);
+    if (parts.length !== 2) return null;
+    const t1 = phoneTraits(parts[0]);
+    const t2 = phoneTraits(parts[1]);
+    if (t1.vowel && !t1.fricative && !t1.stop && t2.fricative && !t2.stop && !t2.affricate) {
+      return { vowelPart: parts[0], fricativePart: parts[1], weight: 0.48 };
+    }
+    if (t2.vowel && !t2.fricative && !t2.stop && t1.fricative && !t1.stop && !t1.affricate) {
+      return { vowelPart: parts[1], fricativePart: parts[0], weight: 0.48 };
+    }
+    return null;
+  }
+  const glyphs = Array.from(clean);
+  const fricChars = glyphs.filter((ch) => Object.hasOwn(FRICATIVE_SUPERSCRIPT_MAP, ch));
+  if (!fricChars.length) return null;
+  const vowelPart = glyphs.filter((ch) => !Object.hasOwn(FRICATIVE_SUPERSCRIPT_MAP, ch)).join('').trim();
+  if (!vowelPart) return null;
+  const vt = phoneTraits(vowelPart);
+  if (!vt.vowel) return null;
+  return {
+    vowelPart,
+    fricativePart: FRICATIVE_SUPERSCRIPT_MAP[fricChars[fricChars.length - 1]],
+    weight: 0.40,
+  };
+}
+
 const toneSigns: Record<string, string> = {
   '̋': '5',
   '́': '4',
@@ -873,11 +940,11 @@ export function parseIpaSuprasegmentals(
     else if (ch === 'ꜜ') stepOffsetSt -= 1.5;
   }
 
-  // Extract trailing tone cluster including optional `⁻` sandhi and parenthesized sandhi,
-  // e.g. `˧˧(˦˥˦꜓꜓)`, `⁴¹⁻⁴⁴`, `˥꜔`, `˩˧꜕꜖`, `⁴⁵`
+  // Extract trailing tone cluster including optional `⁻` sandhi, parenthesized sandhi,
+  // and creaky/breathy phonation marks attached to Chao tone letters (e.g. `˨˩̰`, `˧˧(˦˥˦꜓꜓)`, `⁴¹⁻⁴⁴`, `˥꜔`)
   const tonePattern = options?.allowAsciiDigits
-    ? /([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+)?(?:⁻([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+))?(?:\(([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵1-5]+)\))?$/u
-    : /([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)?(?:⁻([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+))?(?:\(([˩˨˧˦˥꜒꜓꜔꜕꜖⁰¹²³⁴⁵]+)\))?$/u;
+    ? /((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵1-5])+)?(?:⁻((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵1-5])+))?(?:\(((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵1-5])+)\))?$/u
+    : /((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵])+)?(?:⁻((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵])+))?(?:\(((?:[˩˨˧˦˥꜒꜓꜔꜕꜖][\u0330\u0324]*|[⁰¹²³⁴⁵])+)\))?$/u;
 
   let citationTone: string | undefined;
   let sandhiTone: string | undefined;

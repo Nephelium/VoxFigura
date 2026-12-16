@@ -270,7 +270,23 @@ import {
   getArrangerExample,
   type ArrangerAccompanimentRegion,
 } from './arranger-examples';
-import { compileArrangement, phoneBoundaryLimits, warpReconstructedReference } from './arranger-compile';
+import { compileArrangement, minPhoneSmp, phoneBoundaryLimits, warpReconstructedReference } from './arranger-compile';
+import {
+  buildEditedPhoneBoundaries,
+  DEFAULT_EQUALIZE_PHONE_EXCLUDE,
+  equalizeSyllableSegments,
+  type EqualizePhoneExcludeOptions,
+} from './arranger-phone-timing';
+import {
+  PHONEME_BATCH_PRESETS,
+  planPhonemeBatchTransform,
+  planRestoreExperimentIpa,
+  type CompiledSyllableTimingHint,
+  type OnsetBoundaryPolicy,
+  type OnsetDeleteTimingMode,
+  type PhonemeBatchOperation,
+  type PhonemeBatchPreset,
+} from './arranger-phoneme-batch';
 import {
   applyMissingIpaFix,
   collectMissingIpaSummary,
@@ -1036,8 +1052,32 @@ const rollMorePopoverRef = ref<HTMLElement | null>(null);
 const rollMoreOpen = ref(false);
 const rollToolbarWidth = ref(1200);
 let rollToolbarObserver: ResizeObserver | undefined;
-const rollCollapseExtras = computed(() => rollToolbarWidth.value < 900);
-const rollCollapseScoreTail = computed(() => rollToolbarWidth.value < 580);
+const equalizeTriggerRef = ref<HTMLElement | null>(null);
+const equalizeAnchorEl = shallowRef<HTMLElement | null>(null);
+const equalizePopoverRef = ref<HTMLElement | null>(null);
+const equalizeMenuOpen = ref(false);
+const equalizeMenuPos = ref({ left: '12px', top: '120px' });
+const equalizeScope = ref<'range' | 'all'>('all');
+const equalizeExclude = ref<EqualizePhoneExcludeOptions>({ ...DEFAULT_EQUALIZE_PHONE_EXCLUDE });
+const batchPhoneTriggerRef = ref<HTMLElement | null>(null);
+const batchPhoneAnchorEl = ref<HTMLElement | null>(null);
+const batchPhonePopoverRef = ref<HTMLElement | null>(null);
+const batchPhoneMenuOpen = ref(false);
+const batchPhoneMenuPos = ref({ left: '12px', top: '120px' });
+const batchPhoneScope = ref<'range' | 'all'>('all');
+const batchPhoneTab = ref<'onset' | 'syllable'>('onset');
+const batchOnsetAction = ref<'delete_onset' | 'replace_onset'>('delete_onset');
+const batchOnsetReplacement = ref('m');
+const batchOnsetBoundary = ref<OnsetBoundaryPolicy>('consonant_only');
+const batchOnsetIncludeZero = ref(true);
+const batchOnsetDeleteTiming = ref<OnsetDeleteTimingMode>('fill_note');
+const batchOnsetPreserveBounds = ref(false);
+const batchSyllableAction = ref<'replace_syllable' | 'keep_nucleus_only' | 'delete_coda' | 'replace_coda' | 'mute_syllable'>('replace_syllable');
+const batchSyllableReplacement = ref('a');
+const batchCodaReplacement = ref('ŋ');
+const BATCH_ONSET_CHIPS = ['m', 'l', 'p', 'pʰ', 'b', 't', 's', 'k'] as const;
+const BATCH_SYLLABLE_CHIPS = ['a', 'ə', 'i', 'u', 'm̩', 'ma', 'ba', 'la'] as const;
+const BATCH_CODA_CHIPS = ['n', 'ŋ', 't̚', 'k̚'] as const;
 const dictTriggerRef = ref<HTMLElement | null>(null);
 const dictPopoverRef = ref<HTMLElement | null>(null);
 const dictMenuOpen = ref(false);
@@ -1051,10 +1091,6 @@ const syllableAudio = new Map<string, { signature: string; audio: AudioBuffer; s
 let pronunciationRequest = 0;
 let alive = true;
 let knownExternalStamp = clipSignatureStamp(store.project.value.clips[clipId.value]);
-
-watch(rollCollapseExtras, (collapsed) => {
-  if (!collapsed) rollMoreOpen.value = false;
-});
 
 function scrollLeftTableRow(id: string) {
   const table = leftTable.value;
@@ -1177,7 +1213,11 @@ const personalOverrideBookOptions = computed(() =>
 const ltcDictionaryOptions = computed(() => [
   ...HISTORICAL_CHINESE_SCHEMES
     .filter((s) => !isDictionarySuperseded(s.dictId))
-    .map((s) => ({ value: s.dictId, label: s.name, keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')}` })),
+    .map((s) => ({
+      value: s.dictId,
+      label: s.name,
+      keywords: `${s.shortLabel} ${s.defaultAliases.join(' ')} ${s.storageKind === 'qieyun' ? '切韵音系 广韵' : ''}`.trim(),
+    })),
   ...userLexiconBooks.value
     .filter((b) => isBookCompatibleWithLanguage(b, 'ltc'))
     .map((book) => ({ value: book.id, label: `外挂 / 古音 · ${book.name}` })),
@@ -2046,9 +2086,26 @@ function onWindowPointerDown(e: PointerEvent) {
     rollMoreOpen.value
     && !rollMorePopoverRef.value?.contains(targetEl)
     && !rollMoreTriggerRef.value?.contains(targetEl)
+    && !equalizePopoverRef.value?.contains(targetEl)
     && !targetEl.closest('.vc-sel-menu')
   ) {
     rollMoreOpen.value = false;
+  }
+  if (
+    equalizeMenuOpen.value
+    && !equalizePopoverRef.value?.contains(targetEl)
+    && !equalizeAnchorEl.value?.contains(targetEl)
+    && !equalizeTriggerRef.value?.contains(targetEl)
+  ) {
+    equalizeMenuOpen.value = false;
+  }
+  if (
+    batchPhoneMenuOpen.value
+    && !batchPhonePopoverRef.value?.contains(targetEl)
+    && !batchPhoneAnchorEl.value?.contains(targetEl)
+    && !batchPhoneTriggerRef.value?.contains(targetEl)
+  ) {
+    batchPhoneMenuOpen.value = false;
   }
 }
 
@@ -2101,6 +2158,16 @@ function onArrangerKeyDown(event: KeyboardEvent) {
       event.preventDefault();
       return;
     }
+    if (equalizeMenuOpen.value) {
+      equalizeMenuOpen.value = false;
+      event.preventDefault();
+      return;
+    }
+    if (batchPhoneMenuOpen.value) {
+      batchPhoneMenuOpen.value = false;
+      event.preventDefault();
+      return;
+    }
     if (rollMoreOpen.value) {
       rollMoreOpen.value = false;
       event.preventDefault();
@@ -2139,7 +2206,7 @@ function onArrangerKeyDown(event: KeyboardEvent) {
     return;
   }
   if (store.activeOverlay.value !== 'none' || store.exportModalWorkspace.value || store.referencesModalOpen.value
-    || store.styleLabOpen.value || dictMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
+    || store.styleLabOpen.value || dictMenuOpen.value || equalizeMenuOpen.value || batchPhoneMenuOpen.value || pendingMidi.value || pendingSinging.value || batchFillOpen.value || missingModalOpen.value) {
     return;
   }
   const focus = event.target;
@@ -2513,7 +2580,22 @@ async function confirmBatchFill() {
     mirrorPrimaryPartToProjectClip();
   });
   batchFillOpen.value = false;
-  store.pushToast(`已从第 ${batchFillStartIndex.value + 1} 个音符起覆盖填入 ${applied.appliedCount} 个音符歌词`, 'success', 2400);
+  const trimNote = applied.trimmedOverlapCount > 0
+    ? `，已自动微调 ${applied.trimmedOverlapCount} 处 ≤30 ms 的音符边缘重叠`
+    : '';
+  if (applied.remainingOverlapCount > 0) {
+    store.pushToast(
+      `已从第 ${batchFillStartIndex.value + 1} 个音符起覆盖填入 ${applied.appliedCount} 个音符歌词${trimNote}，另有 ${applied.remainingOverlapCount} 处同时发声或较长重叠，人声试听前请在卷帘错开或另建轨道`,
+      'warning',
+      4200,
+    );
+  } else {
+    store.pushToast(
+      `已从第 ${batchFillStartIndex.value + 1} 个音符起覆盖填入 ${applied.appliedCount} 个音符歌词${trimNote}`,
+      'success',
+      applied.trimmedOverlapCount > 0 ? 3200 : 2400,
+    );
+  }
 }
 
 /** Double-click inline edit of a single note block's lyric (`text`, `-` melisma, `br`, `cl`, `[IPA]`, or empty to unbind). */
@@ -2524,23 +2606,52 @@ async function onEditNoteLyric(eventId: string, rawText: string) {
   const idx = ordered.findIndex((e) => e.id === eventId);
   if (idx < 0) return;
   const text = rawText.trim();
+  const targetBeforeEdit = ordered[idx];
+
+  if (text && !targetBeforeEdit.lyricId) {
+    const vocalOverlap = part.events.some(
+      (e) => e.id !== eventId && Boolean(e.lyricId) && targetBeforeEdit.startSmp < e.endSmp && e.startSmp < targetBeforeEdit.endSmp,
+    );
+    if (vocalOverlap) {
+      store.pushToast('该音符与其他人声音符时段重叠，请先错开或保留为器乐', 'warning');
+      return;
+    }
+  }
 
   const rebuildFromEvents = (nextEvents: EventNote[], extraRows: LyricRow[] = []) => {
     const rowMap = new Map<string, LyricRow>([
       ...part.rows.map((r) => [r.id, r] as const),
       ...extraRows.map((r) => [r.id, r] as const),
     ]);
+    const workingEvents = nextEvents.map((ev) => ({ ...ev }));
     const orderedRows: LyricRow[] = [];
     const seen = new Set<string>();
-    for (const ev of [...nextEvents].sort((a, b) => a.startSmp - b.startSmp || a.midi - b.midi)) {
-      if (!ev.lyricId || seen.has(ev.lyricId)) continue;
+    let lastSeenLyricId: string | undefined;
+    const chronoEvents = [...workingEvents].sort((a, b) => a.startSmp - b.startSmp || a.midi - b.midi);
+    for (const ev of chronoEvents) {
+      if (!ev.lyricId) continue;
       const row = rowMap.get(ev.lyricId);
-      if (row && !row.instrumental) {
-        orderedRows.push(row);
-        seen.add(ev.lyricId);
+      if (!row || row.instrumental) continue;
+      if (ev.lyricId === lastSeenLyricId) continue;
+      if (seen.has(ev.lyricId)) {
+        const splitRow: LyricRow = {
+          ...row,
+          id: crypto.randomUUID(),
+          choices: [...row.choices],
+          marks: row.marks ? [...row.marks] : undefined,
+        };
+        rowMap.set(splitRow.id, splitRow);
+        ev.lyricId = splitRow.id;
+        orderedRows.push(splitRow);
+        seen.add(splitRow.id);
+        lastSeenLyricId = splitRow.id;
+        continue;
       }
+      orderedRows.push(row);
+      seen.add(ev.lyricId);
+      lastSeenLyricId = ev.lyricId;
     }
-    part.events = nextEvents;
+    part.events = workingEvents;
     part.rows = orderedRows;
     const lyrics = buildLyricsTextFromRows(orderedRows);
     part.lyrics = lyrics;
@@ -2665,6 +2776,9 @@ function onEditPhoneIpa(rowId: string, phoneIndex: number, rawIpa: string) {
   editArranger('双击修改音素', () => {
     row.ipa = nextIpa;
     row.choices = [nextIpa, ...row.choices.filter((c) => c !== nextIpa)];
+    row.experimentSourceIpa = undefined;
+    row.mutedSilence = undefined;
+    row.leadingSilenceMs = undefined;
     if (splitIpaToPhonemes(nextIpa).length !== phones.length) {
       row.phoneBoundaries = undefined;
     }
@@ -4047,6 +4161,16 @@ const rollPhones = computed<RollPhone[]>(() => {
     const targetRow = compiledVocalRows.value[rowIndex];
     if (!targetRow) return [];
     const syl = clip.syllables[id];
+    if (targetRow.mutedSilence) {
+      return [{
+        rowId: targetRow.id,
+        index: 0,
+        ipa: 'sil',
+        silent: true,
+        startSmp: syl.start_smp,
+        endSmp: syl.end_smp,
+      }];
+    }
     if (!targetRow.breath && !targetRow.ipa.trim()) {
       return [{
         rowId: targetRow.id,
@@ -4076,9 +4200,10 @@ function editPhoneBoundary(rowId: string, index: number, sample: number) {
   if (!row || !row.ipa.trim() || !syllable?.segments[index] || index <= 0) return;
   const { minSmp, maxSmp } = phoneBoundaryLimits(syllable.segments[index - 1], syllable.segments[index]);
   if (sample < minSmp || sample > maxSmp || sample === syllable.segments[index].start_smp) return;
-  const ratio = (sample - syllable.start_smp) / (syllable.end_smp - syllable.start_smp);
+  const nextBoundaries = buildEditedPhoneBoundaries(row.ipa, syllable.segments, index, sample);
+  if (!nextBoundaries) return;
   editArranger('移动音素分界', () => {
-    row.phoneBoundaries = { ipa: row.ipa, ratios: { ...row.phoneBoundaries?.ratios, [index]: ratio } };
+    row.phoneBoundaries = nextBoundaries;
     activeRowId.value = rowId;
     mirrorPrimaryPartToProjectClip();
   });
@@ -4206,6 +4331,360 @@ function updateVoiceControl<T extends VoiceDraft | LyricRow, K extends keyof T>(
 }
 
 const activeConsonantFloor = computed(() => normalizeConsonantFloorConfig(active.value.consonantFloor));
+
+const rollExtrasNeededWidth = computed(() => {
+  let need = 368; // tool seg + divider + snap + horizontal padding
+  if (pencil.value || lyricPencil.value) need += 84;
+  if (parts.value.length > 1) need += 162; // reference track
+  if (vocalRows.value.length) {
+    need += 294; // consonantLead checkbox + equalize button + phoneme batch button
+    need += activeConsonantFloor.value.mode !== 'off' ? 236 : 172;
+  }
+  if (activeRow.value?.phoneBoundaries) need += 134;
+  return need;
+});
+const rollCollapseExtras = computed(() => rollToolbarWidth.value < rollExtrasNeededWidth.value);
+watch(rollCollapseExtras, (collapsed) => {
+  if (!collapsed) rollMoreOpen.value = false;
+});
+
+const rangeVocalRowIds = computed<Set<string>>(() => {
+  const range = selectedRange.value;
+  const clip = phonePlan.value;
+  const ids = new Set<string>();
+  if (!range || !clip) return ids;
+  clip.syllable_order.forEach((sid, idx) => {
+    const row = compiledVocalRows.value[idx];
+    const syl = clip.syllables[sid];
+    if (!row || row.breath || (!row.ipa.trim() && !row.mutedSilence) || !syl) return;
+    if (syl.start_smp < range.endSmp && syl.end_smp > range.startSmp) {
+      ids.add(row.id);
+    }
+  });
+  return ids;
+});
+
+const allEqualizableVocalCount = computed(() =>
+  compiledVocalRows.value.filter((row) => !row.breath && !row.mutedSilence && row.ipa.trim()).length,
+);
+
+const allBatchableVocalCount = computed(() =>
+  active.value.rows.filter((row) => !row.instrumental && !row.breath && !row.clClosure && (row.ipa.trim() || row.mutedSilence)).length,
+);
+
+const effectiveBatchPhoneScope = computed<'range' | 'all'>(() =>
+  rangeVocalRowIds.value.size > 0 ? batchPhoneScope.value : 'all',
+);
+
+const batchCompiledHints = computed<Map<string, CompiledSyllableTimingHint>>(() => {
+  const map = new Map<string, CompiledSyllableTimingHint>();
+  const clip = phonePlan.value;
+  if (!clip) return map;
+  const noteStartByRowId = new Map<string, number>();
+  for (const n of timing.value.notes) {
+    const prev = noteStartByRowId.get(n.rowId);
+    if (prev === undefined || n.startSmp < prev) {
+      noteStartByRowId.set(n.rowId, n.startSmp);
+    }
+  }
+  clip.syllable_order.forEach((sid, idx) => {
+    const row = compiledVocalRows.value[idx];
+    const syl = clip.syllables[sid];
+    if (!row || !syl) return;
+    map.set(row.id, {
+      startSmp: syl.start_smp,
+      noteStartSmp: noteStartByRowId.get(row.id) ?? syl.start_smp,
+      segments: syl.segments,
+    });
+  });
+  return map;
+});
+
+const currentBatchOperation = computed<PhonemeBatchOperation>(() => {
+  if (batchPhoneTab.value === 'onset') {
+    if (batchOnsetAction.value === 'delete_onset') {
+      return {
+        kind: 'delete_onset',
+        boundary: batchOnsetBoundary.value,
+        timingMode: batchOnsetDeleteTiming.value,
+      };
+    }
+    return {
+      kind: 'replace_onset',
+      replacementIpa: batchOnsetReplacement.value,
+      boundary: batchOnsetBoundary.value,
+      includeZeroOnset: batchOnsetIncludeZero.value,
+      preserveEqualLengthBoundaries: batchOnsetPreserveBounds.value,
+    };
+  }
+  if (batchSyllableAction.value === 'replace_syllable') {
+    return { kind: 'replace_syllable', replacementIpa: batchSyllableReplacement.value };
+  }
+  if (batchSyllableAction.value === 'keep_nucleus_only') {
+    return { kind: 'keep_nucleus_only', splitMergedDiphthong: true };
+  }
+  if (batchSyllableAction.value === 'delete_coda') {
+    return { kind: 'delete_coda', splitMergedDiphthong: true };
+  }
+  if (batchSyllableAction.value === 'replace_coda') {
+    return { kind: 'replace_coda', replacementIpa: batchCodaReplacement.value, splitMergedDiphthong: true };
+  }
+  return { kind: 'mute_syllable' };
+});
+
+const batchTargetIds = computed<Set<string> | undefined>(() =>
+  effectiveBatchPhoneScope.value === 'range' ? rangeVocalRowIds.value : undefined,
+);
+
+const batchPhonePlan = computed(() =>
+  planPhonemeBatchTransform(active.value.rows, currentBatchOperation.value, {
+    targetRowIds: batchTargetIds.value,
+    compiledSyllables: batchCompiledHints.value,
+  }),
+);
+
+const batchTargetHasExperimentState = computed(() => {
+  const ids = batchTargetIds.value;
+  return active.value.rows.some((row) => {
+    if (ids && !ids.has(row.id)) return false;
+    return Boolean(row.experimentSourceIpa || row.mutedSilence || (row.leadingSilenceMs ?? 0) > 0);
+  });
+});
+
+function positionBatchPhonePopover() {
+  const trigger = batchPhoneAnchorEl.value ?? batchPhoneTriggerRef.value;
+  if (!trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const popW = Math.min(348, window.innerWidth - 24);
+  const popH = Math.min(window.innerHeight - 24, batchPhonePopoverRef.value?.getBoundingClientRect().height || 390);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const top = rect.bottom + popH + 12 <= window.innerHeight
+    ? rect.bottom + 6
+    : Math.max(12, rect.top - popH - 6);
+  batchPhoneMenuPos.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+}
+
+function toggleBatchPhoneMenu(event?: MouseEvent) {
+  const triggerEl = (event?.currentTarget as HTMLElement | null) ?? batchPhoneTriggerRef.value;
+  if (batchPhoneMenuOpen.value && triggerEl && triggerEl === batchPhoneAnchorEl.value) {
+    batchPhoneMenuOpen.value = false;
+    return;
+  }
+  equalizeMenuOpen.value = false;
+  batchPhoneAnchorEl.value = triggerEl;
+  batchPhoneScope.value = rangeVocalRowIds.value.size > 0 ? 'range' : 'all';
+  batchPhoneMenuOpen.value = true;
+  void nextTick(() => {
+    positionBatchPhonePopover();
+    void nextTick(positionBatchPhonePopover);
+  });
+}
+
+function applyBatchPreset(preset: PhonemeBatchPreset) {
+  batchPhoneTab.value = preset.tab;
+  const op = preset.operation;
+  if (op.kind === 'delete_onset') {
+    batchOnsetAction.value = 'delete_onset';
+    batchOnsetBoundary.value = op.boundary;
+    batchOnsetDeleteTiming.value = op.timingMode;
+  } else if (op.kind === 'replace_onset') {
+    batchOnsetAction.value = 'replace_onset';
+    batchOnsetReplacement.value = op.replacementIpa;
+    batchOnsetBoundary.value = op.boundary;
+    batchOnsetIncludeZero.value = op.includeZeroOnset;
+  } else if (op.kind === 'replace_syllable') {
+    batchSyllableAction.value = 'replace_syllable';
+    batchSyllableReplacement.value = op.replacementIpa;
+  } else if (op.kind === 'keep_nucleus_only') {
+    batchSyllableAction.value = 'keep_nucleus_only';
+  }
+  void nextTick(positionBatchPhonePopover);
+}
+
+function applyPhonemeBatchTransform() {
+  if (active.value.locked) return;
+  const plan = batchPhonePlan.value;
+  if (!plan.ok) {
+    store.pushToast(plan.error, 'warning', 3200);
+    return;
+  }
+  if (!plan.changedCount || !plan.patches.size) {
+    store.pushToast('目标范围内没有需要变更的音节', 'info', 2400);
+    return;
+  }
+  const op = currentBatchOperation.value;
+  const labelMap: Record<PhonemeBatchOperation['kind'], string> = {
+    delete_onset: '批量删除音节首声母',
+    replace_onset: '批量替换音节首声母',
+    replace_syllable: '批量替换整音节',
+    keep_nucleus_only: '批量仅保留韵腹',
+    delete_coda: '批量删除韵尾',
+    replace_coda: '批量替换韵尾',
+    mute_syllable: '批量消音占位',
+  };
+  editArranger(labelMap[op.kind], () => {
+    for (const row of active.value.rows) {
+      const patch = plan.patches.get(row.id);
+      if (!patch) continue;
+      if (patch.ipa !== undefined) row.ipa = patch.ipa;
+      if (patch.choices !== undefined) row.choices = patch.choices;
+      if ('phoneBoundaries' in patch) row.phoneBoundaries = patch.phoneBoundaries;
+      if ('predictedPhoneMs' in patch) row.predictedPhoneMs = patch.predictedPhoneMs;
+      if ('leadingSilenceMs' in patch) row.leadingSilenceMs = patch.leadingSilenceMs;
+      if ('mutedSilence' in patch) row.mutedSilence = patch.mutedSilence;
+      if ('experimentSourceIpa' in patch) row.experimentSourceIpa = patch.experimentSourceIpa;
+    }
+    invalidatePartVoiceCache(active.value);
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+  batchPhoneMenuOpen.value = false;
+  rollMoreOpen.value = false;
+  const scopeDesc = effectiveBatchPhoneScope.value === 'range' ? '选区内' : '当前轨';
+  store.pushToast(`已对${scopeDesc} ${plan.changedCount} 个音节执行「${labelMap[op.kind]}」（跳过 ${plan.skippedCount} 字）`, 'success', 3200);
+}
+
+function restorePhonemeBatchOriginal() {
+  if (active.value.locked) return;
+  const plan = planRestoreExperimentIpa(active.value.rows, batchTargetIds.value);
+  if (!plan.ok || !plan.changedCount) {
+    store.pushToast('目标范围内没有可恢复的实验改写记录', 'info', 2200);
+    return;
+  }
+  editArranger('恢复实验前原音标', () => {
+    for (const row of active.value.rows) {
+      const patch = plan.patches.get(row.id);
+      if (!patch) continue;
+      if (patch.ipa !== undefined) row.ipa = patch.ipa;
+      if (patch.choices !== undefined) row.choices = patch.choices;
+      row.phoneBoundaries = undefined;
+      row.predictedPhoneMs = undefined;
+      row.leadingSilenceMs = undefined;
+      row.mutedSilence = undefined;
+      row.experimentSourceIpa = undefined;
+    }
+    invalidatePartVoiceCache(active.value);
+    stopVoicePreview();
+    mirrorPrimaryPartToProjectClip();
+  });
+  batchPhoneMenuOpen.value = false;
+  rollMoreOpen.value = false;
+  store.pushToast(`已无损恢复 ${plan.changedCount} 个音节的实验前原音标`, 'success', 2600);
+}
+
+const effectiveEqualizeScope = computed<'range' | 'all'>(() =>
+  rangeVocalRowIds.value.size > 0 ? equalizeScope.value : 'all',
+);
+
+const targetEqualizeCount = computed(() =>
+  effectiveEqualizeScope.value === 'range' ? rangeVocalRowIds.value.size : allEqualizableVocalCount.value,
+);
+
+const targetEqualizeHasOverrides = computed(() => {
+  const useRange = effectiveEqualizeScope.value === 'range';
+  const rangeIds = rangeVocalRowIds.value;
+  return compiledVocalRows.value.some((row) => {
+    if (row.breath || !row.ipa.trim()) return false;
+    if (useRange && !rangeIds.has(row.id)) return false;
+    return Boolean(row.phoneBoundaries);
+  });
+});
+
+function positionEqualizePopover() {
+  const trigger = equalizeAnchorEl.value ?? equalizeTriggerRef.value;
+  if (!trigger) return;
+  const rect = trigger.getBoundingClientRect();
+  const popW = Math.min(316, window.innerWidth - 24);
+  const popH = Math.min(window.innerHeight - 24, equalizePopoverRef.value?.getBoundingClientRect().height || 260);
+  const left = Math.max(12, Math.min(window.innerWidth - popW - 12, rect.right - popW));
+  const top = rect.bottom + popH + 12 <= window.innerHeight
+    ? rect.bottom + 6
+    : Math.max(12, rect.top - popH - 6);
+  equalizeMenuPos.value = { left: `${Math.round(left)}px`, top: `${Math.round(top)}px` };
+}
+
+function toggleEqualizeMenu(event?: MouseEvent) {
+  const triggerEl = (event?.currentTarget as HTMLElement | null) ?? equalizeTriggerRef.value;
+  if (equalizeMenuOpen.value && triggerEl && triggerEl === equalizeAnchorEl.value) {
+    equalizeMenuOpen.value = false;
+    return;
+  }
+  batchPhoneMenuOpen.value = false;
+  equalizeAnchorEl.value = triggerEl;
+  equalizeScope.value = rangeVocalRowIds.value.size > 0 ? 'range' : 'all';
+  equalizeMenuOpen.value = true;
+  void nextTick(() => {
+    positionEqualizePopover();
+    void nextTick(positionEqualizePopover);
+  });
+}
+
+function applyEqualizePhoneDurations() {
+  if (active.value.locked) return;
+  const clip = phonePlan.value;
+  if (!clip) {
+    store.pushToast('当前轨道暂无可均分的人声音节', 'warning');
+    return;
+  }
+  const useRange = effectiveEqualizeScope.value === 'range';
+  const rangeIds = rangeVocalRowIds.value;
+  const opts: EqualizePhoneExcludeOptions = { ...equalizeExclude.value };
+  const updates: Array<{ row: LyricRow; boundaries: NonNullable<LyricRow['phoneBoundaries']> }> = [];
+
+  clip.syllable_order.forEach((sid, idx) => {
+    const row = compiledVocalRows.value[idx];
+    const syl = clip.syllables[sid];
+    if (!row || row.breath || !row.ipa.trim() || !syl) return;
+    if (useRange && !rangeIds.has(row.id)) return;
+    const res = equalizeSyllableSegments(row.ipa, syl.segments, opts, minPhoneSmp);
+    if (res) {
+      updates.push({ row, boundaries: res.boundaries });
+    }
+  });
+
+  if (!updates.length) {
+    store.pushToast('目标范围内没有含 2 个及以上可均分音素的音节（可取消部分排除项后再试）', 'info', 2600);
+    return;
+  }
+
+  editArranger('平均分配音素时长', () => {
+    for (const item of updates) {
+      item.row.phoneBoundaries = item.boundaries;
+    }
+    mirrorPrimaryPartToProjectClip();
+  });
+  equalizeMenuOpen.value = false;
+  rollMoreOpen.value = false;
+
+  const excludedNames: string[] = [];
+  if (opts.excludeStops) excludedNames.push('塞音');
+  if (opts.excludeFricatives) excludedNames.push('擦音');
+  if (opts.excludeAffricates) excludedNames.push('塞擦音');
+  const scopeDesc = useRange ? '选区内' : '当前轨';
+  const exclDesc = excludedNames.length ? `保留${excludedNames.join('、')}` : '全部音素等分';
+  store.pushToast(`已均分${scopeDesc} ${updates.length} 个音节的音素时长（${exclDesc}）`, 'success', 2400);
+}
+
+function resetEqualizePhoneDurations() {
+  if (active.value.locked) return;
+  const useRange = effectiveEqualizeScope.value === 'range';
+  const rangeIds = rangeVocalRowIds.value;
+  const targets = compiledVocalRows.value.filter((row) => {
+    if (row.breath || !row.ipa.trim() || !row.phoneBoundaries) return false;
+    if (useRange && !rangeIds.has(row.id)) return false;
+    return true;
+  });
+  if (!targets.length) return;
+  editArranger('恢复默认音素时长', () => {
+    for (const row of targets) {
+      row.phoneBoundaries = undefined;
+    }
+    mirrorPrimaryPartToProjectClip();
+  });
+  equalizeMenuOpen.value = false;
+  rollMoreOpen.value = false;
+  store.pushToast(`已恢复${useRange ? '选区内' : '当前轨'} ${targets.length} 个音节的默认音素时长`, 'info', 2000);
+}
 
 function updateArrangerConsonantFloorMode(rawMode: string | number) {
   const mode = String(rawMode);
@@ -6271,6 +6750,56 @@ onBeforeUnmount(() => {
         />
       </div>
 
+      <span class="toolbar-divider" aria-hidden="true" />
+
+      <div class="toolbar-group toolbar-score" data-tour="arranger-notation">
+        <label class="inline-control" title="选择简谱记谱法，卷帘与简谱区即时双向换算">
+          <span class="ctrl-prefix">记谱法</span>
+          <CustomSelect
+            :model-value="notation"
+            :options="notationOptions"
+            aria-label="简谱记谱法"
+            size="sm"
+            class="notation-select"
+            @update:model-value="updateNotation"
+          />
+        </label>
+        <label class="inline-control" title="设置全曲主音调号（C2–G3），切换后全曲音符与手绘基频同步移调">
+          <span class="ctrl-prefix">主音</span>
+          <CustomSelect
+            :model-value="tonic"
+            :options="tonicOptions"
+            size="sm"
+            class="tonic-control"
+            aria-label="主音"
+            @update:model-value="updateTonic($event as SongTonic)"
+          />
+        </label>
+        <label class="inline-control" title="全曲速度 BPM（40–240），调整后按比例缩放音符与基频">
+          <span class="ctrl-prefix-bpm">BPM</span>
+          <input
+            :value="bpm"
+            type="number"
+            min="40"
+            max="240"
+            aria-label="BPM"
+            class="inp bpm-control-top mono"
+            @change="updateBpm"
+          />
+        </label>
+        <label class="inline-control" title="设置当前小节拍号">
+          <span class="ctrl-prefix">拍号</span>
+          <CustomSelect
+            :model-value="activeMeterKey"
+            :options="meterOptions"
+            aria-label="拍号"
+            size="sm"
+            class="meter-control"
+            @update:model-value="updateMeter"
+          />
+        </label>
+      </div>
+
       <div class="stage-send" data-tour="arranger-send">
         <span v-if="vocalRows.length" class="inline-control target-control" title="单独发送人声时落入的目标剪辑轨道">
           <span class="ctrl-prefix">送至</span>
@@ -6779,7 +7308,7 @@ onBeforeUnmount(() => {
         @keydown.delete="deleteRangeKey"
         @scroll.capture.passive="onRollPanelScroll"
       >
-        <!-- Single-Row Roll Tool & Notation Strip -->
+        <!-- Single-Row Roll Tool & Phoneme Timing Strip -->
         <div ref="rollToolbarRef" class="roll-edit-toolbar" data-tour="arranger-roll-tools" :inert="!parts.length">
           <div class="seg control-seg roll-tools-seg" role="group" aria-label="钢琴卷帘编辑工具">
             <button
@@ -6792,58 +7321,6 @@ onBeforeUnmount(() => {
               :title="tool.title"
               @click="setRollTool(tool.id)"
             >{{ tool.label }}</button>
-          </div>
-
-          <span class="roll-divider" aria-hidden="true" />
-
-          <div class="roll-notation-group" data-tour="arranger-notation">
-            <label class="inline-control" title="选择简谱记谱法，卷帘与简谱区即时双向换算">
-              <span class="ctrl-prefix">记谱法</span>
-              <CustomSelect
-                :model-value="notation"
-                :options="notationOptions"
-                aria-label="简谱记谱法"
-                size="xs"
-                class="notation-select"
-                @update:model-value="updateNotation"
-              />
-            </label>
-            <label class="inline-control" title="设置全曲主音调号（C2–G3），切换后全曲音符与手绘基频同步移调">
-              <span class="ctrl-prefix">主音</span>
-              <CustomSelect
-                :model-value="tonic"
-                :options="tonicOptions"
-                size="xs"
-                class="tonic-control"
-                aria-label="主音"
-                @update:model-value="updateTonic($event as SongTonic)"
-              />
-            </label>
-            <template v-if="!rollCollapseScoreTail">
-              <label class="inline-control" title="全曲速度 BPM（40–240），调整后按比例缩放音符与基频">
-                <span class="ctrl-prefix-bpm">BPM</span>
-                <input
-                  :value="bpm"
-                  type="number"
-                  min="40"
-                  max="240"
-                  aria-label="BPM"
-                  class="inp bpm-control mono"
-                  @change="updateBpm"
-                />
-              </label>
-              <label class="inline-control" title="设置当前小节拍号">
-                <span class="ctrl-prefix">拍号</span>
-                <CustomSelect
-                  :model-value="activeMeterKey"
-                  :options="meterOptions"
-                  aria-label="拍号"
-                  size="xs"
-                  class="meter-control"
-                  @update:model-value="updateMeter"
-                />
-              </label>
-            </template>
           </div>
 
           <template v-if="!rollCollapseExtras">
@@ -6915,6 +7392,36 @@ onBeforeUnmount(() => {
                     <span class="consonant-floor-unit mono">{{ activeConsonantFloor.mode === 'min_ms' ? 'ms' : '%' }}</span>
                   </template>
                 </div>
+
+                <button
+                  ref="equalizeTriggerRef"
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: equalizeMenuOpen }"
+                  :disabled="active.locked || !allEqualizableVocalCount"
+                  :aria-expanded="equalizeMenuOpen"
+                  aria-haspopup="dialog"
+                  title="将选定范围或当前轨全部音节内的音素时长平均分配（默认保留塞音、擦音与塞擦音时长，可自由勾选）"
+                  @click="toggleEqualizeMenu($event)"
+                >
+                  <IconSvg name="clock" :size="11" />
+                  <span>{{ rangeVocalRowIds.size > 0 ? '均分音素·选区' : '均分音素' }}</span>
+                </button>
+
+                <button
+                  ref="batchPhoneTriggerRef"
+                  type="button"
+                  class="btn xs"
+                  :class="{ active: batchPhoneMenuOpen }"
+                  :disabled="active.locked || !allBatchableVocalCount"
+                  :aria-expanded="batchPhoneMenuOpen"
+                  aria-haspopup="dialog"
+                  title="语音学实验快捷批处理：一键删除或替换音节首声母、替换整音节、仅留韵腹、删换韵尾或消音占位"
+                  @click="toggleBatchPhoneMenu($event)"
+                >
+                  <IconSvg name="wand" :size="11" />
+                  <span>{{ rangeVocalRowIds.size > 0 ? '音素批处理·选区' : '音素批处理' }}</span>
+                </button>
               </template>
 
               <button
@@ -6934,7 +7441,7 @@ onBeforeUnmount(() => {
             :class="{ active: rollMoreOpen }"
             :aria-expanded="rollMoreOpen"
             aria-haspopup="dialog"
-            title="展开网格吸附、参考轨、辅音抢拍与送气音/擦音设置"
+            title="展开网格吸附、参考轨、辅音抢拍、送气音/擦音设置与音素均分"
             @click="toggleRollMore"
           >
             <IconSvg name="sliders" :size="12" />
@@ -6957,32 +7464,6 @@ onBeforeUnmount(() => {
             </button>
           </div>
           <div class="roll-more-body">
-            <div v-if="rollCollapseScoreTail" class="roll-more-row">
-              <label class="inline-control">
-                <span>BPM</span>
-                <input
-                  :value="bpm"
-                  type="number"
-                  min="40"
-                  max="240"
-                  aria-label="BPM"
-                  class="inp bpm-control mono"
-                  @change="updateBpm"
-                />
-              </label>
-              <label class="inline-control">
-                <span>拍号</span>
-                <CustomSelect
-                  :model-value="activeMeterKey"
-                  :options="meterOptions"
-                  aria-label="拍号"
-                  size="xs"
-                  class="meter-control"
-                  @update:model-value="updateMeter"
-                />
-              </label>
-            </div>
-
             <div class="roll-more-row">
               <label class="inline-control">
                 <span>吸附</span>
@@ -7048,6 +7529,28 @@ onBeforeUnmount(() => {
                   </template>
                 </div>
               </div>
+
+              <button
+                type="button"
+                class="btn xs roll-more-full"
+                :class="{ active: equalizeMenuOpen }"
+                :disabled="active.locked || !allEqualizableVocalCount"
+                @click="toggleEqualizeMenu($event)"
+              >
+                <IconSvg name="clock" :size="11" />
+                <span>{{ rangeVocalRowIds.size > 0 ? '音素时长均分（选区 / 整轨）' : '音素时长均分' }}</span>
+              </button>
+
+              <button
+                type="button"
+                class="btn xs roll-more-full"
+                :class="{ active: batchPhoneMenuOpen }"
+                :disabled="active.locked || !allBatchableVocalCount"
+                @click="toggleBatchPhoneMenu($event)"
+              >
+                <IconSvg name="wand" :size="11" />
+                <span>{{ rangeVocalRowIds.size > 0 ? '音素批处理（声母 / 音节内部）' : '音素批处理（实验快捷）' }}</span>
+              </button>
             </template>
 
             <button
@@ -7155,6 +7658,30 @@ onBeforeUnmount(() => {
               {{ instrumentPlaying && playingInstrumentRange ? (instrumentPreparing ? '合成中…' : '停止选区乐器') : '选区乐器' }}
             </button>
             <button type="button" class="btn xs" :disabled="!rangeNotes.length || active.locked" @click="assignRangeInstrument">应用音色</button>
+          </div>
+          <div v-if="rangeVocalRowIds.size > 0" class="range-group">
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: equalizeMenuOpen }"
+              :disabled="active.locked"
+              title="将选区内音节中的音素时长平均分配（默认保留塞音、擦音与塞擦音）"
+              @click="toggleEqualizeMenu($event)"
+            >
+              <IconSvg name="clock" :size="11" />
+              <span>均分音素 ({{ rangeVocalRowIds.size }} 字)</span>
+            </button>
+            <button
+              type="button"
+              class="btn xs"
+              :class="{ active: batchPhoneMenuOpen }"
+              :disabled="active.locked"
+              title="批量删除或替换选区内音节首声母或音节内部音素"
+              @click="toggleBatchPhoneMenu($event)"
+            >
+              <IconSvg name="wand" :size="11" />
+              <span>音素批处理 ({{ rangeVocalRowIds.size }} 字)</span>
+            </button>
           </div>
           <div class="range-group range-right">
             <button
@@ -7741,6 +8268,363 @@ onBeforeUnmount(() => {
       </div>
     </Teleport>
 
+    <!-- Teleported Phoneme Duration Equalization Popover -->
+    <Teleport to="body">
+      <div
+        v-if="equalizeMenuOpen"
+        ref="equalizePopoverRef"
+        class="equalize-popover panel"
+        role="dialog"
+        aria-label="音素时长平均分配"
+        :style="{ left: equalizeMenuPos.left, top: equalizeMenuPos.top }"
+      >
+        <div class="equalize-pop-head">
+          <strong>音素时长平均分配</strong>
+          <button type="button" class="btn xs icon-only" aria-label="关闭音素均分面板" @click="equalizeMenuOpen = false">
+            <IconSvg name="close" :size="11" />
+          </button>
+        </div>
+
+        <div class="equalize-scope-row">
+          <span class="equalize-sec-label">作用范围</span>
+          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" aria-label="音素均分范围">
+            <button
+              type="button"
+              :class="{ active: effectiveEqualizeScope === 'range' }"
+              :aria-pressed="effectiveEqualizeScope === 'range'"
+              @click="equalizeScope = 'range'"
+            >选区 ({{ rangeVocalRowIds.size }} 字)</button>
+            <button
+              type="button"
+              :class="{ active: effectiveEqualizeScope === 'all' }"
+              :aria-pressed="effectiveEqualizeScope === 'all'"
+              @click="equalizeScope = 'all'"
+            >整轨 ({{ allEqualizableVocalCount }} 字)</button>
+          </div>
+          <span v-else class="equalize-scope-note">
+            当前轨全部 <b>{{ allEqualizableVocalCount }}</b> 个音节（用「选段」可指定局部范围）
+          </span>
+        </div>
+
+        <div class="equalize-exclude-group" role="group" aria-label="不参与均分的辅音类别">
+          <span class="equalize-sec-label">保持当前时长（默认排除阻音，可自由勾选）</span>
+          <label class="equalize-check">
+            <input v-model="equalizeExclude.excludeStops" type="checkbox" />
+            <span>塞音（如 p / b / t / d / k / ɡ / q / ʔ）</span>
+          </label>
+          <label class="equalize-check">
+            <input v-model="equalizeExclude.excludeFricatives" type="checkbox" />
+            <span>擦音（如 f / v / s / z / ɕ / ʂ / x / h）</span>
+          </label>
+          <label class="equalize-check">
+            <input v-model="equalizeExclude.excludeAffricates" type="checkbox" />
+            <span>塞擦音（如 ts / dz / tɕ / dʑ / tʂ / pf）</span>
+          </label>
+        </div>
+
+        <p class="equalize-hint">
+          已勾选类别保持现有时长，音节内其余音素平分剩余时长；全部取消勾选则音节内全部音素等分。
+        </p>
+
+        <div class="equalize-actions">
+          <button
+            v-if="targetEqualizeHasOverrides"
+            type="button"
+            class="btn xs"
+            :disabled="active.locked"
+            @click="resetEqualizePhoneDurations"
+          >恢复默认</button>
+          <button
+            type="button"
+            class="btn xs primary"
+            :disabled="active.locked || targetEqualizeCount === 0"
+            @click="applyEqualizePhoneDurations"
+          >平均分配 ({{ targetEqualizeCount }} 字)</button>
+        </div>
+      </div>
+    </Teleport>
+
+    <!-- Teleported Phoneme Batch Experiment Shortcuts Popover -->
+    <Teleport to="body">
+      <div
+        v-if="batchPhoneMenuOpen"
+        ref="batchPhonePopoverRef"
+        class="phoneme-batch-popover panel"
+        role="dialog"
+        aria-label="音素批处理实验快捷工具"
+        :style="{ left: batchPhoneMenuPos.left, top: batchPhoneMenuPos.top }"
+      >
+        <div class="equalize-pop-head">
+          <strong>音素批处理 · 实验快捷工具</strong>
+          <button type="button" class="btn xs icon-only" aria-label="关闭音素批处理面板" @click="batchPhoneMenuOpen = false">
+            <IconSvg name="close" :size="11" />
+          </button>
+        </div>
+
+        <div class="equalize-scope-row">
+          <span class="equalize-sec-label">作用范围</span>
+          <div v-if="rangeVocalRowIds.size > 0" class="seg control-seg xs" role="group" aria-label="批处理作用范围">
+            <button
+              type="button"
+              :class="{ active: effectiveBatchPhoneScope === 'range' }"
+              :aria-pressed="effectiveBatchPhoneScope === 'range'"
+              @click="batchPhoneScope = 'range'"
+            >选区 ({{ rangeVocalRowIds.size }} 字)</button>
+            <button
+              type="button"
+              :class="{ active: effectiveBatchPhoneScope === 'all' }"
+              :aria-pressed="effectiveBatchPhoneScope === 'all'"
+              @click="batchPhoneScope = 'all'"
+            >整轨 ({{ allBatchableVocalCount }} 字)</button>
+          </div>
+          <span v-else class="equalize-scope-note">
+            当前轨全部 <b>{{ allBatchableVocalCount }}</b> 个有效音节（用「选段」可限定局部范围）
+          </span>
+        </div>
+
+        <div class="pbatch-preset-row" role="group" aria-label="常用语音实验预设">
+          <button
+            v-for="preset in PHONEME_BATCH_PRESETS"
+            :key="preset.id"
+            type="button"
+            class="btn xs pbatch-chip"
+            :title="preset.title"
+            @click="applyBatchPreset(preset)"
+          >{{ preset.label }}</button>
+        </div>
+
+        <div class="seg control-seg xs" role="tablist" aria-label="快捷批处理类别">
+          <button
+            type="button"
+            role="tab"
+            :class="{ active: batchPhoneTab === 'onset' }"
+            :aria-selected="batchPhoneTab === 'onset'"
+            @click="batchPhoneTab = 'onset'"
+          >音节首声母</button>
+          <button
+            type="button"
+            role="tab"
+            :class="{ active: batchPhoneTab === 'syllable' }"
+            :aria-selected="batchPhoneTab === 'syllable'"
+            @click="batchPhoneTab = 'syllable'"
+          >音节内部 / 整音节</button>
+        </div>
+
+        <template v-if="batchPhoneTab === 'onset'">
+          <div class="seg control-seg xs" role="group" aria-label="声母操作方式">
+            <button
+              type="button"
+              :class="{ active: batchOnsetAction === 'delete_onset' }"
+              :aria-pressed="batchOnsetAction === 'delete_onset'"
+              @click="batchOnsetAction = 'delete_onset'"
+            >删掉声母</button>
+            <button
+              type="button"
+              :class="{ active: batchOnsetAction === 'replace_onset' }"
+              :aria-pressed="batchOnsetAction === 'replace_onset'"
+              @click="batchOnsetAction = 'replace_onset'"
+            >替换声母</button>
+          </div>
+
+          <div v-if="batchOnsetAction === 'replace_onset'" class="pbatch-input-block">
+            <label class="pbatch-inp-row">
+              <span class="equalize-sec-label">目标声母 IPA</span>
+              <input
+                v-model="batchOnsetReplacement"
+                class="inp ipa pbatch-ipa-inp"
+                type="text"
+                translate="no"
+                spellcheck="false"
+                placeholder="如 m / l / p / pʰ / s"
+                aria-label="目标声母 IPA"
+              />
+            </label>
+            <div class="pbatch-chips">
+              <button
+                v-for="sym in BATCH_ONSET_CHIPS"
+                :key="sym"
+                type="button"
+                class="btn xs ipa pbatch-chip"
+                :class="{ active: batchOnsetReplacement.trim() === sym }"
+                translate="no"
+                @click="batchOnsetReplacement = sym"
+              >{{ sym }}</button>
+            </div>
+          </div>
+
+          <div class="equalize-exclude-group">
+            <label class="equalize-check">
+              <input
+                type="checkbox"
+                :checked="batchOnsetBoundary === 'consonant_only'"
+                @change="batchOnsetBoundary = ($event.target as HTMLInputElement).checked ? 'consonant_only' : 'all_pre_nucleus'"
+              />
+              <span>保留韵头 / 介音（i / u / y / j / w / ɥ）</span>
+            </label>
+            <label v-if="batchOnsetAction === 'replace_onset'" class="equalize-check">
+              <input v-model="batchOnsetIncludeZero" type="checkbox" />
+              <span>零声母音节也补入目标声母（如 a → ma）</span>
+            </label>
+            <label v-if="batchOnsetAction === 'replace_onset'" class="equalize-check">
+              <input v-model="batchOnsetPreserveBounds" type="checkbox" />
+              <span>等长替换时保留已有手动时长边界</span>
+            </label>
+          </div>
+
+          <div v-if="batchOnsetAction === 'delete_onset'" class="equalize-scope-row">
+            <span class="equalize-sec-label">删声母后时长策略</span>
+            <div class="seg control-seg xs" role="group" aria-label="删声母时长策略">
+              <button
+                type="button"
+                :class="{ active: batchOnsetDeleteTiming === 'fill_note' }"
+                :aria-pressed="batchOnsetDeleteTiming === 'fill_note'"
+                @click="batchOnsetDeleteTiming = 'fill_note'"
+              >韵母补齐音符</button>
+              <button
+                type="button"
+                :class="{ active: batchOnsetDeleteTiming === 'keep_silence_gap' }"
+                :aria-pressed="batchOnsetDeleteTiming === 'keep_silence_gap'"
+                @click="batchOnsetDeleteTiming = 'keep_silence_gap'"
+              >保留原声母静音间隙</button>
+            </div>
+          </div>
+        </template>
+
+        <template v-else>
+          <div class="seg control-seg xs pbatch-syl-seg" role="group" aria-label="音节内部操作方式">
+            <button
+              type="button"
+              :class="{ active: batchSyllableAction === 'replace_syllable' }"
+              :aria-pressed="batchSyllableAction === 'replace_syllable'"
+              @click="batchSyllableAction = 'replace_syllable'"
+            >换整音节</button>
+            <button
+              type="button"
+              :class="{ active: batchSyllableAction === 'keep_nucleus_only' }"
+              :aria-pressed="batchSyllableAction === 'keep_nucleus_only'"
+              @click="batchSyllableAction = 'keep_nucleus_only'"
+            >仅留韵腹</button>
+            <button
+              type="button"
+              :class="{ active: batchSyllableAction === 'delete_coda' }"
+              :aria-pressed="batchSyllableAction === 'delete_coda'"
+              @click="batchSyllableAction = 'delete_coda'"
+            >删韵尾</button>
+            <button
+              type="button"
+              :class="{ active: batchSyllableAction === 'replace_coda' }"
+              :aria-pressed="batchSyllableAction === 'replace_coda'"
+              @click="batchSyllableAction = 'replace_coda'"
+            >换韵尾</button>
+            <button
+              type="button"
+              :class="{ active: batchSyllableAction === 'mute_syllable' }"
+              :aria-pressed="batchSyllableAction === 'mute_syllable'"
+              @click="batchSyllableAction = 'mute_syllable'"
+            >消音</button>
+          </div>
+
+          <div v-if="batchSyllableAction === 'replace_syllable'" class="pbatch-input-block">
+            <label class="pbatch-inp-row">
+              <span class="equalize-sec-label">载音节 IPA</span>
+              <input
+                v-model="batchSyllableReplacement"
+                class="inp ipa pbatch-ipa-inp"
+                type="text"
+                translate="no"
+                spellcheck="false"
+                placeholder="如 a / ə / m̩ / ma / la"
+                aria-label="目标载音节 IPA"
+              />
+            </label>
+            <div class="pbatch-chips">
+              <button
+                v-for="sym in BATCH_SYLLABLE_CHIPS"
+                :key="sym"
+                type="button"
+                class="btn xs ipa pbatch-chip"
+                :class="{ active: batchSyllableReplacement.trim() === sym }"
+                translate="no"
+                @click="batchSyllableReplacement = sym"
+              >{{ sym }}</button>
+            </div>
+          </div>
+
+          <div v-else-if="batchSyllableAction === 'replace_coda'" class="pbatch-input-block">
+            <label class="pbatch-inp-row">
+              <span class="equalize-sec-label">目标韵尾 IPA</span>
+              <input
+                v-model="batchCodaReplacement"
+                class="inp ipa pbatch-ipa-inp"
+                type="text"
+                translate="no"
+                spellcheck="false"
+                placeholder="如 n / ŋ / t̚ / k̚"
+                aria-label="目标韵尾 IPA"
+              />
+            </label>
+            <div class="pbatch-chips">
+              <button
+                v-for="sym in BATCH_CODA_CHIPS"
+                :key="sym"
+                type="button"
+                class="btn xs ipa pbatch-chip"
+                :class="{ active: batchCodaReplacement.trim() === sym }"
+                translate="no"
+                @click="batchCodaReplacement = sym"
+              >{{ sym }}</button>
+            </div>
+          </div>
+
+          <p v-else-if="batchSyllableAction === 'mute_syllable'" class="equalize-hint">
+            保留原音符节奏与原音标快照，仅将音节编译为 0 Pa 静音占位（适用于音节遮蔽与恢复实验），可随时一键恢复。
+          </p>
+        </template>
+
+        <div v-if="!batchPhonePlan.ok" class="pbatch-warn" role="alert">
+          {{ batchPhonePlan.error }}
+        </div>
+        <div v-else class="pbatch-preview">
+          <div class="pbatch-preview-head">
+            <span class="equalize-sec-label">前后对照预览</span>
+            <span class="equalize-sec-label mono">预计变更 {{ batchPhonePlan.changedCount }} · 跳过 {{ batchPhonePlan.skippedCount }}</span>
+          </div>
+          <div v-if="batchPhonePlan.previews.length" class="pbatch-preview-list">
+            <div v-for="item in batchPhonePlan.previews" :key="item.rowId" class="pbatch-preview-row">
+              <span class="pbatch-char">{{ item.char }}</span>
+              <span class="ipa muted" translate="no">{{ item.beforeIpa || '—' }}</span>
+              <span class="muted">→</span>
+              <span v-if="item.changed" class="ipa pbatch-after" translate="no">{{ item.afterIpa }}</span>
+              <span v-else class="muted">跳过</span>
+            </div>
+          </div>
+        </div>
+
+        <p
+          v-if="active.consonantLead !== false && batchPhoneTab === 'onset'"
+          class="pbatch-note"
+        >
+          提示：当前已开启「辅音抢拍」（阻音拍前起音，鼻/边音拍点起音）；做声母声学对照建议先关闭辅音抢拍。
+        </p>
+
+        <div class="equalize-actions pbatch-actions">
+          <button
+            v-if="batchTargetHasExperimentState"
+            type="button"
+            class="btn xs"
+            :disabled="active.locked"
+            @click="restorePhonemeBatchOriginal"
+          >恢复原音标</button>
+          <button
+            type="button"
+            class="btn xs primary"
+            :disabled="active.locked || !batchPhonePlan.ok || batchPhonePlan.changedCount === 0"
+            @click="applyPhonemeBatchTransform"
+          >应用 ({{ batchPhonePlan.ok ? batchPhonePlan.changedCount : 0 }} 字)</button>
+        </div>
+      </div>
+    </Teleport>
+
     <!-- Teleported Standard Modal for MIDI Import Confirmation -->
     <Teleport to="body">
       <div v-if="pendingMidi" class="export-modal-mask" role="dialog" aria-modal="true" aria-label="选择导入的 MIDI 轨道" @click.self="pendingMidi = undefined">
@@ -8197,6 +9081,16 @@ onBeforeUnmount(() => {
 .toolbar-voice {
   flex: 0 1 auto;
 }
+.toolbar-score {
+  flex: 0 1 auto;
+}
+.bpm-control-top {
+  width: 56px;
+  height: var(--control-height-sm);
+  min-height: var(--control-height-sm);
+  padding: 0 6px;
+  font-size: var(--control-font-size-sm);
+}
 .toolbar-divider {
   width: 1px;
   height: 20px;
@@ -8234,7 +9128,13 @@ onBeforeUnmount(() => {
   min-width: 0;
 }
 
-@container arranger-top (max-width: 1320px) {
+@container arranger-top (max-width: 1560px) {
+  .toolbar-score .ctrl-prefix {
+    display: none;
+  }
+}
+
+@container arranger-top (max-width: 1380px) {
   .arranger-toolbar {
     gap: 6px;
     padding: 6px 10px;
@@ -8251,9 +9151,13 @@ onBeforeUnmount(() => {
   .pose-source-select { width: 104px; }
   .speaker-ref-select { width: 88px; }
   .target-select { width: 88px; }
+  .notation-select { width: 82px; }
+  .tonic-control { width: 70px; }
+  .bpm-control-top { width: 50px; }
+  .meter-control { width: 52px; }
 }
 
-@container arranger-top (max-width: 1120px) {
+@container arranger-top (max-width: 1180px) {
   .arranger-toolbar .lbl-sec,
   .arranger-toolbar .guide-compact :deep(span) {
     display: none;
@@ -8263,7 +9167,7 @@ onBeforeUnmount(() => {
   }
 }
 
-@container arranger-top (max-width: 960px) {
+@container arranger-top (max-width: 1000px) {
   .arranger-toolbar .lbl-mid {
     display: none;
   }
@@ -8274,7 +9178,7 @@ onBeforeUnmount(() => {
   .target-select { width: 76px; }
 }
 
-@container arranger-top (max-width: 780px) {
+@container arranger-top (max-width: 820px) {
   .arranger-toolbar .lbl-pri,
   .arranger-toolbar .toolbar-divider {
     display: none;
@@ -8695,7 +9599,6 @@ onBeforeUnmount(() => {
   background: var(--border);
   flex: none;
 }
-.roll-notation-group,
 .roll-extras-group {
   display: inline-flex;
   align-items: center;
@@ -8704,16 +9607,9 @@ onBeforeUnmount(() => {
   min-width: 0;
   flex: none;
 }
-.notation-select { width: 92px; min-width: 68px; flex: 0 1 92px; }
-.tonic-control { width: 76px; flex: none; }
-.meter-control { width: 56px; flex: none; }
-.bpm-control {
-  width: 52px;
-  height: var(--control-height-xs);
-  min-height: var(--control-height-xs);
-  padding: 0 5px;
-  font-size: var(--control-font-size-xs);
-}
+.notation-select { width: 92px; min-width: 72px; flex: 0 1 92px; }
+.tonic-control { width: 82px; flex: none; }
+.meter-control { width: 60px; flex: none; }
 .snap-select { width: 62px; flex: none; }
 .ref-part-select { width: 108px; min-width: 74px; flex: 0 1 108px; }
 .consonant-floor-control {
@@ -8749,15 +9645,12 @@ onBeforeUnmount(() => {
     gap: 5px;
     padding: 4px;
   }
-  .roll-notation-group,
   .roll-extras-group {
     gap: 4px;
   }
   .roll-edit-toolbar .ctrl-prefix {
     display: none;
   }
-  .notation-select { width: 80px; }
-  .tonic-control { width: 68px; }
   .ref-part-select { width: 88px; }
   .damping-slider-wrap { width: 112px; }
 }
@@ -9151,6 +10044,175 @@ onBeforeUnmount(() => {
 .dict-check input {
   margin: 0;
   accent-color: var(--accent);
+}
+
+.equalize-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+  width: min(316px, calc(100vw - 24px));
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  background: var(--popover-bg);
+  border: var(--border-w) solid var(--panel-border);
+  border-radius: var(--r-panel);
+  box-shadow: var(--popover-shadow);
+  backdrop-filter: var(--glass-backdrop);
+  color: var(--text);
+}
+.equalize-pop-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: var(--control-font-size-sm);
+  padding-bottom: 5px;
+  border-bottom: 1px solid var(--border);
+}
+.equalize-scope-row,
+.equalize-exclude-group {
+  display: grid;
+  gap: 5px;
+}
+.equalize-sec-label {
+  font-size: var(--fs-micro);
+  color: var(--muted);
+}
+.equalize-scope-note {
+  font-size: var(--control-font-size-sm);
+  color: var(--text);
+  line-height: 1.35;
+}
+.equalize-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--control-font-size-sm);
+  color: var(--text);
+  cursor: pointer;
+}
+.equalize-check input {
+  margin: 0;
+  accent-color: var(--accent);
+}
+.equalize-hint {
+  margin: 0;
+  font-size: var(--fs-micro);
+  color: var(--muted);
+  line-height: 1.4;
+}
+.equalize-actions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.phoneme-batch-popover {
+  position: fixed;
+  z-index: var(--z-popover);
+  width: min(352px, calc(100vw - 24px));
+  max-height: calc(100vh - 24px);
+  overflow-y: auto;
+  padding: 10px 12px;
+  display: grid;
+  gap: 8px;
+  background: var(--popover-bg);
+  border: var(--border-w) solid var(--panel-border);
+  border-radius: var(--r-panel);
+  box-shadow: var(--popover-shadow);
+  backdrop-filter: var(--glass-backdrop);
+  color: var(--text);
+}
+.pbatch-preset-row,
+.pbatch-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.pbatch-chip {
+  padding: 1px 6px;
+  min-height: 22px;
+}
+.pbatch-input-block {
+  display: grid;
+  gap: 5px;
+}
+.pbatch-inp-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.pbatch-ipa-inp {
+  flex: 1;
+  min-width: 0;
+  height: 24px;
+  padding: 2px 6px;
+  font-size: var(--control-font-size-sm);
+}
+.pbatch-syl-seg {
+  display: flex;
+  flex-wrap: wrap;
+}
+.pbatch-preview {
+  display: grid;
+  gap: 4px;
+  padding: 6px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid var(--border);
+  background: color-mix(in srgb, var(--ctrl-bg) 55%, transparent);
+}
+.pbatch-preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.pbatch-preview-list {
+  display: grid;
+  gap: 2px;
+}
+.pbatch-preview-row {
+  display: grid;
+  grid-template-columns: 24px minmax(0, 1fr) 14px minmax(0, 1.15fr);
+  align-items: center;
+  gap: 4px;
+  font-size: var(--fs-micro);
+}
+.pbatch-char {
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pbatch-after {
+  color: var(--accent);
+  font-weight: 600;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.pbatch-warn {
+  padding: 5px 8px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--danger) 45%, var(--border));
+  background: color-mix(in srgb, var(--danger) 10%, var(--panel));
+  color: var(--danger);
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+}
+.pbatch-note {
+  margin: 0;
+  padding: 5px 7px;
+  border-radius: var(--r-ctrl);
+  border: 1px solid color-mix(in srgb, var(--warning) 40%, var(--border));
+  background: color-mix(in srgb, var(--warning) 10%, var(--panel));
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  line-height: 1.35;
+}
+.pbatch-actions {
+  justify-content: space-between;
 }
 
 .midi-modal-card {

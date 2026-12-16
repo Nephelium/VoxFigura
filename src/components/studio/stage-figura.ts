@@ -639,7 +639,7 @@ export function drawFiguraTitle(
   rawTitle: string,
   options: FiguraTitleOptions = {},
 ): void {
-  const title = rawTitle.trim().slice(0, 10);
+  const title = rawTitle.trim().slice(0, 24);
   const seal = (options.seal ?? '').trim().slice(0, 16);
   const category = (options.category ?? '').trim().slice(0, 16);
   const speechLayout = Boolean(options.speechLayout);
@@ -692,14 +692,22 @@ export function drawFiguraTitle(
         ctx.textBaseline = 'middle';
         chars.forEach((ch, i) => ctx.fillText(ch, cx, startY + i * step));
       } else {
-        const latSize = Math.min(h * (speechLayout ? 0.115 : 0.16), (h * 0.78) / Math.max(1, chars.length * 0.58));
+        const startLatY = moonY - moonR * 0.28;
+        const maxLatSpan = Math.max(160, (hasSeal ? h * 0.85 : h * 0.94) - startLatY);
+        let latSize = Math.min(h * (speechLayout ? 0.108 : 0.155), maxLatSpan / Math.max(1, chars.length * 0.56));
+        latSize = Math.max(24, latSize);
         ctx.save();
-        ctx.translate(cx, moonY - moonR * 0.2);
+        ctx.translate(cx, startLatY);
         ctx.rotate(Math.PI / 2);
         ctx.font = `700 ${Math.round(latSize)}px ${SERIF}`;
+        const measuredW = ctx.measureText(title).width;
+        if (measuredW > maxLatSpan && measuredW > 0) {
+          latSize = Math.max(22, latSize * (maxLatSpan / measuredW));
+          ctx.font = `700 ${Math.round(latSize)}px ${SERIF}`;
+        }
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        ctx.fillText(title, 0, 0);
+        ctx.fillText(title, 0, 0, maxLatSpan);
         ctx.restore();
       }
     };
@@ -1084,6 +1092,7 @@ function cleanFallbackTitle(raw: string): string {
     .split(/\s*[·•]\s*/)[0]
     .trim();
   if (!stem || GENERIC_CLIP_RE.test(stem)) return '';
+  if (/^[\[［]/u.test(stem)) return '';
   return stem;
 }
 

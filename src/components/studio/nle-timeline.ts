@@ -77,6 +77,29 @@ export function stageLayer(project: VcProject, track: StageVisualTrack) {
   return project.layers[layerId ?? ''] ?? Object.values(project.layers).find(layer => layer.kind === kind);
 }
 
+/**
+ * Decide initial V3 subtitle layer visibility when receiving audio from another workspace.
+ * Preserves user visibility when updating an existing clip or appending to a timeline that
+ * already contains vocals/subtitles; hides V3 by default for speech-synthesis transfers on a
+ * fresh timeline and ensures V3 is enabled for fresh singing-arrangement transfers.
+ */
+export function resolveInitialSubtitleVisibility(
+  currentVisible: boolean,
+  existingSequence: readonly NleClip[],
+  options: {
+    isUpdateExisting: boolean;
+    hideSubtitlesByDefault?: boolean;
+    isArrangement?: boolean;
+  },
+): boolean {
+  if (options.isUpdateExisting) return currentVisible;
+  const hasVoiceOrSubtitle = existingSequence.some(clip => clip.track === 'v3' || isStageVocalTrack(clip.track));
+  if (hasVoiceOrSubtitle) return currentVisible;
+  if (options.hideSubtitlesByDefault) return false;
+  if (options.isArrangement) return true;
+  return currentVisible;
+}
+
 export function stageVisualLaneCount(project: VcProject, track: StageVisualTrack) {
   const count = Number(stageLayer(project, track)?.keys?.nle_lanes?.[0]?.frame);
   return Number.isSafeInteger(count) && count >= 1 && count <= MAX_VISUAL_LANES ? count : 1;

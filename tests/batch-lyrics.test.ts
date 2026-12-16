@@ -118,4 +118,40 @@ describe('批量填词与重复覆盖（SV 风格）', () => {
     expect(silentBreath.clip!.syllable_order).toHaveLength(1);
     expect(silentBreath.clip!.syllables[silentBreath.clip!.syllable_order[0]].text).toBe('好');
   });
+
+  it('auto-trims <=30 ms legato overlaps, flags heavier chord overlaps, and splits overwritten melismas cleanly', async () => {
+    const slots = await parseBatchLyricsSlots('春眠不', 'UntPhesoca宽', 'JD2', { primaryLang: 'zh' });
+    // Legato MIDI with 10 ms edge overlaps (480 samples)
+    const legatoEvents: EventNote[] = [
+      { id: 'l1', midi: 60, startSmp: 4800, endSmp: 4800 + beat + 480, velocity: 86 },
+      { id: 'l2', midi: 62, startSmp: 4800 + beat, endSmp: 4800 + 2 * beat + 480, velocity: 86 },
+      { id: 'l3', midi: 64, startSmp: 4800 + 2 * beat, endSmp: 4800 + 3 * beat, velocity: 86 },
+    ];
+    const trimmed = applyBatchLyricsToEvents(legatoEvents, [], 0, slots);
+    expect(trimmed.trimmedOverlapCount).toBe(2);
+    expect(trimmed.remainingOverlapCount).toBe(0);
+    for (let i = 1; i < trimmed.events.length; i++) {
+      expect(trimmed.events[i].startSmp).toBeGreaterThanOrEqual(trimmed.events[i - 1].endSmp);
+    }
+
+    // Simultaneous chord + >30 ms overlap must be flagged, not silently merged
+    const chordEvents: EventNote[] = [
+      { id: 'c1', midi: 60, startSmp: 4800, endSmp: 4800 + beat, velocity: 86 },
+      { id: 'c2', midi: 64, startSmp: 4800, endSmp: 4800 + beat, velocity: 86 },
+      { id: 'c3', midi: 67, startSmp: 4800 + beat - 3000, endSmp: 4800 + 2 * beat, velocity: 86 },
+    ];
+    const chordRes = applyBatchLyricsToEvents(chordEvents, [], 0, slots);
+    expect(chordRes.trimmedOverlapCount).toBe(0);
+    expect(chordRes.remainingOverlapCount).toBe(2);
+
+    // Overwriting only the middle note of a 3-note melisma splits the trailing note into a fresh row
+    const melismaSlots = await parseBatchLyricsSlots('春 - -', 'UntPhesoca宽', 'JD2', { primaryLang: 'zh' });
+    const base = applyBatchLyricsToEvents(makeEvents(3), [], 0, melismaSlots);
+    expect(base.rows).toHaveLength(1);
+    const midPatch = await parseBatchLyricsSlots('花', 'UntPhesoca宽', 'JD2', { primaryLang: 'zh' });
+    const split = applyBatchLyricsToEvents(base.events, base.rows, 1, midPatch);
+    expect(split.rows.map((r) => r.char)).toEqual(['春', '花', '春']);
+    const rowIdxById = new Map(split.rows.map((r, i) => [r.id, i]));
+    expect(split.events.map((ev) => rowIdxById.get(ev.lyricId!))).toEqual([0, 1, 2]);
+  });
 });

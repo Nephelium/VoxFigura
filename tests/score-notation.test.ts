@@ -9,9 +9,11 @@ import {
   parseScoreNotation,
   scoreSyllableSpans,
   wrapRawScoreAsSyllables,
+  type Clip,
   type ScoreNotationId,
 } from '@vocalcut/core';
 import {
+  convertRowsToEvents,
   deepCloneVoiceDraftFields,
   formatEventsAsNotation,
   parseScoreToEvents,
@@ -21,7 +23,7 @@ import {
   scalePitchPinsByFactor,
   transposePitchPinsBySemitones,
 } from '../src/components/studio/arranger-notation-sync';
-import type { LyricRow } from '../src/components/studio/arranger-edit';
+import { sourceArrangement, type LyricRow } from '../src/components/studio/arranger-edit';
 import type { EventNote } from '../src/components/studio/midi-score';
 
 const makeRows = (chars: string[]): LyricRow[] => chars.map((ch, idx) => ({
@@ -338,5 +340,97 @@ describe('Multi-notation numbered score engine (JE + 4 open-source DSLs)', () =>
       [{ id: 'bad', start_smp: 0, end_smp: 480, transition_ms: 20, exit_fit_ms: 20, points: [{ t_smp: 0, f0_hz: 0 }] }],
       2,
     ).ok).toBe(false);
+  });
+
+  it('converts quantized rows at non-integer samplesPerBeat (e.g. BPM 92) without 1-sample rounding overlap and strips sil markers', () => {
+    const leadingSmp = 5040;
+    const scores = ['#5/.', '#5', '5/.', '#4.', '4:1.25', '3', '3/.', '#4:2.25', '3', '#2:1.25', '#2/.', '#2:1.75'];
+    for (const bpm of [87, 92, 113, 137]) {
+      const rows: LyricRow[] = scores.map((score, idx) => ({
+        id: `s_${idx}`,
+        char: `字${idx}`,
+        ipa: 'a',
+        choices: ['a'],
+        score,
+        restBefore: 0,
+      }));
+      const converted = convertRowsToEvents(rows, 'C3', bpm, 'je', leadingSmp);
+      expect(converted.events).toHaveLength(scores.length);
+      for (let i = 1; i < converted.events.length; i++) {
+        expect(converted.events[i].startSmp).toBeGreaterThanOrEqual(converted.events[i - 1].endSmp);
+        expect(converted.events[i].startSmp).toBe(converted.events[i - 1].endSmp);
+      }
+
+      // Single-cell pitch edit on row 4 (`#4.` -> `5.`) must not overshoot row 5 by 1 sample
+      const edited = replaceSyllableEventsFromCell(
+        converted.events,
+        rows[3],
+        '5.',
+        'C3',
+        bpm,
+        'je',
+        leadingSmp,
+        leadingSmp,
+        converted.beatMap,
+      );
+      expect(edited.ok).toBe(true);
+      if (edited.ok) {
+        const sorted = [...edited.events].sort((a, b) => a.startSmp - b.startSmp);
+        for (let i = 1; i < sorted.length; i++) {
+          expect(sorted[i].startSmp).toBeGreaterThanOrEqual(sorted[i - 1].endSmp);
+        }
+      }
+    }
+
+    // Speech clip transfer via sourceArrangement -> convertRowsToEvents strips `sil` from IPA and marks pure silence
+    const spb92 = (60 * SAMPLE_RATE_HZ) / 92;
+    const beats = [0.75, 1.0, 0.75, 1.5, 1.25];
+    const ipas = [['kʰ', 'e', 'm'], ['kʰ', 'r', 'a'], ['tsʰ', 'a', 'ŋ'], ['tsʰ', 'a', 'ŋ', 'sil'], ['sil']];
+    let cur = 0;
+    const syllables: Clip['syllables'] = {};
+    const order: string[] = [];
+    beats.forEach((b, i) => {
+      const id = `syl_${i + 1}`;
+      const end = Math.round(cur + b * spb92);
+      order.push(id);
+      syllables[id] = {
+        id,
+        text: `[${ipas[i].filter((p) => p !== 'sil').join('') || 'sil'}]`,
+        ipa: ipas[i],
+        nucleus_index: 0,
+        start_smp: cur,
+        end_smp: end,
+        anchor: { policy: 'speech_timing', lead_ms: null, bias_ms: 0 },
+        segments: [],
+        targets: [{
+          id: `t_${i}`,
+          span_id: id,
+          start_smp: cur,
+          end_smp: end,
+          voiced: true,
+          candidates: { default: { m_st_per_s: 0, b_end_st: 4 - i, lambda_per_s: 34, source: 'default' } },
+        }],
+        overrides: { poses: [], f0_resid: [], pressure: [], glottis: [] },
+      };
+      cur = end;
+    });
+    const speechClip: Clip = {
+      id: 'speech_1',
+      kind: 'phrase',
+      start_smp: 0,
+      end_smp: cur,
+      syllable_order: order,
+      syllables,
+    };
+    const arranged = sourceArrangement(speechClip, 'C3', 92, 165, () => 200, 'je');
+    expect(arranged.rows[3].ipa).toBe('tsʰaŋ');
+    expect(arranged.rows[3].mutedSilence).toBeUndefined();
+    expect(arranged.rows[4].ipa).toBe('');
+    expect(arranged.rows[4].mutedSilence).toBe(true);
+
+    const convertedSpeech = convertRowsToEvents(arranged.rows, 'C3', 92, 'je', leadingSmp);
+    for (let i = 1; i < convertedSpeech.events.length; i++) {
+      expect(convertedSpeech.events[i].startSmp).toBeGreaterThanOrEqual(convertedSpeech.events[i - 1].endSmp);
+    }
   });
 });

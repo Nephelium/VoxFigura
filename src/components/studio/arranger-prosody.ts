@@ -252,6 +252,7 @@ export interface ResolvedArrangerTiming {
     voiced: boolean;
     preferred_ms: number;
     min_ms?: number;
+    preserve_preferred_ms?: boolean;
     stop_timing?: StopTiming;
   }>;
   lead_ms: number | null;
@@ -369,11 +370,15 @@ export function resolveArrangerSegmentTiming(params: {
   anticipates: boolean;
   leadMs: number;
   userRatios?: readonly number[];
+  userDurationsMs?: readonly number[];
   predictedPhoneMs?: PredictedPhoneDurations;
   rowIpa: string;
   consonantFloor?: ConsonantFloorConfig;
 }): ResolvedArrangerTiming {
-  const { poses, spanMs, bpm, breath, anticipates, leadMs, userRatios, predictedPhoneMs, rowIpa, consonantFloor } = params;
+  const {
+    poses, spanMs, bpm, breath, anticipates, leadMs,
+    userRatios, userDurationsMs, predictedPhoneMs, rowIpa, consonantFloor,
+  } = params;
   const safeSpanMs = Math.max(60, Number.isFinite(spanMs) ? spanMs : 400);
   const floorActive = !breath && isConsonantFloorActive(consonantFloor);
   const rawSegFloorsMs = poses.map((phone) =>
@@ -398,41 +403,51 @@ export function resolveArrangerSegmentTiming(params: {
     }
   }
 
+  const hasExplicitDurations = Boolean(
+    userDurationsMs
+    && userDurationsMs.length === poses.length
+    && userDurationsMs.every((ms) => Number.isFinite(ms) && ms > 0),
+  );
   const hasRatios = Boolean(userRatios && userRatios.length === poses.length);
-  if (hasRatios) {
-    if (!floorActive) {
-      return {
-        segments: poses.map((phone, pIdx) => ({
-          id: phone.id,
-          ipa: phone.ipa,
-          role: phone.role,
-          voiced: breath ? false : phone.voiced,
-          preferred_ms: Math.max(20, Math.round(spanMs * userRatios![pIdx])),
-          stop_timing: breath ? undefined : phone.stop_timing,
-        })),
-        lead_ms: anticipates ? leadMs : null,
-      };
-    }
+  if (hasExplicitDurations || hasRatios) {
+    let onsetPrefSum = 0;
     let onsetFloorSum = 0;
-    const ratioSegments = poses.map((phone, pIdx) => {
+    const customSegments = poses.map((phone, pIdx) => {
       const floor = segFloorMs[pIdx];
-      if (phone.role === 'onset' && floor > 0) onsetFloorSum += floor;
-      const pref = Math.max(20, floor, Math.round(spanMs * userRatios![pIdx]));
       const traits = phoneTraits(phone.ipa);
-      const stopTiming = traits.stop || phone.stop_timing ? speechStopTiming(phone.ipa, pref) : undefined;
+      const isStop = !breath && (traits.stop || Boolean(phone.stop_timing));
+      const rigidStopMin = isStop ? (traits.aspirated ? 16 : 11) : 12;
+      const baseTarget = hasExplicitDurations
+        ? Math.round(userDurationsMs![pIdx])
+        : Math.round(spanMs * userRatios![pIdx]);
+      const pref = Math.max(rigidStopMin, floor, baseTarget);
+      if (phone.role === 'onset') {
+        onsetPrefSum += pref;
+        if (floor > 0) onsetFloorSum += floor;
+      }
+      const stopTiming = isStop ? speechStopTiming(phone.ipa, pref) : undefined;
+      const minMs = stopTiming
+        ? (floor > 0 ? Math.max(rigidStopMin, floor) : undefined)
+        : (floor > 0 ? floor : Math.max(12, Math.min(20, pref)));
       return {
         id: phone.id,
         ipa: phone.ipa,
         role: phone.role,
-        voiced: phone.voiced,
+        voiced: breath ? false : phone.voiced,
         preferred_ms: pref,
-        min_ms: floor > 0 ? floor : undefined,
+        min_ms: minMs,
+        preserve_preferred_ms: true,
         stop_timing: stopTiming,
       };
     });
+    const effectiveLeadMs = !anticipates
+      ? null
+      : onsetPrefSum > 0
+        ? Math.max(12, onsetFloorSum, Math.round(onsetPrefSum))
+        : Math.max(leadMs, onsetFloorSum);
     return {
-      segments: ratioSegments,
-      lead_ms: anticipates ? Math.max(leadMs, onsetFloorSum) : null,
+      segments: customSegments,
+      lead_ms: effectiveLeadMs,
     };
   }
 

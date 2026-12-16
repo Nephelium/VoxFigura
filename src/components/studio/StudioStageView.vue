@@ -47,7 +47,7 @@ import VoqsAnchorPicker from '@/components/research/VoqsAnchorPicker.vue';
 import {
   readTimeline, timelineKeys, stageLayer, stageAudioSettings, stageAudioTrackKeys, mixStageTrackSettings,
   canRemoveStageAudioTrack, inferPhraseSourceKind, isStageAudioTrack, isStageVisualTrack, isStageVocalTrack,
-  stageVisualLaneCount, MAX_VISUAL_LANES,
+  resolveInitialSubtitleVisibility, stageVisualLaneCount, MAX_VISUAL_LANES,
   transformKeyForLane, baseTransformKeyForLane, readVisualLaneHidden, visualLaneHiddenKeys, removeVisualLaneFromProject,
   type StageAudioTrack, type StageAudioTrackSettings, type StageTargetId, type StageVisualTrack, type NleClip, type VocalSourceKind,
 } from './nle-timeline';
@@ -959,6 +959,25 @@ function commitCinemaFx(patch: Partial<StageCinemaConfig>, label = '更新舞台
   });
 }
 
+function onStageTitleInput(event: Event): void {
+  const val = (event.target as HTMLInputElement).value.slice(0, 24);
+  cinemaFx.value = { ...cinemaFx.value, lookTitle: val };
+}
+
+function onStageTitleCommit(event: Event): void {
+  const val = (event.target as HTMLInputElement).value.slice(0, 24);
+  const persisted = readStageCinemaConfig(store.project.value).lookTitle;
+  if (val !== persisted) {
+    commitCinemaFx({ lookTitle: val }, '编辑舞台题目');
+  } else if (cinemaFx.value.lookTitle !== val) {
+    cinemaFx.value = { ...cinemaFx.value, lookTitle: val };
+  }
+}
+
+function clearStageTitle(): void {
+  commitCinemaFx({ lookTitle: '' }, '清空舞台题目');
+}
+
 function commitLayerTransition(target: KeyframedTrackId, patch: Partial<LayerTransitionConfig>): void {
   const next: LayerTransitionConfig = { ...layerTransitions.value[target], ...patch };
   layerTransitions.value = { ...layerTransitions.value, [target]: next };
@@ -1244,6 +1263,16 @@ async function applyArrangementStems(stems: NonNullable<WorkspaceAudio['stems']>
     throw new Error(collisionMessage(collision));
   }
   layer.keys={...layer.keys,nle_audio_tracks:stageAudioTrackKeys(tracks,existingRemovedDefaultTracks(project)),nle_meta:timelineKeys(sequence)};
+  const stemSubLayer = stageLayer(project, 'v3');
+  if (stemSubLayer) {
+    const nextSubVisible = resolveInitialSubtitleVisibility(stemSubLayer.visible, before, {
+      isUpdateExisting: false,
+      isArrangement: true,
+    });
+    if (nextSubVisible !== stemSubLayer.visible) {
+      project.layers[stemSubLayer.id] = { ...stemSubLayer, visible: nextSubVisible };
+    }
+  }
   const result=store.executeCommand({type:'project.replace',label:'接收编曲分轨',payload:{project}});
   if(!result.ok) throw new Error(result.error?.hint ?? '分轨导入失败');
   selectNleClip(placements[0]);
@@ -1396,6 +1425,19 @@ async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
     throw new Error(collisionMessage(collision));
   }
   layer.keys = { ...layer.keys, nle_meta: timelineKeys(final) };
+  let autoHidSubtitles = false;
+  const subtitleLayer = stageLayer(project, 'v3');
+  if (subtitleLayer) {
+    const nextSubVisible = resolveInitialSubtitleVisibility(subtitleLayer.visible, sequence, {
+      isUpdateExisting: Boolean(existing),
+      hideSubtitlesByDefault: transfer.hideSubtitlesByDefault,
+      isArrangement: Boolean(transfer.arrangement),
+    });
+    if (nextSubVisible !== subtitleLayer.visible) {
+      project.layers[subtitleLayer.id] = { ...subtitleLayer, visible: nextSubVisible };
+      autoHidSubtitles = !nextSubVisible;
+    }
+  }
   const result = store.executeCommand({ type: 'project.replace', label: (existing ? '更新原人声 · ' : '接收 ') + label, payload: { project } });
   if (!result.ok) throw new Error(result.error?.hint ?? '无法写入剪辑序列');
   if (origin?.referenceClipId && project.clips[origin.referenceClipId]) store.activeClipId.value = origin.referenceClipId;
@@ -1404,7 +1446,9 @@ async function applyWorkspaceAudio(transfer: WorkspaceAudio) {
   if (transfer.arrangement) arrangerSource.value = null;
   if (existing || transfer.arrangement) store.playheadSmp.value = start;
   store.pushToast(accompaniment ? '已导入人声、声道和 A3 器乐伴奏' :
-    existing ? '已更新原人声片段，保留入点并按音频校正出点' : '已加入 ' + target.toUpperCase() + ' · ' + label, 'success');
+    existing ? '已更新原人声片段，保留入点并按音频校正出点' :
+    autoHidSubtitles ? '已加入 ' + target.toUpperCase() + ' · ' + label + '（已默认关闭 V3 字幕显示，可点击字幕轨眼标开启）' :
+    '已加入 ' + target.toUpperCase() + ' · ' + label, 'success');
   if (transfer.stageAutoplay) {
     await nextTick();
     if (store.project.value.id !== originalId || store.activeWorkspace.value !== 'studio' || store.studioTab.value !== 'stage' ||
@@ -2241,7 +2285,9 @@ const activeClipsByTrack = computed<Record<StageTargetId, NleClip | null>>(() =>
   return active;
 });
 
-const isV0StageVisible = computed(() => v0Video.value.visible && activeClipsByTrack.value.v0 !== null);
+const isV0StageVisible = computed(() =>
+  v0Video.value.visible && (activeClipsByTrack.value.v0 !== null || !nleClips.value.some(c => c.track === 'v0' && Boolean(c.assetId))),
+);
 const isV1StageVisible = computed(() => v1Tract.value.visible && activeClipsByTrack.value.v1 !== null);
 const activeSprite = computed(() => assets.value.find(a => a.id === activeClipsByTrack.value.v2?.assetId));
 const activeVideo = computed(() => assets.value.find(a => a.id === activeClipsByTrack.value.v0?.assetId));
@@ -2326,6 +2372,7 @@ async function refreshStageCanvas() {
         overlay: !sharedScene.value,
         monitor: true,
         videoFrame: liveVideoFrame.value ?? stageMonitorRef.value?.getVideoFrameSource() ?? null,
+        cinemaOverride: cinemaFx.value,
         laneOverrides,
         onSubtitleBounds(bounds) {
           if (bounds.length || subtitleBounds.value.length) subtitleBounds.value = bounds;
@@ -4442,6 +4489,32 @@ onBeforeUnmount(() => {
         <IconSvg name="folder" :size="13" />
         <span>本地目录</span>
       </button>
+      <div class="ss-title-field">
+        <label class="ss-title-label" for="ss-stage-title-input">题目</label>
+        <input
+          id="ss-stage-title-input"
+          class="inp ss-title-input"
+          type="text"
+          maxlength="24"
+          placeholder="输入题目（留空自动）"
+          aria-label="剪辑舞台题目"
+          title="输入舞台海报题目（留空时自动识别，回车或失焦保存）"
+          :value="cinemaFx.lookTitle"
+          @input="onStageTitleInput"
+          @change="onStageTitleCommit"
+          @keydown.enter="($event.target as HTMLInputElement).blur()"
+        />
+        <button
+          v-if="cinemaFx.lookTitle.trim()"
+          type="button"
+          class="btn xs icon-only"
+          aria-label="清空题目"
+          title="清空题目，恢复自动标题"
+          @click="clearStageTitle"
+        >
+          <IconSvg name="close" :size="11" />
+        </button>
+      </div>
       <div class="ss-toolbar-spacer"/>
       <VoiceRenderSelect />
       <button type="button" class="btn primary sm" @click="store.openExportModal('studio')"><IconSvg name="download" :size="13" />导出</button>
@@ -4907,13 +4980,14 @@ onBeforeUnmount(() => {
                     />
                   </div>
                   <template v-if="cinemaFx.look === 'figura'">
-                    <label class="stage-track-setting">右侧竖排标题
+                    <label class="stage-track-setting">舞台题目（右侧标题）
                       <input
                         class="inp"
-                        maxlength="10"
-                        placeholder="留空时自动取工程/方言方案名"
+                        maxlength="24"
+                        placeholder="留空时自动取工程/语种方案名"
                         :value="cinemaFx.lookTitle"
-                        @change="e => commitCinemaFx({ lookTitle: (e.target as HTMLInputElement).value }, '编辑声形海报标题')"
+                        @input="onStageTitleInput"
+                        @change="onStageTitleCommit"
                       />
                     </label>
                     <label class="stage-track-setting">右侧方案印章
@@ -6584,6 +6658,9 @@ onBeforeUnmount(() => {
 .sequence-identity svg { color: var(--accent); }
 .ss-format { font-size: 0.833333rem; color: var(--muted); }
 .ss-format i { width: 3px; height: 3px; border-radius: 100%; background: currentColor; }
+.ss-title-field { display: inline-flex; align-items: center; gap: 6px; min-width: 0; flex: 0 1 260px; margin-left: 4px; }
+.ss-title-label { font-size: 0.875rem; color: var(--muted); white-space: nowrap; flex: none; }
+.ss-title-input { width: 100%; min-width: 128px; min-height: 24px; height: 26px; padding: 2px 8px; font-size: 0.916667rem; }
 .ss-toolbar-spacer { flex: 1; }
 .ss-body-row { padding: 0; gap: 0; }
 .ss-stage-panel { padding: 0; min-height: 170px; align-items: stretch; justify-content: stretch; }

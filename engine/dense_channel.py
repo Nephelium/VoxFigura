@@ -887,7 +887,7 @@ class DenseEngineManager:
                     _VTL_TUBE_CACHE.put(pose_key, cached_tube)
 
                 target_tube = cached_tube
-                trill_place = resolve_trill_place(payload.get("trill")) if speaker in ("JD2", "JD2-2D") else None
+                trill_place = resolve_trill_place(payload.get("trill")) if speaker in ("JD2", "JD2-2D", "W02", "W02-2D") else None
                 if trill_place is not None:
                     t_key = (trill_place, pose_key)
                     if sess["trill_key"] != t_key:
@@ -1279,8 +1279,13 @@ class DenseEngineManager:
             return validation_error("dense_channel", "缺少 f0_hz / pressure_pa / tract_frames 数组")
         n_frames = len(f0_hz)
         max_frames = 60 * step_hz
-        if not 1 <= n_frames <= max_frames:
-            return out_of_range_error("f0_hz.length", n_frames, 1, max_frames, "frames", "单次 VTL 合成最多 60 秒")
+        if n_frames < 1:
+            return out_of_range_error("f0_hz.length", n_frames, 1, max_frames, "frames", "VTL 物理合成控制轨为空（0 帧），请先选择非空音段")
+        if n_frames > max_frames:
+            return out_of_range_error(
+                "f0_hz.length", n_frames, 1, max_frames, "frames",
+                f"单次 VTL 物理合成超出 60 秒单窗上限（当前 {n_frames} 帧 @ {step_hz} Hz，约 {n_frames / step_hz:.1f} 秒；上限 {max_frames} 帧）。请缩短片段、框选较短范围或由工作台自动分段合成。",
+            )
         if len(pressure_pa) != n_frames or len(tract_frames) != n_frames:
             return validation_error("lengths", f"数组长度不一致: f0={n_frames}, pressure={len(pressure_pa)}, tract={len(tract_frames)}")
 
@@ -1362,7 +1367,7 @@ class DenseEngineManager:
 
         # T-21: Apply raised-cosine bell overlays when editing a reference trajectory without IPA2Tract-Lite
         raw_spans = payload.get("segment_edits") or (payload.get("articulation_spans") if not payload.get("bell_modulated") else None)
-        if isinstance(raw_spans, list) and speaker in ("JD2", "JD2-2D"):
+        if isinstance(raw_spans, list) and speaker in ("JD2", "JD2-2D", "W02", "W02-2D"):
             from bell_overlay import apply_keyframe_bell_overlays_tract19
 
             tract_mod, bell_err = apply_keyframe_bell_overlays_tract19(
@@ -1375,7 +1380,7 @@ class DenseEngineManager:
 
         # T-22: Extract physiological trill intervals if not already modulated at >=200 Hz
         active_trill_spans: List[Tuple[float, float, str]] = []
-        if not payload.get("trill_modulated") and speaker in ("JD2", "JD2-2D"):
+        if not payload.get("trill_modulated") and speaker in ("JD2", "JD2-2D", "W02", "W02-2D"):
             for item in (payload.get("trill_spans") or []):
                 if isinstance(item, (list, tuple)) and len(item) == 3:
                     pl = resolve_trill_place(str(item[2]))
@@ -1916,8 +1921,14 @@ class DenseEngineManager:
             return
         n_frames = len(f0_hz)
         max_frames = 60 * step_hz
-        if not 1 <= n_frames <= max_frames:
-            yield out_of_range_error("f0_hz.length", n_frames, 1, max_frames, "frames", "单次 VTL 合成最多 60 秒")
+        if n_frames < 1:
+            yield out_of_range_error("f0_hz.length", n_frames, 1, max_frames, "frames", "VTL 物理合成控制轨为空（0 帧），请先选择非空音段")
+            return
+        if n_frames > max_frames:
+            yield out_of_range_error(
+                "f0_hz.length", n_frames, 1, max_frames, "frames",
+                f"单次 VTL 物理合成超出 60 秒单窗上限（当前 {n_frames} 帧 @ {step_hz} Hz，约 {n_frames / step_hz:.1f} 秒；上限 {max_frames} 帧）。请缩短片段、框选较短范围或由工作台自动分段合成。",
+            )
             return
         if len(pressure_pa) != n_frames or len(tract_frames) != n_frames:
             yield validation_error("lengths", f"数组长度不一致: f0={n_frames}, pressure={len(pressure_pa)}, tract={len(tract_frames)}")
@@ -2007,7 +2018,7 @@ class DenseEngineManager:
         assert lip_widths is not None and larynx_heights is not None
 
         raw_spans = payload.get("segment_edits") or (payload.get("articulation_spans") if not payload.get("bell_modulated") else None)
-        if isinstance(raw_spans, list) and speaker in ("JD2", "JD2-2D"):
+        if isinstance(raw_spans, list) and speaker in ("JD2", "JD2-2D", "W02", "W02-2D"):
             from bell_overlay import apply_keyframe_bell_overlays_tract19
             tract_mod, bell_err = apply_keyframe_bell_overlays_tract19(
                 tract_arr, raw_spans, field_prefix="segment_edits" if "segment_edits" in payload else "articulation_spans",
@@ -2019,7 +2030,7 @@ class DenseEngineManager:
             tract_arr = tract_mod
 
         active_trill_spans: List[Tuple[float, float, str]] = []
-        if not payload.get("trill_modulated") and speaker in ("JD2", "JD2-2D"):
+        if not payload.get("trill_modulated") and speaker in ("JD2", "JD2-2D", "W02", "W02-2D"):
             for item in (payload.get("trill_spans") or []):
                 if isinstance(item, (list, tuple)) and len(item) == 3:
                     pl = resolve_trill_place(str(item[2]))
