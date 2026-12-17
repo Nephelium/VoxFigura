@@ -45,6 +45,7 @@ from validation import (
     validate_scalar_range,
     validate_scalar_series,
     validate_shape_frames,
+    validate_timbre_anchor,
     validate_tract19_frames,
     validate_voqs_hy_delta_50hz,
     validate_voqs_m33_source14_50hz,
@@ -366,6 +367,7 @@ class M27Bridge:
             return_native_sr: bool = True,
             articulation_spans: Optional[List[Dict[str, Any]]] = None,
             step_hz: int = 200,
+            timbre_anchor: Optional[Dict[str, Any]] = None,
         ) -> Tuple[np.ndarray, Dict[str, Any]]:
             from chunked_synthesis import synthesize_tract2vox_chunked
 
@@ -380,6 +382,7 @@ class M27Bridge:
                 articulation_spans=articulation_spans,
                 step_hz=step_hz,
                 device=actual,
+                timbre_anchor=timbre_anchor,
             )
             return wav, stats
 
@@ -878,6 +881,9 @@ class M27Bridge:
             _, err = validate_voqs_hy_delta_50hz(payload["voqs_hy_delta_50hz"], expected_50_len)
             if err:
                 return err
+        timbre_anchor, err = validate_timbre_anchor(payload.get("timbre_anchor"))
+        if err:
+            return err
 
         extras = stage5_geometry_extras(payload)
         if extras and predicted_rows is None:
@@ -1011,6 +1017,7 @@ class M27Bridge:
                         return_native_sr=True,
                         articulation_spans=shifted_spans,
                         step_hz=step_hz,
+                        timbre_anchor=timbre_anchor,
                     )
                 else:
                     generated = np.asarray(models["gen"](inputs, e_spk)).reshape(-1)
@@ -1131,6 +1138,10 @@ class M27Bridge:
             if err:
                 yield err
                 return
+        timbre_anchor, err = validate_timbre_anchor(payload.get("timbre_anchor"))
+        if err:
+            yield err
+            return
         extras = stage5_geometry_extras(payload)
         if extras and predicted_rows is None:
             first = extras[0]
@@ -1216,8 +1227,10 @@ class M27Bridge:
         controls = np.concatenate((lead, rows_50, tail)).astype(np.float32)
 
         self.ensure_tt3_imports()
+        from audio_transitions import _high_pass
         from kf_ipa_synth.m27_contract import normalize_m27
-        from chunked_synthesis import iter_tract2vox_chunks_48k_stream
+        from scipy.signal import sosfilt
+        from chunked_synthesis import STREAM_OVERLAP_SAMPLES_48K, iter_tract2vox_chunks_48k_stream
         from dense_channel import MIN_NORMALIZE_PEAK, _soft_limit_audio
 
         audio_gain_mode = payload.get("audio_gain")
@@ -1268,6 +1281,7 @@ class M27Bridge:
             articulation_spans=art_spans,
             step_hz=step_hz,
             device=actual,
+            timbre_anchor=timbre_anchor,
         )
 
         # Build per-sample silence gate envelope from pressure_pa so silent pauses stay dead-quiet
@@ -1303,6 +1317,10 @@ class M27Bridge:
             control_rows[:, 18] /= 10.0
             meta_base["m27_control_50hz_pa"] = control_rows.tolist()
 
+        sos_hpf = _high_pass(SAMPLE_RATE_48K)
+        hpf_zi = np.zeros((sos_hpf.shape[0], 2), dtype=np.float64)
+        hpf_tail_zi: Optional[np.ndarray] = None
+        hpf_tail_start = -1
         stream_gain: Optional[float] = None
         for evt in stream_iter:
             if evt["type"] == "plan":
@@ -1322,7 +1340,41 @@ class M27Bridge:
                 n_valid = max(0, s_end - s_start)
                 if n_valid == 0:
                     continue
-                seg = seg[:n_valid] * gate[s_start:s_end]
+                seg_raw = seg[:n_valid]
+                overlap_eff = min(max(0, int(evt["overlap_left_samples"])), n_valid)
+                if overlap_eff > 0:
+                    ov_zi = hpf_tail_zi.copy() if (hpf_tail_zi is not None and hpf_tail_start == s_start) else hpf_zi.copy()
+                    seg_ov, _ = sosfilt(sos_hpf, seg_raw[:overlap_eff], zi=ov_zi)
+                else:
+                    seg_ov = None
+                core_raw = seg_raw[overlap_eff:]
+                core_n = len(core_raw)
+                core_start_abs = s_start + overlap_eff
+                if core_n >= STREAM_OVERLAP_SAMPLES_48K:
+                    split_at = core_n - STREAM_OVERLAP_SAMPLES_48K
+                    if split_at > 0:
+                        c_head, hpf_zi = sosfilt(sos_hpf, core_raw[:split_at], zi=hpf_zi)
+                    else:
+                        c_head = None
+                    hpf_tail_zi = hpf_zi.copy()
+                    hpf_tail_start = core_start_abs + split_at
+                    c_tail, hpf_zi = sosfilt(sos_hpf, core_raw[split_at:], zi=hpf_zi)
+                    seg_core = np.concatenate((c_head, c_tail)) if c_head is not None else c_tail
+                elif core_n > 0:
+                    hpf_tail_zi = None
+                    hpf_tail_start = -1
+                    seg_core, hpf_zi = sosfilt(sos_hpf, core_raw, zi=hpf_zi)
+                else:
+                    seg_core = None
+                if seg_ov is not None and seg_core is not None:
+                    seg = np.concatenate((seg_ov, seg_core))
+                elif seg_ov is not None:
+                    seg = seg_ov
+                elif seg_core is not None:
+                    seg = seg_core
+                else:
+                    continue
+                seg = seg * gate[s_start:s_end]
                 if audio_gain_mode != "original":
                     if stream_gain is None:
                         pk = float(np.max(np.abs(seg))) if seg.size else 0.0

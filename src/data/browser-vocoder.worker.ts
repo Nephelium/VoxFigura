@@ -26,6 +26,7 @@ import {
 import { VOCODER_CONTEXT_FRAMES, VOCODER_HOP_24K } from './browser-vocoder-chunks';
 import type { BrowserArticulationSpan } from './browser-ipa2tract';
 import type { SynthesisWorkerReply } from './browser-synthesis-worker';
+import { buildBrowserTimbreAnchorM33, type SynthesisTimbreAnchor } from './timbre-anchor';
 
 const SPEAKER_WIDTH = 512;
 const HOP_24K = VOCODER_HOP_24K;
@@ -51,6 +52,7 @@ export interface VocoderRequest {
   embedding: Float32Array;
   spans: readonly BrowserArticulationSpan[];
   stepHz: number;
+  timbreAnchor?: SynthesisTimbreAnchor;
 }
 
 export interface VocoderSliceRequest {
@@ -61,6 +63,7 @@ export interface VocoderSliceRequest {
   voiced: Float32Array | number[];
   embedding: Float32Array;
   profile?: 'parallel-chunk';
+  timbreAnchor?: SynthesisTimbreAnchor;
 }
 
 export type VocoderRenderRequest = VocoderRequest | VocoderSliceRequest | { prepare: true };
@@ -366,6 +369,59 @@ async function inferVocoderSlice(
   }
 }
 
+const ANCHOR_SILENCE_TRIM_PAD_FRAMES = 10;
+
+async function inferVocoderSliceWithAnchor(
+  resources: Awaited<ReturnType<typeof loadVocoderResources>>,
+  m33Rows: number[][],
+  f0In: Float32Array | number[],
+  voicedIn: Float32Array | number[],
+  embedding: Float32Array,
+  timbreAnchor?: SynthesisTimbreAnchor,
+): Promise<Float32Array<ArrayBuffer>> {
+  if (!timbreAnchor) {
+    return inferVocoderSlice(resources, m33Rows, f0In, voicedIn, embedding);
+  }
+  const count = m33Rows.length;
+  if (count === 0) return new Float32Array(0);
+  const f0 = f0In instanceof Float32Array ? f0In : Float32Array.from(f0In);
+  const voiced = voicedIn instanceof Float32Array ? voicedIn : Float32Array.from(voicedIn);
+
+  let firstActive = -1;
+  let lastActive = -1;
+  for (let i = 0; i < count; i++) {
+    const row = m33Rows[i];
+    if ((row[20] ?? 0) > 1.5 || voiced[i] > 0.05 || (row[30] ?? 0) > 0.05) {
+      if (firstActive < 0) firstActive = i;
+      lastActive = i;
+    }
+  }
+  if (firstActive < 0) return new Float32Array(count * HOP_24K);
+
+  const tA = Math.max(0, firstActive - ANCHOR_SILENCE_TRIM_PAD_FRAMES);
+  const tB = Math.min(count, lastActive + 1 + ANCHOR_SILENCE_TRIM_PAD_FRAMES);
+  const anchor = buildBrowserTimbreAnchorM33(timbreAnchor);
+  if (!anchor) return inferVocoderSlice(resources, m33Rows, f0, voiced, embedding);
+
+  const actLen = tB - tA;
+  const catM33 = anchor.m33Rows.concat(m33Rows.slice(tA, tB));
+  const catF0 = new Float32Array(anchor.lengthFrames + actLen);
+  catF0.set(anchor.f0Hz, 0);
+  catF0.set(f0.subarray(tA, tB), anchor.lengthFrames);
+  const catVoiced = new Float32Array(anchor.lengthFrames + actLen);
+  catVoiced.set(anchor.voiced, 0);
+  catVoiced.set(voiced.subarray(tA, tB), anchor.lengthFrames);
+
+  const renderedFull = await inferVocoderSlice(resources, catM33, catF0, catVoiced, embedding);
+  const actAudio = renderedFull.subarray(anchor.lengthFrames * HOP_24K);
+  if (tA === 0 && tB === count) {
+    return new Float32Array(actAudio);
+  }
+  const out = new Float32Array(count * HOP_24K);
+  out.set(actAudio, tA * HOP_24K);
+  return out;
+}
+
 function resolveM33Series(data: VocoderRequest): { m33Rows: number[][]; f0Hz: Float32Array; voiced: Float32Array } {
   if (
     data.m33Rows && data.m33Rows.length > 0
@@ -391,12 +447,13 @@ async function renderVocoder(data: VocoderRequest): Promise<Float32Array<ArrayBu
   for (const { start, end, leftSilent } of chunks) {
     const first = Math.max(0, start - VOCODER_CONTEXT_FRAMES);
     const last = Math.min(m33Rows.length, end + VOCODER_CONTEXT_FRAMES);
-    const rendered = await inferVocoderSlice(
+    const rendered = await inferVocoderSliceWithAnchor(
       resources,
       m33Rows.slice(first, last),
       f0Hz.subarray(first, last),
       voiced.subarray(first, last),
       data.embedding,
+      data.timbreAnchor,
     );
     const normalStart = (start - first) * HOP_24K;
     const coreLength = (end - start) * HOP_24K;
@@ -441,7 +498,9 @@ worker.onmessage = ({ data }: MessageEvent<(VocoderRenderRequest & { id: number 
         return;
       }
       const samples = 'operation' in data
-        ? await inferVocoderSlice(await loadVocoderResources(data.profile), data.m33Rows, data.f0Hz, data.voiced, data.embedding)
+        ? await inferVocoderSliceWithAnchor(
+          await loadVocoderResources(data.profile), data.m33Rows, data.f0Hz, data.voiced, data.embedding, data.timbreAnchor,
+        )
         : await renderVocoder(data);
       worker.postMessage({ id: data.id, result: samples } satisfies SynthesisWorkerReply<Float32Array>, [samples.buffer]);
     } catch (error) {

@@ -6276,10 +6276,10 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
         rejectFirstChunk = reject;
       });
       const baseTrackGain = (1 / Math.sqrt(voiceTrackCount)) * gain;
-      let streamedVoiceGain = baseTrackGain;
-      let streamedGainMeasured = !useAutoGain;
-      let cachedVoiceGain = baseTrackGain;
-      let cachedGainMeasured = !useAutoGain;
+      // Both cached windows and live streamed chunks arrive on the same `'original'` scale,
+      // so one unified gain keeps loudness seamless across cached and newly synthesized regions.
+      let trackVoiceGain = baseTrackGain;
+      let trackGainMeasured = !useAutoGain;
       let emittedToMix = 0;
 
       const synthPromise = synthesizeArrangement(
@@ -6297,28 +6297,15 @@ async function previewMix(seekSmp?: number, mode: 'all' | 'vocals' = 'all', rang
           maxWindowSeconds: 16,
           onChunkReady: (chunk) => {
             if (!isCurrent()) return;
-            let chunkGain: number;
-            if (chunk.fromCache) {
-              if (!cachedGainMeasured) {
-                const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
-                const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
-                if (measured !== undefined) {
-                  cachedVoiceGain = measured * baseTrackGain;
-                  cachedGainMeasured = true;
-                }
+            if (!trackGainMeasured) {
+              const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
+              const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
+              if (measured !== undefined) {
+                trackVoiceGain = measured * baseTrackGain;
+                trackGainMeasured = true;
               }
-              chunkGain = cachedVoiceGain;
-            } else {
-              if (!streamedGainMeasured) {
-                const channels = Array.from({ length: chunk.audio.numberOfChannels }, (_, ch) => chunk.audio.getChannelData(ch));
-                const measured = measureVoicePlaybackGain(channels, chunk.audio.sampleRate);
-                if (measured !== undefined) {
-                  streamedVoiceGain = measured * baseTrackGain;
-                  streamedGainMeasured = true;
-                }
-              }
-              chunkGain = streamedVoiceGain;
             }
+            const chunkGain = trackVoiceGain;
             const clipped = clipWindowBufferToPlaybackRange(
               chunk.audio,
               chunk.startSmp,

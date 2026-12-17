@@ -1,6 +1,7 @@
 import { MAX_SEQUENCE_SECONDS, SAMPLE_RATE_HZ, msToSamples, type Clip } from '@vocalcut/core';
 import { createStreamPlaybackChain, type SynthesizeRangeOptions, type WorkbenchStore } from '@/stores/workbench';
-import { synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
+import { applyPeakAudioGain, synthesisGainMode, voiceRenderMode } from '@/data/voice-renderer';
+import { buildClipTimbreAnchor, timbreAnchorCacheKey } from '@/data/timbre-anchor';
 import { localModelsRevision } from '@/data/local-models';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import type { ArrangerTimeRange } from './arranger-edit';
@@ -243,6 +244,7 @@ export function computeArrangementWindowKey(
     f0RefHz?: number;
     returnControlTrack?: boolean;
     localModelsRevision?: number;
+    timbreAnchorKey?: string;
   },
 ): string {
   const pad = SAMPLE_RATE_HZ;
@@ -298,6 +300,7 @@ export function computeArrangementWindowKey(
     ref: meta.f0RefHz ?? 0,
     ctrl: Boolean(meta.returnControlTrack),
     mrev: meta.localModelsRevision ?? 0,
+    ...(meta.timbreAnchorKey ? { anc: meta.timbreAnchorKey } : {}),
     vib: controls?.vibrato,
     pert: controls?.perturbation,
     syls,
@@ -436,9 +439,21 @@ export async function synthesizeArrangement(
 
   const canCacheWindows = !options.referenceTrack;
   const voiceInfo = clip.voice_id ? store.project.value.voices[clip.voice_id] : undefined;
+  const effectiveMode = options.mode ?? voiceRenderMode.value;
+  const effectiveGain = options.audioGain ?? synthesisGainMode.value;
+  const needsSongAnchor = effectiveMode === 'neural'
+    && (clip.end_smp - clip.start_smp > 10 * SAMPLE_RATE_HZ || windows.length > 1);
+  const timbreAnchor = needsSongAnchor
+    ? (options.timbreAnchor ?? buildClipTimbreAnchor(clip, voiceInfo?.f0_ref_hz, options.referenceTrack))
+    : options.timbreAnchor;
+  const timbreAnchorKey = timbreAnchorCacheKey(timbreAnchor);
+  // Always render and cache individual windows at `'original'` gain so adjacent windows and
+  // live streamed chunks share one uniform amplitude scale (no per-window loudness jump or
+  // soft-limiter distortion), then apply peak normalization once across the full stitched song.
+  const windowGain = 'original' as const;
   const keyMeta = {
-    mode: options.mode ?? voiceRenderMode.value,
-    audioGain: options.audioGain ?? synthesisGainMode.value,
+    mode: effectiveMode,
+    audioGain: windowGain,
     speaker: options.speaker ?? voiceInfo?.speaker,
     speakerProfile: options.speakerProfile,
     ipaPoseSource: options.ipaPoseSource,
@@ -446,6 +461,7 @@ export async function synthesizeArrangement(
     f0RefHz: voiceInfo?.f0_ref_hz,
     returnControlTrack: options.returnControlTrack,
     localModelsRevision: localModelsRevision.value,
+    timbreAnchorKey,
   };
   const keys = canCacheWindows
     ? windows.map((w) => computeArrangementWindowKey(clip, w, keyMeta))
@@ -458,6 +474,7 @@ export async function synthesizeArrangement(
   const frames: AnnotationTractFrame[] = [];
   const rows: number[][] = [];
   let combined: AudioBuffer | undefined;
+  let combinedAliasesCache = false;
   let previousEndSmp = fromSmp;
   // Use direct sub-chunk streaming on cold/mostly-uncached single-track runs, while reusing
   // per-window cache when almost all windows are already warm (e.g. after editing 1-2 notes).
@@ -506,6 +523,8 @@ export async function synthesizeArrangement(
       const onChunkReady = callbacks?.onChunkReady;
       audio = await store.synthesizeRange({
         ...options,
+        audioGain: windowGain,
+        timbreAnchor,
         startSmp: window.startSmp,
         endSmp: window.endSmp,
         streamPlay: streamChain ? options.streamPlay : undefined,
@@ -590,6 +609,7 @@ export async function synthesizeArrangement(
 
     if (windows.length === 1) {
       combined = audio;
+      combinedAliasesCache = Boolean(cached || canCacheWindows);
       if (winFrames) frames.push(...winFrames);
       if (winRows) rows.push(...winRows);
     } else {
@@ -621,6 +641,20 @@ export async function synthesizeArrangement(
     previousEndSmp = window.endSmp;
   }
   if (!combined) return;
+  if (effectiveGain === 'peak') {
+    if (combinedAliasesCache) {
+      const cloned = new AudioBuffer({
+        numberOfChannels: combined.numberOfChannels,
+        sampleRate: combined.sampleRate,
+        length: combined.length,
+      });
+      for (let channel = 0; channel < combined.numberOfChannels; channel++) {
+        cloned.copyToChannel(combined.getChannelData(channel), channel);
+      }
+      combined = cloned;
+    }
+    applyPeakAudioGain(combined);
+  }
   if (streamChain) store.markStreamPlayed(combined, streamChain);
   return {
     audio: combined,

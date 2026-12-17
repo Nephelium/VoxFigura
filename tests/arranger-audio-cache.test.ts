@@ -457,4 +457,183 @@ describe('arranger long-song synthesis optimization & range windowing', () => {
     expect(kWithCtrl).not.toBe(kBase);
     expect(kWithNewRev).not.toBe(kBase);
   });
+
+  it('preserves relative loudness across quiet and loud windows under peak gain without mutating cached window buffers', async () => {
+    const clip = makeLongClip();
+    const receivedGains: Array<string | undefined> = [];
+    const { store, synthMock } = createFakeStore((opts) => {
+      const typed = opts as { startSmp?: number; endSmp?: number; audioGain?: string };
+      receivedGains.push(typed.audioGain);
+      const start = typed.startSmp ?? 0;
+      const end = typed.endSmp ?? 0;
+      const buf = new MockAudioBuffer({
+        numberOfChannels: 1,
+        sampleRate: SAMPLE_RATE_HZ,
+        length: end - start,
+      });
+      // Window 0 (starting at 0) is quiet (0.08); Window 1 (starting later) is 5x louder (0.40)
+      const amp = start === 0 ? 0.08 : 0.40;
+      buf.getChannelData(0).fill(amp);
+      return buf as unknown as AudioBuffer;
+    });
+
+    const resFull = await synthesizeArrangement(
+      store,
+      clip,
+      {
+        mode: 'neural',
+        audioGain: 'peak',
+        startSmp: 0,
+        endSmp: 14 * SAMPLE_RATE_HZ,
+        returnControlTrack: false,
+      },
+      () => true,
+      { firstWindowSeconds: 4, maxWindowSeconds: 12 },
+    );
+    expect(synthMock).toHaveBeenCalledTimes(2);
+    // Every individual window must be synthesized and cached at 'original' gain scale
+    expect(receivedGains).toEqual(['original', 'original']);
+
+    const fullData = resFull!.audio.getChannelData(0);
+    const verseSample = Math.abs(fullData[2 * SAMPLE_RATE_HZ]);
+    const chorusSample = Math.abs(fullData[10 * SAMPLE_RATE_HZ]);
+    // Global peak normalized to 0.80 (applyPeakAudioGain target), preserving the exact 5:1 chorus-to-verse ratio
+    expect(chorusSample).toBeCloseTo(0.80, 2);
+    expect(chorusSample / verseSample).toBeCloseTo(5.0, 2);
+
+    // Synthesizing window 0 alone normalizes a clone (not the cached buffer!) to 0.80
+    const callsBeforeSingle = synthMock.mock.calls.length;
+    const resSingle = await synthesizeArrangement(
+      store,
+      clip,
+      {
+        mode: 'neural',
+        audioGain: 'peak',
+        startSmp: 0,
+        endSmp: 4 * SAMPLE_RATE_HZ,
+        returnControlTrack: false,
+      },
+      () => true,
+      { firstWindowSeconds: 4, maxWindowSeconds: 12 },
+    );
+    expect(resSingle!.audio.getChannelData(0)[2 * SAMPLE_RATE_HZ]).toBeCloseTo(0.80, 2);
+    // Note: [0, 4s) has different endSmp than window 0 [0, 4.08s), so replay the exact [0, 14s) to verify cached buffers stayed unmutated
+    const callsBeforeReplay = synthMock.mock.calls.length;
+    expect(callsBeforeReplay).toBeGreaterThanOrEqual(callsBeforeSingle);
+    const resReplay = await synthesizeArrangement(
+      store,
+      clip,
+      {
+        mode: 'neural',
+        audioGain: 'peak',
+        startSmp: 0,
+        endSmp: 14 * SAMPLE_RATE_HZ,
+        returnControlTrack: false,
+      },
+      () => true,
+      { firstWindowSeconds: 4, maxWindowSeconds: 12 },
+    );
+    expect(synthMock.mock.calls.length).toBe(callsBeforeReplay);
+    const replayData = resReplay!.audio.getChannelData(0);
+    expect(Math.abs(replayData[10 * SAMPLE_RATE_HZ]) / Math.abs(replayData[2 * SAMPLE_RATE_HZ])).toBeCloseTo(5.0, 2);
+  });
+
+  it('attaches a deterministic song-wide timbreAnchor for long neural clips and omits it for short single-window clips', async () => {
+    const longClip = makeLongClip();
+    const receivedAnchors: unknown[] = [];
+    const { store, synthMock } = createFakeStore((opts) => {
+      const typed = opts as { startSmp?: number; endSmp?: number; timbreAnchor?: unknown };
+      receivedAnchors.push(typed.timbreAnchor);
+      const start = typed.startSmp ?? 0;
+      const end = typed.endSmp ?? 0;
+      const buf = new MockAudioBuffer({
+        numberOfChannels: 1,
+        sampleRate: SAMPLE_RATE_HZ,
+        length: end - start,
+      });
+      buf.getChannelData(0).fill(0.2);
+      return buf as unknown as AudioBuffer;
+    });
+
+    await synthesizeArrangement(
+      store,
+      longClip,
+      {
+        mode: 'neural',
+        audioGain: 'original',
+        startSmp: 0,
+        endSmp: 14 * SAMPLE_RATE_HZ,
+        returnControlTrack: false,
+      },
+      () => true,
+      { firstWindowSeconds: 4, maxWindowSeconds: 12 },
+    );
+    expect(receivedAnchors).toHaveLength(2);
+    expect(receivedAnchors[0]).toBeDefined();
+    expect(receivedAnchors[0]).toEqual(receivedAnchors[1]);
+    const anchor = receivedAnchors[0] as {
+      version: number;
+      f0_quantiles_hz: number[];
+      pressure_quantiles_pa: number[];
+      frames_per_step: number;
+      silence_frames: number;
+    };
+    expect(anchor.version).toBe(1);
+    expect(anchor.f0_quantiles_hz).toHaveLength(6);
+    expect(anchor.pressure_quantiles_pa).toHaveLength(6);
+    for (const hz of anchor.f0_quantiles_hz) {
+      expect(hz).toBeGreaterThanOrEqual(85);
+      expect(hz).toBeLessThanOrEqual(580);
+    }
+    for (const pa of anchor.pressure_quantiles_pa) {
+      expect(pa).toBeGreaterThanOrEqual(120);
+      expect(pa).toBeLessThanOrEqual(1550);
+    }
+
+    // Editing one syllable's IPA in window 1 must not invalidate window 0's cache
+    const callsBeforeEdit = synthMock.mock.calls.length;
+    const editedId = longClip.syllable_order.find((id) => longClip.syllables[id].start_smp >= 8 * SAMPLE_RATE_HZ)!;
+    longClip.syllables[editedId].segments[0].ipa = 'o';
+    await synthesizeArrangement(
+      store,
+      longClip,
+      {
+        mode: 'neural',
+        audioGain: 'original',
+        startSmp: 0,
+        endSmp: 14 * SAMPLE_RATE_HZ,
+        returnControlTrack: false,
+      },
+      () => true,
+      { firstWindowSeconds: 4, maxWindowSeconds: 12 },
+    );
+    expect(synthMock.mock.calls.length).toBe(callsBeforeEdit + 1);
+
+    // Short clip (<= 10 s, single window) omits timbreAnchor so single-sentence synthesis stays untouched
+    const shortSyl = makeSyllable('short_0', 0, 2.0, 'a', 0);
+    const shortClip: Clip = {
+      id: 'clip_short_test',
+      kind: 'phrase',
+      voice_id: 'voice_1',
+      start_smp: 0,
+      end_smp: 2 * SAMPLE_RATE_HZ,
+      syllable_order: [shortSyl.id],
+      syllables: { [shortSyl.id]: shortSyl },
+    };
+    receivedAnchors.length = 0;
+    await synthesizeArrangement(
+      store,
+      shortClip,
+      {
+        mode: 'neural',
+        audioGain: 'original',
+        startSmp: 0,
+        endSmp: 2 * SAMPLE_RATE_HZ,
+        returnControlTrack: false,
+      },
+      () => true,
+      { firstWindowSeconds: 4, maxWindowSeconds: 12 },
+    );
+    expect(receivedAnchors).toEqual([undefined]);
+  });
 });

@@ -1,9 +1,10 @@
 import { assertValidF0Hz, checkRange, SAMPLE_RATE_HZ, TRACT_PARAM_LIMITS } from '@vocalcut/core';
 import { prepareBrowserVocoder, renderBrowserVocoder, streamBrowserVocoder } from './browser-vocoder';
 import {
-  createBrowserVocoderStreamAudio, pressureGate, resampleVocoderSample, VOCODER_HOP_48K,
+  createBrowserVocoderStreamAudio, HIGH_PASS_48K, pressureGate, resampleVocoderSample, VOCODER_HOP_48K,
   type BrowserSynthesisChunk,
 } from './browser-vocoder-audio';
+import { validateTimbreAnchor } from './timbre-anchor';
 import { browserModelBytes, browserModelCatalog } from './browser-models';
 import { trackForegroundModelAction } from './browser-model-activity';
 import { M27_LIMITS, M27_TRACT_INDICES, TRACT_NAMES } from './browser-m27';
@@ -15,7 +16,6 @@ import { applyPeakAudioGain } from './voice-renderer';
 const SPEAKER_WIDTH = 512;
 const CONTROL_TOLERANCE = 1e-6;
 const EDGE_FRAMES = 4;
-const HIGH_PASS_48K = [0.9975963318521173, -1.9951926637042345, 0.9975963318521173, -1.9951868860753246, 0.9951984413331454];
 
 export type { BrowserSynthesisChunk } from './browser-vocoder-audio';
 
@@ -443,6 +443,7 @@ export async function synthesizeBrowserDense(
   signal?.throwIfAborted();
   const started = performance.now();
   const controls = inputRows(payload);
+  const timbreAnchor = validateTimbreAnchor(payload.timbre_anchor);
   const ignoredGeometryFields = nonDefaultGeometry(payload);
   if (ignoredGeometryFields.length && payload.predict_articulation !== true) {
     throw new Error('Tract2Vox-Lite 直接控制轨无法应用 ' + ignoredGeometryFields.join('、') + '。');
@@ -478,12 +479,13 @@ export async function synthesizeBrowserDense(
       embedding,
       spans,
       stepHz,
+      timbreAnchor,
     }, EDGE_FRAMES, (slice) => {
       onStreamChunk(assemble(slice));
     }, signal);
     chunkStats = { total_chunks: counts.chunks, cache_hits: 0, parallel_workers: counts.parallelWorkers, wall_ms: performance.now() - streamStarted };
   } else {
-    const raw = await renderBrowserVocoder(padded, embedding, spans, stepHz, signal, paddedM33);
+    const raw = await renderBrowserVocoder(padded, embedding, spans, stepHz, signal, paddedM33, timbreAnchor);
     signal?.throwIfAborted();
     buffer.copyToChannel(resultSamples(raw, controls), 0);
   }

@@ -582,6 +582,23 @@ def _hash_ipa_m33_chunk(
     return h.hexdigest()
 
 
+def _hash_anchor_prefix(anchor_prefix: Tuple[np.ndarray, np.ndarray, np.ndarray]) -> str:
+    h = hashlib.blake2b(digest_size=8)
+    for arr in anchor_prefix:
+        h.update(np.ascontiguousarray(arr, dtype=np.float32).tobytes())
+    return h.hexdigest()
+
+
+def _hash_timbre_anchor(timbre_anchor: Dict[str, Any]) -> str:
+    h = hashlib.blake2b(digest_size=8)
+    f0s = ",".join(f"{float(v):.2f}" for v in timbre_anchor.get("f0_quantiles_hz", ()))
+    prs = ",".join(f"{float(v):.2f}" for v in timbre_anchor.get("pressure_quantiles_pa", ()))
+    fps = int(timbre_anchor.get("frames_per_step", 25))
+    sil = int(timbre_anchor.get("silence_frames", 25))
+    h.update(f"v1|{f0s}|{prs}|{fps}|{sil}".encode("ascii"))
+    return h.hexdigest()
+
+
 def predict_ipa2tract_m33_chunked(
     cond_104: np.ndarray,
     x_base_33: np.ndarray,
@@ -590,6 +607,7 @@ def predict_ipa2tract_m33_chunked(
     articulation_spans: Optional[Sequence[Dict[str, Any]]] = None,
     step_hz: int = 200,
     max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
+    anchor_prefix: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
 ) -> np.ndarray:
     """Run `IPA2Tract-M33` with <=10s chunking, 0.5s overlap context, and per-chunk hash cache."""
     from m33_onnx_runtime import run_ipa2tract_m33_session
@@ -604,12 +622,34 @@ def predict_ipa2tract_m33_chunked(
     sess, _ = LOCAL_MODEL_MANAGER.require_session("IPA2Tract-Lite", device="cpu")
     model_ver = LOCAL_MODEL_MANAGER.model_version_key("IPA2Tract-Lite")
 
+    anc_c: Optional[np.ndarray] = None
+    anc_b: Optional[np.ndarray] = None
+    anc_p: Optional[np.ndarray] = None
+    anc_len = 0
+    if anchor_prefix is not None and bsz == 1:
+        anc_c = np.ascontiguousarray(anchor_prefix[0], dtype=np.float32)
+        anc_b = np.ascontiguousarray(anchor_prefix[1], dtype=np.float32)
+        anc_p = np.ascontiguousarray(anchor_prefix[2], dtype=np.float32)
+        if anc_c.ndim == 2:
+            anc_c, anc_b, anc_p = anc_c[None, :, :], anc_b[None, :, :], anc_p[None, :, :]
+        anc_len = int(anc_c.shape[1])
+        if anc_len > 0:
+            model_ver = f"{model_ver}|anc={_hash_anchor_prefix((anc_c, anc_b, anc_p))}"
+
+    def _run_with_optional_anchor(c_in: np.ndarray, b_in: np.ndarray, p_in: np.ndarray) -> np.ndarray:
+        if anc_len > 0 and anc_c is not None and anc_b is not None and anc_p is not None:
+            c_cat = np.ascontiguousarray(np.concatenate((anc_c, c_in), axis=1), dtype=np.float32)
+            b_cat = np.ascontiguousarray(np.concatenate((anc_b, b_in), axis=1), dtype=np.float32)
+            p_cat = np.ascontiguousarray(np.concatenate((anc_p, p_in), axis=1), dtype=np.float32)
+            return np.ascontiguousarray(run_ipa2tract_m33_session(sess, c_cat, b_cat, p_cat)[:, anc_len:, :], dtype=np.float32)
+        return run_ipa2tract_m33_session(sess, c_in, b_in, p_in)
+
     if bsz > 1 or n_frames <= DEFAULT_MIN_CHUNK_FRAMES:
         key = _hash_ipa_m33_chunk(model_ver, 0, 0, c, b, p)
         cached = _IPA_CACHE.get(key)
         if cached is not None and cached.shape == (bsz, n_frames, 33):
             return cached[0].copy() if squeeze else cached.copy()
-        out = run_ipa2tract_m33_session(sess, c, b, p)
+        out = _run_with_optional_anchor(c, b, p)
         _IPA_CACHE.put(key, out)
         return out[0] if squeeze else out
 
@@ -628,7 +668,7 @@ def predict_ipa2tract_m33_chunked(
         cached = _IPA_CACHE.get(key)
         if cached is not None and cached.shape == (1, n_frames, 33):
             return cached[0].copy() if squeeze else cached.copy()
-        out = run_ipa2tract_m33_session(sess, c, b, p)
+        out = _run_with_optional_anchor(c, b, p)
         _IPA_CACHE.put(key, out)
         return out[0] if squeeze else out
 
@@ -645,7 +685,7 @@ def predict_ipa2tract_m33_chunked(
         key = _hash_ipa_m33_chunk(model_ver, pad_l, pad_r, c_sl, b_sl, p_sl)
         pred = _IPA_CACHE.get(key)
         if pred is None or pred.shape != (1, sl_b - sl_a, 33):
-            pred = run_ipa2tract_m33_session(sess, c_sl, b_sl, p_sl)
+            pred = _run_with_optional_anchor(c_sl, b_sl, p_sl)
             _IPA_CACHE.put(key, pred)
         chunk_outputs.append((ch, pred, pad_l, pad_r))
 
@@ -838,6 +878,59 @@ def _prepare_m33_vocoder_inputs(
     return normalize_m33(m33_phys), f0_hz, voiced
 
 
+_ANCHOR_SILENCE_TRIM_PAD_FRAMES = 10  # 200 ms safety margin around active audio when trimming dead silence
+_M33_NORM_PR_SIL_THRESH = np.float32(2.0 * 1.5 / 1600.0 - 1.0)  # PR <= 1.5 Pa in [-1, 1]
+_M33_NORM_ASPG_SIL_THRESH = np.float32(2.0 * 0.05 - 1.0)       # ASP_G <= 0.05 in [-1, 1]
+
+
+def _run_m33_vocoder_slice_with_anchor(
+    sess_obj: Any,
+    nsf_params: Dict[str, Any],
+    m33_sl: np.ndarray,
+    f0_sl: np.ndarray,
+    v_sl: np.ndarray,
+    spk_sl: np.ndarray,
+    *,
+    seed: int,
+    anchor_pack: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
+) -> np.ndarray:
+    """Run M33 24 kHz vocoder on a chunk, optionally trimming dead silence and prepending a song-wide anchor."""
+    from m33_onnx_runtime import synthesize_tract2vox_m33_24k_session
+
+    if anchor_pack is None:
+        return synthesize_tract2vox_m33_24k_session(
+            sess_obj, nsf_params, m33_sl, f0_sl, v_sl, spk_sl, seed=seed
+        )
+    n_sl = int(m33_sl.shape[0])
+    if n_sl == 0:
+        return np.zeros(0, dtype=np.float32)
+    active = (
+        (m33_sl[:, 20] > _M33_NORM_PR_SIL_THRESH)
+        | (v_sl > np.float32(0.05))
+        | (m33_sl[:, 30] > _M33_NORM_ASPG_SIL_THRESH)
+    )
+    if not bool(np.any(active)):
+        return np.zeros(n_sl * HOP_24K, dtype=np.float32)
+    idx_act = np.flatnonzero(active)
+    t_a = max(0, int(idx_act[0]) - _ANCHOR_SILENCE_TRIM_PAD_FRAMES)
+    t_b = min(n_sl, int(idx_act[-1]) + 1 + _ANCHOR_SILENCE_TRIM_PAD_FRAMES)
+
+    anc_m33_n, anc_f0, anc_v = anchor_pack
+    anc_len = int(anc_m33_n.shape[0])
+    m_in = np.ascontiguousarray(np.concatenate((anc_m33_n, m33_sl[t_a:t_b]), axis=0), dtype=np.float32)
+    f0_in = np.ascontiguousarray(np.concatenate((anc_f0, f0_sl[t_a:t_b]), axis=0), dtype=np.float32)
+    v_in = np.ascontiguousarray(np.concatenate((anc_v, v_sl[t_a:t_b]), axis=0), dtype=np.float32)
+    wav_full = synthesize_tract2vox_m33_24k_session(
+        sess_obj, nsf_params, m_in, f0_in, v_in, spk_sl, seed=seed
+    )
+    wav_act = np.ascontiguousarray(wav_full[anc_len * HOP_24K :], dtype=np.float32)
+    if t_a == 0 and t_b == n_sl:
+        return wav_act
+    out = np.zeros(n_sl * HOP_24K, dtype=np.float32)
+    out[t_a * HOP_24K : t_b * HOP_24K] = wav_act
+    return out
+
+
 def synthesize_tract2vox_chunked(
     m27_norm: np.ndarray,
     spk_emb_or_seq: np.ndarray,
@@ -853,13 +946,14 @@ def synthesize_tract2vox_chunked(
     seed: int = 20261122,
     max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
     allow_parallel: bool = True,
+    timbre_anchor: Optional[Dict[str, Any]] = None,
 ) -> Tuple[np.ndarray, str, Dict[str, Any]]:
     """Synthesize audio (24 kHz for M33 or 16 kHz for legacy M27) with <=10s smart chunking, caching & parallelism."""
     from m33_onnx_runtime import (
+        build_timbre_anchor_m33_50hz,
         find_vocoder_nsf_sidecar,
         get_nsf_params,
         is_tract2vox_m33_session,
-        synthesize_tract2vox_m33_24k_session,
     )
 
     t0 = time.perf_counter()
@@ -894,12 +988,16 @@ def synthesize_tract2vox_chunked(
     hop_samples = HOP_24K if use_m33 else HOP_16K
     native_sr = SAMPLE_RATE_24K if use_m33 else SAMPLE_RATE_16K
 
+    anchor_pack: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
     if use_m33:
         nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
         if nsf_path is None:
             raise FileNotFoundError("Tract2Vox-M33-24k 缺少配套的 tract2vox_m33_24k_nsf_params.json 配置文件")
         nsf_params = get_nsf_params(nsf_path)
         model_ver = f"{model_ver}|nsf={nsf_path.stat().st_mtime_ns}"
+        if timbre_anchor is not None:
+            anchor_pack = build_timbre_anchor_m33_50hz(timbre_anchor)
+            model_ver = f"{model_ver}|ta={_hash_timbre_anchor(timbre_anchor)}"
         m33_n_all, f0_all, v_all = _prepare_m33_vocoder_inputs(m27, m27_phys_dpa, m33_norm_full, f0_hz_full, voiced_full)
 
     results: List[Optional[Tuple[ChunkSpec, np.ndarray, int, int]]] = [None] * len(chunks)
@@ -929,8 +1027,9 @@ def synthesize_tract2vox_chunked(
         s_sl = np.ascontiguousarray(spk_seq[:, sl_a:sl_b, :], dtype=np.float32)
         if use_m33:
             assert nsf_params is not None and m33_n_all is not None and f0_all is not None and v_all is not None
-            return synthesize_tract2vox_m33_24k_session(
-                sess_obj, nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl, seed=seed
+            return _run_m33_vocoder_slice_with_anchor(
+                sess_obj, nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl,
+                seed=seed, anchor_pack=anchor_pack,
             )
         m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)
         return _run_vocoder_slice(sess_obj, m_sl, s_sl, seed=seed)
@@ -1010,13 +1109,14 @@ def iter_tract2vox_chunks_48k_stream(
     seed: int = 20261122,
     first_chunk_max_frames: int = DEFAULT_FIRST_STREAM_FRAMES,
     max_frames: int = DEFAULT_MAX_CHUNK_FRAMES,
+    timbre_anchor: Optional[Dict[str, Any]] = None,
 ) -> Iterator[Dict[str, Any]]:
     """Stream 48 kHz chunks in playback order (2x from native 24 kHz for M33 or 3x from 16 kHz for legacy M27)."""
     from m33_onnx_runtime import (
+        build_timbre_anchor_m33_50hz,
         find_vocoder_nsf_sidecar,
         get_nsf_params,
         is_tract2vox_m33_session,
-        synthesize_tract2vox_m33_24k_session,
     )
 
     m27 = np.asarray(m27_norm, dtype=np.float32)
@@ -1045,12 +1145,16 @@ def iter_tract2vox_chunks_48k_stream(
     hop_samples = HOP_24K if use_m33 else HOP_16K
     upsample_factor = 2 if use_m33 else 3
 
+    anchor_pack: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None
     if use_m33:
         nsf_path = find_vocoder_nsf_sidecar(LOCAL_MODEL_MANAGER.active_path("Tract2Vox-Lite"))
         if nsf_path is None:
             raise FileNotFoundError("Tract2Vox-M33-24k 缺少配套的 tract2vox_m33_24k_nsf_params.json 配置文件")
         nsf_params = get_nsf_params(nsf_path)
         model_ver = f"{model_ver}|nsf={nsf_path.stat().st_mtime_ns}"
+        if timbre_anchor is not None:
+            anchor_pack = build_timbre_anchor_m33_50hz(timbre_anchor)
+            model_ver = f"{model_ver}|ta={_hash_timbre_anchor(timbre_anchor)}"
         full_phys_dpa = None
         if m33_norm_full is None:
             lead = np.repeat(core_phys[:1], lead_frames, axis=0)
@@ -1087,8 +1191,9 @@ def iter_tract2vox_chunks_48k_stream(
         with _get_session_lock(sess_obj):
             if use_m33:
                 assert nsf_params is not None and m33_n_all is not None and f0_all is not None and v_all is not None
-                wav_nat = synthesize_tract2vox_m33_24k_session(
-                    sess_obj, nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl, seed=seed
+                wav_nat = _run_m33_vocoder_slice_with_anchor(
+                    sess_obj, nsf_params, m33_n_all[sl_a:sl_b], f0_all[sl_a:sl_b], v_all[sl_a:sl_b], s_sl,
+                    seed=seed, anchor_pack=anchor_pack,
                 )
             else:
                 m_sl = np.ascontiguousarray(m27[:, sl_a:sl_b, :], dtype=np.float32)

@@ -4,6 +4,7 @@ import { browserSynthesisThreads } from './browser-synthesis-threads';
 import { planBrowserVocoderStream, VOCODER_CONTEXT_FRAMES, VOCODER_HOP_24K, type BrowserVocoderChunk } from './browser-vocoder-chunks';
 import type { VocoderRenderRequest, VocoderRequest } from './browser-vocoder.worker';
 import { m27PaToM33Phys } from './browser-m33';
+import type { SynthesisTimbreAnchor } from './timbre-anchor';
 
 const createRenderer = () => synthesisWorkerCall<VocoderRenderRequest, Float32Array<ArrayBuffer> | void>(
   () => new VocoderWorker(), 'Tract2Vox-Lite', undefined, true,
@@ -48,6 +49,7 @@ export async function renderBrowserVocoder(
   stepHz: number,
   signal?: AbortSignal,
   m33?: { m33Rows: number[][]; f0Hz: Float32Array | number[]; voiced: Float32Array | number[] },
+  timbreAnchor?: SynthesisTimbreAnchor,
 ): Promise<Float32Array> {
   const maxWorkers = Math.min(browserSynthesisThreads().parallelWorkers, parallel.length);
   const totalFrames = m33?.m33Rows?.length ?? rows.length;
@@ -80,6 +82,7 @@ export async function renderBrowserVocoder(
           voiced: resolved.voiced.slice(first, last),
           embedding,
           profile: 'parallel-chunk',
+          timbreAnchor,
         }, requestSignal);
         if (!raw24k) throw new Error('声码器未返回音频');
         return raw24k;
@@ -136,6 +139,7 @@ export async function renderBrowserVocoder(
     embedding,
     spans,
     stepHz,
+    timbreAnchor,
   }, signal);
   if (!samples) throw new Error('声码器未返回音频');
   return samples;
@@ -147,7 +151,7 @@ export interface BrowserVocoderSlice extends BrowserVocoderChunk {
 }
 
 export async function streamBrowserVocoder(
-  { rows, m33Rows, f0Hz, voiced, embedding, spans, stepHz }: VocoderRequest,
+  { rows, m33Rows, f0Hz, voiced, embedding, spans, stepHz, timbreAnchor }: VocoderRequest,
   edgeFrames: number,
   onChunk: (slice: BrowserVocoderSlice) => void,
   signal?: AbortSignal,
@@ -183,6 +187,7 @@ export async function streamBrowserVocoder(
       voiced: resolved.voiced.slice(first, last),
       embedding,
       profile: useParallel ? 'parallel-chunk' : undefined,
+      timbreAnchor,
     }, requestSignal);
     if (!raw24k) throw new Error('Tract2Vox-Lite 未返回流式音频。');
     return { ...chunk, contextLeftFrames: start - first, raw24k };

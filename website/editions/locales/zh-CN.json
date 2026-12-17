@@ -1,6 +1,6 @@
 {
   "meta.title": "VoxFigura · 声音的形状 — Core 2.2 M33 声腔谱一体化工作台",
-  "meta.description": "VoxFigura v1.1.2 Core 2.2 M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。",
+  "meta.description": "VoxFigura v1.1.3 Core 2.2 M33：声音的形状。物理声道驱动的实验语音学、国际音标实录、真实语音声道重建、发声调音与声乐编曲工作台。",
   "skip.main": "跳到正文",
   "nav.aria": "主导航",
   "nav.brandAria": "VoxFigura 首页",
@@ -439,7 +439,7 @@
   "ch08.web.desc": "直连国内节点，无需密钥即可使用多格式文献「发音探索」（PDF / Word / Excel / 维基）、24 kHz M33 WASM/ONNX 客户端合成与多平台自定义署名发音卡导出。",
   "ch08.web.cta": "打开在线工作台 ↗",
   "ch08.win.badge": "WINDOWS X64 · TAURI 2 单文件 EXE",
-  "ch08.win.title": "Windows 本地桌面版 v1.1.2",
+  "ch08.win.title": "Windows 本地桌面版 v1.1.3",
   "ch08.win.desc": "内置 Core 2.2 M33 全 9 槽纯 CPU ONNX、原生 VTL 2.4 C++ 引擎池、按需离线 SenseVoice-Small 与本地 FFmpeg 1080p 成片导出。",
   "ch08.win.cta": "下载单文件桌面版 ↓",
   "ch08.win.releases": "Releases ↗",

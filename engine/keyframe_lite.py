@@ -42,6 +42,7 @@ from validation import (
     validate_positive_series,
     validate_scalar_range,
     validate_scalar_series,
+    validate_timbre_anchor,
     validate_tract19_frames,
     validate_voqs_hy_delta_50hz,
     validate_voqs_m33_source14_50hz,
@@ -362,6 +363,57 @@ def default_poses(payload: Dict[str, Any]) -> Dict[str, Any]:
         return {"ok": True, "poses": bank.lookup_tract19(phones)}
 
 
+def _build_ipa2tract_anchor_prefix(
+    timbre_anchor: Dict[str, Any],
+    ipa_cond_dim: int,
+    feat_fn: Any,
+) -> Tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Build `(cond_anc, x_base_anc, pin_anc)` @ 50 Hz so every IPA2Tract-Lite chunk shares song-wide stats."""
+    from m33_onnx_runtime import TIMBRE_ANCHOR_VOWELS, build_timbre_anchor_m33_50hz
+
+    anc_m33_n, anc_f0, anc_v = build_timbre_anchor_m33_50hz(timbre_anchor)
+    n_anc = int(anc_m33_n.shape[0])
+    n_steps = len(timbre_anchor["f0_quantiles_hz"])
+    fps = int(timbre_anchor.get("frames_per_step", 25))
+    sil_n = int(timbre_anchor.get("silence_frames", 25))
+
+    pf32 = np.zeros((n_anc, 32), dtype=np.float32)
+    pos4 = np.zeros((n_anc, 4), dtype=np.float32)
+    phase4 = np.zeros((n_anc, 4), dtype=np.float32)
+    cursor = 0
+    log_dur_v = float(np.clip(np.log((fps * 20.0) / 80.0), -2.0, 2.0))
+    for i in range(n_steps):
+        sym = TIMBRE_ANCHOR_VOWELS[i % len(TIMBRE_ANCHOR_VOWELS)]
+        feat, _ = feat_fn(sym)
+        feat_len = min(32, len(feat))
+        pf32[cursor : cursor + fps, :feat_len] = feat[:feat_len]
+        pos4[cursor : cursor + fps, 0] = np.linspace(0.0, 1.0, fps, dtype=np.float32) if fps > 1 else 0.5
+        pos4[cursor : cursor + fps, 1] = log_dur_v
+        pos4[cursor, 2] = 1.0
+        pos4[cursor + fps - 1, 3] = 1.0
+        cursor += fps
+    if sil_n > 0:
+        log_dur_s = float(np.clip(np.log((sil_n * 20.0) / 80.0), -2.0, 2.0))
+        pos4[cursor:, 0] = np.linspace(0.0, 1.0, sil_n, dtype=np.float32) if sil_n > 1 else 0.5
+        pos4[cursor:, 1] = log_dur_s
+        pos4[cursor, 2] = 1.0
+        pos4[-1, 3] = 1.0
+
+    phase4[:, 3] = anc_v
+    f0_n = np.where(
+        anc_v > 0.5,
+        np.clip(np.log2(np.maximum(20.0, anc_f0) / 150.0) / 2.0, -2.0, 2.0),
+        0.0,
+    ).astype(np.float32)
+    f0v = np.stack([f0_n, anc_v], axis=-1)
+    pin = np.zeros((n_anc, 33), dtype=np.float32)
+    if ipa_cond_dim == 108:
+        cond = np.concatenate([pf32, pos4, phase4, f0v, anc_m33_n, pin], axis=-1).astype(np.float32)
+    else:
+        cond = np.concatenate([pf32, pos4, f0v, anc_m33_n, pin], axis=-1).astype(np.float32)
+    return cond[None, :, :], anc_m33_n[None, :, :], pin[None, :, :]
+
+
 def _predict_ipa2tract_m33_modal_guarded(
     predict_fn: Any,
     cond_m33: np.ndarray,
@@ -375,18 +427,24 @@ def _predict_ipa2tract_m33_modal_guarded(
     anchor_50: Optional[np.ndarray] = None,
     articulation_spans: Optional[List[Dict[str, Any]]] = None,
     step_hz: int = 200,
+    anchor_prefix: Optional[Tuple[np.ndarray, np.ndarray, np.ndarray]] = None,
 ) -> np.ndarray:
     """Run IPA2Tract-Lite M33 with high-F0 (> 330 Hz) unmarked modal glottis guard.
 
     Leaves <= 330 Hz normal speech, voiceless frames, explicit VoQS/phonation locks,
     and reference inpaint anchors on the untouched single-pass bit-identical fast path.
     """
+    predict_kwargs: Dict[str, Any] = {
+        "articulation_spans": articulation_spans,
+        "step_hz": step_hz,
+    }
+    if anchor_prefix is not None:
+        predict_kwargs["anchor_prefix"] = anchor_prefix
     out_base = predict_fn(
         cond_m33,
         x_base_33,
         pin_m33,
-        articulation_spans=articulation_spans,
-        step_hz=step_hz,
+        **predict_kwargs,
     )
     f0_arr = np.asarray(raw_f0_50, dtype=np.float32).reshape(-1)
     v_arr = np.asarray(v_in_50, dtype=np.float32).reshape(-1)
@@ -404,12 +462,17 @@ def _predict_ipa2tract_m33_modal_guarded(
     cond_modal = np.array(cond_m33, dtype=np.float32, copy=True)
     cap_mask = unmarked & (f0_arr > HIGH_F0_MODAL_CAP_HZ)
     cond_modal[cap_mask, -68] = cap_f0_in
+    modal_kwargs = dict(predict_kwargs)
+    if anchor_prefix is not None:
+        anc_c_mod = np.array(anchor_prefix[0], dtype=np.float32, copy=True)
+        anc_v_mask = anc_c_mod[..., -67] > 0.5
+        anc_c_mod[..., -68] = np.where(anc_v_mask, np.minimum(anc_c_mod[..., -68], cap_f0_in), anc_c_mod[..., -68])
+        modal_kwargs["anchor_prefix"] = (anc_c_mod, anchor_prefix[1], anchor_prefix[2])
     out_modal = predict_fn(
         cond_modal,
         x_base_33,
         pin_m33,
-        articulation_spans=articulation_spans,
-        step_hz=step_hz,
+        **modal_kwargs,
     )
 
     u = np.clip(
@@ -640,6 +703,10 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         lh_frames_200 = lh_arr_200.astype(np.float32)
     else:
         lh_frames_200 = np.zeros(size, dtype=np.float32)
+
+    timbre_anchor, ta_err = validate_timbre_anchor(payload.get("timbre_anchor"))
+    if ta_err:
+        raise AnnotationControlError(ta_err)
 
     indices = list(range(14)) + [16, 17, 18]
     raw = np.column_stack((tract_arr[:, indices], f0_arr, pr_arr * 10.0, glot_arr)).astype(np.float32)
@@ -1876,6 +1943,11 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         else:
             cond_m33 = np.concatenate([pf32, pos4, f0v_50, x_base_33, pin_m33], axis=-1).astype(np.float32)
 
+        ipa_anchor_prefix = (
+            _build_ipa2tract_anchor_prefix(timbre_anchor, ipa_cond_dim, feat_checked_fn)
+            if timbre_anchor is not None
+            else None
+        )
         with _INFER_LOCK:
             output_33_norm = _predict_ipa2tract_m33_modal_guarded(
                 predict_ipa2tract_m33_chunked,
@@ -1889,6 +1961,7 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
                 anchor_50=anchor_50,
                 articulation_spans=payload.get("articulation_spans") if isinstance(payload.get("articulation_spans"), list) else None,
                 step_hz=int(hz),
+                anchor_prefix=ipa_anchor_prefix,
             )
         for s0, s1, nas_dims, nas_zone, closed_20_n, bell_n in onset_nasal_pins:
             try:
@@ -2377,6 +2450,16 @@ def apply_annotation_trajectory(payload: Dict[str, Any]) -> Tuple[Dict[str, Any]
         if np.any(seal_w_50 > 1e-4):
             sw50 = seal_w_50.astype(np.float32)
             m33_final[:, 7] = m33_final[:, 7] + sw50 * (np.minimum(m33_final[:, 7], np.float32(-0.09)) - m33_final[:, 7])
+        # Prevent cross-chunk IPA2Tract-Lite LH drift from accidentally crossing the +/-0.15 cm
+        # VTLN formant-warping deadzone on unmarked singing frames when song-wide anchoring is active.
+        if timbre_anchor is not None:
+            unmarked_lh = ~lh_active_50
+            if voqs_s14_mask is not None:
+                unmarked_lh = unmarked_lh & (~voqs_s14_mask)
+            if reference_inpaint and keep_ref_200 is not None:
+                unmarked_lh = unmarked_lh & (keep_ref_200[sample] <= 1e-3)
+            if np.any(unmarked_lh):
+                m33_final[unmarked_lh, 19] = np.clip(m33_final[unmarked_lh, 19], np.float32(-0.14), np.float32(0.14))
         m33_final = np.clip(m33_final, M33_MIN, M33_MAX).astype(np.float32)
         voiced_50_final[zero_pr_50] = 0.0
         if np.any(breathy_tail_50):

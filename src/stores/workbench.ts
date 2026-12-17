@@ -13,6 +13,7 @@ import {
 } from '@/components/research/annotation-audio';
 import type { AnnotationTractFrame } from '@/components/research/annotation-edit';
 import { applyPeakAudioGain, synthesisGainMode, voiceRenderLabels, voiceRenderMode, type VoiceRenderMode } from '@/data/voice-renderer';
+import type { SynthesisTimbreAnchor } from '@/data/timbre-anchor';
 import {
   effectiveSpeakerBaseF0Hz,
   speakerReferenceAudio,
@@ -255,6 +256,8 @@ export interface SynthesizeRangeOptions {
   ipaPoseSource?: AnnotationIpaPoseSource;
   speakerProfile?: string;
   speakerWavBase64?: string | null;
+  /** Optional song-wide timbre anchor for consistent multi-window/chunked neural singing synthesis. */
+  timbreAnchor?: SynthesisTimbreAnchor;
   /** Start Web Audio as chunks arrive for supported long or chained synthesis. */
   streamPlay?: PlayAudioOptions;
   /** Receive 48 kHz mono chunks immediately as streaming synthesis emits them (for custom mix timelines). */
@@ -3132,6 +3135,7 @@ function createWorkbenchStore(): WorkbenchStore {
             opts.speakerProfile ??
             (opts.speakerWavBase64 === null ? 'default-male' : speakerReferenceId.value);
           if (spkWav) body.speaker_wav_base64 = spkWav;
+          if (opts.timbreAnchor) body.timbre_anchor = opts.timbreAnchor;
         }
 
         const isCurrent = () => !isStaleGeneration() && !synthController.signal.aborted

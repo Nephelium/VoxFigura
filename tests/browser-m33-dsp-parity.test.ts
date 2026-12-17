@@ -30,7 +30,12 @@ import {
   V5_N_BINS,
   warpLogMagVtln2d,
 } from '@/data/browser-vocoder-v5-dsp';
-import { resampleVocoderSample } from '@/data/browser-vocoder-audio';
+import { createBrowserVocoderStreamAudio, resampleVocoderSample } from '@/data/browser-vocoder-audio';
+import {
+  buildBrowserTimbreAnchorM33,
+  CANONICAL_ANCHOR_VOWEL_M33_PHYS,
+  validateTimbreAnchor,
+} from '@/data/timbre-anchor';
 import { planBrowserVocoderStream } from '@/data/browser-vocoder-chunks';
 import {
   computeM33LogMelMean,
@@ -436,5 +441,117 @@ describe('M33 browser DSP & coordinate parity', () => {
       expect(outGuarded[b * F + 10]).toBeLessThanOrEqual(0.2001);
       expect(outGuarded[b * F + 10]).toBeGreaterThan(-0.15);
     }
+  });
+
+  it('validates timbreAnchor strictly and builds zero-LH canonical M33 anchor rows', () => {
+    expect(validateTimbreAnchor(undefined)).toBeUndefined();
+    const valid = validateTimbreAnchor({
+      version: 1,
+      f0_quantiles_hz: [140, 175, 210, 250, 310, 390],
+      pressure_quantiles_pa: [400, 550, 700, 850, 1000, 1150],
+      frames_per_step: 25,
+      silence_frames: 25,
+    });
+    expect(valid).toBeDefined();
+    expect(() => validateTimbreAnchor({ version: 2, f0_quantiles_hz: [180, 220], pressure_quantiles_pa: [600, 800] })).toThrow();
+    expect(() => validateTimbreAnchor({ version: 1, f0_quantiles_hz: [0, 220], pressure_quantiles_pa: [600, 800] })).toThrow();
+    expect(() => validateTimbreAnchor({ version: 1, f0_quantiles_hz: [180, 220], pressure_quantiles_pa: [600, 1800] })).toThrow();
+    expect(() => validateTimbreAnchor({ version: 1, f0_quantiles_hz: [180], pressure_quantiles_pa: [600] })).toThrow();
+    expect(() => validateTimbreAnchor({ version: 1, f0_quantiles_hz: [180, 220], pressure_quantiles_pa: [600, 800, 900] })).toThrow();
+
+    expect(CANONICAL_ANCHOR_VOWEL_M33_PHYS).toHaveLength(6);
+    for (const row of CANONICAL_ANCHOR_VOWEL_M33_PHYS) {
+      expect(row).toHaveLength(M33_WIDTH);
+      expect(row[19]).toBe(0); // LH strictly neutral
+    }
+
+    const built = buildBrowserTimbreAnchorM33(valid!);
+    expect(built).toBeDefined();
+    expect(built!.lengthFrames).toBe(6 * 25 + 25);
+    expect(built!.m33Rows).toHaveLength(175);
+    expect(built!.f0Hz.length).toBe(175);
+    expect(built!.voiced.length).toBe(175);
+    for (let i = 0; i < 150; i++) {
+      expect(built!.m33Rows[i][19]).toBe(0);
+      expect(built!.voiced[i]).toBe(1);
+    }
+    expect(built!.f0Hz[0]).toBeCloseTo(140, 4);
+    expect(built!.f0Hz[149]).toBeCloseTo(390, 4);
+    expect(built!.m33Rows[0][20]).toBeCloseTo(400, 4);
+    expect(built!.m33Rows[149][20]).toBeCloseTo(1150, 4);
+    for (let i = 150; i < 175; i++) {
+      expect(built!.voiced[i]).toBe(0);
+      expect(built!.m33Rows[i][20]).toBe(0);
+      expect(built!.m33Rows[i][30]).toBe(0);
+      expect(built!.m33Rows[i][19]).toBe(0);
+    }
+  });
+
+  it('applies continuous 26 Hz high-pass filtering across overlapping chunks in createBrowserVocoderStreamAudio', () => {
+    const hop24k = V5_HOP_CTRL; // 480 samples @ 24 kHz per 50 Hz frame
+    const hop48k = hop24k * 2; // 960 samples @ 48 kHz
+    const edgeFrames = 2;
+    const totalFrames = 40; // 0.8 s
+    const totalSamples48k = totalFrames * hop48k;
+    const stepSamples = 240; // 200 Hz control grid
+    const pressure = new Array<number>(totalFrames * 4).fill(800);
+    const fullOut = new Float32Array(totalSamples48k);
+    const assemble = createBrowserVocoderStreamAudio(pressure, stepSamples, totalSamples48k, fullOut);
+
+    const make24kSignal = (startFrame: number, frameCount: number): Float32Array<ArrayBuffer> => {
+      const len = frameCount * hop24k;
+      const arr = new Float32Array(len);
+      const startSample24k = startFrame * hop24k;
+      for (let i = 0; i < len; i++) {
+        const t = (startSample24k + i) / 24000;
+        arr[i] = 0.5 + 0.2 * Math.sin(2 * Math.PI * 440 * t);
+      }
+      return arr;
+    };
+
+    // Split 40 core frames into two chunks with left context for overlap crossfade:
+    // Chunk 0: core [0, 20), contextLeftFrames = 2 (raw covers [-2, 22))
+    // Chunk 1: core [20, 40), leftSilent = false, contextLeftFrames = 2 (raw covers [18, 42))
+    const c0 = assemble({
+      start: 0,
+      end: 20,
+      leftSilent: true,
+      contextLeftFrames: edgeFrames,
+      raw24k: make24kSignal(-edgeFrames, 20 + 2 * edgeFrames),
+    });
+    const c1 = assemble({
+      start: 20,
+      end: totalFrames,
+      leftSilent: false,
+      contextLeftFrames: edgeFrames,
+      raw24k: make24kSignal(20 - edgeFrames, 20 + 2 * edgeFrames),
+    });
+    expect(c0.samples.length).toBeGreaterThan(0);
+    expect(c1.samples.length).toBeGreaterThan(0);
+    expect(c1.overlapLeftSamples).toBe(480);
+
+    // Inspect steady-state tail (0.45s..0.75s): DC (+0.5) must be suppressed while 440 Hz tone stays intact
+    const tailStart = Math.floor(0.45 * 48000);
+    const tailEnd = Math.floor(0.75 * 48000);
+    let mean = 0;
+    let peak = 0;
+    for (let i = tailStart; i < tailEnd; i++) {
+      mean += fullOut[i];
+      peak = Math.max(peak, Math.abs(fullOut[i]));
+    }
+    mean /= (tailEnd - tailStart);
+    expect(Math.abs(mean)).toBeLessThan(0.02);
+    expect(peak).toBeGreaterThan(0.17);
+    expect(peak).toBeLessThan(0.24);
+
+    // Seam around frame 18..22 (0.36s..0.44s) must remain smooth (no step jump from filter state reset)
+    const seamStart = 18 * hop48k;
+    const seamEnd = 22 * hop48k;
+    let maxStep = 0;
+    for (let i = seamStart + 1; i < seamEnd; i++) {
+      maxStep = Math.max(maxStep, Math.abs(fullOut[i] - fullOut[i - 1]));
+    }
+    // 440 Hz @ 48 kHz with amp 0.2 has max sample-to-sample diff ~ 0.2 * 2*pi*440/48000 = 0.0115
+    expect(maxStep).toBeLessThan(0.025);
   });
 });

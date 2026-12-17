@@ -1,6 +1,13 @@
 import type { BrowserVocoderSlice } from './browser-vocoder';
 
 export const VOCODER_HOP_48K = 960;
+export const HIGH_PASS_48K = [
+  0.9975963318521173,
+  -1.9951926637042345,
+  0.9975963318521173,
+  -1.9951868860753246,
+  0.9951984413331454,
+] as const;
 const STREAM_OVERLAP_SAMPLES = 480;
 const STREAM_EDGE_FADE_SAMPLES = 96;
 const SILENCE_SMOOTH_SAMPLES = 192;
@@ -85,6 +92,12 @@ export function createBrowserVocoderStreamAudio(
   pressure: number[], stepSamples: number, sampleCount: number, output: Float32Array,
 ) {
   const gateAt = pressureGate(pressure, stepSamples, sampleCount);
+  const [b0, b1, b2, a1, a2] = HIGH_PASS_48K;
+  let z1 = 0;
+  let z2 = 0;
+  let tailZ1 = 0;
+  let tailZ2 = 0;
+  let tailStart = -1;
   return ({ start, end, leftSilent, contextLeftFrames, raw24k }: BrowserVocoderSlice): BrowserSynthesisChunk => {
     const coreStart = start * VOCODER_HOP_48K;
     const coreEnd = Math.min(sampleCount, end * VOCODER_HOP_48K);
@@ -92,8 +105,30 @@ export function createBrowserVocoderStreamAudio(
     const startSample = coreStart - overlapLeftSamples;
     const resampleStart = contextLeftFrames * VOCODER_HOP_48K - overlapLeftSamples;
     const samples = new Float32Array(coreEnd - startSample);
+    const coreLen = samples.length - overlapLeftSamples;
+    const bookmarkIdx = coreLen >= STREAM_OVERLAP_SAMPLES ? samples.length - STREAM_OVERLAP_SAMPLES : -1;
+    let ovZ1 = tailStart === startSample ? tailZ1 : z1;
+    let ovZ2 = tailStart === startSample ? tailZ2 : z2;
+    if (bookmarkIdx < 0) tailStart = -1;
     for (let i = 0; i < samples.length; i++) {
-      let value = resampleVocoderSample(raw24k, resampleStart + i);
+      const resampled = resampleVocoderSample(raw24k, resampleStart + i);
+      let value: number;
+      if (i < overlapLeftSamples) {
+        const hp = b0 * resampled + ovZ1;
+        ovZ1 = b1 * resampled - a1 * hp + ovZ2;
+        ovZ2 = b2 * resampled - a2 * hp;
+        value = Math.fround(hp);
+      } else {
+        if (i === bookmarkIdx) {
+          tailZ1 = z1;
+          tailZ2 = z2;
+          tailStart = startSample + i;
+        }
+        const hp = b0 * resampled + z1;
+        z1 = b1 * resampled - a1 * hp + z2;
+        z2 = b2 * resampled - a2 * hp;
+        value = Math.fround(hp);
+      }
       if (samples.length >= STREAM_EDGE_FADE_SAMPLES) {
         if (coreStart === 0 && i < STREAM_EDGE_FADE_SAMPLES) {
           value = Math.fround(value * Math.fround(i / (STREAM_EDGE_FADE_SAMPLES - 1)));

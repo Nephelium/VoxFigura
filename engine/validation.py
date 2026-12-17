@@ -646,3 +646,60 @@ def decode_base64_payload(encoded: str, field: str = "wav_base64", *, max_bytes:
     if len(decoded) > max_bytes:
         raise ValueError(f"{field} 体积超出上限 ({max_bytes} B)")
     return decoded
+
+
+def validate_timbre_anchor(
+    raw: Any,
+    *,
+    field: str = "timbre_anchor",
+    tol: float = CONTROL_TOL,
+) -> Tuple[Optional[Dict[str, Any]], Optional[Dict[str, Any]]]:
+    """Validate optional song-wide quantile timbre anchor for consistent chunked neural synthesis."""
+    if raw is None:
+        return None, None
+    if not isinstance(raw, dict):
+        return None, validation_error(field, f"{field} 须为对象")
+    version = raw.get("version", 1)
+    if type(version) is not int or version != 1:
+        return None, validation_error(f"{field}.version", f"{field}.version 仅支持 1")
+    f0_raw = raw.get("f0_quantiles_hz")
+    pr_raw = raw.get("pressure_quantiles_pa")
+    if (
+        not isinstance(f0_raw, list)
+        or not isinstance(pr_raw, list)
+        or not (2 <= len(f0_raw) <= 8)
+        or len(f0_raw) != len(pr_raw)
+    ):
+        return None, validation_error(
+            field,
+            f"{field} 须包含 2–8 个等长的 f0_quantiles_hz 与 pressure_quantiles_pa",
+        )
+    f0_list = []
+    pr_list = []
+    for idx, (f0_val, pr_val) in enumerate(zip(f0_raw, pr_raw)):
+        if not is_finite_number(f0_val):
+            return None, out_of_range_error(f"{field}.f0_quantiles_hz[{idx}]", _safe_value_repr(f0_val), 40.0, 600.0, "Hz")
+        f0_num = float(f0_val)
+        if f0_num < 40.0 - tol or f0_num > 600.0 + tol:
+            return None, out_of_range_error(f"{field}.f0_quantiles_hz[{idx}]", f0_num, 40.0, 600.0, "Hz")
+        if not is_finite_number(pr_val):
+            return None, out_of_range_error(f"{field}.pressure_quantiles_pa[{idx}]", _safe_value_repr(pr_val), 0.0, 1600.0, "Pa")
+        pr_num = float(pr_val)
+        if pr_num < 0.0 - tol or pr_num > 1600.0 + tol:
+            return None, out_of_range_error(f"{field}.pressure_quantiles_pa[{idx}]", pr_num, 0.0, 1600.0, "Pa")
+        f0_list.append(float(np.clip(f0_num, 40.0, 600.0)))
+        pr_list.append(float(np.clip(pr_num, 0.0, 1600.0)))
+
+    fps_raw = raw.get("frames_per_step", 25)
+    if type(fps_raw) is not int or not (10 <= fps_raw <= 40):
+        return None, out_of_range_error(f"{field}.frames_per_step", fps_raw, 10, 40, "frames")
+    sil_raw = raw.get("silence_frames", 25)
+    if type(sil_raw) is not int or not (10 <= sil_raw <= 50):
+        return None, out_of_range_error(f"{field}.silence_frames", sil_raw, 10, 50, "frames")
+    return {
+        "version": 1,
+        "f0_quantiles_hz": f0_list,
+        "pressure_quantiles_pa": pr_list,
+        "frames_per_step": fps_raw,
+        "silence_frames": sil_raw,
+    }, None
